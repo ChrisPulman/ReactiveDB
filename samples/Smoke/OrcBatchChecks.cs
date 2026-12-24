@@ -29,8 +29,20 @@ internal static class OrcBatchChecks
             return false;
         }
 
+        var options = new OrcReadOptions { FieldPaths = [["v"]], Offset = 0, Limit = 1 };
+        var columns = new OrcReadOptions { Columns = ["v"], Offset = 0, Limit = 1 };
+        return await VerifyProjectionAsync(stream, columns).ConfigureAwait(false)
+            && await VerifyProjectionAsync(stream, options).ConfigureAwait(false)
+            && await VerifyRemainingAsync(stream, options).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks a projected first-row batch using either selection API.</summary>
+    /// <param name="stream">Reusable independently encoded ORC input.</param>
+    /// <param name="options">Selected field and first-row window.</param>
+    /// <returns>Whether exactly one correctly typed batch is exposed.</returns>
+    private static async Task<bool> VerifyProjectionAsync(Stream stream, OrcReadOptions options)
+    {
         stream.Position = 0;
-        var options = new OrcReadOptions { Columns = ["v"], Offset = 0, Limit = 1 };
         var found = false;
         await foreach (var batch in OrcFile.ReadBatchesAsync(stream, options, CancellationToken.None).ConfigureAwait(false))
         {
@@ -42,10 +54,41 @@ internal static class OrcBatchChecks
             found = true;
         }
 
+        return found;
+    }
+
+    /// <summary>Checks an exhausted row window and an empty field projection.</summary>
+    /// <param name="stream">Reusable independently encoded ORC input.</param>
+    /// <param name="options">Selected field and first-row window.</param>
+    /// <returns>Whether both additional scans preserve the expected row boundaries.</returns>
+    private static async Task<bool> VerifyRemainingAsync(Stream stream, OrcReadOptions options)
+    {
         stream.Position = 0;
         var empty = OrcFile.ReadBatchesAsync(stream, options with { Offset = 1 }, CancellationToken.None);
         await using var cursor = empty.GetAsyncEnumerator();
-        return found && !await cursor.MoveNextAsync().ConfigureAwait(false) && stream.CanRead;
+        return !await cursor.MoveNextAsync().ConfigureAwait(false) && stream.CanRead
+            && await VerifyEmptyProjectionAsync(stream).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks that an empty path list preserves rows while projecting no fields.</summary>
+    /// <param name="stream">Reusable independently encoded ORC input.</param>
+    /// <returns>Whether exactly one zero-column row is exposed.</returns>
+    private static async Task<bool> VerifyEmptyProjectionAsync(Stream stream)
+    {
+        stream.Position = 0;
+        var options = new OrcReadOptions { FieldPaths = [], Limit = 1 };
+        var found = false;
+        await foreach (var batch in OrcFile.ReadBatchesAsync(stream, options, CancellationToken.None).ConfigureAwait(false))
+        {
+            if (found || batch.RowCount != 1 || batch.Offset != 0 || batch.FieldNames.Count != 0)
+            {
+                return false;
+            }
+
+            found = true;
+        }
+
+        return found && stream.CanRead;
     }
 
     /// <summary>Checks typed column values and the absolute file row offset.</summary>
