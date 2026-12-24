@@ -62,6 +62,10 @@ remains open for broader CSV options and IO-09 for remote uploads.
 
 [Excel range scans](ExcelRanges.md) support inclusive A1 rectangles and single cells on the first or a named worksheet. Missing cells and rows retain their coordinates. Value conversion is limited to selected cells and the scan stops at the final requested row. Typed scans decode temporal number formats and explicit ISO dates. General style rendering, formula evaluation and SQL workbook scans remain open.
 
+### Structured worksheet tables (R19)
+
+[Excel table discovery](ExcelTables.md) resolves internal table parts in workbook order. Raw and typed streaming preserve sparse data rows and exclude header and totals rows. Tests exercise non-seekable streams, package path validation and cancellation. Export streams one structured table per configured worksheet with generated headers, column metadata and an auto-filter. Multiple tables on a single output sheet, formula evaluation and SQL source integration remain open.
+
 ### Integer telemetry statistics
 
 R18 [integer batch statistics](IntegerStatistics.md) calculate variance, standard deviation,
@@ -489,7 +493,7 @@ The [Iceberg adapter](IcebergHistory.md) now selects a branch, a tag or the reco
 
 ### ORC export (R19)
 
-The optional [ORC writer](OrcExport.md) streams nullable scalar rows to non-seekable destinations using uncompressed DIRECT stripes. The writer bounds encoded bytes and cell counts independently. Compressed output, nested types and index generation remain open. R19 stays open pending broader interchange verification.
+The optional [ORC writer](OrcExport.md) streams nullable scalar rows to non-seekable destinations using DIRECT stripes with optional zlib, Snappy, LZO, LZ4 or Zstandard blocks. The writer bounds encoded bytes and cell counts independently. Apache ORC Java 2.3.1 read the historical-date fixture in all six output modes. The reverse test reads an Apache-generated zlib file with nullable lists. Nested export, index generation and broader cross-reader validation remain open. R19 stays open pending broader interchange verification.
 
 ### Arrow decimal, interval and Null interchange
 

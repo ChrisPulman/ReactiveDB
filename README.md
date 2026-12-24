@@ -371,6 +371,8 @@ Install `ReactiveDB.Orc` to enumerate records from a seekable stream with `OrcFi
 
 Use [OrcReadOptions](docs/OptionalFileReaders.md#project-an-orc-page) to select columns, skip rows and bound the decoded stripe size.
 
+Export typed rows with `OrcFile.WriteAsync` and `OrcWriteOptions` to choose uncompressed, zlib, Snappy, LZO, LZ4 or Zstandard output. Set `StripeRows` and `BlockSize` to control stripe and compression-block sizes. Existing writer overloads retain uncompressed output. See [ORC interchange](docs/OrcInterchange.md) for supported types and limits.
+
 Install `ReactiveDB.DeltaLake` to inspect [typed Delta Lake partitions](docs/DeltaLakePartitions.md). Use `ReadPartitionsAsync` to select sites or dates before opening Parquet files. Use [Delta Lake history](docs/DeltaLakeHistory.md) to stream commit summaries or inspect individual actions over a range of versions.
 
 ## CSV and snapshots

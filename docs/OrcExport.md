@@ -4,7 +4,17 @@
 
 [Round-trip a telemetry file](OrcInterchange.md#round-trip-a-telemetry-file) shows how to declare the columns, write the rows and read the resulting stream.
 
-The overload `WriteAsync(destination, columns, rows, cancellationToken)` uses 256 rows per stripe. The overload `WriteAsync(destination, columns, rows)` also omits cancellation. The explicit `stripeRows` overload in the example accepts 1 through 1,000,000 rows per stripe. Empty input produces an empty ORC file with the supplied schema.
+The overload `WriteAsync(destination, columns, rows, cancellationToken)` uses uncompressed output and 256 rows per stripe. The overload `WriteAsync(destination, columns, rows)` also omits cancellation. The explicit `stripeRows` overload in the example accepts 1 through 1,000,000 rows per stripe and also writes uncompressed output. Empty input produces an empty ORC file with the supplied schema.
+
+## Compression
+
+Use `OrcWriteOptions` to select a codec and set compression block and stripe sizes. See [Write a compressed telemetry stream](OrcInterchange.md#write-a-compressed-telemetry-stream) for a complete example.
+
+Each input row in this example contains a `long` followed by a `double`, with null accepted for either value. The destination remains open after writing. Pass a fresh, writable stream and await completion before using the output.
+
+`Compression` supports `None`, `Zlib`, `Snappy`, `Lzo`, `Lz4` and `Zstandard`; its default is `None`. `BlockSize` is measured in bytes and must be from 1,024 through 4,194,304 inclusive; it defaults to 262,144. It sets the compression block limit, not the stripe row count or decoded-stripe budget. `StripeRows` defaults to 256 and must be from 1 through 1,000,000 inclusive. The writer can reduce the effective row count to respect its per-stripe cell limit.
+
+Null options raise `ArgumentNullException`; an unsupported codec or out-of-range block or stripe size raises `ArgumentOutOfRangeException` when the operation is created. These settings are validated even for empty input. Compression does not change the supported flat schema or the stream ownership and partial-output behavior described below.
 
 The 256-row default keeps allocations low for small telemetry exports. In a local .NET 10 BenchmarkDotNet run, writing 8,192 four-column rows to a reused memory stream took 668 µs and allocated 92 KiB at 256 rows per stripe. At 4,096 rows per stripe it took 679 µs and allocated 260 KiB. The measurements exclude disk I/O. Larger stripes can reduce the number of destination writes.
 
@@ -35,4 +45,16 @@ The writer encodes rows as they arrive. It reduces the requested stripe size whe
 
 Null required arguments raise `ArgumentNullException`. Invalid schema and destination arguments raise `ArgumentException` or a subtype, and numeric bounds raise `ArgumentOutOfRangeException`. A null row, incorrect width, wrong CLR type or invalid scalar value raises `InvalidDataException`. Cancellation is passed to enumeration and output. A token canceled before the operation starts writes nothing. Later cancellation, invalid input or an output failure can leave a partial destination. Discard it unless the write completes successfully. The writer does not roll back bytes already written.
 
-The output uses ORC 0.12, uncompressed DIRECT encoding, and no indexes. Export currently supports the flat kinds in the table, not nested ORC types or compressed output. Validate interoperability with the readers and features required by your application. For supported reading, projection, value mappings and reader limits, see [Reading ORC data](OrcInterchange.md).
+## Calendar and interoperability
+
+The footer explicitly declares the proleptic Gregorian calendar used by .NET. This matters for dates before the Gregorian reform. Without that marker, a reader assuming a Julian/Gregorian cutover can display a different date.
+
+Apache ORC Java 2.3.1 read files written with every supported compression setting. The check used two stripes, a null row, a UTF-8 string spanning several blocks, binary values, a negative decimal, an encoded fractional timestamp and dates in 1500 and 1501. With the Java process set to UTC, the first date was `1500-01-01` in each file. To inspect another export, run the following command with the Apache ORC tools JAR.
+
+```sh
+java -Duser.timezone=UTC -jar orc-tools-2.3.1-uber.jar data export.orc
+```
+
+For the reverse direction, `OrcApacheInteropTests` embeds an Apache ORC Java 2.3.1 file with zlib compression, row indexes and the schema `struct<sensor:bigint,site:string,active:boolean,samples:array<int>,day:date>`. It exercises a list with a null child, an empty list, a null list and a historical date. The test runs without a Java installation.
+
+The output uses ORC 0.12, DIRECT encoding, and no indexes. Export supports the flat kinds in the table, not nested ORC types. Validate interoperability with the readers and features required by your application. For supported reading, projection, value mappings and reader limits, see [Reading ORC data](OrcInterchange.md).

@@ -6,7 +6,7 @@ using System.Buffers;
 
 namespace ReactiveDB;
 
-/// <summary>Encodes the ORC stripe directory, type graph and uncompressed postscript.</summary>
+/// <summary>Encodes the ORC stripe directory, type graph and postscript.</summary>
 internal static class OrcFooterWriter
 {
     /// <summary>Second protobuf field.</summary>
@@ -23,6 +23,12 @@ internal static class OrcFooterWriter
 
     /// <summary>Sixth protobuf field.</summary>
     private const int Sixth = 6;
+
+    /// <summary>Footer field identifying the calendar used by date and timestamp values.</summary>
+    private const int CalendarField = 11;
+
+    /// <summary>ORC proleptic Gregorian calendar matching the .NET date representation.</summary>
+    private const ulong ProlepticGregorian = 2;
 
     /// <summary>Root struct kind.</summary>
     private const ulong StructKind = 12;
@@ -59,17 +65,25 @@ internal static class OrcFooterWriter
         }
 
         OrcWire.Integer(footer, Sixth, rows);
+        OrcWire.Integer(footer, CalendarField, ProlepticGregorian);
         return footer.WrittenMemory;
     }
 
-    /// <summary>Builds an uncompressed ORC 0.12 postscript and its trailing length byte.</summary>
+    /// <summary>Builds an ORC 0.12 postscript and its trailing length byte.</summary>
     /// <param name="footerLength">Encoded footer byte length.</param>
+    /// <param name="compression">Compression used for encoded streams.</param>
+    /// <param name="blockSize">Maximum uncompressed block size.</param>
     /// <returns>Postscript followed by its one-byte length.</returns>
-    internal static ReadOnlyMemory<byte> Postscript(int footerLength)
+    internal static ReadOnlyMemory<byte> Postscript(int footerLength, OrcCompression compression, int blockSize)
     {
         var postscript = new ArrayBufferWriter<byte>();
         OrcWire.Integer(postscript, 1, (ulong)footerLength);
-        OrcWire.Integer(postscript, Second, 0);
+        OrcWire.Integer(postscript, Second, (ulong)compression);
+        if (compression != OrcCompression.None)
+        {
+            OrcWire.Integer(postscript, Third, (ulong)blockSize);
+        }
+
         OrcWire.Integer(postscript, Fourth, 0);
         OrcWire.Integer(postscript, Fourth, VersionMinor);
         OrcWire.Text(postscript, MagicField, "ORC");

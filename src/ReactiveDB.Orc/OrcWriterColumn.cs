@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Buffers;
-
 namespace ReactiveDB;
 
 /// <summary>Encodes one ORC column into its stripe streams.</summary>
@@ -40,11 +38,10 @@ internal sealed partial class OrcWriterColumn(OrcColumn column, OrcWriteBudget b
         WriteScalar(value);
     }
 
-    /// <summary>Completes the streams and appends descriptors in physical byte order.</summary>
+    /// <summary>Completes the streams and queues payloads in physical byte order.</summary>
     /// <param name="id">One-based column identifier.</param>
-    /// <param name="footer">Stripe metadata.</param>
     /// <param name="streams">Payload segments.</param>
-    internal void Finish(int id, ArrayBufferWriter<byte> footer, List<ReadOnlyMemory<byte>> streams)
+    internal void Finish(int id, List<(int Column, int Kind, ReadOnlyMemory<byte> Data)> streams)
     {
         const int lengthKind = 2;
         const int secondaryKind = 5;
@@ -52,12 +49,10 @@ internal sealed partial class OrcWriterColumn(OrcColumn column, OrcWriteBudget b
         _data.Finish();
         if (_nullable)
         {
-            OrcStripeWriter.Stream(footer, id, 0, _present.Written.Length);
-            streams.Add(_present.Written);
+            streams.Add((id, 0, _present.Written));
         }
 
-        OrcStripeWriter.Stream(footer, id, 1, _data.Written.Length);
-        streams.Add(_data.Written);
+        streams.Add((id, 1, _data.Written));
         var kind = _column.Kind switch
         {
             OrcColumnKind.Binary or OrcColumnKind.String => lengthKind,
@@ -69,8 +64,7 @@ internal sealed partial class OrcWriterColumn(OrcColumn column, OrcWriteBudget b
             return;
         }
 
-        OrcStripeWriter.Stream(footer, id, kind, _secondary.Written.Length);
-        streams.Add(_secondary.Written);
+        streams.Add((id, kind, _secondary.Written));
     }
 
     /// <summary>Reuses storage after the destination consumed the stripe.</summary>
