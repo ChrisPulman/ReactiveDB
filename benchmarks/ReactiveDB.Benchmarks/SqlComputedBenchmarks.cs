@@ -14,6 +14,9 @@ public class SqlComputedBenchmarks
     /// <summary>Calibration projection shared by every execution path.</summary>
     private const string Query = "SELECT d * 1.8 + 32 AS fahrenheit FROM t";
 
+    /// <summary>Fixed-point calibration of sensor readings recorded in tenths of a degree.</summary>
+    private const string DecimalQuery = "SELECT d * 0.18 + 32.00 AS fahrenheit FROM t";
+
     /// <summary>Database holding the sensor measurements.</summary>
     private Database _database = null!;
 
@@ -25,14 +28,20 @@ public class SqlComputedBenchmarks
     [Params(false, true)]
     public bool Nullable { get; set; }
 
+    /// <summary>Gets or sets a value indicating whether integer readings use exact decimal calibration.</summary>
+    [Params(false, true)]
+    public bool FixedPoint { get; set; }
+
     /// <summary>Creates representative measurements outside the timed operation.</summary>
     /// <returns>Setup completion.</returns>
     [GlobalSetup]
     public async Task SetupAsync()
     {
         _database = new();
-        _ = await _database.ExecuteSqlAsync("CREATE TABLE t (d DOUBLE)", CancellationToken.None);
-        var measurement = Nullable ? "CASE WHEN i % 11 = 0 THEN NULL ELSE i / 8.0 END" : "i / 8.0";
+        var schema = FixedPoint ? "CREATE TABLE t (d INTEGER)" : "CREATE TABLE t (d DOUBLE)";
+        _ = await _database.ExecuteSqlAsync(schema, CancellationToken.None);
+        var input = FixedPoint ? "i" : "i / 8.0";
+        var measurement = Nullable ? $"CASE WHEN i % 11 = 0 THEN NULL ELSE {input} END" : input;
         _ = await _database.ExecuteSqlAsync(
             $"INSERT INTO t SELECT {measurement} FROM range({Rows}) r(i)",
             CancellationToken.None);
@@ -68,7 +77,7 @@ public class SqlComputedBenchmarks
         {
             SqlVectorization.Enabled = lowered;
             SqlVectorization.Mode = mode;
-            var rows = await _database.Current.QuerySql(Query, CancellationToken.None).ToArrayAsync();
+            var rows = await _database.Current.QuerySql(FixedPoint ? DecimalQuery : Query, CancellationToken.None).ToArrayAsync();
             return rows.Length;
         }
         finally

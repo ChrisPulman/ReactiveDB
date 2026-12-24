@@ -24,6 +24,7 @@ internal sealed partial class SqlVectorizedPlan
         }
 
         var slots = new (int Slot, SqlVectorizedKind Kind, bool Calculated)[keys.Length];
+        var written = 0;
         for (var index = 0; index < keys.Length; index++)
         {
             var read = SqlDistinct<T>.ResolveKey(keys[index], columns);
@@ -32,17 +33,30 @@ internal sealed partial class SqlVectorizedPlan
                 return false;
             }
 
-            var slot = read.Target is SqlBinaryReader<T> expression
-                ? BindOrderStep(keys[index], names, expression)
-                : Slot(read, false, true);
+            var slot = BindNumericKey(keys[index], read, names);
             if (slot < 0)
             {
-                return false;
+                slot = Slot(read, false, true);
+                if (slot < 0)
+                {
+                    return false;
+                }
+
+                slots[written] = (slot, _columns[slot].Kind, false);
+            }
+            else
+            {
+                var step = _steps![slot];
+                slots[written] = (slot, step.KeyKind, true);
+                if (step.Fixed is { Wide: true })
+                {
+                    Array.Resize(ref slots, slots.Length + 1);
+                    written++;
+                    slots[written] = (~slot, SqlVectorizedKind.Int64, true);
+                }
             }
 
-            slots[index] = read.Target is SqlBinaryReader<T>
-                ? (slot, _steps![slot].Kind!.Value, true)
-                : (slot, _columns[slot].Kind, false);
+            written++;
         }
 
         _distinctSlots = slots;

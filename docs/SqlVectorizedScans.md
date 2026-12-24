@@ -242,8 +242,47 @@ a failing projection or ordering key raises the error. Filtered rows do
 not report arithmetic errors. An ordering key is evaluated for every
 matching candidate, including rows later excluded from a top-N page.
 
-Casts, exact decimal calculations and unsupported computed expressions
-retain row execution. The scalar and vector kernels process batches of at
+### Decimal literals in projections
+
+A sensor can report tenths of a degree as INTEGER. This query produces an
+exact decimal Fahrenheit reading, including when the input spans several batches.
+
+```sql
+CREATE TABLE samples (raw INTEGER);
+INSERT INTO samples VALUES (215), (-100), (NULL);
+SELECT raw * 0.18 + 32.00 AS fahrenheit FROM samples;
+```
+
+The results are 70.70, 14.00 and NULL. The batch planner checks the largest
+possible coefficient at each addition, subtraction, multiplication and
+remainder. It uses a decimal buffer only when all intermediate coefficients
+fit within 28 digits. Integer operands stay exact, including BIGINT values
+above 2^53. A DOUBLE operand or division promotes the corresponding operation
+to DOUBLE. With a decimal and an integer, `//` keeps the fractional quotient,
+and both `//` and `%` return NULL for a zero divisor. Ordinary `/` follows
+floating-point division rules.
+
+The same computed values can be primary or secondary ordering terms, or keys
+for unordered `DISTINCT` and `DISTINCT ON`. The following readings differ by
+one hundredth after calibration. The first query returns the two copies of
+the smallest value and the second query returns two unique values.
+
+```sql
+CREATE TABLE meter (raw BIGINT);
+INSERT INTO meter VALUES (9007199254740993), (9007199254740992), (9007199254740992);
+SELECT raw * 0.01 AS reading FROM meter
+ORDER BY reading FETCH FIRST 1 ROW WITH TIES;
+SELECT DISTINCT raw * 0.01 AS reading FROM meter;
+```
+
+The result scale is constant within each expression. The engine compares its
+signed coefficient directly for up to 18 digits. Larger coefficients use a
+signed leading word followed by the low 32 bits as a nonnegative integer.
+Both parts use the same direction and null placement. The engine compares
+both before consulting later terms, deciding ties or eliminating duplicates.
+
+Wider arithmetic results, stored DECIMAL operands and general casts retain
+row execution. The scalar and vector kernels process batches of at
 most 2048 values. `SqlComputedBenchmarks` and `SqlIntegerBatchBenchmarks`
 compare execution paths.
 

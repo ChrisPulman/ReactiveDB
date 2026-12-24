@@ -39,6 +39,7 @@ internal sealed partial class SqlVectorizedPlan
 
         var secondary = terms.Length == 1 ? [] : new SqlVectorizedSortKey[terms.Length - 1];
         List<int>? secondarySteps = null;
+        var written = AppendLowWord(_orderStep, terms[0], 0, ref secondary, ref secondarySteps);
         for (var index = 1; index < terms.Length; index++)
         {
             if (!mapping.TryGetValue(terms[index].Name, out var reader))
@@ -46,8 +47,9 @@ internal sealed partial class SqlVectorizedPlan
                 return false;
             }
 
-            if (TrySortKey(terms[index], reader, out secondary[index - 1]))
+            if (TrySortKey(terms[index], reader, out secondary[written]))
             {
+                written++;
                 continue;
             }
 
@@ -58,8 +60,9 @@ internal sealed partial class SqlVectorizedPlan
             }
 
             secondarySteps ??= [];
-            secondary[index - 1] = new(~secondarySteps.Count, _steps![step].Kind!.Value, terms[index]);
+            secondary[written] = new(~secondarySteps.Count, _steps![step].KeyKind, terms[index]);
             secondarySteps.Add(step);
+            written = AppendLowWord(step, terms[index], written + 1, ref secondary, ref secondarySteps);
         }
 
         _secondarySteps = secondarySteps is null ? [] : [.. secondarySteps];
@@ -67,6 +70,27 @@ internal sealed partial class SqlVectorizedPlan
         _fullSort = fullSort;
         _withTies = withTies;
         return true;
+    }
+
+    /// <summary>Keeps the trailing word adjacent to its signed leading key, ahead of later SQL terms.</summary>
+    /// <param name="step">Computed instruction or minus one for a stored key.</param>
+    /// <param name="order">Sort direction and null placement shared by both words.</param>
+    /// <param name="written">Number of secondary terms already bound.</param>
+    /// <param name="keys">Secondary terms in comparison order.</param>
+    /// <param name="steps">Instructions whose values are retained for comparisons.</param>
+    /// <returns>Next free secondary ordinal.</returns>
+    private int AppendLowWord(int step, SqlOrder order, int written, ref SqlVectorizedSortKey[] keys, ref List<int>? steps)
+    {
+        if (step < 0 || _steps![step].Fixed is not { Wide: true })
+        {
+            return written;
+        }
+
+        Array.Resize(ref keys, keys.Length + 1);
+        steps ??= [];
+        keys[written] = new(~steps.Count, SqlVectorizedKind.Int64, order);
+        steps.Add(~step);
+        return written + 1;
     }
 
     /// <summary>Binds a stored key or a supported numeric calculation.</summary>
@@ -95,17 +119,29 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="names">Visible output labels.</param>
     /// <returns>Computed slot or minus one for scalar fallback.</returns>
     private int BindComputedOrder<T>(SqlOrder order, Func<T, object?> reader, ReadOnlySpan<string> names) =>
-        order.Collation is null && reader.Target is SqlBinaryReader<T> expression
-            ? BindOrderStep(order.Name, names, expression)
-            : -1;
+        order.Collation is null ? BindNumericKey(order.Name, reader, names) : -1;
+
+    /// <summary>Resolves arithmetic and its optional fixed-point declaration for sorting or duplicate elimination.</summary>
+    /// <typeparam name="T">Mapped row type.</typeparam>
+    /// <param name="name">Visible name or expression.</param>
+    /// <param name="reader">Resolved key reader.</param>
+    /// <param name="names">Visible output labels.</param>
+    /// <returns>Computed instruction or minus one for a nonnumeric key.</returns>
+    private int BindNumericKey<T>(string name, Func<T, object?> reader, ReadOnlySpan<string> names)
+    {
+        var declared = reader.Target as SqlDeclaredReader<T>;
+        var expression = declared?.Arithmetic ?? reader.Target as SqlBinaryReader<T>;
+        return expression is null ? -1 : BindOrderStep(name, names, expression, declared is not null);
+    }
 
     /// <summary>Reuses a projected calculation or compiles an unprojected order term.</summary>
     /// <typeparam name="T">Mapped row type.</typeparam>
     /// <param name="name">Ordering alias or expression.</param>
     /// <param name="names">Visible output labels.</param>
     /// <param name="expression">Resolved arithmetic.</param>
+    /// <param name="declared">Whether declaration binding preserved the evaluator.</param>
     /// <returns>Calculation slot or a negative value for unsupported arithmetic.</returns>
-    private int BindOrderStep<T>(string name, ReadOnlySpan<string> names, SqlBinaryReader<T> expression)
+    private int BindOrderStep<T>(string name, ReadOnlySpan<string> names, SqlBinaryReader<T> expression, bool declared)
     {
         for (var i = 0; i < names.Length; i++)
         {
@@ -116,7 +152,7 @@ internal sealed partial class SqlVectorizedPlan
         }
 
         _steps ??= [];
-        return BindCalculation(expression, 0);
+        return BindCalculation(expression, 0, declared);
     }
 
     /// <summary>Resolves an additional key on demand for primary peers.</summary>

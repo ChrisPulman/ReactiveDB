@@ -41,11 +41,17 @@ internal sealed partial class SqlComputedBatch : IDisposable
     /// <param name="steps">Operand and operator descriptors.</param>
     /// <param name="outputs">Result indices.</param>
     /// <param name="mode">Kernel mode.</param>
-    internal SqlComputedBatch(List<SqlVectorizedPlan.Calculation> steps, int[] outputs, VectorExecution mode)
+    /// <param name="fixedSlots">Number of decimal result buffers.</param>
+    internal SqlComputedBatch(List<SqlVectorizedPlan.Calculation> steps, int[] outputs, VectorExecution mode, int fixedSlots)
     {
         _steps = steps;
         _outputs = outputs;
         _mode = mode;
+        if (fixedSlots != 0)
+        {
+            _decimals = ArrayPool<decimal>.Shared.Rent(fixedSlots * Capacity);
+        }
+
         _values = ArrayPool<double>.Shared.Rent(steps.Count * Capacity);
         _valid = ArrayPool<ulong>.Shared.Rent(steps.Count * Words);
     }
@@ -53,6 +59,11 @@ internal sealed partial class SqlComputedBatch : IDisposable
     /// <summary>Clears all query-local data before returning the rented buffers.</summary>
     public void Dispose()
     {
+        if (_decimals is not null)
+        {
+            ArrayPool<decimal>.Shared.Return(_decimals, clearArray: true);
+        }
+
         if (_widened is not null)
         {
             ArrayPool<double>.Shared.Return(_widened, clearArray: true);
@@ -79,18 +90,30 @@ internal sealed partial class SqlComputedBatch : IDisposable
             return null;
         }
 
+        if (_steps[step].Fixed is { } shape)
+        {
+            return _decimals![(shape.Slot * Capacity) + physical];
+        }
+
         var bits = BitConverter.DoubleToInt64Bits(_values[(step * Capacity) + physical]);
         return SqlVectorizedPlan.Box(bits, _steps[step].Kind!.Value);
     }
 
     /// <summary>Reads an unboxed computed ordering key from the current batch.</summary>
-    /// <param name="step">Zero-based calculation index.</param>
+    /// <param name="step">Instruction index, complemented for the low word of a wide decimal.</param>
     /// <param name="physical">Physical source row position.</param>
-    /// <returns>Validity and signed integer or raw IEEE double bits, with zero bits for SQL null.</returns>
+    /// <returns>Validity and comparison bits, with zero bits for SQL null.</returns>
     internal (bool Valid, long Bits) OrderKey(int step, int physical)
     {
-        var valid = IsValid(step, physical);
-        return (valid, valid ? BitConverter.DoubleToInt64Bits(_values[(step * Capacity) + physical]) : 0L);
+        var index = step < 0 ? ~step : step;
+        if (!IsValid(index, physical))
+        {
+            return (false, 0L);
+        }
+
+        return _steps[index].Fixed is { } shape
+            ? (true, shape.Key(_decimals![(shape.Slot * Capacity) + physical], step < 0))
+            : (true, BitConverter.DoubleToInt64Bits(_values[(index * Capacity) + physical]));
     }
 
     /// <summary>Evaluates non-throwing arithmetic in physical order and intersects operand validity.</summary>
@@ -119,9 +142,11 @@ internal sealed partial class SqlComputedBatch : IDisposable
 
             if (step.Kind == SqlVectorizedKind.Double)
             {
-                var left = Promote(step.Left, values, false);
-                var right = Promote(step.Right, values, left.Overlaps(values));
-                SqlComputedKernel.Evaluate(left, right, values, step.Operation, _mode);
+                Floating(step, values, mask);
+            }
+            else if (step.Kind is null)
+            {
+                Decimals(step, count, mask);
             }
             else if (step.Operation is "//" or "%")
             {
