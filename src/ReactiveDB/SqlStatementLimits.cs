@@ -21,6 +21,9 @@ internal sealed record SqlStatementLimits
     /// <summary>Gets the optional precision override.</summary>
     internal SqlBigNumberLimit? BigNumber { get; init; }
 
+    /// <summary>Gets the maximum retained rows per supported buffering operator.</summary>
+    internal int BufferRows { get; init; } = int.MaxValue;
+
     /// <summary>Gets the last permitted recursive generation.</summary>
     internal int Iterations { get; init; } = 1_000_000;
 
@@ -29,6 +32,70 @@ internal sealed record SqlStatementLimits
 
     /// <summary>Gets the cumulative logical byte limit.</summary>
     internal int Bytes { get; init; } = 268_435_456;
+
+    /// <summary>Buffers one input, stopping before the first row beyond the configured limit.</summary>
+    /// <typeparam name="T">Retained element type.</typeparam>
+    /// <param name="source">Input stream.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Completed buffer in encounter order.</returns>
+    internal async ValueTask<List<T>> CollectAsync<T>(IAsyncEnumerable<T> source, CancellationToken token)
+    {
+        var rows = new List<T>();
+        await using var cursor = source.GetAsyncEnumerator(token);
+        while (await cursor.MoveNextAsync().ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            CheckBuffer(rows.Count + 1L);
+            rows.Add(cursor.Current);
+        }
+
+        return rows;
+    }
+
+    /// <summary>Inserts a distinct key without charging duplicate probes at capacity.</summary>
+    /// <typeparam name="T">Physical key type.</typeparam>
+    /// <param name="keys">Retained keys.</param>
+    /// <param name="key">Candidate key.</param>
+    /// <returns>Whether a new key was inserted.</returns>
+    internal bool Retain<T>(HashSet<T> keys, T key)
+    {
+        if (keys.Count < BufferRows)
+        {
+            return keys.Add(key);
+        }
+
+        if (!keys.Contains(key))
+        {
+            CheckBuffer(keys.Count + 1L);
+        }
+
+        return false;
+    }
+
+    /// <summary>Checks a dictionary only when a new key would exceed its capacity.</summary>
+    /// <typeparam name="TKey">Physical key type.</typeparam>
+    /// <typeparam name="TValue">Stored value type.</typeparam>
+    /// <param name="entries">Retained keys.</param>
+    /// <param name="key">Candidate key.</param>
+    internal void CheckKey<TKey, TValue>(Dictionary<TKey, TValue> entries, TKey key)
+        where TKey : notnull
+    {
+        if (entries.Count >= BufferRows && !entries.ContainsKey(key))
+        {
+            CheckBuffer(entries.Count + 1L);
+        }
+    }
+
+    /// <summary>Checks capacity before retaining a row or batch.</summary>
+    /// <param name="retained">Number of row positions required after retention.</param>
+    /// <exception cref="InvalidOperationException">The operator has filled its configured buffer.</exception>
+    internal void CheckBuffer(long retained)
+    {
+        if (retained > BufferRows)
+        {
+            throw new InvalidOperationException("Query operator exceeded buffer_max_rows.");
+        }
+    }
 
     /// <summary>Temporarily installs a captured limit and restores the previous flow on exit.</summary>
     internal readonly record struct Scope : IDisposable

@@ -176,11 +176,8 @@ internal static class SqlGrammar
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
-    /// <summary>Finds aggregate openings and skips quoted literals.</summary>
-    private static readonly Regex ReductionStart = new(
-        """(?:"(?:[^"]|"")*")|'(?:[^']|'')*'|\b(?:grouping_id|grouping|percentile_cont|percentile_disc|""" + AggregateNames + @")\s*\(",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+    /// <summary>Reuses the aggregate registry for allocation-free lookups of function names in projections.</summary>
+    private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> ReductionLookup = Reductions.GetAlternateLookup<ReadOnlySpan<char>>();
 
     /// <summary>Characters that can begin a quoted region or separate nested SQL fields.</summary>
     private static readonly SearchValues<char> Delimiters = SearchValues.Create("'\"()[]{},");
@@ -269,15 +266,29 @@ internal static class SqlGrammar
     /// <returns>Whether a group binding is needed.</returns>
     internal static bool HasReduction(string expression)
     {
-        foreach (var match in ReductionStart.EnumerateMatches(expression))
+        var text = expression.AsSpan();
+        while (true)
         {
-            if (expression[match.Index] is not ('\'' or '\"'))
+            var next = text.IndexOfAny('(', '\'', '"');
+            if (next < 0)
+            {
+                return false;
+            }
+
+            var marker = text[next];
+            var prefix = text[..next];
+            text = text[(next + 1)..];
+            if (marker != '(')
+            {
+                // Consecutive escaped quotes end one pair and immediately start the next.
+                var end = text.IndexOf(marker);
+                text = text[(end + 1)..];
+            }
+            else if (SqlColumnCalls.IsReductionName(prefix.TrimEnd(), ReductionLookup))
             {
                 return true;
             }
         }
-
-        return false;
     }
 
     /// <summary>Validates an integer parameter before enumeration.</summary>

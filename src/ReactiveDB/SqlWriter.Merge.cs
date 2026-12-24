@@ -43,7 +43,7 @@ internal sealed partial class SqlWriter<TKey, TRow>
             batch.Add(clause, Filter(clause.Condition, scope), create);
         }
 
-        var rows = await relation.Input.Rows.ToArrayAsync(token).ConfigureAwait(false);
+        var rows = await SqlStatementLimits.Active.CollectAsync(relation.Input.Rows, token).ConfigureAwait(false);
         var source = new SqlMergeSource<TRow>(rows, join, predicate, token);
         if (join.Key(condition, columns) is { } key)
         {

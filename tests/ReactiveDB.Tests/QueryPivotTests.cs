@@ -19,6 +19,23 @@ public sealed class QueryPivotTests
     /// <summary>The added category aggregate value.</summary>
     private const decimal Three = 3M;
 
+    /// <summary>Replaying a deferred pivot starts with a fresh domain and a fresh key budget.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ReplayIsolatesDiscoveredLabels()
+    {
+        using var scope = new SqlStatementLimits.Scope(new() { BufferRows = 1 });
+        var row = new Dictionary<string, object?> { ["k"] = "a" };
+        var rows = new[] { row }.ToAsyncEnumerable();
+        var syntax = SqlPivotSyntax.Parse("PIVOT events ON k")!;
+        var query = new SqlPivot(syntax, new(["k"], rows)).Bind(default).Rows;
+        var first = await query.SingleAsync();
+        row["k"] = "b";
+        var second = await query.SingleAsync();
+        await Assert.That(string.Join(',', first.Keys)).IsEqualTo("a");
+        await Assert.That(string.Join(',', second.Keys)).IsEqualTo("b");
+    }
+
     /// <summary>Re-execution discovers added and removed categories instead of retaining a prepared schema.</summary>
     /// <returns>Test completion.</returns>
     [Test]

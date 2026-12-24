@@ -55,7 +55,7 @@ internal sealed partial class SqlVectorizedPlan
             }
 
             var seen = _key < 0 ? column.Ungrouped : TextDistinctGroup(keys, column, row);
-            _ = seen.Add(value);
+            _ = SqlReductionBudget.Add(seen, value, column.Budget);
         }
     }
 

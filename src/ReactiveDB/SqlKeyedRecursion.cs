@@ -43,8 +43,9 @@ internal static class SqlKeyedRecursion
             var iteration = 0L;
             do
             {
+                budget.BeginGeneration();
                 await FoldAsync(seed.Names, input, index, candidates, budget, iteration, cancellationToken).ConfigureAwait(false);
-                Advance(index, working, candidates, defer, cancellationToken);
+                Advance(index, working, candidates, defer, budget, cancellationToken);
                 input = step;
                 iteration++;
             }
@@ -52,7 +53,7 @@ internal static class SqlKeyedRecursion
 
             if (defer)
             {
-                index.Publish(null, cancellationToken);
+                index.Publish(null, budget, cancellationToken);
             }
 
             foreach (var row in index.Rows)
@@ -109,13 +110,14 @@ internal static class SqlKeyedRecursion
     /// <param name="working">Rows visible to the recursive step.</param>
     /// <param name="candidates">Raw UNION ALL candidates, if requested.</param>
     /// <param name="defer">Publish only after the last iteration.</param>
+    /// <param name="budget">Shared recursive limits.</param>
     /// <param name="token">Statement cancellation.</param>
-    private static void Advance(SqlRecursiveIndex index, List<Row> working, List<Row>? candidates, bool defer, CancellationToken token)
+    private static void Advance(SqlRecursiveIndex index, List<Row> working, List<Row>? candidates, bool defer, SqlRecursionBudget budget, CancellationToken token)
     {
         working.Clear();
         if (!defer)
         {
-            index.Publish(candidates is null ? working : null, token);
+            index.Publish(candidates is null ? working : null, budget, token);
         }
 
         if (candidates is null)
@@ -151,8 +153,8 @@ internal static class SqlKeyedRecursion
             token.ThrowIfCancellationRequested();
             var row = cursor.Current;
             budget.Charge(names, row, iteration, token);
-            index.Add(row);
-            candidates?.Add(row);
+            index.Add(row, budget);
+            budget.Stage(candidates, row);
         }
     }
 }

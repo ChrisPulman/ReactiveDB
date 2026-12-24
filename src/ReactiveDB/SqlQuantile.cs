@@ -145,6 +145,11 @@ internal sealed class SqlQuantile
         return new(operation, read(0));
     }
 
+    /// <summary>Tests whether a newly accepted value grows the sample.</summary>
+    /// <param name="count">Number of accepted values including this one.</param>
+    /// <returns>True for exact samples and unfilled reservoirs.</returns>
+    internal bool Retains(long count) => _limit == 0 || count <= _limit;
+
     /// <summary>Creates independent state for a group, list or window.</summary>
     /// <param name="capacity">Known input size or zero.</param>
     /// <returns>Empty observation buffer.</returns>

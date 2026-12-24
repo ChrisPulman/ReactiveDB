@@ -18,6 +18,9 @@ internal sealed class SqlIntegerSetSlots(int width, IEqualityComparer<object?[]>
     /// <summary>Represents null outside the integer range.</summary>
     private const long Null = long.MinValue;
 
+    /// <summary>Statement budget for distinct keys.</summary>
+    private readonly SqlStatementLimits _limits = SqlStatementLimits.Active;
+
     /// <summary>Compact single-component slots.</summary>
     private Dictionary<long, int>? _single = enabled && width == 1 ? new() : null;
 
@@ -41,6 +44,7 @@ internal sealed class SqlIntegerSetSlots(int width, IEqualityComparer<object?[]>
     {
         if (_single is not null && TryEncode(key[0], out var first))
         {
+            _limits.CheckKey(_single, first);
             ref var slot = ref CollectionsMarshal.GetValueRefOrAddDefault(_single, first, out exists);
             if (!exists)
             {
@@ -52,6 +56,7 @@ internal sealed class SqlIntegerSetSlots(int width, IEqualityComparer<object?[]>
 
         if (_pair is not null && TryEncode(key[0], out first) && TryEncode(key[1], out var second))
         {
+            _limits.CheckKey(_pair, (first, second));
             ref var slot = ref CollectionsMarshal.GetValueRefOrAddDefault(_pair, (first, second), out exists);
             if (!exists)
             {
@@ -62,6 +67,7 @@ internal sealed class SqlIntegerSetSlots(int width, IEqualityComparer<object?[]>
         }
 
         var index = _general ?? Promote();
+        _limits.CheckKey(index, key);
         ref var generalSlot = ref CollectionsMarshal.GetValueRefOrAddDefault(index, key, out exists);
         if (!exists)
         {

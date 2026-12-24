@@ -30,6 +30,8 @@ internal sealed class SqlJoinBuffer(IEqualityComparer<object> comparer, bool pre
     /// <returns>Build completion.</returns>
     internal async ValueTask BuildAsync(IAsyncEnumerable<Row> source, Func<Row, object> key, CancellationToken token)
     {
+        var limits = SqlStatementLimits.Active;
+        long retained = 0;
         await using var cursor = source.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
@@ -37,12 +39,16 @@ internal sealed class SqlJoinBuffer(IEqualityComparer<object> comparer, bool pre
             var row = cursor.Current;
             if (key(row) is { } value)
             {
+                retained++;
+                limits.CheckBuffer(retained);
                 Index.Add(value, token);
                 Rows.Add(row);
             }
-            else
+            else if (_nulls is not null)
             {
-                _nulls?.Add(row);
+                retained++;
+                limits.CheckBuffer(retained);
+                _nulls.Add(row);
             }
         }
 

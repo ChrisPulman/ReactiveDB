@@ -62,14 +62,15 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
 
     /// <summary>Publishes every member before testing for convergence.</summary>
     /// <param name="members">Participating relations.</param>
+    /// <param name="budget">Shared recursive limits.</param>
     /// <param name="token">Reader cancellation.</param>
     /// <returns>Whether any relation has work remaining.</returns>
-    private static bool AdvanceAll(Member[] members, CancellationToken token)
+    private static bool AdvanceAll(Member[] members, SqlRecursionBudget budget, CancellationToken token)
     {
         var active = false;
         foreach (var member in members)
         {
-            member.Advance(token);
+            member.Advance(budget, token);
             active |= member.Working.Count != 0;
         }
 
@@ -88,13 +89,14 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
         do
         {
             cancellationToken.ThrowIfCancellationRequested();
+            budget.BeginGeneration();
             for (var i = 0; i < members.Length; i++)
             {
                 var member = members[i];
                 await foreach (var row in member.Input.WithCancellation(cancellationToken).ConfigureAwait(false))
                 {
                     budget.Charge(plans[i].Seed.Names, row, iteration, cancellationToken);
-                    if (member.Accept(row) && i == index)
+                    if (member.Accept(row, budget) && i == index)
                     {
                         yield return row;
                     }
@@ -103,11 +105,11 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
 
             iteration++;
         }
-        while (AdvanceAll(members, cancellationToken));
+        while (AdvanceAll(members, budget, cancellationToken));
 
         if (members[index].Index is { } result)
         {
-            result.Publish(null, cancellationToken);
+            result.Publish(null, budget, cancellationToken);
             foreach (var row in result.Rows)
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -152,19 +154,20 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
         private List<Row> Next { get; } = [];
 
         /// <summary>Publishes the completed generation once all steps have finished reading.</summary>
+        /// <param name="budget">Shared recursive limits.</param>
         /// <param name="token">Statement cancellation.</param>
-        internal void Advance(CancellationToken token)
+        internal void Advance(SqlRecursionBudget budget, CancellationToken token)
         {
             Working.Clear();
             if (!plan.All && Index is not null)
             {
-                Index.Publish(Working, token);
+                Index.Publish(Working, budget, token);
             }
             else
             {
                 if (plan.History)
                 {
-                    Index?.Publish(null, token);
+                    Index?.Publish(null, budget, token);
                 }
 
                 Working.AddRange(Next);
@@ -176,26 +179,27 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
 
         /// <summary>Stores an accepted row for the next generation.</summary>
         /// <param name="row">Proposed row.</param>
+        /// <param name="budget">Shared recursive limits.</param>
         /// <returns>Whether to stream this row immediately.</returns>
-        internal bool Accept(Row row)
+        internal bool Accept(Row row, SqlRecursionBudget budget)
         {
             if (Index is not null)
             {
-                Index.Add(row);
+                Index.Add(row, budget);
                 if (plan.All)
                 {
-                    Next.Add(row);
+                    budget.Stage(Next, row);
                 }
 
                 return false;
             }
 
-            if (Seen is not null && !Seen.Add(row))
+            if (Seen is not null && !budget.Admit(Seen, row))
             {
                 return false;
             }
 
-            Next.Add(row);
+            budget.Stage(Next, row);
             return true;
         }
     }

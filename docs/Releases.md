@@ -2,7 +2,7 @@
 
 Use **Actions → BuildDeploy → Run workflow** on the default branch. Pushes and pull requests only run verification.
 
-Each release uses one version for all 11 packages under `src`. The package IDs are `ReactiveDB`, `ReactiveDB.Relational`, `ReactiveDB.Sqlite`, `ReactiveDB.SqlServer`, `ReactiveDB.PostgreSql`, `ReactiveDB.MySql`, `ReactiveDB.Excel`, `ReactiveDB.Avro`, `ReactiveDB.Orc`, `ReactiveDB.Iceberg` and `ReactiveDB.DeltaLake`. Each package has a `.nupkg` and a `.snupkg`, giving 22 archives in the release.
+Each release uses one version for all 12 packages under `src`. The package IDs are `ReactiveDB`, `ReactiveDB.Relational`, `ReactiveDB.Sqlite`, `ReactiveDB.SqlServer`, `ReactiveDB.PostgreSql`, `ReactiveDB.MySql`, `ReactiveDB.Excel`, `ReactiveDB.Avro`, `ReactiveDB.Orc`, `ReactiveDB.Http`, `ReactiveDB.Iceberg` and `ReactiveDB.DeltaLake`. Each package has a `.nupkg` and a `.snupkg`, giving 24 archives in the release.
 
 Before building, the version job checks the selected commit’s tracked C# projects under `src` and the solution independently against `scripts/ReleasePackages.cs`. When adding a library, include it in `ReactiveDB.slnx` and add its package ID and dependencies to the catalog in publication order. Pull requests run the same inventory checks using a trial patch candidate version. The sign, NuGet publish and GitHub release jobs each check their own download against the full catalog and list the filenames in the run summary. A missing, empty or unexpected archive stops that job before it signs, uploads or tags anything.
 

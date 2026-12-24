@@ -13,6 +13,9 @@ internal sealed class SqlIntegerSetLanes(int width)
     /// <summary>Key components in the inline pair.</summary>
     private const int PairWidth = 2;
 
+    /// <summary>Statement budget for retained rows.</summary>
+    private readonly SqlStatementLimits _limits = SqlStatementLimits.Active;
+
     /// <summary>Stores single-lane keys inline.</summary>
     private readonly HashSet<(bool Valid, long Bits)>? _single = width == 1 ? [] : null;
 
@@ -24,6 +27,9 @@ internal sealed class SqlIntegerSetLanes(int width)
 
     /// <summary>Provides reusable value and validity storage for wider rows.</summary>
     private readonly long[]? _scratch = width > PairWidth ? new long[width + ((width - 1) / IntegerBatch.BitsPerWord) + 1] : null;
+
+    /// <summary>Combined count for inline keys, including separately stored nulls.</summary>
+    private int _retained;
 
     /// <summary>Stores single text keys directly, including null.</summary>
     private HashSet<string?>? _strings;
@@ -103,7 +109,7 @@ internal sealed class SqlIntegerSetLanes(int width)
     {
         if (_strings is not null)
         {
-            return _strings.Add(_value);
+            return Retain(_strings, _value);
         }
 
         for (var i = 0; i < Key.Length; i++)
@@ -116,12 +122,12 @@ internal sealed class SqlIntegerSetLanes(int width)
 
         if (_single is not null)
         {
-            return _numbers is not null && Key[0].Valid ? _numbers.Add(Key[0].Bits) : _single.Add(Key[0]);
+            return _numbers is not null && Key[0].Valid ? Retain(_numbers, Key[0].Bits) : Retain(_single, Key[0]);
         }
 
         if (_pair is not null)
         {
-            return _pair.Add((Key[0], Key[1]));
+            return Retain(_pair, (Key[0], Key[1]));
         }
 
         var scratch = _scratch!;
@@ -151,6 +157,27 @@ internal sealed class SqlIntegerSetLanes(int width)
 
         _ = numbers.Add(bits);
         return bits;
+    }
+
+    /// <summary>Charges each distinct inline row once across the physical sets.</summary>
+    /// <typeparam name="T">Physical key type.</typeparam>
+    /// <param name="keys">Inline key storage.</param>
+    /// <param name="key">Candidate key.</param>
+    /// <returns>Whether the candidate is new.</returns>
+    private bool Retain<T>(HashSet<T> keys, T key)
+    {
+        if (_retained >= _limits.BufferRows && !keys.Contains(key))
+        {
+            _limits.CheckBuffer(_retained + 1L);
+        }
+
+        if (!keys.Add(key))
+        {
+            return false;
+        }
+
+        _retained++;
+        return true;
     }
 
     /// <summary>Reuses only exact, previously established representatives across composite probes.</summary>

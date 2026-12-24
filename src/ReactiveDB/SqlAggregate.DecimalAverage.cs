@@ -10,6 +10,42 @@ internal sealed partial class SqlAggregate<T>
     /// <summary>State for one aggregate.</summary>
     private partial struct State
     {
+        /// <summary>Accumulates an accepted scalar, sharing retained slots across groups.</summary>
+        /// <param name="item">Bound operation.</param>
+        /// <param name="value">Accepted input.</param>
+        /// <param name="row">Input row.</param>
+        /// <param name="compare">SQL comparator.</param>
+        /// <param name="budget">Shared reduction counter.</param>
+        private void AddAccepted(in Projection item, object? value, T row, Comparison<object?> compare, SqlReductionBudget? budget)
+        {
+            var operation = item.Operation;
+            var mode = operation == ModeOperation;
+            var modeBudget = item.Distinct ? null : budget;
+            if (!mode)
+            {
+                budget?.ReserveValue(item.Distinct, item.Quantile, Count);
+                modeBudget = null;
+            }
+
+            if (item.Terms is not null)
+            {
+                var ordered = (SqlOrderedValues<T>)(Selected ??= new SqlOrderedValues<T>(item.Terms, mode));
+                ordered.Add(row, value, item.CollectsOrder, operation == LastOperation, modeBudget);
+            }
+            else if (mode)
+            {
+                ((SqlMode)(Selected ??= new SqlMode())).Add(value!, modeBudget);
+            }
+            else if (item.IsDispersion)
+            {
+                ((SqlDispersion)(Selected ??= new SqlDispersion())).Add(value!, Count);
+            }
+            else
+            {
+                AddUnordered(item, value, compare);
+            }
+        }
+
         /// <summary>Accumulates numeric or order statistics.</summary>
         /// <param name="item">Projection.</param>
         /// <param name="value">Input.</param>
@@ -19,10 +55,6 @@ internal sealed partial class SqlAggregate<T>
             if (item.Operation == SqlApproxDistinct.Name)
             {
                 ((SqlApproxDistinct)(Selected ??= new SqlApproxDistinct())).Add(value!);
-            }
-            else if (item.Operation == SqlEntropy.Name)
-            {
-                ((SqlEntropy)(Selected ??= new SqlEntropy())).Add(value!);
             }
             else if (item.Operation == SqlDecimalAverage.Name)
             {

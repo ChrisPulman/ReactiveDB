@@ -37,6 +37,7 @@ internal static class SqlSampling
     internal static async ValueTask<List<T>> CollectAsync<T>(IAsyncEnumerable<T> source, int count, long? seed, CancellationToken token)
     {
         var random = new SqlSampleRandom(seed);
+        var limits = SqlStatementLimits.Active;
         var rows = new List<T>();
         long seen = 0;
         await using var cursor = source.GetAsyncEnumerator(token);
@@ -46,6 +47,7 @@ internal static class SqlSampling
             seen++;
             if (rows.Count < count)
             {
+                limits.CheckBuffer(rows.Count + 1L);
                 rows.Add(cursor.Current);
             }
             else
@@ -147,11 +149,7 @@ internal static class SqlSampling
     private static IAsyncEnumerable<T> Percentage<T>(IAsyncEnumerable<T> source, string method, Group size, long? seed, CancellationToken token)
     {
         const int chunk = 2048;
-        if (!decimal.TryParse(size.ValueSpan, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var percent) || percent > Hundred)
-        {
-            throw new FormatException("Sample percentage must be between zero and 100.");
-        }
-
+        var percent = SqlPercentage.Parse(size.ValueSpan);
         var block = method switch
         {
             "" or "SYSTEM" => chunk,
@@ -164,19 +162,19 @@ internal static class SqlSampling
             0 => AsyncEnumerable.Empty<T>(),
             Hundred => source,
             _ when block == 0 => Fraction(source, percent, seed, token),
-            _ => Stream(source, (double)percent / Hundred, block, seed, token),
+            _ => Stream(source, SqlPercentage.Threshold(percent), block, seed, token),
         };
     }
 
     /// <summary>Streams independent row or block decisions with constant state.</summary>
     /// <typeparam name="T">Input row.</typeparam>
     /// <param name="source">Rows to sample.</param>
-    /// <param name="probability">Inclusion probability.</param>
+    /// <param name="threshold">Binary inclusion boundary.</param>
     /// <param name="block">Number of rows per draw.</param>
     /// <param name="seed">Optional seed.</param>
     /// <param name="token">Enumeration cancellation.</param>
     /// <returns>Sampled rows.</returns>
-    private static async IAsyncEnumerable<T> Stream<T>(IAsyncEnumerable<T> source, double probability, int block, long? seed, [EnumeratorCancellation] CancellationToken token = default)
+    private static async IAsyncEnumerable<T> Stream<T>(IAsyncEnumerable<T> source, UInt128 threshold, int block, long? seed, [EnumeratorCancellation] CancellationToken token = default)
     {
         var random = new SqlSampleRandom(seed);
         var remaining = 0;
@@ -186,7 +184,7 @@ internal static class SqlSampling
             token.ThrowIfCancellationRequested();
             if (remaining == 0)
             {
-                keep = random.NextDouble() < probability;
+                keep = random.Include(threshold);
                 remaining = block;
             }
 
@@ -224,16 +222,20 @@ internal static class SqlSampling
     /// <returns>Uniform sample without replacement.</returns>
     private static async IAsyncEnumerable<T> Fraction<T>(IAsyncEnumerable<T> source, decimal percent, long? seed, [EnumeratorCancellation] CancellationToken token = default)
     {
-        var rows = await source.ToListAsync(token).ConfigureAwait(false);
-        var count = (int)decimal.Round(rows.Count * percent / Hundred, MidpointRounding.AwayFromZero);
+        using var rows = new SqlPercentageBuffer<T>();
+        await foreach (var item in source.WithCancellation(token).ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            rows.Add(item);
+        }
+
+        var count = SqlPercentage.Count(rows.Count, percent, true);
         var random = new SqlSampleRandom(seed);
         for (var index = 0; index < count; index++)
         {
             token.ThrowIfCancellationRequested();
             var pick = index + (int)random.Below(rows.Count - index);
-            var selected = rows[pick];
-            rows[pick] = rows[index];
-            yield return selected;
+            yield return rows.Take(index, pick);
         }
     }
 }

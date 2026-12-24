@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Runtime.InteropServices;
-
 namespace ReactiveDB;
 
 /// <summary>Grouped SUM, COUNT, MIN and MAX over integer key and value batches, with groups in first-appearance order.</summary>
@@ -15,6 +13,9 @@ internal sealed class Int64GroupedAggregate
 
     /// <summary>Capacity multiplier when the group states fill.</summary>
     private const int GrowthFactor = 2;
+
+    /// <summary>Limit captured for this reduction across all batches.</summary>
+    private readonly SqlStatementLimits _limits = SqlStatementLimits.Active;
 
     /// <summary>Slot of each non-null key.</summary>
     private readonly Dictionary<long, int> _slots = [];
@@ -150,8 +151,13 @@ internal sealed class Int64GroupedAggregate
             return _nullSlot;
         }
 
-        ref var slot = ref CollectionsMarshal.GetValueRefOrAddDefault(_slots, value, out var exists);
-        slot = exists ? slot : Create(value);
+        if (_slots.TryGetValue(value, out var slot))
+        {
+            return slot;
+        }
+
+        slot = Create(value);
+        _slots.Add(value, slot);
         return slot;
     }
 
@@ -161,6 +167,7 @@ internal sealed class Int64GroupedAggregate
     private int Create(long? key)
     {
         var slot = _keys.Count;
+        _limits.CheckBuffer(slot + 1L);
         if (slot == _states.Length)
         {
             Array.Resize(ref _states, slot * GrowthFactor);

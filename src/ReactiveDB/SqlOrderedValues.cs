@@ -60,14 +60,16 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms, bool
     /// <param name="value">Accepted argument.</param>
     /// <param name="collect">Whether all values are required.</param>
     /// <param name="last">Whether to retain the last endpoint.</param>
-    internal void Add(T row, object? value, bool collect, bool last)
+    /// <param name="modeBudget">Shared budget for ordered mode observations.</param>
+    internal void Add(T row, object? value, bool collect, bool last, SqlReductionBudget? modeBudget = null)
     {
         if (_frequencies is not null)
         {
-            _frequencies.Add(value!);
+            _frequencies.Add(value!, modeBudget);
             return;
         }
 
+        modeBudget?.Reserve();
         var slot = _keys.Count;
         foreach (var term in terms)
         {

@@ -58,3 +58,28 @@ approximate distinct count declares `BIGINT`, including for text input.
 These rules also apply to the corresponding window functions and typed
 list reductions when creating a table without any input rows. The declaration
 does not change the aggregate's definition of an empty result.
+
+## Pivoted reductions
+
+A fixed or discovered PIVOT repeats each bound measure declaration for every
+category in output order. For example, this creates a table with a BIGINT
+group key, a HUGEINT sum and a BIGINT count for each category, even when the
+input is empty.
+
+```sql
+CREATE TABLE sensor_readings (site BIGINT, kind VARCHAR, n INTEGER);
+CREATE TABLE sensor_totals AS
+PIVOT sensor_readings ON kind IN ('pulse', 'alarm')
+USING SUM(n) AS total, COUNT(*) AS samples GROUP BY site;
+DESCRIBE sensor_totals;
+```
+
+Changing from inferred storage to a known integer SUM declaration can change
+the CLR type returned by a subsequent query over the created table to Int128.
+Unknown measure types still use value inference when materialized.
+
+PIVOT compares group keys and categories using the text collation bound to
+each expression. An explicit category list cannot contain two values equal
+under that policy. UNPIVOT keeps comparison policies on carried fields and
+resolves one common policy per output value position. Incompatible explicit
+policies fail during binding, including for empty inputs.

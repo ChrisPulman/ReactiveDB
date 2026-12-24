@@ -19,7 +19,7 @@ internal static class SqlPercentLimit
     /// <param name="statement">Bound SELECT.</param>
     /// <returns>Fixed page and optional percentage page.</returns>
     /// <exception cref="FormatException">A count or percentage is outside the supported range.</exception>
-    internal static (int Limit, int Offset, Percentage? Percent, int PercentOffset) Resolve(Match statement)
+    internal static (long Limit, int Offset, Percentage? Percent, int PercentOffset) Resolve(Match statement)
     {
         var offset = statement.Groups["offset"];
         var skip = offset.Success ? Count(offset) : 0;
@@ -37,7 +37,7 @@ internal static class SqlPercentLimit
 
         if (!limit.Success || limit.ValueSpan.Equals("ALL", StringComparison.OrdinalIgnoreCase))
         {
-            return (int.MaxValue, skip, null, 0);
+            return (long.MaxValue, skip, null, 0);
         }
 
         if (!limit.ValueSpan.EndsWith("%", StringComparison.Ordinal))
@@ -48,12 +48,12 @@ internal static class SqlPercentLimit
         var percent = Parse(limit.ValueSpan[..^1].Trim());
         if (percent.Units == Whole)
         {
-            return (int.MaxValue, skip, null, 0);
+            return (long.MaxValue, skip, null, 0);
         }
 
         return percent.Units == 0 && percent.Fraction.Length == 0
             ? (0, skip, null, 0)
-            : (int.MaxValue, 0, percent, skip);
+            : (long.MaxValue, 0, percent, skip);
     }
 
     /// <summary>Counts every completed result and buffers only rows following the offset.</summary>
@@ -64,8 +64,8 @@ internal static class SqlPercentLimit
     /// <returns>The requested result page.</returns>
     internal static async IAsyncEnumerable<Row> Read(IAsyncEnumerable<Row> source, Percentage percent, int offset, [EnumeratorCancellation] CancellationToken token)
     {
-        var total = 0;
-        var rows = new List<Row>();
+        long total = 0;
+        using var rows = new SqlPercentageBuffer<Row>();
         await foreach (var row in source.WithCancellation(token).ConfigureAwait(false))
         {
             total = checked(total + 1);
@@ -75,11 +75,12 @@ internal static class SqlPercentLimit
             }
         }
 
-        var count = Math.Min(rows.Count, percent.Take(total));
+        var count = (int)Math.Min(rows.Count, percent.Take(total));
+        rows.KeepPrefix(count);
         for (var index = 0; index < count; index++)
         {
             token.ThrowIfCancellationRequested();
-            yield return rows[index];
+            yield return rows.Take(index, index);
         }
     }
 
@@ -122,9 +123,9 @@ internal static class SqlPercentLimit
     internal readonly record struct Percentage(int Units, string Fraction)
     {
         /// <summary>Multiplies from the least significant digit, keeping only the integer carry.</summary>
-        /// <param name="total">Cardinality before applying the offset.</param>
+        /// <param name="total">Cardinality bounded by the sum of the offset and retained suffix, each at most Int32.MaxValue.</param>
         /// <returns>Number of rows rounded down to a whole row.</returns>
-        internal int Take(int total)
+        internal long Take(long total)
         {
             const int radix = 10;
             long carry = 0;
@@ -134,7 +135,7 @@ internal static class SqlPercentLimit
                 carry = (carry + ((long)digit * total)) / radix;
             }
 
-            return (int)((((long)Units * total) + carry) / Whole);
+            return ((Units * total) + carry) / Whole;
         }
     }
 }

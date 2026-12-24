@@ -8,6 +8,9 @@ namespace ReactiveDB;
 /// <param name="indexed">Keep every distinct key when the endpoints cannot decide a match.</param>
 internal sealed class SqlMembership(bool indexed)
 {
+    /// <summary>Limit captured when building the membership index.</summary>
+    private readonly SqlStatementLimits _limits = SqlStatementLimits.Active;
+
     /// <summary>All non-null keys for equality searches.</summary>
     private readonly HashSet<object>? _keys = indexed ? new HashSet<object>(new SqlJoinKeys([], false)) : null;
 
@@ -32,7 +35,7 @@ internal sealed class SqlMembership(bool indexed)
 
         if (_keys is not null)
         {
-            _ = _keys.Add(value);
+            _ = _limits.Retain(_keys, value);
             return;
         }
 

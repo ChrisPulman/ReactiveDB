@@ -50,6 +50,29 @@ public sealed class SqlPointCursorTests
         await Assert.That(async () => await cursor.MoveNextAsync()).Throws<OperationCanceledException>();
     }
 
+    /// <summary>Cancellation of one enumeration cannot leak into a sibling or subsequent read.</summary>
+    /// <param name="cancelFirst">Cancel the original cursor or the additional one.</param>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task IsolateConsumerCancellationAsync(bool cancelFirst)
+    {
+        var database = await CreateAsync();
+        var query = database.Current.QuerySql(Query, CancellationToken.None);
+        using var source = new CancellationTokenSource();
+        await using var first = query.GetAsyncEnumerator(cancelFirst ? source.Token : default);
+        await using var second = query.GetAsyncEnumerator(cancelFirst ? default : source.Token);
+        await source.CancelAsync();
+        var canceled = cancelFirst ? first : second;
+        var live = cancelFirst ? second : first;
+        await Assert.That(async () => await canceled.MoveNextAsync()).Throws<OperationCanceledException>();
+        await Assert.That(await live.MoveNextAsync()).IsTrue();
+        await Assert.That(live.Current["id"]).IsEqualTo(ExistingKey);
+        await Assert.That(await live.MoveNextAsync()).IsFalse();
+        await Assert.That((await query.SingleAsync())["id"]).IsEqualTo(ExistingKey);
+    }
+
     /// <summary>Returns an empty sequence for a valid integral key absent from the captured table.</summary>
     /// <returns>Assertion completion.</returns>
     [Test]

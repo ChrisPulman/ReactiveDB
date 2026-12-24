@@ -26,6 +26,7 @@ public sealed class SqlNativeSettingsTests
             "SELECT name, value, input_type, scope, default_value FROM reactivedb_settings() ORDER BY name",
             [
                 ["bignum_max_digits", DefaultDigits, integer, Scope, DefaultDigits],
+                ["buffer_max_rows", int.MaxValue, integer, Scope, int.MaxValue],
                 ["recursive_max_bytes", bytes, integer, Scope, bytes],
                 ["recursive_max_iterations", iterations, integer, Scope, iterations],
                 ["recursive_max_rows", rows, integer, Scope, rows],
@@ -45,6 +46,23 @@ public sealed class SqlNativeSettingsTests
     [Arguments("SELECT current_setting('schema', 'schema')")]
     public async Task Arity(string sql) =>
         await Assert.That(async () => await new Database().Current.QuerySql(sql, CancellationToken.None).ToArrayAsync()).Throws<FormatException>();
+
+    /// <summary>Similar names must never resolve to a supported setting by prefix or length.</summary>
+    /// <param name="name">Misspelled setting.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("bignum_max_digitx")]
+    [Arguments("buffer_max_rowx")]
+    [Arguments("recursive_max_bytex")]
+    [Arguments("recursive_max_iterationx")]
+    [Arguments("recursive_max_rowx")]
+    [Arguments("schemx")]
+    [Arguments("search_patx")]
+    public async Task RejectsNearMatches(string name)
+    {
+        var sql = $"SELECT current_setting('{name}')";
+        await Assert.That(async () => await new Database().Current.QuerySql(sql, default).ToArrayAsync()).Throws<KeyNotFoundException>();
+    }
 
     /// <summary>Rejects nontext and unsupported setting names.</summary>
     /// <returns>Completion.</returns>
