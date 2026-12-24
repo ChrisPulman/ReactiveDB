@@ -104,6 +104,10 @@ The [ORC metadata reader](OrcMetadata.md) exposes writer information, type attri
 
 The [managed LZO1X reader](OrcInterchange.md#lzo-compression) validates each chunk independently within the existing ORC decoded limits. Tests include matched copies, malformed streams, nested values and an independent Apache ORC stripe with 512 nullable sensor records. LZO export remains open.
 
+### Avro indexed scans (R19)
+
+[Seekable Avro block indexes](AvroIndex.md) expose schema, codec, record counts and physical offsets. Physical and logical readers can select blocks, record ranges and ordered top-level fields across all four supported codecs. Skipped record prefixes and omitted fields are validated without constructing their record dictionaries. Indexing skips payloads and requires an unchanged file. SQL file scans and automatic table creation remain open.
+
 ### Ranked minimum and maximum
 
 R14 [ranked extrema](RankedExtrema.md) add list-valued MIN and MAX for
