@@ -28,7 +28,8 @@ internal static class AvroChecks
     {
         await AvroUnionChecks.VerifyAsync().ConfigureAwait(false);
 
-        if (!await AvroLogicalChecks.VerifyAsync().ConfigureAwait(false))
+        if (!await AvroLogicalChecks.VerifyAsync().ConfigureAwait(false)
+            || !await AvroResolutionChecks.VerifyAsync().ConfigureAwait(false))
         {
             return false;
         }

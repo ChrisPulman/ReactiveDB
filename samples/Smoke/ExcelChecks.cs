@@ -14,6 +14,11 @@ internal static class ExcelChecks
     /// <returns>Whether the worksheet contains the expected values.</returns>
     internal static async Task<bool> VerifyAsync()
     {
+        if (!await ExcelDefinedNameChecks.VerifyAsync().ConfigureAwait(false))
+        {
+            return false;
+        }
+
         await ExcelSheetChecks.VerifyAsync().ConfigureAwait(false);
 
         const string sheetName = "Smoke & data";

@@ -21,7 +21,7 @@ public static partial class AvroFile
             "timestamp-micros" => Timestamp(TicksPerMicrosecond, DateTimeKind.Utc),
             "local-timestamp-millis" => Timestamp(TimeSpan.TicksPerMillisecond, DateTimeKind.Unspecified),
             "local-timestamp-micros" => Timestamp(TicksPerMicrosecond, DateTimeKind.Unspecified),
-            "timestamp-nanos" or "local-timestamp-nanos" => new(static (source, token) => new AvroNanoseconds(Long(source, token)), static value => EncodeNanoseconds(value)),
+            "timestamp-nanos" or "local-timestamp-nanos" => CodecFor(ReadInt64, static value => new AvroNanoseconds(value), static value => EncodeNanoseconds(value)),
             _ => null,
         }
         : null;
@@ -30,8 +30,9 @@ public static partial class AvroFile
     /// <param name="ticksPerUnit">Number of ticks per encoded unit.</param>
     /// <param name="kind">Required CLR timestamp kind.</param>
     /// <returns>Conversions between the physical long and DateTime.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static Logical Timestamp(long ticksPerUnit, DateTimeKind kind) =>
-        new((source, token) => DecodeTimestamp(Long(source, token), ticksPerUnit, kind), value => EncodeTimestamp(value, ticksPerUnit, kind));
+        CodecFor(ReadInt64, value => DecodeTimestamp(value, ticksPerUnit, kind), value => EncodeTimestamp(value, ticksPerUnit, kind));
 
     /// <summary>Decodes an epoch-relative timestamp without overflow or precision loss.</summary>
     /// <param name="value">Physical timestamp count.</param>

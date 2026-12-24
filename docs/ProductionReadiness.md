@@ -46,6 +46,10 @@ within the wider R01–R24 review.
 streams, SQL stream queries, rooted files and both directions of COPY. IO-03
 remains open for broader CSV options and IO-09 for remote uploads.
 
+### Workbook definitions and adapter capabilities (R19)
+
+[Defined-name discovery](ExcelCapabilities.md#reading-a-defined-range) preserves workbook and local scopes, visibility and expressions. Static references can stream a single sheet-qualified absolute rectangle. Computed names and external references remain metadata only. The [interchange inventory](InterchangeInventory.md) links capability matrices for Excel, Avro, ORC and geospatial data. R19 remains open for SQL file scans, protocol coverage and the other listed gaps.
+
 ### Worksheet ranges (R19)
 
 [Excel range scans](ExcelRanges.md) support inclusive A1 rectangles and single cells on the first or a named worksheet. Missing cells and rows retain their coordinates. Value conversion is limited to selected cells and the scan stops at the final requested row. Typed scans decode temporal number formats and explicit ISO dates. General style rendering, formula evaluation and SQL workbook scans remain open.
@@ -287,7 +291,7 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 
 ## Recorded API evidence
 
-R19 [Avro interchange](AvroInterchange.md) resolves named record, enum and fixed references during streaming import and export. Opt-in logical readers and writers preserve dates, times, local and UTC timestamps through nanoseconds, UUIDs, durations, exact decimals and per-value scales. Existing APIs still expose the physical representation. [General unions](AvroInterchange.md#union-values) carry a branch index with their payload. Nullable pairs retain their unwrapped values. Reader-schema evolution remains open. Tests cover independent wire data, namespace isolation, recursive values up to 64 levels and named fields in Iceberg manifests. Compressed manifest tests use both matching and mixed Snappy and Zstandard codecs. Readers verify Snappy checksums and cap Zstandard windows and decoded blocks at 64 MiB.
+R19 [Avro interchange](AvroInterchange.md) resolves named record, enum and fixed references during streaming import and export. Opt-in logical readers and writers preserve dates, times, local and UTC timestamps through nanoseconds, UUIDs, durations, exact decimals and per-value scales. Existing APIs still expose the physical representation. [General unions](AvroInterchange.md#union-values) carry a branch index with their payload. Nullable pairs retain their unwrapped values. `ReadResolvedAsync` projects physical records into reader field order with aliases, promotions, defaults and union remapping. `ReadResolvedLogicalAsync` applies reader annotations to resolved values and defaults. Both resolution paths check precision and scale when matching two decimal schemas. Tests cover independent wire data, namespace isolation, recursive values up to 64 levels and named fields in Iceberg manifests. Compressed manifest tests use both matching and mixed Snappy and Zstandard codecs. Readers verify Snappy checksums and cap Zstandard windows and decoded blocks at 64 MiB.
 
 R19 now includes named CSV reader options, configurable COPY null markers, redacted conversion errors, signed decimal round trips, full JSON schema discovery and bounded compressed stream reads. [CSV recovery](CsvRecovery.md) allows SQL `read_csv` and `read_csv_auto` with `ignore_errors=true` to skip row-width and conversion failures. `null_padding` fills missing trailing fields. `rejects_limit` caps redacted callback diagnostics only. Malformed quoting remains fatal and reject tables remain unavailable. The [interchange inventory](InterchangeInventory.md) tracks the remaining gaps, including multi-file binding, reject tables and remote upload. R19 remains open.
 
@@ -349,6 +353,13 @@ multi-file pushdown.
 
 [Snapshot index seeks](SqliteIndexSeeks.md) support leading keys and inclusive ranges on explicit column indexes. Tests cover interior records, skipped branches, overflow payloads, cancellation and mixed storage classes. Automatic indexes, expression terms and custom collations remain outside this seek API. R19 remains open.
 
+### SQLite source diagnostics (R19)
+
+[Live diagnostics](SqliteDiagnostics.md) expose integrity checks, storage
+counters and scan plans for migration planning. They use the SQLite provider
+supplied by the application. They do not verify a migration or protect
+against concurrent changes between separate checks.
+
 ### Application table functions (R19)
 
 [Application table extensions](application-table-extensions.md) expose fixed-schema asynchronous readers through SQL after a bundle is loaded. Readers receive typed literal arguments and optional projection, comparison and limit hints. SQL rechecks the full predicate. The EXT-06 fixture compares pushdown settings and covers cancellation during a pending read. Dynamic binding, partition-local scan state and planner use of row estimates remain open under 19.4.3.
@@ -394,7 +405,7 @@ R14 [storage inspection](StorageInspection.md) adds queryable database size, che
 
 ### ORC row and column interchange (R19)
 
-The optional [ORC reader](OrcInterchange.md) decodes uncompressed, zlib, Snappy, LZO, LZ4 and Zstandard stripes. Coverage includes RLEv1 and all four RLEv2 modes, direct and dictionary strings, nullable nested values, exact decimal and timestamp components, stream boundaries and cancellation. `OrcReaderBenchmarks` measures scans of 13,000 integer rows. The installed-package smoke test reads an independent one-row fixture. The [Apache example check](OrcInterchange.md#independent-files) verifies four compressed files, including row-by-row comparison of equivalent LZ4 and Zstandard data. Root projection and row windows now skip unselected stream ranges and whole stripes. `OrcProjectionIoTests` verifies physical reads, and the independent file checks compare pages with full scans. Async metadata inspection skips stripe payloads. Column batches share projection and window logic with the row reader, with one slice per nonempty stripe intersection. `OrcBatchIoTests` verifies physical range selection and `OrcBatchBenchmarks` compares dictionary and column scans of 8,192 integers. R19 remains open for writing, nested field pruning, SQL integration and broader cross-writer validation.
+The optional [ORC reader](OrcInterchange.md) decodes uncompressed, zlib, Snappy, LZO, LZ4 and Zstandard stripes. Coverage includes RLEv1 and all four RLEv2 modes, direct and dictionary strings, nullable nested values, exact decimal and timestamp components, stream boundaries and cancellation. `OrcReaderBenchmarks` measures scans of 13,000 integer rows. The installed-package smoke test reads an independent one-row fixture. The [Apache example check](OrcInterchange.md#independent-files) verifies four compressed files, including row-by-row comparison of equivalent LZ4 and Zstandard data. Root projection and row windows now skip unselected stream ranges and whole stripes. `OrcProjectionIoTests` verifies physical reads, and the independent file checks compare pages with full scans. Async metadata inspection skips stripe payloads. Column batches share projection and window logic with the row reader, with one slice per nonempty stripe intersection. `OrcBatchIoTests` verifies physical range selection and `OrcBatchBenchmarks` compares dictionary and column scans of 8,192 integers. `OrcReadOptions.FieldPaths` now prunes unrequested struct children in rows and batches, including list elements and map values. Byte-range tests confirm the reader skips sibling streams and preserves required ancestors and keys. R19 remains open for SQL integration, broader writer coverage and cross-writer validation.
 
 ### Iceberg snapshot selection (R19)
 
@@ -462,6 +473,14 @@ side must fit in memory. SQL inner, left, right and full equality joins
 use the same compact duplicate chains for integer keys and switch to
 the SQL comparer for mixed keys. SQL still consumes individual probe
 rows. Columnar SQL input and disk spill remain open.
+
+### Bounded integer windows (R18)
+
+[Integer windows](IntegerWindows.md) compute row and valid counts, sums,
+averages and extrema over logical selections. Async windows carry state
+across batches and wait only for the requested following rows. This API
+does not change SQL planning. Automatic selection of this path for SQL
+window queries and broader operator coverage remain open.
 
 ### Boolean batches (R18)
 

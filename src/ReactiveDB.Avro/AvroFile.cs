@@ -77,7 +77,7 @@ public static partial class AvroFile
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(Stream source, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return ReadCoreAsync(source, false, cancellationToken);
+        return ReadCoreAsync(source, false, null, cancellationToken);
     }
 
     /// <summary>Reads records with recognized Avro logical types converted to their .NET representations.</summary>
@@ -87,18 +87,20 @@ public static partial class AvroFile
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadLogicalAsync(Stream source, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return ReadCoreAsync(source, true, cancellationToken);
+        return ReadCoreAsync(source, true, null, cancellationToken);
     }
 
     /// <summary>Streams decoded records from a validated source.</summary>
     /// <param name="source">Readable container stream.</param>
     /// <param name="logical">Whether to bind logical type annotations.</param>
+    /// <param name="readerSchema">Optional reader schema.</param>
     /// <param name="cancellationToken">Execution cancellation.</param>
     /// <returns>Decoded records.</returns>
     /// <exception cref="InvalidDataException">The container is malformed.</exception>
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadCoreAsync(
         Stream source,
         bool logical,
+        string? readerSchema,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var magic = new byte[4];
@@ -111,7 +113,12 @@ public static partial class AvroFile
         var first = new byte[1];
         var metadata = await ReadMetadataAsync(source, first, cancellationToken).ConfigureAwait(false);
         var codec = Codec(metadata);
-        var schema = Schema(metadata, logical);
+        var schema = Schema(metadata, logical && readerSchema is null);
+        if (readerSchema is not null)
+        {
+            schema = ResolveSchema(schema, readerSchema, logical);
+        }
+
         var sync = new byte[SyncBytes];
         await source.ReadExactlyAsync(sync, cancellationToken).ConfigureAwait(false);
         var nextSync = new byte[sync.Length];
@@ -135,7 +142,7 @@ public static partial class AvroFile
             for (long index = 0; index < count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                yield return Record(block, schema, 1, cancellationToken);
+                yield return (IReadOnlyDictionary<string, object?>)Value(block, schema, 0, cancellationToken)!;
             }
 
             if (block.Position != block.Length)
@@ -194,7 +201,7 @@ public static partial class AvroFile
     {
         if (codec == AvroCodec.None)
         {
-            return new(payload, false);
+            return ReadBlock(payload);
         }
 
         token.ThrowIfCancellationRequested();
@@ -246,6 +253,11 @@ public static partial class AvroFile
     private static object? Value(Stream source, Node schema, int depth, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        if (schema.Resolve is { } resolve)
+        {
+            return resolve(source, depth, token);
+        }
+
         if (schema.Branches is { } branches)
         {
             return UnionValue(source, branches, depth, token);
@@ -341,7 +353,7 @@ public static partial class AvroFile
                 throw new InvalidDataException("Avro array exceeds the entry limit.");
             }
 
-            using var block = sized ? new MemoryStream(Bytes(source, token), false) : null;
+            using var block = sized ? ReadBlock(Bytes(source, token)) : null;
             for (long index = 0; index < count; index++)
             {
                 result.Add(Value(block ?? source, items, depth, token));

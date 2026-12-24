@@ -21,7 +21,7 @@ public static partial class AvroFile
     /// <returns>Strict duration conversion, or null for an invalid annotation.</returns>
     private static Logical? DurationLogical(string kind, int size) =>
         kind == "fixed" && size == DurationBytes
-            ? new(static (source, token) => DecodeDuration(Fixed(source, DurationBytes, token)), EncodeDuration)
+            ? CodecFor(static (source, token) => Fixed(source, DurationBytes, token), static value => DecodeDuration(value), EncodeDuration)
             : null;
 
     /// <summary>Decodes independent little-endian unsigned duration components.</summary>
