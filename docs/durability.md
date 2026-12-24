@@ -85,6 +85,23 @@ Limitations:
 
 Each child wait and verification is bounded by 120 seconds. Run it locally with `dotnet run --file scripts/ProcessKillCrashTest.cs [-- <rounds> <seed>]`.
 
+### Schema recovery and SQL field scanning
+
+Reading a checkpoint reconstructs SQL tables from their stored column declarations. The [delimiter scanner](../src/ReactiveDB/SqlGrammar.cs) walks each declaration forward, skipping paired single and double quotes before interpreting commas and nesting. This removes a regex timeout from declaration splitting during integrity checks. The normal SQL validation, list depth limit and drill deadlines still apply.
+
+The [scanner tests](../tests/ReactiveDB.Tests/SqlDelimiterTests.cs) cover the declaration used by the process-kill workload, nested expressions, quoted punctuation and malformed input boundaries. A Windows x64 run with seed 326 completed all 40 rounds on each framework. The .NET 10 run verified 180 acknowledged commits and 85 published copies. The .NET 11 run verified 201 acknowledged commits and 97 published copies. Counts vary with scheduling. These checks cover process termination with the operating-system cache intact.
+
+[Microbenchmarks](../benchmarks/ReactiveDB.Benchmarks/SqlDelimiterBenchmarks.cs) measured the splitter separately from file access. Each cell reports the median of 21 local Release samples of 10,000 calls after five warmups, with tiered compilation disabled. Allocations are managed bytes per call on the calling thread.
+
+| Framework | Input | Previous time | Scanner time | Previous bytes | Scanner bytes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| .NET 10 | Two-column declaration | 589.3 ns | 96.2 ns | 304 | 160 |
+| .NET 11 | Two-column declaration | 526.3 ns | 92.2 ns | 304 | 160 |
+| .NET 10 | Five expressions | 4,404.8 ns | 979.5 ns | 632 | 536 |
+| .NET 11 | Five expressions | 3,815.2 ns | 807.7 ns | 632 | 536 |
+| .NET 10 | First nested field | 909.5 ns | 106.6 ns | 0 | 0 |
+| .NET 11 | First nested field | 852.1 ns | 104.7 ns | 0 | 0 |
+
 ## Qualifying another environment
 
 Run interruption experiments only on an isolated, disposable fixture with its own storage and an independent observer. Never interrupt a shared host, use a production volume, or use production data. Record the package commit, operating system, filesystem and mount options, storage device and cache policy, and whether the subject was a guest or physical machine. Stopping a guest exercises virtual storage recovery, but it cannot establish what happens when the host device loses power.

@@ -26,6 +26,10 @@ remains an error. Tests distinguish null unions from null payloads and check
 nested promotion, empty result schemas, journal replay and checkpoint recovery.
 R14 remains open for the outstanding query conformance cases.
 
+[Schema recovery](durability.md#schema-recovery-and-sql-field-scanning) uses a
+forward scan for quoted and nested field separators. Windows x64 passed 40
+process-kill rounds per framework. Cross-platform verification remains open.
+
 The transaction review adds [opt-in write retries](WriteRetries.md) for TXN-13.
 Tests exercise concurrent publication, cancellation, retry exhaustion, durable
 reopen and failure after rename. The callback runs again only when its own
