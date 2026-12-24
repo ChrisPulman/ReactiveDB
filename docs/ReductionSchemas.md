@@ -48,3 +48,13 @@ The declared types of `running_total`, `sequence_number`, `previous_amount` and 
 The CTAS declaration describes the destination column. It is separate from the CLR carrier used while evaluating a SQL expression. For example, an ordinary numeric `SUM` or `AVG` expression can produce a `decimal` value during evaluation, while its CTAS column is declared as shown above. Creating the table applies its declared type to the stored result. Storing a `DOUBLE` can round large integers or decimal fractions. Use an explicit decimal cast around the aggregate when the destination needs a particular decimal scale.
 
 These rules require a known supported input declaration. An expression whose declaration cannot be resolved continues to use the normal observed-value inference rules. An empty or all-null expression with no known declaration falls back to `INTEGER`; an observed empty list without a known element type falls back to `INTEGER[]`. An explicit cast can supply a declaration when appropriate. See [SQL queries](Queries.md) and [window expressions](WindowExpressions.md) for query and frame behavior.
+
+## Additional statistical projections
+
+With a known numeric argument, product, compensated totals (`fsum`,
+`sumkahan`, `kahan_sum`), compensated mean (`favg`), geometric mean,
+skewness and kurtosis declare `DOUBLE`. Entropy declares `DOUBLE` and
+approximate distinct count declares `BIGINT`, including for text input.
+These rules also apply to the corresponding window functions and typed
+list reductions when creating a table without any input rows. The declaration
+does not change the aggregate's definition of an empty result.

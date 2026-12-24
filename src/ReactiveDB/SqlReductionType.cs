@@ -20,6 +20,8 @@ internal static class SqlReductionType
     private static readonly FrozenDictionary<string, string> Fixed = new Dictionary<string, string>(StringComparer.Ordinal)
     {
         ["COUNT"] = "BIGINT",
+        [SqlApproxDistinct.Name] = "BIGINT",
+        [SqlEntropy.Name] = Real,
         ["REGR_COUNT"] = "UINTEGER",
         ["COVAR_POP"] = Real,
         ["COVAR_SAMP"] = Real,
@@ -37,6 +39,7 @@ internal static class SqlReductionType
     /// <summary>Operations returning floating results for known numeric inputs.</summary>
     private static readonly FrozenSet<string> Floating = new[]
     {
+        "PRODUCT", "FSUM", "SUMKAHAN", "KAHAN_SUM", "FAVG", "GEOMEAN", "GEOMETRIC_MEAN", "SKEWNESS", "KURTOSIS", "KURTOSIS_POP",
         "AVG", "VAR_POP", "VARIANCE_POP", "VAR_SAMP", "VAR_SAMPLE", "VARIANCE", "STDDEV_POP", "STDDEV_SAMP", "STDDEV", "SEM",
     }.ToFrozenSet(StringComparer.Ordinal);
 
