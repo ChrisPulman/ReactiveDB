@@ -85,6 +85,23 @@ public sealed class SqliteIndexNullFilterTests
         await Assert.That(await ReadAsync(before, point)).IsEqualTo("1");
     }
 
+    /// <summary>Rejects literals, unknown fields and compound predicates without weakening the index.</summary>
+    /// <param name="predicate">Untranslatable membership condition.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("NULL IS NULL")]
+    [Arguments("'archived' IS NULL")]
+    [Arguments("absent IS NULL")]
+    [Arguments("archived IS NOT TRUE")]
+    [Arguments("archived IS NULL OR a IS NULL")]
+    [Arguments("archived")]
+    public async Task InvalidMembershipAsync(string predicate)
+    {
+        var entry = Entry($"CREATE INDEX ix ON t(a) WHERE {predicate}");
+        var table = SqliteTableInfo.Parse("CREATE TABLE t(a INTEGER, archived INTEGER, [null] TEXT)");
+        await Assert.That(SqliteImportIndex.TryRead(entry, out _, out _, tableInfo: table)).IsFalse();
+    }
+
     /// <summary>Creates the source catalog entry for the supplied definition.</summary>
     /// <param name="sql">Index declaration.</param>
     /// <returns>Source index.</returns>

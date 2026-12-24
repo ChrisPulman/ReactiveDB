@@ -13,13 +13,24 @@ internal sealed class SqlUniqueIndex
     /// <summary>Storage positions in constraint order.</summary>
     private readonly int[] _positions;
 
+    /// <summary>Storage position of the optional predicate.</summary>
+    private readonly int _guardPosition;
+
     /// <summary>Initializes a new instance of the <see cref="SqlUniqueIndex"/> class.</summary>
     /// <param name="names">Unique key columns.</param>
     /// <param name="layout">Storage schema.</param>
     /// <param name="name">Standalone index identifier, absent for constraints.</param>
+    /// <param name="guard">Optional null predicate.</param>
     /// <exception cref="FormatException">An unknown or repeated column was declared.</exception>
-    internal SqlUniqueIndex(string[] names, SqlLayout layout, string? name = null)
+    internal SqlUniqueIndex(string[] names, SqlLayout layout, string? name = null, SqlIndexGuard? guard = null)
     {
+        Guard = guard;
+        _guardPosition = guard is null ? -1 : layout.Selectors.IndexOf(guard.Column);
+        if (guard is not null && (_guardPosition < 0 || !guard.Supports(layout.Columns[_guardPosition])))
+        {
+            throw new FormatException("Unknown or incompatible partial index predicate column.");
+        }
+
         Name = name;
         Names = ImmutableHashSet.CreateRange(StringComparer.OrdinalIgnoreCase, names);
         _positions = Array.ConvertAll(names, layout.Selectors.IndexOf);
@@ -37,11 +48,16 @@ internal sealed class SqlUniqueIndex
     /// <param name="entries">Validated index.</param>
     private SqlUniqueIndex(SqlUniqueIndex source, ImmutableDictionary<object, object> entries)
     {
+        Guard = source.Guard;
+        _guardPosition = source._guardPosition;
         Name = source.Name;
         Names = source.Names;
         _positions = source._positions;
         Entries = entries;
     }
+
+    /// <summary>Gets the predicate restricting this projection.</summary>
+    internal SqlIndexGuard? Guard { get; }
 
     /// <summary>Gets the optional standalone index name.</summary>
     internal string? Name { get; }
@@ -61,20 +77,31 @@ internal sealed class SqlUniqueIndex
     internal SqlUniqueIndex Rebind(SqlLayout layout)
     {
         var names = Array.ConvertAll(_positions, position => layout.Columns[position].Name);
-        return new(new(names, layout, Name), Entries);
+        var guard = Guard is null ? null : Guard with { Column = layout.Columns[_guardPosition].Name };
+        return new(new(names, layout, Name, guard), Entries);
     }
 
     /// <summary>Checks a conflict target regardless of declaration order.</summary>
     /// <param name="names">Requested columns.</param>
     /// <returns>Whether the target matches exactly.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal bool Matches(string[] names) => Names.Count == names.Length && Names.SetEquals(names);
+    internal bool Matches(string[] names) => Guard is null && Names.Count == names.Length && Names.SetEquals(names);
+
+    /// <summary>Tests query eligibility before looking up candidates.</summary>
+    /// <param name="terms">All recognized query conjuncts.</param>
+    /// <returns>Whether the projection covers every possible match.</returns>
+    internal bool Covers(SqlPredicateTerm[] terms) => Guard is null || Guard.ImpliedBy(terms, _guardPosition);
 
     /// <summary>Returns no key when any participating column is null.</summary>
     /// <param name="row">Converted row.</param>
     /// <returns>Comparable value or null.</returns>
     internal object? Key(SqlRecord row)
     {
+        if (Guard is not null && !Guard.Includes(row.Values[_guardPosition]))
+        {
+            return null;
+        }
+
         if (_positions.Length == 1)
         {
             return row.Values[_positions[0]];

@@ -315,12 +315,12 @@ internal sealed class SqlExportPlan
         for (var position = table.Layout.EmptyIndexes.Length; position < table.Indexes.Length; position++)
         {
             var index = table.Indexes[position];
-            Schema.Add($"CREATE UNIQUE INDEX {index.Name} ON {name} ({IndexColumns(index, columns)})");
+            Schema.Add($"CREATE UNIQUE INDEX {index.Name} ON {name} ({IndexColumns(index, columns)}){index.Guard?.Clause}");
         }
 
         foreach (var lookup in table.Lookups)
         {
-            Schema.Add($"CREATE INDEX {lookup.Projection.Name} ON {name} ({IndexColumns(lookup.Projection, columns)})");
+            Schema.Add($"CREATE INDEX {lookup.Projection.Name} ON {name} ({IndexColumns(lookup.Projection, columns)}){lookup.Projection.Guard?.Clause}");
         }
     }
 

@@ -13,6 +13,15 @@ public sealed class LiveGroupedIndexImportTests
     /// <summary>Selected table name.</summary>
     private const string Items = "items";
 
+    /// <summary>Source table carrying the membership flag.</summary>
+    private const string CreateItems = "CREATE TABLE items(id INTEGER PRIMARY KEY, value TEXT, active INTEGER);";
+
+    /// <summary>Rows in each guarded fixture.</summary>
+    private const long InitialRows = 2;
+
+    /// <summary>All item identities in insertion order.</summary>
+    private const string SelectItems = "SELECT id FROM items ORDER BY id";
+
     /// <summary>Grouped column indexes are imported with their uniqueness and explicit collation.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -44,36 +53,65 @@ public sealed class LiveGroupedIndexImportTests
             await Assert.That(destination.Current).IsSameReferenceAs(before);
         });
 
-    /// <summary>Unsupported indexes are omitted by default and rejected before publication in strict mode.</summary>
-    /// <param name="partial">Whether to create a partial rather than computed index.</param>
+    /// <summary>Grouped indexes with an integer equality guard retain filtered uniqueness in strict mode.</summary>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task UnsupportedIndexesAreOmittedOrRejected(bool partial) => WithFileAsync(
-        command =>
+    public Task IntegerGuardIsImported() => WithFileAsync(
+        static command => command.CommandText = $"{CreateItems}CREATE UNIQUE INDEX ix_partial ON items(((value))) WHERE active = 1;INSERT INTO items VALUES (1,'One',1),(2,'One',0);",
+        static async snapshot =>
         {
-            const string table = "CREATE TABLE items(id INTEGER PRIMARY KEY, value TEXT, active INTEGER);";
-            const string rows = "INSERT INTO items VALUES (1,'One',1),(2,'Two',0);";
-            if (partial)
-            {
-                command.CommandText = $"{table}CREATE INDEX ix_partial ON items(((value))) WHERE active = 1;{rows}";
-            }
-            else
-            {
-                command.CommandText = $"{table}CREATE INDEX ix_computed ON items(((lower(value))));{rows}";
-            }
-        },
+            var destination = new Database();
+            var result = await SqliteMigration.ImportTablesAsync(destination, snapshot, [Items], 1, SqliteIndexImportMode.RequireAll, CancellationToken.None);
+            await Assert.That(result.Rows).IsEqualTo(InitialRows);
+            await Assert.That(await ReadAsync(destination.Current, "SELECT index_name FROM reactivedb_indexes() WHERE index_name = 'ix_partial'")).IsEqualTo("ix_partial");
+            await Assert.That(await ReadAsync(destination.Current, "SELECT sql FROM reactivedb_indexes() WHERE index_name = 'ix_partial'")).Contains("WHERE active = 1");
+            await Assert.That(async () => await destination.ExecuteSqlAsync("INSERT INTO items VALUES (3,'One',1)", CancellationToken.None)).Throws<InvalidOperationException>();
+            await Assert.That(async () => await destination.ExecuteSqlAsync("UPDATE items SET active = 1 WHERE id = 2", CancellationToken.None)).Throws<InvalidOperationException>();
+            _ = await destination.ExecuteSqlAsync("INSERT INTO items VALUES (3,'One',0)", CancellationToken.None);
+            await Assert.That(await ReadAsync(destination.Current, SelectItems)).IsEqualTo("1,2,3");
+        });
+
+    /// <summary>A real value in an integer-affinity guard column cannot be imported as an integer guard.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RealGuardValueIsOmittedOrRejected() => WithFileAsync(
+        static command => command.CommandText = $"{CreateItems}CREATE INDEX ix_partial ON items(((value))) WHERE active = 1;INSERT INTO items VALUES (1,'One',1),(2,'Two',1.5);",
+        static async snapshot =>
+        {
+            var destination = new Database();
+            var result = await SqliteMigration.ImportTablesAsync(destination, snapshot, [Items], 1, SqliteIndexImportMode.Supported, CancellationToken.None);
+            await Assert.That(result.Rows).IsEqualTo(InitialRows);
+            await Assert.That(await ReadAsync(destination.Current, "SELECT COUNT(*) FROM reactivedb_indexes() WHERE index_name = 'ix_partial'")).IsEqualTo("0");
+            await Assert.That(await ReadAsync(destination.Current, SelectItems)).IsEqualTo("1,2");
+
+            var strict = new Database();
+            _ = await strict.ExecuteSqlAsync("CREATE TABLE existing (id INTEGER)", CancellationToken.None);
+            _ = await strict.ExecuteSqlAsync("INSERT INTO existing VALUES (42)", CancellationToken.None);
+            var before = strict.Current;
+            await Assert.That(async () => await SqliteMigration.ImportTablesAsync(strict, snapshot, [Items], 1, SqliteIndexImportMode.RequireAll, CancellationToken.None))
+                .Throws<NotSupportedException>();
+            await Assert.That(strict.Current).IsSameReferenceAs(before);
+            await Assert.That(strict.Current.Names).DoesNotContain(Items);
+            await Assert.That(await ReadAsync(strict.Current, "SELECT id FROM existing")).IsEqualTo("42");
+        });
+
+    /// <summary>Computed indexes are omitted by default and rejected before publication in strict mode.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task UnsupportedIndexesAreOmittedOrRejected() => WithFileAsync(
+        static command => command.CommandText = $"{CreateItems}CREATE INDEX ix_computed ON items(((lower(value))));INSERT INTO items VALUES (1,'One',1),(2,'Two',0);",
         static async snapshot =>
         {
             var destination = new Database();
             var result = await SqliteMigration.ImportTablesAsync(destination, snapshot, [Items], 1, CancellationToken.None);
             const long expectedRows = 2;
             await Assert.That(result.Rows).IsEqualTo(expectedRows);
-            const string count = "SELECT COUNT(*) FROM reactivedb_indexes() WHERE index_name = 'ix_partial' OR index_name = 'ix_computed'";
+            const string count = "SELECT COUNT(*) FROM reactivedb_indexes() WHERE index_name = 'ix_computed'";
             await Assert.That(await ReadAsync(destination.Current, count)).IsEqualTo("0");
-            await Assert.That(await ReadAsync(destination.Current, "SELECT id FROM items ORDER BY id")).IsEqualTo("1,2");
+            await Assert.That(await ReadAsync(destination.Current, SelectItems)).IsEqualTo("1,2");
 
             var strict = new Database();
             _ = await strict.ExecuteSqlAsync("CREATE TABLE existing (id INTEGER)", CancellationToken.None);
