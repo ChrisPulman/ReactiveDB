@@ -19,11 +19,11 @@ public sealed class SqlIntegerDistinctBindingTests
         {
             ["folded"] = SqlCollatedReader<SqlRecord>.Attach(layout.Selectors[column], SqlCollation.Parse("NOCASE")),
         };
-        await Assert.That(plan.BindOutputDistinct([], columns)).IsFalse();
-        await Assert.That(plan.BindOutputDistinct([column, "missing"], columns)).IsFalse();
-        await Assert.That(plan.BindOutputDistinct([column, "folded"], columns)).IsFalse();
-        await Assert.That(plan.BindOutputDistinct(["amount"], columns)).IsFalse();
-        await Assert.That(plan.BindOutputDistinct([column], columns)).IsTrue();
+        await Assert.That(plan.BindOutputDistinct([], columns, [])).IsFalse();
+        await Assert.That(plan.BindOutputDistinct([column, "42"], columns, [])).IsFalse();
+        await Assert.That(plan.BindOutputDistinct([column, "folded"], columns, [])).IsFalse();
+        await Assert.That(plan.BindOutputDistinct(["amount"], columns, [])).IsFalse();
+        await Assert.That(plan.BindOutputDistinct([column], columns, [])).IsTrue();
     }
 
     /// <summary>A scalar-only predicate is applied before choosing the first payload.</summary>

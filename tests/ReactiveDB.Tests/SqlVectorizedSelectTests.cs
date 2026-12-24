@@ -157,7 +157,6 @@ public sealed class SqlVectorizedSelectTests
         string[] queries =
         [
             "SELECT DISTINCT a FROM t ORDER BY a",
-            "SELECT DISTINCT a + 1 AS n FROM t",
             "SELECT a FROM t LIMIT 20%",
         ];
         foreach (var sql in queries)
@@ -165,6 +164,7 @@ public sealed class SqlVectorizedSelectTests
             _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, "none");
         }
 
+        _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT DISTINCT a + 1 AS n FROM t", "scan, distinct, computed projection");
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT DISTINCT d FROM t", DistinctProjection);
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT DISTINCT s FROM t", DistinctProjection);
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT DISTINCT a FROM t", DistinctProjection);

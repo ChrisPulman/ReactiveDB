@@ -161,7 +161,16 @@ This keeps the first encountered reading for each combination of device, sensor 
 
 Direct `DOUBLE` keys use the SQL numeric grouping equality implemented by `SqlDoubleGroupKey` for both single and mixed keys. Positive and negative zero compare equal, as do NaN values. Values within the decimal range compare through decimal conversion except for tiny values, which use floating-point comparison. Values outside that range also use floating-point comparison. When equal keys have different IEEE representations, the result retains the original bits from the first encountered row.
 
-The batch path processes bounded pages. Without a filter, the explain label is `scan, distinct, projection`. With a filter, the label is `scan, filter, distinct, projection`. Explicit collations use the existing row path so that their comparison semantics are preserved. An `ORDER BY` uses the row winner path. Specify an order when you need the newest or oldest reading. Grouped counts use separate aggregate operations. Memory for distinct state grows with the number of distinct keys, even though pages are bounded.
+Arithmetic can supply keys and projected values. For example, the following query compares a signed device remainder and a sensor name as a pair.
+
+```sql
+SELECT DISTINCT device_id % 16 AS bucket, sensor_name
+FROM readings;
+```
+
+The plan reuses a projected calculation when it also supplies a key. A calculated output changes the final operator to `computed projection`. A key is read before applying the offset. For `DISTINCT ON`, an integer overflow confined to the payload of a duplicate or skipped winner does not fail the query. Overflow in a consumed key or returned payload still raises an error.
+
+The batch path processes bounded pages. For direct projections without a filter, the explain label is `scan, distinct, projection`. With a filter, the label is `scan, filter, distinct, projection`. Explicit collations use the existing row path so that their comparison semantics are preserved. An `ORDER BY` uses the row winner path. Specify an order when you need the newest or oldest reading. Grouped counts use separate aggregate operations. Memory for distinct state grows with the number of distinct keys, even though pages are bounded.
 
 Decimal conversion precision can vary across runtimes. In local checks, .NET 10.0.14 converted both `1.0` and `1.0000000000000002` to decimal one. .NET 11.0.0 retained the difference. The scan follows the scalar SQL comparison on the current runtime. For consistent sensor grouping across these runtimes, use a fixed-scale integer key such as a measurement in microvolts.
 
@@ -194,15 +203,17 @@ The four-column time difference is small. The allocation reduction was larger ac
 
 ### End-to-end SQL benchmark
 
-[`IntegerSetDistinctSqlBenchmarks`](../benchmarks/ReactiveDB.Benchmarks/IntegerSetDistinctSqlBenchmarks.cs) inserts 65,536 readings into an in-memory database before timing. The filtered query keeps the first payload per nonnegative device and returns 129 rows. The pair query returns 4,644 distinct device and channel combinations. Setup compares every output column in order across all three paths.
+[`IntegerSetDistinctSqlBenchmarks`](../benchmarks/ReactiveDB.Benchmarks/IntegerSetDistinctSqlBenchmarks.cs) inserts 65,536 readings into an in-memory database before timing. The filtered query keeps the first payload per nonnegative device and returns 129 rows. The pair query returns 4,644 distinct device and channel combinations. The calculated query groups signed device remainders with channel keys and returns 576 rows. Setup compares every output column in order across all three paths.
 
 The measurements below include SQL binding, scanning and result materialization. Each entry is a median of 21 local Windows x64 Release runs after five warmups per path. The driver rotated the execution order with tiered compilation disabled and measured process-wide managed allocations. Batch scalar and vector modes allocated the same number of bytes for these queries.
 
 | Framework | Query | Row | Batch scalar | Batch vector | Row bytes | Batch bytes |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| .NET 10 | Filtered `DISTINCT ON` | 31.697 ms | 24.496 ms | 23.109 ms | 55,600 | 54,240 |
-| .NET 10 | Pair `DISTINCT` | 82.921 ms | 51.330 ms | 49.315 ms | 1,150,488 | 1,078,888 |
-| .NET 11 | Filtered `DISTINCT ON` | 28.419 ms | 22.817 ms | 21.060 ms | 55,568 | 56,752 |
-| .NET 11 | Pair `DISTINCT` | 43.763 ms | 29.087 ms | 25.062 ms | 1,150,472 | 1,081,456 |
+| .NET 10 | Filtered `DISTINCT ON` | 49.149 ms | 40.669 ms | 38.249 ms | 55,600 | 54,256 |
+| .NET 10 | Pair `DISTINCT` | 76.402 ms | 52.549 ms | 50.645 ms | 1,150,488 | 1,078,912 |
+| .NET 10 | Calculated `DISTINCT` | 46.170 ms | 32.241 ms | 28.261 ms | 1,590,872 | 152,192 |
+| .NET 11 | Filtered `DISTINCT ON` | 31.698 ms | 24.966 ms | 24.391 ms | 55,568 | 56,768 |
+| .NET 11 | Pair `DISTINCT` | 39.097 ms | 29.116 ms | 23.863 ms | 1,150,472 | 1,081,480 |
+| .NET 11 | Calculated `DISTINCT` | 41.255 ms | 26.267 ms | 29.960 ms | 1,590,840 | 154,744 |
 
-Both batch modes ran faster in these samples. The filtered .NET 11 query allocated 1,184 additional bytes per pass. Allocation savings from the membership microbenchmarks above are only one part of the overall cost.
+Both batch modes ran faster than row execution in these samples. For the calculated keys the batch paths reduced managed allocations by about 90%. Batch scalar was faster than batch vector on .NET 11 for this query. The filtered .NET 11 query allocated 1,200 additional bytes per pass. Allocation savings from the membership microbenchmarks above are only one part of the overall cost.

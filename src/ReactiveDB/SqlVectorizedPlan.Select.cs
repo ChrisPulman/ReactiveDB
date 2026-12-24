@@ -58,6 +58,7 @@ internal sealed partial class SqlVectorizedPlan
         token.ThrowIfCancellationRequested();
         var seen = _distinctSlots is null ? null : new SqlIntegerSetLanes(_distinctSlots.Length);
         using var computed = CreateBatch();
+        var projection = Computed ? computed : null;
         var cursor = source.GetAsyncEnumerator(token);
         var scan = new SqlVectorizedScan([.. _columns]);
         var records = ArrayPool<SqlRecord>.Shared.Rent(SqlVectorizedScan.Capacity);
@@ -70,18 +71,17 @@ internal sealed partial class SqlVectorizedPlan
                 var capacity = (int)Math.Min(SqlVectorizedScan.Capacity, (long)limit + offset);
                 var more = await scan.FillAsync(cursor, token, records, capacity).ConfigureAwait(false);
                 var count = MatchBatch(scan, selection, scratch, computed, records, token);
-                if (seen is not null)
-                {
-                    count = SelectDistinct(scan, selection, count, seen, token);
-                }
-
-                var skip = Math.Min(offset, count);
-                offset -= skip;
+                var skip = SkipMatches(seen, count, ref offset);
                 for (var index = skip; index < count; index++)
                 {
                     token.ThrowIfCancellationRequested();
-                    var physical = _filter is null && seen is null ? index : selection[index];
-                    yield return projector.ProjectScan((T)(object)records[physical], conversions, Computed ? computed : null, physical);
+                    var physical = _filter is null ? index : selection[index];
+                    if (seen is not null && !AcceptDistinct(scan, computed, physical, seen, ref offset))
+                    {
+                        continue;
+                    }
+
+                    yield return projector.ProjectScan((T)(object)records[physical], conversions, projection, physical);
                     limit--;
                 }
 
@@ -96,6 +96,18 @@ internal sealed partial class SqlVectorizedPlan
             ReturnScanBuffers(scan, records, selection, scratch);
             await cursor.DisposeAsync().ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Consumes whole predicate matches unless distinct keys must be probed first.</summary>
+    /// <param name="seen">Distinct state, if filtering duplicates.</param>
+    /// <param name="count">Predicate matches in this batch.</param>
+    /// <param name="offset">Remaining output offset.</param>
+    /// <returns>First match that requires evaluation.</returns>
+    private static int SkipMatches(SqlIntegerSetLanes? seen, int count, ref int offset)
+    {
+        var skip = seen is null ? Math.Min(offset, count) : 0;
+        offset -= skip;
+        return skip;
     }
 
     /// <summary>Releases the scan and clears all borrowed page and predicate storage.</summary>

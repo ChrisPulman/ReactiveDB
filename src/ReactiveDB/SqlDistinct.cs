@@ -23,10 +23,17 @@ internal sealed class SqlDistinct<T>(
     bool cache)
 {
     /// <summary>Prebound key expressions.</summary>
-    private readonly Func<T, object?>[] _read = Array.ConvertAll(keys, name => columns.TryGetValue(name, out var read) ? read : new SqlExpression<T>(name, columns).Bind());
+    private readonly Func<T, object?>[] _read = Array.ConvertAll(keys, name => ResolveKey(name, columns));
 
     /// <summary>Prebound sort expressions.</summary>
     private readonly Func<T, object?>[] _sort = Array.ConvertAll(order, term => columns[term.Name]);
+
+    /// <summary>Resolves a projected alias or binds a hidden key against the same source scope.</summary>
+    /// <param name="name">Key label or expression.</param>
+    /// <param name="columns">Available readers.</param>
+    /// <returns>The reader shared by scalar and batch binding.</returns>
+    internal static Func<T, object?> ResolveKey(string name, Dictionary<string, Func<T, object?>> columns) =>
+        columns.TryGetValue(name, out var read) ? read : new SqlExpression<T>(name, columns).Bind();
 
     /// <summary>Eliminates duplicates before applying the page.</summary>
     /// <param name="source">Input stream.</param>

@@ -4,7 +4,7 @@
 
 namespace ReactiveDB.Tests;
 
-/// <summary>Checks row-engine fallback for ordered and computed DOUBLE distinct queries.</summary>
+/// <summary>Checks plan selection for ordered and computed DOUBLE distinct queries.</summary>
 public sealed class SqlIntegerLaneDoubleFallbackTests
 {
     /// <summary>The source table with duplicate DOUBLE keys and ordered DOUBLE payloads.</summary>
@@ -26,15 +26,15 @@ public sealed class SqlIntegerLaneDoubleFallbackTests
         await Assert.That(actual).IsEqualTo(expected);
     }
 
-    /// <summary>Checks that a computed DOUBLE distinct key remains on the row engine and deduplicates nulls.</summary>
+    /// <summary>Checks that a computed DOUBLE distinct key uses the batch engine and deduplicates nulls.</summary>
     /// <returns>The test completion task.</returns>
     [Test]
-    public async Task ComputedDoubleDistinctKeyUsesRowEngine()
+    public async Task ComputedDoubleDistinctKeyUsesBatchEngine()
     {
         const string sql = "SELECT DISTINCT k + k AS value FROM double_fallback";
         const string expected = "value=Double:3;\nvalue=Double:5;\nvalue=:;\n";
         var database = await CreateDatabaseAsync();
-        var actual = await SqlVectorizedFixture.AssertEquivalentAsync(database, sql, SqlVectorizedFixture.None);
+        var actual = await SqlVectorizedFixture.AssertEquivalentAsync(database, sql, "scan, distinct, computed projection");
         await Assert.That(actual).IsEqualTo(expected);
     }
 

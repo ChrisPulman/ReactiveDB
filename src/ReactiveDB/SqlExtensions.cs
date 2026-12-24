@@ -386,7 +386,7 @@ public static class SqlExtensions
             }
 
             var plan = SqlVectorizedPlan.Select(layout, _names, _mapping, string.Empty);
-            if (plan is null || !plan.BindOutputDistinct(keys, _mapping))
+            if (plan is null || !plan.BindOutputDistinct(keys, _mapping, _names))
             {
                 return null;
             }

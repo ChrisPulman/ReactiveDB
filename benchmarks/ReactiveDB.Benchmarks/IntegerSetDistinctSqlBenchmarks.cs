@@ -35,11 +35,14 @@ public class IntegerSetDistinctSqlBenchmarks
     /// <summary>The query retaining distinct nullable device and channel pairs.</summary>
     private const string DistinctPairQuery = "SELECT DISTINCT device, channel FROM readings";
 
+    /// <summary>Groups signed device remainders alongside nullable channel keys.</summary>
+    private const string CalculatedQuery = "SELECT DISTINCT device % 16 AS bucket, channel FROM readings";
+
     /// <summary>The database containing repeated nullable integer readings.</summary>
     private Database _database = null!;
 
     /// <summary>Gets or sets the public SQL query to materialize.</summary>
-    [Params(DistinctOnQuery, DistinctPairQuery)]
+    [Params(DistinctOnQuery, DistinctPairQuery, CalculatedQuery)]
     public string Query { get; set; } = DistinctOnQuery;
 
     /// <summary>Generates readings and verifies complete ordered results across execution modes.</summary>

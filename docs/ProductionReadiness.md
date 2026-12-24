@@ -491,6 +491,9 @@ general tuple comparison without changing previously assigned positions.
 [SQL integration tests](../tests/ReactiveDB.Tests/SqlIntegerDistinctIntegrationTests.cs)
 cover ordered winners and paging. Unordered direct scans now discard repeated
 integer, DOUBLE, Boolean and ordinal text keys after filtering and before paging and projection.
+Supported numeric arithmetic can supply keys and payloads. The
+[computed scan tests](../tests/ReactiveDB.Tests/SqlIntegerComputedDistinctTests.cs)
+compare nullable results and overflow timing with the row engine.
 Ordered queries and explicit collations retain row-based winner selection. Membership grows with
 distinct key count and has no disk spill path.
 Targeted SQL tests verify plan selection, ordered results, scalar fallback,

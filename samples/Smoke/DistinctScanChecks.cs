@@ -32,5 +32,23 @@ internal static class DistinctScanChecks
         {
             throw new InvalidOperationException("Mixed-key distinct scan smoke failed.");
         }
+
+        await VerifyCalculatedAsync(database, token).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks a hidden calculated key and an independently computed output.</summary>
+    /// <param name="database">Populated sample database.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Completion of the arithmetic scan check.</returns>
+    /// <exception cref="InvalidOperationException">The expected calculated winner was unavailable.</exception>
+    private static async Task VerifyCalculatedAsync(Database database, CancellationToken token)
+    {
+        const int winner = 21;
+        const string sql = "SELECT DISTINCT ON (reading * 2) payload + 1 AS v FROM distinct_scan WHERE active = 1 OFFSET 1";
+        var result = await database.Current.QuerySql(sql, token).SingleAsync(token).ConfigureAwait(false);
+        if (result["v"] is not winner)
+        {
+            throw new InvalidOperationException("Calculated distinct scan smoke failed.");
+        }
     }
 }
