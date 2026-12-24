@@ -236,6 +236,12 @@ Cancellation combines method and enumerator tokens without losing either source.
 
 **Baseline** `src/ReactiveDB/JoinExtensions.cs` exposes `InnerHashJoin` with separate key selectors, result projection, optional comparer, and cancellation token. It delegates to an outer-hash-join implementation. `src/ReactiveDB/GroupingExtensions.cs` exposes `AggregateBySets` with selector sets, seed factory, accumulator, comparer, and cancellation. A null selector requests a grand total, including for empty input. These are typed stream operators.
 
+`JoinIntegersAsync` joins two `IAsyncEnumerable<IntegerBatch>` sources by their integer keys and returns a lazy `IAsyncEnumerable<ReadOnlyMemory<IntegerJoinMatch>>`. Its `IntegerJoinKind` supports inner, left, right, full, semi, and anti joins. Inner and outer joins emit every matching pair, with a null offset for an absent side. Semi and anti joins emit each qualifying left row once with a null right offset. Null keys never match, including other null keys.
+
+Each match contains nullable, zero-based global logical row offsets across the respective source's batches, after selection. Repeated selections count as separate logical rows; a null offset denotes an absent side, not a null key. Matches follow left order and then right order for each left row; unmatched right rows follow in right order. Output batches are nonempty, contain at most the positive `batchSize`, and remain valid after enumeration advances. Input buffers are borrowed and must remain stable while their batch is processed; a source may reuse them after its next advance.
+
+The finite right source is fully indexed before the left source is read. The in-memory build table is Int32-indexed; output batching does not bound its memory. Null inputs, invalid join kinds, and nonpositive batch sizes are rejected at construction. Cancellation applies to both enumerators and join processing. SQL planner selection is out of scope for this API.
+
 **Target** typed joins preserve relational multiplicity. Two matching left rows and three matching right rows produce six inner-join results. Outer joins use explicit unmatched projections or an option value so an absent row is distinguishable from a present nullable payload. Null join keys do not match under default relational equality. Applications may request a separately named null-safe comparison. Comparer use must be consistent between hashing and equality.
 
 Hash joins build one side with duplicate-preserving buckets and probe the other side. Cancellation is checked during both phases. The implementation documents its build side and budget behavior. General joins over two unbounded streams require an explicit window or bounded retention contract and cannot reuse a finite hash join with unbounded hidden storage.
@@ -1752,6 +1758,8 @@ ON a,b INTO NAME field VALUE amount
 Expected bag is `(1,'a',10)`, `(2,'a',20)` and `(2,'b',30)`. The equivalent standard INCLUDE NULLS form additionally produces `(1,'b',NULL)`. Grouped two value unpivot must reject any source group with one or three columns.
 
 ### 09.9 Physical execution and verification obligations
+
+**Current implementation** uses `VectorJoinIndex<long>` to index `int` and `long` keys for SQL inner, left, right and full equality joins. When another key value appears, including a null-safe null sentinel, the index switches to SQL-comparer-based lookup while retaining its existing duplicate links and without re-enumerating either input. Ordinary null keys do not match; for right and full joins, unmatched right rows with null keys are emitted before the remaining unmatched right rows grouped by key. SQL semi and anti equality joins continue to use hash sets.
 
 **Proposed** equality joins use hash tables with duplicate chains, generic predicate joins use blocked nested loops, and inequality joins gain sorted merge strategies. Semi joins may use key membership sets when no residual predicate needs right payload. Full joins maintain matched build row flags by occurrence rather than by distinct key. Spill partitions must preserve duplicate counts and outer unmatched tracking.
 

@@ -188,7 +188,7 @@ internal static class CatalogQuery
             return filtered.Select(static row => new Pair(row, null));
         }
 
-        return Join(left, right, LeftKey, RightKey, kind, comparer, token);
+        return SqlIndexedJoin.Execute(left, right, LeftKey, RightKey, kind, comparer, token);
     }
 
     /// <summary>Recognizes equality joins with directly addressable keys.</summary>
@@ -215,28 +215,5 @@ internal static class CatalogQuery
                 SqlComparison.Values,
                 false).Bind();
         return new(test, left, prepare);
-    }
-
-    /// <summary>Chooses which unmatched inputs to retain.</summary>
-    /// <param name="left">Left input stream.</param>
-    /// <param name="right">Right input stream.</param>
-    /// <param name="leftKey">Left key selector.</param>
-    /// <param name="rightKey">Right key selector.</param>
-    /// <param name="kind">Join kind.</param>
-    /// <param name="comparer">SQL equality and key hashing.</param>
-    /// <param name="cancellationToken">Cancels the join.</param>
-    /// <returns>Matching and preserved pairs.</returns>
-    private static IAsyncEnumerable<Pair> Join(
-        IAsyncEnumerable<object> left,
-        IAsyncEnumerable<Row> right,
-        Func<object, object> leftKey,
-        Func<Row, object> rightKey,
-        string kind,
-        SqlJoinKeys comparer,
-        CancellationToken cancellationToken)
-    {
-        Func<object, Pair>? leftOnly = kind is "LEFT" or "FULL" ? static row => new(row, null) : null;
-        Func<Row, Pair>? rightOnly = kind is "RIGHT" or "FULL" ? static row => new(null, row) : null;
-        return left.OuterHashJoin(right, leftKey, rightKey, (static (x, y) => new Pair(x, y), leftOnly, rightOnly), comparer, cancellationToken);
     }
 }
