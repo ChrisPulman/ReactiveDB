@@ -353,6 +353,13 @@ multi-file pushdown.
 
 [Snapshot index seeks](SqliteIndexSeeks.md) support leading keys and inclusive ranges on explicit column indexes. Tests cover interior records, skipped branches, overflow payloads, cancellation and mixed storage classes. Automatic indexes, expression terms and custom collations remain outside this seek API. R19 remains open.
 
+### SQLite source diagnostics (R19)
+
+[Live diagnostics](SqliteDiagnostics.md) expose integrity checks, storage
+counters and scan plans for migration planning. They use the SQLite provider
+supplied by the application. They do not verify a migration or protect
+against concurrent changes between separate checks.
+
 ### Application table functions (R19)
 
 [Application table extensions](application-table-extensions.md) expose fixed-schema asynchronous readers through SQL after a bundle is loaded. Readers receive typed literal arguments and optional projection, comparison and limit hints. SQL rechecks the full predicate. The EXT-06 fixture compares pushdown settings and covers cancellation during a pending read. Dynamic binding, partition-local scan state and planner use of row estimates remain open under 19.4.3.
