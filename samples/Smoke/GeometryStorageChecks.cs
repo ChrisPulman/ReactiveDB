@@ -21,9 +21,10 @@ internal static class GeometryStorageChecks
             await using (var file = await DatabaseFile.OpenAsync(path, new(), token).ConfigureAwait(false))
             {
                 _ = await file.ExecuteSqlAsync("LOAD spatial", token).ConfigureAwait(false);
-                _ = await file.ExecuteSqlAsync("CREATE TABLE stored_geometry (id INTEGER PRIMARY KEY, shape GEOMETRY)", token).ConfigureAwait(false);
+                _ = await file.ExecuteSqlAsync("CREATE TABLE stored_geometry (id INTEGER PRIMARY KEY, shape GEOMETRY, payload VARIANT)", token).ConfigureAwait(false);
                 _ = await file.ExecuteSqlAsync(
-                    "INSERT INTO stored_geometry VALUES (1, 'POINT(1 2)'), (2, 'LINESTRING(0 0,3 4)'), (3, NULL)",
+                    "INSERT INTO stored_geometry VALUES (1, 'POINT(1 2)', CAST('POINT(-1 2)' AS GEOMETRY)), "
+                    + "(2, 'LINESTRING(0 0,3 4)', NULL), (3, NULL, NULL)",
                     token).ConfigureAwait(false);
                 await file.CheckpointAsync(token).ConfigureAwait(false);
             }
@@ -47,9 +48,10 @@ internal static class GeometryStorageChecks
         const int expectedRows = 3;
         const int missingPosition = 2;
         var token = CancellationToken.None;
-        var point = await snapshot.QuerySql("SELECT ST_X(shape) AS x FROM stored_geometry WHERE id = 1", token).SingleAsync(token).ConfigureAwait(false);
+        const string query = "SELECT ST_X(shape) AS x, ST_X(CAST(payload AS GEOMETRY)) AS vx FROM stored_geometry WHERE id = 1";
+        var point = await snapshot.QuerySql(query, token).SingleAsync(token).ConfigureAwait(false);
         var rows = await snapshot.QuerySql("SELECT ST_AsText(shape) AS text FROM stored_geometry ORDER BY id", token).ToArrayAsync(token).ConfigureAwait(false);
-        if (point["x"] is not 1D || rows.Length != expectedRows
+        if (point["x"] is not 1D || point["vx"] is not -1D || rows.Length != expectedRows
             || rows[0]["text"] is not "POINT (1 2)" || rows[1]["text"] is not "LINESTRING (0 0, 3 4)"
             || rows[missingPosition]["text"] is not null)
         {
