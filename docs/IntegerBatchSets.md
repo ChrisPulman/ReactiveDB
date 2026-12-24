@@ -247,3 +247,20 @@ These medians follow the 21-run protocol above in a separate run on Windows x64.
 | .NET 11 | Descending | 48.059 ms | 49.826 ms | 52.321 ms | 1,344,104 | 47,504 |
 
 The bounded path allocated about 96% fewer managed bytes. Ascending queries finished faster in both modes. Descending timings varied between runs, with the .NET 11 vector setting about 9% slower in the table above. The result supports a memory saving for this workload. It does not establish a consistent speed advantage when most arrivals displace a winner.
+
+### Percentage pages
+
+The query below returns 464 rows from 4,644 distinct pairs. The offset changes which rows are returned. It does not reduce the population used to calculate the percentage.
+
+```sql
+SELECT DISTINCT device, channel FROM readings LIMIT 10% OFFSET 4000;
+```
+
+The percentage stage still counts all 4,644 pairs. It buffers only the last 644 rows, and the scan can now eliminate repeated pairs in batches. The benchmark used the 65,536 readings and 21-run protocol above. The baseline used the previous percentage implementation with optimizations enabled. Both versions checked the ordered output against scalar execution.
+
+| Framework | Previous median | New median | Previous bytes | New bytes |
+| --- | ---: | ---: | ---: | ---: |
+| .NET 10 | 30.168 ms | 27.698 ms | 1,079,168 | 949,824 |
+| .NET 11 | 38.377 ms | 43.868 ms | 1,079,152 | 952,392 |
+
+Managed allocations fell by about 12% in both runs. Timings moved in opposite directions, so these measurements do not establish a consistent throughput improvement.

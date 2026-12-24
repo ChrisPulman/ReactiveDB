@@ -157,7 +157,7 @@ public sealed class SqlVectorizedSelectTests
         string[] queries =
         [
             "SELECT DISTINCT a FROM t ORDER BY a",
-            "SELECT a FROM t LIMIT 20%",
+            "SELECT DISTINCT a FROM t ORDER BY a LIMIT 20%",
         ];
         foreach (var sql in queries)
         {

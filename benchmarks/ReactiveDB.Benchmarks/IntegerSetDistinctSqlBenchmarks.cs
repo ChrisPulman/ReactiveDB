@@ -44,11 +44,14 @@ public class IntegerSetDistinctSqlBenchmarks
     /// <summary>Each later reading can improve the latest ordered page.</summary>
     private const string LatePageQuery = "SELECT DISTINCT ON (device, channel) payload FROM readings ORDER BY payload DESC LIMIT 32 OFFSET 8";
 
+    /// <summary>Measures a percentage of the complete distinct population after a large offset.</summary>
+    private const string PercentageQuery = "SELECT DISTINCT device, channel FROM readings LIMIT 10% OFFSET 4000";
+
     /// <summary>The database containing repeated nullable integer readings.</summary>
     private Database _database = null!;
 
     /// <summary>Gets or sets the public SQL query to materialize.</summary>
-    [Params(DistinctOnQuery, DistinctPairQuery, CalculatedQuery, EarlyPageQuery, LatePageQuery)]
+    [Params(DistinctOnQuery, DistinctPairQuery, CalculatedQuery, EarlyPageQuery, LatePageQuery, PercentageQuery)]
     public string Query { get; set; } = DistinctOnQuery;
 
     /// <summary>Generates readings and verifies complete ordered results across execution modes.</summary>

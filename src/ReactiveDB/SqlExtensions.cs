@@ -148,7 +148,7 @@ public static class SqlExtensions
         private readonly int _offset;
 
         /// <summary>Fractional page applied after the complete projection.</summary>
-        private readonly decimal _percent;
+        private readonly SqlPercentLimit.Percentage? _percent;
 
         /// <summary>First row of a percentage page.</summary>
         private readonly int _percentOffset;
@@ -260,14 +260,14 @@ public static class SqlExtensions
         {
             SqlExplain.Plan(_names, _batchFiltered || _filter is not null, _order.Length, _limit, _offset, _aggregate is not null, _window is not null);
             SqlExplain.Vectorized(_vectorized);
-            if (_pipeline is null && _percent == 0 && _order.Length == 0 && !RequiresMaterialization)
+            if (_pipeline is null && _percent is null && _order.Length == 0 && !RequiresMaterialization)
             {
                 _token = cancellationToken;
                 return this;
             }
 
             var rows = _pipeline is null ? Scan(_projector, null, cancellationToken) : _pipeline(cancellationToken);
-            return _percent == 0 ? rows : SqlPercentLimit.Read(rows, _percent, _percentOffset, cancellationToken);
+            return _percent is { } percent ? SqlPercentLimit.Read(rows, percent, _percentOffset, cancellationToken) : rows;
         }
 
         /// <inheritdoc/>
@@ -380,7 +380,7 @@ public static class SqlExtensions
         /// <returns>A streaming plan or null to retain scalar winner selection.</returns>
         private SqlVectorizedPlan? VectorizeDistinct(SqlLayout? layout, string[] keys, Dictionary<string, Func<T, object?>> scanColumns, string filter)
         {
-            if (RequiresMaterialization || _order.Length != 0 || _percent != 0 || _volatileProjection)
+            if (RequiresMaterialization || _order.Length != 0 || _volatileProjection)
             {
                 return null;
             }
@@ -749,7 +749,7 @@ public static class SqlExtensions
         /// <returns>The supported vector plan, or null.</returns>
         private SqlVectorizedPlan? VectorizeSelect(SqlLayout? layout, Match match)
         {
-            if (_pipeline is not null || RequiresMaterialization || (_percent != 0 && _order.Length == 0))
+            if (_pipeline is not null || RequiresMaterialization)
             {
                 return _vectorized;
             }

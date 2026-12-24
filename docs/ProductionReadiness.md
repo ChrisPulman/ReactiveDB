@@ -499,6 +499,8 @@ Ordered queries and explicit collations retain row-based winner selection.
 the offset plus limit in winners, including when an evicted key returns.
 Unordered membership and unbounded ordered queries grow with distinct key count.
 There is no disk spill path.
+[Percentage paging tests](../tests/ReactiveDB.Tests/SqlIntegerPercentTests.cs)
+cover exact decimal limits, offsets and cardinality after duplicate elimination.
 Targeted SQL tests verify plan selection, ordered results, scalar fallback,
 cancellation and paging against the engine on .NET 10 and .NET 11.
 The [package smoke checks](../samples/Smoke/DistinctScanChecks.cs) cover

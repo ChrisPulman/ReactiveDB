@@ -26,7 +26,7 @@ public sealed class SqlVectorizedPercentOrderTests
     [Arguments("ORDER BY id LIMIT 0%", "scan, top n, projection", "")]
     [Arguments("WHERE id > 9 ORDER BY id LIMIT 100%", FilteredOrdered, "")]
     [Arguments("ORDER BY id LIMIT 50% OFFSET 20", Ordered, "")]
-    [Arguments("LIMIT 50%", SqlVectorizedFixture.None, "id=Int32:0;\nid=Int32:1;\nid=Int32:2;\nid=Int32:3;\nid=Int32:4;\n")]
+    [Arguments("LIMIT 50%", "scan, projection", "id=Int32:0;\nid=Int32:1;\nid=Int32:2;\nid=Int32:3;\nid=Int32:4;\n")]
     public async Task OrderedPercentagePages(string clause, string operators, string expected)
     {
         var db = new Database();

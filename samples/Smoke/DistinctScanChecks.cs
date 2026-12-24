@@ -33,6 +33,13 @@ internal static class DistinctScanChecks
             throw new InvalidOperationException("Mixed-key distinct scan smoke failed.");
         }
 
+        const string percentage = "SELECT DISTINCT label FROM distinct_scan LIMIT 99.999999999999999999999999999999999999%";
+        var first = await database.Current.QuerySql(percentage, token).SingleAsync(token).ConfigureAwait(false);
+        if (first["label"] is not "a")
+        {
+            throw new InvalidOperationException("Distinct percentage smoke failed.");
+        }
+
         await VerifyCalculatedAsync(database, token).ConfigureAwait(false);
     }
 
