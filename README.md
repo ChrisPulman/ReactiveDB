@@ -430,6 +430,8 @@ The [optional live adapters](docs/LiveDatabases.md) support parameterized comman
 dotnet run --project apps/ReactiveDB.UI -f net11.0
 ```
 
+The [user guide](docs/ui-guide/README.md) shows each task step by step.
+
 ## SQLite snapshot queries and migration
 
 Open a consistent offline copy with [`SqliteSnapshot.OpenAsync`](docs/SqliteSnapshots.md). Use `DescribeTableAsync` to inspect columns and `ReadNamedRowsAsync` to stream records in declaration order. For filtering and aggregation, call `QuerySqliteAsync` on the snapshot with SQL such as `SELECT sensor, count(*) AS samples FROM sqlite_scan('input', 'readings') GROUP BY sensor`. The first argument refers to the open snapshot. Each query reads one table.

@@ -2,6 +2,8 @@
 
 ReactiveDB.UI is a desktop application for creating, querying and maintaining ReactiveDB databases and for working with every ReactiveDB adapter. It is written in C# with Avalonia and `ReactiveUI.Primitives`, contains no XAML, and publishes as a Native AOT executable for Windows, Linux and macOS.
 
+The [user guide](ui-guide/README.md) explains every task step by step.
+
 ## Run it
 
 Run from source with .NET 11:
@@ -33,7 +35,7 @@ On Linux, the SQL Server client needs the ICU library (`libicu`).
 | ReactiveDB file (`.dbrx`) or in-memory database | **New** or **Open** | Full ReactiveDB SQL | Yes | Yes |
 | SQLite | **New** or **Open** | SQLite | Yes | Yes |
 | PostgreSQL, MySQL or MariaDB, SQL Server | **Connect** | Server dialect | Yes | Yes |
-| Database link | **Connect** | Operations registered by the server | No | Yes |
+| Database link | **Connect** | Operations registered by the server | No | No |
 | CSV, TSV, JSON, JSON Lines, Parquet | **Open** a file or folder | ReactiveDB SQL, including joins between files | No | Yes |
 | Excel, Avro, ORC, Arrow IPC | **Open** a file or folder | ReactiveDB SQL over one source at a time | No | Yes |
 | Delta Lake and Iceberg tables | **Open** the table folder | ReactiveDB SQL over one source at a time | No | Yes |
