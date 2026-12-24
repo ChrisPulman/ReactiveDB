@@ -25,7 +25,7 @@ public class PercentageBenchmarks
     /// <returns>Truncated page size.</returns>
     [Benchmark(Baseline = true)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int WholePage() => _whole.Take(int.MaxValue);
+    public long WholePage() => _whole.Take(int.MaxValue);
 
     /// <summary>Measures rounding at the half-row boundary.</summary>
     /// <returns>Nearest reservoir size.</returns>
@@ -37,5 +37,5 @@ public class PercentageBenchmarks
     /// <returns>Truncated page size.</returns>
     [Benchmark]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public int HighPrecisionPage() => _boundary.Take(int.MaxValue);
+    public long HighPrecisionPage() => _boundary.Take(int.MaxValue);
 }
