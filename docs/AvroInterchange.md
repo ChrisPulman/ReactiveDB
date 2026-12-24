@@ -143,6 +143,92 @@ Union branches cannot directly contain another union. A branch cannot repeat an 
 
 Writing a general union without a wrapper, with an out-of-range index, or with a payload incompatible with the selected branch raises `InvalidDataException`. Invalid encoded branch indexes also raise `InvalidDataException` on read. The selected branch follows the usual physical or opt-in logical value rules, including exact CLR types and nested validation.
 
+## Resolving a reader schema
+
+`AvroFile.ReadResolvedAsync(source, readerSchema, cancellationToken)` reads the writer schema from the container and resolves its records against the supplied reader schema. An overload omits the token. It returns `IAsyncEnumerable<IReadOnlyDictionary<string, object?>>` and leaves the caller's stream open. Values use the physical CLR representations described above, as with `ReadAsync`; this API does not apply the opt-in logical conversions of `ReadLogicalAsync`.
+
+```csharp
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+public static class AvroResolutionExample
+{
+    public static async Task ReadAsync(CancellationToken token)
+    {
+        const string writerSchema = """
+            {"type":"record","name":"Reading","fields":[
+              {"name":"id","type":"int"},
+              {"name":"old_note","type":"string"}
+            ]}
+            """;
+        const string readerSchema = """
+            {"type":"record","name":"Reading","fields":[
+              {"name":"id","type":"long"},
+              {"name":"label","type":"string","default":"unknown"}
+            ]}
+            """;
+
+        await using var stream = new MemoryStream();
+        await AvroFile.WriteAsync(stream, writerSchema, Records(), codec: AvroCodec.None, cancellationToken: token);
+        stream.Position = 0;
+        await foreach (var record in AvroFile.ReadResolvedAsync(stream, readerSchema, token))
+        {
+            Console.WriteLine($"{record["id"]}: {record["label"]}");
+        }
+    }
+
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> Records()
+    {
+        await Task.CompletedTask;
+        yield return new Dictionary<string, object?> { ["id"] = 7, ["old_note"] = "original" };
+    }
+}
+```
+
+The result contains `id` as a `long` and `label` as `"unknown"`. Writer-only fields are omitted from the result, and a reader-only field needs a valid reader default, even if its type is nullable. Matching fields can be reordered, and reader aliases can match writer field or named-type names. Nested records, arrays and maps resolve recursively. Named types match by unqualified name or by a reader alias qualified in the reader namespace. Fixed types also require matching sizes. If a writer enum symbol is absent from the reader enum, the reader enum's default is used when present; otherwise resolution fails.
+
+Supported numeric promotions are `int` to `long`, `float` or `double`, `long` to `float` or `double`, and `float` to `double`. String and bytes can resolve to each other using UTF-8. Narrowing or otherwise incompatible types fail. For a reader union, the first compatible branch is selected. General unions use `AvroUnion` with the reader branch index; nullable pairs retain their unwrapped representation. A selected writer branch with no compatible reader branch fails even if another writer branch would have matched.
+
+Invalid defaults, incompatible schemas or selected values raise `InvalidDataException`. Resolution and decoding occur during enumeration, so an error can follow earlier returned records. The writer still requires all writer fields and does not substitute writer defaults.
+
+### Logical values with a reader schema
+
+`AvroFile.ReadResolvedLogicalAsync(source, readerSchema, cancellationToken)` combines reader-schema resolution with logical conversion. An overload omits the token. It returns the same asynchronous record sequence and leaves the source stream open. Physical types resolve first, including supported promotions and reader defaults. The reader schema's recognized logical annotations then determine the CLR values, including within nested values and union payloads.
+
+For example, this reader expects a record named `Reading`. Its `day` field resolves from a compatible physical `int` and is returned as `DateOnly`. If the writer has no `day` field, the reader's physical default of zero resolves to 1970-01-01.
+
+```csharp
+using System;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+public static class AvroResolvedLogicalExample
+{
+    public static async Task PrintAsync(Stream input, CancellationToken token)
+    {
+        const string readerSchema = """
+            {"type":"record","name":"Reading","fields":[
+              {"name":"day","type":{"type":"int","logicalType":"date"},"default":0}
+            ]}
+            """;
+
+        await foreach (var record in AvroFile.ReadResolvedLogicalAsync(input, readerSchema, token))
+        {
+            var day = (DateOnly)record["day"]!;
+            Console.WriteLine(day);
+        }
+    }
+}
+```
+
+Writer logical annotations do not choose the returned CLR type. A missing, unknown or invalid reader annotation falls back to its physical representation under the logical-type rules below. One compatibility check applies to **both** `ReadResolvedAsync` and `ReadResolvedLogicalAsync`: when writer and reader both have recognized decimal annotations, their precision and scale must match. Normal physical compatibility rules, including fixed name and size checks, also apply. Invalid logical payloads or values outside the reader logical type's supported range fail rather than being silently adjusted.
+
 ## Opt-in logical types
 
 `ReadLogicalAsync` and `WriteLogicalAsync` convert recognized Avro logical
@@ -263,7 +349,7 @@ schema layouts.
 
 ## Limitations and errors
 
-Uncompressed (`null`), `deflate`, `snappy` and `zstandard` blocks are supported. Other codecs are unsupported. There is no separate reader schema, schema evolution resolution, generated record mapping, SQL file scanning or automatic table creation.
+Uncompressed (`null`), `deflate`, `snappy` and `zstandard` blocks are supported. Other codecs are unsupported. Reader-schema resolution is available in physical and reader-logical modes. Generated record mapping, SQL file scanning and automatic table creation are not supported.
 
 Encoded and decoded blocks are limited to 64 MiB. Zstandard decoding also limits the frame window to 64 MiB. Collections and records per block are limited to 1,000,000 entries. Schema JSON is limited to a depth of 64. On both reading and writing, record and collection values are limited to a depth of 64, with the root record at depth 1 and unions adding no depth. Reading buffers one bounded block and writing collects bounded blocks. A single large record can exceed the byte limit even with a small records-per-block setting.
 
