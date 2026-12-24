@@ -57,7 +57,7 @@ internal static class LiveScanChecks
             }
         }
 
-        return true;
+        return await LiveScanSeekChecks.VerifyAsync().ConfigureAwait(false);
     }
 
     /// <summary>Checks one adapter without loading an external provider or database engine.</summary>

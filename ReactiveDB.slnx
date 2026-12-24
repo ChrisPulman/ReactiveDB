@@ -1,5 +1,6 @@
 <Solution>
   <Project Path="src/ReactiveDB/ReactiveDB.csproj" />
+  <Project Path="tests/ReactiveDB.Server.IntegrationTests/ReactiveDB.Server.IntegrationTests.csproj" />
   <Project Path="tests/ReactiveDB.Sqlite.IntegrationTests/ReactiveDB.Sqlite.IntegrationTests.csproj" />
   <Project Path="tests/ReactiveDB.Tests/ReactiveDB.Tests.csproj" />
   <Project Path="benchmarks/ReactiveDB.Benchmarks/ReactiveDB.Benchmarks.csproj" />

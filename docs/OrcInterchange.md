@@ -10,12 +10,53 @@ The reader loads the tail and decodes one stripe at a time. It creates each top-
 
 Use [`OrcReadOptions`](OptionalFileReaders.md#project-an-orc-page) to select columns and a window of rows.
 
-`Columns` defaults to null, which selects all top-level fields. An empty collection returns an empty dictionary for each row in the window. Names must be unique top-level field names and match exactly using ordinal comparison. Projected fields appear in the requested order. Selecting a top-level complex field retains all of its descendants.
+When both `Columns` and `FieldPaths` are null, all top-level fields are selected. An empty collection returns an empty dictionary for each row in the window. Entries in `Columns` must be unique top-level field names and match exactly using ordinal comparison. Projected fields appear in the requested order. Selecting a top-level complex field retains all of its descendants.
 
 `Offset` is a `long` row count to skip and defaults to zero. `Limit` is a nullable `long` maximum number of rows to return. A null value means no limit. Both values must be non-negative. The reader skips whole stripes outside the window and does not read unrequested column payloads. Adjacent selected payload ranges are coalesced. It validates stripe descriptors for touched stripes, but decodes selected columns fully for stripes at the edges of the window, even when only some of their rows are returned.
 
 Field names are copied when you call `ReadAsync`. A duplicate or null requested name raises `ArgumentException`. Unknown names raise `KeyNotFoundException` on enumeration, even for a zero limit. Dots in names are literal. A projected read cannot establish the integrity of skipped payloads.
 
+## Nested field projection
+
+Set `FieldPaths` to select fields inside complex values. It is mutually exclusive with `Columns`, including when either collection is empty. Each path is a nonempty sequence of literal, case-sensitive field names. Dots and empty strings are part of a name and are not separators. A one-segment path selects the whole named subtree. Paths can share prefixes, and fields at each struct level appear in the order first requested.
+
+```csharp
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
+using ReactiveDB;
+
+public static class OrcNestedProjectionExample
+{
+    public static async Task PrintAsync(Stream input, CancellationToken token)
+    {
+        var options = new OrcReadOptions
+        {
+            FieldPaths = [["device", "name"], ["device", "status"], ["id"]],
+            Offset = 10,
+            Limit = 100
+        };
+
+        await foreach (var row in OrcFile.ReadAsync(input, options, token))
+        {
+            if (row["device"] is IReadOnlyDictionary<string, object?> device)
+            {
+                Console.WriteLine($"{row["id"]}: {device["name"]}, {device["status"]}");
+            }
+        }
+    }
+}
+```
+
+The example expects an `id` field and a `device` struct containing `name` and `status`. Its output dictionaries contain `device` then `id`, and the selected device members appear in their requested order. The same options work with `ReadBatchesAsync`. Batch `FieldNames` describes the selected top-level fields, and nested values use the same projected shapes as rows.
+
+Paths traverse list elements and map values implicitly. Map keys are retained in full. Structs inside these collections are projected using the same rules as other structs. A union can be selected as a whole, but a path cannot descend into it. An empty outer `FieldPaths` collection projects no fields while preserving the selected row count.
+
+Both levels of the requested paths are copied when `ReadAsync` or `ReadBatchesAsync` is called. A null or empty path, a null segment, more than 64 segments, a duplicate path, or selecting both a whole subtree and one of its descendants raises `ArgumentException` at that call. A missing field or a path that descends into a scalar or union raises `KeyNotFoundException` during enumeration, even when `Limit` is zero. Traversing a struct with duplicate physical field names raises `FormatException`.
+
+Nested projection skips unselected physical streams. The same row window, decoded-stripe budget and cancellation behavior apply to row and batch reads. Selected streams on window-edge stripes are still decoded fully. A projected read does not validate skipped payloads.
 ## Reading column batches
 
 `OrcFile.ReadBatchesAsync(stream[, cancellationToken])` returns an asynchronous sequence of `OrcBatch` values. Use `ReadBatchesAsync(stream, options, cancellationToken)` to apply the same `OrcReadOptions` projection, row window and decoded-stripe limit as the row reader. The input must be seekable and remains caller-owned. As with row enumeration, give the operation exclusive access to the stream position.

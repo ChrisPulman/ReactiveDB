@@ -343,7 +343,14 @@ also sorts in memory, then applies the percentage pagination wrapper. `LIMIT 0%`
 includes all SQL peers at the page boundary. EXPLAIN reports `sort` for the
 in-memory ordering path.
 
-Unsupported computed projections, predicates or ordering terms, SELECT DISTINCT, and windows
+Unordered scans can apply a percentage to direct and computed projections, with or without duplicate elimination. The percentage is calculated from the complete filtered result after duplicate elimination. For example, if seven readings cover four devices, `SELECT DISTINCT device_id FROM readings LIMIT 50% OFFSET 1` skips one device and returns the next two. Decimal percentages are multiplied by the row count without rounding the literal first. For four devices, a value just below 50% returns one device even when many nines appear after the decimal point. The percentage stage counts every row and buffers only the suffix following the offset.
+
+For unordered direct projections with integer, DOUBLE, Boolean or ordinal text keys, EXPLAIN reports
+`scan, distinct, projection` or `scan, filter, distinct, projection`.
+[Duplicate elimination](IntegerBatchSets.md) retains the first matching row
+per key across batches. OFFSET and LIMIT apply to those rows.
+
+Unsupported computed projections, predicates or ordering terms, ordered DISTINCT, and windows
 retain their existing execution paths. Joins and general
 mapped asynchronous streams keep scalar execution. Aggregate lowering remains
 independent. EXPLAIN reports `scan, projection` or `scan, filter, projection`

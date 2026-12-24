@@ -29,18 +29,32 @@ public static partial class AvroFile
     /// <returns>The logical codec, or null for an invalid annotation.</returns>
     private static Logical? DecimalLogical(JsonElement schema, string kind, int size)
     {
+        if (DecimalParameters(schema, kind, size) is not { } parameters)
+        {
+            return null;
+        }
+
+        var (precision, scale) = parameters;
+        var width = kind == DecimalFixedKind ? size : 0;
+        return CodecFor(
+            (source, token) => width == 0 ? Bytes(source, token) : Fixed(source, width, token),
+            value => DecimalDecode(value, precision, scale),
+            value => DecimalEncode(value, precision, scale, width));
+    }
+
+    /// <summary>Checks that a decimal fits the declared physical type.</summary>
+    /// <param name="schema">Decimal declaration.</param>
+    /// <param name="kind">Physical type.</param>
+    /// <param name="size">Fixed width or zero.</param>
+    /// <returns>Valid precision and scale, otherwise null.</returns>
+    private static (int Precision, int Scale)? DecimalParameters(JsonElement schema, string kind, int size)
+    {
         if (kind is not ("bytes" or DecimalFixedKind) || !DecimalAnnotation(schema, out var precision, out var scale))
         {
             return null;
         }
 
-        if (kind == DecimalFixedKind && precision > DecimalFixedPrecision(size))
-        {
-            return null;
-        }
-
-        var width = kind == DecimalFixedKind ? size : 0;
-        return new((source, token) => DecimalDecode(width == 0 ? Bytes(source, token) : Fixed(source, width, token), precision, scale), value => DecimalEncode(value, precision, scale, width));
+        return kind == DecimalFixedKind && precision > DecimalFixedPrecision(size) ? null : (precision, scale);
     }
 
     /// <summary>Reads decimal precision and scale from an annotation.</summary>

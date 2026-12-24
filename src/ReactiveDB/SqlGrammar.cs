@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -181,11 +182,8 @@ internal static class SqlGrammar
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
-    /// <summary>Finds list punctuation and skips SQL strings.</summary>
-    private static readonly Regex Delimiters = new(
-        "\"(?:[^\"]|\"\")*\"|'(?:[^']|'')*'|[(){},\\[\\]]",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+    /// <summary>Characters that can begin a quoted region or separate nested SQL fields.</summary>
+    private static readonly SearchValues<char> Delimiters = SearchValues.Create("'\"()[]{},");
 
     /// <summary>Looks for a keyword outside strings and parenthesized expressions.</summary>
     /// <param name="text">SQL fragment.</param>
@@ -334,9 +332,9 @@ internal static class SqlGrammar
     internal static int FieldLength(ReadOnlySpan<char> text, int listDepth)
     {
         var depth = 0;
-        foreach (var match in Delimiters.EnumerateMatches(text))
+        for (var index = NextDelimiter(text, 0); index < text.Length; index = NextDelimiter(text, index + 1))
         {
-            switch (text[match.Index])
+            switch (text[index])
             {
                 case var opening when "({".Contains(opening):
                 {
@@ -360,11 +358,11 @@ internal static class SqlGrammar
                 {
                     if (depth == 0)
                     {
-                        return match.Index;
+                        return index;
                     }
 
                     depth--;
-                    if (text[match.Index] == ']')
+                    if (text[index] == ']')
                     {
                         listDepth--;
                     }
@@ -374,7 +372,7 @@ internal static class SqlGrammar
 
                 case ',' when depth == 0:
                 {
-                    return match.Index;
+                    return index;
                 }
             }
         }
@@ -387,12 +385,13 @@ internal static class SqlGrammar
     /// <returns>Expressions in projection order.</returns>
     internal static string[] Split(string text)
     {
-        var fields = new List<string>();
+        List<string>? fields = null;
+        string? first = null;
         var offset = 0;
         var depth = 0;
-        foreach (var match in Delimiters.EnumerateMatches(text))
+        for (var index = NextDelimiter(text, 0); index < text.Length; index = NextDelimiter(text, index + 1))
         {
-            switch (text[match.Index])
+            switch (text[index])
             {
                 case var opening when "([{".Contains(opening):
                 {
@@ -408,14 +407,34 @@ internal static class SqlGrammar
 
                 case ',' when depth == 0:
                 {
-                    fields.Add(text[offset..match.Index].Trim());
-                    offset = match.Index + 1;
+                    var field = text.AsSpan(offset, index - offset).Trim().ToString();
+                    if (first is null)
+                    {
+                        first = field;
+                    }
+                    else
+                    {
+                        (fields ??= [first]).Add(field);
+                    }
+
+                    offset = index + 1;
                     break;
                 }
             }
         }
 
-        fields.Add(text[offset..].Trim());
+        if (first is null)
+        {
+            return [text.Trim()];
+        }
+
+        var last = text.AsSpan(offset).Trim().ToString();
+        if (fields is null)
+        {
+            return [first, last];
+        }
+
+        fields.Add(last);
         return fields.ToArray();
     }
 
@@ -429,5 +448,36 @@ internal static class SqlGrammar
         sql = SqlComments.Normalize(sql);
         var match = Statement.Match(sql);
         return match.Success ? match : throw new FormatException("Unsupported SELECT syntax.");
+    }
+
+    /// <summary>Finds unquoted punctuation in a single forward scan, including during schema recovery.</summary>
+    /// <param name="text">SQL field or expression list.</param>
+    /// <param name="start">First unexamined character.</param>
+    /// <returns>Absolute punctuation position or the input length.</returns>
+    private static int NextDelimiter(ReadOnlySpan<char> text, int start)
+    {
+        while (start < text.Length)
+        {
+            var offset = text[start..].IndexOfAny(Delimiters);
+            if (offset < 0)
+            {
+                break;
+            }
+
+            var index = start + offset;
+            var marker = text[index];
+            if (marker is not ('\'' or '"'))
+            {
+                return index;
+            }
+
+            // Doubled quotes close one span and immediately open its continuation.
+            // An unmatched quote consumes only itself, leaving syntax checks to the caller.
+            start = index + 1;
+            var close = text[start..].IndexOf(marker);
+            start += close + 1;
+        }
+
+        return text.Length;
     }
 }

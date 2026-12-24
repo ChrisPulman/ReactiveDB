@@ -34,7 +34,7 @@ public static partial class AvroFile
                 throw new InvalidDataException("Avro map exceeds the entry limit.");
             }
 
-            using var block = sized ? new MemoryStream(Bytes(source, token), false) : null;
+            using var block = sized ? ReadBlock(Bytes(source, token)) : null;
             var input = block ?? source;
             for (long index = 0; index < count; index++)
             {

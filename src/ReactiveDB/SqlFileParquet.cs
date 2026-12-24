@@ -12,11 +12,13 @@ internal static class SqlFileParquet
     /// <summary>Reads the schema before exposing a lazy row stream.</summary>
     /// <param name="stream">Readable seekable stream, kept open by the caller.</param>
     /// <param name="token">Read cancellation.</param>
+    /// <param name="sql">Normalized SQL used for optional row-group pruning.</param>
+    /// <param name="options">Optional Parquet scan controls.</param>
     /// <returns>Column names, declarations and file rows.</returns>
     /// <exception cref="ArgumentNullException">The stream is null.</exception>
     /// <exception cref="ArgumentException">The stream cannot be read or sought.</exception>
     /// <exception cref="FormatException">The schema is invalid or contains duplicate column names.</exception>
-    internal static async ValueTask<SqlFileData> ReadAsync(Stream stream, CancellationToken token)
+    internal static async ValueTask<SqlFileData> ReadAsync(Stream stream, CancellationToken token, string sql = "", ParquetScanOptions? options = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
         if (!stream.CanRead || !stream.CanSeek)
@@ -57,17 +59,25 @@ internal static class SqlFileParquet
         }
 
         var columns = names.ToArray();
-        return new(columns, types.ToArray(), Rows(stream, columns, token));
+        return new(columns, types.ToArray(), Rows(stream, columns, sql, options, token));
     }
 
     /// <summary>Converts each decoded dictionary into a schema-ordered row.</summary>
     /// <param name="stream">Caller-owned input.</param>
     /// <param name="names">Column order.</param>
+    /// <param name="sql">Normalized SQL used for optional row-group pruning.</param>
+    /// <param name="options">Optional Parquet scan controls.</param>
     /// <param name="token">Enumeration cancellation.</param>
     /// <returns>Decoded rows.</returns>
-    private static async IAsyncEnumerable<object?[]> Rows(Stream stream, string[] names, [EnumeratorCancellation] CancellationToken token)
+    private static async IAsyncEnumerable<object?[]> Rows(
+        Stream stream,
+        string[] names,
+        string sql,
+        ParquetScanOptions? options,
+        [EnumeratorCancellation] CancellationToken token)
     {
-        await foreach (var row in Parquet.ReadAsync(stream, token).WithCancellation(token).ConfigureAwait(false))
+        var rows = await Parquet.ReadFileRowsAsync(stream, sql, options, token).ConfigureAwait(false);
+        await foreach (var row in rows.WithCancellation(token).ConfigureAwait(false))
         {
             var values = new object?[names.Length];
             for (var index = 0; index < names.Length; index++)

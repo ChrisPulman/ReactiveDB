@@ -4,10 +4,10 @@
 
 namespace ReactiveDB;
 
-/// <summary>Projects selected root fields from seekable ORC files.</summary>
+/// <summary>Projects selected root and nested fields from seekable ORC files.</summary>
 public static partial class OrcFile
 {
-    /// <summary>Reads a row window in file order with an optional root field projection.</summary>
+    /// <summary>Reads a row window in file order with an optional root or nested field projection.</summary>
     /// <param name="source">Caller-owned seekable ORC input.</param>
     /// <param name="options">Field names, row window and per-stripe decoded byte budget. Names are copied immediately.</param>
     /// <param name="cancellationToken">Cancels range reads and decoding.</param>
@@ -34,14 +34,15 @@ public static partial class OrcFile
     public static IAsyncEnumerable<OrcBatch> ReadBatchesAsync(Stream source, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return ReadBatchesCoreAsync(source, MaxStreamBytes, null, 0, ulong.MaxValue, cancellationToken);
+        return ReadBatchesCoreAsync(source, MaxStreamBytes, default, 0, ulong.MaxValue, cancellationToken);
     }
 
     /// <summary>Reads a projected row window as slices of decoded stripe columns.</summary>
     /// <param name="source">Seekable ORC source, left open.</param>
-    /// <param name="options">Projection, window and decoded byte limit. Column names are copied immediately.</param>
+    /// <param name="options">Projection, window and decoded byte limit. Names and paths are copied immediately.</param>
     /// <param name="cancellationToken">Cancels reads and decoding.</param>
     /// <returns>One batch per intersecting nonempty stripe. Retained columns keep their stripe arrays alive.</returns>
+    /// <exception cref="ArgumentException">Invalid or conflicting projections.</exception>
     public static IAsyncEnumerable<OrcBatch> ReadBatchesAsync(Stream source, OrcReadOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -50,9 +51,15 @@ public static partial class OrcFile
         ArgumentOutOfRangeException.ThrowIfNegative(options.Limit.GetValueOrDefault());
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.MaximumDecodedStripeBytes);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(options.MaximumDecodedStripeBytes, MaxStreamBytes);
+        if (options.Columns is not null && options.FieldPaths is not null)
+        {
+            throw new ArgumentException("Specify either Columns or FieldPaths.", nameof(options));
+        }
+
+        var fields = options.FieldPaths is { } paths ? OrcFieldSelection.Snapshot(paths) : null;
         var names = options.Columns is { } columns ? Snapshot(columns) : null;
         var limit = options.Limit is { } length ? (ulong)length : ulong.MaxValue;
-        return ReadBatchesCoreAsync(source, options.MaximumDecodedStripeBytes, names, (ulong)options.Offset, limit, cancellationToken);
+        return ReadBatchesCoreAsync(source, options.MaximumDecodedStripeBytes, (names, fields), (ulong)options.Offset, limit, cancellationToken);
     }
 
     /// <summary>Captures requested fields before deferred execution.</summary>
@@ -91,14 +98,7 @@ public static partial class OrcFile
             return (root, null);
         }
 
-        var ids = new Dictionary<string, ulong>(root.Children.Count, StringComparer.Ordinal);
-        for (var field = 0; field < root.Children.Count; field++)
-        {
-            if (!ids.TryAdd(root.FieldNames[field], root.Children[field]))
-            {
-                throw new FormatException("Duplicate ORC field name.");
-            }
-        }
+        var ids = IndexFields(root);
 
         var children = new ulong[names.Length];
         var included = new bool[types.Count];

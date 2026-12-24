@@ -181,6 +181,34 @@ public sealed class FileUnionTests
         await Assert.That((await emptyUnion.Rows.ToArrayAsync()).Length).IsEqualTo(0);
     }
 
+    /// <summary>Successful exhaustion releases the combined query and consumer cancellation registrations.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task CompletedUnionReleasesLinkedCancellation()
+    {
+        using var query = new CancellationTokenSource();
+        using var consumer = new CancellationTokenSource();
+        var observed = CancellationToken.None;
+        var input = new SqlFileData(["id"], [IntegerType], CaptureAsync());
+        var combined = SqlFileUnion.Combine([input], false, query.Token);
+        await using var cursor = combined.Rows.GetAsyncEnumerator(consumer.Token);
+        await Assert.That(await cursor.MoveNextAsync()).IsTrue();
+        await Assert.That(cursor.Current[0]).IsEqualTo(1);
+        await Assert.That(observed.CanBeCanceled).IsTrue();
+        await Assert.That(observed == query.Token || observed == consumer.Token).IsFalse();
+        await Assert.That(await cursor.MoveNextAsync()).IsFalse();
+        await query.CancelAsync();
+        await consumer.CancelAsync();
+        await Assert.That(observed.IsCancellationRequested).IsFalse();
+
+        async IAsyncEnumerable<object?[]> CaptureAsync([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token = default)
+        {
+            observed = token;
+            await Task.CompletedTask;
+            yield return [1];
+        }
+    }
+
     /// <summary>Supplies explicitly typed internal rows.</summary>
     /// <param name="rows">Rows to enumerate.</param>
     /// <returns>The row stream.</returns>

@@ -54,8 +54,8 @@ internal sealed partial class SqlAggregate<T>
         {
             var rows = ReferenceEquals(item.Read, Binder.AllRows);
             var lowered = item.FilterSql is { } predicate
-                ? plan.FilteredItem(item.Operation, item.Read, rows, item.Distinct, predicate, lookup)
-                : plan.Item(item.Operation, item.Read, rows, item.Distinct);
+                ? plan.FilteredItem(item.Operation, (item.Read, item.Second), rows, item.Distinct, predicate, lookup)
+                : plan.Item(item.Operation, (item.Read, item.Second), rows, item.Distinct);
             if (!lowered)
             {
                 return false;

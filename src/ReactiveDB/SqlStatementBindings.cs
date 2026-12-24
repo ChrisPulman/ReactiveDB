@@ -190,6 +190,7 @@ internal sealed partial class SqlStatementBindings
         SqlSpatialBounds.Bind(name, args)
         ?? SqlSpatialCentroid.Bind(name, args)
         ?? SqlSpatialFlip.Bind(name, args)
+        ?? SqlSpatialRoutes.Bind(name, args)
         ?? SqlSpatialVertices.Bind(name, args);
 
     /// <summary>Supplies a private delegate identity bound to this immutable service.</summary>

@@ -148,12 +148,28 @@ public class OrcCompressionBenchmarks
     private void Validate()
     {
         var metadata = ReadMetadata();
+        VerifyHistograms(metadata.UserMetadata);
         if (metadata.RowCount != 0 || metadata.Stripes.Count != 0 || metadata.Types.Count != Second
             || metadata.Types[0].Kind != StructKind || metadata.Types[0].Children.Count != 1
             || metadata.Types[0].Children[0] != 1 || metadata.Types[0].FieldNames.Count != 1
             || metadata.Types[0].FieldNames[0] != "value" || metadata.Types[1].Kind != StringKind)
         {
             throw new InvalidOperationException("ORC compressed metadata fixture decoded an unexpected schema.");
+        }
+    }
+
+    /// <summary>Checks every histogram before collecting timing samples.</summary>
+    /// <param name="histograms">Decoded user metadata.</param>
+    /// <exception cref="InvalidOperationException">Unexpected counter payload.</exception>
+    private void VerifyHistograms(IReadOnlyDictionary<string, ReadOnlyMemory<byte>> histograms)
+    {
+        for (var index = 0; index < Entries; index++)
+        {
+            var bytes = histograms[$"application.histogram.{index}"];
+            if (bytes.Length != MetadataBytes / Entries || BinaryPrimitives.ReadInt32LittleEndian(bytes.Span) != index + 1)
+            {
+                throw new InvalidOperationException("ORC histogram bytes did not round trip.");
+            }
         }
     }
 
