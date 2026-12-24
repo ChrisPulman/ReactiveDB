@@ -59,27 +59,60 @@ public sealed class SqlIntegerBatchPromotionTests
         }
     }
 
-    /// <summary>Decimal operations retain their declared row readers, including promoted division.</summary>
+    /// <summary>Decimal intermediates remain exact until a floating point operator consumes them.</summary>
     /// <returns>Test completion.</returns>
     [Test]
-    public async Task DecimalLiteralsPreserveFallbackAndDivisionPromotion()
+    public async Task DecimalLiteralsPreserveExactnessAndDivisionPromotion()
     {
         var db = await CreateAsync();
-        (string Sql, string Plan)[] queries =
+        string[] queries =
         [
-            ("SELECT a + 1.25 AS v, 1.25 + a AS reverse FROM t", SqlVectorizedFixture.None),
-            ("SELECT (a + 1.25) + d AS v, d + (1.25 + a) AS reverse FROM t", SqlVectorizedFixture.None),
-            ("SELECT (a - 1.25) * d AS v, d * (1.25 - a) AS reverse FROM t", SqlVectorizedFixture.None),
-            ("SELECT (a * 1.25) / d AS v, d / (1.25 * a) AS reverse FROM t", SqlVectorizedFixture.None),
-            ("SELECT a / 1.25 AS v, 1.25 / a AS reverse FROM t", SqlVectorizedFixture.None),
-            ("SELECT (a / 1.25) + d AS v, d - (1.25 / a) AS reverse FROM t", SqlVectorizedFixture.None),
+            "SELECT a + 1.25 AS v, 1.25 + a AS reverse FROM t",
+            "SELECT b + 1.25 AS v, 1.25 - b AS reverse, b * 1.25 AS product FROM t",
+            "SELECT (b + 1.25) - 2.50 AS v, (a + 1.25) * 0.50 AS product FROM t",
+            "SELECT b % 2.00 AS v, 2.00 % b AS reverse, a % 0.00 AS absent FROM t",
+            "SELECT a // 1.25 AS v, 1.25 // a AS reverse, a // 0.00 AS absent FROM t",
+            "SELECT 1.00 // (a - 2.00) AS quotient, (a - 2.00) % 0.25 AS remainder FROM t",
+            "SELECT (a + 1.25) + d AS v, d + (1.25 + a) AS reverse FROM t",
+            "SELECT (a - 1.25) * d AS v, d * (1.25 - a) AS reverse FROM t",
+            "SELECT (a * 1.25) / d AS v, d / (1.25 * a) AS reverse FROM t",
+            "SELECT a / 1.25 AS v, 1.25 / a AS reverse FROM t",
+            "SELECT (a / 1.25) + d AS v, d - (1.25 / a) AS reverse FROM t",
         ];
 
-        foreach (var (sql, plan) in queries)
+        foreach (var sql in queries)
         {
-            var result = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, plan);
+            var result = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, Plan);
             await Assert.That((sql, result.StartsWith('!'))).IsEqualTo((sql, false));
         }
+    }
+
+    /// <summary>Checks paging and filtering with exact intermediates, nulls and zero divisors.</summary>
+    /// <param name="sql">Query to compare against the row evaluator.</param>
+    /// <param name="plan">Expected physical plan.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("SELECT b * 0.125 AS v FROM t ORDER BY a LIMIT 2", "scan, top n, computed projection")]
+    [Arguments("SELECT a + 0.25 AS v FROM t WHERE a > 0 LIMIT 1 OFFSET 1", "scan, filter, computed projection")]
+    [Arguments("SELECT a / 0.00 AS v, a // 0.00 AS q, a % 0.00 AS r FROM t", Plan)]
+    [Arguments("SELECT 1.00 // d AS x, d // 0.00 AS y, (b + 1.00) // d AS z FROM t", Plan)]
+    [Arguments("SELECT b + 0.00000001 AS exact_value, (b + 0.00000001) / 3 AS ratio FROM t", Plan)]
+    public async Task DecimalProjectionShapes(string sql, string plan)
+    {
+        var db = await CreateAsync();
+        var result = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, plan);
+        await Assert.That(result.StartsWith('!')).IsFalse();
+    }
+
+    /// <summary>Repeated products whose maximum coefficient exceeds the CLR domain stay exact.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task WideProductUsesExactRowReader()
+    {
+        var db = await CreateAsync();
+        const string sql = "SELECT (a * 123456789.1) * 123456789.1 AS v FROM t";
+        var result = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, SqlVectorizedFixture.None);
+        await Assert.That(result.StartsWith('!')).IsFalse();
     }
 
     /// <summary>Creates signed values around the DOUBLE precision boundary and null operands.</summary>

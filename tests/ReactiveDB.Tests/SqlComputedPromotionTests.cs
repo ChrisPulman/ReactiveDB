@@ -33,6 +33,8 @@ public sealed class SqlComputedPromotionTests
             "SELECT d + 2147483648 AS v, 2147483648 - d AS reverse FROM t",
             "SELECT a + 1e0 AS v, 1e0 * b AS other FROM t",
             "SELECT d + 1.25 AS v, 1.25 - d AS reverse FROM t",
+            "SELECT a + 0.125 AS v, (b - 1.25) * 0.5 AS product, 2.50 % a AS remainder FROM t",
+            "SELECT a // 1.25 AS v, 1.25 // a AS reverse, (b + 0.25) / d AS ratio FROM t",
             "SELECT (a / 2) + d AS v, (b / 2) * 1e0 AS other FROM t",
         ];
         foreach (var sql in queries)

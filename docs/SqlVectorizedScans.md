@@ -242,8 +242,29 @@ a failing projection or ordering key raises the error. Filtered rows do
 not report arithmetic errors. An ordering key is evaluated for every
 matching candidate, including rows later excluded from a top-N page.
 
-Casts, exact decimal calculations and unsupported computed expressions
-retain row execution. The scalar and vector kernels process batches of at
+### Decimal literals in projections
+
+A sensor can report tenths of a degree as INTEGER. This query produces an
+exact decimal Fahrenheit reading, including when the input spans several batches.
+
+```sql
+CREATE TABLE samples (raw INTEGER);
+INSERT INTO samples VALUES (215), (-100), (NULL);
+SELECT raw * 0.18 + 32.00 AS fahrenheit FROM samples;
+```
+
+The results are 70.70, 14.00 and NULL. The batch planner checks the largest
+possible coefficient at each addition, subtraction, multiplication and
+remainder. It uses a decimal buffer only when all intermediate coefficients
+fit within 28 digits. Integer operands stay exact, including BIGINT values
+above 2^53. A DOUBLE operand or division promotes the corresponding operation
+to DOUBLE. With a decimal and an integer, `//` keeps the fractional quotient,
+and both `//` and `%` return NULL for a zero divisor. Ordinary `/` follows
+floating-point division rules.
+
+Wider fixed-point results, stored DECIMAL operands, ordering by a fixed-point
+result and general casts retain row execution. Sorting by a supported direct
+key can still use batched decimal projections. The scalar and vector kernels process batches of at
 most 2048 values. `SqlComputedBenchmarks` and `SqlIntegerBatchBenchmarks`
 compare execution paths.
 

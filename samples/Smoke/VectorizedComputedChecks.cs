@@ -29,7 +29,8 @@ internal static class VectorizedComputedChecks
         const int missingReadingId = 2;
         const int rowCount = 2;
         const double Expected = 5D;
-        const string Query = "SELECT id, reading * 2.0 + adjustment AS calibrated FROM smoke_calibration";
+        const decimal expectedExact = 1.75M;
+        const string Query = "SELECT id, reading * 2.0 + adjustment AS calibrated, (id + 0.25) * 1.40 AS exact_value FROM smoke_calibration";
         const string Filtered = $"{Query} WHERE id > 0";
         var token = CancellationToken.None;
         _ = await database.ExecuteSqlAsync("CREATE TABLE smoke_calibration (id INTEGER, reading DOUBLE, adjustment INTEGER)", token).ConfigureAwait(false);
@@ -41,7 +42,7 @@ internal static class VectorizedComputedChecks
         return scanPlan[Value] is "scan, computed projection"
             && filterPlan[Value] is "scan, filter, computed projection"
             && rows.Length == rowCount
-            && Array.Exists(rows, static row => row["id"] is 1 && row[Calibration] is Expected)
+            && Array.Exists(rows, static row => row["id"] is 1 && row[Calibration] is Expected && row["exact_value"] is expectedExact)
             && Array.Exists(rows, static row => row["id"] is missingReadingId && row[Calibration] is null)
             && await VerifyOrderedAsync(database, token).ConfigureAwait(false);
     }

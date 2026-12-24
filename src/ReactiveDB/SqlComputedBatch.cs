@@ -41,11 +41,17 @@ internal sealed partial class SqlComputedBatch : IDisposable
     /// <param name="steps">Operand and operator descriptors.</param>
     /// <param name="outputs">Result indices.</param>
     /// <param name="mode">Kernel mode.</param>
-    internal SqlComputedBatch(List<SqlVectorizedPlan.Calculation> steps, int[] outputs, VectorExecution mode)
+    /// <param name="fixedSlots">Number of decimal result buffers.</param>
+    internal SqlComputedBatch(List<SqlVectorizedPlan.Calculation> steps, int[] outputs, VectorExecution mode, int fixedSlots)
     {
         _steps = steps;
         _outputs = outputs;
         _mode = mode;
+        if (fixedSlots != 0)
+        {
+            _decimals = ArrayPool<decimal>.Shared.Rent(fixedSlots * Capacity);
+        }
+
         _values = ArrayPool<double>.Shared.Rent(steps.Count * Capacity);
         _valid = ArrayPool<ulong>.Shared.Rent(steps.Count * Words);
     }
@@ -53,6 +59,11 @@ internal sealed partial class SqlComputedBatch : IDisposable
     /// <summary>Clears all query-local data before returning the rented buffers.</summary>
     public void Dispose()
     {
+        if (_decimals is not null)
+        {
+            ArrayPool<decimal>.Shared.Return(_decimals, clearArray: true);
+        }
+
         if (_widened is not null)
         {
             ArrayPool<double>.Shared.Return(_widened, clearArray: true);
@@ -77,6 +88,11 @@ internal sealed partial class SqlComputedBatch : IDisposable
         if (!IsValid(step, physical))
         {
             return null;
+        }
+
+        if (_steps[step].Fixed is { } shape)
+        {
+            return _decimals![(shape.Slot * Capacity) + physical];
         }
 
         var bits = BitConverter.DoubleToInt64Bits(_values[(step * Capacity) + physical]);
@@ -119,9 +135,11 @@ internal sealed partial class SqlComputedBatch : IDisposable
 
             if (step.Kind == SqlVectorizedKind.Double)
             {
-                var left = Promote(step.Left, values, false);
-                var right = Promote(step.Right, values, left.Overlaps(values));
-                SqlComputedKernel.Evaluate(left, right, values, step.Operation, _mode);
+                Floating(step, values, mask);
+            }
+            else if (step.Kind is null)
+            {
+                Decimals(step, count, mask);
             }
             else if (step.Operation is "//" or "%")
             {
