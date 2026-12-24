@@ -138,8 +138,8 @@ public static class SqlExtensions
         /// <summary>Whether sorting needs the generated fields before pagination.</summary>
         private readonly bool _orderedProjection;
 
-        /// <summary>Maximum number of output rows.</summary>
-        private readonly int _limit;
+        /// <summary>Streaming allowance before any percentage calculation, independent of buffer indexing.</summary>
+        private readonly long _streamLimit;
 
         /// <summary>Includes peers of the final requested row.</summary>
         private readonly bool _withTies;
@@ -223,7 +223,7 @@ public static class SqlExtensions
                 _projector = new(_names, _mapping);
             }
 
-            (_limit, _offset, _percent, _percentOffset) = SqlPercentLimit.Resolve(match);
+            (_streamLimit, _offset, _percent, _percentOffset) = SqlPercentLimit.Resolve(match);
             _withTies = SqlOrder.WithTies(match, _order);
             if (distinct is not null)
             {
@@ -246,8 +246,11 @@ public static class SqlExtensions
         /// <summary>Gets explicit output collations by result position, or null when none are collated.</summary>
         internal SqlCollation?[]? Collations => Collate();
 
+        /// <summary>Gets the limit representable by an indexed result buffer.</summary>
+        private int BoundedLimit => (int)Math.Min(_streamLimit, int.MaxValue);
+
         /// <summary>Gets the maximum count after retaining boundary peers.</summary>
-        private int PageLimit => _withTies ? int.MaxValue : _limit;
+        private int PageLimit => _withTies ? int.MaxValue : BoundedLimit;
 
         /// <summary>Gets a value indicating whether results require a buffered projection.</summary>
         private bool RequiresMaterialization => _window is not null || _aggregate is not null;
@@ -258,7 +261,7 @@ public static class SqlExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IAsyncEnumerable<Row> Core(CancellationToken cancellationToken)
         {
-            SqlExplain.Plan(_names, _batchFiltered || _filter is not null, _order.Length, _limit, _offset, _aggregate is not null, _window is not null);
+            SqlExplain.Plan(_names, _batchFiltered || _filter is not null, _order.Length, BoundedLimit, _offset, _aggregate is not null, _window is not null);
             SqlExplain.Vectorized(_vectorized);
             if (_pipeline is null && _percent is null && _order.Length == 0 && !RequiresMaterialization)
             {
@@ -403,7 +406,7 @@ public static class SqlExtensions
             if (!RequiresMaterialization)
             {
                 var scalar = new SqlDistinct<T>(keys, _mapping, _order, _projector.Project, queries?.HasSequences == true || _volatileProjection);
-                return token => scalar.Run(_source, _filter, (_offset, _limit, _withTies), token);
+                return token => scalar.Run(_source, _filter, (_offset, BoundedLimit, _withTies), token);
             }
 
             var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
@@ -415,7 +418,7 @@ public static class SqlExtensions
             }
 
             var output = new SqlDistinct<Row>(keys, columns, _order, static row => row, false);
-            return token => output.Run(Completed(token), null, (_offset, _limit, _withTies), token);
+            return token => output.Run(Completed(token), null, (_offset, BoundedLimit, _withTies), token);
         }
 
         /// <summary>Finds the explicit collation of each output so derived queries can inherit it.</summary>
@@ -471,13 +474,13 @@ public static class SqlExtensions
         /// <returns>Projected results.</returns>
         private IAsyncEnumerable<Row> Scan(SqlRowProjector<T> projector, Func<object, object?>?[]? conversions, CancellationToken cancellationToken)
         {
-            if (_limit == 0 || RequiresMaterialization || (_order.Length != 0 && _vectorized is null))
+            if (BoundedLimit == 0 || RequiresMaterialization || (_order.Length != 0 && _vectorized is null))
             {
                 return BufferedRows(cancellationToken);
             }
 
             return _vectorized is not null && _order.Length == 0
-                ? _vectorized.ScanAsync(projector, conversions, (IAsyncEnumerable<SqlRecord>)_source, _limit, _offset, cancellationToken)
+                ? _vectorized.ScanAsync(projector, conversions, (IAsyncEnumerable<SqlRecord>)_source, _streamLimit, _offset, cancellationToken)
                 : ScanRows(projector, conversions, cancellationToken);
         }
 
@@ -486,7 +489,7 @@ public static class SqlExtensions
         /// <returns>Projected results.</returns>
         private async IAsyncEnumerable<Row> BufferedRows([EnumeratorCancellation] CancellationToken cancellationToken)
         {
-            if (_limit == 0)
+            if (BoundedLimit == 0)
             {
                 yield break;
             }
@@ -524,7 +527,7 @@ public static class SqlExtensions
         {
             if (_vectorized is not null)
             {
-                var page = await _vectorized.OrderedScanAsync((IAsyncEnumerable<SqlRecord>)_source, _limit, _offset, cancellationToken).ConfigureAwait(false);
+                var page = await _vectorized.OrderedScanAsync((IAsyncEnumerable<SqlRecord>)_source, BoundedLimit, _offset, cancellationToken).ConfigureAwait(false);
                 if (_vectorized.Computed)
                 {
                     foreach (var result in _vectorized.ProjectPage(projector, conversions, page, cancellationToken))
@@ -544,7 +547,7 @@ public static class SqlExtensions
                 yield break;
             }
 
-            var remaining = _limit;
+            var remaining = _streamLimit;
             var skip = _offset;
             await using var cursor = _source.GetAsyncEnumerator(cancellationToken);
             while (await cursor.MoveNextAsync().ConfigureAwait(false))
@@ -737,7 +740,7 @@ public static class SqlExtensions
                 }
             }
 
-            for (var index = _offset; index < results.Count && (index - _offset < _limit || (_withTies && SqlOrder.Peers(_order, results[index - 1], results[index]))); index++)
+            for (var index = _offset; index < results.Count && (index - _offset < BoundedLimit || (_withTies && SqlOrder.Peers(_order, results[index - 1], results[index]))); index++)
             {
                 yield return results[index];
             }
@@ -760,7 +763,7 @@ public static class SqlExtensions
                 return plan;
             }
 
-            var fullSort = _withTies || (long)_limit + _offset >= int.MaxValue;
+            var fullSort = _withTies || (long)BoundedLimit + _offset >= int.MaxValue;
             return plan.BindOrder(_order, _mapping, fullSort, _withTies, _names) ? plan : null;
         }
 
@@ -786,7 +789,7 @@ public static class SqlExtensions
             }
 
             var test = BindFilter(filter, operands, queries?.Outer);
-            var scan = queries?.Optimize(source, filter, _mapping, operands) ?? source;
+            var scan = queries?.Optimize(source, filter, _mapping, operands, match) ?? source;
 
             // A SqlSeries is an IAsyncEnumerable<long>; the replacement has the same row type.
             return test is not null && scan is SqlSeries series && series.BatchFilter(filter) is { } filtered
@@ -857,7 +860,7 @@ public static class SqlExtensions
             var sorted = new List<(T Row, int Slot, long Position)>();
             var selectors = Array.ConvertAll(_order, key => _mapping[key.Name]);
             var keys = new List<object?>();
-            var capacity = _withTies ? int.MaxValue : (long)_limit + _offset;
+            var capacity = _withTies ? int.MaxValue : (long)BoundedLimit + _offset;
             var heap = capacity < int.MaxValue
                 ? new PriorityQueue<int, int>(Comparer<int>.Create((left, right) => CompareRows(sorted[right], sorted[left])))
                 : null;
@@ -897,7 +900,7 @@ public static class SqlExtensions
             }
 
             await AsyncWork.SortAsync(sorted, CompareRows, cancellationToken).ConfigureAwait(false);
-            SqlOrder.TrimPeers(sorted, keys, _order, _offset, _limit, _withTies);
+            SqlOrder.TrimPeers(sorted, keys, _order, _offset, BoundedLimit, _withTies);
             return sorted;
 
             int CompareRows((T Row, int Slot, long Position) left, (T Row, int Slot, long Position) right)

@@ -6,6 +6,8 @@ Filtering, projection, DISTINCT, grouping, window evaluation and ordering finish
 
 Percentages strictly between zero and 100 count all completed rows and buffer only the suffix after OFFSET in pooled blocks of 256 rows. The percentage uses the full count. Before returning the first row, the operator releases whole blocks beyond the page. It returns the remaining blocks as the reader advances or is disposed. Peak storage still grows with the suffix and excludes any upstream sort or grouping buffers. The endpoints use ordinary pagination, so `LIMIT 0%` and `LIMIT 100%` need no extra buffer.
 
+Ordinary streaming scans distinguish an explicit `LIMIT 2147483647` from an omitted limit, `LIMIT ALL` or `LIMIT 100%`. The latter use a 64-bit streaming allowance. A fractional limit counts the skipped prefix and the retained suffix together in 64 bits. The retained suffix remains subject to `buffer_max_rows` and 32-bit buffer indexing. Explicit row counts and offsets still accept values through 2,147,483,647.
+
 ## Buffer measurements
 
 The Windows x64 run on 24 December 2026 used BenchmarkDotNet in process on a

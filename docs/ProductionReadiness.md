@@ -4,7 +4,7 @@ ReactiveDB remains under development. Production readiness requires evidence for
 
 The blocker tables list open work only. Use separate worktrees and agents for independent tasks. Group related changes into larger PRs so they share a CI run. Remove a task only when its acceptance conditions pass for the reviewed implementation and its PR records the evidence. Preserve task identifiers in PR descriptions and commit messages so Git history supplies the completion record. Do not renumber remaining tasks. Split a large task into individually testable follow-up tasks before implementation and retain its original scope until all follow-ups are verified.
 
-## Status on 23 December 2026
+## Status on 24 December 2026
 
 **Five requirements remain open.** R14, R15, R18 and R19 are active engineering
 work. R25 is deferred. The other 20 requirements have closed tracking issues,
@@ -31,12 +31,13 @@ UNPIVOT retains expression declarations for empty results and aligns structured
 fields by name. Tests cover grouped structs and maps containing nullable lists.
 [Pivoted reductions](ReductionSchemas.md#pivoted-reductions) preserve typed
 measure schemas and explicit comparison policies in fixed and discovered layouts.
-On Windows x64 the Release builds passed with zero warnings and the Native AOT
+Unbounded scans use 64-bit allowances. Boundary tests check percentage arithmetic above 2,147,483,647 rows without materializing that input. Correlated equality probes preserve sampled sources for each binding.
+On Windows x64 with base `15927a8ff` the Release builds passed with zero warnings and the Native AOT
 smoke executables exited successfully on both targets. Each ReactiveDB.Tests run
-passed 20,526 tests with no skips, including SELECT-05 percentage precision and
+passed 20,664 tests with no skips, including SELECT-05 percentage precision and
 block disposal and SELECT-06 [seeded sampling](Sampling.md#seeded-sampling-sequence-v1).
-Cobertura covered all 53,418 lines and 42,105 branches on .NET 10 and all
-53,222 lines and 42,273 branches on .NET 11 across measured assemblies.
+Cobertura covered all 53,691 lines and 42,131 branches on .NET 10 and all
+53,489 lines and 42,303 branches on .NET 11 across measured assemblies.
 Repeat verification after integration and on the other release platforms.
 Query-wide byte accounting and spill remain open.
 

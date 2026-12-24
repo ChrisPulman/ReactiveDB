@@ -194,10 +194,11 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     /// <param name="filter">Bound predicate text.</param>
     /// <param name="columns">Local columns.</param>
     /// <param name="operands">Per-row operands already optimized on their underlying input.</param>
+    /// <param name="statement">Inner statement including sampling clauses.</param>
     /// <returns>Selected input stream.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal IAsyncEnumerable<T> Optimize<T>(IAsyncEnumerable<T> source, string filter, Dictionary<string, Func<T, object?>> columns, SqlDependent<T>? operands) =>
-        operands is null && parameters is not null ? parameters.Optimize(source, filter, columns) : source;
+    internal IAsyncEnumerable<T> Optimize<T>(IAsyncEnumerable<T> source, string filter, Dictionary<string, Func<T, object?>> columns, SqlDependent<T>? operands, Match statement) =>
+        operands is null && parameters is not null ? parameters.Optimize(source, filter, columns, statement) : source;
 
     /// <summary>Registers operands after wildcard expansion.</summary>
     /// <typeparam name="T">Outer row type.</typeparam>
@@ -243,7 +244,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
             }
 
             parameters.Discover(statement, local);
-            source = parameters.Optimize(source, filter, local);
+            source = parameters.Optimize(source, filter, local, statement);
         }
 
         var tests = new List<(Slot Slot, int Index)>();

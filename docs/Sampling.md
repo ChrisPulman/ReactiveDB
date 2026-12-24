@@ -34,7 +34,7 @@ SELECT i FROM range(100000) AS t(i) USING SAMPLE 10% (reservoir, 42);
 - `system` selects or rejects blocks of 2,048 rows. This is the default for percentages. A small input may produce all rows or none.
 - `reservoir` with a percentage buffers the input to calculate a fixed sample size, rounded to the nearest row. It then draws without replacement. This method retains all input positions in pooled blocks of 256 rows until the draw begins. A consumed block is cleared and returned to the pool. Use a fixed-size reservoir to bound retained rows on a large stream.
 
-Use a nonnegative 64-bit seed for repeatable results with the same input order. Omit the seed to start each enumeration with fresh entropy. The generator is intended for statistical sampling.
+Use a nonnegative 64-bit seed for repeatable results with the same input order. Omit the seed to start each enumeration with fresh entropy. Correlated equality probes enumerate sampled inputs again for each outer binding, including samples on either side of an inner join. A seed keeps repeated scans reproducible for the same input order. The generator is intended for statistical sampling.
 
 ## Seeded sampling sequence v1
 
