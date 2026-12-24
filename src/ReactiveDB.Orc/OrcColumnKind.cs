@@ -4,7 +4,7 @@
 
 namespace ReactiveDB;
 
-/// <summary>Scalar ORC column kinds and their exact managed input representations.</summary>
+/// <summary>ORC column kinds and their exact managed input representations.</summary>
 public enum OrcColumnKind
 {
     /// <summary>A <see cref="bool"/> value.</summary>
@@ -36,6 +36,18 @@ public enum OrcColumnKind
 
     /// <summary>An <see cref="OrcTimestamp"/> with IsInstant false and writer time zone UTC.</summary>
     Timestamp = 9,
+
+    /// <summary>An object array with nullable elements.</summary>
+    List = 10,
+
+    /// <summary>A dictionary with non-null object keys and nullable object values.</summary>
+    Map = 11,
+
+    /// <summary>A dictionary with string field names and nullable object values.</summary>
+    Struct = 12,
+
+    /// <summary>An <see cref="OrcUnion"/> with a zero-based tag and nullable value.</summary>
+    Union = 13,
 
     /// <summary>An <see cref="OrcDecimal"/> matching the declared scale and fitting the precision.</summary>
     Decimal = 14,

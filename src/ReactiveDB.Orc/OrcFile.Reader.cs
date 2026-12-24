@@ -13,7 +13,7 @@ public static partial class OrcFile
     internal const int MaxStreamBytes = 64 * 1024 * 1024;
 
     /// <summary>Maximum entries per column per stripe.</summary>
-    private const int MaxValues = 1_000_000;
+    internal const int MaxValues = 1_000_000;
 
     /// <summary>Reads rows from a caller-owned seekable stream starting at file offset zero.</summary>
     /// <param name="source">ORC input, left open.</param>
