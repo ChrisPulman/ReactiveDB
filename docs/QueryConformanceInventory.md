@@ -69,3 +69,42 @@ index for singleton maps reduced allocations from 189.85 KB to 119.85 KB
 per union. Mean time went from 205.0 to 192.4 microseconds. The matching
 type control measured 114.2 microseconds and 57.34 KB in both runs.
 These figures describe this local workload only.
+
+## Compound mutation keys
+
+A single sensor identifier can recur across installations. Match on both the
+installation and the sensor to keep their readings separate.
+
+```sql
+CREATE TABLE readings (site INTEGER, sensor BIGINT, amount INTEGER);
+CREATE TABLE incoming (site INTEGER, sensor BIGINT, amount INTEGER);
+INSERT INTO readings VALUES (1, 7, 10), (2, 7, 11);
+INSERT INTO incoming VALUES (1, 7, 90), (2, 8, 12);
+
+MERGE INTO readings AS t USING incoming AS s USING (site, sensor)
+WHEN MATCHED THEN UPDATE SET amount = s.amount
+WHEN NOT MATCHED THEN INSERT BY NAME
+RETURNING merge_action, site, sensor, amount;
+```
+
+The first reading changes to 90, the second stays at 11, and site 2 gains
+sensor 8. A shared key list uses ordinary equality. To match two missing
+site values explicitly while keeping sensor IDs mandatory, use
+`ON t.site IS NOT DISTINCT FROM s.site AND t.sensor = s.sensor`.
+
+`UPDATE FROM`, `DELETE USING` and `MERGE INTO` can index conjunctions of
+direct source and target column equalities. Either side may appear first.
+Grouping parentheses are allowed. The binder checks the component domains
+before selecting a compound lookup. Expressions, same-side comparisons,
+additional inequalities and unknown types retain general evaluation.
+A component hash collision still requires SQL equality on every component.
+
+For updates and deletes the lookup retains the first source row per key.
+For merges, every matching position participates in branch selection in
+source order. Multiple changes to a single target cause statement rollback.
+Rows matched by a key remain matched even when no branch changes the row.
+See [operator limits](BufferLimits.md) for the different accounting rules.
+
+`SqlCompoundUpdateTests`, `SqlCompoundDeleteTests` and `SqlCompoundMergeTests`
+cover mixed numeric widths, null handling, duplicate input, collision
+resolution, incompatible comparisons, rollback and returned values.

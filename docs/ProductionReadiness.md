@@ -44,6 +44,11 @@ Query-wide byte accounting and spill remain open.
 The [percentage page benchmarks](PercentLimit.md#buffer-measurements) show a
 large allocation reduction and a time cost when the offset skips most rows.
 
+R14 [compound mutation keys](QueryConformanceInventory.md#compound-mutation-keys)
+cover updates, deletes and merges on multiple source and target columns.
+The indexed path retains independent null policies, source order and
+duplicate checks. General predicates continue to use the scan path.
+
 The R14 [query conformance inventory](QueryConformanceInventory.md) now covers
 typed array subqueries, checked recursive conversions, binary keys, direct
 outer-join metadata and prepared reshaping. R14 also covers recursive map
