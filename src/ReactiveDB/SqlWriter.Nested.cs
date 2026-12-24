@@ -33,7 +33,7 @@ internal sealed partial class SqlWriter<TKey, TRow>
         var before = table.Current;
         var removed = new List<TKey>();
         var added = new List<TRow>();
-        var source = join is null ? null : await join.Rows.ToArrayAsync(token).ConfigureAwait(false);
+        var source = join is null ? null : await SqlStatementLimits.Active.CollectAsync(join.Rows, token).ConfigureAwait(false);
         foreach (var pair in before.Rows)
         {
             token.ThrowIfCancellationRequested();

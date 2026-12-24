@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Runtime.InteropServices;
-
 namespace ReactiveDB;
 
 /// <summary>Tracks frequencies and first appearances to resolve mode ties.</summary>
@@ -32,9 +30,10 @@ internal sealed class SqlMode(SqlOrder? order = null)
 
     /// <summary>Records one non-null input.</summary>
     /// <param name="value">Accepted cell.</param>
-    internal void Add(object value)
+    /// <param name="budget">Counter shared by groups in a scan.</param>
+    internal void Add(object value, SqlReductionBudget? budget = null)
     {
-        ref var entry = ref CollectionsMarshal.GetValueRefOrAddDefault(_counts, value, out var exists);
+        ref var entry = ref SqlReductionBudget.Frequency(_counts, value, budget, out var exists);
         if (!exists)
         {
             entry.First = _counts.Count;

@@ -42,15 +42,16 @@ internal static class SqlRecursion
             var iteration = 0L;
             do
             {
+                budget.BeginGeneration();
                 await foreach (var row in input.WithCancellation(cancellationToken).ConfigureAwait(false))
                 {
                     budget.Charge(seed.Names, row, iteration, cancellationToken);
-                    if (seen is not null && !seen.Add(row))
+                    if (seen is not null && !budget.Admit(seen, row))
                     {
                         continue;
                     }
 
-                    next.Add(row);
+                    budget.Stage(next, row);
                     yield return row;
                 }
 

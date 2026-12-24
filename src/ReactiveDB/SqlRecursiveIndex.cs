@@ -32,9 +32,10 @@ internal sealed class SqlRecursiveIndex
 
     /// <summary>Folds one raw candidate into the state for its key.</summary>
     /// <param name="row">Candidate row.</param>
-    internal void Add(Row row)
+    /// <param name="budget">Shared recursive limits.</param>
+    internal void Add(Row row, SqlRecursionBudget budget)
     {
-        ref var entry = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(_entries, row, out _);
+        ref var entry = ref budget.Locate(_entries, row);
         entry ??= new(_plan.Create());
         if (entry.Last is null)
         {
@@ -50,8 +51,9 @@ internal sealed class SqlRecursiveIndex
 
     /// <summary>Commits each touched key once and optionally collects changed output rows.</summary>
     /// <param name="changes">Next working rows for distinct union.</param>
+    /// <param name="budget">Shared recursive limits.</param>
     /// <param name="token">Query cancellation.</param>
-    internal void Publish(List<Row>? changes, CancellationToken token)
+    internal void Publish(List<Row>? changes, SqlRecursionBudget budget, CancellationToken token)
     {
         foreach (var entry in _pending)
         {
@@ -73,7 +75,7 @@ internal sealed class SqlRecursiveIndex
                 Rows[entry.Position] = result;
             }
 
-            changes?.Add(result);
+            budget.Stage(changes, result);
         }
 
         _pending.Clear();

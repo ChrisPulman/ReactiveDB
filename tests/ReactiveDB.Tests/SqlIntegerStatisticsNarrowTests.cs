@@ -55,7 +55,7 @@ public sealed class SqlIntegerStatisticsNarrowTests
     {
         var database = await CreateAsync();
         const string sql = "SELECT g, VAR_POP(a) AS pop, REGR_COUNT(u,b) AS n, REGR_SLOPE(u,b) AS slope FROM t GROUP BY g";
-        var result = await SqlVectorizedFixture.AssertEquivalentAsync(database, sql, SqlVectorizedFixture.None);
+        var result = await SqlVectorizedFixture.AssertEquivalentAsync(database, sql, SqlVectorizedFixture.Grouped);
         await Assert.That(result.Contains("g=Int32:1;pop=Double:1;n=UInt32:2;slope=Double:2;", StringComparison.Ordinal)).IsTrue();
         await Assert.That(result.Contains("g=Int32:2;pop=:;n=UInt32:0;slope=:;", StringComparison.Ordinal)).IsTrue();
     }

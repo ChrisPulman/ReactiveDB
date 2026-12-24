@@ -9,6 +9,9 @@ namespace ReactiveDB;
 /// <summary>Retains a stable ordered prefix of completed aggregate outputs.</summary>
 internal sealed class SqlGroupTopN
 {
+    /// <summary>Statement limits captured before accepting aggregate outputs.</summary>
+    private readonly SqlStatementLimits _limits = SqlStatementLimits.Active;
+
     /// <summary>Completed output ordering.</summary>
     private readonly SqlOrder[] _order;
 
@@ -60,12 +63,14 @@ internal sealed class SqlGroupTopN
         _position++;
         if (_heap is null)
         {
+            _limits.CheckBuffer(Count + 1L);
             _rows!.Add(item);
             return;
         }
 
         if (_heap.Count < _capacity)
         {
+            _limits.CheckBuffer(_heap.Count + 1L);
             _heap.Enqueue(0, item);
         }
         else if (_heap.TryPeek(out _, out var worst) && Compare(item, worst) < 0)

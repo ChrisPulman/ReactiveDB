@@ -163,12 +163,12 @@ internal sealed class SqlScope(
             return new SqlDeferred(async token => resolved ??= Materialize(await pending.ResolveAsync(token).ConfigureAwait(false)), cancellationToken).Result;
         }
 
-        Row[]? cache = null;
+        List<Row>? cache = null;
         return input with { Rows = Replay(cancellationToken) };
 
         async IAsyncEnumerable<Row> Replay([EnumeratorCancellation] CancellationToken token)
         {
-            cache ??= await input.Rows.ToArrayAsync(token).ConfigureAwait(false);
+            cache ??= await SqlStatementLimits.Active.CollectAsync(input.Rows, token).ConfigureAwait(false);
             foreach (var row in cache)
             {
                 token.ThrowIfCancellationRequested();

@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks explicit CSV file-list schema composition.</summary>
 public sealed class FileUnionTests
 {
+    /// <summary>Widened integer column type.</summary>
+    private const string BigIntegerType = "BIGINT";
+
     /// <summary>Integer declaration.</summary>
     private const string IntegerType = "INTEGER";
 
@@ -106,15 +109,39 @@ public sealed class FileUnionTests
         }
     }
 
+    /// <summary>Early termination must await the active source even when converting its output.</summary>
+    /// <param name="promote">Whether to widen the first source's integers.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AwaitSourceDisposal(bool promote)
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var first = new SqlFileData(["id"], [IntegerType], GatedRows(release.Task));
+        var second = new SqlFileData(["id"], [promote ? BigIntegerType : IntegerType], Rows());
+        using var operation = new CancellationTokenSource();
+        using var enumeration = new CancellationTokenSource();
+        var combined = SqlFileUnion.Combine([first, second], false, operation.Token);
+        var cursor = combined.Rows.GetAsyncEnumerator(enumeration.Token);
+        var found = await cursor.MoveNextAsync();
+        var pending = cursor.DisposeAsync();
+        var waited = !pending.IsCompleted;
+        release.SetResult();
+        await pending;
+        await Assert.That(found).IsTrue();
+        await Assert.That(waited).IsTrue();
+    }
+
     /// <summary>Internal union promotes numeric values while retaining nulls.</summary>
     /// <returns>Verification completion.</returns>
     [Test]
     public async Task InternalNumericPromotionPreservesNull()
     {
         var first = new SqlFileData(["id"], [IntegerType], Rows([(int)PromotedValue], [null]));
-        var second = new SqlFileData(["ID"], ["BIGINT"], Rows([PromotedValue]));
+        var second = new SqlFileData(["ID"], [BigIntegerType], Rows([PromotedValue]));
         var combined = SqlFileUnion.Combine([first, second], false, CancellationToken.None);
-        await Assert.That(combined.Types[0]).IsEqualTo("BIGINT");
+        await Assert.That(combined.Types[0]).IsEqualTo(BigIntegerType);
         var rows = await combined.Rows.ToArrayAsync();
         await Assert.That(rows[0][0]).IsEqualTo(PromotedValue);
         await Assert.That(rows[1][0]).IsNull();
@@ -218,6 +245,21 @@ public sealed class FileUnionTests
         foreach (var row in rows)
         {
             yield return row;
+        }
+    }
+
+    /// <summary>Holds asynchronous cleanup until the test releases the source.</summary>
+    /// <param name="release">Signal allowing cleanup to finish.</param>
+    /// <returns>One integer row.</returns>
+    private static async IAsyncEnumerable<object?[]> GatedRows(Task release)
+    {
+        try
+        {
+            yield return [(int)PromotedValue];
+        }
+        finally
+        {
+            await release;
         }
     }
 }

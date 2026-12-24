@@ -24,7 +24,10 @@ public sealed class PivotCompositionTests
         _ = await db.ExecuteSqlAsync($"CREATE TABLE totals AS {Pivot}", CancellationToken.None);
         _ = await db.ExecuteSqlAsync($"INSERT INTO totals BY NAME {Pivot}", CancellationToken.None);
         var row = await db.Current.QuerySql("SELECT SUM(b) AS total FROM totals", CancellationToken.None).SingleAsync();
-        await Assert.That(row["total"]).IsEqualTo(Two);
+        await Assert.That(row["total"]).IsEqualTo((Int128)Two);
+        var stored = await db.Current.QuerySql("DESCRIBE totals", CancellationToken.None).ToArrayAsync();
+        await Assert.That(stored[0]["column_type"]).IsEqualTo("HUGEINT");
+        await Assert.That(stored[1]["column_type"]).IsEqualTo("HUGEINT");
         var fields = await db.Current.QuerySql($"DESCRIBE {Pivot}", CancellationToken.None).ToArrayAsync();
         await Assert.That(fields[0]["column_name"]).IsEqualTo("a");
         await Assert.That(fields[1]["column_name"]).IsEqualTo("b");

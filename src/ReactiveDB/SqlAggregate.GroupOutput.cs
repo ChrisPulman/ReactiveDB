@@ -53,10 +53,12 @@ internal sealed partial class SqlAggregate<T>
             return await ReduceVectorAsync(plan, source, sink, cancellationToken).ConfigureAwait(false);
         }
 
+        var budget = new GroupBudget(_items);
         var groups = new Dictionary<object?[], State[]>(SqlKeyComparer.WithCollations(_keys.ConvertAll(SqlCollatedReader<T>.Policy).ToArray()));
         var key = new object?[_keys.Count];
         if (_keys.Count == 0)
         {
+            budget.Reserve();
             groups.Add(key, new State[_items.Count]);
         }
 
@@ -71,7 +73,7 @@ internal sealed partial class SqlAggregate<T>
             }
 
             ReadKeys(row, key);
-            key = Accumulate(groups, key, row, compare);
+            key = Accumulate(groups, key, row, compare, ref budget);
         }
 
         var results = new List<Dictionary<string, object?>>(sink is null ? groups.Count : 0);
@@ -100,7 +102,19 @@ internal sealed partial class SqlAggregate<T>
         Action<Dictionary<string, object?>>? sink,
         CancellationToken token)
     {
-        var buckets = Array.ConvertAll(_sets!, positions => new Bucket(positions, _items.Count, GroupComparer(positions)));
+        var budget = new GroupBudget(_items);
+        var buckets = new Bucket[_sets!.Length];
+        for (var index = 0; index < buckets.Length; index++)
+        {
+            var positions = _sets[index];
+            if (positions.Length == 0)
+            {
+                budget.Reserve();
+            }
+
+            buckets[index] = new(positions, _items.Count, GroupComparer(positions));
+        }
+
         var values = new object?[_keys.Count + _items.Count + 1];
         await using var cursor = source.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
@@ -121,7 +135,7 @@ internal sealed partial class SqlAggregate<T>
                     key[index] = values[bucket.Positions[index]];
                 }
 
-                bucket.Key = Accumulate(bucket.Groups, key, row, compare);
+                bucket.Key = Accumulate(bucket.Groups, key, row, compare, ref budget);
             }
         }
 
@@ -199,6 +213,56 @@ internal sealed partial class SqlAggregate<T>
         }
 
         Emit(Project(values), results, sink);
+    }
+
+    /// <summary>Shares a single group count across all alternatives in a scan.</summary>
+    /// <param name="items">Bound reductions.</param>
+    private struct GroupBudget(List<Projection> items)
+    {
+        /// <summary>Captured session limits.</summary>
+        private readonly SqlStatementLimits _limits = SqlStatementLimits.Active;
+
+        /// <summary>Number of reserved groups, including empty sets.</summary>
+        private int _count;
+
+        /// <summary>Gets a value indicating whether only existing keys can be updated.</summary>
+        internal readonly bool Full => _count == _limits.BufferRows;
+
+        /// <summary>Gets counters shared across groups for reductions retaining input rows.</summary>
+        internal readonly SqlReductionBudget?[]? Inputs { get; } = CreateInputs(items, SqlStatementLimits.Active);
+
+        /// <summary>Reserves space for a new aggregate state.</summary>
+        internal void Reserve()
+        {
+            _limits.CheckBuffer(_count + 1L);
+            _count++;
+        }
+
+        /// <summary>Allocates counters only for bounded reductions that store input values.</summary>
+        /// <param name="items">Bound reductions.</param>
+        /// <param name="limits">Captured session settings.</param>
+        /// <returns>Reduction counters or null for streaming input.</returns>
+        private static SqlReductionBudget?[]? CreateInputs(List<Projection> items, SqlStatementLimits limits)
+        {
+            if (limits.BufferRows == int.MaxValue)
+            {
+                return null;
+            }
+
+            SqlReductionBudget?[]? inputs = null;
+            for (var index = 0; index < items.Count; index++)
+            {
+                if (!items[index].BuffersInputs)
+                {
+                    continue;
+                }
+
+                inputs ??= new SqlReductionBudget?[items.Count];
+                inputs[index] = new(limits);
+            }
+
+            return inputs;
+        }
     }
 
     /// <summary>Per-enumeration state for one grouping alternative.</summary>

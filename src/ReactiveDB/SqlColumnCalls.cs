@@ -2,11 +2,12 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Frozen;
 using System.Globalization;
 
 namespace ReactiveDB;
 
-/// <summary>Scans column operation calls without compiling or evaluating a regular expression.</summary>
+/// <summary>Scans column operation and aggregate calls without compiling or evaluating a regular expression.</summary>
 internal static class SqlColumnCalls
 {
     /// <summary>Finds the next call outside SQL literals and quoted identifiers.</summary>
@@ -54,6 +55,26 @@ internal static class SqlColumnCalls
         index = -1;
         cursor = text.Length;
         return false;
+    }
+
+    /// <summary>Tests the complete word immediately before an opening parenthesis.</summary>
+    /// <param name="prefix">Text before the call, without trailing whitespace.</param>
+    /// <param name="reductions">Registered aggregate names.</param>
+    /// <returns>Whether the function requires group binding.</returns>
+    internal static bool IsReductionName(ReadOnlySpan<char> prefix, FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> reductions)
+    {
+        var start = prefix.Length;
+        while (start > 0 && IsWord(prefix[start - 1]))
+        {
+            start--;
+        }
+
+        var name = prefix[start..];
+        return reductions.Contains(name)
+            || name.Equals("grouping", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("grouping_id", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("percentile_cont", StringComparison.OrdinalIgnoreCase)
+            || name.Equals("percentile_disc", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>Skips doubled SQL quote escapes and unterminated quoted text.</summary>

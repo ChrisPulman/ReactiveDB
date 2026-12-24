@@ -110,10 +110,45 @@ internal static class SqlSet
             ? plan.First.ExceptAll(plan.Second, comparer, cancellationToken)
             : kind switch
             {
-                IntegerSetOperation.Union => plan.First.Union(plan.Second, comparer),
-                IntegerSetOperation.Intersect => plan.First.Intersect(plan.Second, comparer),
-                _ => plan.First.Except(plan.Second, comparer),
+                IntegerSetOperation.Union => Unique(plan.First.Concat(plan.Second), null, comparer, false, cancellationToken),
+                IntegerSetOperation.Intersect => Unique(plan.First, plan.Second, comparer, true, cancellationToken),
+                _ => Unique(plan.First, plan.Second, comparer, false, cancellationToken),
             };
+    }
+
+    /// <summary>Streams distinct set results while charging one slot for each retained SQL key.</summary>
+    /// <param name="source">Left input or concatenated union inputs.</param>
+    /// <param name="other">Right side for intersection or subtraction.</param>
+    /// <param name="comparer">Aligned SQL equality and collation rules.</param>
+    /// <param name="intersection">Whether to consume common keys instead of emitting new ones.</param>
+    /// <param name="token">Execution cancellation.</param>
+    /// <returns>Rows in first-occurrence order.</returns>
+    private static async IAsyncEnumerable<Row> Unique(
+        IAsyncEnumerable<Row> source,
+        IAsyncEnumerable<Row>? other,
+        RowComparer comparer,
+        bool intersection,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        var keys = new HashSet<Row>(comparer);
+        var limits = SqlStatementLimits.Active;
+        if (other is not null)
+        {
+            await foreach (var row in other.WithCancellation(token).ConfigureAwait(false))
+            {
+                token.ThrowIfCancellationRequested();
+                _ = limits.Retain(keys, row);
+            }
+        }
+
+        await foreach (var row in source.WithCancellation(token).ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            if (intersection ? keys.Remove(row) : limits.Retain(keys, row))
+            {
+                yield return row;
+            }
+        }
     }
 
     /// <summary>Validates multiple right labels without allocating for singleton projections.</summary>

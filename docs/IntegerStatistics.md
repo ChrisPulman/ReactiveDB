@@ -63,7 +63,7 @@ Empty input has zero exact totals and null derived results. Sample variance, sam
 
 ## SQL aggregate scans
 
-Eligible direct SQL table scans can use the integer batch statistics path for ungrouped aggregates over stored `TINYINT`, `SMALLINT`, `INTEGER`, `UTINYINT` and `USMALLINT` columns. The dispersion functions include `VAR_POP`, `VARIANCE_POP`, `VAR_SAMP`, `VAR_SAMPLE`, `VARIANCE`, `STDDEV_POP`, `STDDEV_SAMP`, `STDDEV` and `SEM`. Paired functions include `COVAR_POP`, `COVAR_SAMP`, `CORR` and the `REGR_` count, averages, centered sums, slope, intercept and R-squared functions. Supported `WHERE` predicates and aggregate-local `FILTER` predicates can restrict their inputs.
+Eligible direct SQL table scans can use the integer batch statistics path for grouped and global aggregates over stored `TINYINT`, `SMALLINT`, `INTEGER`, `UTINYINT`, `USMALLINT` and `UINTEGER` columns. The dispersion functions include `VAR_POP`, `VARIANCE_POP`, `VAR_SAMP`, `VAR_SAMPLE`, `VARIANCE`, `STDDEV_POP`, `STDDEV_SAMP`, `STDDEV` and `SEM`. Paired functions include `COVAR_POP`, `COVAR_SAMP`, `CORR` and the `REGR_` count, averages, centered sums, slope, intercept and R-squared functions. Supported `WHERE` predicates and aggregate-local `FILTER` predicates can restrict their inputs.
 
 ```sql
 SELECT VAR_POP(temperature) AS temperature_variance,
@@ -75,8 +75,59 @@ FROM sensor_readings
 WHERE active = 1;
 ```
 
-Here `temperature`, `watts` and `active` are supported stored integer columns. SQL paired functions take the response first and predictor second, so `REGR_SLOPE(watts, temperature)` models watts as a function of temperature. Each paired aggregate excludes rows with null in either argument. An aggregate filter applies after `WHERE` and has its own selection. Exact integer totals feed the batch calculations, while the reported statistical values are floating point.
+Here `temperature`, `watts` and `active` are supported stored integer columns. SQL paired functions take the response first and predictor second, so `REGR_SLOPE(watts, temperature)` models watts as a function of temperature. Each paired aggregate excludes rows with null in either argument. An aggregate filter applies after `WHERE` and has its own selection. The SQL kernels widen products to 128 bits before summation, including squares of unsigned values above 3,037,000,499. Exact integer totals feed the batch calculations, while the reported statistical values are floating point.
 
 SQL preserves its existing result semantics. `REGR_COUNT` returns `UINTEGER` and checks conversion of the pair count, whereas `IntegerRegression.Count` is a `long`. Empty paired input produces zero for `REGR_COUNT` and null for the other paired statistics. For nonempty input with a constant predictor, SQL `REGR_SLOPE` returns `NaN` while `REGR_INTERCEPT` and `REGR_R2` are null. SQL `CORR` returns `NaN` when either input is constant. The public `IntegerRegression` properties instead return null for undefined slope and correlation. Sample statistics still require at least two values or pairs.
 
-This optimization covers supported direct-column, ungrouped shapes. Grouped, weighted, `DISTINCT`, computed-argument, wider integer and floating-point statistics retain the row engine. A query containing an unsupported aggregate shape can also fall back. Use `EXPLAIN` to check the actual plan. An eligible unfiltered aggregate uses the existing `scan, aggregate` label, and an eligible query with both `WHERE` and aggregate `FILTER` uses `scan, filter, aggregate filter, aggregate`.
+Each query rents its own accumulator buffer and clears it before returning it to the pool. Grouped queries share one set of exact totals per group and distinct argument layout across batches. A group with no valid pairs still appears with zero for `REGR_COUNT`. Local filters affect only the corresponding aggregates. The plan label ends in `grouped aggregate` for eligible grouped queries.
+
+```sql
+SELECT sensor, VAR_POP(reading), REGR_SLOPE(reading, tick) FILTER (WHERE tick > 0)
+FROM telemetry GROUP BY sensor;
+```
+
+### Arithmetic arguments
+
+A supported binary expression can supply either coordinate or both when its
+result is an integer of at most 32 bits. For example, these aggregates use the
+same translated tick values for both regressions within the same filter.
+
+```sql
+SELECT sensor,
+       VAR_POP(reading - 10) AS spread,
+       REGR_SLOPE(reading * 2, tick + 1) FILTER (WHERE active = 1) AS slope,
+       REGR_COUNT(reading * 2, tick + 1) FILTER (WHERE active = 1) AS pairs
+FROM telemetry
+WHERE tick >= 0
+GROUP BY sensor;
+```
+
+`WHERE` selects the input rows before each aggregate-local `FILTER` applies.
+Overflow in a rejected argument stays unobserved. Both arguments of a selected
+pair are evaluated before incomplete pairs are discarded. `EXPLAIN` includes
+`computed input` for this path. The arithmetic result type controls eligibility,
+so adding an integer to a `UINTEGER` promotes to `BIGINT` and uses row execution.
+
+For dispersion and regression, `DISTINCT`, unsupported expressions, wider integer and floating-point inputs retain the row engine. [Weighted averages](WeightedAverage.md) use a separate compensated batch reducer. A query containing an unsupported aggregate shape can also fall back. Use `EXPLAIN` to check the actual plan. An eligible unfiltered aggregate uses the existing `scan, aggregate` label, and an eligible query with both `WHERE` and aggregate `FILTER` uses `scan, filter, aggregate filter, aggregate`.
+
+## Grouped SQL measurements
+
+`SqlIntegerStatisticsBenchmarks` loads 8,192 integer samples split equally between
+two sensors. The benchmark runs direct inputs and translated coordinates. The grouped query computes population and sample variance, covariance,
+correlation and slope, then selects one group with `HAVING`. Setup checks the
+results on the row, scalar batch and vector batch paths.
+
+Each cell shows mean elapsed time and allocated memory per grouped query.
+
+| Windows x64 Release | Inputs | Row engine | Scalar batch | Vector batch |
+| --- | --- | ---: | ---: | ---: |
+| .NET 10 | Direct | 2.462 ms / 58.64 KB | 1.932 ms / 60.43 KB | 1.969 ms / 60.35 KB |
+| .NET 11 | Direct | 2.599 ms / 58.69 KB | 1.808 ms / 60.10 KB | 1.761 ms / 60.19 KB |
+| .NET 10 | Computed | 4.397 ms / 1,219.76 KB | 2.103 ms / 72.08 KB | 2.121 ms / 71.50 KB |
+| .NET 11 | Computed | 4.482 ms / 1,219.70 KB | 2.028 ms / 70.03 KB | 2.304 ms / 71.64 KB |
+
+These local BenchmarkDotNet in-process runs used five warmups and 15 measured
+iterations while other verification jobs were active. Direct inputs used slightly
+more memory on the batch paths. With arithmetic arguments both batch paths cut
+allocations by about 94%. Measure again for higher key cardinalities and on the
+target device before setting performance budgets.

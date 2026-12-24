@@ -31,11 +31,6 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
         + @"|DELETE\s+FROM\s+(?:" + Destination + @"(?:\s+USING\s+(?<using>" + Expression + @"+?)|\s+WHERE\s+(?<filter>" + Expression + "+?))"
         + @"|(?<table>\w+)(?:\s+AS\s+(?<alias>\w+))?))";
 
-    /// <summary>Creation from an explicit declaration or a query.</summary>
-    private const string Creation =
-        @"(?<create>CREATE)\s+(?:OR\s+(?<replace>REPLACE)\s+)?TABLE\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?<table>\w+)"
-        + @"(?:\s*\((?<definition>" + Expression + @"+)\)|\s+AS\s+(?<query>" + Expression + "+))";
-
     /// <summary>Read-only catalog definitions with optional column lists.</summary>
     private const string ViewStatement =
         @"(?<create>CREATE)\s+(?:OR\s+(?<replace>REPLACE)\s+)?(?<view>VIEW)\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?<table>\w+)"
@@ -58,7 +53,7 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
 
     /// <summary>Single-statement write grammar shared by in-memory and durable transactions.</summary>
     private static readonly Regex Statement = new(
-        @"\A\s*(?:(?<mutation>" + Mutation + ")|" + Creation + "|" + IndexStatement + "|" + Alteration + "|" + ViewStatement + "|" + SequenceStatement
+        @"\A\s*(?:(?<mutation>" + Mutation + ")|" + IndexStatement + "|" + Alteration + "|" + ViewStatement + "|" + SequenceStatement
         + @"|TRUNCATE(?:\s+TABLE)?\s+(?<table>\w+)|(?<drop>DROP)\s+TABLE\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+))\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));

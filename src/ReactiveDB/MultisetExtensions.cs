@@ -82,12 +82,17 @@ public static class MultisetExtensions
         bool intersection,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        var limits = SqlStatementLimits.Active;
         var counts = new Dictionary<RowKey<T>, long>(new RowKeyComparer<T>(comparer ?? EqualityComparer<T>.Default));
         await foreach (var row in other.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var key = new RowKey<T>(row);
-            _ = counts.TryGetValue(key, out var count);
+            if (!counts.TryGetValue(key, out var count))
+            {
+                limits.CheckBuffer(counts.Count + 1L);
+            }
+
             counts[key] = checked(count + 1);
         }
 

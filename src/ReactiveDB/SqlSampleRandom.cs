@@ -59,6 +59,23 @@ internal record struct SqlSampleRandom
         }
     }
 
+    /// <summary>Decides inclusion with one word unless the boundary requires a second word.</summary>
+    /// <param name="threshold">Unsigned binary fraction scaled by two to the power 128.</param>
+    /// <returns>Whether the draw is below the threshold.</returns>
+    internal bool Include(UInt128 threshold)
+    {
+        const int wordBits = 64;
+        var high = (ulong)(threshold >> wordBits);
+        var draw = Next();
+        if (draw != high)
+        {
+            return draw < high;
+        }
+
+        var low = unchecked((ulong)threshold);
+        return low != 0 && Next() < low;
+    }
+
     /// <summary>Draws a probability from the high 53 bits.</summary>
     /// <returns>A value in the half-open unit interval.</returns>
     internal double NextDouble()

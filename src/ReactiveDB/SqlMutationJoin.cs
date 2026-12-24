@@ -105,16 +105,29 @@ internal sealed class SqlMutationJoin<T>
     private async ValueTask<Func<T, bool>> IndexAsync(Func<T, object?> read, string field, bool safe, CancellationToken token)
     {
         var keys = new SqlJoinKeys([], safe);
+        var limits = SqlStatementLimits.Active;
         var lookup = new Dictionary<object, Row>(keys);
         await using var cursor = _source.Rows.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
             var row = cursor.Current;
-            if (keys.Scalar(row[field]) is { } key)
+            if (keys.Scalar(row[field]) is not { } key)
             {
-                _ = lookup.TryAdd(key, row);
+                continue;
             }
+
+            if (lookup.Count == limits.BufferRows)
+            {
+                if (lookup.ContainsKey(key))
+                {
+                    continue;
+                }
+
+                limits.CheckBuffer(lookup.Count + 1L);
+            }
+
+            _ = lookup.TryAdd(key, row);
         }
 
         return row => keys.Scalar(read(row)) is { } key && lookup.TryGetValue(key, out _current);
@@ -126,7 +139,7 @@ internal sealed class SqlMutationJoin<T>
     /// <returns>Predicate with current source access.</returns>
     private async ValueTask<Func<T, bool>> ScanAsync(Func<T, bool> filter, CancellationToken token)
     {
-        var rows = await _source.Rows.ToArrayAsync(token).ConfigureAwait(false);
+        var rows = await SqlStatementLimits.Active.CollectAsync(_source.Rows, token).ConfigureAwait(false);
         return target =>
         {
             foreach (var row in rows)
