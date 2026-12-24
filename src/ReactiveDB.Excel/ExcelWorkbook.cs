@@ -263,20 +263,70 @@ public static partial class ExcelWorkbook
         await ExcelParts.WriteAsync(archive, sheets, typed, cancellationToken).ConfigureAwait(false);
         for (var index = 0; index < sheets.Length; index++)
         {
-            var path = string.Create(CultureInfo.InvariantCulture, $"xl/worksheets/sheet{index + 1}.xml");
-            await WriteSheetAsync(archive, path, sheets[index].Rows, typed, cancellationToken).ConfigureAwait(false);
+            var number = (index + 1).ToString(CultureInfo.InvariantCulture);
+            var sheet = sheets[index];
+            var rows = await WriteSheetAsync(archive, $"xl/worksheets/sheet{number}.xml", sheet, typed, cancellationToken).ConfigureAwait(false);
+            if (sheet.Table is { } table)
+            {
+                await ExcelTableParts.WriteAsync(archive, number, table, rows, cancellationToken).ConfigureAwait(false);
+            }
         }
+    }
+
+    /// <summary>Validates worksheet dimensions and structured row width.</summary>
+    /// <param name="row">Current data row.</param>
+    /// <param name="count">Physical row ordinal.</param>
+    /// <param name="columns">Optional table header.</param>
+    /// <exception cref="ArgumentException">The worksheet input is invalid.</exception>
+    /// <exception cref="InvalidDataException">A row differs from the table width.</exception>
+    private static void ValidateExportRow(object?[] row, int count, IReadOnlyList<string>? columns)
+    {
+        if (row is null || row.Length > MaximumColumns || count > MaximumRows)
+        {
+            throw new ArgumentException("Missing row or worksheet dimensions exceeded.", nameof(row));
+        }
+
+        if (columns is not null && row.Length != columns.Count)
+        {
+            throw new InvalidDataException("Row width differs from the declared table schema.");
+        }
+    }
+
+    /// <summary>Emits column labels as bounded chunks of literal inline cells.</summary>
+    /// <param name="writer">Worksheet destination.</param>
+    /// <param name="buffer">Shared worksheet buffer.</param>
+    /// <param name="columns">Validated column labels.</param>
+    /// <param name="cancellationToken">Export cancellation.</param>
+    /// <returns>The pending header write.</returns>
+    private static async ValueTask WriteHeaderAsync(StreamWriter writer, StringBuilder buffer, IReadOnlyList<string> columns, CancellationToken cancellationToken)
+    {
+        const int chunkSize = 8192;
+        _ = buffer.Append("<row>");
+        for (var index = 0; index < columns.Count; index++)
+        {
+            ExcelCells.Append(buffer, columns[index], false);
+            if (buffer.Length < chunkSize)
+            {
+                continue;
+            }
+
+            await writer.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
+            _ = buffer.Clear();
+        }
+
+        _ = buffer.Append("</row>");
     }
 
     /// <summary>Writes worksheet data in bounded chunks.</summary>
     /// <param name="archive">Destination archive.</param>
     /// <param name="path">Worksheet part path.</param>
-    /// <param name="rows">Source rows.</param>
+    /// <param name="sheet">Source rows and optional table metadata.</param>
     /// <param name="typed">Enable temporal cells.</param>
     /// <param name="cancellationToken">Export cancellation.</param>
-    /// <returns>The asynchronous export.</returns>
+    /// <returns>The physical row count including any generated header.</returns>
+    /// <exception cref="InvalidDataException">A row differs from the table width.</exception>
     /// <exception cref="ArgumentException">The worksheet input is invalid.</exception>
-    private static async Task WriteSheetAsync(ZipArchive archive, string path, IAsyncEnumerable<object?[]> rows, bool typed, CancellationToken cancellationToken)
+    private static async Task<int> WriteSheetAsync(ZipArchive archive, string path, ExcelWorksheet sheet, bool typed, CancellationToken cancellationToken)
     {
         const int chunkSize = 8192;
         var entry = archive.CreateEntry(path, CompressionLevel.Fastest);
@@ -284,17 +334,21 @@ public static partial class ExcelWorkbook
         await using var writer = new StreamWriter(output, Encoding.UTF8, chunkSize, leaveOpen: true);
         var buffer = new StringBuilder(chunkSize);
         _ = buffer.Append("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>");
+        var columns = sheet.Table?.Columns;
         var count = 0;
-        await using var cursor = rows.GetAsyncEnumerator(cancellationToken);
+        if (columns is not null)
+        {
+            await WriteHeaderAsync(writer, buffer, columns, cancellationToken).ConfigureAwait(false);
+            count++;
+        }
+
+        await using var cursor = sheet.Rows.GetAsyncEnumerator(cancellationToken);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var row = cursor.Current;
             count++;
-            if (row is null || row.Length > MaximumColumns || count > MaximumRows)
-            {
-                throw new ArgumentException("Missing row or worksheet dimensions exceeded.", nameof(rows));
-            }
+            ValidateExportRow(row, count, columns);
 
             _ = buffer.Append("<row>");
             foreach (var cell in row)
@@ -319,9 +373,16 @@ public static partial class ExcelWorkbook
             _ = buffer.Clear();
         }
 
-        _ = buffer.Append("</sheetData></worksheet>");
+        _ = buffer.Append("</sheetData>");
+        if (columns is not null)
+        {
+            _ = buffer.Append("""<tableParts count="1"><tablePart xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" r:id="rId1"/></tableParts>""");
+        }
+
+        _ = buffer.Append("</worksheet>");
         await writer.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
         await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+        return count;
     }
 
     /// <summary>Reads physical worksheet rows, preserving missing cells as null.</summary>
@@ -536,7 +597,19 @@ public static partial class ExcelWorkbook
             return Text(cell);
         }
 
-        var text = FindElement(cell.Elements(), "v", null, null)?.Value;
+        var text = cell.Element(cell.Name.Namespace + "v")?.Value;
+        return ScalarCell(type, (string?)cell.Attribute("s"), text, strings);
+    }
+
+    /// <summary>Converts a scalar cell or cached formula result.</summary>
+    /// <param name="type">Cell kind.</param>
+    /// <param name="style">Optional style index.</param>
+    /// <param name="text">Stored value.</param>
+    /// <param name="strings">Shared strings and temporal styles.</param>
+    /// <returns>Decoded value.</returns>
+    /// <exception cref="InvalidDataException">The scalar encoding is invalid.</exception>
+    private static object? ScalarCell(string? type, string? style, string? text, ExcelCellContext strings)
+    {
         if (text is null)
         {
             return null;
@@ -550,7 +623,7 @@ public static partial class ExcelWorkbook
             "b" => text switch { "1" => true, "0" => false, _ => throw new InvalidDataException("Invalid boolean cell.") },
             "str" or "e" => text,
             "d" => strings.Formats is null ? text : ExcelIso.Parse(text),
-            _ => strings.Numeric(cell, text),
+            _ => strings.Numeric(style, text),
         };
     }
 

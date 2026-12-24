@@ -63,10 +63,10 @@ public static partial class ExcelWorkbook
     private static Dictionary<string, XElement> IndexRelationships(XElement relations, CancellationToken token)
     {
         var result = new Dictionary<string, XElement>(StringComparer.Ordinal);
-        foreach (var relation in relations.Descendants())
+        foreach (var relation in relations.Elements())
         {
             token.ThrowIfCancellationRequested();
-            if (relation.Name.LocalName != "Relationship")
+            if (relation.Name != relations.Name.Namespace + "Relationship")
             {
                 continue;
             }

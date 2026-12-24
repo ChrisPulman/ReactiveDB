@@ -59,6 +59,12 @@ internal static class ExcelParts
             var number = (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
             _ = types.Append("<Override PartName=\"/xl/worksheets/sheet").Append(number)
                 .Append(".xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>");
+            if (sheets[index].Table is not null)
+            {
+                _ = types.Append("<Override PartName=\"/xl/tables/table").Append(number)
+                    .Append(".xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml\"/>");
+            }
+
             _ = workbook.Append("<sheet name=\"").Append(SecurityElement.Escape(sheets[index].Name))
                 .Append("\" sheetId=\"").Append(number).Append("\" r:id=\"rId").Append(number).Append("\"/>");
             _ = relations.Append("<Relationship Id=\"rId").Append(number)
@@ -97,7 +103,7 @@ internal static class ExcelParts
     /// <param name="xml">The XML content.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>A task representing the asynchronous write.</returns>
-    private static async Task WritePartAsync(ZipArchive archive, string path, string xml, CancellationToken cancellationToken)
+    internal static async Task WritePartAsync(ZipArchive archive, string path, string xml, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var entry = archive.CreateEntry(path);
