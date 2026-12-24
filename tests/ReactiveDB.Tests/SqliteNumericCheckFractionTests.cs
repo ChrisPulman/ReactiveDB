@@ -15,6 +15,7 @@ public sealed class SqliteNumericCheckFractionTests
     [Test]
     [Arguments("0.000000000000000000000000000000")]
     [Arguments("1.2.3")]
+    [Arguments("1__2.0")]
     [Arguments("9007199254740993.0")]
     public async Task Append_UnsupportedReal_ReturnsFalse(string token)
     {

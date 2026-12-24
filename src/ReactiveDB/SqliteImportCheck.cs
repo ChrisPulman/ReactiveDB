@@ -73,16 +73,26 @@ internal ref struct SqliteImportCheck(string[] tokens, SqliteTableInfo table, Sq
             return Expression() && Emit(")");
         }
 
-        if (Resolve() is not { } column)
-        {
-            return Reversed();
-        }
+        return Resolve() is { } column ? ColumnFactor(column) : Reversed();
+    }
 
-        WriteColumn(column);
+    /// <summary>Translates a numeric truth test, null test or comparison starting with a resolved column.</summary>
+    /// <param name="column">Validated source column.</param>
+    /// <returns>Whether the full predicate can be retained.</returns>
+    private bool ColumnFactor(SqliteColumnInfo column)
+    {
+        _index++;
         var type = NumericType(column);
         if (Take("IS"))
         {
-            return Identity(type);
+            return Identity(type, column);
+        }
+
+        AppendColumn(column);
+        if (type is not null && EndsFactor())
+        {
+            _ = _sql.Append(" <> 0");
+            return true;
         }
 
         if (Take("ISNULL"))
@@ -100,6 +110,11 @@ internal ref struct SqliteImportCheck(string[] tokens, SqliteTableInfo table, Sq
 
         return type is not null && Predicate(type, negate);
     }
+
+    /// <summary>Recognizes a standalone numeric truth test at a predicate boundary.</summary>
+    /// <returns>Whether the current factor can end without consuming another token.</returns>
+    private readonly bool EndsFactor() =>
+        _index == tokens.Length || Current == ")" || Current.Equals("AND", StringComparison.OrdinalIgnoreCase) || Current.Equals("OR", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Resolves a name against validated metadata without evaluating source text.</summary>
     /// <returns>The bound column or null for a literal or unknown identifier.</returns>
@@ -122,13 +137,9 @@ internal ref struct SqliteImportCheck(string[] tokens, SqliteTableInfo table, Sq
         return null;
     }
 
-    /// <summary>Consumes a validated source column.</summary>
+    /// <summary>Writes a resolved column without advancing the source cursor.</summary>
     /// <param name="column">Resolved field.</param>
-    private void WriteColumn(SqliteColumnInfo column)
-    {
-        _index++;
-        _ = _sql.Append('"').Append(column.Name).Append('"');
-    }
+    private readonly void AppendColumn(SqliteColumnInfo column) => _ = _sql.Append('"').Append(column.Name).Append('"');
 
     /// <summary>Requires matching source affinity and observed destination representation.</summary>
     /// <param name="column">Source metadata.</param>
@@ -146,8 +157,7 @@ internal ref struct SqliteImportCheck(string[] tokens, SqliteTableInfo table, Sq
     private bool Reversed()
     {
         var negative = Sign();
-        var literal = Current;
-        _index++;
+        var literal = Literal();
         if (Comparison() is not { } op || Resolve() is not { } column || NumericType(column) is not { } type
             || !SqliteCheckNumber.Append(_sql, literal, negative, type == RealType))
         {
@@ -155,14 +165,16 @@ internal ref struct SqliteImportCheck(string[] tokens, SqliteTableInfo table, Sq
         }
 
         _ = _sql.Append(' ').Append(op).Append(' ');
-        WriteColumn(column);
+        _index++;
+        AppendColumn(column);
         return true;
     }
 
     /// <summary>Normalizes null tests and SQLite null-safe comparisons.</summary>
     /// <param name="type">Numeric domain when available.</param>
+    /// <param name="column">Left side of the identity predicate.</param>
     /// <returns>Whether both sides have compatible semantics.</returns>
-    private bool Identity(string? type)
+    private bool Identity(string? type, SqliteColumnInfo column)
     {
         var negate = Take("NOT");
         if (Take("DISTINCT"))
@@ -175,6 +187,13 @@ internal ref struct SqliteImportCheck(string[] tokens, SqliteTableInfo table, Sq
             negate = !negate;
         }
 
+        if (type is not null && BooleanLiteral() is { } truth)
+        {
+            WriteTruth(column, truth, negate);
+            return true;
+        }
+
+        AppendColumn(column);
         if (Take("NULL"))
         {
             _ = _sql.Append(negate ? " IS NOT NULL" : " IS NULL");
@@ -183,6 +202,47 @@ internal ref struct SqliteImportCheck(string[] tokens, SqliteTableInfo table, Sq
 
         _ = _sql.Append(negate ? " IS DISTINCT FROM " : " IS NOT DISTINCT FROM ");
         return type is not null && Operand(type);
+    }
+
+    /// <summary>Consumes an unquoted Boolean keyword only when it does not name a source column.</summary>
+    /// <returns>Boolean value or null when the token is not a Boolean literal.</returns>
+    private bool? BooleanLiteral()
+    {
+        var truth = Current.Equals("TRUE", StringComparison.OrdinalIgnoreCase);
+        if ((!truth && !Current.Equals("FALSE", StringComparison.OrdinalIgnoreCase)) || Resolve() is not null)
+        {
+            return null;
+        }
+
+        _index++;
+        return truth;
+    }
+
+    /// <summary>Reads an ordinary comparison literal, where SQLite treats Boolean keywords as integers.</summary>
+    /// <returns>Numeric token for validation and canonical output.</returns>
+    private string Literal()
+    {
+        if (BooleanLiteral() is { } truth)
+        {
+            return truth ? "1" : "0";
+        }
+
+        var literal = Current;
+        _index++;
+        return literal;
+    }
+
+    /// <summary>Preserves two-valued SQLite truth tests on nullable numeric columns.</summary>
+    /// <param name="column">Validated numeric column.</param>
+    /// <param name="truth">Whether the requested truth value is true.</param>
+    /// <param name="negate">Whether the comparison is negated.</param>
+    private readonly void WriteTruth(SqliteColumnInfo column, bool truth, bool negate)
+    {
+        _ = _sql.Append('(');
+        AppendColumn(column);
+        _ = _sql.Append(negate ? " IS NULL OR " : " IS NOT NULL AND ");
+        AppendColumn(column);
+        _ = _sql.Append(truth == negate ? " = 0)" : " <> 0)");
     }
 
     /// <summary>Parses comparisons, inclusive ranges and nonempty membership lists.</summary>
@@ -271,13 +331,13 @@ internal ref struct SqliteImportCheck(string[] tokens, SqliteTableInfo table, Sq
 
         if (Resolve() is { } column)
         {
-            WriteColumn(column);
+            _index++;
+            AppendColumn(column);
             return NumericType(column) == type;
         }
 
         var negative = Sign();
-        var literal = Current;
-        _index++;
+        var literal = Literal();
         return SqliteCheckNumber.Append(_sql, literal, negative, type == RealType);
     }
 

@@ -35,6 +35,29 @@ internal static class SqliteGeneratedFunctions
         return row => Apply(function, arguments[0](row));
     }
 
+    /// <summary>Changes ASCII letter case without modifying Unicode text.</summary>
+    /// <param name="text">Input text.</param>
+    /// <param name="upper">Whether to convert to uppercase.</param>
+    /// <returns>Converted text.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static string AsciiCase(string text, bool upper) => string.Create(text.Length, (text, upper), static (destination, state) =>
+    {
+        for (var index = 0; index < destination.Length; index++)
+        {
+            var character = state.text[index];
+            if (state.upper && character is >= 'a' and <= 'z')
+            {
+                character = (char)(character - ('a' - 'A'));
+            }
+            else if (!state.upper && character is >= 'A' and <= 'Z')
+            {
+                character = (char)(character + ('a' - 'A'));
+            }
+
+            destination[index] = character;
+        }
+    });
+
     /// <summary>Validates the arity of the lazy functions.</summary>
     /// <param name="function">Function name.</param>
     /// <param name="count">Number of operands.</param>
@@ -112,27 +135,4 @@ internal static class SqliteGeneratedFunctions
 
         return length;
     }
-
-    /// <summary>Changes ASCII letter case without modifying Unicode text.</summary>
-    /// <param name="text">Input text.</param>
-    /// <param name="upper">Whether to convert to uppercase.</param>
-    /// <returns>Converted text.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static string AsciiCase(string text, bool upper) => string.Create(text.Length, (text, upper), static (destination, state) =>
-    {
-        for (var index = 0; index < destination.Length; index++)
-        {
-            var character = state.text[index];
-            if (state.upper && character is >= 'a' and <= 'z')
-            {
-                character = (char)(character - ('a' - 'A'));
-            }
-            else if (!state.upper && character is >= 'A' and <= 'Z')
-            {
-                character = (char)(character + ('a' - 'A'));
-            }
-
-            destination[index] = character;
-        }
-    });
 }

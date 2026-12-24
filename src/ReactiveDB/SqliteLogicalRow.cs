@@ -15,12 +15,13 @@ internal readonly record struct SqliteLogicalRow(long RowId, IReadOnlyList<objec
     /// <summary>Validates the catalog definition against its owning table.</summary>
     /// <param name="entry">Catalog table.</param>
     /// <param name="keys">Optional import constraint collector.</param>
+    /// <param name="automatic">Optional automatic constraint collector.</param>
     /// <returns>Parsed declaration.</returns>
     /// <exception cref="InvalidDataException">Missing or inconsistent declaration.</exception>
-    internal static SqliteTableInfo Describe(SqliteSchemaEntry entry, SqliteImportKeys? keys = null)
+    internal static SqliteTableInfo Describe(SqliteSchemaEntry entry, SqliteImportKeys? keys = null, SqliteAutoIndex? automatic = null)
     {
-        var info = SqliteTableInfo.Parse(entry.Sql ?? throw new InvalidDataException("Missing SQLite table definition."), keys);
-        return info.Name.Equals(entry.Name, StringComparison.OrdinalIgnoreCase)
+        var info = SqliteTableInfo.Parse(entry.Sql ?? throw new InvalidDataException("Missing SQLite table definition."), keys, automatic);
+        return SqliteNameComparer.Instance.Equals(info.Name, entry.Name)
             ? info
             : throw new InvalidDataException("SQLite declaration differs from its catalog name.");
     }

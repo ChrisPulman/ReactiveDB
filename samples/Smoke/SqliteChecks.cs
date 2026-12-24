@@ -23,6 +23,7 @@ internal static class SqliteChecks
         }
 #endif
         return await SqliteIndexChecks.VerifyAsync().ConfigureAwait(false)
+            && await SqliteIndexChecks.VerifyConstraintAsync().ConfigureAwait(false)
             && await SqliteWalChecks.VerifyAsync().ConfigureAwait(false);
     }
 }

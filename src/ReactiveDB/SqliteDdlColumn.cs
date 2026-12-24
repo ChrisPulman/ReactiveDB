@@ -15,9 +15,12 @@ namespace ReactiveDB;
 /// <param name="DefaultSql">The raw default expression.</param>
 internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool NotNull, bool PrimaryKey, bool Descending, string? DefaultSql)
 {
+    /// <summary>Inline uniqueness constraint.</summary>
+    private const string UniqueKeyword = "UNIQUE";
+
     /// <summary>Constraint keywords.</summary>
     private static readonly string[] ConstraintKeywords =
-        ["CONSTRAINT", "PRIMARY", "NOT", "NULL", "UNIQUE", "CHECK", "DEFAULT", "COLLATE", "REFERENCES", "GENERATED", "AS"];
+        ["CONSTRAINT", "PRIMARY", "NOT", "NULL", UniqueKeyword, "CHECK", "DEFAULT", "COLLATE", "REFERENCES", "GENERATED", "AS"];
 
     /// <summary>Gets the normalized inner generated expression, or null for ordinary columns.</summary>
     internal string? GeneratedSql { get; init; }
@@ -31,10 +34,11 @@ internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool No
     /// <summary>Parses one tokenized column definition.</summary>
     /// <param name="keywords">The column keywords.</param>
     /// <param name="keys">Optional collector for supported import constraints.</param>
+    /// <param name="automatic">Optional collector for automatic index constraints.</param>
     /// <returns>The parsed column.</returns>
     /// <exception cref="ArgumentNullException">The lexical items are null.</exception>
     /// <exception cref="InvalidDataException">The column definition is malformed.</exception>
-    internal static SqliteDdlColumn Parse(string[] keywords, SqliteImportKeys? keys = null)
+    internal static SqliteDdlColumn Parse(string[] keywords, SqliteImportKeys? keys = null, SqliteAutoIndex? automatic = null)
     {
         ArgumentNullException.ThrowIfNull(keywords);
         if (keywords.Length == 0)
@@ -48,12 +52,15 @@ internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool No
         var column = new SqliteDdlColumn(name, type, false, false, false, null);
         while (index < keywords.Length)
         {
+            var keyword = keywords[index];
             if (keys is not null && ReadImportConstraint(column.Name, keywords, ref index, keys))
             {
+                CollectAutomatic(automatic, column, keyword);
                 continue;
             }
 
             column = ReadConstraint(column, keywords, ref index);
+            CollectAutomatic(automatic, column, keyword);
         }
 
         if (column.GeneratedSql is not null && (column.DefaultSql is not null || column.PrimaryKey))
@@ -62,6 +69,22 @@ internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool No
         }
 
         return column;
+    }
+
+    /// <summary>Records an inline index after its constraint is consumed.</summary>
+    /// <param name="automatic">Optional automatic index collector.</param>
+    /// <param name="column">Column metadata, including primary-key direction.</param>
+    /// <param name="keyword">Parsed constraint introducer.</param>
+    private static void CollectAutomatic(SqliteAutoIndex? automatic, SqliteDdlColumn column, string keyword)
+    {
+        if (Is(keyword, UniqueKeyword))
+        {
+            automatic?.Inline(column.Name, false, false);
+        }
+        else if (Is(keyword, "PRIMARY"))
+        {
+            automatic?.Inline(column.Name, true, column.Descending);
+        }
     }
 
     /// <summary>Collects supported inline keys only at a parsed column constraint boundary.</summary>
@@ -85,7 +108,7 @@ internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool No
             return true;
         }
 
-        if (!Is(keywords[index], "UNIQUE"))
+        if (!Is(keywords[index], UniqueKeyword))
         {
             return false;
         }
@@ -193,7 +216,7 @@ internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool No
         {
             ReadReferences(keywords, ref index);
         }
-        else if (!Is(keyword, "UNIQUE") && !Is(keyword, "NULL") && !Is(keyword, "AUTOINCREMENT"))
+        else if (!Is(keyword, UniqueKeyword) && !Is(keyword, "NULL") && !Is(keyword, "AUTOINCREMENT"))
         {
             ReadConflict(keyword, keywords, ref index);
         }
@@ -279,10 +302,7 @@ internal sealed record SqliteDdlColumn(string Name, string DeclaredType, bool No
             SkipGroup(keywords, ref index);
         }
 
-        while (index < keywords.Length && !IsConstraint(keywords[index]))
-        {
-            index++;
-        }
+        _ = SqliteImportKeys.ReferenceOptions(keywords, ref index);
     }
 
     /// <summary>Consumes primary key syntax.</summary>

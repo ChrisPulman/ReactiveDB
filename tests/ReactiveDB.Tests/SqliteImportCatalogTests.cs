@@ -107,7 +107,7 @@ public sealed class SqliteImportCatalogTests
     {
         await using var stream = new MemoryStream(Catalog((TableType, "normal", true), (TableType, "virtual", false)));
         await using var snapshot = await SqliteSnapshot.OpenAsync(stream, true, CancellationToken.None);
-        var selected = await SqliteImportCatalog.SelectAsync(snapshot, ["NORMAL"], CancellationToken.None);
+        var (selected, _) = await SqliteImportCatalog.SelectAsync(snapshot, ["NORMAL"], CancellationToken.None);
         await Assert.That(selected.Length).IsEqualTo(1);
         await Assert.That(selected[0].Name).IsEqualTo("normal");
         await Assert.That(async () => await SqliteImportCatalog.SelectAsync(snapshot, ["virtual"], CancellationToken.None)).Throws<NotSupportedException>();

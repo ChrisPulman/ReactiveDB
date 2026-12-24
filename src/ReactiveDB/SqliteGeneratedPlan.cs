@@ -26,15 +26,20 @@ internal sealed class SqliteGeneratedPlan
     /// <summary>Longest dependency chain beneath each field.</summary>
     private readonly int[] _depth;
 
+    /// <summary>Trusted application callbacks for this enumeration.</summary>
+    private readonly SqliteFunctionScope _functions;
+
     /// <summary>Initializes a new instance of the <see cref="SqliteGeneratedPlan"/> class.</summary>
     /// <param name="columns">Validated table layout.</param>
-    private SqliteGeneratedPlan(IReadOnlyList<SqliteColumnInfo> columns)
+    /// <param name="functions">Application functions.</param>
+    private SqliteGeneratedPlan(IReadOnlyList<SqliteColumnInfo> columns, SqliteFunctionScope functions)
     {
 #if NET11_0_OR_GREATER
-        _names = [with(columns.Count, StringComparer.OrdinalIgnoreCase)];
+        _names = [with(columns.Count, SqliteNameComparer.Instance)];
 #else
-        _names = new(columns.Count, StringComparer.OrdinalIgnoreCase);
+        _names = new(columns.Count, SqliteNameComparer.Instance);
 #endif
+        _functions = functions;
         _readers = new Func<SqliteLogicalRow, object?>[columns.Count];
         _work = new int[columns.Count];
         _depth = new int[columns.Count];
@@ -46,8 +51,9 @@ internal sealed class SqliteGeneratedPlan
 
     /// <summary>Returns accessors in declaration order, or null for an entirely physical layout.</summary>
     /// <param name="table">Snapshot table.</param>
+    /// <param name="functions">Application functions.</param>
     /// <returns>One accessor per column when virtual fields are present.</returns>
-    internal static Func<SqliteLogicalRow, object?>[]? Bind(SqliteTableInfo table)
+    internal static Func<SqliteLogicalRow, object?>[]? Bind(SqliteTableInfo table, SqliteFunctionScope functions = default)
     {
         for (var i = 0; i < table.Columns.Count; i++)
         {
@@ -56,7 +62,7 @@ internal sealed class SqliteGeneratedPlan
                 continue;
             }
 
-            var plan = new SqliteGeneratedPlan(table.Columns);
+            var plan = new SqliteGeneratedPlan(table.Columns, functions);
             foreach (var column in table.Columns)
             {
                 plan.BindColumn(column, 0);
@@ -66,6 +72,29 @@ internal sealed class SqliteGeneratedPlan
         }
 
         return null;
+    }
+
+    /// <summary>Compiles a secondary key using the table's physical and virtual readers.</summary>
+    /// <param name="table">Source table.</param>
+    /// <param name="tokens">Index declaration.</param>
+    /// <param name="position">Start of the term, advanced on success.</param>
+    /// <param name="functions">Application functions.</param>
+    /// <returns>Bound expression without column affinity.</returns>
+    internal static Func<SqliteLogicalRow, object?> BindIndex(SqliteTableInfo table, string[] tokens, ref int position, SqliteFunctionScope functions)
+    {
+        var plan = new SqliteGeneratedPlan(table.Columns, functions);
+        return SqliteGeneratedExpression.BindTerm(tokens, ref position, Resolve, functions);
+
+        Func<SqliteLogicalRow, object?> Resolve(string name)
+        {
+            if (!plan._names.TryGetValue(name, out var column))
+            {
+                throw new NotSupportedException("Unknown SQLite index expression column.");
+            }
+
+            plan.BindColumn(column, 0);
+            return plan._readers[column.Ordinal];
+        }
     }
 
     /// <summary>Binds a physical column without retaining dependency tracking state.</summary>
@@ -106,7 +135,7 @@ internal sealed class SqliteGeneratedPlan
         _work[ordinal] = -1;
         var work = 1;
         var depth = 1;
-        var evaluate = SqliteGeneratedExpression.Bind(column.GeneratedSql!, Resolve);
+        var evaluate = SqliteGeneratedExpression.Bind(column.GeneratedSql!, Resolve, _functions);
         _readers[ordinal] = ApplyAffinity(evaluate, column.Affinity);
         _work[ordinal] = work;
         _depth[ordinal] = depth;

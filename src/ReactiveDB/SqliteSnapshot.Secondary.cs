@@ -51,7 +51,7 @@ public sealed partial class SqliteSnapshot
             while (await cursor.MoveNextAsync().ConfigureAwait(false))
             {
                 var entry = cursor.Current;
-                if (entry.Type != "index" || !string.Equals(entry.Name, indexName, StringComparison.OrdinalIgnoreCase))
+                if (entry.Type != "index" || !SqliteNameComparer.Instance.Equals(entry.Name, indexName))
                 {
                     continue;
                 }

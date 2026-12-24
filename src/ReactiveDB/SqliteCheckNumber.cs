@@ -24,6 +24,52 @@ internal static class SqliteCheckNumber
     /// <returns>Whether the value is portable.</returns>
     internal static bool Append(StringBuilder sql, string token, bool negative, bool real)
     {
+        if (token.Contains('_'))
+        {
+            if (!SqliteDdlTokens.IsCompleteNumber(token, 0))
+            {
+                return false;
+            }
+
+            token = token.Replace("_", string.Empty, StringComparison.Ordinal);
+        }
+
+        return token.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+            ? Hexadecimal(sql, token, negative, real)
+            : DecimalNumber(sql, token, negative, real);
+    }
+
+    /// <summary>Regenerates a signed hexadecimal word as a decimal destination constant.</summary>
+    /// <param name="sql">Destination SQL.</param>
+    /// <param name="token">Hexadecimal token with separators removed.</param>
+    /// <param name="negative">Whether the token follows a minus sign.</param>
+    /// <param name="real">Whether the destination uses binary64.</param>
+    /// <returns>Whether the value fits the destination exactly.</returns>
+    private static bool Hexadecimal(StringBuilder sql, string token, bool negative, bool real)
+    {
+        if (SqliteDdlDefault.ReadHexadecimal(token, negative) is not { } value || (real && (Int128)(double)value != value))
+        {
+            return false;
+        }
+
+        _ = sql.Append(CultureInfo.InvariantCulture, $"{value}");
+        return true;
+    }
+
+    /// <summary>Validates a decimal integer or fraction before emission.</summary>
+    /// <param name="sql">Destination SQL.</param>
+    /// <param name="token">Decimal token with separators removed.</param>
+    /// <param name="negative">Whether the token follows a minus sign.</param>
+    /// <param name="real">Whether the destination uses binary64.</param>
+    /// <returns>Whether the value fits the destination exactly.</returns>
+    private static bool DecimalNumber(StringBuilder sql, string token, bool negative, bool real)
+    {
+        var exponent = token.AsSpan().IndexOfAny('e', 'E');
+        if (exponent >= 0)
+        {
+            return Scientific(sql, token, exponent, negative, real);
+        }
+
         if (token.Contains('.'))
         {
             return real && Fraction(sql, token, negative);
@@ -43,6 +89,57 @@ internal static class SqliteCheckNumber
 
         _ = sql.Append(CultureInfo.InvariantCulture, $"{magnitude}");
         return true;
+    }
+
+    /// <summary>Expands an exact scientific threshold without passing exponent syntax to the destination.</summary>
+    /// <param name="sql">Destination SQL.</param>
+    /// <param name="token">Unsigned source token.</param>
+    /// <param name="marker">Position of the exponent marker.</param>
+    /// <param name="negative">Whether the source has a leading minus.</param>
+    /// <param name="real">Whether fractional thresholds are supported.</param>
+    /// <returns>Whether the threshold is exact in both source and destination.</returns>
+    private static bool Scientific(StringBuilder sql, string token, int marker, bool negative, bool real)
+    {
+        const NumberStyles styles = NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent;
+        if (!FitsDecimal(token, marker) || !decimal.TryParse(token, styles, CultureInfo.InvariantCulture, out var magnitude) || !Exact(magnitude))
+        {
+            return false;
+        }
+
+        var value = negative ? -magnitude : magnitude;
+        if (decimal.IsInteger(value))
+        {
+            if (value is < long.MinValue or > long.MaxValue)
+            {
+                return false;
+            }
+
+            _ = sql.Append(CultureInfo.InvariantCulture, $"{(long)value}");
+            return true;
+        }
+
+        if (real)
+        {
+            _ = sql.Append(CultureInfo.InvariantCulture, $"{value}");
+        }
+
+        return real;
+    }
+
+    /// <summary>Bounds coefficient digits and scale before parsing so tiny values cannot round to zero.</summary>
+    /// <param name="token">Unsigned source token.</param>
+    /// <param name="marker">Index of the exponent marker.</param>
+    /// <returns>Whether decimal parsing can preserve every input digit.</returns>
+    private static bool FitsDecimal(ReadOnlySpan<char> token, int marker)
+    {
+        const int maxDigits = 28;
+        var point = token[..marker].IndexOf('.');
+        var digits = point < 0 ? marker : marker - 1;
+        var fraction = point < 0 ? 0 : marker - point - 1;
+        return digits <= maxDigits
+            && int.TryParse(token[(marker + 1)..], NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var power)
+            && power >= fraction - maxDigits
+            && power <= maxDigits;
     }
 
     /// <summary>Accepts only decimal fractions with an exact binary64 representation.</summary>
