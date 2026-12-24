@@ -84,6 +84,10 @@ JSON. Tests cover per-file decoded byte ceilings, concatenated members,
 cancellation, damaged trailers and atomic publication. IO-09 and IO-13 remain
 open for remote uploads and broader corruption testing across codecs.
 
+### ORC metadata and dates (R19)
+
+The [ORC metadata reader](OrcMetadata.md) exposes writer information, type attributes, binary application metadata and file-level column statistics. An indexed Apache ORC Java 2.3.1 fixture verifies mixed-calendar dates, nested column statistics and nullable values. Statistics remain advisory. Row-group pruning and broader cross-writer validation remain open.
+
 ### ORC LZO decoding (R19)
 
 The [managed LZO1X reader](OrcInterchange.md#lzo-compression) validates each chunk independently within the existing ORC decoded limits. Tests include matched copies, malformed streams, nested values and an independent Apache ORC stripe with 512 nullable sensor records. LZO export remains open.

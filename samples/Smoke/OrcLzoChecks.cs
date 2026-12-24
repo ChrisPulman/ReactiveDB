@@ -15,20 +15,30 @@ internal static class OrcLzoChecks
     internal static bool Verify()
     {
         // The footer has three ORC blocks: nine original prefix bytes, seven LZO
-        // bytes, and six original suffix bytes. Encoded footer length is 31.
+        // bytes, and 29 original suffix bytes. Encoded footer length is 54.
         // LZO 12 61 emits one 'a'; 60 00 copies four bytes at distance one,
         // including overlapping history. The mandatory end marker is 11 00 00.
+        // The suffix also contains user metadata, statistics, row index stride,
+        // calendar and software version fields.
         const string fileHex =
             "4F5243"
             + "130000220C080C1201011A05"
             + "0E000012616000110000"
-            + "0D0000220208033000"
-            + "081F1003188008"
+            + "3B00002202080330002A070A016B120201023A02080040800158026203616F74"
+            + "08361003188008"
             + "07";
+        var metadata = OrcFile.ReadMetadata(Convert.FromHexString(fileHex));
+        return SchemaMatches(metadata) && DetailsMatch(metadata);
+    }
+
+    /// <summary>Checks the structure and overlapping LZO copy.</summary>
+    /// <param name="metadata">Decoded directory.</param>
+    /// <returns>Whether the schema matches.</returns>
+    private static bool SchemaMatches(OrcMetadata metadata)
+    {
         const int expectedTypes = 2;
         const int structKind = 12;
         const int integerKind = 3;
-        var metadata = OrcFile.ReadMetadata(Convert.FromHexString(fileHex));
         return metadata.RowCount == 0
             && metadata.Stripes.Count == 0
             && metadata.Types.Count == expectedTypes
@@ -38,6 +48,21 @@ internal static class OrcLzoChecks
             && metadata.Types[0].FieldNames.Count == 1
             && metadata.Types[0].FieldNames[0] == "aaaaa"
             && metadata.Types[1].Kind == integerKind;
+    }
+
+    /// <summary>Checks optional file metadata.</summary>
+    /// <param name="metadata">Decoded directory.</param>
+    /// <returns>Whether all optional fields match.</returns>
+    private static bool DetailsMatch(OrcMetadata metadata)
+    {
+        const uint expectedStride = 128;
+        return metadata.Calendar == OrcCalendar.ProlepticGregorian
+            && metadata.RowIndexStride == expectedStride
+            && metadata.SoftwareVersion == "aot"
+            && metadata.UserMetadata.TryGetValue("k", out var entry)
+            && entry.Span.SequenceEqual("\u0001\u0002"u8)
+            && metadata.Statistics.Count == 1
+            && metadata.Statistics[0].NumberOfValues == 0;
     }
 }
 #endif
