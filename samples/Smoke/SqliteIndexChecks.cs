@@ -174,14 +174,24 @@ internal static class SqliteIndexChecks
     {
         await using var stream = new MemoryStream(ReactiveDB.Tests.SqliteExpressionFixture.Data(), false);
         await using var snapshot = await SqliteSnapshot.OpenAsync(stream, true, CancellationToken.None).ConfigureAwait(false);
-        var row = await snapshot.SeekNamedIndexAsync("idx_expression", ["two"], CancellationToken.None)
+        const string field = "value";
+        const string expected = "two";
+        var row = await snapshot.SeekNamedIndexAsync("idx_expression", [expected], CancellationToken.None)
             .SingleAsync(CancellationToken.None).ConfigureAwait(false);
         var database = new Database();
         var token = CancellationToken.None;
-        _ = await SqliteMigration.ImportTablesAsync(database, snapshot, ["partials"], 1, SqliteIndexImportMode.RequireAll, token).ConfigureAwait(false);
+        _ = await SqliteMigration.ImportTablesAsync(database, snapshot, ["partials", "expressions"], 1, SqliteIndexImportMode.RequireAll, token).ConfigureAwait(false);
         _ = await database.ExecuteSqlAsync("INSERT INTO partials VALUES ('device', 0), ('device', 1)", token).ConfigureAwait(false);
         const string active = "SELECT value FROM partials WHERE value = 'device' AND flag = 1";
-        return row["value"] is "two" && await database.Current.QuerySql(active, token).CountAsync(token).ConfigureAwait(false) == 1;
+        _ = await database.ExecuteSqlAsync("CREATE INDEX spaced ON expressions(SQLITE_TRIM(value))", token).ConfigureAwait(false);
+        const string trimmed = "SELECT value FROM expressions WHERE SQLITE_TRIM(value) = 'two'";
+        var original = await database.Current.QuerySql(trimmed, token).SingleAsync(token).ConfigureAwait(false);
+        const string folded = "SELECT value FROM expressions WHERE SQLITE_LOWER(value) = 'two'";
+        const string insert = "INSERT INTO expressions VALUES ('TWO') ON CONFLICT DO NOTHING";
+        _ = await database.ExecuteSqlAsync(insert, token).ConfigureAwait(false);
+        var match = await database.Current.QuerySql(folded, token).SingleAsync(token).ConfigureAwait(false);
+        return original[field] is expected && row[field] is expected && match[field] is expected
+            && await database.Current.QuerySql(active, token).CountAsync(token).ConfigureAwait(false) == 1;
     }
 
     /// <summary>Follows signed and composite locators to logical rows from a trimmed executable.</summary>

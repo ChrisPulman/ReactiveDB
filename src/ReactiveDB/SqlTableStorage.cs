@@ -181,7 +181,7 @@ internal static class SqlTableStorage
             writer.WriteStartArray();
             writer.WriteStringValue(projection.Name);
             writer.WriteBooleanValue(unique);
-            var fields = string.Join(',', Array.ConvertAll(projection.Positions, position => table.Layout.Columns[position].Name));
+            var fields = string.Join(',', projection.Fields(table.Layout.Columns));
             if (projection.Guard is { } guard)
             {
                 writer.WriteStartArray();

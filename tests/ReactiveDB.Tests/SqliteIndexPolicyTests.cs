@@ -31,11 +31,10 @@ public sealed class SqliteIndexPolicyTests
         await Assert.That(string.Join(",", database.Current.Names)).IsEqualTo(items);
     }
 
-    /// <summary>Rejecting a computed or collated index leaves the destination unchanged.</summary>
+    /// <summary>Rejecting a collated index leaves the destination unchanged.</summary>
     /// <param name="table">Unsupported table.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments("expressions")]
     [Arguments("collations")]
     public async Task RejectsMixedSelection(string table)
     {

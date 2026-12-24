@@ -76,12 +76,12 @@ internal static class SqlIndexScan
             return paths;
         }
 
-        var equalities = new Dictionary<int, SqlPredicateTerm>();
+        var equalities = new Dictionary<(int Offset, string? Function), SqlPredicateTerm>();
         foreach (var term in terms)
         {
             if (term.Kind == SqlPredicateKind.Equality)
             {
-                _ = equalities.TryAdd(term.Offset, term);
+                _ = equalities.TryAdd((term.Offset, term.Function), term);
             }
         }
 
@@ -107,7 +107,7 @@ internal static class SqlIndexScan
     /// <param name="equalities">First equality per column.</param>
     /// <param name="paths">Destination.</param>
     /// <param name="terms">All recognized query conjuncts.</param>
-    private static void AddEqualities(SqlTable table, Records rows, Dictionary<int, SqlPredicateTerm> equalities, List<SqlAccessPath> paths, SqlPredicateTerm[] terms)
+    private static void AddEqualities(SqlTable table, Records rows, Dictionary<(int Offset, string? Function), SqlPredicateTerm> equalities, List<SqlAccessPath> paths, SqlPredicateTerm[] terms)
     {
         var positions = table.Layout.Positions;
         if (Key(equalities, positions) is { } primary)
@@ -118,11 +118,11 @@ internal static class SqlIndexScan
 
         foreach (var index in table.Indexes)
         {
-            if (index.Covers(terms) && Key(equalities, index.Positions) is { } unique)
+            if (index.Covers(terms) && Key(equalities, index.Positions, index.Functions) is { } unique)
             {
                 var candidates = index.Entries.TryGetValue(unique, out var identity) ? 1 : 0;
-                var consumed = Consumed(equalities, index.Positions);
-                paths.Add(new("unique index", index.Name ?? Unique, index.Positions, candidates, 1, consumed, (source, cancel) => SingleAsync(source, identity, cancel)));
+                var consumed = Consumed(equalities, index.Positions, index.Functions);
+                paths.Add(new("unique index", index.Name ?? Unique, index.Positions, candidates, 1, consumed, (source, cancel) => SingleAsync(source, identity, cancel), index));
             }
         }
 
@@ -134,18 +134,19 @@ internal static class SqlIndexScan
     /// <param name="equalities">First equality per column.</param>
     /// <param name="paths">Destination.</param>
     /// <param name="terms">Recognized query conjuncts.</param>
-    private static void AddLookupEqualities(SqlLookupIndex[] lookups, Dictionary<int, SqlPredicateTerm> equalities, List<SqlAccessPath> paths, SqlPredicateTerm[] terms)
+    private static void AddLookupEqualities(SqlLookupIndex[] lookups, Dictionary<(int Offset, string? Function), SqlPredicateTerm> equalities, List<SqlAccessPath> paths, SqlPredicateTerm[] terms)
     {
         foreach (var lookup in lookups)
         {
             var key = lookup.Projection.Positions;
-            if (!lookup.Projection.Covers(terms) || Key(equalities, key) is not { } group)
+            if (!lookup.Projection.Covers(terms) || Key(equalities, key, lookup.Projection.Functions) is not { } group)
             {
                 continue;
             }
 
             var identities = lookup.Groups.GetValueOrDefault(group, ImmutableHashSet<object>.Empty);
-            paths.Add(new("lookup index", lookup.Projection.Name!, key, identities.Count, 1, Consumed(equalities, key), (source, cancel) => GroupAsync(source, identities, cancel)));
+            var consumed = Consumed(equalities, key, lookup.Projection.Functions);
+            paths.Add(new("lookup index", lookup.Projection.Name!, key, identities.Count, 1, consumed, (source, cancel) => GroupAsync(source, identities, cancel), lookup.Projection));
         }
     }
 
@@ -183,7 +184,7 @@ internal static class SqlIndexScan
     {
         foreach (var index in indexes)
         {
-            if (index.Positions is not [var position] || position != term.Offset || !index.Covers(terms))
+            if (index.Functions is not null || index.Positions is not [var position] || position != term.Offset || !index.Covers(terms))
             {
                 continue;
             }
@@ -213,7 +214,7 @@ internal static class SqlIndexScan
         foreach (var lookup in lookups)
         {
             var positions = lookup.Projection.Positions;
-            if (positions is not [var position] || position != term.Offset || !lookup.Projection.Covers(terms))
+            if (lookup.Projection.Functions is not null || positions is not [var position] || position != term.Offset || !lookup.Projection.Covers(terms))
             {
                 continue;
             }
@@ -320,10 +321,18 @@ internal static class SqlIndexScan
     /// <summary>Selects the conjuncts that supply an index key.</summary>
     /// <param name="equalities">First equality per column.</param>
     /// <param name="positions">Key columns.</param>
+    /// <param name="functions">Indexed transformations in key order.</param>
     /// <returns>Consumed conjuncts.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static SqlPredicateTerm[] Consumed(Dictionary<int, SqlPredicateTerm> equalities, int[] positions) =>
-        Array.ConvertAll(positions, position => equalities[position]);
+    private static SqlPredicateTerm[] Consumed(Dictionary<(int Offset, string? Function), SqlPredicateTerm> equalities, int[] positions, string?[]? functions = null)
+    {
+        var result = new SqlPredicateTerm[positions.Length];
+        for (var index = 0; index < result.Length; index++)
+        {
+            result[index] = equalities[(positions[index], functions?[index])];
+        }
+
+        return result;
+    }
 
     /// <summary>Reads one group directly or streams multiple disjoint groups.</summary>
     /// <param name="rows">Captured rows.</param>
@@ -377,8 +386,9 @@ internal static class SqlIndexScan
     /// <summary>Constructs an exact key in index order from a subset of the equality conjuncts.</summary>
     /// <param name="terms">First equality per column.</param>
     /// <param name="positions">Ordered column positions.</param>
+    /// <param name="functions">Indexed transformations in key order.</param>
     /// <returns>Lookup key or null if any key column is unconstrained.</returns>
-    private static object? Key(Dictionary<int, SqlPredicateTerm> terms, int[] positions)
+    private static object? Key(Dictionary<(int Offset, string? Function), SqlPredicateTerm> terms, int[] positions, string?[]? functions = null)
     {
         if (positions.Length == 0)
         {
@@ -388,7 +398,7 @@ internal static class SqlIndexScan
         var parts = new object?[positions.Length];
         for (var index = 0; index < parts.Length; index++)
         {
-            if (!terms.TryGetValue(positions[index], out var term))
+            if (!terms.TryGetValue((positions[index], functions?[index]), out var term))
             {
                 return null;
             }

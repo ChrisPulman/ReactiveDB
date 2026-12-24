@@ -130,9 +130,11 @@ internal static class SqliteImportIndex
     /// <param name="tokens">Definition tokens.</param>
     /// <param name="position">Current position.</param>
     /// <param name="collation">Effective explicit collation if present.</param>
+    /// <param name="function">Canonical text function, or null for an ordinary column.</param>
+    /// <param name="allowFunction">Whether a top-level text call is allowed.</param>
     /// <returns>The underlying column name.</returns>
     /// <exception cref="InvalidDataException">The term is a literal or exceeds the expression nesting limit.</exception>
-    private static string ReadColumn(string[] tokens, ref int position, out string? collation)
+    private static string ReadColumn(string[] tokens, ref int position, out string? collation, out string? function, bool allowFunction = true)
     {
         var depth = 0;
         while (Take(tokens, ref position, "("))
@@ -149,7 +151,7 @@ internal static class SqliteImportIndex
             throw new InvalidDataException("A null literal is not an index column.");
         }
 
-        var column = Identifier(tokens, ref position);
+        var column = ReadOperand(tokens, ref position, allowFunction, out function);
         collation = null;
         while (true)
         {
@@ -168,6 +170,59 @@ internal static class SqliteImportIndex
         }
     }
 
+    /// <summary>Reads an ordinary column or one nonnested text call.</summary>
+    /// <param name="tokens">Definition tokens.</param>
+    /// <param name="position">Current position.</param>
+    /// <param name="allowFunction">Whether a function call may begin here.</param>
+    /// <param name="function">Canonical text operation.</param>
+    /// <returns>Underlying decoded column.</returns>
+    /// <exception cref="InvalidDataException">A literal or unsupported argument collation was supplied.</exception>
+    private static string ReadOperand(string[] tokens, ref int position, bool allowFunction, out string? function)
+    {
+        if (!allowFunction && position < tokens.Length && tokens[position].StartsWith('\''))
+        {
+            throw new InvalidDataException("A string literal is not a SQLite text expression index argument.");
+        }
+
+        function = null;
+        if (!allowFunction || !IsTextCall(tokens, position))
+        {
+            return Identifier(tokens, ref position);
+        }
+
+        function = $"SQLITE_{tokens[position].ToUpperInvariant()}";
+        position++;
+        Require(tokens, ref position, "(");
+        var column = ReadColumn(tokens, ref position, out var argumentCollation, out _, false);
+        RequireBinary(argumentCollation, false);
+        Require(tokens, ref position, ")");
+        return column;
+    }
+
+    /// <summary>Recognizes only unquoted source text function names.</summary>
+    /// <param name="tokens">Raw source tokens.</param>
+    /// <param name="position">Candidate function token.</param>
+    /// <returns>Whether a supported call begins at this position.</returns>
+    private static bool IsTextCall(string[] tokens, int position) =>
+        position + 1 < tokens.Length && tokens[position + 1] == "("
+        && (SqliteNameComparer.Instance.Equals(tokens[position], "lower")
+            || SqliteNameComparer.Instance.Equals(tokens[position], "upper")
+            || SqliteNameComparer.Instance.Equals(tokens[position], "trim")
+            || SqliteNameComparer.Instance.Equals(tokens[position], "ltrim")
+            || SqliteNameComparer.Instance.Equals(tokens[position], "rtrim"));
+
+    /// <summary>Checks explicit and inherited ordering against binary destination keys.</summary>
+    /// <param name="collation">Explicit source collation.</param>
+    /// <param name="inheritedNonBinary">Whether an ordinary source column inherits unsupported ordering.</param>
+    /// <exception cref="InvalidDataException">The effective collation is unsupported.</exception>
+    private static void RequireBinary(string? collation, bool inheritedNonBinary)
+    {
+        if (collation is null ? inheritedNonBinary : !SqliteNameComparer.Instance.Equals(collation, "BINARY"))
+        {
+            throw new InvalidDataException("Unsupported SQLite index collation.");
+        }
+    }
+
     /// <summary>Reads a nonempty list of distinct column references with binary ordering.</summary>
     /// <param name="tokens">Definition tokens.</param>
     /// <param name="position">Current position.</param>
@@ -181,26 +236,19 @@ internal static class SqliteImportIndex
         Require(tokens, ref position, "(");
         var columns = new List<string>();
         var names = new HashSet<string>(SqliteNameComparer.Instance);
+        var terms = new HashSet<string>(SqliteNameComparer.Instance);
         do
         {
-            var column = ReadColumn(tokens, ref position, out var collation);
-            if (!names.Add(column) || !HasColumn(tableInfo, column))
+            var column = ReadColumn(tokens, ref position, out var collation, out var function);
+            var term = function is null ? column : SqliteTextIndexTerm.Translate(function, column, tableInfo);
+            if (!terms.Add(term) || !HasColumn(tableInfo, column))
             {
                 throw new InvalidDataException("Duplicate or unknown SQLite index column.");
             }
 
-            columns.Add(column);
-            if (collation is not null)
-            {
-                if (!SqliteNameComparer.Instance.Equals(collation, "BINARY"))
-                {
-                    throw new InvalidDataException("Unsupported SQLite index collation.");
-                }
-            }
-            else if (nonBinary?.Contains(column) == true)
-            {
-                throw new InvalidDataException("Unsupported inherited SQLite index collation.");
-            }
+            columns.Add(term);
+            _ = names.Add(column);
+            RequireBinary(collation, function is null && nonBinary?.Contains(column) == true);
 
             if (!Take(tokens, ref position, "ASC"))
             {

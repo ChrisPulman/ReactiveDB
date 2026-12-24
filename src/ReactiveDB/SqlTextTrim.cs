@@ -47,7 +47,7 @@ internal static class SqlTextTrim
     /// <param name="characters">Character set, or null for Unicode space separators.</param>
     /// <param name="name">Operation name.</param>
     /// <returns>Trimmed text.</returns>
-    private static string Trim(string text, string? characters, string name)
+    internal static string Trim(string text, string? characters, string name)
     {
         HashSet<Rune>? set = characters is null ? null : [.. characters.EnumerateRunes()];
         var start = 0;

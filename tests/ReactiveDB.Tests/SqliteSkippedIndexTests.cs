@@ -7,7 +7,7 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks unsupported SQLite indexes do not impose plain destination uniqueness.</summary>
 public sealed class SqliteSkippedIndexTests
 {
-    /// <summary>Automatic constraints reject duplicates while excluded rows and unsupported indexes allow them.</summary>
+    /// <summary>Automatic constraints and supported case indexes reject duplicates while excluded rows and unsupported indexes allow them.</summary>
     /// <param name="table">Selected source table.</param>
     /// <param name="index">Source index name.</param>
     /// <param name="marker">Expected index SQL fragment, or null for an automatic index.</param>
@@ -16,7 +16,7 @@ public sealed class SqliteSkippedIndexTests
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments("partials", "idx_partial", "WHERE", "INSERT INTO partials VALUES ('same', 0)", 4)]
-    [Arguments("expressions", "idx_expression", "lower(value)", "INSERT INTO expressions VALUES ('one')", 3)]
+    [Arguments("expressions", "idx_expression", "lower(value)", "INSERT INTO expressions VALUES ('ONE')", 2)]
     [Arguments("collations", "idx_collation", "COLLATE NOCASE", "INSERT INTO collations VALUES ('one')", 3)]
     [Arguments("automatic", "sqlite_autoindex_automatic_1", null, "INSERT INTO automatic VALUES ('one')", 2)]
     public async Task CheckDuplicatePolicyAsync(string table, string index, string? marker, string insert, int count)
@@ -47,7 +47,7 @@ public sealed class SqliteSkippedIndexTests
 
         var destination = new Database();
         _ = await SqliteMigration.ImportTablesAsync(destination, source, [table], 1, CancellationToken.None);
-        if (marker is null)
+        if (marker is null || table == "expressions")
         {
             await Assert.That(async () => await destination.ExecuteSqlAsync(insert, CancellationToken.None)).Throws<InvalidOperationException>();
         }

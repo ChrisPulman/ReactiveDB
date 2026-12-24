@@ -84,6 +84,16 @@ internal static class SqliteImportIndexes
                 continue;
             }
 
+            if (!SqliteTextIndexTerm.Supports(columns, table))
+            {
+                if (indexMode == SqliteIndexImportMode.RequireAll)
+                {
+                    throw new NotSupportedException($"Cannot reproduce SQLite text expression index '{entry.Name}' with observed storage.");
+                }
+
+                continue;
+            }
+
             table.AddIndex(entry.Name, columns, unique, token, guard);
         }
     }

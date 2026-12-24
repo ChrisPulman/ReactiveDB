@@ -78,7 +78,7 @@ internal static class SqlBuiltInFunctions
             identity--;
         }
 
-        foreach (var name in new[] { "lower", "upper", "lcase", "ucase" })
+        foreach (var name in new[] { "lower", "upper", "lcase", "ucase", "sqlite_lower", "sqlite_upper", "sqlite_trim", "sqlite_ltrim", "sqlite_rtrim" })
         {
             yield return Row(identity, name, ScalarKind, TextType, ["string"], [TextType]);
             identity--;
