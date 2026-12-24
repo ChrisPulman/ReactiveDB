@@ -7,8 +7,8 @@ namespace ReactiveDB;
 /// <summary>Arrow IPC schema decoding.</summary>
 public static partial class ArrowIpc
 {
-    /// <summary>Maximum number of top-level fields.</summary>
-    private const int MaximumFields = 65_536;
+    /// <summary>Maximum number of fields across the complete schema.</summary>
+    internal const int MaximumFields = 65_536;
 
     /// <summary>Schema table endianness field.</summary>
     private const int SchemaEndiannessField = 0;
@@ -88,6 +88,12 @@ public static partial class ArrowIpc
     /// <summary>Large UTF-8 union tag.</summary>
     private const byte LargeUtf8Type = 20;
 
+    /// <summary>Binary view union tag.</summary>
+    private const byte BinaryViewType = 23;
+
+    /// <summary>UTF-8 view union tag.</summary>
+    private const byte Utf8ViewType = 24;
+
     /// <summary>Nanoseconds are the finest Arrow time unit.</summary>
     private const short NanosecondUnit = 3;
 
@@ -129,11 +135,12 @@ public static partial class ArrowIpc
             throw new FormatException("The Arrow schema has too many fields.");
         }
 
+        var remainingFields = MaximumFields - count;
         var fields = new ArrowIpcField[count];
         var names = new HashSet<string>(count, StringComparer.Ordinal);
         for (var index = 0; index < count; index++)
         {
-            fields[index] = ReadField(schema.ReadVectorTable(start, index));
+            fields[index] = ReadField(schema.ReadVectorTable(start, index), 0, false, ref remainingFields);
             if (!names.Add(fields[index].Name))
             {
                 throw new NotSupportedException($"Duplicate Arrow field name '{fields[index].Name}' is not supported.");
@@ -145,13 +152,26 @@ public static partial class ArrowIpc
 
     /// <summary>Reads one supported field description.</summary>
     /// <param name="field">The field table.</param>
+    /// <param name="depth">Number of containing nested fields.</param>
+    /// <param name="insideNested">Whether dictionary encodings are prohibited by a parent.</param>
+    /// <param name="remainingFields">Remaining schema field budget.</param>
     /// <returns>The field description.</returns>
     /// <exception cref="FormatException">The field is malformed.</exception>
     /// <exception cref="NotSupportedException">The field type or encoding is unsupported.</exception>
-    private static ArrowIpcField ReadField(ArrowFlatTable field)
+    private static ArrowIpcField ReadField(ArrowFlatTable field, int depth, bool insideNested, ref int remainingFields)
     {
         var name = field.ReadString(FieldNameField) ?? string.Empty;
         var typeType = field.ReadByte(FieldTypeTypeField);
+        if (IsNestedType(typeType))
+        {
+            return ReadNestedField(field, name, typeType, depth, ref remainingFields);
+        }
+
+        if (insideNested && field.ReadTable(FieldDictionaryField) is not null)
+        {
+            throw new NotSupportedException($"Dictionary encoding within nested Arrow field '{name}' is not supported.");
+        }
+
         var result = ReadPrimitive(field, name, typeType);
         if (field.ReadVector(FieldChildrenField, ArrowFlatTable.OffsetSize).Count != 0)
         {
@@ -175,19 +195,14 @@ public static partial class ArrowIpc
     /// <exception cref="NotSupportedException">Unsupported union tag.</exception>
     private static ArrowIpcField ReadPrimitive(ArrowFlatTable field, string name, byte typeType)
     {
+        if (typeType is DecimalType or IntervalType or NullType)
+        {
+            return ReadScalarType(field, name, typeType);
+        }
+
         var temporal = IsTemporalType(typeType);
         var metadata = temporal ? ReadTemporalType(field, typeType, name) : default;
-        var (width, signed, floating) = typeType switch
-        {
-            _ when temporal => (metadata.Width, true, false),
-            IntType => ReadInteger(field.ReadTable(FieldTypeField), name),
-            FloatingPointType => ReadFloatingPoint(field.ReadTable(FieldTypeField), name),
-            Utf8Type or LargeUtf8Type => (ArrowIpcField.Utf8Width, false, false),
-            BinaryType or LargeBinaryType or FixedSizeBinaryType => (ArrowIpcField.BinaryWidth, false, false),
-            BoolType => (ArrowIpcField.BooleanWidth, false, false),
-            _ => throw new NotSupportedException(
-                $"Arrow type {(typeType < TypeNames.Length ? TypeNames[typeType] : typeType.ToString(System.Globalization.CultureInfo.InvariantCulture))} for field '{name}' is not supported."),
-        };
+        var (width, signed, floating) = temporal ? (metadata.Width, true, false) : ReadPrimitiveWidth(field, name, typeType);
 
         return new(name, field.ReadBool(FieldNullableField), width, signed, floating)
         {
@@ -195,9 +210,27 @@ public static partial class ArrowIpc
             Unit = metadata.Unit,
             TimeZone = metadata.Zone,
             LargeOffsets = typeType is LargeBinaryType or LargeUtf8Type,
+            IsView = typeType is BinaryViewType or Utf8ViewType,
             FixedBinaryWidth = typeType == FixedSizeBinaryType ? ReadFixedBinaryWidth(field.ReadTable(FieldTypeField), name) : null,
         };
     }
+
+    /// <summary>Reads physical metadata for non-temporal primitive types.</summary>
+    /// <param name="field">Field metadata.</param>
+    /// <param name="name">Field name.</param>
+    /// <param name="typeType">Type union tag.</param>
+    /// <returns>Physical width, signedness and floating-point flag.</returns>
+    /// <exception cref="NotSupportedException">The type union tag is unsupported.</exception>
+    private static (int Width, bool Signed, bool Floating) ReadPrimitiveWidth(ArrowFlatTable field, string name, byte typeType) => typeType switch
+    {
+        IntType => ReadInteger(field.ReadTable(FieldTypeField), name),
+        FloatingPointType => ReadFloatingPoint(field.ReadTable(FieldTypeField), name),
+        Utf8Type or LargeUtf8Type or Utf8ViewType => (ArrowIpcField.Utf8Width, false, false),
+        BinaryType or LargeBinaryType or FixedSizeBinaryType or BinaryViewType => (ArrowIpcField.BinaryWidth, false, false),
+        BoolType => (ArrowIpcField.BooleanWidth, false, false),
+        _ => throw new NotSupportedException(
+            $"Arrow type {(typeType < TypeNames.Length ? TypeNames[typeType] : typeType.ToString(System.Globalization.CultureInfo.InvariantCulture))} for field '{name}' is not supported."),
+    };
 
     /// <summary>Resolves temporal widths and defaults from the IPC type table.</summary>
     /// <param name="field">Field metadata.</param>

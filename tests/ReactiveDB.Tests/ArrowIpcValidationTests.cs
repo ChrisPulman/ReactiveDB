@@ -156,8 +156,8 @@ public sealed class ArrowIpcValidationTests
         var field = IntField(Name, Int32Bits, true);
         await AssertFailsAsync<NotSupportedException>(Frame(Message(SchemaType, new SortedDictionary<int, object> { [0] = (short)1, [1] = new[] { field } }, 0), []), "Big-endian");
         await AssertFailsAsync<NotSupportedException>(SchemaFrame(field, IntField(Name, Int32Bits, false)), "Duplicate");
-        const byte listType = 12;
-        await AssertFailsAsync<NotSupportedException>(SchemaFrame(Field(Name, listType, true)), "type List");
+        const byte unionType = 14;
+        await AssertFailsAsync<NotSupportedException>(SchemaFrame(Field(Name, unionType, true)), "type Union");
         const byte unknown = 30;
         await AssertFailsAsync<NotSupportedException>(SchemaFrame(Field(Name, unknown, true)), "type 30");
         var child = Field(Name, Bool, true);

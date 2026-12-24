@@ -2,7 +2,7 @@
 
 `ArrowIpc.ReadStreamAsync` and `ReadFileAsync` support Arrow `Binary` fields as nullable CLR `byte[]` values. Bytes are preserved exactly, including embedded zero and sequences that are not valid UTF-8. Empty arrays and null values remain distinct. Each decoded value owns its bytes.
 
-Use `typeof(byte[])` in the ordered schema passed to `ArrowIpc.WriteStreamAsync` or `WriteFileAsync`. Binary columns can be mixed with other supported primitive columns and span multiple record batches. Values must match the schema's exact CLR type; missing values are null. The writer snapshots each byte array when it consumes a row, allowing producers to reuse their buffers after yielding.
+Use `typeof(byte[])` in the ordered schema passed to `ArrowIpc.WriteStreamAsync` or `WriteFileAsync`. Binary columns can be mixed with other supported primitive columns and span multiple record batches. Values must match the schema's exact CLR type. Missing values are null. The writer snapshots each byte array when it consumes a row, allowing producers to reuse their buffers after yielding.
 
 ```csharp
 using ReactiveDB;
@@ -21,7 +21,7 @@ IReadOnlyDictionary<string, Type> schema = new Dictionary<string, Type>
 await ArrowIpc.WriteStreamAsync(rows, schema, destination, cancellationToken);
 ```
 
-The managed implementation uses the [Arrow variable-size binary layout](https://arrow.apache.org/docs/format/Columnar.html#variable-size-binary-layout): validity bitmap, signed little-endian 32-bit offsets, and a byte buffer. Readers reject truncated, negative, decreasing, or out-of-range offsets, including offsets for null slots. Nonzero initial offsets are accepted. [Dictionary-encoded binary fields](ArrowDictionaries.md) are supported on read. Repeated indices do not expose shared mutable arrays. Existing message-size and batch-row limits apply. Binary views and compressed record batches remain unsupported.
+The managed implementation uses the [Arrow variable-size binary layout](https://arrow.apache.org/docs/format/Columnar.html#variable-size-binary-layout) with a validity bitmap, signed little-endian 32-bit offsets and a byte buffer. Readers reject truncated, negative, decreasing, or out-of-range offsets, including offsets for null slots. Nonzero initial offsets are accepted. [Dictionary-encoded binary fields](ArrowDictionaries.md) are supported on read. Repeated indices do not expose shared mutable arrays. Existing message-size and batch-row limits apply. [Zstandard and LZ4 frame compression](ArrowCompression.md) are supported for record batches. Binary views remain unsupported.
 
 `LargeBinary` and `LargeUtf8` carry signed 64-bit offsets. ReactiveDB checks those offsets against the buffer length before converting them to managed indices. `FixedSizeBinary` uses contiguous slots of the declared width, including slots for nulls. A valid zero-width slot decodes to an empty byte array. The [managed batch API](ArrowManagedBatch.md) retains these layouts on export. A schema supplied through CLR types uses ordinary binary and UTF-8 layouts.
 

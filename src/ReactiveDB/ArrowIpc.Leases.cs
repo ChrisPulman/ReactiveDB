@@ -83,6 +83,11 @@ public static partial class ArrowIpc
         /// <returns>Aligned byte count for this column.</returns>
         internal long Append(in ArrowIpcField field, int rows, object? value)
         {
+            if (field.IsNullType)
+            {
+                return 0;
+            }
+
             _nullable |= value is null;
             var bitmap = AlignBytes((rows + BitsPerByte - 1) / BitsPerByte);
             var validity = _nullable ? bitmap : 0;
@@ -92,18 +97,12 @@ public static partial class ArrowIpc
             }
 
             var width = field.ByteWidth;
-            if (width >= 0)
+            if (field.IsView || width < 0)
             {
-                return validity + (width == 0 ? bitmap : AlignBytes((long)rows * width));
+                return validity + AppendVariable(field, rows, value);
             }
 
-            _payload += value switch
-            {
-                byte[] binary => binary.Length,
-                string text => Encoding.UTF8.GetByteCount(text),
-                _ => 0,
-            };
-            return validity + AlignBytes(((long)rows + 1) * (field.LargeOffsets ? sizeof(long) : OffsetWidth)) + AlignBytes(_payload);
+            return validity + (width == 0 ? bitmap : AlignBytes((long)rows * width));
         }
 
         /// <summary>Rounds a buffer to the next IPC boundary.</summary>
@@ -111,6 +110,33 @@ public static partial class ArrowIpc
         /// <returns>Aligned bytes.</returns>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         private static long AlignBytes(long bytes) => (bytes + Alignment - 1) & -Alignment;
+
+        /// <summary>Accounts for variable-width descriptors and external payload bytes.</summary>
+        /// <param name="field">Variable-width field layout.</param>
+        /// <param name="rows">Current number of rows.</param>
+        /// <param name="value">Last value.</param>
+        /// <returns>Aligned descriptor and payload byte count.</returns>
+        private long AppendVariable(in ArrowIpcField field, int rows, object? value)
+        {
+            var payload = value switch
+            {
+                byte[] binary => binary.Length,
+                string text => Encoding.UTF8.GetByteCount(text),
+                _ => 0,
+            };
+            if (field.IsView)
+            {
+                if (payload > InlineViewBytes)
+                {
+                    _payload += payload;
+                }
+
+                return AlignBytes((long)rows * ViewSize) + AlignBytes(_payload);
+            }
+
+            _payload += payload;
+            return AlignBytes(((long)rows + 1) * (field.LargeOffsets ? sizeof(long) : OffsetWidth)) + AlignBytes(_payload);
+        }
     }
 
     /// <summary>Reuses schema metadata and column sizing state for a single enumeration.</summary>
@@ -137,11 +163,23 @@ public static partial class ArrowIpc
         /// <summary>Reusable buffer descriptors.</summary>
         private readonly List<long> _buffers;
 
+        /// <summary>Number of variadic payload buffers for view fields.</summary>
+        private readonly int _viewCount;
+
         /// <summary>Initializes a new instance of the <see cref="WindowEncoder"/> class.</summary>
         /// <param name="source">Input window.</param>
+        /// <exception cref="NotSupportedException">The batch contains nested fields.</exception>
         internal WindowEncoder(ArrowManagedBatch source)
         {
             _source = source;
+            foreach (var field in source.Fields)
+            {
+                if (field.Nested is not null)
+                {
+                    throw new NotSupportedException("Nested fields require the managed batch stream or file writer.");
+                }
+            }
+
             _columns = ExportColumns(source);
             _schema = WriteMessage(SchemaHeader, WriteSchema(_columns, source.Fields), 0);
             _sizes = new ColumnSize[source.ColumnCount];
@@ -149,12 +187,16 @@ public static partial class ArrowIpc
             var words = 0;
             foreach (var field in source.Fields)
             {
-                words += (field with { DictionaryId = null }).BufferCount * PairWords;
+                words += field.IsNullType ? 0 : ((field with { DictionaryId = null }).BufferCount + (field.IsView ? 1 : 0)) * PairWords;
+                if (field.IsView)
+                {
+                    _viewCount++;
+                }
             }
 
             _buffers = [];
             _ = _buffers.EnsureCapacity(words);
-            _overhead = _schema.Length + RecordFrame(0, _nodes, new long[words], 0).Length + EndMarker.Length;
+            _overhead = _schema.Length + RecordFrame(0, _nodes, new long[words], 0, viewCount: _viewCount).Length + EndMarker.Length;
         }
 
         /// <summary>Encodes only the largest prefix that fits both limits.</summary>
@@ -176,7 +218,7 @@ public static partial class ArrowIpc
                 _nodes[(index * PairWords) + 1] = WriteColumn(_source.Window(index, start, count), _columns[index].Value, body, _buffers, _source.Fields[index]);
             }
 
-            var frame = RecordFrame(count, _nodes, [.. _buffers], body.Length);
+            var frame = RecordFrame(count, _nodes, [.. _buffers], body.Length, viewCount: _viewCount);
             var length = _overhead + size;
             var owner = pool.Rent(length);
             try

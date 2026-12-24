@@ -93,7 +93,7 @@ foreach (var path in projects)
             var developmentOnly = reference.TryGetProperty("PrivateAssets", out var assets)
                 && assets.GetString()!.Equals("all", StringComparison.OrdinalIgnoreCase)
                 && identity is "MinVer" or "StyleSharp.Analyzers" or "PerformanceSharp.Analyzers" or "SecuritySharp.Analyzers" or "Roslynator.Analyzers";
-            var existingCore = name == CoreName && identity is "ZstdSharp.Port" or "ReactiveUI.Primitives" or "ReactiveUI.Primitives.Async";
+            var existingCore = name == CoreName && identity is "K4os.Compression.LZ4" or "System.IO.Hashing" or "ZstdSharp.Port" or "ReactiveUI.Primitives" or "ReactiveUI.Primitives.Async";
             var formatCompression = name is "ReactiveDB.Orc" or "ReactiveDB.Avro" && identity == "ZstdSharp.Port";
             Check(developmentOnly || existingCore || formatCompression, $"{target}: new runtime package dependency {identity}");
         }

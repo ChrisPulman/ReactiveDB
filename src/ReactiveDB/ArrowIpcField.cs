@@ -45,12 +45,55 @@ internal readonly record struct ArrowIpcField(string Name, bool Nullable, int By
     /// <summary>Gets whether dictionary indices are signed.</summary>
     internal bool IndexSigned { get; init; }
 
+    /// <summary>Gets the nested layout, or null for a scalar field.</summary>
+    internal ArrowChildLayout? Nested { get; init; }
+
+    /// <summary>Gets the number of field nodes consumed by the field.</summary>
+    internal int NodeCount => Nested?.Nodes ?? 1;
+
     /// <summary>Gets the number of body buffers the field consumes.</summary>
-    internal int BufferCount => !DictionaryId.HasValue && !FixedBinaryWidth.HasValue && ByteWidth is Utf8Width or BinaryWidth ? VariableBuffers : FixedBuffers;
+    internal int BufferCount => Nested?.Buffers ?? (DictionaryId.HasValue ? FixedBuffers : ValueBufferCount);
+
+    /// <summary>Gets the number of binary or UTF-8 view fields in this field.</summary>
+    internal int ViewCount => Nested?.ViewCount ?? (IsView ? 1 : 0);
+
+    /// <summary>Gets the decimal precision, scale and storage width.</summary>
+    internal ArrowDecimalType? DecimalType { get; init; }
+
+    /// <summary>Gets the interval unit, or null for other types.</summary>
+    internal short? IntervalUnit { get; init; }
+
+    /// <summary>Gets whether the logical value type contains only nulls.</summary>
+    internal bool IsNullType { get; init; }
 
     /// <summary>Gets whether variable-width values use 64-bit offsets.</summary>
     internal bool LargeOffsets { get; init; }
 
+    /// <summary>Gets whether binary or UTF-8 values use the view layout.</summary>
+    internal bool IsView { get; init; }
+
     /// <summary>Gets the fixed binary byte width, or null for other layouts.</summary>
     internal int? FixedBinaryWidth { get; init; }
+
+    /// <summary>Gets the number of buffers used by the logical value layout.</summary>
+    private int ValueBufferCount
+    {
+        get
+        {
+            if (IsView)
+            {
+                return FixedBuffers;
+            }
+
+            if (IsNullType)
+            {
+                return 0;
+            }
+
+            return UsesVariableBuffers ? VariableBuffers : FixedBuffers;
+        }
+    }
+
+    /// <summary>Gets whether the logical layout has offsets and a variable value buffer.</summary>
+    private bool UsesVariableBuffers => !FixedBinaryWidth.HasValue && ByteWidth is Utf8Width or BinaryWidth;
 }

@@ -289,7 +289,29 @@ tables and remote file access remain open.
   `FixedSizeBinary`. Managed batch re-export, including leased streams, preserves
   those layouts. Ordinary schema-based writes retain their existing mappings.
   `ArrowWideOffsetTests`, `ArrowFixedBinaryTests` and `ArrowWideExportTests`
-  cover the read and re-export paths. R19 remains open.
+  cover the read and re-export paths.
+  [Byte views](ArrowByteViews.md) map `BinaryView` to `byte[]` and `Utf8View`
+  to `string`, including nested and dictionary values, managed slices and flat
+  leased exports. Values up to 12 bytes are inline. Writers use one external
+  payload buffer and readers accept multiple. The reader limits logical byte-view data
+  to 256 MiB across each record batch.
+  [Dictionary writing](ArrowDictionaryWriting.md) is opt-in through
+  `WriteDictionaryStreamAsync` and `WriteDictionaryFileAsync`. The row overloads
+  take `rows, schema, encoding, destination, token`, with `decimalTypes` before
+  `encoding` for decimal schemas. Managed batch overloads take
+  `batch, encoding, destination, token`. `ArrowDictionaryEncoding` selects
+  columns, bounds each dictionary and optionally enables LZ4 or Zstandard.
+  Writers use signed 8, 16 or 32-bit indices, null indices and delta additions.
+  [Zstandard and LZ4 IPC](ArrowCompression.md) are detected automatically on
+  stream and file reads, including dictionary batches. `WriteZstdStreamAsync`,
+  `WriteZstdFileAsync`, `WriteLz4StreamAsync` and `WriteLz4FileAsync` accept
+  rows, decimal schemas and managed batches. LZ4 reads accept linked and
+  independent frames with optional checksums and content size. External
+  dictionary IDs are unsupported. LZ4 writers use independent 4 MiB blocks,
+  a content checksum and a raw buffer with a `-1` prefix when compression is
+  not beneficial. `ArrowReadLimits` accepts an optional fourth
+  `maxDecodedBytes` argument and the same decoded limits apply to both codecs.
+  R19 remains open.
   Application-provided streams also support bounded UTF-8 text and binary reads.
 - R19 [sensor flag expressions](SqliteIndexSeeks.md#reading-sensor-flags) require verification against provider-generated values and computed index seeks, including negative and oversized shift counts and [grouped literal defaults](SqliteCatalogMigration.md) on records predating ALTER TABLE. Verify that later inserts distinguish omitted fields from explicit nulls and that a migrated CHECK with hexadecimal or scientific-notation bounds rejects out-of-range updates atomically. Verify that CHECK(flag) accepts null while CHECK(flag IS TRUE) rejects it.
 - [SQLite catalog migration](SqliteCatalogMigration.md) previews explicit indexes and can reject unsupported definitions before loading rows. Grouped binary column indexes and partial indexes with non-null tests on key columns can be rebuilt. General predicates and computed index migration remain open under R19.
@@ -468,6 +490,20 @@ The [Iceberg adapter](IcebergHistory.md) now selects a branch, a tag or the reco
 ### ORC export (R19)
 
 The optional [ORC writer](OrcExport.md) streams nullable scalar rows to non-seekable destinations using uncompressed DIRECT stripes. The writer bounds encoded bytes and cell counts independently. Compressed output, nested types and index generation remain open. R19 stays open pending broader interchange verification.
+
+### Arrow decimal, interval and Null interchange
+
+R19 includes [exact decimal, interval and Null fields](ArrowScalars.md) for IPC
+files and streams. Decimal coefficients retain their signed scale and declared
+width. Calendar intervals keep months separate from days and elapsed time.
+Null fields carry a row count without allocating a data buffer. Applications
+must choose a projection that fits their storage schema before importing them.
+
+### Nested Arrow IPC (R19)
+
+[Nested Arrow IPC](ArrowNested.md) reads and writes List, LargeList, FixedSizeList, ListView, LargeListView and Struct values in streams and files. Lists and list views use `object?[]` and structs use `Dictionary<string, object?>`. List-view input ranges may overlap. Limits charge both physical children and visible slots. [Arrow maps](ArrowMaps.md) use `ArrowNestedType.Map(key, value)` and `KeyValuePair<object, object?>[]`, preserving entry order and duplicate keys. Keys are non-null and values may be null. Explicit nested schemas have a maximum depth of 32 and 65,536 nodes. Nested dictionary encoding remains open, as does the broader interchange inventory.
+
+[Arrow run-end encoding](ArrowRuns.md) uses `ArrowNestedType.RunEndEncoded(value, runEndBitWidth)` with signed 16-, 32- or 64-bit run ends. Consecutive equal values, including nulls, are coalesced into runs.
 
 ### Arrow temporal interchange
 

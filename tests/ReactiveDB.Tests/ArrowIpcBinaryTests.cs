@@ -176,7 +176,7 @@ public sealed class ArrowIpcBinaryTests
             .. ArrowFlatBuilder.BatchFrame(batch, body),
         ]);
         var actual = await ReadAsync(stream, false);
-        await Assert.That((byte[])actual[0][Column]!).IsEquivalentTo(MaximumByte);
+        await Assert.That(((byte[])actual[0][Column]!).AsSpan().SequenceEqual(MaximumByte)).IsTrue();
         await Assert.That(actual[1][Column]).IsNull();
     }
 
@@ -189,8 +189,8 @@ public sealed class ArrowIpcBinaryTests
         _ = await ArrowIpc.WriteStreamAsync(ReusedBuffer(), new Dictionary<string, Type> { [Column] = typeof(byte[]) }, stream, CancellationToken.None);
         stream.Position = 0;
         var rows = await ReadAsync(stream, false);
-        await Assert.That((byte[])rows[0][Column]!).IsEquivalentTo(ZeroByte);
-        await Assert.That((byte[])rows[1][Column]!).IsEquivalentTo(OneByte);
+        await Assert.That(((byte[])rows[0][Column]!).AsSpan().SequenceEqual(ZeroByte)).IsTrue();
+        await Assert.That(((byte[])rows[1][Column]!).AsSpan().SequenceEqual(OneByte)).IsTrue();
     }
 
     /// <summary>Produces two rows by reusing one byte buffer.</summary>

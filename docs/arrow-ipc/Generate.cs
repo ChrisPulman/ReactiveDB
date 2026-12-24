@@ -80,6 +80,7 @@ WriteStream("primitives.arrows", schema, [first, empty, wide]);
 using (var s0 = File.Create(Path.Combine(output, "schema-only.arrows"))) using (var w0 = new ArrowStreamWriter(s0, schema, leaveOpen: true)) { w0.WriteStart(); w0.WriteEnd(); }
 WriteStream("eos-only.arrows", schema, []);
 WriteStream("zstd.arrows", schema, [first], new IpcOptions { CompressionCodecFactory = new CompressionCodecFactory(), CompressionCodec = CompressionCodecType.Zstd });
+WriteStream("lz4.arrows", schema, [first], new IpcOptions { CompressionCodecFactory = new CompressionCodecFactory(), CompressionCodec = CompressionCodecType.Lz4Frame });
 
 using (var stream = File.Create(Path.Combine(output, "primitives.arrow")))
 using (var writer = new ArrowFileWriter(stream, schema, leaveOpen: true))
