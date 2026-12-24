@@ -38,8 +38,8 @@ public sealed class SqliteAccessLiveIndexTests
         await Assert.That(connection.Commands.Count).IsEqualTo(1);
         var command = connection.Commands[0];
         var sql = columns
-            ? "SELECT seqno, cid, name, \"desc\", coll, \"key\" FROM pragma_index_xinfo(@index, @schema) ORDER BY seqno"
-            : "SELECT seq, name, \"unique\", origin, partial FROM pragma_index_list(@table, @schema) ORDER BY seq";
+            ? "SELECT seqno, cid, name, \"desc\", coll, \"key\" FROM temp.pragma_index_xinfo(@index, @schema) ORDER BY seqno"
+            : "SELECT seq, name, \"unique\", origin, partial FROM temp.pragma_index_list(@table, @schema) ORDER BY seq";
         await Assert.That(command.CommandText).IsEqualTo(sql);
         const int parameterCount = 2;
         await Assert.That(command.Parameters.Count).IsEqualTo(parameterCount);

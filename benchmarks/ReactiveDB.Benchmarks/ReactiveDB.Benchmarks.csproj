@@ -26,6 +26,8 @@
     <ProjectReference Include="../../src/ReactiveDB/ReactiveDB.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Avro/ReactiveDB.Avro.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.PostgreSql/ReactiveDB.PostgreSql.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.MySql/ReactiveDB.MySql.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.SqlServer/ReactiveDB.SqlServer.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Relational/ReactiveDB.Relational.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Sqlite/ReactiveDB.Sqlite.csproj" />
   </ItemGroup>

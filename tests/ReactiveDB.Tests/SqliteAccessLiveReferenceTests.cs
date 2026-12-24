@@ -34,7 +34,8 @@ public sealed class SqliteAccessLiveReferenceTests
         await Assert.That(rows[0][TargetColumn]).IsEqualTo(TargetTable);
         await Assert.That(connection.Commands.Count).IsEqualTo(1);
         var command = connection.Commands[0];
-        await Assert.That(command.CommandText).IsEqualTo("SELECT id, seq, \"table\", \"from\", \"to\", on_update, on_delete, \"match\" FROM pragma_foreign_key_list(@table, @schema) ORDER BY id, seq");
+        await Assert.That(command.CommandText).IsEqualTo(
+            "SELECT id, seq, \"table\", \"from\", \"to\", on_update, on_delete, \"match\" FROM temp.pragma_foreign_key_list(@table, @schema) ORDER BY id, seq");
         const int parameterCount = 2;
         await Assert.That(command.Parameters.Count).IsEqualTo(parameterCount);
         await Assert.That(command.Parameters["@table"].Value).IsEqualTo(table);
