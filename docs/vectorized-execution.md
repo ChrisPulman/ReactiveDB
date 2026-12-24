@@ -4,7 +4,7 @@ This page records which execution operators in the query scope have a batch or v
 
 ## Status in one paragraph
 
-The SQL engine executes queries one row at a time over `IAsyncEnumerable<T>` pipelines (`SqlExtensions`, `SqlAggregate`, `SqlJoinChain`, `SqlOrder`, `SqlWindow`, `SqlSet` and related files). That row engine is the scalar reference for every SQL operator. A batch layer has flat, constant, dictionary and arithmetic-sequence column encodings, validity bitsets and selection vectors that may repeat indices. It has scalar and vectorized kernels for comparison filters and for SUM/COUNT/MIN/MAX/AVG over nullable 64-bit integers and doubles, including grouped integer aggregation. SQL lowering also supports text, DOUBLE and mixed direct-column grouping and ordering keys. The SQL binder lowers supported table scans, filters, projections, ordering and aggregates, and falls back to the row engine for other shapes (see [SQL lowering](#sql-lowering)). EXPLAIN reports which operators ran vectorized. Joins, unsupported sorts, output distinct, windows and set operations keep the row engine (see [Not lowered](#not-lowered)).
+The SQL engine executes queries one row at a time over `IAsyncEnumerable<T>` pipelines (`SqlExtensions`, `SqlAggregate`, `SqlJoinChain`, `SqlOrder`, `SqlWindow`, `SqlSet` and related files). That row engine is the scalar reference for every SQL operator. A batch layer has flat, constant, dictionary and arithmetic-sequence column encodings, validity bitsets and selection vectors that may repeat indices. It has scalar and vectorized kernels for comparison filters and for SUM/COUNT/MIN/MAX/AVG over nullable 64-bit integers and doubles, including grouped integer aggregation. SQL lowering also supports text, DOUBLE and mixed direct-column grouping and ordering keys. The SQL binder lowers supported table scans, filters, projections, ordering and aggregates, and falls back to the row engine for other shapes (see [SQL lowering](#sql-lowering)). EXPLAIN reports which operators ran vectorized. Joins, unsupported sorts, ordered or unsupported output distinct, windows and set operations keep the row engine (see [Not lowered](#not-lowered)).
 
 ## Batch representation
 
@@ -56,9 +56,9 @@ The "SQL lowering" column says whether the SQL engine actually routes queries to
 | Direct-column ordering | Stable bounded heap or in-memory sort fed by typed scan batches | Row engine | Yes, mixed direct integer, DOUBLE, VARCHAR or TEXT keys | `SqlVectorizedTopTests`, `SqlDoubleTopNTests`, `SqlVectorizedTextReductionTests` | `SqlVectorizedSelectTests` | `SqlVectorizedTopOrderBenchmarks`, `SqlVectorizedTelemetryBenchmarks` |
 | Other sort and top-N | None | Row engine (`SqlOrder`, `SqlTopK`, `SqlGroupTopN`, bounded heap in `SqlExtensions`) | n/a | `SortKeyTests`, `GroupedTopNTests` | `GroupedTopNTests` | `OrderBenchmarks`, `GroupedTopNBenchmarks` |
 | Limit / offset / fetch | Bounded direct scan pages | Row engine (`OffsetExtensions`, `SqlOffsetParts`) | n/a | `OffsetTests`, `LimitAllTests`, `PercentLimitTests` | `PercentLimitTests` | `PercentLimitBenchmarks`, `FetchTiesBenchmarks` |
-| Distinct | None | Row engine (`SqlDistinct`) | n/a | `DistinctResultTests`, `DistinctOnTests` | Row engine suites | `DistinctOnBenchmarks` |
+| Distinct | [All or selected integer columns](IntegerBatchSets.md) | Unordered direct SQL scans with integer, DOUBLE, Boolean or ordinal text keys filter duplicates before projection | Ordered or unsupported keys retain row execution | `IntegerSetDistinctDifferentialTests`, `SqlIntegerDistinctIntegrationTests`, `DistinctOnTests` | `IntegerSetDistinctCancellationTests` | `IntegerSetDistinctBenchmarks`, `IntegerSetSlotBenchmarks`, `IntegerSetDistinctSqlBenchmarks`, `IntegerSetTextLaneBenchmarks`, `IntegerSetDoubleLaneBenchmarks`, `DistinctOnBenchmarks` |
 | Window | None | Row engine (`SqlWindow*`) | n/a | `SqlWindow*Tests` | `WindowCancellationTests` | `WindowBenchmarks` |
-| Set operations | None | Row engine (`SqlSet`, `SqlUnion`, `SqlSetPlan`) | n/a | `SetOuterTests`, `SetPromotionTests` | Row engine suites | `SetOuterBenchmarks` |
+| Set operations | [Nullable integer batches](IntegerBatchSets.md), all six forms | SQL streams rows with single or composite INTEGER keys and promotion to general comparison | Row inputs in SQL | `IntegerSetDifferentialTests`, `IntegerSetWideDifferentialTests`, `IntegerSetPromotionTests`, `SqlIntegerSetIntegrationTests`, `SqlIntegerWideIntegrationTests` | `IntegerSetCancellationTests` | `IntegerSetBenchmarks`, `IntegerSetWideBenchmarks`, `IntegerSetSqlBenchmarks` |
 | Recursive CTEs | None | Row engine (`SqlRecursion`) | n/a | `RecursiveUnionTests`, `MutualRecursionTests` | `MutualRecursionTests` | `RecursionBenchmarks` |
 
 ## Semantics shared by both paths
@@ -260,7 +260,7 @@ and do not measure peak memory or disk I/O.
 
 These are outside the lowered shapes. They run on the row engine, which remains the reference path:
 
-1. Unsupported computed projections, joins, unsupported SQL sort and top-N terms, distinct, windows, set operations and recursion.
+1. Unsupported computed projections, joins, unsupported SQL sort and top-N terms, ordered or unsupported distinct, windows, set operations and recursion.
 2. Dynamic LIKE-family patterns, linguistic comparisons, compound regular expressions, predicates on decimal, temporal and nested types, unsupported expressions in arguments or predicates, and aggregates other than `COUNT/SUM/AVG/MIN/MAX`.
 3. Unsupported expression grouping keys, grouping sets, and aggregates with unsupported `FILTER` predicates, ordering or `DISTINCT` outside integral, DOUBLE and text `COUNT`.
 4. CSV, JSON, Parquet, view, CTE and derived-table sources.

@@ -26,6 +26,10 @@ remains an error. Tests distinguish null unions from null payloads and check
 nested promotion, empty result schemas, journal replay and checkpoint recovery.
 R14 remains open for the outstanding query conformance cases.
 
+[Schema recovery](durability.md#schema-recovery-and-sql-field-scanning) uses a
+forward scan for quoted and nested field separators. Windows x64 passed 40
+process-kill rounds per framework. Cross-platform verification remains open.
+
 The transaction review adds [opt-in write retries](WriteRetries.md) for TXN-13.
 Tests exercise concurrent publication, cancellation, retry exhaustion, durable
 reopen and failure after rename. The callback runs again only when its own
@@ -492,6 +496,48 @@ grouping, ordering and reductions. [Differential tests](../tests/ReactiveDB.Test
 compare row, scalar batch and vector execution across batch boundaries and
 empty inputs. Mixed Boolean and numeric comparisons and unsupported arithmetic
 retain the row path. R18 remains open for the remaining operator matrix.
+
+### Integer set operations (R18)
+
+[Integer batch sets](IntegerBatchSets.md) support distinct and duplicate-preserving
+union, intersection and difference with selection and validity masks. The
+[ordered comparisons](../tests/ReactiveDB.Tests/IntegerSetDifferentialTests.cs)
+use independent row operations. [Composite tests](../tests/ReactiveDB.Tests/IntegerSetWideDifferentialTests.cs)
+compare whole nullable rows across batch boundaries. Two-column batches use
+inline pair keys. Wider batches probe stored keys with reusable spans.
+SQL can use integer keys when all aligned columns are INTEGER with unique
+labels. It switches to the general comparer on a runtime type change. SQL
+still streams rows and uses concatenation for UNION ALL. End-to-end columnar
+SQL execution, mixed-type batches and spilling remain open.
+
+### Batch duplicate elimination (R18)
+
+[Duplicate elimination](IntegerBatchSets.md) streams the first complete row
+for each key. A key can cover all columns or an ordered subset. The
+[differential suite](../tests/ReactiveDB.Tests/IntegerSetDistinctDifferentialTests.cs)
+compares output against row operations for repeated keys, nulls and batch splits.
+SQL DISTINCT and DISTINCT ON can index one or two nullable INTEGER expressions
+without retaining a boxed array per entry. Other runtime types switch to
+general tuple comparison without changing previously assigned positions.
+[SQL integration tests](../tests/ReactiveDB.Tests/SqlIntegerDistinctIntegrationTests.cs)
+cover ordered winners and paging. Unordered direct scans now discard repeated
+integer, DOUBLE, Boolean and ordinal text keys after filtering and before paging and projection.
+Supported numeric arithmetic can supply keys and payloads. The
+[computed scan tests](../tests/ReactiveDB.Tests/SqlIntegerComputedDistinctTests.cs)
+compare nullable results and overflow timing with the row engine.
+Ordered queries and explicit collations retain row-based winner selection.
+[Finite ordered pages](IntegerBatchSets.md#ordered-winner-pages) can retain at most
+the offset plus limit in winners, including when an evicted key returns.
+Unordered membership and unbounded ordered queries grow with distinct key count.
+There is no disk spill path.
+[Percentage paging tests](../tests/ReactiveDB.Tests/SqlIntegerPercentTests.cs)
+cover exact decimal limits, offsets and cardinality after duplicate elimination.
+Targeted SQL tests verify plan selection, ordered results, scalar fallback,
+cancellation and paging against the engine on .NET 10 and .NET 11.
+The [package smoke checks](../samples/Smoke/DistinctScanChecks.cs) cover
+mixed-key projection in a Native AOT consumer. See the
+[SQL benchmark](IntegerBatchSets.md#end-to-end-sql-benchmark) for measured
+time and allocation costs. Cross-platform CI and broader coverage remain open.
 
 ### Filtered aggregate batches
 

@@ -41,6 +41,12 @@ var columns = new Dictionary<string, Func<int, object?>> { ["id"] = static value
 
 await Smoke.ArithmeticPredicateChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.IntegerBatchSetChecks.VerifyAsync().ConfigureAwait(false);
+
+await Smoke.CompositeBatchSetChecks.VerifyAsync().ConfigureAwait(false);
+
+await Smoke.DistinctScanChecks.VerifyAsync().ConfigureAwait(false);
+
 var query = table.ReadAsync().QuerySql("SELECT id FROM numbers WHERE id IS NOT NULL ORDER BY 1 DESC NULLS FIRST, id LIMIT 1", columns);
 
 var rows = await query.ToSignal().CollectArrayAsync().ConfigureAwait(false);

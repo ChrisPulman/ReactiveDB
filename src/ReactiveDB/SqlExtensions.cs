@@ -148,7 +148,7 @@ public static class SqlExtensions
         private readonly int _offset;
 
         /// <summary>Fractional page applied after the complete projection.</summary>
-        private readonly decimal _percent;
+        private readonly SqlPercentLimit.Percentage? _percent;
 
         /// <summary>First row of a percentage page.</summary>
         private readonly int _percentOffset;
@@ -185,6 +185,7 @@ public static class SqlExtensions
             _names = SqlProjection.Bind(match, selected, columns, _mapping, visible);
             var expansion = new SqlColumns(new(visible ?? columns.Keys, _mapping.Keys, visible is not null));
             (_source, _filter, _batchFiltered) = BindScan(source, match, queries, operands, expansion);
+            var scanColumns = _mapping;
             _volatileProjection = Array.Exists(_names, SqlRandom.ContainsCall) || ContainsApplicationProjection();
 
             if (Array.Exists(_names, SqlUnnestSyntax.Required))
@@ -194,17 +195,15 @@ public static class SqlExtensions
                 return;
             }
 
-            var aggregate = selected != "*" && Array.Exists(_names, static name => SqlGrammar.HasReduction(name) && !SqlWindowExpressions.Contains(name));
             var order = match.Groups["order"].Value;
             var group = match.Groups["group"].Value;
-            var grouped = IsGrouped(aggregate, group, match.Groups[HavingGroup].Value);
+            var grouped = IsGrouped(selected, group, match.Groups[HavingGroup].Value);
             var definitions = SqlWindowNames.Parse(match.Groups["windows"].Value);
             var qualify = match.Groups["qualify"].Value;
             if (Array.Exists(_names, SqlWindowExpressions.Contains))
             {
                 _window = BindWindow(grouped, qualify, order, definitions, queries, distinct is not null);
-                _order = _window.Order;
-                CastTypes = _window.Declarations;
+                (_order, CastTypes) = (_window.Order, _window.Declarations);
             }
             else if (qualify.Length != 0)
             {
@@ -228,7 +227,8 @@ public static class SqlExtensions
             _withTies = SqlOrder.WithTies(match, _order);
             if (distinct is not null)
             {
-                _pipeline = BindDistinct(distinct, expansion, queries);
+                var keys = distinct.Length == 0 ? _names : expansion.Keys(distinct);
+                (_pipeline, _vectorized) = BindOutputDistinct(layout, keys, scanColumns, match.Groups[FilterGroup].Value, queries);
             }
 
             _vectorized = VectorizeSelect(layout, match);
@@ -260,14 +260,14 @@ public static class SqlExtensions
         {
             SqlExplain.Plan(_names, _batchFiltered || _filter is not null, _order.Length, _limit, _offset, _aggregate is not null, _window is not null);
             SqlExplain.Vectorized(_vectorized);
-            if (_pipeline is null && _percent == 0 && _order.Length == 0 && !RequiresMaterialization)
+            if (_pipeline is null && _percent is null && _order.Length == 0 && !RequiresMaterialization)
             {
                 _token = cancellationToken;
                 return this;
             }
 
             var rows = _pipeline is null ? Scan(_projector, null, cancellationToken) : _pipeline(cancellationToken);
-            return _percent == 0 ? rows : SqlPercentLimit.Read(rows, _percent, _percentOffset, cancellationToken);
+            return _percent is { } percent ? SqlPercentLimit.Read(rows, percent, _percentOffset, cancellationToken) : rows;
         }
 
         /// <inheritdoc/>
@@ -296,13 +296,6 @@ public static class SqlExtensions
             return Scan(aligned is null ? _projector : new SqlRowProjector<T>(_names, aligned), conversions, _token);
         }
 
-        /// <summary>Determines whether the query needs a reduction.</summary>
-        /// <param name="aggregate">Aggregate projection.</param>
-        /// <param name="group">Grouping clause.</param>
-        /// <param name="having">Group predicate.</param>
-        /// <returns>Whether to group.</returns>
-        private static bool IsGrouped(bool aggregate, string group, string having) => aggregate || group.Length > 0 || having.Length > 0;
-
         /// <summary>Checks source accessors before binding expressions.</summary>
         /// <param name="columns">Source schema.</param>
         private static void ValidateColumns(Dictionary<string, Func<T, object?>> columns)
@@ -311,6 +304,17 @@ public static class SqlExtensions
             {
                 ArgumentNullException.ThrowIfNull(column.Value);
             }
+        }
+
+        /// <summary>Determines whether the query needs a reduction.</summary>
+        /// <param name="selected">Projection text.</param>
+        /// <param name="group">Grouping clause.</param>
+        /// <param name="having">Group predicate.</param>
+        /// <returns>Whether to group.</returns>
+        private bool IsGrouped(string selected, string group, string having)
+        {
+            var aggregate = selected != "*" && Array.Exists(_names, static name => SqlGrammar.HasReduction(name) && !SqlWindowExpressions.Contains(name));
+            return aggregate || group.Length > 0 || having.Length > 0;
         }
 
         /// <summary>Applies distinctness, ordering and paging to the expanded output.</summary>
@@ -348,14 +352,54 @@ public static class SqlExtensions
             return new SqlPlan<Row>(unnest.Read(_source, _filter, CancellationToken.None), query, fields, null, null, null).Core;
         }
 
+        /// <summary>Selects a streaming distinct scan or preserves the existing materialized plan.</summary>
+        /// <param name="layout">Direct table layout.</param>
+        /// <param name="keys">Bound distinct keys.</param>
+        /// <param name="scanColumns">Source predicate scope.</param>
+        /// <param name="filter">Predicate text.</param>
+        /// <param name="queries">Subquery context.</param>
+        /// <returns>The output stream factory and corresponding scan or reduction plan.</returns>
+        private (Func<CancellationToken, IAsyncEnumerable<Row>> Pipeline, SqlVectorizedPlan? Plan) BindOutputDistinct(
+            SqlLayout? layout,
+            string[] keys,
+            Dictionary<string, Func<T, object?>> scanColumns,
+            string filter,
+            SqlSubqueries? queries)
+        {
+            var plan = VectorizeDistinct(layout, keys, scanColumns, filter);
+            return plan is null
+                ? (BindDistinct(keys, queries), _vectorized)
+                : (token => Scan(_projector, null, token), plan);
+        }
+
+        /// <summary>Binds a direct distinct scan using the pre-alias predicate scope.</summary>
+        /// <param name="layout">Direct table layout.</param>
+        /// <param name="keys">Projected or hidden keys.</param>
+        /// <param name="scanColumns">WHERE inputs before projection aliases were added.</param>
+        /// <param name="filter">Predicate text.</param>
+        /// <returns>A streaming plan or null to retain scalar winner selection.</returns>
+        private SqlVectorizedPlan? VectorizeDistinct(SqlLayout? layout, string[] keys, Dictionary<string, Func<T, object?>> scanColumns, string filter)
+        {
+            if (RequiresMaterialization || _order.Length != 0 || _volatileProjection)
+            {
+                return null;
+            }
+
+            var plan = SqlVectorizedPlan.Select(layout, _names, _mapping, string.Empty);
+            if (plan is null || !plan.BindOutputDistinct(keys, _mapping, _names))
+            {
+                return null;
+            }
+
+            return filter.Length == 0 || plan.Filter(filter, name => scanColumns.GetValueOrDefault(name)) ? plan : null;
+        }
+
         /// <summary>Binds keys against the source or the completed aggregate and window output.</summary>
-        /// <param name="distinct">Distinct keys.</param>
-        /// <param name="expansion">Column selector schema.</param>
+        /// <param name="keys">Distinct keys.</param>
         /// <param name="queries">Subquery context.</param>
         /// <returns>Executable result stream.</returns>
-        private Func<CancellationToken, IAsyncEnumerable<Row>> BindDistinct(string[] distinct, SqlColumns expansion, SqlSubqueries? queries)
+        private Func<CancellationToken, IAsyncEnumerable<Row>> BindDistinct(string[] keys, SqlSubqueries? queries)
         {
-            var keys = distinct.Length == 0 ? _names : expansion.Keys(distinct);
             if (!RequiresMaterialization)
             {
                 var scalar = new SqlDistinct<T>(keys, _mapping, _order, _projector.Project, queries?.HasSequences == true || _volatileProjection);
@@ -705,7 +749,7 @@ public static class SqlExtensions
         /// <returns>The supported vector plan, or null.</returns>
         private SqlVectorizedPlan? VectorizeSelect(SqlLayout? layout, Match match)
         {
-            if (_pipeline is not null || RequiresMaterialization || (_percent != 0 && _order.Length == 0))
+            if (_pipeline is not null || RequiresMaterialization)
             {
                 return _vectorized;
             }
