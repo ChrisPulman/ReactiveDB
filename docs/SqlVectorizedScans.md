@@ -343,7 +343,7 @@ also sorts in memory, then applies the percentage pagination wrapper. `LIMIT 0%`
 includes all SQL peers at the page boundary. EXPLAIN reports `sort` for the
 in-memory ordering path.
 
-For unordered direct projections with integer or Boolean keys, EXPLAIN reports
+For unordered direct projections with integer, Boolean or ordinal text keys, EXPLAIN reports
 `scan, distinct, projection` or `scan, filter, distinct, projection`.
 [Duplicate elimination](IntegerBatchSets.md) retains the first matching row
 per key across batches. OFFSET and LIMIT apply to those rows.

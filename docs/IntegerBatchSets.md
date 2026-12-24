@@ -148,12 +148,28 @@ For `IAsyncEnumerable<IntegerSetBatch>`, use `DistinctByBatchesAsync(ReadOnlyMem
 
 ## SQL distinct
 
-Unordered direct `DISTINCT` and `DISTINCT ON` queries with integer or Boolean keys can use the batch path. For example:
+Unordered `DISTINCT` and `DISTINCT ON` queries with direct integer, Boolean, or ordinal `TEXT`/`VARCHAR` keys can use the batch path. Keys may combine these types. For example, an IoT readings table can have an integer `device_id`, a `VARCHAR` `sensor_name`, a Boolean `active`, and a `reading` payload:
 
 ```sql
-SELECT DISTINCT ON (device_id) device_id, reading
+SELECT DISTINCT ON (device_id, sensor_name, active)
+       device_id, sensor_name, active, reading
 FROM readings
-WHERE active = true;
+WHERE device_id > 0;
 ```
 
-The batch path processes bounded pages and retains the first encountered row for each key. Null keys are peers, so only the first row with a given null-containing key survives. Without the filter, the explain label is `scan, distinct, projection`; with it, the label is `scan, filter, distinct, projection`. An `ORDER BY` uses the row winner path instead. Grouped counts are separate aggregate operations, not this distinct path. Memory for distinct state grows with the number of distinct keys, even though pages are bounded.
+This keeps the first encountered reading for each combination of device, sensor name, and active state. Ordinary `SELECT DISTINCT device_id, sensor_name, active FROM readings` compares all three projected columns. Text keys use ordinal, case-sensitive equality so `temperature` and `Temperature` are different keys. Null keys are peers, so only the first row with a given null-containing key survives.
+
+The batch path processes bounded pages. Without a filter, the explain label is `scan, distinct, projection`. With a filter, the label is `scan, filter, distinct, projection`. Explicit collations use the existing row path so that their comparison semantics are preserved. An `ORDER BY` uses the row winner path. Specify an order when you need the newest or oldest reading. Grouped counts use separate aggregate operations. Memory for distinct state grows with the number of distinct keys, even though pages are bounded.
+
+A single text key uses an ordinal string set. Composite keys share one dictionary of text values for each enumeration. The dictionary assigns each distinct string an integer identifier. A separate validity bit distinguishes null from every identifier. The dictionary and key index remain in memory for the life of that enumeration.
+
+### Mixed-key benchmark
+
+[`IntegerSetTextLaneBenchmarks`](../benchmarks/ReactiveDB.Benchmarks/IntegerSetTextLaneBenchmarks.cs) compares the membership checks on 4,097 input rows with 97 distinct keys. The columns alternate between nullable strings and nullable integers. The table shows median time and managed bytes allocated per pass for 31 local Release measurements on Windows x64 with tiered compilation disabled, following 10 warmup passes.
+
+| Columns | Structural keys | Encoded keys | Structural bytes | Encoded bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 2 | 518.2 µs | 290.6 µs | 99,336 | 20,536 |
+| 4 | 882.3 µs | 609.8 µs | 185,048 | 26,856 |
+
+These measurements exclude SQL parsing, storage access and result projection. Higher text cardinality increases the cost of retaining identifiers.

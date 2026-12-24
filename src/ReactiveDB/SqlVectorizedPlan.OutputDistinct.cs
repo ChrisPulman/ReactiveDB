@@ -4,13 +4,13 @@
 
 namespace ReactiveDB;
 
-/// <summary>Eliminates duplicate integer keys before projecting scan results.</summary>
+/// <summary>Eliminates duplicate keys before projecting scan results.</summary>
 internal sealed partial class SqlVectorizedPlan
 {
     /// <summary>Physical key slots in DISTINCT ON order, including hidden keys.</summary>
-    private int[]? _distinctSlots;
+    private (int Slot, bool Text)[]? _distinctSlots;
 
-    /// <summary>Binds direct integral or Boolean selectors to the scan.</summary>
+    /// <summary>Binds direct integral, Boolean or ordinal text selectors to the scan.</summary>
     /// <typeparam name="T">Input record type.</typeparam>
     /// <param name="keys">Bound key names in expression order.</param>
     /// <param name="columns">Projected aliases and direct source selectors.</param>
@@ -22,16 +22,16 @@ internal sealed partial class SqlVectorizedPlan
             return false;
         }
 
-        var slots = new int[keys.Length];
+        var slots = new (int Slot, bool Text)[keys.Length];
         for (var index = 0; index < keys.Length; index++)
         {
-            var slot = columns.TryGetValue(keys[index], out var read) ? Slot(read, true) : -1;
+            var slot = columns.TryGetValue(keys[index], out var read) && SqlCollatedReader<T>.Policy(read) is null ? Slot(read, true, true) : -1;
             if (slot < 0)
             {
                 return false;
             }
 
-            slots[index] = slot;
+            slots[index] = (slot, _columns[slot].Kind == SqlVectorizedKind.Text);
         }
 
         _distinctSlots = slots;
@@ -55,7 +55,15 @@ internal sealed partial class SqlVectorizedPlan
             var physical = _filter is null ? index : selection[index];
             for (var key = 0; key < slots.Length; key++)
             {
-                seen.Key[key] = scan.OrderKey(slots[key], physical);
+                var (slot, text) = slots[key];
+                if (text)
+                {
+                    seen.SetText(key, scan.Texts(slot)[physical]);
+                }
+                else
+                {
+                    seen.Key[key] = scan.OrderKey(slot, physical);
+                }
             }
 
             if (!seen.Accept())
