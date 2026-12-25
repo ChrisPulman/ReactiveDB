@@ -108,24 +108,22 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
 
     /// <summary>Adds an empty row and moves to its first value.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal void Add() => Show(_edits.Add());
+    internal void Add() => _ = Append(_edits.Add);
 
     /// <summary>Starts the next row after the last value of a new one.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal void AddNext() => Show(_edits.Offer());
+    internal void AddNext() => _ = Append(_edits.Offer);
 
     /// <summary>Adds a copy of the current row.</summary>
     /// <returns>Completion of the change.</returns>
     internal Task DuplicateAsync()
     {
-        var index = grid.Current is { } cell ? _edits.Duplicate(cell.Row) : -1;
-        if (index < 0)
+        if (grid.Current is not { } cell || !Append(() => _edits.Duplicate(cell.Row)))
         {
             shell.Work.Report("This row is still loading. Try again in a moment.");
             return Task.CompletedTask;
         }
 
-        Show(index);
         shell.Work.Report(NeedsKey() ? "Copied the row to the end. Give it a new key before you save." : "Copied the row to the end.");
         return Task.CompletedTask;
     }
@@ -262,6 +260,32 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
         var invalid = outcome.Invalid == 0 ? string.Empty : $" {StatusText.Count(outcome.Invalid, "value")} must be corrected.";
         var skipped = outcome.Skipped == 0 ? string.Empty : $" {StatusText.Count(outcome.Skipped, "value")} did not fit.";
         return $"Pasted {StatusText.Rows(outcome.Rows)}{added}.{invalid}{skipped}";
+    }
+
+    /// <summary>Adds a row at the end and moves to its first value.</summary>
+    /// <param name="add">Adds the row and returns its position, or minus one when it cannot be added.</param>
+    /// <returns>Whether the row was added.</returns>
+    private bool Append(Func<int> add)
+    {
+        // Pages that are being read must not move the end any more. The changes are announced too late for that.
+        rows.Pages.Hold(true);
+        var row = add();
+        if (row < 0)
+        {
+            rows.Pages.Hold(_edits.Summary.Value.Added != 0);
+            return false;
+        }
+
+        // The exact number of rows can still arrive at any moment, and moves the new row.
+        do
+        {
+            row = _edits.Count - 1;
+            grid.Update();
+            grid.Select(row, FirstEditable());
+        }
+        while (row != _edits.Count - 1);
+        focus(grid.Current?.Column ?? -1);
+        return true;
     }
 
     /// <summary>Runs a change until it ends or is given up.</summary>
