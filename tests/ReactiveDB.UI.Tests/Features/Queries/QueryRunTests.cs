@@ -26,6 +26,12 @@ public sealed class QueryRunTests
     /// <summary>Counts the prepared rows.</summary>
     private const string Count = "SELECT count(*) FROM items";
 
+    /// <summary>Text after a question was refused.</summary>
+    private const string NotStarted = "Not started";
+
+    /// <summary>Tables of which two have the same name.</summary>
+    private const string Things = "CREATE SCHEMA other; CREATE TABLE other.things (id INTEGER); CREATE TABLE things (id INTEGER); CREATE TABLE lists (id INTEGER)";
+
     /// <summary>Lists every kind of source with SQL.</summary>
     /// <returns>Adapter names.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -52,7 +58,7 @@ public sealed class QueryRunTests
         await Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen);
         await Assert.That(Input<TextBox>(window, $"Value of {mark}id").Text).IsEqualTo("2");
         Interface.Press(window.View, PhysicalKey.Escape);
-        await Interface.UntilAsync(() => window.Shows("Not started"));
+        await Interface.UntilAsync(() => window.Shows(NotStarted));
     });
 
     /// <summary>The explorer shows the number of rows after a script added or deleted some.</summary>
@@ -145,13 +151,28 @@ public sealed class QueryRunTests
         }
 
         Interface.Press(window.View, PhysicalKey.Escape);
-        await Interface.UntilAsync(() => window.Shows("Not started"));
+        await Interface.UntilAsync(() => window.Shows(NotStarted));
         await Assert.That(window.Query.Current).IsNull();
 
         Interface.Press(window.View, PhysicalKey.F5);
         await window.AnswerAsync("Delete");
         _ = await window.FinishAsync();
         await Assert.That(Text(await window.ExecuteAsync(Count))).IsEqualTo("0");
+    });
+
+    /// <summary>Tables with the same name in two schemas can be told apart before they are removed.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task SimilarTargetsShowTheirSchema() => QueryWindow.RunAsync(Things, static async window =>
+    {
+        window.Press("DROP TABLE other.things; DROP TABLE main.things; DROP TABLE lists", PhysicalKey.F5);
+        await Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen);
+        await Assert.That(window.Shows("Drop table other.things")).IsTrue();
+        await Assert.That(window.Shows("Drop table main.things")).IsTrue();
+        await Assert.That(window.Shows("Drop table lists")).IsTrue();
+        Interface.Press(window.View, PhysicalKey.Escape);
+        await Interface.UntilAsync(() => window.Shows(NotStarted));
     });
 
     /// <summary>A user who turned the questions off is not asked.</summary>
@@ -290,6 +311,14 @@ public sealed class QueryRunTests
 
         await QueryWindow.RunAsync(source, Items, static async window =>
         {
+            if (window.Page.Session.Adapter is Servers.SqlServer)
+            {
+                // The schema belongs to the account there, so that nothing can be selected.
+                await Interface.UntilAsync(() => window.Query.Schema is "dbo");
+                await Assert.That(() => Input<ComboBox>(window, SchemaInput)).Throws<InvalidOperationException>();
+                return;
+            }
+
             var input = Input<ComboBox>(window, SchemaInput);
             await Interface.UntilAsync(() => input.IsVisible);
             await Interface.UntilAsync(() => input.IsEnabled && input.ItemCount > 1);

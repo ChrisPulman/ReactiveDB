@@ -41,6 +41,7 @@ public sealed class CopyRulesTests
     [Arguments(Servers.Sqlite)]
     [Arguments(Servers.PostgreSql)]
     [Arguments(Servers.MySql)]
+    [Arguments(Servers.SqlServer)]
     public async Task ReferencesToLaterRowsAreKept(string adapter)
     {
         await using var scope = adapter.Length == 0 ? null : await Servers.TryOpenAsync(adapter);
@@ -84,6 +85,7 @@ public sealed class CopyRulesTests
     [Test]
     [Arguments("")]
     [Arguments(Servers.MySql)]
+    [Arguments(Servers.SqlServer)]
     public async Task IndexNamesStayDifferent(string adapter)
     {
         await using var scope = adapter.Length == 0 ? null : await Servers.TryOpenAsync(adapter);
@@ -122,8 +124,8 @@ public sealed class CopyRulesTests
     [Test]
     [MatrixDataSource]
     public async Task NewRowsAreNumbered(
-        [Matrix("", Servers.Sqlite, Servers.PostgreSql, Servers.MySql)] string from,
-        [Matrix("", Servers.Sqlite, Servers.PostgreSql, Servers.MySql)] string to)
+        [Matrix("", Servers.Sqlite, Servers.PostgreSql, Servers.MySql, Servers.SqlServer)] string from,
+        [Matrix("", Servers.Sqlite, Servers.PostgreSql, Servers.MySql, Servers.SqlServer)] string to)
     {
         var (first, source, schema) = await OpenAsync(from);
         await using var closingSource = first;
@@ -139,6 +141,7 @@ public sealed class CopyRulesTests
             "" => "CREATE SEQUENCE ids START 1; CREATE TABLE parts (name VARCHAR(20), id BIGINT PRIMARY KEY DEFAULT nextval('ids')",
             Servers.Sqlite => "CREATE TABLE parts (name VARCHAR(20), id INTEGER PRIMARY KEY AUTOINCREMENT",
             Servers.PostgreSql => "CREATE TABLE parts (name VARCHAR(20), id serial PRIMARY KEY",
+            Servers.SqlServer => "CREATE TABLE parts (name VARCHAR(20), id int IDENTITY PRIMARY KEY",
             _ => "CREATE TABLE parts (name VARCHAR(20), id int AUTO_INCREMENT PRIMARY KEY",
         };
         _ = await source.ExecuteAsync($"{definition}, amount INTEGER DEFAULT 5)", CancellationToken.None);
@@ -149,19 +152,24 @@ public sealed class CopyRulesTests
         await Assert.That(await SessionReader.TextAsync(target, "SELECT * FROM parts ORDER BY id")).IsEqualTo("a|1|5;b|2|5;c|3|5");
     }
 
-    /// <summary>Rows with their own numbers do not hide the numbers that a PostgreSQL table gives to later rows.</summary>
+    /// <summary>Rows with their own numbers do not hide the numbers that a table gives to later rows.</summary>
+    /// <param name="adapter">Destination.</param>
+    /// <param name="type">Type of the key.</param>
     /// <returns>Completion of the test.</returns>
     [Test]
-    public async Task ImportedNumbersAreSkipped()
+    [Arguments(Servers.PostgreSql, "serial")]
+    [Arguments(Servers.MySql, "int AUTO_INCREMENT")]
+    [Arguments(Servers.SqlServer, "int IDENTITY")]
+    public async Task ImportedNumbersAreSkipped(string adapter, string type)
     {
-        if (await Servers.TryOpenAsync(Servers.PostgreSql) is not { } scope)
+        if (await Servers.TryOpenAsync(adapter) is not { } scope)
         {
             return;
         }
 
         await using var closing = scope;
         using var directory = new TemporaryDirectory();
-        _ = await scope.Session.ExecuteAsync("CREATE TABLE parts (id serial PRIMARY KEY, name text)", CancellationToken.None);
+        _ = await scope.Session.ExecuteAsync($"CREATE TABLE parts (id {type} PRIMARY KEY, name text)", CancellationToken.None);
         var rows = await ImportFiles.ReadAsync(directory, "parts.csv", "id,name\n1,a\n2,b\n");
         _ = await ImportFiles.RunAsync(await ImportFiles.PlanAsync(rows, scope.Session, new(CatalogKind.Table, "parts", scope.Schema), ImportMode.Add));
         _ = await scope.Session.ExecuteAsync("INSERT INTO parts (name) VALUES ('c')", CancellationToken.None);
@@ -183,6 +191,10 @@ public sealed class CopyRulesTests
     [Arguments("'a\\'", "VARCHAR", "")]
     [Arguments("lower('A'::text)", "VARCHAR", "")]
     [Arguments("CURRENT_TIMESTAMP", "TIMESTAMP", "")]
+    [Arguments("((5))", "INTEGER", "5")]
+    [Arguments("((-1.50))", "DECIMAL(10,2)", "-1.50")]
+    [Arguments("(N'it''s')", "VARCHAR", "'it''s'")]
+    [Arguments("(getdate())", "TIMESTAMP", "")]
     public async Task PlainDefaultsAreKept(string value, string type, string expected) => await Assert.That(ColumnDefaults.Portable(value, type, null) ?? string.Empty).IsEqualTo(expected);
 
     /// <summary>The digits before the separator survive when a type has more digits than the destination.</summary>
@@ -370,16 +382,21 @@ public sealed class CopyRulesTests
     [Test]
     public async Task WorkbookAcceptsTheLastSecond()
     {
+        const int last = 2;
         using var directory = new TemporaryDirectory();
         await using var source = SourceFactory.CreateMemory(1);
-        _ = await source.ExecuteAsync("CREATE TABLE terms (a TIMESTAMP, b TIMESTAMP)", CancellationToken.None);
-        _ = await source.ExecuteAsync("INSERT INTO terms VALUES (TIMESTAMP '9999-12-31 23:59:59', TIMESTAMP '9999-12-31 00:00:00')", CancellationToken.None);
+        _ = await source.ExecuteAsync("CREATE TABLE terms (a TIMESTAMP, b TIMESTAMP, c TIME, d TIME)", CancellationToken.None);
+        _ = await source.ExecuteAsync(
+            "INSERT INTO terms VALUES (TIMESTAMP '9999-12-31 23:59:59', TIMESTAMP '9999-12-31 00:00:00', TIME '23:59:59.999999', TIME '23:59:59.999')",
+            CancellationToken.None);
         var file = new ExportFile(directory.File("terms.xlsx"), [token => TransferSource.FromRelationAsync(source, new(CatalogKind.Table, "terms"), token)]);
         _ = await ExportRun.SaveAsync(ExportFormat.ForPath(file.Path)!, ExportOptions.Default, [file], false, new Progress<WorkProgress>(), CancellationToken.None);
         await using var files = await ImportSource.OpenAsync([file.Path], CancellationToken.None);
         var rows = await files.Items[0].OpenAsync(new(), CancellationToken.None);
         await Assert.That(rows.Sample[0].Values[0]).IsEqualTo("9999-12-31 23:59:59");
         await Assert.That(rows.Sample[0].Values[1]).IsTypeOf<DateTime>();
+        await Assert.That(rows.Sample[0].Values[last]).IsEqualTo("23:59:59.999999");
+        await Assert.That(rows.Sample[0].Values[last + 1]).IsNotNull();
     }
 
     /// <summary>Opens an empty database.</summary>

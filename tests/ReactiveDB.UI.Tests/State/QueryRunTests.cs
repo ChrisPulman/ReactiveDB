@@ -65,6 +65,23 @@ public sealed class QueryRunTests
         await Assert.That(RunText.Outcome(run)).StartsWith("3 statements in ");
     }
 
+    /// <summary>A text that the server sends after the last row belongs to its statement. It is not a statement of its own.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task LateTextsBelongToTheirStatement()
+    {
+        await using var channel = new ScriptChannel(static sql =>
+        [
+            new(sql, SessionReader.Rows(Column, "1"), 0, "First."),
+            new(sql, null, 0, "Second.") { IsNote = true },
+        ]);
+        await using var run = new QueryRun(channel, Script, new(Limit));
+        await run.Completion;
+        await Assert.That(run.Outcomes).HasSingleItem();
+        await Assert.That(run.Outcomes[0].Message).IsEqualTo($"First.{Environment.NewLine}Second.");
+        await Assert.That(RunText.Outcome(run)).StartsWith("1 row in ");
+    }
+
     /// <summary>A server that receives a whole script reports fewer outcomes than statements, and the text still counts what the user wrote.</summary>
     /// <returns>Test completion.</returns>
     [Test]

@@ -27,6 +27,12 @@ public sealed class ExportDialogTests
     /// <summary>Title of the form.</summary>
     private const string ExportStores = "Export stores";
 
+    /// <summary>View of the sample.</summary>
+    private const string View = "sales_by_store";
+
+    /// <summary>Command that exports several tables.</summary>
+    private const string ExportTables = "export-tables";
+
     /// <summary>Accessible name of the destination.</summary>
     private const string SaveTo = "Save to";
 
@@ -136,8 +142,8 @@ public sealed class ExportDialogTests
     public Task TablesAreExported() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
         var target = await OpenSampleAsync(view) with { Item = null };
-        var command = view.Shell.Commands.RunAsync("export-tables", target);
-        await Interface.UntilAsync(() => FormKeys.Shows(view, "sales_by_store"));
+        var command = view.Shell.Commands.RunAsync(ExportTables, target);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, View));
         FormKeys.Choose(view, Format, "Excel");
         foreach (var (width, height) in Sizes)
         {
@@ -151,8 +157,8 @@ public sealed class ExportDialogTests
         Interface.Press(view, PhysicalKey.Escape);
         await command;
         await Assert.That(Directory.GetFiles(directory.Path, "*.xlsx").Length).IsEqualTo(1);
-        command = view.Shell.Commands.RunAsync("export-tables", target);
-        await Interface.UntilAsync(() => FormKeys.Shows(view, "sales_by_store"));
+        command = view.Shell.Commands.RunAsync(ExportTables, target);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, View));
         FormKeys.Choose(view, Format, "Parquet");
         FormKeys.Enter(view, "Folder", directory.File("all"));
         Interface.Click(view.Shell.Dialogs, Export);
@@ -190,6 +196,20 @@ public sealed class ExportDialogTests
         await Assert.That(await tried.Value.Closing).IsFalse();
         await Assert.That(tried.Value.Item.Loss).IsNotNull();
         await Interface.UntilAsync(() => FormKeys.Shows(view, Finished));
+        Interface.Press(view, PhysicalKey.Escape);
+        await command;
+    });
+
+    /// <summary>The page of a sequence or function has no tables. The command then offers those of its source.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task TablesOfTheSourceAreOffered() => Interface.RunAsync(static async view =>
+    {
+        var target = await OpenSampleAsync(view);
+        var command = view.Shell.Commands.RunAsync(ExportTables, target with { Item = new(CatalogKind.Sequence, "numbers") });
+        await Interface.UntilAsync(() => FormKeys.Shows(view, View));
+        await Assert.That(FormKeys.Shows(view, $"Export tables of {target.Source.Name}")).IsTrue();
         Interface.Press(view, PhysicalKey.Escape);
         await command;
     });

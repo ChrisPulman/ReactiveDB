@@ -79,6 +79,28 @@ internal sealed class AdminDatabase : IAsyncDisposable
     /// <exception cref="InvalidOperationException">The server is not available.</exception>
     internal static async Task<AdminDatabase> OpenAsync(string adapter) => await TryOpenAsync(adapter) ?? throw new InvalidOperationException($"No {adapter} server is available.");
 
+    /// <summary>Writes the statements that remove an account with its rights. SQL Server first ends the connections that wait in the pool.</summary>
+    /// <param name="adapter">Adapter.</param>
+    /// <param name="user">Account as SQL writes it.</param>
+    /// <returns>The script.</returns>
+    internal static string RemovalSql(string adapter, string user) => adapter switch
+    {
+        Servers.MySql => $"DROP USER {user}",
+        Servers.SqlServer => $"""
+            DECLARE @name sysname = N'{user.Replace("'", "''", StringComparison.Ordinal)}', @end nvarchar(max), @left int = 200;
+            ALTER LOGIN {user} DISABLE; DROP USER {user};
+            WHILE @left > 0
+            BEGIN
+              SELECT @end = STRING_AGG(CONCAT(N'KILL ', session_id), N';') FROM sys.dm_exec_sessions WHERE @name IN (login_name, QUOTENAME(login_name));
+              -- A connection can end by itself before this ends it.
+              BEGIN TRY EXEC(@end) END TRY BEGIN CATCH SET @end = NULL END CATCH;
+              BEGIN TRY DROP LOGIN {user}; SET @left = 0 END TRY
+              BEGIN CATCH SET @left -= 1; IF @left = 0 THROW; WAITFOR DELAY '00:00:00.050' END CATCH
+            END
+            """,
+        _ => $"DROP OWNED BY {user}; DROP ROLE {user}",
+    };
+
     /// <summary>Opens another session on the database.</summary>
     /// <param name="user">Account, or null for the same one.</param>
     /// <param name="password">Password of the account.</param>

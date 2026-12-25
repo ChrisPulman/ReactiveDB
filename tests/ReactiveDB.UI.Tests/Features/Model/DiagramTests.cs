@@ -153,15 +153,15 @@ public sealed class DiagramTests
         var people = DiagramProbe.Find(pane.Canvas, People).Model;
         await view.Shell.OpenAsync(session, people.Item);
         await Assert.That(view.Shell.Pages.Current).IsNotSameReferenceAs(page);
-        _ = await session.ExecuteAsync("ALTER TABLE people ADD COLUMN age INTEGER", CancellationToken.None);
+        _ = await session.ExecuteAsync(ServerSql.For(session.Adapter, "ALTER TABLE people ADD COLUMN age INTEGER"), CancellationToken.None);
         await view.Shell.RefreshAsync(session);
         Interface.Press(view, PhysicalKey.Tab, RawInputModifiers.Control | RawInputModifiers.Shift);
         await Assert.That(view.Shell.Pages.Current).IsSameReferenceAs(page);
         await Interface.UntilAsync(() => Added() == 1);
-        _ = await session.ExecuteAsync("ALTER TABLE people ADD COLUMN height INTEGER", CancellationToken.None);
+        _ = await session.ExecuteAsync(ServerSql.For(session.Adapter, "ALTER TABLE people ADD COLUMN height INTEGER"), CancellationToken.None);
         await view.Shell.RefreshAsync(session);
         await Interface.UntilAsync(() => Added() > 1);
-        _ = await session.ExecuteAsync("ALTER TABLE people RENAME TO persons", CancellationToken.None);
+        _ = await session.ExecuteAsync(session.Adapter is Servers.SqlServer ? "EXEC sp_rename 'people', 'persons'" : "ALTER TABLE people RENAME TO persons", CancellationToken.None);
         await view.Shell.RefreshAsync(session);
         await Interface.UntilAsync(() => pane.Canvas.Scene is { } scene && DesignEdits.IndexOf(scene.Boxes, static box => box.Title == "persons") >= 0);
 

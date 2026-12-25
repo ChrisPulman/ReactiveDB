@@ -47,7 +47,7 @@ public sealed class GuideEdgeTests
         const string capitals = "SQL";
         foreach (var adapter in GuideSources.All())
         {
-            if (adapter is Servers.Sqlite)
+            if (adapter is Servers.Sqlite or Servers.SqlServer)
             {
                 continue;
             }
@@ -102,6 +102,18 @@ public sealed class GuideEdgeTests
         var kind = pattern.Length == 0 ? "kind=Word with capital letters" : $"kind=My own pattern; pattern={pattern}";
         var rows = await GuideAnswers.AskAsync(shop, "extract-pattern", $"table=texts; column=body; {kind}");
         await Assert.That(rows[(rows.LastIndexOf('|') + 1)..]).IsEqualTo(expected);
+    }
+
+    /// <summary>Patterns are offered only by sources that have a function for them.</summary>
+    /// <param name="adapter">Source.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [MethodDataSource(typeof(GuideSources), nameof(GuideSources.All))]
+    public async Task PatternsNeedAFunction(string adapter)
+    {
+        await using var shop = await GuideShop.OpenAsync(adapter, Texts);
+        var tasks = SqlList.Map(GuideCatalog.For(shop.Source), static task => task.Id);
+        await Assert.That(tasks.Contains("extract-pattern")).IsEqualTo(adapter is not (Servers.Sqlite or Servers.SqlServer));
     }
 
     /// <summary>A calendar of a table without rows is empty.</summary>
@@ -257,7 +269,7 @@ public sealed class GuideEdgeTests
     [MethodDataSource(typeof(GuideSources), nameof(GuideSources.All))]
     public async Task DocumentsAreNoObstacle(string adapter)
     {
-        await using var shop = await GuideShop.OpenAsync(adapter, Documents);
+        await using var shop = await GuideShop.OpenAsync(adapter, adapter is Servers.SqlServer ? Documents.Replace("JSON", "NVARCHAR(MAX)", StringComparison.Ordinal) : Documents);
         if (shop.Source.Flavor is not SqlFlavor.Sqlite)
         {
             var key = await GuideAnswers.WriteAsync(shop, "add-key", "table=documents");

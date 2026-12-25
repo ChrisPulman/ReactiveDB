@@ -25,7 +25,8 @@ internal static class Comparison
     /// <param name="table">Table.</param>
     /// <returns>The side.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static CompareSide Side(RelationalSource source, TableModel table) => CompareSide.FromServer("the server table", table, source.Database, source.Provider, source.Dialect);
+    internal static CompareSide Side(RelationalSource source, TableModel table) =>
+        CompareSide.FromServer("the server table", table, source.Database, source.Provider, source.Dialect, ProviderCell.Read);
 
     /// <summary>Creates a side for rows in memory, which are returned in their own order.</summary>
     /// <param name="label">Name in messages.</param>

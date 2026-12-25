@@ -30,6 +30,38 @@ public sealed class ServerEditorTests
     /// <summary>Outcome of one stored change.</summary>
     private const string OneStored = "1 stored";
 
+    /// <summary>Column types of SQL Server with typed text that must be read again without a change.</summary>
+    private const string SqlServerTypes = """
+        bit=true
+        tinyint=255
+        smallint=-32768
+        bigint=-9223372036854775808
+        decimal(20,4)=1234567890123456.1234
+        decimal(38,10)=-1234567890123456789012345678.0123456789
+        numeric(38,0)=99999999999999999999999999999999999999
+        money=-922337203685477.5808
+        smallmoney=214748.3647
+        real=0.1
+        float=0.1
+        varchar(40)=it's é 'x' @p0 [a]
+        nvarchar(40)=日本 'x' 😀
+        nvarchar(max)=line\none
+        char(5)=ab cd
+        nchar(5)=ab  é
+        xml=<a b="1">x</a>
+        varbinary(10)=0x00FF10
+        varbinary(max)=0x00FF10
+        binary(3)=0x00FF10
+        uniqueidentifier=123e4567-e89b-12d3-a456-426614174000
+        date=0001-01-01
+        time(7)=23:59:59.1234567
+        datetime2(7)=0001-01-01 00:00:00.0000001
+        datetime2(0)=2026-01-31 10:00:00
+        datetime=2026-01-31 10:00:00.997
+        smalldatetime=2026-01-31 10:01:00
+        datetimeoffset(7)=2026-01-31 10:00:00.1234567+02:00
+        """;
+
     /// <summary>Lists the sources available on this computer.</summary>
     /// <returns>Adapter names.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -164,7 +196,8 @@ public sealed class ServerEditorTests
         {
             _ when name == ProviderDialect.Sqlite.Name => "INTEGER PRIMARY KEY",
             _ when name == ProviderDialect.PostgreSql.Name => "INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY",
-            _ => "INTEGER AUTO_INCREMENT PRIMARY KEY",
+            _ when name == ProviderDialect.MySql.Name => "INTEGER AUTO_INCREMENT PRIMARY KEY",
+            _ => "INTEGER IDENTITY PRIMARY KEY",
         };
         _ = await source.ExecuteAsync($"CREATE TABLE @@items (id {type}, name VARCHAR(20) DEFAULT 'none')");
         var items = TestTable.Create("items", "id INTEGER!;name VARCHAR(20)", Id, source.Schema);
@@ -185,7 +218,7 @@ public sealed class ServerEditorTests
         _ = await source.ExecuteAsync("CREATE TABLE @@log (at INTEGER, line VARCHAR(20))");
         _ = await source.ExecuteAsync("INSERT INTO @@log VALUES (1, 'same'), (1, 'same'), (1, 'same')");
         var log = Editor(source).Prepare(TestTable.Create("log", "at INTEGER;line VARCHAR(20)", string.Empty, source.Schema));
-        if (name == ProviderDialect.MySql.Name)
+        if (name == ProviderDialect.MySql.Name || name == ProviderDialect.SqlServer.Name)
         {
             await Assert.That(log.ReadOnlyReason).StartsWith("This table has no primary key");
             return;
@@ -328,6 +361,7 @@ public sealed class ServerEditorTests
             json={"a": [1, null]}
             integer[]={1,2}
             """,
+        _ when name == ProviderDialect.SqlServer.Name => SqlServerTypes,
         _ => """
             tinyint(1)=true
             tinyint(4)=-128
@@ -353,6 +387,16 @@ public sealed class ServerEditorTests
     {
         var source = await RelationalSource.OpenAsync(name);
         _ = await source.ExecuteAsync(PeopleSql);
+        if (source.Provider == ProviderDialect.SqlServer)
+        {
+            // The server gives a key without a name a new one each time.
+            _ = await source.ExecuteAsync("""
+                DECLARE @primary sysname = (SELECT name FROM sys.key_constraints WHERE type = 'PK' AND parent_object_id = OBJECT_ID('people'));
+                DECLARE @unique sysname = (SELECT name FROM sys.key_constraints WHERE type = 'UQ' AND parent_object_id = OBJECT_ID('people'));
+                EXEC sp_rename @primary, 'PRIMARY'; EXEC sp_rename @unique, 'code'
+                """);
+        }
+
         _ = await source.ExecuteAsync(PeopleRows);
         return source;
     }
@@ -374,7 +418,7 @@ public sealed class ServerEditorTests
     /// <summary>Creates an editor.</summary>
     /// <param name="source">Source.</param>
     /// <returns>The editor.</returns>
-    private static ServerRowEditor Editor(RelationalSource source) => new(source.Database, source.Provider, source.Dialect);
+    private static ServerRowEditor Editor(RelationalSource source) => new(source.Database, source.Provider, source.Dialect, ProviderCell.Read);
 
     /// <summary>Stores changes.</summary>
     /// <param name="source">Source.</param>
@@ -392,7 +436,7 @@ public sealed class ServerEditorTests
     /// <returns>Rows in the order of the model.</returns>
     private static async Task<object?[][]> RowsAsync(RelationalSource source, TableModel table, int count = 100)
     {
-        await using var reader = new ServerRelationReader(source.Database, source.Dialect);
+        await using var reader = new ServerRelationReader(source.Database, source.Dialect, ProviderCell.Read);
         return await reader.ReadAsync(TestTable.Query(table, table.RowKey[0]), 0, count, CancellationToken.None);
     }
 }

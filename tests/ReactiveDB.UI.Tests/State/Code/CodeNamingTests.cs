@@ -18,6 +18,20 @@ public sealed class CodeNamingTests
     /// <summary>Words that a language can reserve, besides those that a server lists.</summary>
     private const string Words = "user order group select table index key value name type status date data level count first last window rows rank cube default check left end";
 
+    /// <summary>Words that the documentation of SQL Server calls reserved. The server cannot list them.</summary>
+    private const string ServerWords =
+        """
+        ADD ALL ALTER AND ANY AS ASC AUTHORIZATION BACKUP BEGIN BETWEEN BREAK BROWSE BULK BY CASCADE CASE CHECK CHECKPOINT CLOSE CLUSTERED COALESCE COLLATE COLUMN COMMIT COMPUTE
+        CONSTRAINT CONTAINS CONTAINSTABLE CONTINUE CONVERT CREATE CROSS CURRENT CURRENT_DATE CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER CURSOR DATABASE DBCC DEALLOCATE DECLARE
+        DEFAULT DELETE DENY DESC DISK DISTINCT DISTRIBUTED DOUBLE DROP DUMP ELSE END ERRLVL ESCAPE EXCEPT EXEC EXECUTE EXISTS EXIT EXTERNAL FETCH FILE FILLFACTOR FOR FOREIGN
+        FREETEXT FREETEXTTABLE FROM FULL FUNCTION GOTO GRANT GROUP HAVING HOLDLOCK IDENTITY IDENTITY_INSERT IDENTITYCOL IF IN INDEX INNER INSERT INTERSECT INTO IS JOIN KEY KILL
+        LEFT LIKE LINENO LOAD MERGE NATIONAL NOCHECK NONCLUSTERED NOT NULL NULLIF OF OFF OFFSETS ON OPEN OPENDATASOURCE OPENQUERY OPENROWSET OPENXML OPTION OR ORDER OUTER OVER
+        PERCENT PIVOT PLAN PRECISION PRIMARY PRINT PROC PROCEDURE PUBLIC RAISERROR READ READTEXT RECONFIGURE REFERENCES REPLICATION RESTORE RESTRICT RETURN REVERT REVOKE RIGHT
+        ROLLBACK ROWCOUNT ROWGUIDCOL RULE SAVE SCHEMA SECURITYAUDIT SELECT SEMANTICKEYPHRASETABLE SEMANTICSIMILARITYDETAILSTABLE SEMANTICSIMILARITYTABLE SESSION_USER SET SETUSER
+        SHUTDOWN SOME STATISTICS SYSTEM_USER TABLE TABLESAMPLE TEXTSIZE THEN TO TOP TRAN TRANSACTION TRIGGER TRUNCATE TRY_CONVERT TSEQUAL UNION UNIQUE UNPIVOT UPDATE UPDATETEXT USE
+        USER VALUES VARYING VIEW WAITFOR WHEN WHERE WHILE WITH WITHIN WRITETEXT
+        """;
+
     /// <summary>Names get quotes only where the source needs them.</summary>
     /// <param name="language">Language.</param>
     /// <param name="sql">Script. A vertical bar marks the caret.</param>
@@ -106,8 +120,13 @@ public sealed class CodeNamingTests
             names.UnionWith(((List<string>)[.. language.Words.Keywords, .. language.Words.Types]).ConvertAll(static word => word.ToLowerInvariant()));
         }
 
-        if (adapter is not Servers.Sqlite)
+        if (adapter is Servers.SqlServer)
         {
+            names.UnionWith(ServerWords.ToLowerInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+        }
+        else if (adapter is not Servers.Sqlite)
+        {
+            // The others cannot list their words.
             var sql = adapter is Servers.PostgreSql ? "SELECT word FROM pg_get_keywords()" : "SELECT word FROM information_schema.keywords";
             await foreach (var row in (await session.ExecuteAsync(sql, CancellationToken.None)).Rows!.Rows)
             {
@@ -128,7 +147,10 @@ public sealed class CodeNamingTests
             try
             {
                 _ = await session.ExecuteAsync(
-                    $"CREATE TABLE {name} ({name} INTEGER); INSERT INTO {name} VALUES (1); SELECT {name}, {name}.{name} FROM {name} WHERE {name} = 1 ORDER BY {name}; DROP TABLE {name}",
+                    $"""
+                    CREATE TABLE {name} ({name} INTEGER); INSERT INTO {name} VALUES (1);
+                    SELECT {name} FROM {name} WHERE {name} = 1 ORDER BY {name}; SELECT {name}.{name} FROM {name}; DROP TABLE {name}
+                    """,
                     CancellationToken.None);
             }
             catch (Exception error)

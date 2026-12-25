@@ -49,6 +49,8 @@ public sealed class SortedRowsTests
     {
         await Assert.That(Sort([Ten, Nine, null, Fraction, (double)Two], false)).IsEqualTo("1.5,2,9,10,null");
         await Assert.That(Sort([Ten, Nine, null, Fraction, (double)Two], true)).IsEqualTo("10,9,2,1.5,null");
+        const string wide = "12345678901234567890123456789012.5";
+        await Assert.That(Sort([ExactDecimal.Parse(wide), Fraction, ExactDecimal.Parse($"-{wide}")], false)).IsEqualTo($"-{wide},1.5,{wide}");
         await Assert.That(Sort(["b", "A", "c", null, "a"], false)).IsEqualTo("A,a,b,c,null");
         await Assert.That(Sort([long.MaxValue, long.MaxValue - 1], false)).IsEqualTo($"{long.MaxValue - 1},{long.MaxValue}");
         var day = new DateOnly(Year, Two, 1);

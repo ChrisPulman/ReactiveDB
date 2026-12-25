@@ -47,6 +47,7 @@ public sealed class CopyTests
     [Arguments(Servers.Sqlite)]
     [Arguments(Servers.PostgreSql)]
     [Arguments(Servers.MySql)]
+    [Arguments(Servers.SqlServer)]
     public async Task ValuesSurviveBothWays(string adapter)
     {
         if (await Servers.TryOpenAsync(adapter) is not { } scope)
@@ -126,6 +127,7 @@ public sealed class CopyTests
     [Arguments(Servers.Sqlite)]
     [Arguments(Servers.PostgreSql)]
     [Arguments(Servers.MySql)]
+    [Arguments(Servers.SqlServer)]
     public async Task RelatedTablesAreReplaced(string? adapter)
     {
         await using var memory = SourceFactory.CreateMemory(1);

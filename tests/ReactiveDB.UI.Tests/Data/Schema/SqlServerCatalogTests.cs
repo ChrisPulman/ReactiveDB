@@ -7,7 +7,7 @@ using ReactiveDB.UI.Data.Schema;
 
 namespace ReactiveDB.UI.Tests.Data.Schema;
 
-/// <summary>Checks the statements of the SQL Server catalog, which no server runs here.</summary>
+/// <summary>Checks the statements of the SQL Server catalog without a server.</summary>
 public sealed class SqlServerCatalogTests
 {
     /// <summary>Database whose name needs quoting.</summary>

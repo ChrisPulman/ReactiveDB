@@ -44,7 +44,7 @@ public static class ModelSources
         }
 
         await using var scope = await Servers.OpenAsync(adapter);
-        await FillAsync(scope.Session, script);
+        await FillAsync(scope.Session, ServerSql.For(adapter, script));
         await check(scope.Session, SchemaOf(scope));
     }
 
@@ -91,7 +91,7 @@ public static class ModelSources
     {
         await using var scope = adapter is Native ? null : await Servers.OpenAsync(adapter);
         var session = scope?.Session ?? (IDataSession)CreateNative();
-        await FillAsync(session, script);
+        await FillAsync(session, ServerSql.For(adapter, script));
         await Interface.RunAsync(async view =>
         {
             // The application closes the source.

@@ -13,6 +13,9 @@ internal static class DialectServer
     /// <summary>Environment variable with the connection text of a MySQL or MariaDB server.</summary>
     private const string MySql = "REACTIVEDB_UI_MYSQL";
 
+    /// <summary>Environment variable with the connection text of a SQL Server.</summary>
+    private const string SqlServer = "REACTIVEDB_UI_SQLSERVER";
+
     /// <summary>Opens an empty database for one test.</summary>
     /// <param name="engine">Engine.</param>
     /// <param name="use">Uses the database.</param>
@@ -22,7 +25,8 @@ internal static class DialectServer
         DialectEngine.Native => DialectNativeSource.OpenAsync(use),
         DialectEngine.Sqlite => DialectSqliteSource.OpenAsync(use),
         DialectEngine.PostgreSql => UseAsync(PostgreSql, DialectPostgreSqlSource.OpenAsync, use),
-        _ => UseAsync(MySql, DialectMySqlSource.OpenAsync, use),
+        DialectEngine.MySql => UseAsync(MySql, DialectMySqlSource.OpenAsync, use),
+        _ => UseAsync(SqlServer, DialectSqlServerSource.OpenAsync, use),
     };
 
     /// <summary>Reports whether the tests of an engine run. Servers need an environment variable.</summary>
@@ -32,6 +36,7 @@ internal static class DialectServer
     {
         DialectEngine.PostgreSql => Address(PostgreSql) is not null,
         DialectEngine.MySql => Address(MySql) is not null,
+        DialectEngine.SqlServer => Address(SqlServer) is not null,
         _ => true,
     };
 

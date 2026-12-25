@@ -74,6 +74,7 @@ public sealed class ImportRulesTests
     [Arguments(Servers.Sqlite)]
     [Arguments(Servers.PostgreSql)]
     [Arguments(Servers.MySql)]
+    [Arguments(Servers.SqlServer)]
     public async Task RepeatedKeysAreListed(string adapter)
     {
         await using var scope = adapter.Length == 0 ? null : await Servers.TryOpenAsync(adapter);

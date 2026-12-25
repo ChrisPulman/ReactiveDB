@@ -175,6 +175,20 @@ public sealed class PlanTests
         }
 
         await Assert.That(PlanText.Summary(plan)).IsNotEmpty();
+        if (adapter is Servers.SqlServer)
+        {
+            const int groups = 5;
+            await Assert.That(plan.Returned).IsEqualTo(groups);
+            await Assert.That(plan.Milliseconds).IsNotNull();
+            var reads = 0;
+            foreach (var (node, _) in plan.Flatten())
+            {
+                await Assert.That(node.Milliseconds).IsNotNull().Because(node.Title);
+                reads += node.Step is PlanStep.Scan or PlanStep.Index && node.Read >= node.Returned ? 1 : 0;
+            }
+
+            await Assert.That(reads).IsGreaterThan(1);
+        }
     }
 
     /// <summary>Only single queries that read data have a plan.</summary>
@@ -218,26 +232,78 @@ public sealed class PlanTests
         await Assert.That(plan.Milliseconds).IsEqualTo(milliseconds);
     }
 
-    /// <summary>The rows of a SQL Server plan become steps. No SQL Server is available for the tests.</summary>
+    /// <summary>The rows of a SQL Server plan become steps, with the numbers of all threads after a measured run.</summary>
+    /// <param name="table">Table as the server writes it.</param>
+    /// <param name="name">Name of the table in the statement.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    public async Task ReadsServerRows()
+    [Arguments("[db].[dbo].[t]", "t")]
+    [Arguments("[db].[dbo].[odd ]] (name)].[pk t] AS [the ]] table]", "the ] table")]
+    [Arguments("[db].[dbo].[odd ]] (name)].[pk t]", "odd ] (name)")]
+    public async Task ReadsServerRows(string table, string name)
     {
         const double expected = 10;
+        const double returned = 8;
+        const double read = 1000;
+        const double slowest = 7;
         const int sort = 2;
-        const int read = 3;
+        const int scanned = 3;
+        const string xml = """
+            <ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan"><RelOp NodeId="0" PhysicalOp="Sort"><Sort><RelOp NodeId="1" PhysicalOp="Table Scan"><RunTimeInformation>
+            <RunTimeCountersPerThread Thread="1" ActualRows="3" ActualElapsedms="7" ActualRowsRead="400" ActualExecutions="1" ActualExecutionMode="Row" />
+            <RunTimeCountersPerThread Thread="2" ActualRows="5" ActualElapsedms="4" ActualRowsRead="600" ActualExecutions="1" ActualExecutionMode="Row" />
+            </RunTimeInformation></RelOp></Sort></RelOp></ShowPlanXML>
+            """;
         string[] columns = ["StmtText", "StmtId", "NodeId", "Parent", "PhysicalOp", "LogicalOp", "Argument", "DefinedValues", "EstimateRows"];
-        var plan = SqlServerPlan.Read(
-            columns,
-            [
-                ["SELECT * FROM t", 1, 1, 0, null, null, null, null, expected],
-                ["  |--Sort", 1, sort, 1, "Sort", "Sort", "ORDER BY:([id] ASC)", null, expected],
-                ["       |--Table Scan", 1, read, sort, "Table Scan", "Table Scan", "OBJECT:([db].[dbo].[t]), WHERE:([db].[dbo].[t].[code]=(42))", null, expected],
-            ]);
-        var scan = plan.Nodes[0].Children[0];
-        await Assert.That(scan.Title).IsEqualTo(ReadAll);
+        object?[][] rows =
+        [
+            ["SELECT * FROM t", 1, 1, 0, null, null, null, null, expected],
+            ["  |--Sort", 1, sort, 1, "Sort", "Sort", "ORDER BY:([id] ASC)", null, expected],
+            ["       |--Table Scan", 1, scanned, sort, "Table Scan", "Table Scan", $"OBJECT:({table}), WHERE:([db].[dbo].[t].[code]=(42))", null, expected],
+        ];
+        var scan = SqlServerPlan.Read(columns, rows).Nodes[0].Children[0];
+        await Assert.That(scan.Title).IsEqualTo($"Read every row of {name}");
         await Assert.That(scan.Condition).IsEqualTo("([db].[dbo].[t].[code]=(42))");
         await Assert.That(scan.Expected).IsEqualTo(expected);
+        await Assert.That(scan.Returned).IsNull();
+
+        var plan = SqlServerPlan.Read(columns, rows, SqlServerCounter.Parse(xml));
+        scan = plan.Nodes[0].Children[0];
+        await Assert.That((scan.Returned, scan.Read, scan.Loops, scan.Milliseconds)).IsEqualTo((returned, read, 1, slowest));
+        await Assert.That(plan.Nodes[0].OwnMilliseconds).IsEqualTo(0);
+    }
+
+    /// <summary>SQL Server measures some steps together with their inputs and others alone, so the slowest step is found in both cases.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task FindsTheSlowStepOfBatches()
+    {
+        const string xml = """
+            <ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan">
+            <RelOp NodeId="0" PhysicalOp="Stream Aggregate"><RunTimeCountersPerThread ActualRows="9" ActualElapsedms="40" ActualExecutionMode="Row" /></RelOp>
+            <RelOp NodeId="1" PhysicalOp="Hash Match"><RunTimeCountersPerThread ActualRows="9" ActualElapsedms="2" ActualExecutionMode="Batch" /></RelOp>
+            <RelOp NodeId="2" PhysicalOp="Index Scan"><RunTimeCountersPerThread ActualRows="9" ActualElapsedms="36" ActualExecutionMode="Batch" /></RelOp>
+            </ShowPlanXML>
+            """;
+        const int first = 2;
+        const int second = 3;
+        const int third = 4;
+        string[] columns = ["StmtText", "NodeId", "Parent", "PhysicalOp", "Argument", "EstimateRows"];
+        object?[][] rows =
+        [
+            ["SELECT", 1, 0, null, null, null],
+            ["Aggregate", first, 1, "Stream Aggregate", null, null],
+            ["Match", second, first, "Hash Match", null, null],
+            ["Scan", third, second, "Index Scan", null, null],
+        ];
+        var plan = SqlServerPlan.Read(columns, rows, SqlServerCounter.Parse(xml));
+        var own = new List<double?>();
+        foreach (var (node, _) in plan.Flatten())
+        {
+            own.Add(node.OwnMilliseconds);
+        }
+
+        await Assert.That(string.Join('|', own)).IsEqualTo("2|2|36");
     }
 
     /// <summary>Counts the complete reads of a plan.</summary>

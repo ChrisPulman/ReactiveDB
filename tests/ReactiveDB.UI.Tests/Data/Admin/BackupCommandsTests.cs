@@ -41,11 +41,14 @@ public sealed class BackupCommandsTests
         var settings = new SqlConnectionStringBuilder { DataSource = "db.example.com" };
         await using var session = new ProviderSession(ProviderDialect.SqlServer, settings.ConnectionString, "shop", Location);
         var request = new BackupRequest("my]db", "it's.bak", true, false);
-        await Assert.That(BackupCommands.Write(session, User, request)).StartsWith("BACKUP DATABASE [my]]db] TO DISK = N'it''s.bak' WITH COPY_ONLY");
+        await Assert.That(BackupCommands.Write(session, User, request)).IsEqualTo("BACKUP DATABASE [my]]db] TO DISK = N'it''s.bak' WITH COPY_ONLY, CHECKSUM, STATS = 10;");
+        await Assert.That(BackupCommands.Write(session, User, request with { IsCompressed = true })).EndsWith("CHECKSUM, COMPRESSION, STATS = 10;");
         var tasks = MaintenanceTask.For(session);
         await Assert.That(tasks[1].Write(string.Empty, ["[a]", "[b]"])).IsEquivalentTo(["ALTER INDEX ALL ON [a] REORGANIZE", "ALTER INDEX ALL ON [b] REORGANIZE"]);
-        await Assert.That(tasks[^1].Write("[dbo].[it's]", [])[0]).IsEqualTo("DBCC CHECKTABLE (N'[dbo].[it''s]') WITH NO_INFOMSGS");
-        await Assert.That(AccessSql.Supports(session)).IsFalse();
+        const int check = 3;
+        await Assert.That(tasks[check].Write("[dbo].[it's]", [])[0]).IsEqualTo("DBCC CHECKTABLE (N'[dbo].[it''s]') WITH NO_INFOMSGS");
+        await Assert.That(tasks[^1].Write(string.Empty, [])[0]).IsEqualTo("DBCC SHRINKDATABASE (0) WITH NO_INFOMSGS");
+        await Assert.That(AccessSql.Supports(session)).IsTrue();
         await Assert.That(ServerQueries.For(session)).IsSameReferenceAs(SqlServerQueries.All);
     }
 

@@ -37,6 +37,9 @@ internal sealed record DialectSource(
     /// <summary>Gets the type of dates with a time.</summary>
     internal string Timestamp { get; init; } = "TIMESTAMP";
 
+    /// <summary>Gets the type of truth values.</summary>
+    internal string Boolean { get; init; } = "boolean";
+
     /// <summary>Gets another schema that exists, or null.</summary>
     internal string? OtherSchema { get; init; }
 

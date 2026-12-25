@@ -152,6 +152,20 @@ public sealed class ConnectionTextTests
         await Assert.That(new SqlConnectionStringBuilder(ConnectionText.Write(address)).DataSource).IsEqualTo(expected);
     }
 
+    /// <summary>The address of SQL Server can contain the port, as other programs write it.</summary>
+    /// <param name="server">Address.</param>
+    /// <param name="host">Expected server.</param>
+    /// <param name="port">Expected port.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("db", "db", 1433)]
+    [Arguments("db,1500", "db", 1500)]
+    [Arguments("tcp:db , 1500", "db", 1500)]
+    [Arguments("db,", "db", 1433)]
+    [Arguments(@"db\sales,1500", @"db\sales", 1500)]
+    public async Task SeparatesThePort(string server, string host, int port) =>
+        await Assert.That(ConnectionText.Locate(server, ProviderDialect.SqlServer.DefaultPort)).IsEqualTo((host, port));
+
     /// <summary>Reads a text and compares what each way to keep it restores.</summary>
     /// <param name="text">Connection string or address.</param>
     /// <param name="expected">Expected settings.</param>

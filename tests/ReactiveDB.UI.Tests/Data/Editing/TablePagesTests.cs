@@ -212,7 +212,7 @@ public sealed class TablePagesTests
         var total = Small;
         Exception? failure = null;
         await using var pages = new TablePages(() => new GeneratedReader(total) { Failure = failure }, TestTable.Query(Table));
-        await Eventually.HoldsAsync(() => pages.Row(Position) is not null);
+        await Eventually.HoldsAsync(() => pages.Row(Position) is not null && pages.Count == Small);
         (total, failure) = (Large, new IOException("gone"));
         pages.Refresh();
         await Eventually.HoldsAsync(() => pages.Status.Value.Error is IOException);

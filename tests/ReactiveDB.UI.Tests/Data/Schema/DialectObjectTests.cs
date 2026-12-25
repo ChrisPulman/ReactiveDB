@@ -36,6 +36,7 @@ public sealed class DialectObjectTests
     [Arguments(DialectEngine.Sqlite)]
     [Arguments(DialectEngine.PostgreSql)]
     [Arguments(DialectEngine.MySql)]
+    [Arguments(DialectEngine.SqlServer)]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task ViewsChange(DialectEngine engine) => DialectServer.OpenAsync(engine, static async source =>
     {
@@ -69,6 +70,7 @@ public sealed class DialectObjectTests
     [Test]
     [Arguments(DialectEngine.Native, "5")]
     [Arguments(DialectEngine.PostgreSql, "17")]
+    [Arguments(DialectEngine.SqlServer, "17")]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task SequencesChange(DialectEngine engine, string next) => DialectServer.OpenAsync(engine, async source =>
     {
@@ -111,6 +113,27 @@ public sealed class DialectObjectTests
         await source.RunAsync([step]);
         await Assert.That(step.LosesData).IsTrue();
         await Assert.That(await source.TryAsync($"DROP TABLE {source.Dialect.Relation(table.Item)}")).IsNotNull();
+    });
+
+    /// <summary>SQL Server only removes schemas that are empty, which the step says.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task SqlServerSchemasAreEmptiedFirst() => DialectServer.OpenAsync(DialectEngine.SqlServer, static async source =>
+    {
+        const string name = "odd ]schema";
+        var schema = new SchemaObject(new(CatalogKind.Schema, name, name));
+        await source.RunAsync(source.Dialect.Create(schema));
+        var table = DialectItems.Create(source with { Schema = name });
+        await source.RunAsync(source.Dialect.Create(table));
+        await Assert.That(await CountAsync(source, table.Item)).IsEqualTo("0");
+        await Assert.That(source.Dialect.Alter(schema, schema)).IsEmpty();
+        var step = source.Dialect.Drop(schema.Item);
+        await Assert.That(step.Summary).Contains("empty schema");
+        await Assert.That(step.LosesData).IsFalse();
+        await Assert.That(await source.TryAsync(step.Sql)).IsNotNull();
+        await source.RunAsync([source.Dialect.Drop(table.Item), step]);
+        await Assert.That(await source.TryAsync(step.Sql)).IsNotNull();
     });
 
     /// <summary>PostgreSQL renames schemas, and the others say that they cannot.</summary>
@@ -156,6 +179,7 @@ public sealed class DialectObjectTests
     [Test]
     [Arguments(DialectEngine.Sqlite, "FOR EACH ROW BEGIN UPDATE customers SET name = '", "' WHERE id = NEW.id; END")]
     [Arguments(DialectEngine.MySql, "FOR EACH ROW SET NEW.name = '", "'")]
+    [Arguments(DialectEngine.SqlServer, "AS SET NOCOUNT ON; UPDATE c SET name = '", "' FROM customers AS c JOIN inserted AS i ON i.id = c.id")]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task TriggersChange(DialectEngine engine, string action, string end) => DialectServer.OpenAsync(engine, async source =>
     {
@@ -163,7 +187,9 @@ public sealed class DialectObjectTests
         await source.RunAsync(source.Dialect.Create(table));
         var item = new CatalogItem(CatalogKind.Trigger, "set_name", source.Schema) { Owner = table.Item.Name };
         var moment = engine is DialectEngine.Sqlite ? "AFTER" : "BEFORE";
-        var start = $"CREATE TRIGGER {source.Dialect.Relation(item)} {moment} INSERT ON {(engine is DialectEngine.Sqlite ? table.Item.Name : source.Dialect.Relation(table.Item))} {action}";
+        var target = engine is DialectEngine.Sqlite ? table.Item.Name : source.Dialect.Relation(table.Item);
+        var occasion = engine is DialectEngine.SqlServer ? $"ON {target} AFTER INSERT" : $"{moment} INSERT ON {target}";
+        var start = $"CREATE TRIGGER {source.Dialect.Relation(item)} {occasion} {action}";
         var trigger = new SchemaObject(item) { Definition = $"{start}one{end};" };
         await source.RunAsync(source.Dialect.Create(trigger));
         await source.RunAsync(source.Dialect.Alter(trigger, trigger with { Definition = $"{start}two{end}" }));
@@ -172,6 +198,37 @@ public sealed class DialectObjectTests
         await Assert.That(source.Dialect.Alter(trigger, trigger)).IsEmpty();
         await source.RunAsync([source.Dialect.Drop(item)]);
         await Assert.That(await source.TryAsync($"DROP TRIGGER {source.Dialect.Relation(item)}")).IsNotNull();
+    });
+
+    /// <summary>Views, functions and procedures of SQL Server keep their rights when they change or get another name.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task SqlServerRightsStay() => DialectServer.OpenAsync(DialectEngine.SqlServer, static async source =>
+    {
+        const string count = "SELECT COUNT(*) FROM sys.database_permissions AS p JOIN sys.objects AS o ON o.object_id = p.major_id WHERE p.class = 1 AND o.name LIKE '% kept'";
+        var function = new CatalogItem(CatalogKind.Routine, "is ]kept", source.Schema);
+        var procedure = function with { Name = "work" };
+        var view = new TableModel(source.Table("rows") with { Kind = CatalogKind.View }, [], [], [], [], []) { Definition = "SELECT 1 AS a" };
+        var stored = new SchemaObject(function) { Definition = $"CREATE FUNCTION {source.Dialect.Relation(function)}(@a int) RETURNS int AS BEGIN RETURN @a END" };
+        var work = new SchemaObject(procedure) { Definition = $"CREATE PROCEDURE {source.Dialect.Relation(procedure)} AS SELECT 1 AS a" };
+        await source.RunAsync([.. source.Dialect.Create(view), .. source.Dialect.Create(stored), .. source.Dialect.Create(work)]);
+        foreach (var right in (string[])[$"EXECUTE ON {source.Dialect.Relation(function)}", $"EXECUTE ON {source.Dialect.Relation(procedure)}", $"SELECT ON {source.Dialect.Relation(view.Item)}"])
+        {
+            await source.Run($"GRANT {right} TO public");
+        }
+
+        var newFunction = function with { Name = "twice ] kept" };
+        var newProcedure = function with { Name = "work kept" };
+        var newView = view with { Item = view.Item with { Name = "rows kept" }, Definition = "SELECT 2 AS a" };
+        await source.RunAsync(
+        [
+            .. source.Dialect.Alter(view, newView),
+            .. source.Dialect.Alter(stored, new(newFunction) { Definition = $"CREATE FUNCTION {source.Dialect.Relation(newFunction)}(@a int) RETURNS int AS BEGIN RETURN @a * 2 END" }),
+            .. source.Dialect.Alter(work, new(newProcedure) { Definition = $"CREATE PROCEDURE {source.Dialect.Relation(newProcedure)} AS SELECT 2 AS a" }),
+        ]);
+        await Assert.That(await source.ValueAsync(count)).IsEqualTo("3");
+        await Assert.That(await source.ValueAsync($"SELECT a + {source.Dialect.Relation(newFunction)}(4) FROM {source.Dialect.Relation(newView.Item)}")).IsEqualTo("10");
     });
 
     /// <summary>PostgreSQL functions are replaced in place, and triggers name their table when they are removed.</summary>
@@ -210,6 +267,7 @@ public sealed class DialectObjectTests
     [Arguments(DialectEngine.Sqlite, "ForeignKey Key")]
     [Arguments(DialectEngine.PostgreSql, "")]
     [Arguments(DialectEngine.MySql, "")]
+    [Arguments(DialectEngine.SqlServer, "")]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task PartsAreRemoved(DialectEngine engine, string refused) => DialectServer.OpenAsync(engine, async source =>
     {
@@ -260,8 +318,11 @@ public sealed class DialectObjectTests
     /// <param name="item">Sequence.</param>
     /// <returns>The value.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static Task<string?> NextAsync(DialectSource source, CatalogItem item) =>
-        source.ValueAsync($"SELECT nextval('{(item.Schema is null ? item.Name : source.Dialect.Relation(item))}')");
+    private static Task<string?> NextAsync(DialectSource source, CatalogItem item)
+    {
+        var name = item.Schema is null ? item.Name : source.Dialect.Relation(item);
+        return source.ValueAsync(ReferenceEquals(source.Dialect, SqlDialects.SqlServer) ? $"SELECT NEXT VALUE FOR {name}" : $"SELECT nextval('{name}')");
+    }
 
     /// <summary>Names a part of the orders.</summary>
     /// <param name="source">Source.</param>

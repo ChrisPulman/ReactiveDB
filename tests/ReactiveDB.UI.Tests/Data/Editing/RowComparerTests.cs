@@ -84,13 +84,18 @@ public sealed class RowComparerTests
     {
         await using var source = await RelationalSource.OpenAsync(name);
         await using var native = await NativeSource.OpenAsync(false, "CREATE TABLE words (word VARCHAR PRIMARY KEY, n INTEGER)");
-        var type = source.Provider == ProviderDialect.MySql ? "VARCHAR(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin" : "VARCHAR(40)";
+        var type = name switch
+        {
+            Servers.MySql => "VARCHAR(40) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin",
+            Servers.SqlServer => "NVARCHAR(40) COLLATE Latin1_General_100_BIN2",
+            _ => "VARCHAR(40)",
+        };
         _ = await source.ExecuteAsync($"CREATE TABLE @@words (word {type} NOT NULL PRIMARY KEY, n INTEGER)");
         var left = TestTable.Create("words", "word VARCHAR!;n INTEGER", "word");
-        var right = TestTable.Create("words", "word VARCHAR(40)!;n INTEGER", "word", source.Schema);
+        var right = TestTable.Create("words", $"word {(name is Servers.SqlServer ? "nvarchar(40)" : "VARCHAR(40)")}!;n INTEGER", "word", source.Schema);
         var inserts = Array.ConvertAll(Words, static text => Change.With(Change.Insert("n=1"), "word", text));
         _ = await Editor(native).ApplyAsync(left, inserts, CancellationToken.None);
-        _ = await new ServerRowEditor(source.Database, source.Provider, source.Dialect).ApplyAsync(right, inserts, CancellationToken.None);
+        _ = await new ServerRowEditor(source.Database, source.Provider, source.Dialect, ProviderCell.Read).ApplyAsync(right, inserts, CancellationToken.None);
         await Assert.That(await Comparison.TextAsync(Comparison.Side(native.Current, left), Comparison.Side(source, right))).IsEqualTo(string.Empty);
         _ = await source.ExecuteAsync("UPDATE @@words SET n = 2 WHERE word IN ('_', '\U0001f600')");
         _ = await source.ExecuteAsync("DELETE FROM @@words WHERE word = 'a-b'");
@@ -110,10 +115,16 @@ public sealed class RowComparerTests
         await using var source = await RelationalSource.OpenAsync(name);
         await using var native = await NativeSource.OpenAsync(false, string.Empty);
         var isServer = source.Provider != ProviderDialect.Sqlite;
-        var moment = source.Provider == ProviderDialect.MySql ? "DATETIME(6)" : Moment;
+        var moment = name switch
+        {
+            Servers.MySql => "DATETIME(6)",
+            Servers.SqlServer => "datetime2(6)",
+            _ => Moment,
+        };
+        var identifier = name is Servers.SqlServer ? "uniqueidentifier" : "UUID";
         (string Native, string Server, string[] Values)[] cases =
         [
-            ("UUID", isServer ? "UUID" : "TEXT", [FirstUuid, SecondUuid, ThirdUuid]),
+            ("UUID", isServer ? identifier : "TEXT", [FirstUuid, SecondUuid, ThirdUuid]),
             ("DATE", isServer ? "DATE" : "TEXT", ["1969-12-31", "2024-02-29", "2024-10-01"]),
             (Moment, isServer ? moment : "TEXT", ["2024-01-02 00:00:00", "2024-01-02 03:04:05.6", "2024-01-10 00:00:00"]),
             ("INTEGER", "DECIMAL(20,3)", ["-10", "9", "10"]),
@@ -159,7 +170,13 @@ public sealed class RowComparerTests
             false,
             "CREATE TABLE items (id INTEGER PRIMARY KEY, note VARCHAR, price DECIMAL(9,2), day DATE, flag BOOLEAN);"
             + "INSERT INTO items VALUES (1, 'a', 1.5, '2024-01-02', true), (2, NULL, NULL, NULL, false), (3, 'c', -7, '1999-12-31', NULL), (5, 'e', 0, NULL, true)");
-        var types = (Price: "NUMERIC(12,4)", Flag: source.Provider == ProviderDialect.MySql ? "tinyint(1)" : "BOOLEAN");
+        var flag = name switch
+        {
+            Servers.MySql => "tinyint(1)",
+            Servers.SqlServer => "bit",
+            _ => "BOOLEAN",
+        };
+        var types = (Price: "NUMERIC(12,4)", Flag: flag);
         _ = await source.ExecuteAsync($"CREATE TABLE @@items (id BIGINT NOT NULL PRIMARY KEY, note VARCHAR(20), price {types.Price}, day DATE, flag {types.Flag})");
         _ = await source.ExecuteAsync("INSERT INTO @@items VALUES (1, 'b', 1.5, '2024-01-03', true), (3, 'c', -7, '1999-12-31', NULL), (4, 'd', 2.25, '2030-06-07', false)");
         var ours = TestTable.Create(Items, $"{ItemColumns};price DECIMAL(9,2);day DATE;flag BOOLEAN", Id);
@@ -173,7 +190,7 @@ public sealed class RowComparerTests
         _ = await Editor(native).ApplyAsync(ours, differences.ConvertAll(toOurs.Convert), CancellationToken.None);
         await Assert.That(await Comparison.TextAsync(Comparison.Side(native.Current, ours), Comparison.Side(source, theirs))).IsEqualTo(string.Empty);
         var toTheirs = new DifferenceChanges(comparer, theirs, true);
-        _ = await new ServerRowEditor(source.Database, source.Provider, source.Dialect).ApplyAsync(theirs, differences.ConvertAll(toTheirs.Convert), CancellationToken.None);
+        _ = await new ServerRowEditor(source.Database, source.Provider, source.Dialect, ProviderCell.Read).ApplyAsync(theirs, differences.ConvertAll(toTheirs.Convert), CancellationToken.None);
         await Assert.That(await Comparison.TextAsync(Comparison.Side(start, ours), Comparison.Side(source, theirs))).IsEqualTo(string.Empty);
     }
 
@@ -202,6 +219,24 @@ public sealed class RowComparerTests
         await Assert.That(numbered.RowKey).IsNotEmpty();
         using var numbers = new RowComparer(Comparison.Side("the numbered rows", numbered, 0, static _ => []), table, [Id]);
         await Assert.That(numbers.Unmatched(true)).IsEmpty();
+    }
+
+    /// <summary>A binary value equals the text that an export writes for it, so an imported file has no differences that nobody can see.</summary>
+    /// <param name="text">Text on the other side.</param>
+    /// <param name="isEqual">Whether both mean the same.</param>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [Arguments("0x00FF", true)]
+    [Arguments("0x00ff", true)]
+    [Arguments("0x00FE", false)]
+    [Arguments("0x00FFFF", false)]
+    [Arguments("1000FF", false)]
+    [Arguments("", false)]
+    public async Task TextMeansItsBytes(string text, bool isEqual)
+    {
+        byte[] bytes = [0, byte.MaxValue];
+        await Assert.That(ValueComparer.Equivalent(text, bytes)).IsEqualTo(isEqual);
+        await Assert.That(ValueComparer.Equivalent(bytes, text)).IsEqualTo(isEqual);
     }
 
     /// <summary>Keys that are missing, repeated, out of order or of another kind stop the comparison with a plain reason.</summary>

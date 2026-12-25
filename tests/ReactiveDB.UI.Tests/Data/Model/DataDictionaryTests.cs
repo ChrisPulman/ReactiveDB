@@ -90,6 +90,10 @@ public sealed class DataDictionaryTests
             {
                 Servers.PostgreSql => $"COMMENT ON TABLE customers IS '{Comment}'; COMMENT ON COLUMN customers.name IS 'Full name';",
                 Servers.MySql => $"ALTER TABLE customers COMMENT = '{Comment}'; ALTER TABLE customers MODIFY name VARCHAR(40) NOT NULL COMMENT 'Full name';",
+                Servers.SqlServer => $"""
+                    EXEC sp_addextendedproperty N'MS_Description', N'{Comment}', N'SCHEMA', N'dbo', N'TABLE', N'customers';
+                    EXEC sp_addextendedproperty N'MS_Description', N'Full name', N'SCHEMA', N'dbo', N'TABLE', N'customers', N'COLUMN', N'name';
+                    """,
                 _ => null,
             };
             if (comment is null)

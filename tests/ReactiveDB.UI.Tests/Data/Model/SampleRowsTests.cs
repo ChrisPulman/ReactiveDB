@@ -169,7 +169,7 @@ public sealed class SampleRowsTests
 
     /// <summary>Selects the script for a source.</summary>
     /// <param name="adapter">Adapter name.</param>
-    /// <returns>Script. MySQL ignores references that are written beside a column.</returns>
+    /// <returns>Script. MySQL ignores references that are written beside a column, and only SQL Server writes row versions.</returns>
     private static string TablesFor(string adapter) => adapter switch
     {
         ModelSources.Native => Tables.Replace("DOUBLE PRECISION", "DOUBLE", StringComparison.Ordinal),
@@ -177,6 +177,7 @@ public sealed class SampleRowsTests
             " REFERENCES customers(id)",
             ", FOREIGN KEY (customer_id) REFERENCES customers(id)",
             StringComparison.Ordinal).Replace(" REFERENCES orders(id)", ", FOREIGN KEY (order_id) REFERENCES orders(id)", StringComparison.Ordinal),
+        Servers.SqlServer => Tables.Replace("weight DOUBLE PRECISION", "weight DOUBLE PRECISION, version ROWVERSION", StringComparison.Ordinal),
         _ => Tables,
     };
 

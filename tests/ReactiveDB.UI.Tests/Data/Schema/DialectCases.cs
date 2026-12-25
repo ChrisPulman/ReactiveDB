@@ -81,14 +81,16 @@ internal static class DialectCases
     /// <returns>The changes.</returns>
     private static DialectCase[] Values() =>
     [
-        new("start numbering rows", DialectTables.Parts, static (table, _) => Number(table, true), DialectFeatures.Identity) { Keeps = DialectTables.Name },
-        new("stop numbering rows", DialectTables.Tickets, static (table, _) => Number(table, false), DialectFeatures.Identity) { Keeps = DialectTables.Name },
+        new("start numbering rows", DialectTables.Parts, static (table, _) => Number(table, true), DialectFeatures.IdentityChanges) { Keeps = DialectTables.Name },
+        new("stop numbering rows", DialectTables.Tickets, static (table, _) => Number(table, false), DialectFeatures.IdentityChanges) { Keeps = DialectTables.Name },
         new("rename numbered column", DialectTables.Tickets, static (table, _) => DialectEdit.Rename(table, DialectTables.Id, "number"), DialectFeatures.Identity) { Keeps = DialectTables.Name },
         new("change default beside a numbered column", DialectTables.Tickets, static (table, _) => DialectEdit.Default(table, DialectTables.Size, "4")) { Keeps = DialectTables.Name },
         new("change computed column", DialectTables.Tickets, static (table, _) => Compute(table, "size * 3"), DialectFeatures.ComputedColumns) { Keeps = DialectTables.Name },
         new("keep computed values", DialectTables.Tickets, static (table, _) => Compute(table, null), DialectFeatures.ComputedColumns) { Keeps = DialectTables.Name },
         new("drop computed column", DialectTables.Tickets, static (table, _) => DialectEdit.Drop(table, DialectTables.Total)) { Keeps = DialectTables.Name },
         new("rename column of a computed column", DialectTables.Tickets, static (table, _) => RenameSize(table), DialectFeatures.ComputedColumns) { Keeps = DialectTables.Name },
+        new("widen column of a computed column", DialectTables.Tickets, WidenSize, DialectFeatures.ComputedColumns) { Keeps = DialectTables.Name },
+        new("require column of a computed column", DialectTables.Tickets, RequireSize, DialectFeatures.ComputedColumns) { Keeps = DialectTables.Name },
     ];
 
     /// <summary>Creates changes of keys, references, checks and indexes.</summary>
@@ -203,6 +205,20 @@ internal static class DialectCases
     /// <returns>The changed definition.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static TableModel RenameSize(TableModel table) => DialectEdit.Rename(Compute(table, "volume * 2"), DialectTables.Size, "volume");
+
+    /// <summary>Widens the column that the total uses, and the total.</summary>
+    /// <param name="table">Definition.</param>
+    /// <param name="source">Source.</param>
+    /// <returns>The changed definition.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static TableModel WidenSize(TableModel table, DialectSource source) => DialectEdit.Retype(DialectEdit.Retype(table, DialectTables.Size, source.Long), DialectTables.Total, source.Long);
+
+    /// <summary>Requires a value in the column that the total uses.</summary>
+    /// <param name="table">Definition.</param>
+    /// <param name="source">Source.</param>
+    /// <returns>The changed definition.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static TableModel RequireSize(TableModel table, DialectSource source) => DialectEdit.Require(table, DialectTables.Size, true);
 
     /// <summary>Changes how the total is computed.</summary>
     /// <param name="table">Definition.</param>

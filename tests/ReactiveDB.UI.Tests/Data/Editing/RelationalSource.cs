@@ -2,8 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using Microsoft.Data.SqlClient;
 using MySqlConnector;
-using Npgsql;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Schema;
 
@@ -15,19 +15,21 @@ internal sealed class RelationalSource : IAsyncDisposable
     /// <summary>Directory of the SQLite file.</summary>
     private readonly TemporaryDirectory _directory = new();
 
-    /// <summary>Removes the schema of a server.</summary>
-    private readonly string? _drop;
+    /// <summary>Removes the schema or database of a server.</summary>
+    private readonly Func<Task>? _remove;
 
     /// <summary>Initializes a new instance of the <see cref="RelationalSource"/> class.</summary>
     /// <param name="provider">Adapter.</param>
+    /// <param name="text">Connection string, or null for SQLite.</param>
     /// <param name="schema">Schema of the test, or null for SQLite.</param>
-    private RelationalSource(ProviderDialect provider, string? schema)
+    /// <param name="remove">Removes the schema or database, or null for SQLite.</param>
+    private RelationalSource(ProviderDialect provider, string? text, string? schema, Func<Task>? remove)
     {
         Provider = provider;
         Schema = schema;
         Dialect = SqlDialects.For(provider);
-        Database = provider.Connect(Text(provider) ?? $"Data Source={_directory.File("test.sqlite")};Pooling=False;Default Timeout=30");
-        _drop = schema is null ? null : $"DROP SCHEMA {schema}{(provider == ProviderDialect.PostgreSql ? " CASCADE" : string.Empty)}";
+        Database = provider.Connect(text ?? $"Data Source={_directory.File("test.sqlite")};Pooling=False;Default Timeout=30");
+        _remove = remove;
     }
 
     /// <summary>Gets the adapter.</summary>
@@ -45,9 +47,9 @@ internal sealed class RelationalSource : IAsyncDisposable
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
-        if (_drop is not null)
+        if (_remove is not null)
         {
-            _ = await ExecuteAsync(_drop);
+            await _remove();
         }
 
         _directory.Dispose();
@@ -74,13 +76,28 @@ internal sealed class RelationalSource : IAsyncDisposable
     {
         if (name == ProviderDialect.Sqlite.Name)
         {
-            return new(ProviderDialect.Sqlite, null);
+            return new(ProviderDialect.Sqlite, null, null, null);
         }
 
-        var provider = name == ProviderDialect.PostgreSql.Name ? ProviderDialect.PostgreSql : ProviderDialect.MySql;
-        var source = new RelationalSource(provider, $"edit_{Guid.NewGuid():N}");
-        _ = await source.ExecuteAsync($"CREATE SCHEMA {source.Schema}");
-        return source;
+        var provider = Array.Find([.. ProviderDialect.Servers], server => server.Name == name)!;
+        var text = Text(provider)!;
+        var administrator = provider.Connect(text);
+        var schema = $"edit_{Guid.NewGuid():N}";
+        if (provider != ProviderDialect.SqlServer)
+        {
+            await RunAsync($"CREATE SCHEMA {schema}");
+            return new(provider, text, schema, () => RunAsync($"DROP SCHEMA {schema}{(provider == ProviderDialect.PostgreSql ? " CASCADE" : string.Empty)}"));
+        }
+
+        // A schema of SQL Server is not removed together with its tables, so each test gets a database.
+        await RunAsync($"CREATE DATABASE {schema}");
+        return new(
+            provider,
+            new SqlConnectionStringBuilder(text) { InitialCatalog = schema }.ConnectionString,
+            "dbo",
+            () => RunAsync(ServerSql.RemoveDatabase(schema)));
+
+        Task RunAsync(string sql) => administrator.ExecuteSqlAsync(sql, null, CancellationToken.None);
     }
 
     /// <summary>Runs a statement, replacing "@@" with the schema of the test.</summary>
@@ -101,21 +118,23 @@ internal sealed class RelationalSource : IAsyncDisposable
     /// <returns>The connection string, or null when the server is not available.</returns>
     private static string? Text(ProviderDialect provider)
     {
-        var isPostgreSql = provider == ProviderDialect.PostgreSql;
-        var text = provider == ProviderDialect.MySql || isPostgreSql
-            ? Environment.GetEnvironmentVariable(isPostgreSql ? "REACTIVEDB_UI_POSTGRES" : "REACTIVEDB_UI_MYSQL")
-            : null;
+        var text = Environment.GetEnvironmentVariable(provider.Name switch
+        {
+            Servers.PostgreSql => "REACTIVEDB_UI_POSTGRES",
+            Servers.MySql => "REACTIVEDB_UI_MYSQL",
+            _ => "REACTIVEDB_UI_SQLSERVER",
+        });
         if (string.IsNullOrWhiteSpace(text))
         {
             return null;
         }
 
-        return isPostgreSql ? new NpgsqlConnectionStringBuilder(text).ConnectionString : new MySqlConnectionStringBuilder(text) { AllowUserVariables = true }.ConnectionString;
+        return provider == ProviderDialect.MySql ? new MySqlConnectionStringBuilder(text) { AllowUserVariables = true }.ConnectionString : text;
     }
 
     /// <summary>Inserts the schema of the test into a statement.</summary>
     /// <param name="sql">Statement.</param>
     /// <returns>The complete statement.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private string Qualify(string sql) => sql.Replace("@@", Schema is null ? string.Empty : $"{Schema}.", StringComparison.Ordinal);
+    private string Qualify(string sql) => ServerSql.For(Provider.Name, sql).Replace("@@", Schema is null ? string.Empty : $"{Schema}.", StringComparison.Ordinal);
 }

@@ -92,10 +92,10 @@ public sealed class ReaderTests
         _ = await source.ExecuteAsync("UPDATE @@items SET part = (id - id % 7) / 7, code = CASE id % 3 WHEN 0 THEN 'Zero' WHEN 1 THEN 'one' ELSE 'it''s' END");
         _ = await source.ExecuteAsync("UPDATE @@items SET note = NULL WHERE id % 5 < 2");
         var query = TestTable.Query(TestTable.Create("items", "id INT!;note VARCHAR(20);part INT!;code VARCHAR(20)!", key, source.Schema), sort);
-        await using var whole = new ServerRelationReader(source.Database, source.Dialect);
+        await using var whole = new ServerRelationReader(source.Database, source.Dialect, ProviderCell.Read);
         var expected = await whole.ReadAsync(query, 0, Rows, CancellationToken.None);
-        await using var forward = new ServerRelationReader(source.Database, source.Dialect);
-        await using var backward = new ServerRelationReader(source.Database, source.Dialect);
+        await using var forward = new ServerRelationReader(source.Database, source.Dialect, ProviderCell.Read);
+        await using var backward = new ServerRelationReader(source.Database, source.Dialect, ProviderCell.Read);
         for (var offset = 0; offset < Rows; offset += Page)
         {
             var rows = await forward.ReadAsync(query, offset, Page, CancellationToken.None);
@@ -121,7 +121,7 @@ public sealed class ReaderTests
         _ = await source.ExecuteAsync("CREATE TABLE items (id INTEGER PRIMARY KEY)");
         _ = await source.ExecuteAsync($"INSERT INTO items VALUES {TestRows.Generate(Rows, ",", static id => $"({id})")}");
         var query = TestTable.Query(TestTable.Create("items", "id INTEGER!", "id"));
-        await using var reader = new ServerRelationReader(source.Database, source.Dialect);
+        await using var reader = new ServerRelationReader(source.Database, source.Dialect, ProviderCell.Read);
         _ = await reader.ReadAsync(query, Page, Page, CancellationToken.None);
         _ = await source.ExecuteAsync("DELETE FROM items WHERE id < 50");
         var rows = await reader.ReadAsync(query, 0, Page, CancellationToken.None);

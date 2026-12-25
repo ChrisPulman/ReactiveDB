@@ -5,6 +5,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using ReactiveDB.UI.Data.Admin;
+using ReactiveDB.UI.Tests.Features.Design;
 using ReactiveDB.UI.Views.Admin;
 
 namespace ReactiveDB.UI.Tests.Views.Admin;
@@ -37,6 +38,34 @@ public sealed class OverviewPartTests
             await Assert.That(shown + 1).IsGreaterThanOrEqualTo(title.DesiredSize.Width - title.Margin.Right).Because(column.Title);
         }
 
+        window.Close();
+    });
+
+    /// <summary>Names and short texts of a small list are complete. A column without room for it is only in the complete list.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task NamesStayReadable() => Interface.RunAsync(static async _ =>
+    {
+        const long size = 17_196_646;
+        const int version = 160;
+        var table = new AdminTable(
+            [new(AdminNames.Name), new(AdminNames.Size, AdminFormat.Size), new("State"), new("Recovery model"), new("Compatibility", AdminFormat.Id)],
+            [["tempdb", size, "ONLINE", "SIMPLE", version], ["archive1", size, "OFFLINE", "FULL", version]]);
+        var part = OverviewPartView.Create(new("Databases", _ => Task.FromResult(new OverviewContent { Table = table })), new NoActions());
+        var window = new Window { Content = part, Width = HalfWidth };
+        window.Show();
+        await part.LoadAsync(CancellationToken.None);
+        window.UpdateLayout();
+        foreach (var shown in (string[])["tempdb", "archive1", "ONLINE", "OFFLINE", "16.4 MiB", "Recovery model"])
+        {
+            var text = Interface.Find<TextBlock>(part, text => text.Text == shown);
+            var width = text.Bounds.Width;
+            text.Measure(Size.Infinity);
+            await Assert.That(width + 1).IsGreaterThanOrEqualTo(text.DesiredSize.Width - text.Margin.Right).Because(shown);
+        }
+
+        await Assert.That(DesignWindow.Texts(part)).DoesNotContain("Compatibility");
         window.Close();
     });
 

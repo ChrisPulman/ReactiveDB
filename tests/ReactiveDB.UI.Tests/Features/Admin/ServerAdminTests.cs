@@ -11,6 +11,7 @@ using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.Tests.Data;
 using ReactiveDB.UI.Tests.Data.Admin;
 using ReactiveDB.UI.Tests.Views;
+using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.Admin;
 
 namespace ReactiveDB.UI.Tests.Features.Admin;
@@ -266,7 +267,7 @@ public sealed class ServerAdminTests
 
         var name = $"me@{Guid.NewGuid():N}"[..NameLength];
         var account = new NewAccount(name, "%", $"P {Guid.NewGuid():N}", false, false);
-        var user = adapter is Servers.MySql ? $"'{name}'@'%'" : $"\"{name}\"";
+        var user = adapter is Servers.MySql ? $"'{name}'@'%'" : scope.Session.Provider.Quote(name);
         _ = await scope.Session.ExecuteAsync(AccessSql.Create(scope.Session, account, false), CancellationToken.None);
         if (adapter is Servers.MySql)
         {
@@ -283,6 +284,14 @@ public sealed class ServerAdminTests
                 var done = shell.Commands.RunAsync(CommandNames.BackupCommand, new(shell, session));
                 await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
                 Interface.Click(shell.Dialogs, "Show command");
+                if (adapter is Servers.SqlServer)
+                {
+                    // The server itself writes the backup, so the statement names no account. This one sees no files either.
+                    await done;
+                    await Assert.That(Interface.Find<QueryView>(view).Sql).StartsWith($"BACKUP DATABASE [{scope.Details.Database}] ").And.DoesNotContain(name).And.DoesNotContain("MOVE");
+                    return;
+                }
+
                 await Interface.UntilAsync(() => AdminPage.TextOf(shell.Dialogs).Contains("Command to restore the backup", StringComparison.Ordinal));
                 var command = Interface.Find<TextBox>(shell.Dialogs).Text;
                 Interface.Press(view, PhysicalKey.Escape);
@@ -292,7 +301,7 @@ public sealed class ServerAdminTests
         }
         finally
         {
-            _ = await scope.Session.ExecuteAsync(adapter is Servers.MySql ? $"DROP USER {user}" : $"DROP ROLE {user}", CancellationToken.None);
+            _ = await scope.Session.ExecuteAsync(AdminDatabase.RemovalSql(adapter, user), CancellationToken.None);
         }
     }
 
@@ -323,7 +332,7 @@ public sealed class ServerAdminTests
             Interface.Type(view, name);
             _ = Interface.Find<TextBox>(shell.Dialogs, static box => box.PasswordChar != default).Focus();
             Interface.Type(view, "Secret 1");
-            await Assert.That(PreviewOf(shell)).StartsWith("CREATE ").And.DoesNotContain("Secret");
+            await Assert.That(PreviewOf(shell)).StartsWith(adapter is Servers.SqlServer ? "SET XACT_ABORT ON;" : "CREATE ").And.DoesNotContain("Secret");
             Interface.Press(view, PhysicalKey.Enter);
             await Interface.UntilAsync(() => !lists.IsLoading && FindRow(lists, AdminNames.User, user) >= 0);
             lists.Grid.Select(FindRow(lists, AdminNames.User, user), 0);
@@ -335,7 +344,43 @@ public sealed class ServerAdminTests
             lists = await AdminPage.OpenAsync(view, session, AdminSections.Access, ServerAdmin.RightsReport);
             await Assert.That(FindRow(lists, AdminNames.User, user)).IsGreaterThanOrEqualTo(0);
         });
-        _ = await scope.Session.ExecuteAsync(adapter is Servers.MySql ? $"DROP USER {user}" : $"DROP OWNED BY {user}; DROP ROLE {user}", CancellationToken.None);
+        _ = await scope.Session.ExecuteAsync(AdminDatabase.RemovalSql(adapter, user), CancellationToken.None);
+    }
+
+    /// <summary>A refused account keeps the form with its input, so that only the mistake has to be corrected.</summary>
+    /// <param name="adapter">Adapter.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [MethodDataSource(typeof(Servers), nameof(Servers.Remote))]
+    public async Task RefusedUserCanBeCorrected(string adapter)
+    {
+        await using var scope = await AdminDatabase.TryOpenAsync(adapter);
+        if (scope is null)
+        {
+            return;
+        }
+
+        var name = $"ui_{Guid.NewGuid():N}"[..NameLength];
+        var password = $"Aa1 {Guid.NewGuid():N}";
+        _ = await scope.Session.ExecuteAsync(AccessSql.Create(scope.Session, new(name, "%", password, false, false), false), CancellationToken.None);
+        await Interface.RunAsync(async view =>
+        {
+            var shell = view.Shell;
+            var session = await scope.AnotherAsync();
+            await shell.Sources.AddAsync(session, null);
+            var lists = await AdminPage.OpenAsync(view, session, AdminSections.Access, ServerAdmin.AccountsReport);
+            Interface.Click(lists.View, "New user…");
+            await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
+            Interface.Type(view, name);
+            _ = Interface.Find<TextBox>(shell.Dialogs, static box => box.PasswordChar != default).Focus();
+            Interface.Type(view, "Secret 1");
+            Interface.Press(view, PhysicalKey.Enter);
+            var refusal = adapter is Servers.MySql ? "CREATE USER failed" : "already exists";
+            await Interface.UntilAsync(() => Guides.GuidePages.Texts(shell.Dialogs).Contains(refusal, StringComparison.Ordinal) || !shell.Dialogs.IsOpen);
+            await Assert.That(shell.Dialogs.IsOpen).IsTrue();
+            await Assert.That(PreviewOf(shell)).Contains(name);
+        });
+        _ = await scope.Session.ExecuteAsync(AdminDatabase.RemovalSql(adapter, adapter is Servers.MySql ? $"'{name}'@'%'" : name), CancellationToken.None);
     }
 
     /// <summary>The backup command of a server is shown with the command that restores the backup.</summary>
@@ -359,6 +404,13 @@ public sealed class ServerAdminTests
             var done = shell.Commands.RunAsync(CommandNames.BackupCommand, new(shell, session));
             await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
             Interface.Click(shell.Dialogs, "Show command");
+            if (adapter is Servers.SqlServer)
+            {
+                await done;
+                await RestoreAsync(session, Interface.Find<QueryView>(view).Sql);
+                return;
+            }
+
             await Interface.UntilAsync(() => AdminPage.TextOf(shell.Dialogs).Contains("Command to restore the backup", StringComparison.Ordinal));
             var command = Interface.Find<TextBox>(shell.Dialogs).Text;
             await Assert.That(command).Contains("dump --host=").And.Contains(session.Name);
@@ -404,7 +456,8 @@ public sealed class ServerAdminTests
         }
         finally
         {
-            _ = await scope.Session.ExecuteAsync($"DROP DATABASE {name}", CancellationToken.None);
+            // The explorer can still read names of the closed source.
+            _ = await scope.Session.ExecuteAsync(adapter is Servers.SqlServer ? ServerSql.RemoveDatabase(name) : $"DROP DATABASE {name}", CancellationToken.None);
         }
     }
 
@@ -467,7 +520,7 @@ public sealed class ServerAdminTests
 
         _ = await scope.Session.ExecuteAsync(Script, CancellationToken.None);
         await using var holder = scope.Session.OpenChannel();
-        await foreach (var _ in holder.ExecuteAsync("BEGIN; UPDATE items SET a = 9 WHERE id = 1;", ExecutionOptions.Everything, CancellationToken.None))
+        await foreach (var _ in holder.ExecuteAsync(ServerSql.For(adapter, "BEGIN; UPDATE items SET a = 9 WHERE id = 1;"), ExecutionOptions.Everything, CancellationToken.None))
         {
             // The open transaction keeps the lock of the row.
         }
@@ -504,7 +557,12 @@ public sealed class ServerAdminTests
         }
 
         var mark = $"{Guid.NewGuid():N}";
-        var slow = adapter is Servers.MySql ? $"DO SLEEP(600), '{mark}'" : $"DO $$BEGIN PERFORM pg_sleep(600), '{mark}'; END$$";
+        var slow = adapter switch
+        {
+            Servers.MySql => $"DO SLEEP(600), '{mark}'",
+            Servers.SqlServer => $"WAITFOR DELAY '00:10:00' -- {mark}",
+            _ => $"DO $$BEGIN PERFORM pg_sleep(600), '{mark}'; END$$",
+        };
         var waiting = scope.Session.ExecuteAsync(slow, CancellationToken.None).AsTask();
         await Interface.RunAsync(async view =>
         {
@@ -513,6 +571,18 @@ public sealed class ServerAdminTests
             var lists = await AdminPage.OpenAsync(view, session, AdminSections.Activity, HealthRules.SessionsReport);
             lists.Grid.Select(await WaitForStatementAsync(lists, slow), 0);
             await Assert.That(AdminPage.TextOf(lists.View)).Contains(slow);
+            if (adapter is Servers.SqlServer)
+            {
+                // This server can only end a session together with its statement.
+                await Assert.That(AdminPage.TextOf(lists.View)).DoesNotContain("Cancel statement");
+                Interface.Click(lists.View, "End session…");
+                await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+                Interface.Click(view.Shell.Dialogs, "End session");
+                await Interface.UntilAsync(() => waiting.IsCompleted && !lists.IsLoading);
+                await Assert.That(view.Shell.Work.Latest.Value.Text).Contains("was ended");
+                return;
+            }
+
             var cancel = Interface.Find<Button>(lists.View, static button => Interface.NameOf(button) == "Cancel statement…");
             await Assert.That(cancel.IsEnabled).IsTrue();
             Interface.Click(cancel);
@@ -529,8 +599,38 @@ public sealed class ServerAdminTests
             }
         });
 
-        // PostgreSQL reports the canceled statement as an error. MariaDB returns from SLEEP early.
+        // PostgreSQL and SQL Server report the stopped statement as an error. MariaDB returns from SLEEP early.
         await Assert.That(waiting.Exception is not null).IsEqualTo(adapter is not Servers.MySql);
+    }
+
+    /// <summary>Runs the script that the backup form of SQL Server prepares, together with the part that restores the backup as another database.</summary>
+    /// <param name="session">Server.</param>
+    /// <param name="script">Script of the form.</param>
+    /// <returns>Test completion.</returns>
+    private static async Task RestoreAsync(ProviderSession session, string script)
+    {
+        var name = $"ui_test_{Guid.NewGuid():N}";
+        var start = script.IndexOf("RESTORE DATABASE", StringComparison.Ordinal);
+        var end = script.LastIndexOf("*/", StringComparison.Ordinal);
+        try
+        {
+            _ = await session.ExecuteAsync(script, CancellationToken.None);
+            await Assert.That(await session.DatabasesAsync(CancellationToken.None)).DoesNotContain(BackupCommands.NewDatabase);
+            _ = await session.ExecuteAsync(script[start..end].Replace(BackupCommands.NewDatabase, name, StringComparison.Ordinal), CancellationToken.None);
+            await Assert.That(await session.DatabasesAsync(CancellationToken.None)).Contains(name);
+        }
+        finally
+        {
+            // The statement names the file as the form suggests it, which is a file in the backup folder of the server.
+            var file = script[script.IndexOf("N'", StringComparison.Ordinal)..(script.IndexOf(".bak'", StringComparison.Ordinal) + ".bak'".Length)];
+            _ = await session.ExecuteAsync(
+                $"""
+                DROP DATABASE IF EXISTS {name};
+                DECLARE @file nvarchar(4000) = CONCAT(CAST(SERVERPROPERTY('InstanceDefaultBackupPath') AS nvarchar(3000)), N'/', {file});
+                EXEC master.sys.xp_delete_files @file
+                """,
+                CancellationToken.None);
+        }
     }
 
     /// <summary>Reads a list again until it contains a statement.</summary>

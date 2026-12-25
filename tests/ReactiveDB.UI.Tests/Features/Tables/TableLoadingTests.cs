@@ -240,7 +240,7 @@ public sealed class TableLoadingTests
         await page.SaysAsync(() => page.Press(PhysicalKey.Digit0, RawInputModifiers.Control), message);
         await page.SaysAsync(() => page.Press(PhysicalKey.F2, RawInputModifiers.Shift), message);
         reading.SetResult();
-        await Interface.UntilAsync(() => page.Text(Distant, name) == $"name {Distant}");
+        await Interface.UntilAsync(() => page.Text(Distant, name) == $"name {Distant}" && FormShows(page, $"name {Distant}"));
         page.Press(PhysicalKey.A, RawInputModifiers.Control);
         page.Type(typed);
         page.Press(PhysicalKey.Tab);
@@ -465,6 +465,23 @@ public sealed class TableLoadingTests
         sort.RaiseEvent(new(MenuItem.ClickEvent));
         await Interface.UntilAsync(() => page.Text(0, Id) == $"{Total - 1}");
     });
+
+    /// <summary>Returns whether a field of the form shows a text. The form follows a moment after the rows.</summary>
+    /// <param name="page">Page.</param>
+    /// <param name="text">Expected text.</param>
+    /// <returns><see langword="true"/> after the form was filled.</returns>
+    private static bool FormShows(TablePage page, string text)
+    {
+        foreach (var visual in Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(Interface.Find<UI.Views.Tables.RowForm>(page.Section.View)))
+        {
+            if (visual is TextBox box && box.Text == text)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Selects every cell with the keyboard and waits for the statistics.</summary>
     /// <param name="page">Page.</param>

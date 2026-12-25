@@ -75,6 +75,7 @@ public sealed class ImportTests
     [Arguments(Servers.Sqlite)]
     [Arguments(Servers.PostgreSql)]
     [Arguments(Servers.MySql)]
+    [Arguments(Servers.SqlServer)]
     public async Task DamagedRowsAreListed(string adapter)
     {
         if (await OpenAsync(adapter) is not { } scope)
@@ -104,6 +105,7 @@ public sealed class ImportTests
     [Arguments(Servers.Sqlite)]
     [Arguments(Servers.PostgreSql)]
     [Arguments(Servers.MySql)]
+    [Arguments(Servers.SqlServer)]
     public async Task ModesTreatExistingRows(string adapter)
     {
         if (await OpenAsync(adapter) is not { } scope)

@@ -20,6 +20,9 @@ internal static class ChangeCases
         INSERT INTO pairs VALUES (1, 1, 'x'), (1, 2, 'y'), (2, 1, 'x'), (2, 2, 'x');
         """;
 
+    /// <summary>Sources that can change single rows of a table without a key.</summary>
+    private const SqlFlavor WithoutKeys = SqlFlavor.Sqlite | SqlFlavor.PostgreSql | SqlFlavor.SqlServer;
+
     /// <summary>Reads the cities.</summary>
     private const string Cities = "SELECT id, city FROM members ORDER BY id";
 
@@ -56,9 +59,9 @@ internal static class ChangeCases
         new("change-values: table=members; column=name; how=remove spaces at both ends", "SELECT id, length(name) FROM members ORDER BY id", "1: 1|3;2|2;3|2;4|3;5|2"),
         new("remove-duplicates: table=members; same=name, city", Keys, "1: 1;2;3;5"),
         new("remove-duplicates: table=members; same=name, city; order=joined; keep=largest or latest value", Keys, "1: 2;3;4;5"),
-        new("remove-duplicates: table=loose; same=name, amount", "SELECT name, amount FROM loose ORDER BY name", "1: a|1;b|2") { Flavors = SqlFlavor.Sqlite | SqlFlavor.PostgreSql },
+        new("remove-duplicates: table=loose; same=name, amount", "SELECT name, amount FROM loose ORDER BY name", "1: a|1;b|2") { Flavors = WithoutKeys },
         new("remove-duplicates: table=members", Keys, "0: 1;2;3;4;5"),
-        new("remove-duplicates: table=loose", "SELECT name, amount FROM loose ORDER BY name", "1: a|1;b|2") { Flavors = SqlFlavor.Sqlite | SqlFlavor.PostgreSql },
+        new("remove-duplicates: table=loose", "SELECT name, amount FROM loose ORDER BY name", "1: a|1;b|2") { Flavors = WithoutKeys },
         new("remove-duplicates: table=pairs; same=name", Pairs, "2: 1|1;1|2"),
         new("remove-duplicates: table=pairs; same=name; keep=largest or latest value", Pairs, "2: 1|2;2|1"),
         new("remove-old: table=members; order=joined", Keys, "2: 3;4;5"),

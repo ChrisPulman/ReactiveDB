@@ -83,6 +83,7 @@ public sealed class ProviderScriptTests
     [Arguments("WITH a AS (SELECT 1) SELECT 'INSERT' AS b FROM a")]
     [Arguments("BEGIN; SELECT 1; COMMIT")]
     [Arguments("EXPLAIN SELECT 1")]
+    [Arguments("SELECT next, value FROM a; FETCH NEXT FROM c")]
     [Arguments("SET @a = 1; SHOW TABLES")]
     [Arguments("")]
     public async Task AcceptsReading(string sql)
@@ -102,6 +103,8 @@ public sealed class ProviderScriptTests
     [Arguments("WITH d AS (DELETE FROM a RETURNING *) SELECT * FROM d", "DELETE")]
     [Arguments("SELECT * INTO b FROM a", "INTO")]
     [Arguments("SELECT nextval('s')", "NEXTVAL")]
+    [Arguments("SELECT next value for s AS n", "NEXT VALUE FOR")]
+    [Arguments("SELECT next, NEXT VALUE FOR s FROM t", "NEXT VALUE FOR")]
     [Arguments("CREATE TABLE a(n int)", "CREATE")]
     [Arguments("CALL p()", "CALL")]
     [Arguments("DO $$ BEGIN END $$", "DO")]

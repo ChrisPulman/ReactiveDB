@@ -84,11 +84,11 @@ public sealed class TableDesignTests
     public async Task SwitchesChangeKeys()
     {
         var design = Create();
-        design.Edit(null, static table => DesignEdits.SetPrimary(table, 1, true));
+        design.Edit(null, static table => DesignEdits.SetPrimary(table, 1, true, null));
         await Assert.That(design.Current.Keys[0].Columns).IsEquivalentTo(["id", Label]);
         await Assert.That(design.Current.Columns[1].Required).IsTrue();
-        design.Edit(null, static table => DesignEdits.SetPrimary(table, 0, false));
-        design.Edit(null, static table => DesignEdits.SetPrimary(table, 1, false));
+        design.Edit(null, static table => DesignEdits.SetPrimary(table, 0, false, null));
+        design.Edit(null, static table => DesignEdits.SetPrimary(table, 1, false, null));
         await Assert.That(DesignEdits.IndexOf(design.Current.Keys, static key => key.IsPrimary)).IsEqualTo(-1);
         design.Edit(null, static table => DesignEdits.SetUnique(table, 1, true));
         await Assert.That(DesignEdits.IsUnique(design.Current, Label)).IsTrue();
@@ -116,7 +116,7 @@ public sealed class TableDesignTests
             design.Edit(null, table => DesignEdits.AddColumn(table, table.Columns.Count, design.Dialect.Types));
         }
 
-        design.Edit(null, static table => DesignEdits.SetPrimary(table, first, true));
+        design.Edit(null, static table => DesignEdits.SetPrimary(table, first, true, null));
         design.Edit(null, static table => DesignEdits.SetUnique(table, last, true));
         var columns = design.Current.Columns;
         await Assert.That((DesignEdits.IsPrimary(design.Current, columns[last].Name), DesignEdits.IsUnique(design.Current, columns[first].Name))).IsEqualTo((false, false));

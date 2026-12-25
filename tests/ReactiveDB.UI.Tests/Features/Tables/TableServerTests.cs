@@ -32,6 +32,19 @@ public sealed class TableServerTests
     /// <summary>Text with the marks that end literals, names, comments and patterns in one of the sources.</summary>
     private const string Difficult = "x'); DROP TABLE kept; -- \"y\" `z` [w] \\ 100%_! é";
 
+    /// <summary>Waits until a session of the program NAME waits for a lock, and ends it. The query reads a row, so that its end can be awaited.</summary>
+    private const string StopBlocked = """
+        DECLARE @stop nvarchar(max), @end datetime2 = DATEADD(second, 20, SYSDATETIME());
+        WHILE @stop IS NULL AND SYSDATETIME() < @end
+        BEGIN
+            WAITFOR DELAY '00:00:00.020';
+            SELECT @stop = STRING_AGG(CONCAT(N'KILL ', s.session_id), N';') FROM sys.dm_exec_sessions s JOIN sys.dm_exec_requests r ON r.session_id = s.session_id
+            WHERE s.program_name = 'NAME' AND r.blocking_session_id <> 0;
+        END;
+        EXEC(@stop);
+        SELECT 1
+        """;
+
     /// <summary>Names and values with quotes, wildcards and statements are only names and values.</summary>
     /// <param name="adapter">Adapter name.</param>
     /// <returns>Test completion.</returns>
@@ -93,17 +106,25 @@ public sealed class TableServerTests
     }
 
     /// <summary>A lost connection is explained, keeps the changes and is opened again by the next attempt.</summary>
+    /// <param name="adapter">Adapter name.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    public async Task SurvivesLostConnections()
+    [Arguments(Servers.PostgreSql)]
+    [Arguments(Servers.SqlServer)]
+    public async Task SurvivesLostConnections(string adapter)
     {
-        await using var scope = await Servers.TryOpenAsync(Servers.PostgreSql);
+        await using var scope = await Servers.TryOpenAsync(adapter);
         if (scope is null)
         {
             return;
         }
 
-        var session = await scope.AnotherAsync(scope.Details with { Extra = $"{scope.Details.Extra};Application Name={scope.Schema}" });
+        // The provider of SQL Server replaces a connection that waits in its pool without a word, so there a statement has to run when the server stops it.
+        var isRunning = adapter is Servers.SqlServer;
+        await using var other = scope.Session.OpenChannel();
+
+        var name = $"lost_{Guid.NewGuid():N}";
+        var session = await scope.AnotherAsync(scope.Details with { Extra = $"{scope.Details.Extra};Application Name={name}" });
         _ = await session.ExecuteAsync("CREATE TABLE facts (id integer PRIMARY KEY, v text); INSERT INTO facts VALUES (1, 'a');", CancellationToken.None);
         await Interface.RunAsync(async view =>
         {
@@ -112,8 +133,7 @@ public sealed class TableServerTests
             // The explorer still reads. When it uses the connection that is stopped, the rows get a new one and nothing fails here.
             for (var attempt = 0; attempt < Attempts && !page.Layout.Notice.IsVisible; attempt++)
             {
-                await StopAsync();
-                page.Rows.Pages.Refresh();
+                await StopAsync(page.Rows.Pages.Refresh);
                 await Interface.UntilAsync(() => page.Layout.Notice.IsVisible || page.Rows.Pages.Status.Value is { IsLoading: false, Error: null });
             }
 
@@ -123,17 +143,29 @@ public sealed class TableServerTests
             await Assert.That(page.Layout.Notice.IsVisible).IsFalse();
             await Assert.That(page.Texts("v")).IsEqualTo("a");
             await Assert.That(page.Rows.Edits!.Type(0, Value, "b")).IsNull();
-            await StopAsync();
-            await page.SaveAsync();
+            var saving = Task.CompletedTask;
+            await StopAsync(() => saving = page.SaveAsync());
+            await saving;
             await Assert.That(page.Message).Contains("The server closed the connection.").And.DoesNotContain("rollback");
             await Assert.That(page.Section.IsChanged).IsTrue();
             await page.SaveAsync();
             await Assert.That(page.Section.IsChanged).IsFalse().Because(page.Message);
             await Assert.That(await page.ReadAsync("SELECT v FROM facts")).IsEqualTo("b");
 
-            Task StopAsync() => TablePage.ReadAsync(
-                scope.Session,
-                $"SELECT count(pg_terminate_backend(pid, 5000)) FROM pg_stat_activity WHERE application_name = '{scope.Schema}'");
+            async Task StopAsync(Action start)
+            {
+                if (!isRunning)
+                {
+                    _ = await TablePage.ReadAsync(scope.Session, $"SELECT count(pg_terminate_backend(pid, 5000)) FROM pg_stat_activity WHERE application_name = '{name}'");
+                    start();
+                    return;
+                }
+
+                _ = await ChannelReader.RunAsync(other, "BEGIN TRANSACTION; UPDATE facts WITH (TABLOCKX) SET v = v");
+                start();
+                _ = await TablePage.ReadAsync(scope.Session, StopBlocked.Replace("NAME", name, StringComparison.Ordinal));
+                _ = await ChannelReader.RunAsync(other, "ROLLBACK");
+            }
         });
     }
 

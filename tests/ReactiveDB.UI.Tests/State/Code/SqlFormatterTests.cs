@@ -12,6 +12,10 @@ namespace ReactiveDB.UI.Tests.State.Code;
 /// <summary>Checks the arrangement of SQL over lines.</summary>
 public sealed class SqlFormatterTests
 {
+    /// <summary>Query with words that only SQL Server has.</summary>
+    private const string ServerQuery =
+        "select top (3) [id],p.[price] as [the price] from [items] a cross apply(select max(price) as price from prices where item_id=a.id) p where p.price>@@trancount order by a.id";
+
     /// <summary>Queries whose rows are compared before and after the arrangement.</summary>
     private static readonly string[] Queries =
     [
@@ -119,8 +123,9 @@ public sealed class SqlFormatterTests
         _ = await session.ExecuteAsync("INSERT INTO items VALUES (1, 'x1'), (2, 'x2'), (3, 'y3'), (4, 'x4')", CancellationToken.None);
         _ = await session.ExecuteAsync("INSERT INTO prices VALUES (1, 5), (2, 7), (2, 99), (4, 2000)", CancellationToken.None);
         var syntax = CodeSyntax.For(session);
-        foreach (var sql in Queries)
+        foreach (var query in session.Adapter is Servers.SqlServer ? [.. Queries, ServerQuery] : Queries)
         {
+            var sql = session.Adapter is Servers.SqlServer ? query.Replace(" limit 10", " offset 0 rows fetch next 10 rows only", StringComparison.Ordinal) : query;
             var before = await RowsAsync(session, sql);
             await Assert.That(before).IsNotEmpty();
             await Assert.That(await RowsAsync(session, SqlFormatter.Format(syntax, sql))).IsEqualTo(before);

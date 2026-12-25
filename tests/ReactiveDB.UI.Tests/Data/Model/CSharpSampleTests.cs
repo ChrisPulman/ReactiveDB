@@ -77,6 +77,23 @@ public sealed class CSharpSampleTests
         }
     });
 
+    /// <summary>SQL Server writes the row version itself, so the record has it and the insert leaves it out.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task InsertLeavesOutRowVersions()
+    {
+        await using var scope = await Servers.TryOpenAsync(Servers.SqlServer);
+        if (scope is null)
+        {
+            return;
+        }
+
+        var session = scope.Session;
+        _ = await session.ExecuteAsync("CREATE TABLE parts (id INTEGER PRIMARY KEY, version ROWVERSION)", CancellationToken.None);
+        var code = await CSharpReader.TableAsync(session, await session.Catalog!.DescribeAsync(new(CatalogKind.Table, "parts", scope.Schema), CancellationToken.None), CancellationToken.None);
+        await Assert.That(code).Contains("record Part(int Id, byte[] Version)").And.Contains("[\"@Id\"] = row.Id").And.DoesNotContain("row.Version");
+    }
+
     /// <summary>Reads the definition of a table.</summary>
     /// <param name="session">Source.</param>
     /// <param name="name">Table name.</param>

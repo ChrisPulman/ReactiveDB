@@ -36,7 +36,7 @@ public sealed class AttachedTests
         stored = await session.DescribeAsync(item, CancellationToken.None);
         await Assert.That(DesignWindow.Columns(stored)).IsEqualTo("id, x, y");
         await Assert.That(stored.Checks.Count).IsEqualTo(1);
-        await Assert.That(() => DesignSteps.Write(session.Dialect, stored, DesignEdits.SetPrimary(stored, 1, true), []))
+        await Assert.That(() => DesignSteps.Write(session.Dialect, stored, DesignEdits.SetPrimary(stored, 1, true, session.Dialect), []))
             .Throws<ArgumentException>()
             .WithMessageContaining($"Open {Attached} on its own");
 

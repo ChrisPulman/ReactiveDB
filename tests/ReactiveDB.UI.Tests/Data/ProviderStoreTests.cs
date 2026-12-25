@@ -32,6 +32,9 @@ public sealed class ProviderStoreTests
     /// <summary>Rows of the created table.</summary>
     private const string Stored = "1|one;2|two";
 
+    /// <summary>Text that a column with days refuses.</summary>
+    private const string NoDay = "not a day";
+
     /// <summary>Rows of the long checks, which need many statements.</summary>
     private const int Many = 25_000;
 
@@ -221,8 +224,37 @@ public sealed class ProviderStoreTests
         _ = await SessionReader.TextAsync(scope.Session, "INSERT INTO items(day) VALUES (NULL)");
         await Assert.That(await SessionReader.TextAsync(scope.Session, "SELECT id, day::text, spans::text, tags[2], data ->> 'x' FROM items ORDER BY id"))
             .IsEqualTo("41|2024-02-29|1 mon 2 days|b c|[1, null];42|NULL|NULL|NULL|NULL");
-        var error = await Assert.That(() => TextAsync("not a day", null, null, null, "50")).Throws<DbException>();
-        await Assert.That(error!.Message).Contains("not a day");
+        var error = await Assert.That(() => TextAsync(NoDay, null, null, null, "50")).Throws<DbException>();
+        await Assert.That(error!.Message).Contains(NoDay);
+
+        async Task<long> TextAsync(params object?[] row)
+        {
+            var rows = new RowShape(names.Split(','), Array.ConvertAll(row, static _ => typeof(string)), new[] { row }.ToAsyncEnumerable());
+            return await scope.Session.StoreAsync(request, rows, new Progress<long>(), CancellationToken.None);
+        }
+    }
+
+    /// <summary>SQL Server reads text as the type of its column, keeps the numbers of the rows, and assigns the next free number afterwards.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task FitsSqlServerColumns()
+    {
+        await using var scope = await Servers.TryOpenAsync(Servers.SqlServer);
+        if (scope is null)
+        {
+            return;
+        }
+
+        _ = await SessionReader.TextAsync(scope.Session, "CREATE TABLE items(id int IDENTITY PRIMARY KEY, day date, mark uniqueidentifier, price money, data xml, version rowversion)");
+        const string names = "day,mark,price,data,id";
+        var request = StoreRows.Request(Table, StoreMode.Append, names, Key, KeyConflict.Update);
+        request = request with { Columns = [.. request.Columns.SkipLast(1), new(Key, string.Empty, IsIdentity: true)] };
+        await Assert.That(await TextAsync("2024-02-29", "123e4567-e89b-12d3-a456-426614174000", "12.5", "<a>é</a>", "41")).IsEqualTo(1);
+        _ = await SessionReader.TextAsync(scope.Session, "INSERT INTO items(day) VALUES (NULL)");
+        await Assert.That(await SessionReader.TextAsync(scope.Session, "SELECT id, day, mark, price, data FROM items ORDER BY id"))
+            .IsEqualTo("41|2024-02-29|123e4567-e89b-12d3-a456-426614174000|12.5000|<a>é</a>;42|NULL|NULL|NULL|NULL");
+        await Assert.That(() => TextAsync(NoDay, null, null, null, "50")).Throws<DbException>();
+        await Assert.That(await SessionReader.TextAsync(scope.Session, "SELECT COUNT(*) FROM items")).IsEqualTo("2");
 
         async Task<long> TextAsync(params object?[] row)
         {

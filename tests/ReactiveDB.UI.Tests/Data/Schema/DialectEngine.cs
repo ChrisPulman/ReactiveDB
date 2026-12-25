@@ -18,4 +18,7 @@ public enum DialectEngine
 
     /// <summary>A MySQL or MariaDB server, when the environment names one.</summary>
     MySql = 3,
+
+    /// <summary>A SQL Server, when the environment names one.</summary>
+    SqlServer = 4,
 }

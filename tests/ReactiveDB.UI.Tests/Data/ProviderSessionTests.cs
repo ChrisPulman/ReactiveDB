@@ -107,8 +107,8 @@ public sealed class ProviderSessionTests
     public async Task ReadsLongResults(string adapter)
     {
         await using var scope = await Servers.OpenAsync(adapter);
-        const string many = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200) SELECT a.i AS i, b.i AS j FROM n AS a, n AS b";
-        _ = await SessionReader.TextAsync(scope.Session, $"{Setup}; CREATE TABLE pairs AS {many}");
+        var pairs = ServerSql.Keep(adapter, "pairs", ServerSql.Numbers, "a.i AS i, b.i AS j", "FROM n AS a, n AS b WHERE a.i <= 200 AND b.i <= 200");
+        _ = await SessionReader.TextAsync(scope.Session, $"{Setup}; {pairs}");
         const string counted = "SELECT count(*) AS n FROM pairs";
         foreach (var script in new[] { "SELECT * FROM pairs", "SELECT * FROM pairs; UPDATE items SET name = 'x'", "SELECT 1; SELECT * FROM pairs" })
         {
@@ -135,7 +135,7 @@ public sealed class ProviderSessionTests
     {
         await using var scope = await Servers.OpenAsync(adapter);
         _ = await SessionReader.TextAsync(scope.Session, Setup);
-        await Assert.That(() => SessionReader.TextAsync(scope.Session, "BEGIN; DELETE FROM items")).Throws<InvalidOperationException>();
+        await Assert.That(() => SessionReader.TextAsync(scope.Session, ServerSql.For(adapter, "BEGIN; DELETE FROM items"))).Throws<InvalidOperationException>();
         await Assert.That(await SessionReader.TextAsync(scope.Session, Count)).IsEqualTo("1");
     }
 
@@ -240,15 +240,19 @@ public sealed class ProviderSessionTests
             return;
         }
 
-        var function = adapter is Servers.PostgreSql
-            ? "CREATE FUNCTION f() RETURNS INTEGER LANGUAGE sql AS 'DELETE FROM items; SELECT 1'"
-            : "CREATE FUNCTION f() RETURNS INTEGER BEGIN DELETE FROM items; RETURN 1; END";
+        var function = adapter switch
+        {
+            Servers.PostgreSql => "CREATE FUNCTION f() RETURNS INTEGER LANGUAGE sql AS 'DELETE FROM items; SELECT 1'",
+            Servers.SqlServer => "CREATE FUNCTION f(@id integer) RETURNS integer AS BEGIN DECLARE @sql nvarchar(50) = N'DELETE FROM items'; EXEC sp_executesql @sql; RETURN 1; END",
+            _ => "CREATE FUNCTION f() RETURNS INTEGER BEGIN DELETE FROM items; RETURN 1; END",
+        };
+        var call = adapter is Servers.SqlServer ? "SELECT dbo.f(1) AS n" : "SELECT f()";
         _ = await SessionReader.TextAsync(scope.Session, Setup);
         _ = await SessionReader.TextAsync(scope.Session, function);
         await using var reading = await scope.AnotherAsync(scope.Details with { IsReadOnly = true });
         await using var channel = reading.OpenChannel();
-        await Assert.That(() => ChannelReader.RunAsync(channel, "SELECT f()")).Throws<DbException>();
-        await Assert.That(() => SessionReader.TextAsync(reading, "SELECT f()")).Throws<DbException>();
+        await Assert.That(() => ChannelReader.RunAsync(channel, call)).Throws<DbException>();
+        await Assert.That(() => SessionReader.TextAsync(reading, call)).Throws<DbException>();
         await Assert.That(await SessionReader.TextAsync(scope.Session, Count)).IsEqualTo("1");
     }
 
@@ -288,7 +292,12 @@ public sealed class ProviderSessionTests
 
         await using var limited = await scope.AnotherAsync(scope.Details with { CommandSeconds = 1 });
         await using var channel = limited.OpenChannel();
-        var sleep = adapter is Servers.PostgreSql ? "SELECT pg_sleep(20)" : "SELECT sleep(20) + 1 AS n";
+        var sleep = adapter switch
+        {
+            Servers.PostgreSql => "SELECT pg_sleep(20)",
+            Servers.SqlServer => "WAITFOR DELAY '0:00:20'",
+            _ => "SELECT sleep(20) + 1 AS n",
+        };
         await Assert.That(() => ChannelReader.RunAsync(channel, sleep)).Throws<TimeoutException>();
         await Assert.That(await ChannelReader.RunAsync(channel, "SELECT 1 AS a")).IsEqualTo("a: 1");
     }
@@ -302,9 +311,9 @@ public sealed class ProviderSessionTests
     {
         await using var scope = await Servers.OpenAsync(adapter);
         _ = await SessionReader.TextAsync(scope.Session, Setup);
-        await Assert.That(() => SessionReader.TextAsync(scope.Session, $"BEGIN; INSERT INTO items VALUES (2, 'two'); {Duplicate}")).Throws<DbException>();
+        await Assert.That(() => SessionReader.TextAsync(scope.Session, ServerSql.For(adapter, $"BEGIN; INSERT INTO items VALUES (2, 'two'); {Duplicate}"))).Throws<DbException>();
         await using var other = await scope.AnotherAsync();
         await Assert.That(await SessionReader.TextAsync(other, "INSERT INTO items VALUES (3, 'three')")).IsEqualTo("affected 1");
-        await Assert.That(await SessionReader.TextAsync(scope.Session, $"BEGIN; INSERT INTO items VALUES (4, 'four'); COMMIT; {Count}")).IsEqualTo("3");
+        await Assert.That(await SessionReader.TextAsync(scope.Session, ServerSql.For(adapter, $"BEGIN; INSERT INTO items VALUES (4, 'four'); COMMIT; {Count}"))).IsEqualTo("3");
     }
 }

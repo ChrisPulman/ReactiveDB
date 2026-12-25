@@ -16,6 +16,9 @@ public sealed class ServerQueriesTests
     /// <summary>Table of MySQL and MariaDB that numbers its rows.</summary>
     private const string NumberedMySql = "CREATE TABLE numbered (id INT AUTO_INCREMENT PRIMARY KEY, note TEXT)";
 
+    /// <summary>Table of SQL Server that numbers its rows.</summary>
+    private const string NumberedSqlServer = "CREATE TABLE numbered (id INT IDENTITY PRIMARY KEY, note NVARCHAR(100))";
+
     /// <summary>Table with a key and two indexes, one of which is superfluous.</summary>
     private const string Items = "items";
 
@@ -43,6 +46,13 @@ public sealed class ServerQueriesTests
     private const string DifferentMySql = """
         CREATE TABLE t (id INT PRIMARY KEY, a VARCHAR(50), b VARCHAR(50), c INT, d INT, FULLTEXT ft_a (a), FULLTEXT ft_ab (a, b), FULLTEXT ft_ba (b, a), KEY ix_long (c, d), KEY ix_short (c),
             KEY ix_down (c DESC));
+        """;
+
+    /// <summary>Indexes of SQL Server. One with other columns, a condition or another kind of storage does something else.</summary>
+    private const string DifferentSqlServer = """
+        CREATE TABLE t (id INT PRIMARY KEY, a VARCHAR(50), b VARCHAR(50), c INT, d INT); CREATE INDEX ix_long ON t (c, d); CREATE INDEX ix_short ON t (c); CREATE INDEX ix_down ON t (c DESC);
+        CREATE INDEX ix_some ON t (c) WHERE d > 1; CREATE INDEX ix_more ON t (c) INCLUDE (a); CREATE UNIQUE INDEX ux_a ON t (a, b, c); CREATE NONCLUSTERED COLUMNSTORE INDEX ix_store ON t (c, d);
+        CREATE INDEX ix_same ON t (d); CREATE INDEX ix_same_too ON t (d);
         """;
 
     /// <summary>Time to wait for a session to appear.</summary>
@@ -78,6 +88,32 @@ public sealed class ServerQueriesTests
         await Assert.That(await queries.CheckAsync(session, CancellationToken.None)).IsNotEmpty();
     }
 
+    /// <summary>SQL Server adds space to its files in large steps, which is not a problem, and an index lists its keys before the values that it only stores.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task SqlServerListsAreCorrect()
+    {
+        await using var scope = await AdminDatabase.TryOpenAsync(Servers.SqlServer);
+        if (scope is null)
+        {
+            return;
+        }
+
+        const string grow = """
+            CREATE TABLE wide (a INT NOT NULL, b INT NOT NULL PRIMARY KEY, c CHAR(1000) DEFAULT 'x');
+            CREATE INDEX ix_stored ON wide (b) INCLUDE (a); INSERT INTO wide (a, b) SELECT TOP (12000) 1, ROW_NUMBER() OVER (ORDER BY c.object_id) FROM sys.all_columns AS c CROSS JOIN sys.schemas
+            """;
+        var session = scope.Session;
+        _ = await session.ExecuteAsync(grow, CancellationToken.None);
+        var queries = ServerQueries.For(session);
+        var indexes = await queries.Indexes.ReadAsync(session, CancellationToken.None);
+        await Assert.That(Find(indexes, AdminNames.Index, "ix_stored").Text(AdminNames.Columns)).IsEqualTo("b, a");
+        foreach (var finding in await queries.CheckAsync(session, CancellationToken.None))
+        {
+            await Assert.That(finding.Title).DoesNotContain("unused");
+        }
+    }
+
     /// <summary>A waiting session names the one that blocks it.</summary>
     /// <param name="adapter">Adapter.</param>
     /// <returns>Test completion.</returns>
@@ -95,7 +131,7 @@ public sealed class ServerQueriesTests
         _ = await session.ExecuteAsync(Script, CancellationToken.None);
         var queries = ServerQueries.For(session);
         await using var holder = session.OpenChannel();
-        await foreach (var _ in holder.ExecuteAsync("BEGIN; UPDATE items SET a = 9 WHERE id = 1;", ExecutionOptions.Everything, CancellationToken.None))
+        await foreach (var _ in holder.ExecuteAsync(ServerSql.For(adapter, "BEGIN; UPDATE items SET a = 9 WHERE id = 1;"), ExecutionOptions.Everything, CancellationToken.None))
         {
             // The open transaction keeps the lock of the row.
         }
@@ -151,7 +187,7 @@ public sealed class ServerQueriesTests
             }
         }
 
-        await Assert.That(MaintenanceTask.Statistics(session).Write(names[0], names)[0]).StartsWith("ANALYZE");
+        await Assert.That(MaintenanceTask.Statistics(session).Write(names[0], names)[0]).StartsWith(adapter is Servers.SqlServer ? "UPDATE STATISTICS" : "ANALYZE");
     }
 
     /// <summary>A new user can use the rights that a form gives and loses those that it takes away.</summary>
@@ -183,7 +219,7 @@ public sealed class ServerQueriesTests
             await using (var user = await scope.AnotherAsync(name, account.Password))
             {
                 await Assert.That((await user.ExecuteAsync("DELETE FROM items WHERE id = 2", CancellationToken.None)).Affected).IsEqualTo(1);
-                _ = await session.ExecuteAsync(adapter is Servers.MySql ? NumberedMySql : NumberedPostgreSql, CancellationToken.None);
+                _ = await session.ExecuteAsync(Numbered(adapter), CancellationToken.None);
                 await Assert.That((await user.ExecuteAsync("INSERT INTO numbered (note) VALUES ('new')", CancellationToken.None)).Affected).IsEqualTo(1);
             }
 
@@ -202,6 +238,13 @@ public sealed class ServerQueriesTests
 
             var left = await queries.Rights!.ReadAsync(session, CancellationToken.None);
             await Assert.That(Array.FindAll(left.Rows, row => Equals(row[0], listed))).IsEmpty();
+            if (adapter is Servers.SqlServer)
+            {
+                // Opening the database is a right that the server gave with the account and that was taken away with the others.
+                await Assert.That(async () => await scope.AnotherAsync(name, account.Password)).ThrowsException();
+                _ = await session.ExecuteAsync($"GRANT CONNECT TO {name}", CancellationToken.None);
+            }
+
             _ = await session.ExecuteAsync(AccessSql.Grant(session, new(listed, new(CatalogKind.Table, Items, scope.Schema), GrantLevel.Read, false, false)), CancellationToken.None);
             await using var reader = await scope.AnotherAsync(name, account.Password);
             await Assert.That(async () => await reader.ExecuteAsync("DELETE FROM items", CancellationToken.None)).ThrowsException();
@@ -210,8 +253,7 @@ public sealed class ServerQueriesTests
         }
         finally
         {
-            var drop = adapter is Servers.MySql ? $"DROP USER {listed}" : $"DROP OWNED BY {name}; DROP ROLE {name}";
-            _ = await session.ExecuteAsync(drop, CancellationToken.None);
+            _ = await session.ExecuteAsync(AdminDatabase.RemovalSql(adapter, adapter is Servers.MySql ? listed : name), CancellationToken.None);
         }
     }
 
@@ -223,6 +265,7 @@ public sealed class ServerQueriesTests
     [Test]
     [Arguments(Servers.PostgreSql, DifferentPostgreSql, "ix_low_b, ix_part, ix_short, ux_b")]
     [Arguments(Servers.MySql, DifferentMySql, "ft_ba, ix_short")]
+    [Arguments(Servers.SqlServer, DifferentSqlServer, "ix_same_too, ix_short")]
     [Arguments(Servers.Sqlite, "CREATE TABLE t (a TEXT, b TEXT); CREATE INDEX i1 ON t (a, b); CREATE INDEX i2 ON t (a COLLATE NOCASE); CREATE INDEX i3 ON t (a DESC); CREATE INDEX i4 ON t (a);", "i4")]
     public async Task DifferentIndexesAreKept(string adapter, string script, string expected)
     {
@@ -286,7 +329,8 @@ public sealed class ServerQueriesTests
         }
         finally
         {
-            _ = await session.ExecuteAsync(isMySql ? $"DROP USER {user}; DROP ROLE {quoted}" : $"DROP OWNED BY {user}, {quoted}; DROP ROLE {user}, {quoted}", CancellationToken.None);
+            var removal = adapter is Servers.PostgreSql ? AdminDatabase.RemovalSql(adapter, quoted) : $"DROP ROLE {quoted}";
+            _ = await session.ExecuteAsync($"{AdminDatabase.RemovalSql(adapter, user)}; {removal}", CancellationToken.None);
         }
     }
 
@@ -364,4 +408,14 @@ public sealed class ServerQueriesTests
 
         throw new InvalidOperationException($"No account contains '{part}'.");
     }
+
+    /// <summary>Writes the statement that creates a table with numbered rows.</summary>
+    /// <param name="adapter">Adapter.</param>
+    /// <returns>The statement.</returns>
+    private static string Numbered(string adapter) => adapter switch
+    {
+        Servers.MySql => NumberedMySql,
+        Servers.SqlServer => NumberedSqlServer,
+        _ => NumberedPostgreSql,
+    };
 }

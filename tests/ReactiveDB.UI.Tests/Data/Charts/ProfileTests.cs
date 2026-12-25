@@ -239,6 +239,40 @@ public sealed class ProfileTests
         await Assert.That(same.Finish(ProfileReader.SmallBars).Distinct).IsEqualTo(1);
     }
 
+    /// <summary>A number with more digits than .NET types have is still a number, for example the largest one.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task WideNumbersAreNumbers()
+    {
+        const string wide = "1234567890123456789012345678.0123456789";
+        var statistics = new ColumnStatistics("n", "decimal(38,10)");
+        statistics.Add(decimal.One);
+        statistics.Add(ExactDecimal.Parse(wide));
+        statistics.Add(ExactDecimal.Parse($"-{wide}"));
+        var summary = statistics.Finish(ProfileReader.SmallBars);
+        await Assert.That(summary.Kind).IsEqualTo(AxisKind.Number);
+        await Assert.That($"{summary.Minimum} {summary.Maximum}").IsEqualTo($"-{wide} {wide}");
+    }
+
+    /// <summary>A column with numbers, dates and texts has no smallest and no largest value.</summary>
+    /// <param name="first">First value.</param>
+    /// <param name="second">Second value.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(7, "text")]
+    [Arguments("text", 7)]
+    [Arguments(7, true)]
+    public async Task MixedValuesHaveNoRange(object first, object second)
+    {
+        var statistics = new ColumnStatistics("extra", "sql_variant");
+        statistics.Add(first);
+        statistics.Add(second);
+        var summary = statistics.Finish(ProfileReader.SmallBars);
+        await Assert.That(summary.Distinct).IsEqualTo(summary.Filled);
+        await Assert.That(summary.Minimum ?? summary.Maximum).IsNull();
+        await Assert.That(ProfileText.Line(summary)).IsEqualTo("100% filled \u00b7 2 different");
+    }
+
     /// <summary>A first look at a large table never claims to know every row, and its texts are short.</summary>
     /// <returns>Test completion.</returns>
     [Test]

@@ -63,6 +63,7 @@ public sealed class DialectRowTests
     [Arguments(DialectEngine.Sqlite)]
     [Arguments(DialectEngine.PostgreSql)]
     [Arguments(DialectEngine.MySql)]
+    [Arguments(DialectEngine.SqlServer)]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task FiltersAcceptTheirRows(DialectEngine engine) => DialectServer.OpenAsync(engine, static async source =>
     {
@@ -85,6 +86,7 @@ public sealed class DialectRowTests
     [Arguments(DialectEngine.Sqlite)]
     [Arguments(DialectEngine.PostgreSql)]
     [Arguments(DialectEngine.MySql)]
+    [Arguments(DialectEngine.SqlServer)]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task ConditionsHoldTogether(DialectEngine engine) => DialectServer.OpenAsync(engine, static async source =>
     {
@@ -107,6 +109,7 @@ public sealed class DialectRowTests
     [Arguments(DialectEngine.Sqlite)]
     [Arguments(DialectEngine.PostgreSql)]
     [Arguments(DialectEngine.MySql)]
+    [Arguments(DialectEngine.SqlServer)]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task PagesShowEveryRowOnce(DialectEngine engine) => DialectServer.OpenAsync(engine, static async source =>
     {
@@ -141,6 +144,7 @@ public sealed class DialectRowTests
     [Arguments(DialectEngine.Sqlite, "EXPLAIN QUERY PLAN ", "SEARCH ")]
     [Arguments(DialectEngine.PostgreSql, "SET enable_seqscan = off; EXPLAIN ", "Index Cond")]
     [Arguments(DialectEngine.MySql, "EXPLAIN FORMAT=JSON ", "\"key\":")]
+    [Arguments(DialectEngine.SqlServer, "", "")]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task FiltersUseIndexes(DialectEngine engine, string explain, string mark) => DialectServer.OpenAsync(engine, async source =>
     {
@@ -151,7 +155,15 @@ public sealed class DialectRowTests
             var equality = new ColumnFilter(table.Column(column)!, FilterOperator.Equal, [value]);
             foreach (var filters in (ColumnFilter[][])[[equality], [range, equality]])
             {
-                var plan = await source.Query(explain + source.Dialect.Select(new(table, filters, [])));
+                var select = source.Dialect.Select(new(table, filters, []));
+                if (engine is DialectEngine.SqlServer)
+                {
+                    // The server refuses the hint when no index can be searched.
+                    await Assert.That(await source.Query($"{select} OPTION (TABLE HINT({source.Dialect.Relation(table.Item)}, FORCESEEK))")).IsNotNull();
+                    continue;
+                }
+
+                var plan = await source.Query(explain + select);
                 await Assert.That(string.Join('\n', plan.ConvertAll(static row => string.Join(' ', row)))).Contains(mark);
             }
         }

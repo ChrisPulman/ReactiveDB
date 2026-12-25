@@ -211,9 +211,10 @@ public sealed class SourcesTests
             await Assert.That(HasText(view, "db.example.com:5432")).IsTrue();
             await Assert.That(HasText(view, "db.example.com:5433, reader, Read Only=True, Timeout=5")).IsTrue();
 
-            // The Open menu shows only titles.
+            // The Open menu shows only the start and the end of a long title.
             var titles = view.Shell.Commands.Entries(view.Shell.Target).ConvertAll(static entry => entry.Title);
             await Assert.That(titles).Contains("PostgreSQL · shop, db.example.com:5432");
+            await Assert.That(titles).Contains("PostgreSQL · shop, db.example.com:5433, reader, read-only");
         });
 
     /// <summary>A second press while the sample is created does not create another one, but a later press does.</summary>

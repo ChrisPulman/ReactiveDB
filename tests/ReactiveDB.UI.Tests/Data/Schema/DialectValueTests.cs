@@ -23,6 +23,7 @@ public sealed class DialectValueTests
     [Arguments(DialectEngine.Sqlite)]
     [Arguments(DialectEngine.PostgreSql)]
     [Arguments(DialectEngine.MySql)]
+    [Arguments(DialectEngine.SqlServer)]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task LiteralsKeepValues(DialectEngine engine) => DialectServer.OpenAsync(engine, async source =>
     {
@@ -49,6 +50,7 @@ public sealed class DialectValueTests
     [Arguments(DialectEngine.Sqlite)]
     [Arguments(DialectEngine.PostgreSql)]
     [Arguments(DialectEngine.MySql)]
+    [Arguments(DialectEngine.SqlServer)]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task OfferedTypesCreateColumns(DialectEngine engine) => DialectServer.OpenAsync(engine, static async source =>
     {

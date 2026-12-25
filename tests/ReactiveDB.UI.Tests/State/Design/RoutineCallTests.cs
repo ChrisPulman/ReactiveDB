@@ -36,7 +36,7 @@ public sealed class RoutineCallTests
         await CreateAsync(isNative
             ? new(function) { Routine = new(RoutineText.Parameters("price DECIMAL, rate := 3, label := 'x'"), "price * rate") }
             : new(function) { Definition = RoutineText.Template(session.Dialect, function, RoutineText.Function) });
-        await Assert.That(await RunAsync(function, static parameter => parameter.Name is "price" ? "10" : string.Empty)).StartsWith(isNative ? "30" : "12");
+        await Assert.That(await RunAsync(function, static parameter => parameter.Name.TrimStart('@') is "price" ? "10" : string.Empty)).StartsWith(isNative ? "30" : "12");
         if (isNative)
         {
             await Assert.That(await RunAsync(function, static parameter => parameter.Name is "label" ? "y" : "2")).StartsWith("4");
@@ -57,7 +57,7 @@ public sealed class RoutineCallTests
         {
             var details = await ObjectDetails.ReadAsync(session, item, CancellationToken.None);
             var rows = await ScriptRows.RunAsync(session, RoutineCall.Write(session.Dialect, details.Routine!, values), CancellationToken.None);
-            return rows.Rows.Length == 0 ? string.Empty : CellText.Format(rows.Rows[0][0]);
+            return rows[0].Rows.Length == 0 ? string.Empty : CellText.Format(rows[0].Rows[0][0]);
         }
     });
 
@@ -74,13 +74,43 @@ public sealed class RoutineCallTests
         await Assert.That(RoutineCall.CanRun(routine with { Returns = "trigger" })).IsFalse();
     }
 
+    /// <summary>Verifies that a procedure shows the rows that it returns and the values of its output parameters.</summary>
+    /// <param name="source">Source name.</param>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [MethodDataSource(typeof(DesignSource), nameof(DesignSource.All))]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RowsAndOutputValuesAreKept(string source) => DesignSource.OpenAsync(source, static async (session, schema) =>
+    {
+        const string name = "both";
+        var isServer = session.Dialect == SqlDialects.SqlServer;
+        if (!isServer && session.Dialect != SqlDialects.MySql)
+        {
+            return;
+        }
+
+        var item = new CatalogItem(CatalogKind.Routine, name, schema, RoutineText.Procedure) { Subtype = RoutineText.Procedure };
+        var relation = session.Dialect.Relation(item);
+        _ = await session.ExecuteAsync(
+            isServer
+                ? $"CREATE PROCEDURE {relation} @total int OUTPUT AS BEGIN SELECT 1 AS id UNION ALL SELECT 2; PRINT 'Two rows'; SET @total = 7; END"
+                : $"CREATE PROCEDURE {relation} (OUT total int) BEGIN SELECT 1 AS id UNION ALL SELECT 2; SET total = 7; END",
+            CancellationToken.None);
+        var details = await ObjectDetails.ReadAsync(session, item, CancellationToken.None);
+        var results = await ScriptRows.RunAsync(session, RoutineCall.Write(session.Dialect, details.Routine!, static _ => string.Empty), CancellationToken.None);
+        await Assert.That(results.Count).IsEqualTo(1 + 1);
+        await Assert.That(results[0].Rows.Length).IsEqualTo(1 + 1);
+        await Assert.That(CellText.Format(results[1].Rows[0][0])).IsEqualTo("7");
+        await Assert.That($"{results[0].Message}{results[1].Message}").IsEqualTo(isServer ? "Two rows" : string.Empty);
+    });
+
     /// <summary>Verifies that only the first rows of a large result are kept.</summary>
     /// <returns>Completion of the test.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task LargeResultsAreCut() => DesignSource.OpenAsync(DesignSource.Native, static async (session, _) =>
     {
-        var rows = await ScriptRows.RunAsync(session, "SELECT * FROM range(5000)", CancellationToken.None);
+        var rows = (await ScriptRows.RunAsync(session, "SELECT * FROM range(5000)", CancellationToken.None))[0];
         await Assert.That((rows.Rows.Length, rows.IsComplete)).IsEqualTo((ScriptRows.Limit, false));
     });
 

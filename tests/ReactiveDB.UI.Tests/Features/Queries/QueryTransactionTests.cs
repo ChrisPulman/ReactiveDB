@@ -28,6 +28,9 @@ public sealed class QueryTransactionTests
     /// <summary>Button that undoes the changes.</summary>
     private const string RollBack = "Roll back";
 
+    /// <summary>Statement that fails.</summary>
+    private const string Mistake = "INSERT INTO missing VALUES (1)";
+
     /// <summary>Time after which a live query would have started.</summary>
     private static readonly TimeSpan Pause = TimeSpan.FromSeconds(1);
 
@@ -61,7 +64,7 @@ public sealed class QueryTransactionTests
         {
             _ = await window.ExecuteAsync(Change);
             await Assert.That(Offers(window, Commit)).IsTrue();
-            _ = await window.ExecuteAsync("INSERT INTO missing VALUES (1)");
+            _ = await window.ExecuteAsync(Mistake);
             await Interface.UntilAsync(() => Offers(window, RollBack));
             await Assert.That(Offers(window, Commit)).IsFalse();
             await Assert.That(window.Shows("can only be undone")).IsTrue();
@@ -70,12 +73,69 @@ public sealed class QueryTransactionTests
 
             // Returning to a savepoint repairs the transaction.
             _ = await window.ExecuteAsync("BEGIN; UPDATE items SET name = 'c' WHERE id = 1; SAVEPOINT one");
-            _ = await window.ExecuteAsync("INSERT INTO missing VALUES (1)");
+            _ = await window.ExecuteAsync(Mistake);
             _ = await window.ExecuteAsync("ROLLBACK TO SAVEPOINT one");
             await Interface.UntilAsync(() => Offers(window, Commit));
             Interface.Click(window.Query, Commit);
             await Interface.UntilAsync(() => window.IsFinished && !window.Query.InTransaction);
             await Assert.That(await window.ExecuteAsync("SELECT name FROM items")).IsEqualTo("c");
+        });
+    }
+
+    /// <summary>SQL Server keeps an open transaction after most failures, and ends it itself when a value cannot be converted. The buttons follow what it does.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ServerEndsTransaction()
+    {
+        await using var scope = await Servers.TryOpenAsync(Servers.SqlServer);
+        if (scope is null)
+        {
+            return;
+        }
+
+        await QueryWindow.RunAsync(Servers.SqlServer, Items, static async window =>
+        {
+            const string name = "SELECT name FROM items";
+            _ = await window.ExecuteAsync(Change);
+            _ = await window.ExecuteAsync(Mistake);
+            await QuietAsync(window);
+            await Assert.That(Offers(window, Commit)).IsTrue();
+            var changed = await window.ExecuteAsync(name);
+            _ = await window.ExecuteAsync("SELECT CONVERT(int, 'x')");
+            await Interface.UntilAsync(() => window.IsFinished && !window.Query.InTransaction);
+            await Assert.That(Offers(window, Commit)).IsFalse();
+            await Assert.That(await window.ExecuteAsync(name)).IsNotEqualTo(changed);
+
+            // A failed statement of a transaction that ends with every failure undoes the changes before it.
+            _ = await window.ExecuteAsync($"SET XACT_ABORT ON; {Change}");
+            _ = await window.ExecuteAsync("INSERT INTO items VALUES (1, 'a name that is much too long for this column')");
+            await Interface.UntilAsync(() => window.IsFinished && !window.Query.InTransaction);
+            await Assert.That(await window.ExecuteAsync(name)).IsNotEqualTo(changed);
+        });
+    }
+
+    /// <summary>Names of tables and columns with brackets and spaces run in an editor, also after GO and in a transaction with a new table.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task DefinitionsBelongToTheTransaction()
+    {
+        await using var scope = await Servers.TryOpenAsync(Servers.SqlServer);
+        if (scope is null)
+        {
+            return;
+        }
+
+        await QueryWindow.RunAsync(Servers.SqlServer, Items, static async window =>
+        {
+            const string table = "[odd ]] name].[a table]";
+            const string all = $"SELECT * FROM {table}";
+            _ = await window.ExecuteAsync($"BEGIN TRANSACTION\nGO\nCREATE SCHEMA [odd ]] name]\nGO\nCREATE TABLE {table} ([the ]] id] int)\nGO\nINSERT INTO {table} VALUES (7)");
+            await Assert.That($"{await window.ExecuteAsync(all)}").IsEqualTo("7");
+            await Assert.That(Offers(window, Commit)).IsTrue();
+            Interface.Click(window.Query, RollBack);
+            await Interface.UntilAsync(() => window.IsFinished && !window.Query.InTransaction);
+            _ = await window.ExecuteAsync(all);
+            await Assert.That(window.Query.Current!.Phase.Value).IsEqualTo(RunPhase.Failed);
         });
     }
 

@@ -31,6 +31,9 @@ public sealed class CatalogReferenceTests
     /// <summary>Schema that PostgreSQL uses for new tables.</summary>
     private const string PublicSchema = "public";
 
+    /// <summary>Schema that SQL Server uses for new tables.</summary>
+    private const string DefaultSchema = "dbo";
+
     /// <summary>Most queries that one definition may need.</summary>
     private const int MostQueries = 24;
 
@@ -113,6 +116,28 @@ public sealed class CatalogReferenceTests
         }
     }
 
+    /// <summary>SQL Server lists direct and indirect references, and those of other schemas.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ListsSqlServerReferences()
+    {
+        const string other = """
+            GO
+            CREATE SCHEMA app
+            GO
+            CREATE TABLE app.region (id INTEGER PRIMARY KEY, main_region INTEGER REFERENCES dbo.region (id));
+            """;
+        await using var server = await CatalogServer.OpenSqlServerAsync($"{Script}\n{other}");
+        if (server is null)
+        {
+            return;
+        }
+
+        await CheckAsync(server.Session.Catalog, DefaultSchema, "region, city, person, visit");
+        var own = await server.Session.Catalog.DescribeAsync(new(CatalogKind.Table, Region, "app"), CancellationToken.None);
+        await Assert.That(own.ReferencedBy).IsEmpty();
+    }
+
     /// <summary>The number of queries does not grow with the number of references.</summary>
     /// <param name="count">Referring tables.</param>
     /// <returns>Test completion.</returns>
@@ -151,6 +176,13 @@ public sealed class CatalogReferenceTests
         {
             var query = new CountingQuery(CatalogRecord.From(mySql.Session.Database));
             await CheckCountAsync(MySqlCatalog.Create(query.RunAsync), new(CatalogKind.Table, Region, mySql.Name), query, count);
+        }
+
+        await using var sqlServer = await CatalogServer.OpenSqlServerAsync(script.ToString());
+        if (sqlServer is not null)
+        {
+            var query = new CountingQuery(CatalogRecord.From(sqlServer.Session.Database));
+            await CheckCountAsync(SqlServerCatalog.Create(query.RunAsync), new(CatalogKind.Table, Region, DefaultSchema), query, count);
         }
     }
 

@@ -137,23 +137,30 @@ public sealed class ComparisonTests
     /// <returns>Completion of the test.</returns>
     [Test]
     [MethodDataSource(typeof(DesignSource), nameof(DesignSource.All))]
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public async Task DescriptionsAreCopied(string engine)
     {
-        if (!Servers.IsAvailable(Servers.PostgreSql))
+        (string Name, string Sql)[] servers =
+        [
+            (Servers.PostgreSql, "COMMENT ON COLUMN {0}.note IS 'It''s free'"),
+            (Servers.SqlServer, "EXEC sp_addextendedproperty N'MS_Description', N'It''s free', N'SCHEMA', N'dbo', N'TABLE', N'orders', N'COLUMN', N'note'"),
+        ];
+        foreach (var server in servers)
         {
-            return;
-        }
+            if (!Servers.IsAvailable(server.Name))
+            {
+                continue;
+            }
 
-        await DesignSource.OpenAsync(Servers.PostgreSql, (source, sourceSchema) => DesignSource.OpenAsync(engine, async (target, schema) =>
-        {
-            await RunAsync(source, sourceSchema, "CREATE TABLE {0}(id INTEGER PRIMARY KEY, note VARCHAR(20)); COMMENT ON COLUMN {0}.note IS 'It''s free'", Orders);
-            var (from, to) = (Side(source, sourceSchema), Side(target, schema));
-            await RequireChangeAsync(from, to, DifferenceKind.Missing, 1);
-            await RequireSameAsync(from, to);
-            var copy = await target.DescribeAsync(new(CatalogKind.Table, Orders, schema), CancellationToken.None);
-            await Assert.That(copy.Column("note")!.Comment ?? string.Empty).IsEqualTo((target.Dialect.Features & DialectFeatures.Comments) == 0 ? string.Empty : "It's free");
-        }));
+            await DesignSource.OpenAsync(server.Name, (source, sourceSchema) => DesignSource.OpenAsync(engine, async (target, schema) =>
+            {
+                await RunAsync(source, sourceSchema, $"CREATE TABLE {{0}}(id INTEGER PRIMARY KEY, note VARCHAR(20)); {server.Sql}", Orders);
+                var (from, to) = (Side(source, sourceSchema), Side(target, schema));
+                await RequireChangeAsync(from, to, DifferenceKind.Missing, 1);
+                await RequireSameAsync(from, to);
+                var copy = await target.DescribeAsync(new(CatalogKind.Table, Orders, schema), CancellationToken.None);
+                await Assert.That(copy.Column("note")!.Comment ?? string.Empty).IsEqualTo((target.Dialect.Features & DialectFeatures.Comments) == 0 ? string.Empty : "It's free");
+            }));
+        }
     }
 
     /// <summary>Verifies that views and triggers are compared, created in their order, changed and removed.</summary>
@@ -246,8 +253,8 @@ public sealed class ComparisonTests
             var stored = await target.DescribeAsync(new(CatalogKind.Table, members, targetSchema), CancellationToken.None);
             if (stored.Indexes.Count == 0)
             {
-                // MySQL has no indexes on some of the rows.
-                await Assert.That(first is Servers.MySql || second is Servers.MySql).IsTrue();
+                // MySQL has no indexes on some of the rows, and SQL Server none on a changed text.
+                await Assert.That(first is Servers.MySql or Servers.SqlServer || second is Servers.MySql or Servers.SqlServer).IsTrue();
                 return;
             }
 

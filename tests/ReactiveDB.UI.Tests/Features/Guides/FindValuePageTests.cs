@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using ReactiveDB.UI.Features.Guides;
 using ReactiveDB.UI.State;
+using ReactiveDB.UI.Tests.Data;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
 
@@ -118,6 +119,26 @@ public sealed class FindValuePageTests
         Interface.Press(view, PhysicalKey.Enter);
         await page.Working;
         await Assert.That(GuidePages.Texts(page.View)).Contains($"{City} was found in");
+    });
+
+    /// <summary>A table that cannot be read is not counted as searched.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task TellsWhatWasNotSearched() => Interface.RunAsync(static async view =>
+    {
+        await using var scope = await Servers.OpenAsync(Servers.Sqlite);
+        const string script = """
+            CREATE TABLE first(name TEXT);
+            CREATE TABLE broken(id INTEGER); INSERT INTO broken VALUES (-9223372036854775807 - 1); ALTER TABLE broken ADD COLUMN size AS (abs(id))
+            """;
+        _ = await scope.Session.ExecuteAsync(script, default);
+        await view.Shell.Sources.AddAsync(scope.Session, null);
+        var page = await OpenAsync(view);
+        Interface.Type(view, "x");
+        Interface.Click(view, "Find");
+        await page.Working;
+        await Assert.That(GuidePages.Texts(page.View)).Contains("x was not found in 1 table. 1 table could not be searched.");
     });
 
     /// <summary>Escape stops the answer and hides the rows of the earlier one, and F5 starts it again.</summary>

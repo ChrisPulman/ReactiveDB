@@ -16,6 +16,9 @@ internal static class DialectValues
     /// <summary>Exact number.</summary>
     private const decimal Exact = 12345678.9012M;
 
+    /// <summary>The same number with the ten places that SQL Server returns for a column with ten places.</summary>
+    private const decimal Padded = 12345678.9012000000M;
+
     /// <summary>Number that no binary fraction holds exactly.</summary>
     private const double Tenth = 0.1;
 
@@ -49,6 +52,15 @@ internal static class DialectValues
     /// <summary>Declared type of approximate numbers in PostgreSQL.</summary>
     private const string PreciseType = "double precision";
 
+    /// <summary>Text with a limit on every server.</summary>
+    private const string ShortText = "varchar(200)";
+
+    /// <summary>Long number on every server.</summary>
+    private const string ServerLong = "bigint";
+
+    /// <summary>Number of MySQL with single and of SQL Server with double precision.</summary>
+    private const string ServerFloat = "float";
+
     /// <summary>Structured document.</summary>
     private const string Document = """{"a": [1, "it's"]}""";
 
@@ -60,6 +72,12 @@ internal static class DialectValues
 
     /// <summary>Point in time.</summary>
     private static readonly DateTimeOffset Instant = new(Moment, TimeSpan.Zero);
+
+    /// <summary>The same instant in another time zone.</summary>
+    private static readonly DateTimeOffset Western = Instant.ToOffset(TimeSpan.FromHours(-5));
+
+    /// <summary>Day and time without parts of a millisecond.</summary>
+    private static readonly DateTime Rounded = Moment.AddMicroseconds(-456);
 
     /// <summary>Unique identifier.</summary>
     private static readonly Guid Identifier = new("0f8fad5b-d9cb-469f-a165-70867728950e");
@@ -75,7 +93,8 @@ internal static class DialectValues
         DialectEngine.Native => Native(),
         DialectEngine.Sqlite => Sqlite(),
         DialectEngine.PostgreSql => PostgreSql(),
-        _ => MySql(),
+        DialectEngine.MySql => MySql(),
+        _ => SqlServer(),
     };
 
     /// <summary>Lists the values of the ReactiveDB engine.</summary>
@@ -104,7 +123,7 @@ internal static class DialectValues
     /// <returns>The values.</returns>
     private static (string Type, object Value)[] PostgreSql() =>
     [
-        ("text", Difficult), ("varchar(200)", Difficult), ("smallint", short.MinValue), ("integer", int.MinValue), ("bigint", long.MinValue), ("numeric(18,4)", Exact), (PreciseType, Tenth),
+        ("text", Difficult), (ShortText, Difficult), ("smallint", short.MinValue), ("integer", int.MinValue), (ServerLong, long.MinValue), ("numeric(18,4)", Exact), (PreciseType, Tenth),
         (PreciseType, Huge), (PreciseType, double.NegativeInfinity), ("real", (float)Tenth), ("boolean", true), ("date", DateOnly.FromDateTime(Moment)), ("date", DateOnly.MaxValue),
         ("time", TimeOnly.FromDateTime(Moment)), ("timestamp", Moment), ("timestamp", DateTime.MinValue), ("timestamptz", Instant), ("timestamptz", DateTime.SpecifyKind(Moment, DateTimeKind.Utc)),
         ("uuid", Identifier), ("bytea", Bytes), ("interval", -Duration), ("jsonb", Document), ("json", """{"a": 1}"""), ("integer[]", new[] { 0, 1 }),
@@ -115,9 +134,23 @@ internal static class DialectValues
     /// <returns>The values.</returns>
     private static (string Type, object Value)[] MySql() =>
     [
-        ("text", Difficult), ("varchar(200)", Difficult), ("int", int.MinValue), ("bigint", long.MinValue), ("bigint unsigned", ulong.MaxValue), ("decimal(18,4)", Exact), ("double", Tenth),
-        ("double", Huge), ("float", (float)Tenth), ("boolean", true), ("date", DateOnly.FromDateTime(Moment)), ("datetime(6)", Moment), ("time(6)", -Duration),
+        ("text", Difficult), (ShortText, Difficult), ("int", int.MinValue), (ServerLong, long.MinValue), ("bigint unsigned", ulong.MaxValue), ("decimal(18,4)", Exact), ("double", Tenth),
+        ("double", Huge), (ServerFloat, (float)Tenth), ("boolean", true), ("date", DateOnly.FromDateTime(Moment)), ("datetime(6)", Moment), ("time(6)", -Duration),
         ("time(6)", TimeSpan.FromDays(1) + Duration),
         ("char(36)", Identifier), ("blob", Bytes), ("json", Document),
+    ];
+
+    /// <summary>Lists the values of SQL Server.</summary>
+    /// <returns>The values.</returns>
+    private static (string Type, object Value)[] SqlServer() =>
+    [
+        ("nvarchar(200)", Difficult), (ShortText, "it's plain \\\n[text]"), ("nvarchar(max)", Difficult), ("tinyint", byte.MaxValue), ("smallint", short.MinValue), ("int", int.MinValue),
+        (ServerLong, long.MinValue), ("decimal(18,4)", Exact), ("decimal(38,10)", -Padded), ("money", Exact), (ServerFloat, Tenth), (ServerFloat, Huge), ("real", (float)Tenth), ("bit", true),
+        ("date", DateOnly.FromDateTime(Moment)), ("date", DateOnly.MaxValue), ("time(7)", TimeOnly.FromDateTime(Moment)), ("datetime2(7)", Moment), ("datetime2(7)", DateTime.MinValue),
+        ("datetime2(3)", Rounded),
+        ("datetime", new DateTime(2024, 2, 29, 23, 59, 58, 123, DateTimeKind.Unspecified)),
+        ("smalldatetime", new DateTime(2024, 2, 29, 23, 59, 0, DateTimeKind.Unspecified)),
+        ("datetimeoffset(7)", Instant), ("datetimeoffset(7)", Western), ("uniqueidentifier", Identifier), ("varbinary(max)", Bytes), ("binary(5)", Bytes),
+        ("xml", "<a>1</a>"),
     ];
 }

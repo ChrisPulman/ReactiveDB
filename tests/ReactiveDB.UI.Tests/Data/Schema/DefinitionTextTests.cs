@@ -49,6 +49,46 @@ public sealed class DefinitionTextTests
         await Assert.That(new IndexText("CREATE INDEX i ON t (a)").Filter).IsNull();
     }
 
+    /// <summary>The order of index parts comes from the statement, also after columns got another name.</summary>
+    /// <param name="definition">Stored statement.</param>
+    /// <param name="parts">Parts of the model, separated by bars.</param>
+    /// <param name="expected">Parts with their order, separated by bars.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("CREATE INDEX [a (b)] ON [t] ([new, ]] name] DESC, [id]) INCLUDE ([size]) WHERE [size]>(5)", "old|id", "old|id")]
+    [Arguments("CREATE INDEX [a (b)] ON [t] ([old] DESC, [a, ]] b] DESC, [id]) INCLUDE ([size])", "new|id|a, ] b", "new DESC|id|a, ] b DESC")]
+    [Arguments("CREATE INDEX i ON s.t USING btree (lower((old)::text) DESC NULLS LAST, id DESC)", "lower(new::text)|id ASC", "lower(new::text) DESC NULLS LAST|id ASC")]
+    [Arguments("CREATE INDEX i ON `t` (`old`, `id`)", "new|id DESC", "new|id DESC")]
+    [Arguments("CREATE CLUSTERED COLUMNSTORE INDEX i ON [t]", "id", "id")]
+    public async Task ReadsOrder(string definition, string parts, string expected)
+    {
+        var index = new IndexModel("i", false, parts.Split('|'), Definition: definition);
+        var renamed = new SqlRename(new Dictionary<string, string>(StringComparer.Ordinal) { ["old"] = "new" }, static name => name);
+        await Assert.That(string.Join('|', IndexOrder.Read(index, renamed))).IsEqualTo(expected);
+    }
+
+    /// <summary>A part whose order is removed says so, because it would get the stored order again.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RemovesOrder()
+    {
+        var index = new IndexModel("i", false, ["a", "b"], Definition: "CREATE INDEX i ON t (a DESC, b)");
+        await Assert.That(string.Join('|', IndexOrder.Change(index, ["b", "a", "c DESC"]))).IsEqualTo("b|a ASC|c DESC");
+        await Assert.That(string.Join('|', IndexOrder.Change(index, ["a DESC"]))).IsEqualTo("a DESC");
+        await Assert.That(string.Join('|', IndexOrder.Change(null, ["a"]))).IsEqualTo("a");
+        await Assert.That(string.Join('|', IndexOrder.Read(index with { Parts = IndexOrder.Change(index, ["a"]) }))).IsEqualTo("a ASC");
+    }
+
+    /// <summary>Additional columns are copied up to the parenthesis that closes their list.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ReadsAdditionalColumns()
+    {
+        await Assert.That(IndexPart.Included("CREATE INDEX [INCLUDE] ON [t] ([a]) INCLUDE ([a ) b], [c]) WHERE [a]>(5)")).IsEqualTo(" INCLUDE ([a ) b], [c])");
+        await Assert.That(IndexPart.Included("CREATE INDEX i ON t (include)")).IsEmpty();
+        await Assert.That(IndexPart.Included(null)).IsEmpty();
+    }
+
     /// <summary>Triggers state when they run.</summary>
     /// <param name="sql">Stored statement.</param>
     /// <param name="expected">Expected event.</param>

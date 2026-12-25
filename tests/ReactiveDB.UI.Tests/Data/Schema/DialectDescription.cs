@@ -10,7 +10,7 @@ namespace ReactiveDB.UI.Tests.Data.Schema;
 internal static class DialectDescription
 {
     /// <summary>Text that catalogs add to expressions.</summary>
-    private static readonly string[] Additions = ["::numeric", "::character varying", "::text", "_utf8mb4", "(", ")", "`", "\"", " "];
+    private static readonly string[] Additions = ["::numeric", "::character varying", "::text", "_utf8mb4", "(", ")", "[", "]", "`", "\"", " "];
 
     /// <summary>Describes a table.</summary>
     /// <param name="source">Source.</param>

@@ -5,6 +5,7 @@
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Features.Guides;
 using ReactiveDB.UI.State;
+using ReactiveDB.UI.Tests.Data;
 using ReactiveDB.UI.Tests.Data.Guides;
 
 namespace ReactiveDB.UI.Tests.Features.Guides;
@@ -118,9 +119,9 @@ public sealed class ChangeTaskTests
             }
         }
 
-        var before = sample.IsUndone && change.Receiver is null ? await shop.RunAsync(sample.Read) : string.Empty;
+        var before = sample.IsUndone && change.Receiver is null ? await shop.RunAsync(ServerSql.For(adapter, sample.Read)) : string.Empty;
         _ = await ChangeRunner.ApplyAsync(shop.Session, change, Description, CancellationToken.None);
-        var after = sample.Case.Cut(await shop.RunAsync(sample.Read));
+        var after = sample.Case.Cut(await shop.RunAsync(ServerSql.For(adapter, sample.Read)));
         return after == sample.After ? await UndoAsync(shop, sample, change, before) : $"left {after}\n  instead of {sample.After}\n  {change.Sql}";
     }
 

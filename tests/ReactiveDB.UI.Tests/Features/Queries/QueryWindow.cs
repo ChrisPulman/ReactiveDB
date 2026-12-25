@@ -71,11 +71,12 @@ internal sealed record QueryWindow(MainView View, QueryPage Page)
     }
 
     /// <summary>Writes a script and presses a key.</summary>
-    /// <param name="sql">Script. A vertical bar marks the caret.</param>
+    /// <param name="sql">Script in the words that the other servers share. A vertical bar marks the caret.</param>
     /// <param name="key">Key.</param>
     /// <param name="modifiers">Modifiers.</param>
     internal void Press(string sql, PhysicalKey key, RawInputModifiers modifiers = RawInputModifiers.None)
     {
+        sql = ServerSql.For(Page.Session.Adapter, sql);
         var caret = sql.IndexOf('|', StringComparison.Ordinal);
         Page.Sql = caret < 0 ? sql : sql.Remove(caret, 1);
         if (caret >= 0)

@@ -95,23 +95,31 @@ internal sealed class GuideShop : IAsyncDisposable
     /// <returns>The shop.</returns>
     internal static async Task<GuideShop> OpenAsync(string adapter, string? script = null)
     {
-        var scope = adapter is GuideSources.Native ? null : await Servers.OpenAsync(adapter);
-        var session = scope?.Session ?? (IDataSession)new NativeSession(NativeStore.CreateMemory(null), "guides", "memory");
         var (moment, document, coordinate) = adapter switch
         {
             GuideSources.Native => (TimestampType, "JSON", "DOUBLE"),
             Servers.PostgreSql => (TimestampType, "JSONB", Precise),
             Servers.MySql => (DateTimeType, "JSON", Precise),
+            Servers.SqlServer => ("DATETIME2(0)", "NVARCHAR(MAX)", Precise),
             _ => (DateTimeType, "TEXT", Precise),
         };
+        var scope = adapter is GuideSources.Native ? null : await Servers.OpenAsync(adapter);
+        var shop = new GuideShop(scope?.Session ?? (IDataSession)new NativeSession(NativeStore.CreateMemory(null), "guides", "memory"), scope, []);
         var sql = (script ?? (scope is null ? $"{Script}\n{Shapes}" : Script))
             .Replace("MOMENT", moment, StringComparison.Ordinal)
             .Replace("DOCUMENT", document, StringComparison.Ordinal)
             .Replace("COORDINATE", coordinate, StringComparison.Ordinal);
-        _ = await session.ExecuteAsync(sql, CancellationToken.None);
-        var shop = new GuideShop(session, scope, []);
-        await shop.ReloadAsync();
-        return shop;
+        try
+        {
+            _ = await shop.Session.ExecuteAsync(ServerSql.For(adapter, sql), CancellationToken.None);
+            await shop.ReloadAsync();
+            return shop;
+        }
+        catch
+        {
+            await shop.DisposeAsync();
+            throw;
+        }
     }
 
     /// <summary>Creates the sample shop of the application, which only ReactiveDB can hold.</summary>

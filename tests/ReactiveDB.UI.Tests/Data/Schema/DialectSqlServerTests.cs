@@ -7,7 +7,7 @@ using ReactiveDB.UI.Data.Schema;
 
 namespace ReactiveDB.UI.Tests.Data.Schema;
 
-/// <summary>Checks the statements for SQL Server, which these tests cannot run.</summary>
+/// <summary>Checks the statements for SQL Server without a server.</summary>
 public sealed class DialectSqlServerTests
 {
     /// <summary>Schema of the tests.</summary>
@@ -30,6 +30,9 @@ public sealed class DialectSqlServerTests
 
     /// <summary>Table name with a closing bracket.</summary>
     private const string Items = "odd ]items";
+
+    /// <summary>Statement that gives a routine another name.</summary>
+    private const string Renamed = "EXEC sp_rename N'[dbo].[twice]', N'tw ice', N'OBJECT';";
 
     /// <summary>Rows to skip.</summary>
     private const long Offset = 20;
@@ -191,6 +194,35 @@ public sealed class DialectSqlServerTests
         var procedure = new CatalogItem(CatalogKind.Routine, "clean", Schema, "SQL_STORED_PROCEDURE");
         await Assert.That(SqlDialects.SqlServer.Drop(procedure).Sql).IsEqualTo("DROP PROCEDURE [dbo].[clean]");
         await Assert.That(SqlDialects.SqlServer.Drop(new(CatalogKind.Index, "ix", Schema) { Owner = "items" }).Sql).IsEqualTo("DROP INDEX [ix] ON [dbo].[items]");
+    }
+
+    /// <summary>Functions and procedures change in place, which keeps their rights, unless the server cannot turn one form into the other.</summary>
+    /// <param name="stored">Stored statement.</param>
+    /// <param name="statement">New statement.</param>
+    /// <param name="expected">Script in one line.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(
+        "create proc dbo.twice @returns int as select 1",
+        "/* a */ create proc dbo.[tw ice] @returns int as select 2",
+        $"{Renamed} EXEC(N'/* a */ CREATE OR ALTER proc dbo.[tw ice] @returns int as select 2');")]
+    [Arguments(
+        "CREATE FUNCTION twice() RETURNS int AS x",
+        "/* b */ CREATE OR ALTER FUNCTION twice() RETURNS money AS y",
+        $"{Renamed} EXEC(N'/* b */ CREATE OR ALTER FUNCTION twice() RETURNS money AS y');")]
+    [Arguments("CREATE FUNCTION twice() RETURNS TABLE AS x", "ALTER FUNCTION twice() RETURNS TABLE AS y", $"{Renamed} EXEC(N'ALTER FUNCTION twice() RETURNS TABLE AS y');")]
+    [Arguments(
+        "CREATE FUNCTION twice() RETURNS @r TABLE (a int) AS x",
+        "CREATE FUNCTION twice() RETURNS TABLE AS y",
+        "DROP FUNCTION [dbo].[twice]; EXEC(N'CREATE FUNCTION twice() RETURNS TABLE AS y');")]
+    [Arguments("CREATE FUNCTION twice() RETURNS int AS x", "CREATE PROCEDURE twice AS y", "DROP FUNCTION [dbo].[twice]; EXEC(N'CREATE PROCEDURE twice AS y');")]
+    [Arguments("CREATE FUNCTION twice() RETURNS int AS x", "CREATE FUNCTION twice() RETURNS int AS x;", "")]
+    public async Task RoutinesChangeInPlace(string stored, string statement, string expected)
+    {
+        var item = new CatalogItem(CatalogKind.Routine, "twice", Schema);
+        var before = new SchemaObject(item) { Definition = stored };
+        var steps = SqlDialects.SqlServer.Alter(before, new(item with { Name = "tw ice" }) { Definition = statement });
+        await Assert.That(string.Join(' ', Array.ConvertAll([.. steps], static step => $"{step.Sql};"))).IsEqualTo(expected);
     }
 
     /// <summary>Joins steps.</summary>

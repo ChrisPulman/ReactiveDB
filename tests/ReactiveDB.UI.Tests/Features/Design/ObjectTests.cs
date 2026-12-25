@@ -66,6 +66,9 @@ public sealed class ObjectTests
     /// <summary>Button that deletes a table.</summary>
     private const string DeleteTable = "Delete table";
 
+    /// <summary>Added trigger.</summary>
+    private const string Touched = "customers_touched";
+
     /// <summary>Tables of the tests.</summary>
     private const string Script = """
         CREATE TABLE customers(id INTEGER PRIMARY KEY, name VARCHAR NOT NULL, city VARCHAR);
@@ -262,7 +265,8 @@ public sealed class ObjectTests
         foreach (var command in view.Shell.Commands.All)
         {
             var title = command.TitleOf(target);
-            if ((command.Places & CommandPlaces.PageMenu) != 0 && command.IsReady(target) && (title.EndsWith(" view…", StringComparison.Ordinal) || title.Contains(" table", StringComparison.Ordinal)))
+            var isSaving = title.EndsWith(" view…", StringComparison.Ordinal) || title.Contains(" table", StringComparison.Ordinal);
+            if (isSaving && (command.Places & CommandPlaces.PageMenu) != 0 && command.IsReady(target))
             {
                 saving.Add(title);
             }
@@ -412,14 +416,43 @@ public sealed class ObjectTests
             await DesignWindow.AcceptAsync(view, "Create function");
             await DesignWindow.RunAsync(view, "new-trigger", session, table);
             dialog = await DesignWindow.DialogAsync(view);
-            Interface.Type(view, "customers_touched");
+            Interface.Type(view, Touched);
             var function = $"{session.Dialect.Column(scope.Schema!)}.\"touched\"";
             await Interface.UntilAsync(() => Interface.Find<ComboBox>(dialog, static box => box.IsEditable).ItemCount != 0);
             await Assert.That(Interface.Find<ComboBox>(dialog, static box => box.IsEditable).Text).IsEqualTo(function);
             await DesignWindow.AcceptAsync(view, "Add trigger");
-            await Assert.That((await session.DescribeAsync(table, CancellationToken.None)).Triggers[0].Name).IsEqualTo("customers_touched");
+            await Assert.That((await session.DescribeAsync(table, CancellationToken.None)).Triggers[0].Name).IsEqualTo(Touched);
             await view.Shell.Pages.CloseAsync([.. view.Shell.Pages.Items]);
         }
+    });
+
+    /// <summary>Verifies that a trigger with statements is created from the form and runs.</summary>
+    /// <param name="adapter">Adapter name.</param>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [MethodDataSource(typeof(Servers), nameof(Servers.All))]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task TriggerStatementsRun(string adapter) => Interface.RunAsync(async view =>
+    {
+        if (adapter is Servers.PostgreSql)
+        {
+            // Its triggers run a function instead.
+            return;
+        }
+
+        await using var scope = await Servers.OpenAsync(adapter);
+        var session = await scope.AnotherAsync();
+        _ = await session.ExecuteAsync("CREATE TABLE customers (id INTEGER PRIMARY KEY); CREATE TABLE notes (message VARCHAR(20))", CancellationToken.None);
+        await DesignWindow.AddAsync(view, session);
+        var table = new CatalogItem(CatalogKind.Table, Customers, scope.Schema);
+        await DesignWindow.RunAsync(view, "new-trigger", session, table);
+        var dialog = await DesignWindow.DialogAsync(view);
+        Interface.Type(view, Touched);
+        Field(dialog, "Statements").Text = "INSERT INTO notes (message) VALUES ('it''s new')";
+        await DesignWindow.AcceptAsync(view, "Add trigger");
+        await Assert.That((await session.DescribeAsync(table, CancellationToken.None)).Triggers[0].Name).IsEqualTo(Touched);
+        _ = await session.ExecuteAsync("INSERT INTO customers VALUES (1)", CancellationToken.None);
+        await Assert.That(await SessionReader.TextAsync(session, "SELECT message FROM notes")).IsEqualTo("it's new");
     });
 
     /// <summary>Creates an entry of the main schema.</summary>

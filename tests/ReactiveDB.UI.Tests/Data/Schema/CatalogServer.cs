@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Security.Cryptography;
+using Microsoft.Data.SqlClient;
 using MySqlConnector;
 using Npgsql;
 using ReactiveDB.UI.Data;
@@ -17,6 +18,9 @@ internal sealed class CatalogServer : IAsyncDisposable
 
     /// <summary>Variable holding the MySQL or MariaDB connection string.</summary>
     private const string MySqlVariable = "REACTIVEDB_UI_MYSQL";
+
+    /// <summary>Variable holding the SQL Server connection string.</summary>
+    private const string SqlServerVariable = "REACTIVEDB_UI_SQLSERVER";
 
     /// <summary>Random characters in a database name.</summary>
     private const int NameLength = 12;
@@ -89,6 +93,24 @@ internal sealed class CatalogServer : IAsyncDisposable
         var own = new MySqlConnectionStringBuilder(text) { Database = name }.ConnectionString;
         string[] cleanup = [$"SET FOREIGN_KEY_CHECKS = 0; DROP DATABASE `{name} 2`; DROP DATABASE {name}"];
         return await FillAsync(new(new(ProviderDialect.MySql, own, name, name), name, administrator, cleanup), script.Replace("NAME", name, StringComparison.Ordinal));
+    }
+
+    /// <summary>Creates two SQL Server databases. The second one compares names and text by their bytes.</summary>
+    /// <param name="script">Statements that fill them, in which NAME stands for the common part of their names.</param>
+    /// <returns>The server, or null when none is configured.</returns>
+    internal static async Task<CatalogServer?> OpenSqlServerAsync(string script)
+    {
+        if (Environment.GetEnvironmentVariable(SqlServerVariable) is not { Length: > 0 } text)
+        {
+            return null;
+        }
+
+        var name = UniqueName();
+        var administrator = ProviderDialect.SqlServer.Connect(text);
+        _ = await administrator.ExecuteSqlAsync($"CREATE DATABASE {name}; CREATE DATABASE [{name} ]] 2] COLLATE Latin1_General_BIN2", null, CancellationToken.None);
+        var own = new SqlConnectionStringBuilder(text) { InitialCatalog = name }.ConnectionString;
+        string[] cleanup = [ServerSql.RemoveDatabase(name), ServerSql.RemoveDatabase($"{name} ] 2")];
+        return await FillAsync(new(new(ProviderDialect.SqlServer, own, name, name), name, administrator, cleanup), script.Replace("NAME", name, StringComparison.Ordinal));
     }
 
     /// <summary>Creates a database name.</summary>

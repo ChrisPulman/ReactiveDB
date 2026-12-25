@@ -59,27 +59,16 @@ internal sealed class HubSources : IAsyncDisposable
     internal static async Task<HubSources> CreateAsync(string adapter)
     {
         var sources = new HubSources(await Servers.OpenAsync(adapter));
-        var truth = adapter is Servers.Sqlite ? ("1", "0") : ("true", "false");
-        _ = await SessionReader.TextAsync(sources.Relational, OrdersSql);
-        _ = await SessionReader.TextAsync(
-            sources.Relational,
-            $"""
-            INSERT INTO orders VALUES
-                (1, 1, 10.5, '2026-01-02 03:04:05', 'it''s', {truth.Item1}),
-                (2, 1, 5, '2026-01-03 00:00:00', NULL, {truth.Item2}),
-                (3, 2, 7, '2026-01-04 00:00:00', 'é', {truth.Item1})
-            """);
-        var file = sources._directory.File("customers.csv");
-        await File.WriteAllTextAsync(file, "id,name,region\n1,Ann,n\n2,Bob,s\n");
-        var database = await SourceFactory.OpenDatabaseAsync(sources._directory.File("base.dbrx"), true, CancellationToken.None);
-        _ = await SessionReader.TextAsync(database, "CREATE TABLE regions(code VARCHAR PRIMARY KEY, region VARCHAR); INSERT INTO regions VALUES ('n', 'North'), ('s', 'South')");
-        sources._files.AddRange([database, await SourceFactory.OpenPathAsync(file, CancellationToken.None)]);
-        foreach (var source in (IDataSession[])[.. sources._files, sources.Relational])
+        try
         {
-            await sources.FindAsync(source, null);
+            await sources.FillAsync(adapter);
+            return sources;
         }
-
-        return sources;
+        catch
+        {
+            await sources.DisposeAsync();
+            throw;
+        }
     }
 
     /// <summary>Finds a combined table.</summary>
@@ -120,6 +109,32 @@ internal sealed class HubSources : IAsyncDisposable
         _ = await Relational.ImportAsync("large_copy", new(["id", "name"], [typeof(int), typeof(string)], StoreRows.NumberedAsync(rows)), new Progress<long>(), CancellationToken.None);
         _ = await SessionReader.TextAsync(Relational, "INSERT INTO large SELECT id, name FROM large_copy");
         await FindAsync(Relational, null);
+    }
+
+    /// <summary>Creates the tables and files.</summary>
+    /// <param name="adapter">Relational source.</param>
+    /// <returns>Completion after all of them are open.</returns>
+    private async Task FillAsync(string adapter)
+    {
+        var (yes, no) = adapter is Servers.Sqlite ? ("1", "0") : ("true", "false");
+        _ = await SessionReader.TextAsync(Relational, ServerSql.For(adapter, OrdersSql));
+        var rows = $"""
+            INSERT INTO orders VALUES
+                (1, 1, 10.5, '2026-01-02 03:04:05', 'it''s', {yes}),
+                (2, 1, 5, '2026-01-03 00:00:00', NULL, {no}),
+                (3, 2, 7, '2026-01-04 00:00:00', 'é', {yes})
+            """;
+        _ = await SessionReader.TextAsync(Relational, ServerSql.For(adapter, rows));
+        var file = _directory.File("customers.csv");
+        await File.WriteAllTextAsync(file, "id,name,region\n1,Ann,n\n2,Bob,s\n");
+        var database = await SourceFactory.OpenDatabaseAsync(_directory.File("base.dbrx"), true, CancellationToken.None);
+        _files.Add(database);
+        _ = await SessionReader.TextAsync(database, "CREATE TABLE regions(code VARCHAR PRIMARY KEY, region VARCHAR); INSERT INTO regions VALUES ('n', 'North'), ('s', 'South')");
+        _files.Add(await SourceFactory.OpenPathAsync(file, CancellationToken.None));
+        foreach (var source in (IDataSession[])[.. _files, Relational])
+        {
+            await FindAsync(source, null);
+        }
     }
 
     /// <summary>Remembers the tables of a source.</summary>

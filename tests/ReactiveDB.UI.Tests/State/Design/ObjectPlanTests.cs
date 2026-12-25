@@ -30,6 +30,9 @@ public sealed class ObjectPlanTests
     /// <summary>Name of the sequence.</summary>
     private const string Numbers = "invoice_numbers";
 
+    /// <summary>Table with a condition, a default and a trigger.</summary>
+    private const string Visits = "visits";
+
     /// <summary>Column of the index.</summary>
     private const string City = "city";
 
@@ -61,7 +64,7 @@ public sealed class ObjectPlanTests
         await Assert.That((await session.DescribeAsync(new(CatalogKind.Table, Orders, schema), CancellationToken.None)).ForeignKeys).IsEmpty();
     });
 
-    /// <summary>Verifies that the key of a numbered column can be deleted, which also stops the numbers.</summary>
+    /// <summary>Verifies that the key of a numbered column can be deleted, which also stops the numbers unless the server cannot do that.</summary>
     /// <param name="source">Engine.</param>
     /// <returns>Completion of the test.</returns>
     [Test]
@@ -77,7 +80,7 @@ public sealed class ObjectPlanTests
         await DesignRun.RunAsync(session, plan.Steps, null, CancellationToken.None);
         table = await session.DescribeAsync(design.Current.Item, CancellationToken.None);
         await Assert.That(table.Keys).IsEmpty();
-        await Assert.That(table.Columns[0].IsIdentity).IsFalse();
+        await Assert.That(table.Columns[0].IsIdentity).IsEqualTo(session.Dialect == SqlDialects.SqlServer);
     });
 
     /// <summary>Verifies that rows nobody counted yet are not reported as missing before a schema is deleted.</summary>
@@ -98,6 +101,40 @@ public sealed class ObjectPlanTests
         await Assert.That(plan.LosesData).IsTrue();
         await Assert.That(plan.Text).StartsWith($"{schema} has 2 tables with ");
         await Assert.That(plan.Text).DoesNotContain(" 0 rows");
+    });
+
+    /// <summary>Verifies that a schema is deleted with everything in it, although its entries need each other and another schema refers to it.</summary>
+    /// <param name="source">Engine.</param>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [MethodDataSource(typeof(DesignSource), nameof(DesignSource.All))]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task SchemasAreDeletedWithTheirEntries(string source) => DesignSource.OpenAsync(source, static async (session, schema) =>
+    {
+        if (schema is null || (session.Dialect.Features & DialectFeatures.Schemas) == 0)
+        {
+            return;
+        }
+
+        const string guests = "guests";
+        var old = session.Dialect == SqlDialects.Native ? "old_things" : $"{schema} ] old";
+        await DesignRun.RunAsync(session, session.Dialect.Create(new SchemaObject(new(CatalogKind.Schema, old, old))), null, CancellationToken.None);
+        await FillAsync(session, old);
+
+        // ReactiveDB and MySQL delete no schema that another one refers to.
+        var canRelease = session.Dialect == SqlDialects.PostgreSql || session.Dialect == SqlDialects.SqlServer;
+        var reference = canRelease ? $", FOREIGN KEY (shop) REFERENCES {Relation(session, old, Shops)}(id)" : string.Empty;
+        _ = await session.ExecuteAsync($"CREATE TABLE {Relation(session, schema, guests)}(id INTEGER PRIMARY KEY, shop INTEGER{reference})", CancellationToken.None);
+        if (session.Dialect == SqlDialects.SqlServer)
+        {
+            _ = await session.ExecuteAsync(Connected(name => Relation(session, old, name)), CancellationToken.None);
+        }
+
+        var plan = await DropPlan.CreateAsync(session, new(CatalogKind.Schema, old, old), CancellationToken.None);
+        await Assert.That(plan.LosesData).IsTrue();
+        await DesignRun.RunAsync(session, plan.Steps, null, CancellationToken.None);
+        await Assert.That(DesignCatalog.Names(await DesignCatalog.SchemasAsync(session, null, CancellationToken.None))).DoesNotContain(old);
+        await Assert.That((await session.DescribeAsync(new(CatalogKind.Table, guests, schema), CancellationToken.None)).ForeignKeys).IsEmpty();
     });
 
     /// <summary>Verifies that parts of a table can be deleted.</summary>
@@ -246,6 +283,25 @@ public sealed class ObjectPlanTests
         }
     }
 
+    /// <summary>Writes entries that need each other: tables in a circle, a condition with a function, a default with a sequence, and a view and a function that are bound to a table.</summary>
+    /// <param name="name">Writes a name with its schema.</param>
+    /// <returns>Batches for SQL Server.</returns>
+    private static string Connected(Func<string, string> name) => $"""
+        CREATE FUNCTION {name("is_valid")}(@id int) RETURNS int AS BEGIN RETURN CASE WHEN @id > 0 THEN 1 ELSE 0 END END
+        GO
+        CREATE SEQUENCE {name(Numbers)} START WITH 5;
+        CREATE TABLE {name(Visits)} (number int DEFAULT (NEXT VALUE FOR {name(Numbers)}), id int PRIMARY KEY CHECK ({name("is_valid")}(id) = 1));
+        ALTER TABLE {name(Shops)} ADD best int NULL CONSTRAINT [best ]] shop] FOREIGN KEY REFERENCES {name(Orders)}(id);
+        GO
+        CREATE FUNCTION {name("some_shops")}() RETURNS TABLE WITH SCHEMABINDING AS RETURN SELECT id FROM {name(Shops)}
+        GO
+        CREATE VIEW {name("all_shops")} WITH SCHEMABINDING AS SELECT id FROM {name("some_shops")}()
+        GO
+        CREATE PROCEDURE {name("clean")} AS DELETE FROM {name(Visits)}
+        GO
+        CREATE TRIGGER {name("cleaned")} ON {name(Visits)} AFTER DELETE AS SELECT id FROM {name("all_shops")}
+        """;
+
     /// <summary>Writes the name of a relation. SQLite accepts no schema in references and after the table of an index.</summary>
     /// <param name="session">Source.</param>
     /// <param name="schema">Schema.</param>
@@ -326,6 +382,11 @@ public sealed class ObjectPlanTests
     private static Task<string?> NextAsync(IDataSession session, CatalogItem item)
     {
         var name = session is NativeSession ? item.Name : session.Dialect.Relation(item);
-        return DesignSource.ValueAsync(session, session.Dialect == SqlDialects.MySql ? $"SELECT NEXTVAL({name})" : $"SELECT nextval('{name}')");
+        return DesignSource.ValueAsync(session, session.Dialect switch
+        {
+            var dialect when dialect == SqlDialects.MySql => $"SELECT NEXTVAL({name})",
+            var dialect when dialect == SqlDialects.SqlServer => $"SELECT NEXT VALUE FOR {name}",
+            _ => $"SELECT nextval('{name}')",
+        });
     }
 }

@@ -64,7 +64,7 @@ internal static class DialectItems
             new(Name, source.TextOf(Length)),
             new(Amount, source.Price),
             new(Created, source.Timestamp),
-            new(Flag, "boolean"),
+            new(Flag, source.Boolean),
         ],
         [new("pk_items", true, [Id])],
         [],

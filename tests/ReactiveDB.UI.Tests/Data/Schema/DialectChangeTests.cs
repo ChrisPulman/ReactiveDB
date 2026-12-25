@@ -20,6 +20,7 @@ public sealed class DialectChangeTests
     [Arguments(DialectEngine.Sqlite)]
     [Arguments(DialectEngine.PostgreSql)]
     [Arguments(DialectEngine.MySql)]
+    [Arguments(DialectEngine.SqlServer)]
     public async Task ChangesGiveTheRequestedDefinition(DialectEngine engine)
     {
         var (count, failures) = await DialectRoundTrip.RunAllAsync(engine);
@@ -35,6 +36,7 @@ public sealed class DialectChangeTests
     [Arguments(DialectEngine.Sqlite)]
     [Arguments(DialectEngine.PostgreSql)]
     [Arguments(DialectEngine.MySql)]
+    [Arguments(DialectEngine.SqlServer)]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task PartsFollowRenamedColumns(DialectEngine engine) => DialectServer.OpenAsync(engine, static async source =>
     {
@@ -52,6 +54,7 @@ public sealed class DialectChangeTests
     [Arguments(DialectEngine.Native)]
     [Arguments(DialectEngine.Sqlite)]
     [Arguments(DialectEngine.PostgreSql)]
+    [Arguments(DialectEngine.SqlServer)]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task FailedScriptsChangeNothing(DialectEngine engine) => DialectServer.OpenAsync(engine, static async source =>
     {
@@ -85,5 +88,6 @@ public sealed class DialectChangeTests
     /// <returns>The script.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static string Write(DialectSource source, TableModel before, TableModel after) =>
-        source.Dialect.Script(source.Dialect.Alter(before, after)).Replace("`", string.Empty, StringComparison.Ordinal).Replace("\"", string.Empty, StringComparison.Ordinal);
+        source.Dialect.Script(source.Dialect.Alter(before, after)).Replace("`", string.Empty, StringComparison.Ordinal).Replace("\"", string.Empty, StringComparison.Ordinal)
+            .Replace("[", string.Empty, StringComparison.Ordinal).Replace("]", string.Empty, StringComparison.Ordinal);
 }

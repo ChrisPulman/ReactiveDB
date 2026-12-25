@@ -57,6 +57,17 @@ public sealed class ScriptTests
         CREATE INDEX items_day ON items (day);
         """;
 
+    /// <summary>Tables for SQL Server.</summary>
+    private const string SqlServerTables = """
+        CREATE TABLE teams (id int PRIMARY KEY, name nvarchar(40) NOT NULL UNIQUE, captain int);
+        CREATE TABLE players (id int PRIMARY KEY, team_id int REFERENCES teams(id) ON DELETE CASCADE, friend_id int REFERENCES players(id), name nvarchar(40) NOT NULL);
+        ALTER TABLE teams ADD FOREIGN KEY (captain) REFERENCES players(id);
+        CREATE TABLE items (id bigint IDENTITY PRIMARY KEY, title nvarchar(100) DEFAULT 'it''s new', price decimal(10,2) NOT NULL CHECK (price >= 0),
+            is_sold bit DEFAULT 0, day date, at datetime2(6) DEFAULT sysdatetime(), code uniqueidentifier);
+        CREATE INDEX items_day ON items (day);
+        SET IDENTITY_INSERT items ON;
+        """;
+
     /// <summary>Rows with quotes, missing values and references in a circle.</summary>
     private const string Rows = """
 
@@ -211,7 +222,7 @@ public sealed class ScriptTests
             var script = await WriteAsync(session, schema, Options(other.Dialect, target));
             await RunAsync(other, script);
             await RunAsync(other, "INSERT INTO people VALUES (4, 'ANN', '2026-01-04')");
-            if (target is Servers.MySql)
+            if (target is Servers.MySql or Servers.SqlServer)
             {
                 await Assert.That(script).Contains(missing);
                 return;
@@ -284,7 +295,7 @@ public sealed class ScriptTests
                 await RunAsync(other, script);
                 var tables = await other.Catalog!.DatabaseModelAsync(otherSchema, null, CancellationToken.None);
                 await Assert.That(tables[0].Item.Name).IsNotEqualTo(tables[^1].Item.Name);
-                await Assert.That(script.Contains(" is written as ", StringComparison.Ordinal)).IsEqualTo(adapter is not Servers.Sqlite);
+                await Assert.That(script.Contains(" is written as ", StringComparison.Ordinal)).IsEqualTo(adapter is Servers.PostgreSql or Servers.MySql);
             }));
     }
 
@@ -343,6 +354,7 @@ public sealed class ScriptTests
         Servers.Sqlite => SqliteTables,
         Servers.PostgreSql => PostgreSqlTables,
         Servers.MySql => MySqlTables,
+        Servers.SqlServer => SqlServerTables,
         _ => NativeTables,
     };
 

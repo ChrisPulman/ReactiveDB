@@ -74,9 +74,6 @@ public sealed class ValueTests
     [Arguments(MySql, "date", "en-US", "2026-01-31", "DateTime 2026-01-31")]
     [Arguments(MySql, "bit(8)", "en-US", "255", "UInt64 255")]
     [Arguments(MySql, "char(36)", "en-US", "{123e4567-e89b-12d3-a456-426614174000}", "Guid 123e4567-e89b-12d3-a456-426614174000")]
-    [Arguments(SqlServer, "datetimeoffset(7)", "en-US", "2026-01-31 14:30:00Z", "DateTimeOffset 2026-01-31 14:30:00+00:00")]
-    [Arguments(SqlServer, "money", "en-US", "12.3456", "Decimal 12.3456")]
-    [Arguments(SqlServer, "bit", "en-US", "off", "Boolean false")]
     [Arguments(Sqlite, "INTEGER", "en-US", "9007199254740993", "Int64 9007199254740993")]
     [Arguments(Sqlite, "DATETIME", "en-US", "2026-01-31T14:30:00", "String 2026-01-31T14:30:00")]
     [Arguments(Sqlite, "DATETIME", "de-DE", "31.1.2026 14:30", "String 2026-01-31 14:30:00")]
@@ -92,6 +89,39 @@ public sealed class ValueTests
         await Assert.That(parsed.Error).IsNull();
         await Assert.That($"{parsed.Value!.GetType().Name} {CellText.Format(parsed.Value)}").IsEqualTo(expected);
     }
+
+    /// <summary>Text becomes the CLR value that a column of SQL Server stores.</summary>
+    /// <param name="type">Declared type.</param>
+    /// <param name="culture">Culture of the person who types.</param>
+    /// <param name="text">Typed text.</param>
+    /// <param name="expected">CLR type and formatted value.</param>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [Arguments("datetimeoffset(7)", "en-US", "2026-01-31 14:30:00Z", "DateTimeOffset 2026-01-31 14:30:00+00:00")]
+    [Arguments("money", "en-US", "12.3456", "Decimal 12.3456")]
+    [Arguments("bit", "en-US", "off", "Boolean false")]
+    [Arguments("tinyint", "en-US", "255", "Byte 255")]
+    [Arguments("decimal(38,10)", "de-DE", "1234567890123456789012345678,0123456789", "String 1234567890123456789012345678.0123456789")]
+    [Arguments("datetime2(7)", "en-US", "2026-01-31 14:30:15.1234567", "DateTime 2026-01-31 14:30:15.1234567")]
+    [Arguments("date", "en-US", "2026-01-31", "DateTime 2026-01-31")]
+    [Arguments("time(7)", "en-US", "14:30", "TimeSpan 14:30:00")]
+    [Arguments("uniqueidentifier", "en-US", "{123e4567-e89b-12d3-a456-426614174000}", "Guid 123e4567-e89b-12d3-a456-426614174000")]
+    [Arguments("varbinary(max)", "en-US", "0x00ff", "Byte[] 0x00FF")]
+    [Arguments("xml", "en-US", "<a/>", "String <a/>")]
+    [Arguments("hierarchyid", "en-US", "/1/2.1/", "String /1/2.1/")]
+    [Arguments("geography", "en-US", "POINT (2.25 48.5)", "String POINT (2.25 48.5)")]
+    [Arguments("sql_variant", "en-US", "a", "String a")]
+    [Arguments("sql_variant", "en-US", "1,234", "Int64 1234")]
+    [Arguments("sql_variant", "de-DE", "1,50", "Decimal 1.50")]
+    [Arguments("sql_variant", "en-US", "1E3", "Double 1000")]
+    [Arguments("sql_variant", "en-US", "true", "Boolean true")]
+    [Arguments("sql_variant", "en-US", "0x01FF", "Byte[] 0x01FF")]
+    [Arguments("sql_variant", "de-DE", "2026-01-31", "DateOnly 2026-01-31")]
+    [Arguments("sql_variant", "en-US", "2026-01-31 14:30", "DateTime 2026-01-31 14:30:00")]
+    [Arguments("sql_variant", "en-US", "2026-13-31", "String 2026-13-31")]
+    [Arguments("sql_variant", "en-US", "123e4567-e89b-12d3-a456-426614174000", "Guid 123e4567-e89b-12d3-a456-426614174000")]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task TextBecomesServerValue(string type, string culture, string text, string expected) => TextBecomesTypedValue(SqlServer, type, culture, text, expected);
 
     /// <summary>Text that a column cannot store is rejected with a message that says what to type.</summary>
     /// <param name="adapter">Adapter name.</param>
@@ -128,6 +158,10 @@ public sealed class ValueTests
     [Arguments(MySql, "enum('a','b')", "en-US", "c", "Enter one of these values: a, b.")]
     [Arguments(MySql, "decimal(3,0)", "en-US", "1.5", "Enter a number without decimals.")]
     [Arguments(SqlServer, "time(7)", "en-US", "25:00", "Enter a time, such as 14:30:00.")]
+    [Arguments(SqlServer, "tinyint", "en-US", "-1", "Enter a whole number from 0 to 255.")]
+    [Arguments(SqlServer, "nvarchar(3)", "en-US", "four", "The text has 4 characters. Enter at most 3.")]
+    [Arguments(SqlServer, "varbinary(1)", "en-US", "0x4142", "The value has 2 bytes. Enter at most 1.")]
+    [Arguments(SqlServer, "smallmoney", "en-US", "1.23456", "Enter at most 4 digits after the decimal separator.")]
     [Arguments(SqlServer, "rowversion", "en-US", "1", "Values of this type cannot be typed here. Change them with SQL.")]
     public async Task InvalidTextIsExplained(string adapter, string type, string culture, string text, string expected)
     {
@@ -150,6 +184,10 @@ public sealed class ValueTests
     [Arguments(Native, "DATE", "2026-01-31", "2026-01-31")]
     [Arguments(MySql, "date", "2026-01-31", "2026-01-31")]
     [Arguments(MySql, "time", "-100:00:01", "-100:00:01")]
+    [Arguments(SqlServer, "date", "2026-01-31", "2026-01-31")]
+    [Arguments(SqlServer, "time(7)", "23:59:59.1234567", "23:59:59.1234567")]
+    [Arguments(SqlServer, "datetimeoffset(7)", "2026-01-31 00:00:00.5-05:30", "2026-01-31 00:00:00.5-05:30")]
+    [Arguments(SqlServer, "money", "1234.5678", "1234.5678")]
     [Arguments(Native, "TIME", "00:00", "00:00:00")]
     [Arguments(Native, "DECIMAL(10,2)", "1234.50", "1234.50")]
     [Arguments(Native, "DOUBLE", "0.1", "0.1")]

@@ -35,6 +35,9 @@ public sealed class ConnectionTests
     /// <summary>Server in the examples.</summary>
     private const string Host = "db.example";
 
+    /// <summary>Choice of the database system.</summary>
+    private const string DatabaseType = "Database type";
+
     /// <summary>Host input.</summary>
     private const string Server = "Server";
 
@@ -103,14 +106,18 @@ public sealed class ConnectionTests
     public Task HelpIsAboutTheChosenSystem() => Interface.RunAsync(static async view =>
     {
         const string user = "the database with the name of the user is opened";
+        const string local = "(localdb)";
         var connecting = view.Shell.Commands.RunAsync(Connect);
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
-        FormKeys.Choose(view, "Database type", "PostgreSQL");
+        FormKeys.Choose(view, DatabaseType, "PostgreSQL");
         await Interface.UntilAsync(() => HasText(view, user));
-        FormKeys.Choose(view, "Database type", "MySQL");
+        FormKeys.Choose(view, DatabaseType, "MySQL");
         await Interface.UntilAsync(() => !HasText(view, user));
         await Assert.That(HasText(view, "Open the list to see the databases of the server.")).IsTrue();
-        await Assert.That(HasText(view, "SQL Server then")).IsFalse();
+        await Assert.That(HasText(view, local)).IsFalse();
+        FormKeys.Choose(view, DatabaseType, "SQL Server");
+        await Interface.UntilAsync(() => HasText(view, local));
+        await Assert.That(HasText(view, "Leave empty to sign in with your Windows account.")).IsTrue();
         Interface.Press(view, PhysicalKey.Escape);
         await connecting;
     });
@@ -301,6 +308,7 @@ public sealed class ConnectionTests
     [Test]
     [Arguments(Servers.PostgreSql, "REACTIVEDB_UI_POSTGRES")]
     [Arguments(Servers.MySql, "REACTIVEDB_UI_MYSQL")]
+    [Arguments(Servers.SqlServer, "REACTIVEDB_UI_SQLSERVER")]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task ServerIsUsedAgain(string adapter, string variable) => Interface.RunAsync(async view =>
     {
@@ -344,7 +352,7 @@ public sealed class ConnectionTests
         finally
         {
             await session.ReconnectAsync(CancellationToken.None);
-            _ = await SessionReader.TextAsync(session, $"DROP DATABASE {name}");
+            _ = await SessionReader.TextAsync(session, adapter is Servers.SqlServer ? ServerSql.RemoveDatabase(name) : $"DROP DATABASE {name}");
         }
     });
 

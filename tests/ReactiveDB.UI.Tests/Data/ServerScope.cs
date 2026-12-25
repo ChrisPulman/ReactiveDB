@@ -12,7 +12,7 @@ internal sealed class ServerScope : IAsyncDisposable
     /// <summary>Directory of a file database, or null for a server.</summary>
     private readonly TemporaryDirectory? _directory;
 
-    /// <summary>Session that created the schema and removes it, or null for a file.</summary>
+    /// <summary>Session that created the schema or database and removes it, or null for a file.</summary>
     private readonly IDataSession? _owner;
 
     /// <summary>Initializes a new instance of the <see cref="ServerScope"/> class.</summary>
@@ -21,7 +21,7 @@ internal sealed class ServerScope : IAsyncDisposable
     /// <param name="schema">Schema shown by the explorer.</param>
     /// <param name="session">Open session.</param>
     /// <param name="directory">Directory of a file database, or null.</param>
-    /// <param name="owner">Session that removes the schema, or null.</param>
+    /// <param name="owner">Session that removes the schema or database, or null.</param>
     private ServerScope(ProviderDialect dialect, ServerDetails details, string schema, ProviderSession session, TemporaryDirectory? directory, IDataSession? owner)
     {
         Dialect = dialect;
@@ -50,7 +50,7 @@ internal sealed class ServerScope : IAsyncDisposable
         await Session.DisposeAsync();
         if (_owner is not null)
         {
-            _ = await _owner.ExecuteAsync($"DROP SCHEMA {Schema}{(Dialect == ProviderDialect.PostgreSql ? " CASCADE" : string.Empty)}", CancellationToken.None);
+            _ = await _owner.ExecuteAsync(RemovalSql(), CancellationToken.None);
             await _owner.DisposeAsync();
         }
 
@@ -80,6 +80,18 @@ internal sealed class ServerScope : IAsyncDisposable
         return new(dialect, details, schema, (ProviderSession)await SourceFactory.OpenServerAsync(dialect, details, CancellationToken.None), null, owner);
     }
 
+    /// <summary>Creates an empty database on a SQL Server, whose schemas do not separate enough: names in catalogs, options and backups belong to a database.</summary>
+    /// <param name="server">Settings that can create databases.</param>
+    /// <returns>The scope.</returns>
+    internal static async Task<ServerScope> CreateDatabaseAsync(ServerDetails server)
+    {
+        var name = $"ui_test_{Guid.NewGuid():N}";
+        var owner = await SourceFactory.OpenServerAsync(ProviderDialect.SqlServer, server, CancellationToken.None);
+        _ = await owner.ExecuteAsync($"CREATE DATABASE {name}", CancellationToken.None);
+        var details = server with { Database = name };
+        return new(ProviderDialect.SqlServer, details, "dbo", (ProviderSession)await SourceFactory.OpenServerAsync(ProviderDialect.SqlServer, details, CancellationToken.None), null, owner);
+    }
+
     /// <summary>Opens another session on the same database.</summary>
     /// <param name="details">Changed settings, or null for the same ones.</param>
     /// <returns>The session, owned by the caller.</returns>
@@ -89,5 +101,17 @@ internal sealed class ServerScope : IAsyncDisposable
         return (ProviderSession)(_directory is null
             ? await SourceFactory.OpenServerAsync(Dialect, server, CancellationToken.None)
             : await SourceFactory.OpenSqliteAsync(server.Host, false, server.IsReadOnly, CancellationToken.None));
+    }
+
+    /// <summary>Writes the statement that removes the schema or database, also when a test left connections open.</summary>
+    /// <returns>The statement.</returns>
+    private string RemovalSql()
+    {
+        if (Dialect == ProviderDialect.SqlServer)
+        {
+            return ServerSql.RemoveDatabase(Details.Database);
+        }
+
+        return Dialect == ProviderDialect.PostgreSql ? $"DROP SCHEMA {Schema} CASCADE" : $"DROP SCHEMA {Schema}";
     }
 }

@@ -5,6 +5,7 @@
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.State.Design;
+using ReactiveDB.UI.Tests.Data;
 
 namespace ReactiveDB.UI.Tests.State.Design;
 
@@ -152,7 +153,8 @@ public sealed class DesignStepsTests
     {
         var item = new CatalogItem(CatalogKind.Table, "copy", "dbo");
         await Assert.That(QueryTable.Write(SqlDialects.SqlServer, item, "SELECT 1 AS a", false)[0].Sql).IsEqualTo("SELECT * INTO [dbo].[copy] FROM (\nSELECT 1 AS a\n) AS result WHERE 1 = 0");
-        await Assert.That(() => QueryTable.Write(SqlDialects.SqlServer, item, "SELECT a FROM t ORDER BY a", true)).Throws<ArgumentException>();
+        await Assert.That(QueryTable.Write(SqlDialects.SqlServer, item, "SELECT a FROM t ORDER BY a", true)[0].Sql).IsEqualTo("SELECT * INTO [dbo].[copy] FROM (\nSELECT a FROM t\n) AS result");
+        await Assert.That(() => QueryTable.Write(SqlDialects.SqlServer, item, "WITH b AS (SELECT 1 AS a) SELECT a FROM b", true)).Throws<ArgumentException>();
         await Assert.That(() => QueryTable.Write(SqlDialects.Native, item, "DELETE FROM t", true)).Throws<ArgumentException>();
         await Assert.That(() => QueryTable.Write(SqlDialects.Native, item, "SELECT 1; SELECT 2", true)).Throws<ArgumentException>();
     }
@@ -269,6 +271,41 @@ public sealed class DesignStepsTests
         change.Edit(null, static table => DesignEdits.Set(table, 0, table.Columns[0] with { Comment = null }));
         _ = await DesignSource.RunAsync(session, change);
         await Assert.That((await session.DescribeAsync(stored.Item, CancellationToken.None)).Columns[0].Comment).IsNull();
+    });
+
+    /// <summary>Verifies that the columns of an index keep their order when the index is created again or its table is used as an example, until the order is removed.</summary>
+    /// <param name="adapter">Adapter name.</param>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [MethodDataSource(typeof(Servers), nameof(Servers.All))]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task IndexesKeepTheirOrder(string adapter) => DesignSource.OpenAsync(adapter, static async (session, schema) =>
+    {
+        const string label = "the label";
+        var relation = session.Dialect.Relation(new(CatalogKind.Table, Table, schema));
+        _ = await session.ExecuteAsync($"CREATE TABLE {relation} (id INTEGER, name VARCHAR(20), size INTEGER)", CancellationToken.None);
+        _ = await session.ExecuteAsync($"CREATE INDEX by_name ON {(session.Dialect == SqlDialects.Sqlite ? Table : relation)} (name DESC, id)", CancellationToken.None);
+        var item = new CatalogItem(CatalogKind.Table, Table, schema);
+        var stored = await session.DescribeAsync(item, CancellationToken.None);
+        await Assert.That(DesignSteps.Write(session.Dialect, stored, stored, [])).IsEmpty();
+
+        var change = new TableDesign(session.Dialect, stored, stored);
+        change.Edit(null, table => DesignEdits.Rename(table, 1, label, change.Dialect));
+        change.Edit(null, static table => table with { Indexes = [table.Indexes[0] with { Parts = [.. table.Indexes[0].Parts, "size"] }] });
+        _ = await DesignSource.RunAsync(session, change);
+        var changed = await session.DescribeAsync(item, CancellationToken.None);
+        await Assert.That(string.Join('|', IndexOrder.Read(changed.Indexes[0]))).IsEqualTo($"{label} DESC|id|size");
+
+        var copy = NewTable.Like(session.Dialect, changed, item with { Name = Copy });
+        await DesignRun.RunAsync(session, DesignSteps.Write(session.Dialect, null, copy, []), null, CancellationToken.None);
+        copy = await session.DescribeAsync(copy.Item, CancellationToken.None);
+        await Assert.That(string.Join('|', IndexOrder.Read(copy.Indexes[0]))).IsEqualTo($"{label} DESC|id|size");
+
+        change.Load(changed);
+        change.Edit(null, static table => table with { Indexes = [table.Indexes[0] with { Parts = IndexOrder.Change(table.Indexes[0], table.Indexes[0].Parts) }] });
+        _ = await DesignSource.RunAsync(session, change);
+        changed = await session.DescribeAsync(item, CancellationToken.None);
+        await Assert.That(string.Join('|', IndexOrder.Read(changed.Indexes[0]))).IsEqualTo($"{label}|id|size");
     });
 
     /// <summary>Verifies that a failed script leaves the connection usable and changes nothing where the source can undo it.</summary>

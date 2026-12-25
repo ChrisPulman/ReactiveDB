@@ -17,14 +17,11 @@ public sealed class ProviderChannelTests
     /// <summary>Counts the rows.</summary>
     private const string Count = "SELECT count(*) AS n FROM items";
 
-    /// <summary>Names a thousand numbers, which can be combined into any number of rows.</summary>
-    private const string Numbers = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000)";
-
     /// <summary>Returns a billion rows, which no test can wait for.</summary>
-    private const string Endless = $"{Numbers} SELECT a.i AS i, b.i AS j FROM n AS a, n AS b, n AS c";
+    private const string Endless = $"{ServerSql.Numbers} SELECT a.i AS i, b.i AS j FROM n AS a, n AS b, n AS c";
 
     /// <summary>Returns one row after far too long.</summary>
-    private const string Slow = $"{Numbers} SELECT sum(a.i + b.i + c.i) AS n FROM n AS a, n AS b, n AS c";
+    private const string Slow = $"{ServerSql.Numbers} SELECT sum(a.i + b.i + c.i) AS n FROM n AS a, n AS b, n AS c";
 
     /// <summary>Outcome of a statement that changed one row.</summary>
     private const string Affected = "affected 1";
@@ -80,17 +77,19 @@ public sealed class ProviderChannelTests
         await using var scope = await Servers.OpenAsync(adapter);
         await using var channel = scope.Session.OpenChannel();
         await Assert.That(channel.InTransaction).IsFalse();
-        _ = await ChannelReader.RunAsync(channel, $"{Setup}; CREATE TEMPORARY TABLE notes(t INTEGER)");
-        _ = await ChannelReader.RunAsync(channel, "BEGIN");
+        _ = await ChannelReader.RunAsync(channel, ServerSql.For(adapter, $"{Setup}; CREATE TEMPORARY TABLE scratch(t INTEGER)"));
+        _ = await ChannelReader.RunAsync(channel, ServerSql.For(adapter, "BEGIN"));
         await Assert.That(channel.InTransaction).IsTrue();
-        _ = await ChannelReader.RunAsync(channel, "INSERT INTO items VALUES (2, 'two'); INSERT INTO notes VALUES (7)");
-        await Assert.That(await ChannelReader.RunAsync(channel, $"{Count}; SELECT t FROM notes")).IsEqualTo("n: 2\nt: 7");
-        await Assert.That(await SessionReader.TextAsync(scope.Session, Count)).IsEqualTo("1");
+        _ = await ChannelReader.RunAsync(channel, ServerSql.For(adapter, "INSERT INTO items VALUES (2, 'two'); INSERT INTO scratch VALUES (7)"));
+        await Assert.That(await ChannelReader.RunAsync(channel, ServerSql.For(adapter, $"{Count}; SELECT t FROM scratch"))).IsEqualTo("n: 2\nt: 7");
+
+        // A reader of a SQL Server waits for the row of the open transaction unless it asks to pass over it.
+        await Assert.That(await SessionReader.TextAsync(scope.Session, adapter is Servers.SqlServer ? $"{Count} WITH (READPAST)" : Count)).IsEqualTo("1");
         await Assert.That(channel.InTransaction).IsTrue();
         _ = await ChannelReader.RunAsync(channel, "ROLLBACK");
         await Assert.That(channel.InTransaction).IsFalse();
-        await Assert.That(await ChannelReader.RunAsync(channel, $"{Count}; SELECT t FROM notes")).IsEqualTo("n: 1\nt: ");
-        _ = await ChannelReader.RunAsync(channel, "BEGIN; INSERT INTO items VALUES (2, 'two'); COMMIT");
+        await Assert.That(await ChannelReader.RunAsync(channel, ServerSql.For(adapter, $"{Count}; SELECT t FROM scratch"))).IsEqualTo("n: 1\nt: ");
+        _ = await ChannelReader.RunAsync(channel, ServerSql.For(adapter, "BEGIN; INSERT INTO items VALUES (2, 'two'); COMMIT"));
         await Assert.That(channel.InTransaction).IsFalse();
         await Assert.That(await SessionReader.TextAsync(scope.Session, Count)).IsEqualTo("2");
     }
@@ -105,7 +104,7 @@ public sealed class ProviderChannelTests
         await using var scope = await Servers.OpenAsync(adapter);
         _ = await SessionReader.TextAsync(scope.Session, Setup);
         var channel = scope.Session.OpenChannel();
-        _ = await ChannelReader.RunAsync(channel, "BEGIN; UPDATE items SET name = 'x'");
+        _ = await ChannelReader.RunAsync(channel, ServerSql.For(adapter, "BEGIN; UPDATE items SET name = 'x'"));
         await channel.DisposeAsync();
         await channel.DisposeAsync();
         await Assert.That(() => ChannelReader.RunAsync(channel, Count)).Throws<ObjectDisposedException>();
@@ -123,13 +122,13 @@ public sealed class ProviderChannelTests
         await using var channel = scope.Session.OpenChannel();
         _ = await ChannelReader.RunAsync(channel, Setup);
         var started = Stopwatch.GetTimestamp();
-        await Assert.That(await ChannelReader.CountAsync(channel, $"{Endless}; {Endless}; SELECT 1 AS a", Limit)).IsEqualTo("11 11 1");
+        await Assert.That(await ChannelReader.CountAsync(channel, ServerSql.For(adapter, $"{Endless}; {Endless}; SELECT 1 AS a"), Limit)).IsEqualTo("11 11 1");
         await Assert.That(Stopwatch.GetElapsedTime(started)).IsLessThan(Soon);
-        const string script = $"{Numbers} SELECT i FROM n; INSERT INTO items VALUES (2, 'two'); {Count}";
-        await Assert.That(await ChannelReader.CountAsync(channel, script, Limit)).IsEqualTo("11 affected 1 1");
-        const string counted = $"{Numbers} SELECT count(*) AS n FROM (SELECT i FROM n) AS s";
-        await Assert.That(await ChannelReader.RunAsync(channel, counted, new(Limit))).IsEqualTo("n: 1000");
-        _ = await ChannelReader.RunAsync(channel, $"CREATE TABLE copied AS {Numbers} SELECT i FROM n", new(Limit));
+        const string script = $"{ServerSql.Numbers} SELECT i FROM n; INSERT INTO items VALUES (2, 'two'); {Count}";
+        await Assert.That(await ChannelReader.CountAsync(channel, ServerSql.For(adapter, script), Limit)).IsEqualTo("11 affected 1 1");
+        const string counted = $"{ServerSql.Numbers} SELECT count(*) AS n FROM (SELECT i FROM n) AS s";
+        await Assert.That(await ChannelReader.RunAsync(channel, ServerSql.For(adapter, counted), new(Limit))).IsEqualTo("n: 1000");
+        _ = await ChannelReader.RunAsync(channel, ServerSql.Keep(adapter, "copied", ServerSql.Numbers, "i", "FROM n"), new(Limit));
         await Assert.That(await ChannelReader.RunAsync(channel, "SELECT count(*) AS n FROM copied")).IsEqualTo("n: 1000");
         await Assert.That(await ChannelReader.CountAsync(channel, "SELECT i FROM copied", 0)).IsEqualTo("1000");
     }
@@ -143,8 +142,8 @@ public sealed class ProviderChannelTests
     {
         await using var scope = await Servers.OpenAsync(adapter);
         await using var channel = scope.Session.OpenChannel();
-        _ = await ChannelReader.RunAsync(channel, $"{Setup}; BEGIN; INSERT INTO items VALUES (2, 'two')");
-        await Assert.That(await ChannelReader.CountAsync(channel, Endless, Limit)).IsEqualTo("11");
+        _ = await ChannelReader.RunAsync(channel, ServerSql.For(adapter, $"{Setup}; BEGIN; INSERT INTO items VALUES (2, 'two')"));
+        await Assert.That(await ChannelReader.CountAsync(channel, ServerSql.For(adapter, Endless), Limit)).IsEqualTo("11");
         _ = await ChannelReader.RunAsync(channel, "COMMIT");
         await Assert.That(await SessionReader.TextAsync(scope.Session, Count)).IsEqualTo("2");
     }
@@ -158,17 +157,17 @@ public sealed class ProviderChannelTests
     {
         await using var scope = await Servers.OpenAsync(adapter);
         await using var channel = scope.Session.OpenChannel();
-        _ = await ChannelReader.RunAsync(channel, $"{Setup}; CREATE TEMPORARY TABLE notes(t INTEGER); BEGIN; INSERT INTO items VALUES (2, 'two')");
+        _ = await ChannelReader.RunAsync(channel, ServerSql.For(adapter, $"{Setup}; CREATE TEMPORARY TABLE scratch(t INTEGER); BEGIN; INSERT INTO items VALUES (2, 'two')"));
         foreach (var sql in new[] { Slow, Endless })
         {
             using var canceling = new CancellationTokenSource(Moment);
             var started = Stopwatch.GetTimestamp();
-            await Assert.That(() => ReadAsync(channel, sql, canceling.Token)).Throws<OperationCanceledException>();
+            await Assert.That(() => ReadAsync(channel, ServerSql.For(adapter, sql), canceling.Token)).Throws<OperationCanceledException>();
             await Assert.That(Stopwatch.GetElapsedTime(started)).IsLessThan(Soon);
         }
 
         await Assert.That(channel.InTransaction).IsTrue();
-        await Assert.That(await ChannelReader.RunAsync(channel, $"SELECT count(*) AS n FROM notes; {Count}")).IsEqualTo("n: 0\nn: 2");
+        await Assert.That(await ChannelReader.RunAsync(channel, ServerSql.For(adapter, $"SELECT count(*) AS n FROM scratch; {Count}"))).IsEqualTo("n: 0\nn: 2");
     }
 
     /// <summary>Canceling also ends the wait for a lock.</summary>
@@ -182,7 +181,7 @@ public sealed class ProviderChannelTests
         await using var holder = scope.Session.OpenChannel();
         await using var waiting = scope.Session.OpenChannel();
         _ = await SessionReader.TextAsync(scope.Session, Setup);
-        _ = await ChannelReader.RunAsync(holder, "BEGIN; UPDATE items SET name = 'x'");
+        _ = await ChannelReader.RunAsync(holder, ServerSql.For(adapter, "BEGIN; UPDATE items SET name = 'x'"));
         using var canceling = new CancellationTokenSource(Moment);
         var started = Stopwatch.GetTimestamp();
         await Assert.That(() => ReadAsync(waiting, "UPDATE items SET name = 'y'", canceling.Token)).Throws<OperationCanceledException>();
@@ -206,7 +205,7 @@ public sealed class ProviderChannelTests
         var running = Task.Run(() =>
         {
             started.SetResult();
-            return ReadAsync(channel, Slow, CancellationToken.None);
+            return ReadAsync(channel, ServerSql.For(adapter, Slow), CancellationToken.None);
         });
         await started.Task;
         using var timer = new PeriodicTimer(Moment);
@@ -240,13 +239,13 @@ public sealed class ProviderChannelTests
     {
         await using var scope = await Servers.OpenAsync(adapter);
         await using var channel = scope.Session.OpenChannel();
-        _ = await ChannelReader.RunAsync(channel, $"{Setup}; CREATE TEMPORARY TABLE notes(t INTEGER)");
+        _ = await ChannelReader.RunAsync(channel, ServerSql.For(adapter, $"{Setup}; CREATE TEMPORARY TABLE scratch(t INTEGER)"));
         foreach (var sql in new[] { "SELECT * FROM items; INSERT INTO items VALUES (1, 'again')", "SELECT * FROM missing", "SELECT 1 AS a; SELECT * FROM missing", "SELEC 1" })
         {
             await Assert.That(() => ChannelReader.RunAsync(channel, sql)).Throws<DbException>();
         }
 
-        await Assert.That(await ChannelReader.RunAsync(channel, $"{Count}; SELECT count(*) AS n FROM notes")).IsEqualTo("n: 1\nn: 0");
+        await Assert.That(await ChannelReader.RunAsync(channel, ServerSql.For(adapter, $"{Count}; SELECT count(*) AS n FROM scratch"))).IsEqualTo("n: 1\nn: 0");
         await Assert.That(channel.InTransaction).IsFalse();
     }
 

@@ -20,6 +20,9 @@ public sealed class MapLayerTests
     /// <summary>Position within a view.</summary>
     private const double Place = 100;
 
+    /// <summary>Type of shapes.</summary>
+    private const string Shape = "GEOMETRY";
+
     /// <summary>Column names with a position.</summary>
     private static readonly string[] Names = ["name", "latitude", "longitude"];
 
@@ -104,9 +107,10 @@ public sealed class MapLayerTests
         const string point = "0101000000000000000000F03F0000000000000040";
         var (type, value) = adapter switch
         {
-            GuideSources.Native => ("GEOMETRY", "'POINT (1 2)'"),
-            Servers.MySql => ("GEOMETRY", "ST_GeomFromText('POINT (1 2)', 4326)"),
+            GuideSources.Native => (Shape, "'POINT (1 2)'"),
+            Servers.MySql => (Shape, "ST_GeomFromText('POINT (1 2)', 4326)"),
             Servers.PostgreSql => ("BYTEA", $"decode('{point}', 'hex')"),
+            Servers.SqlServer => (Shape, "geometry::Point(1, 2, 0)"),
             _ => ("BLOB", $"x'{point}'"),
         };
         await using var shop = await GuideShop.OpenAsync(adapter, $"CREATE TABLE spots (id INTEGER PRIMARY KEY, place {type}); INSERT INTO spots VALUES (1, {value})");

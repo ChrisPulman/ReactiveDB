@@ -124,13 +124,17 @@ internal static class DialectTables
     internal static string Rows(DialectSource source)
     {
         var orders = source.Dialect.Relation(source.Table(Orders));
+        var tickets = source.Dialect.Relation(source.Table(Tickets));
+        var isStrict = ReferenceEquals(source.Dialect, SqlDialects.SqlServer);
         return $"""
             INSERT INTO {source.Dialect.Relation(source.Table(Customers))} (id, name) VALUES (1, 'Ann'), (2, 'Bob');
             INSERT INTO {source.Dialect.Relation(source.Table(Parts))} (id, name, parent_id) VALUES (1, 'case', NULL), (2, 'lid', 1);
             INSERT INTO {orders} (id, code, label, quantity, price, note, customer_id) VALUES (1, 'A-1', 'first', 1, 1.50, 'x', 1);
             INSERT INTO {orders} (id, code, label, quantity, price, note, customer_id) VALUES (2, 'A-2', 'second', 2, 2.50, NULL, 2);
             INSERT INTO {source.Dialect.Relation(source.Table(Lines))} (id, order_id, label) VALUES (1, 1, 'red'), (2, 2, 'blue');
-            INSERT INTO {source.Dialect.Relation(source.Table(Tickets))} (id, name, size) VALUES (1, 'one', 1), (5, 'two', 2);
+            {(isStrict ? $"SET IDENTITY_INSERT {tickets} ON;" : string.Empty)}
+            INSERT INTO {tickets} (id, name, size) VALUES (1, 'one', 1), (5, 'two', 2);
+            {(isStrict ? $"SET IDENTITY_INSERT {tickets} OFF;" : string.Empty)}
             """;
     }
 

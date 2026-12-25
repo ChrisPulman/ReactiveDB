@@ -205,6 +205,7 @@ public sealed class ExportTests
     [Arguments(Servers.Sqlite)]
     [Arguments(Servers.PostgreSql)]
     [Arguments(Servers.MySql)]
+    [Arguments(Servers.SqlServer)]
     public async Task ScriptRunsOnOtherAdapters(string adapter)
     {
         if (await Servers.TryOpenAsync(adapter) is not { } scope)
