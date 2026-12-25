@@ -23,8 +23,8 @@ public sealed class CollectionNamedReductionTests
     [Arguments("LIST_BOOL_OR", "BOOLEAN[]", "BOOLEAN")]
     [Arguments("LIST_PRODUCT", "VARCHAR[]", null)]
     [Arguments("LIST_PRODUCT", IntegerList, "DOUBLE")]
-    [Arguments("LIST_SUM", IntegerList, null)]
-    [Arguments("LIST_AVG", IntegerList, null)]
+    [Arguments("LIST_SUM", IntegerList, "HUGEINT")]
+    [Arguments("LIST_AVG", IntegerList, "DOUBLE")]
     [Arguments("LIST_FIRST", IntegerList, "INTEGER")]
     [Arguments("LIST_ARBITRARY", IntegerList, "INTEGER")]
     [Arguments("LIST_LAST", IntegerList, "INTEGER")]
@@ -54,8 +54,8 @@ public sealed class CollectionNamedReductionTests
     [Arguments("mode", false, "INTEGER")]
     [Arguments("list", false, IntegerList)]
     [Arguments("array_agg", false, IntegerList)]
-    [Arguments("sum", false, null)]
-    [Arguments("avg", false, null)]
+    [Arguments("sum", false, "HUGEINT")]
+    [Arguments("avg", false, "DOUBLE")]
     public async Task NamedDeclarations(string operation, bool limited, string? expected)
     {
         const int limit = 2;

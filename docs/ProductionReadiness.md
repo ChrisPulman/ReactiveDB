@@ -227,7 +227,7 @@ value recovery.
 
 ### Collection result types (R15)
 
-[Collection declarations](CollectionDeclarations.md) carry typed list, array, map and lambda results through empty and all-null projections. The fixtures check CTAS schemas and stored values after journal replay and checkpoint recovery. Dynamic expressions and list sums and averages still depend on value inference. R15 remains open.
+[Collection declarations](CollectionDeclarations.md) carry typed list, array, map and lambda results through empty and all-null projections. The fixtures check CTAS schemas and stored values after journal replay and checkpoint recovery. Typed list sums and averages retain their widened result types for direct calls and literal aggregate names. Dynamic operation names still depend on value inference. R15 remains open.
 
 ### JSON projection types
 

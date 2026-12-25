@@ -57,6 +57,7 @@ public sealed class SqlReductionTypeTests
     {
         string[] operations =
         [
+            "PRODUCT", "FSUM", "SUMKAHAN", "KAHAN_SUM", "FAVG", "GEOMEAN", "GEOMETRIC_MEAN", "SKEWNESS", "KURTOSIS", "KURTOSIS_POP",
             "VAR_POP", "VARIANCE_POP", "VAR_SAMP", "VAR_SAMPLE", "VARIANCE", "STDDEV_POP", "STDDEV_SAMP", "STDDEV", "SEM",
             "COVAR_POP", "COVAR_SAMP", "CORR", "REGR_AVGX", "REGR_AVGY", "REGR_SXX", "REGR_SYY",
             "REGR_SXY", "REGR_SLOPE", "REGR_INTERCEPT", "REGR_R2",
@@ -68,6 +69,8 @@ public sealed class SqlReductionTypeTests
             await Assert.That(SqlReductionType.Resolve(operation, null)).IsEqualTo(paired ? Floating : null);
         }
 
+        await Assert.That(SqlReductionType.Resolve("APPROX_COUNT_DISTINCT", null)).IsEqualTo(Big);
+        await Assert.That(SqlReductionType.Resolve("ENTROPY", null)).IsEqualTo(Floating);
         await Assert.That(SqlReductionType.Resolve("REGR_COUNT", Floating)).IsEqualTo("UINTEGER");
         await Assert.That(SqlReductionType.Resolve("COUNT", null)).IsEqualTo(Big);
         await Assert.That(SqlReductionType.Resolve("COUNT", "VARCHAR")).IsEqualTo(Big);

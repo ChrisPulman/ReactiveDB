@@ -117,7 +117,7 @@ internal static class SqlListAggregate
     /// <param name="read">Existing evaluator.</param>
     /// <param name="operation">Canonical aggregate name.</param>
     /// <param name="named">Whether the aggregate name is an explicit argument.</param>
-    /// <returns>The unchanged evaluator with known metadata, when available.</returns>
+    /// <returns>The result reader with known metadata when available.</returns>
     private static Func<T, object?> Declare<T>(List<Func<T, object?>> args, Func<T, object?> read, string operation, bool named)
     {
         var element = args.Count == 0 ? null : SqlCollectionDeclaration.Element(args[0]);
@@ -127,7 +127,52 @@ internal static class SqlListAggregate
         }
 
         var declaration = ReductionDeclaration(operation, element, named && args.Count == Pair + 1);
+        if (operation is "SUM" or "AVG" && declaration is not null && args.Count == (named ? Pair : 1))
+        {
+            return NumericReader(args[0], operation == "AVG", declaration);
+        }
+
         return SqlDeclaredReader<T>.Bind(read, declaration);
+    }
+
+    /// <summary>Retains scalar sum semantics and binds the storage declaration without allocating group state.</summary>
+    /// <typeparam name="T">Source row.</typeparam>
+    /// <param name="input">Typed list or array.</param>
+    /// <param name="average">Divide the total by the non-null count.</param>
+    /// <param name="declaration">Widened result type.</param>
+    /// <returns>Null-preserving list reduction.</returns>
+    private static Func<T, object?> NumericReader<T>(Func<T, object?> input, bool average, string declaration)
+    {
+        return SqlDeclaredReader<T>.Bind(Reduce, declaration);
+
+        object? Reduce(T row)
+        {
+            if (input(row) is not { } value)
+            {
+                return null;
+            }
+
+            var list = SqlList.List(value);
+            SqlSum total = default;
+            var count = 0;
+            for (var index = 0; index < list.Count; index++)
+            {
+                if (list[index] is not { } number)
+                {
+                    continue;
+                }
+
+                total.Add(number, false);
+                count++;
+            }
+
+            if (count == 0)
+            {
+                return null;
+            }
+
+            return average ? total.Average(count) : total.Value;
+        }
     }
 
     /// <summary>Resolves supported result types for a known list element declaration.</summary>
@@ -158,8 +203,6 @@ internal static class SqlListAggregate
     {
         "BOOL_AND" or "BOOL_OR" when SqlCast.ScalarName(element) == "BOOLEAN" => "BOOLEAN",
         Join => "VARCHAR",
-        "PRODUCT" when SqlReductionType.Resolve("AVG", element) is not null => "DOUBLE",
-        "SUM" or "AVG" => null,
         _ => SqlReductionType.Resolve(operation, element),
     };
 

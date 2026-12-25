@@ -14,7 +14,7 @@ public sealed class SqlVariantKeyOrderTests
     [Test]
     public async Task KeysPreserveOrderingAcrossDomainsAndNestedValues()
     {
-        object?[] values = [.. ScalarValues(), .. TemporalValues(), .. ContainerValues()];
+        object?[] values = [.. ScalarValues(), .. GeometryValues(), .. TemporalValues(), .. ContainerValues()];
         var frozen = new object?[values.Length];
         var keys = new Blob[values.Length];
         for (var index = 0; index < values.Length; index++)
@@ -32,6 +32,24 @@ public sealed class SqlVariantKeyOrderTests
                 await Assert.That(actual).IsEqualTo(expected).Because($"values at indexes {left} and {right}");
             }
         }
+    }
+
+    /// <summary>Exercises signed zero, ordinates, empty values and component prefixes.</summary>
+    /// <returns>Geometry comparison representatives.</returns>
+    private static object[] GeometryValues()
+    {
+        var token = CancellationToken.None;
+        return
+        [
+            WktGeometry.Parse("POINT EMPTY", token),
+            WktGeometry.Parse("POINT (-1 2)", token),
+            WktGeometry.Parse("POINT (-0 2)", token),
+            WktGeometry.Parse("POINT (0 2)", token),
+            WktGeometry.Parse("POINT ZM (0 2 3 4)", token),
+            WktGeometry.Parse("POINT ZM (0 2 3 5)", token),
+            WktGeometry.Parse("MULTIPOINT ((1 2))", token),
+            WktGeometry.Parse("MULTIPOINT ((1 2), (3 4))", token),
+        ];
     }
 
     /// <summary>Creates scalar representatives, including numeric and ordinal boundaries.</summary>
