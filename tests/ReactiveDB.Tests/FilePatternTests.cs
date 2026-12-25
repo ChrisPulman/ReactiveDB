@@ -34,6 +34,19 @@ public sealed class FilePatternTests
         await AssertPathsAsync(actual, expected);
     }
 
+    /// <summary>Characters of patterns in the name of the granted directory are ordinary ones, because only the input is a pattern.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ReadsNameOfGrantedDirectoryLiterally()
+    {
+        using var root = new TransferRoot();
+        var directory = Directory.CreateDirectory(root.Combine("[2026] a{1}"));
+        var file = Path.Combine(directory.FullName, "f1.csv");
+        await File.WriteAllTextAsync(file, "id\n1\n");
+        var files = SqlFileAccess.Grant(directory.FullName)!;
+        await AssertPathsAsync(SqlFilePatterns.Resolve(files, ["f?.csv", "*1.csv"], CancellationToken.None), [file, file]);
+    }
+
     /// <summary>Character classes, ranges, negation and case-sensitive matches select the expected files.</summary>
     /// <returns>Test completion.</returns>
     [Test]
