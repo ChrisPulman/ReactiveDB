@@ -175,7 +175,7 @@ In a table that you cannot change, the same window shows the value and saves it 
 
 - **Add a row:** Select **Add row**, or press <kbd>Insert</kbd> or <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>. The new row is at the end. Cells with **DEFAULT** are filled by the database if you leave them as they are. <kbd>Tab</kbd> after the last value starts the next row.
 - **Copy a row:** Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd>, or choose **Duplicate row** in the **…** menu. If the database does not number the rows itself, give the copy a new key before you save.
-- **Delete rows:** Select the rows by their numbers at the left, and select **Delete** or press <kbd>Delete</kbd>. <kbd>Ctrl</kbd>+<kbd>Delete</kbd> deletes the rows of the selected cells. The rows are crossed out and are deleted when you save.
+- **Delete rows:** Select the rows by their numbers at the left, and select **Delete** or press <kbd>Delete</kbd>. <kbd>Ctrl</kbd>+<kbd>Delete</kbd> deletes the rows of the selected cells. The rows are crossed out and are deleted when you save. After that, nothing is selected until you go to another row. The same happens when you undo a new row or delete it before you save.
 
 All of this waits for **Save**, like changed values. A row that other tables still use cannot be deleted. The message then names the table, such as **Rows in 'orders' still use this row.** Delete or change those rows first.
 
@@ -238,9 +238,13 @@ In other sources, change the values back by hand. Use **Preview SQL** before you
 
 ## See changes made elsewhere
 
-Press <kbd>F5</kbd> or select **Refresh** to read the rows again. Your position, conditions and unsaved changes stay.
+Press <kbd>F5</kbd> or select **Refresh** to read the rows again. Your conditions and unsaved changes stay.
 
-In a ReactiveDB database, the notice **The database changed since these rows were read.** appears when something else stored data. Select **Refresh** to see it. Tick **Refresh automatically** to always see the present rows. **Stop refreshing rows automatically** in the **…** menu ends that. While you have unsaved changes, the rows are not refreshed automatically.
+The row that you selected stays selected, also when it has another place now. What you are typing in it stays too. If somebody deleted the row, nothing is selected, and a message says so. A change that you made to it is kept, and you are asked about it when you save. In a very long table, a row can also move so far that it is not found again. Then nothing is selected either, and you find the row with a condition.
+
+Several selected rows stay selected when they are still together. If another row came between them or one of them was deleted, only the current row stays selected, and a message says so.
+
+In a ReactiveDB database, the notice **The database changed since these rows were read.** appears below the rows when something else stored data. Select **Refresh** to see it. Tick **Refresh automatically** to always see the present rows. **Stop refreshing rows automatically** in the **…** menu ends that. While you have unsaved changes or more than 400 selected rows, the rows are not refreshed automatically.
 
 The notice also appears after changes to other tables of the same database.
 
