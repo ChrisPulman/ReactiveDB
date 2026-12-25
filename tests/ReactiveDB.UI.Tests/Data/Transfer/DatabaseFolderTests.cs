@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Data.Transfer;
 using ReactiveDB.UI.State;
 
@@ -47,7 +48,7 @@ public sealed class DatabaseFolderTests
         await Assert.That(string.Join(',', (await DatabaseFolder.LimitsAsync(source, CancellationToken.None)).Reserved)).IsEqualTo("aux");
         _ = await source.ExecuteAsync("DROP TABLE aux", CancellationToken.None);
         await Assert.That(string.Join(',', limits.NotCsv)).IsEqualTo("people.tags (VARCHAR[])");
-        await Assert.That(string.Join(',', limits.NotParquet)).IsEqualTo("people.tags (VARCHAR[]),people.amount (DECIMAL(10,2)),people.at (TIMESTAMP),people.big (HUGEINT)");
+        await Assert.That(string.Join(',', limits.NotParquet)).IsEqualTo("people.big (HUGEINT)");
 
         await Assert.That(await DatabaseFolder.ExportAsync(source, folder, DatabaseFolder.Json, CancellationToken.None)).IsEqualTo(Rows);
         await Assert.That(source.WorkingFolder).IsEqualTo(working);
@@ -66,5 +67,68 @@ public sealed class DatabaseFolderTests
         File.Delete(Path.Combine(folder, "people.json"));
         await Assert.That(async () => await DatabaseFolder.CreateAsync(Path.Combine(directory.Path, "broken.dbrx"), folder, CancellationToken.None)).Throws<InputException>();
         await Assert.That(Directory.GetFileSystemEntries(directory.Path, "broken*")).IsEmpty();
+    }
+
+    /// <summary>Exact numbers, times, lists and structures come back from Parquet files as they were.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task ParquetKeepsTypes()
+    {
+        const string Read = "SELECT * FROM kinds ORDER BY id";
+        using var directory = new TemporaryDirectory();
+        var folder = Path.Combine(directory.Path, "kinds");
+        await using var source = SourceFactory.CreateMemory(1);
+        _ = await source.ExecuteAsync(
+            """
+            CREATE TABLE kinds (id INTEGER PRIMARY KEY, amount DECIMAL(10,2), at TIMESTAMP, clock TIME, tags VARCHAR[], place STRUCT(interval INTEGER, name VARCHAR));
+            INSERT INTO kinds VALUES (1, 1.50, TIMESTAMP '2026-01-02 03:04:05.123456', TIME '03:04:05', ['a', NULL], {'interval': 3, 'name': 'Oslo'}), (2, NULL, NULL, NULL, NULL, NULL);
+            """,
+            CancellationToken.None);
+        await Assert.That((await DatabaseFolder.LimitsAsync(source, CancellationToken.None)).NotParquet).IsEmpty();
+        _ = await DatabaseFolder.ExportAsync(source, folder, DatabaseFolder.Parquet, CancellationToken.None);
+        await using var copy = await DatabaseFolder.CreateAsync(Path.Combine(directory.Path, "copy.dbrx"), folder, CancellationToken.None);
+        await Assert.That(await SessionReader.TextAsync(copy, Read)).IsEqualTo(await SessionReader.TextAsync(source, Read));
+    }
+
+    /// <summary>The form refuses exactly the types that the database cannot write to a Parquet file.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task ParquetLimitsAreThoseOfTheDatabase()
+    {
+        using var directory = new TemporaryDirectory();
+        await using var source = SourceFactory.CreateMemory(1);
+        List<string> wrong = [];
+        string[] types = [.. NativeTypes.Common, "HUGEINT[]", "MAP(VARCHAR, INTERVAL)", "STRUCT(time TIMETZ)", "STRUCT(bit INTEGER, union DECIMAL(4,1)[])", "INTEGER[3]"];
+        foreach (var type in types)
+        {
+            _ = await source.ExecuteAsync($"CREATE TABLE one (value {type}); INSERT INTO one VALUES (NULL)", CancellationToken.None);
+            var limits = await DatabaseFolder.LimitsAsync(source, CancellationToken.None);
+            var problem = await FailureAsync(source, Path.Combine(directory.Path, Guid.NewGuid().ToString("N")));
+            if ((limits.NotParquet.Count == 0) != (problem is null))
+            {
+                wrong.Add($"{type}: {problem?.Message ?? "stored"}");
+            }
+
+            _ = await source.ExecuteAsync("DROP TABLE one", CancellationToken.None);
+        }
+
+        await Assert.That(wrong).IsEmpty();
+    }
+
+    /// <summary>Writes a database as Parquet files.</summary>
+    /// <param name="source">Database.</param>
+    /// <param name="folder">New folder.</param>
+    /// <returns>Why the database cannot write it, or null.</returns>
+    private static async Task<NotSupportedException?> FailureAsync(NativeSession source, string folder)
+    {
+        try
+        {
+            _ = await DatabaseFolder.ExportAsync(source, folder, DatabaseFolder.Parquet, CancellationToken.None);
+            return null;
+        }
+        catch (NotSupportedException error)
+        {
+            return error;
+        }
     }
 }

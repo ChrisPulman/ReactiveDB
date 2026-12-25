@@ -19,7 +19,7 @@ internal static class DatabaseFolder
     /// <summary>Format of text files, which has no lists or structures.</summary>
     internal const string Csv = "csv";
 
-    /// <summary>Format that has no exact numbers and no times in this engine.</summary>
+    /// <summary>Format of small files with typed columns. A few types have no place in it.</summary>
     internal const string Parquet = "parquet";
 
     /// <summary>Column names in the answer about the types.</summary>
@@ -27,10 +27,6 @@ internal static class DatabaseFolder
 
     /// <summary>Lists the macros of the user.</summary>
     private const string MacrosSql = "SELECT DISTINCT function_name FROM reactivedb_functions() WHERE internal = false ORDER BY function_name";
-
-    /// <summary>Kinds of values that the Parquet writer of an export knows.</summary>
-    private static readonly ValueKind[] ParquetKinds =
-        [ValueKind.Text, ValueKind.Boolean, ValueKind.Integer, ValueKind.Real, ValueKind.Date, ValueKind.Identifier, ValueKind.Binary, ValueKind.Json];
 
     /// <summary>Finds what the folder would not hold.</summary>
     /// <param name="session">Database.</param>
@@ -49,21 +45,20 @@ internal static class DatabaseFolder
 
         await foreach (var row in TransferSource.ReadAsync(session, ColumnsSql, null, new(), cancellationToken).ConfigureAwait(false))
         {
-            var kind = ColumnFormats.For(null, CellText.Format(row[^1])).Kind;
+            var type = CellText.Format(row[^1]);
             var table = CellText.Format(row[1]);
             if (LocalNames.Safe(table) != table && !reserved.Contains(table))
             {
                 reserved.Add(table);
             }
 
-            var name = $"{(row[0] is NativeNames.DefaultSchema ? string.Empty : $"{row[0]}.")}{string.Join('.', row[1..^1])} ({row[^1]})";
-            if (kind is ValueKind.Nested)
+            var name = $"{(row[0] is NativeNames.DefaultSchema ? string.Empty : $"{row[0]}.")}{string.Join('.', row[1..^1])} ({type})";
+            if (ColumnFormats.For(null, type).Kind is ValueKind.Nested)
             {
                 notCsv.Add(name);
             }
 
-            // No integers above 64 bits either.
-            if (Array.IndexOf(ParquetKinds, kind) < 0 || name.EndsWith("HUGEINT)", StringComparison.Ordinal))
+            if (!ParquetTypes.Stores(type))
             {
                 notParquet.Add(name);
             }
