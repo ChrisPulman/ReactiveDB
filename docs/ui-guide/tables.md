@@ -60,7 +60,7 @@ The comparisons depend on the type of the column. For a yes or no column you cho
 
 | Comparison | Meaning |
 | --- | --- |
-| **is**, **is not** | The value is the same or another one. In ReactiveDB, SQLite and PostgreSQL, upper and lower case letters are different. In MySQL and MariaDB they usually count as the same. |
+| **is**, **is not** | The value is the same or another one. In ReactiveDB, SQLite and PostgreSQL, upper and lower case letters are different. In MySQL, MariaDB and SQL Server they usually count as the same. |
 | **is one of** | One value of a list. Enter one value on each line and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, or tick the values when the column has a fixed list. |
 | **contains**, **starts with**, **ends with** | A part of a text. Upper and lower case letters count as the same. |
 | **is less than**, **is at most**, **is greater than**, **is at least** | Numbers. |

@@ -326,11 +326,32 @@ Select **Show encryption, time limits and other settings** to change these optio
 
 | Option | Meaning |
 | --- | --- |
-| **Encryption** | **Automatic** uses encryption when the server offers it. **Encrypted, and the certificate must be trusted** is the safest choice. **Encrypted, but the certificate is not checked** does not prove that you reached the right server. **Not encrypted** lets others on the network read your password and data. |
+| **Encryption** | **Automatic** uses encryption when the server offers it. On SQL Server, it always uses encryption, and the certificate must be trusted. **Encrypted, and the certificate must be trusted** is the safest choice. **Encrypted, but the certificate is not checked** does not prove that you reached the right server. **Not encrypted** lets others on the network read your password and data. |
 | **Certificate authority** | Appears when the certificate must be trusted, except for SQL Server. Choose a file with the authority that signed the certificate of the server. Leave it empty to use the authorities that your computer trusts. |
 | **Seconds to wait for a connection** | Leave it empty for 15 seconds. |
 | **Seconds until a statement is stopped** | Leave it empty to wait until the statement finishes or you cancel it. |
-| **Additional settings** | Other names and values from a connection string, separated by semicolons, such as `Keepalive=30`. |
+| **Additional settings** | Other names and values from a connection string, separated by semicolons, such as `Keepalive=30`. For SQL Server, an example is `MultiSubnetFailover=True`. |
+
+### Connect to SQL Server
+
+| You want to | Enter |
+| --- | --- |
+| Use a server on its usual port | **Server** `db.example.com`, and **Port** `1433`. `db.example.com,1500` in **Server** sets another port. |
+| Use a named instance | **Server** `db.example.com\SQLEXPRESS`. Leave the **Port** at 1433, because the service **SQL Server Browser** tells the real one. If this service does not run, enter only the computer and the port of the instance. |
+| Use LocalDB on Windows | **Server** `(localdb)\MSSQLLocalDB`, and leave **User** empty. LocalDB exists only on Windows. |
+| Sign in with your Windows account | Leave **User** empty. On Linux and macOS, this needs a Kerberos ticket. Use a SQL Server login when you have none. |
+| Sign in with a SQL Server login | Enter its name in **User**, and its **Password**. The server must allow SQL Server logins besides Windows accounts. |
+
+An empty **Database** opens the default database of your login, which is often `master`.
+
+A SQL Server without a certificate of its own writes one, and no computer trusts it. The connection then fails with a message about the certificate. Choose one of these ways:
+
+- Ask the administrator to install a certificate from an authority that your computer trusts. This is the safe way.
+- Under the other settings, set **Encryption** to **Encrypted, but the certificate is not checked**. Do this only for a server on your own computer or in a network that you trust.
+
+SQL Server has no read-only connections. With **Refuse changes**, ReactiveDB reads every statement before it runs, and refuses the ones that can change something. It also refuses `EXEC`, because nobody can see what a procedure does, and `NEXT VALUE FOR`, because it takes a number from a sequence. A login that may only read protects the data better.
+
+These parts were tried with SQL Server 2022 on Linux and a SQL Server login. Other versions, Azure SQL, LocalDB, named instances and a successful sign-in with a Windows account were not tried.
 
 ## Open a SQLite file with options
 

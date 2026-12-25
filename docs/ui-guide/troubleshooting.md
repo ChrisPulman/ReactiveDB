@@ -16,6 +16,7 @@ An error stays at the bottom of the window until you close it. Select **Details*
 | "outside its directory" | A Delta Lake or Iceberg table must be complete in one local folder. Copy all of it. |
 | "The server cannot be reached" | Check the address and the port. Ask whether a firewall is between you and the server. **Cancel** beside the progress stops waiting. |
 | "The secure connection was refused" | The certificate of the server is not trusted or belongs to another name. See [Connect to a server](opening-sources.md#connect-to-a-server). |
+| "This computer does not trust the certificate of the server" | SQL Server writes its own certificate when nobody installed one. [Connect to SQL Server](opening-sources.md#connect-to-sql-server) explains the two solutions. |
 | "The connection was lost" | Select **Database** > **Reconnect**. |
 | A file is read in the wrong way, for example with strange letters or everything in one column | [Change how a text file is read](data-files.md#change-how-a-text-file-is-read). |
 | A file from the web or S3 storage does not open | The table below [Open a file from the web](opening-sources.md#open-a-file-from-the-web) explains every message. |

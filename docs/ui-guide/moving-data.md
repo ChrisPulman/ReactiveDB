@@ -109,7 +109,7 @@ The list below the preview has a row for each column.
 - Clear the box in **From** to leave a column out. **All** and **None** change every box.
 - In **To**, enter the name of the new column, or choose the column of an existing table.
 - In **Type**, choose what the new column stores. Codes with leading zeros, such as `00712`, are read as text. Numbers can have separators for thousands, such as `1,234.50`.
-- Mark the columns in **Key** that identify a row. A new table receives them as its primary key. For an existing table, they decide which rows count as the same. In MySQL and MariaDB, a text column that you mark becomes `VARCHAR(255)`, because longer texts cannot be a key there.
+- Mark the columns in **Key** that identify a row. A new table receives them as its primary key. For an existing table, they decide which rows count as the same. In MySQL and MariaDB, a text column that you mark becomes `VARCHAR(255)`, because longer texts cannot be a key there. In SQL Server, it becomes `nvarchar(450)`.
 
 The types are found with the first 1,000 rows of the file. When a later row does not fit, the message names the row and the column.
 
@@ -194,7 +194,7 @@ Each table becomes a file with its name. For Excel workbooks and SQL scripts, **
 
 ## Copy a table or result to another source
 
-You can copy from every open source to every open database, also between different products. Types are translated.
+You can copy from every open source to every open database, also between different products. Types are translated. ReactiveDB, PostgreSQL, MySQL and MariaDB keep times to the microsecond, so a copy from SQL Server can lose the last digit of a time.
 
 1. Open both sources.
 2. Right-click the table or view, and choose **Import and export**, then **Copy to…**. For a query, run it first and choose **Copy to…** in **Search commands**.
@@ -288,7 +288,7 @@ Try it with two sample databases:
 2. Select **sample shop 2** and press <kbd>Ctrl</kbd>+<kbd>N</kbd>. Enter `UPDATE customers SET city = 'Rome' WHERE id IN (3, 4)` and press <kbd>F5</kbd>.
 3. Right-click `customers` in **sample shop 1**, and choose **Import and export**, then **Compare data…**. The table with the same name in the other database is chosen for the right side.
 4. Check **Columns that identify a row**. The primary key is chosen. The comparison uses it to find the partner of each row. For a table without a key, choose columns whose values together identify a single row, or the comparison stops at the first repeated ones.
-5. Clear the columns in **Columns to compare** whose differences do not matter, such as the time of the last change.
+5. Clear the columns in **Columns to compare** whose differences do not matter, such as the time of the last change. SQL Server writes the values of a `rowversion` column itself, so they always differ. Such a column is not chosen at first.
 6. Select **Compare**.
 
 The page lists every difference. A changed cell shows the left and the right value, such as **Oslo → Rome**, and is marked at its edge. The line above the list says how many rows each side has and how many are equal.

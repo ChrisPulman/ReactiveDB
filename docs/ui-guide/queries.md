@@ -95,6 +95,15 @@ When a statement fails, the results area explains why, and a wavy line marks the
 
 The statements before the mistake stay in effect, and the ones after it do not run. [Use a transaction](#change-several-things-together) when they belong together. PostgreSQL runs the statements of a script as one unit, so that a mistake undoes all of them.
 
+### Run a script of SQL Server
+
+Most scripts from other SQL Server programs run without changes:
+
+- `GO` on a line of its own ends a batch, and `GO 5` runs the batch five times. The commands of `sqlcmd` that start with a colon, such as `:setvar`, are not known. Statements such as `CREATE VIEW` and `CREATE PROCEDURE` must be the first of their batch. Variables end with their batch.
+- A name with `@` is a variable when the batch declares it with `DECLARE`. Otherwise it is a parameter, and the editor asks for its value.
+- `EXEC` shows every result that the procedure returns. **Messages** shows the texts of `PRINT` and other messages of the server.
+- `USE` moves this editor to another database of the server, and the line below the results says so. The explorer and the proposals stay with the database of the source. To work with the other database everywhere, [open it as a source](opening-sources.md#work-with-an-open-connection).
+
 ## Give values to a query
 
 Use parameters when you run the same query with different values.
@@ -110,7 +119,7 @@ Use parameters when you run the same query with different values.
 
 The next run proposes the same values again. A value is sent as data and never becomes part of the SQL text, so that quotes and semicolons in it are harmless.
 
-You can also write `:name`, `@name` or `?`. Each `?` is a parameter of its own.
+You can also write `:name`, `@name` or `?`. Each `?` is a parameter of its own. SQL Server does not know names with `$`, so write `@name` there.
 
 **Automatic** recognizes numbers, dates and logical values. Choose another type beside the value when it does not fit, for example **Text** for a postal code that starts with zero.
 
@@ -197,6 +206,8 @@ Use a transaction when changes belong together, or when you want to check them b
    BEGIN;
    UPDATE products SET price = price * 1.05 WHERE category = 'Food';
    ```
+
+   SQL Server needs `BEGIN TRANSACTION;` instead of `BEGIN;`.
 
 2. Look at the result in the same editor, for example with `SELECT title, price FROM products WHERE category = 'Food';`. Select this text and press <kbd>F5</kbd>.
 3. Select **Commit** above the results to keep the changes, or **Roll back** to undo them.

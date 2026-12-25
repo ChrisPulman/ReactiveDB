@@ -195,6 +195,8 @@ The page of the view opens.
 
 When you already see the rows of a query, you can also [save the query as a view](queries.md#save-a-query-as-a-view).
 
+SQL Server does not store the order of a view, so `ORDER BY` at the end of the query is left out unless it selects the rows, as with `TOP`. Sort the rows when you read the view.
+
 PostgreSQL also has **Store the rows, and refresh them on request**. Such a view answers quickly, but shows the rows of its latest refresh. See [Refresh a materialized view](administration.md#refresh-a-materialized-view).
 
 To change the query later, right-click the view and select **Change…**, or select **Change query…** in the section **Definition**.
@@ -248,7 +250,9 @@ A function gives a calculation or a query a name, so that you can use it in ever
 
 The result **120.0** appears below the definition. To open the page again, double-click **with_tax** below **Functions** in the explorer.
 
-On PostgreSQL, MySQL, MariaDB, and SQL Server, choose the **Kind**: a function, a procedure, or on PostgreSQL a function for a trigger. **Statement** starts with an example that you change. The text of these functions cannot be changed in a window. Open the definition in the editor instead.
+On PostgreSQL, MySQL, MariaDB, and SQL Server, choose the **Kind**: a function, a procedure, or on PostgreSQL a function for a trigger. **Statement** starts with an example that you change. To correct it later, select **Change…** on its page. The name in the statement must stay the same.
+
+When you run a procedure of SQL Server, its page shows every result that it returns, and the values of its `OUTPUT` parameters.
 
 ReactiveDB does not list the default values of parameters. When you select **Change…**, add them again.
 
@@ -260,7 +264,7 @@ A sequence hands out numbers. A numbered column of a new table gets one by itsel
 2. Enter `invoice_numbers` in **Name** and `1000` in **First value**.
 3. Select **Create sequence**. A page shows the sequence with its next value.
 
-To use it, enter `nextval('invoice_numbers')` as the default of a column. **Difference between values**, **Smallest value**, **Largest value**, and **Start again after the last value** are optional.
+To use it, enter `nextval('invoice_numbers')` as the default of a column, or `NEXT VALUE FOR dbo.invoice_numbers` on SQL Server. **Difference between values**, **Smallest value**, **Largest value**, and **Start again after the last value** are optional.
 
 Select **Change…** on its page to set another next value. A smaller next value can hand out numbers that are already in use.
 
@@ -302,7 +306,7 @@ If rows of another table still refer to these, the database can refuse the chang
 4. Type `customers` to confirm.
 5. Select **Delete table**.
 
-This cannot be undone. [Back up the database](administration.md#back-up-a-database) first if you are not sure. Views, indexes, functions, sequences, triggers, and schemas work in the same way. The window asks for the name only when data is lost.
+This cannot be undone. [Back up the database](administration.md#back-up-a-database) first if you are not sure. Views, indexes, functions, sequences, triggers, and schemas work in the same way. A schema is deleted with everything in it. The schema **dbo** of SQL Server always stays. The window asks for the name only when data is lost.
 
 ![The window that asks for the name of the table customers before it is deleted](images/delete-table.png)
 
@@ -357,5 +361,6 @@ A table that cannot be changed shows the reason above its columns. This happens 
 Other limits:
 
 - PostgreSQL and SQL Server cannot change the order of existing columns.
+- SQL Server cannot start or stop numbering the rows of an existing column. Add a new column for the numbers instead.
 - SQLite refuses to rename a column when a view uses it through another view. Nothing changes in that case.
 - Tables of an attached ReactiveDB database cannot get indexes, sequences, or functions here. Open that database itself to add them.

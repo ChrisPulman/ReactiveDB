@@ -148,7 +148,7 @@ A complete backup of a server needs the tool of its maker. This prepares the com
 
 The same dialog shows the command that restores the backup. Create an empty database for it first, and write its name in the command.
 
-On SQL Server, the server writes the backup to its own disk. The statement opens in an editor, so that you can read it before you run it.
+On SQL Server, the server writes the backup to its own disk. The statements open in an editor, so that you can read them before you run them. The first one creates the backup, and the second one checks it. The text below them restores the backup as another database: write the name of the new database in place of the example, remove the signs around the statement, and run it.
 
 ## Go back to an earlier version
 
@@ -288,8 +288,11 @@ This is for SQLite files and servers that you did not open read-only.
 | **Rebuild tables** | No | Yes | No | No |
 | **Rebuild and compact** | No | No | Yes | No |
 | **Tidy indexes** | No | No | No | Yes |
+| **Compact the files** | No | No | No | Yes |
 
 The progress shows how many statements are finished. Select **Cancel** beside it to stop. The finished statements stay in effect. When the database answers, for example after a check, a window shows the answer.
+
+**Compact the files** gives free space of a SQL Server database back to the disk. It mixes up the order of the indexes, so select **Tidy indexes** afterwards. You seldom need it, because new rows use the free space first.
 
 ReactiveDB needs none of this. [Merge its change log](#merge-the-change-log) and [update its statistics](#update-statistics) instead.
 
@@ -317,14 +320,16 @@ The page of the view shows the new rows. You must own the view. In PostgreSQL 17
 | **Locks** | Sessions that wait for others, with the session that blocks them. PostgreSQL also lists the locks that sessions hold. | Servers |
 | **Slowest statements** | Statements that needed the most time since the server started to count. | Servers |
 
-Without special rights on the server, you see only your own sessions. **Slowest statements** needs the extension `pg_stat_statements` on PostgreSQL, and `performance_schema` on MySQL and MariaDB. A message says so when it is missing.
+Without special rights on the server, you see only your own sessions. On SQL Server, the sessions, the locks and the slowest statements need the right `VIEW SERVER STATE`. An administrator gives it with `GRANT VIEW SERVER STATE TO reader` in the database `master`. **Slowest statements** needs the extension `pg_stat_statements` on PostgreSQL, and `performance_schema` on MySQL and MariaDB. A message says so when it is missing.
+
+The slowest statements of PostgreSQL, MySQL and MariaDB have placeholders instead of values. Those of SQL Server can contain values from your tables, so look at them before you send them to somebody.
 
 ### Stop a statement or a session
 
 1. Choose the list **Sessions** or **Locks**, and select the session.
 2. Select an action, and confirm the question:
 
-   - **Cancel statement…** stops the present statement. The session stays connected.
+   - **Cancel statement…** stops the present statement. The session stays connected. SQL Server does not have this.
    - **End session…** disconnects the session. The program that uses it can report an error.
    - **End blocking session…** disconnects the session that the selected one waits for.
 
@@ -364,7 +369,7 @@ The list **Engine** shows the version of ReactiveDB. The list **Features** shows
 
 ## Decide who may do what
 
-This is for PostgreSQL, MySQL, and MariaDB. On SQL Server, you can only look at the lists.
+This is for PostgreSQL, MySQL, MariaDB, and SQL Server.
 
 Select the server, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, and run **Show users and rights**. The list **Users and roles** shows the accounts. The list **Rights** shows what each of them may do.
 
@@ -372,10 +377,12 @@ Select the server, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, and run 
 
 1. Select **New user…**.
 2. Enter the **Name** and the **Password**.
-3. On MySQL and MariaDB, enter in **Can sign in from** the computer that the user works on. `%` stands for every computer. On PostgreSQL, choose whether the user **Can create databases** and **Can create other users**.
+3. On MySQL and MariaDB, enter in **Can sign in from** the computer that the user works on. `%` stands for every computer. On PostgreSQL and SQL Server, choose whether the user **Can create databases** and **Can create other users**.
 4. Read the statement, and select **Create user**.
 
-The new user can sign in, but sees no tables yet. Leave the password empty on PostgreSQL to create a group that cannot sign in.
+The new user can sign in, but sees no tables yet. Leave the password empty on PostgreSQL and SQL Server to create a group that cannot sign in.
+
+On SQL Server, the form creates a login for the server and a user in the open database. A user has rights in one database only.
 
 ### Give rights
 
@@ -394,7 +401,7 @@ The new user can sign in, but sees no tables yet. Leave the password empty on Po
 6. Select **May pass these rights on** only when the user may give the same rights to others.
 7. Read the statements, and select **Give rights**.
 
-On PostgreSQL, the rights on a database cover only connecting to it. Choose a schema or a table to let a user read rows.
+On PostgreSQL, the rights on a database cover only connecting to it. Choose a schema or a table to let a user read rows. On SQL Server, the rights on a database or a schema include the tables that are created later.
 
 ### Take rights away
 
@@ -403,5 +410,7 @@ On PostgreSQL, the rights on a database cover only connecting to it. Choose a sc
 3. Choose one right, or **All of them**, and select **Take away**.
 
 On PostgreSQL, a user can have several rows. Rows of the kind **New tables in schema** and **New sequences in schema** hold the rights on everything that is created later. Take them away as well when the user must not see new tables.
+
+On SQL Server, the list also shows rights that are refused with `DENY`. Such a refusal wins over rights that a role gives. The same button ends the refusal. A user cannot open a table in the explorer when one of its columns is refused. A query that names the other columns works.
 
 To undo this, give the rights again. To delete a user or change a password, run the statement of your server in an editor.

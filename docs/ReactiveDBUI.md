@@ -81,6 +81,7 @@ At startup, the application registers itself as the default for `.dbrx` files. R
 ## Limits
 
 - The desktop systems have the full feature set. There are no mobile or browser builds.
-- SQL Server's client library reports trimming and dynamic-code warnings when it is compiled with Native AOT. They concern CLR types, Microsoft Entra authentication extensions and configurable retry logic. Other SQL Server features work in the native application.
-- Convert `geography`, `geometry` and `hierarchyid` columns of SQL Server in the query, for example `SELECT place.ToString() AS place FROM shops`.
-- Microsoft Entra sign-in is not included. Use a SQL Server login. For a server with a self-signed certificate, choose **Encrypted, but the certificate is not checked** in **Encryption** only if you trust the network.
+- SQL Server's client library reports trimming and dynamic-code warnings when it is compiled with Native AOT. They concern CLR types, Microsoft Entra authentication extensions and configurable retry logic. The native application was tried with SQL Server 2022 on Linux: connecting, browsing, editing, queries, plans, import, export, table design and administration work.
+- Values of the SQL Server types `geography` and `geometry` are shown and typed as text, such as `POINT (2.25 48.5)`. Rare shapes made of composed curves are shown as bytes.
+- A value in a SQL Server column of type `sql_variant` keeps its type when you change it. A new value becomes a number, a date, true or false, a UUID, bytes after `0x`, or text, as it looks.
+- Microsoft Entra sign-in is not included. Use a SQL Server login or a Windows account. [Connect to SQL Server](ui-guide/opening-sources.md#connect-to-sql-server) explains named instances, LocalDB, certificates and what was not tried.

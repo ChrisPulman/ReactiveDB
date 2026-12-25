@@ -157,7 +157,7 @@ The steps are listed below each other. The number of rows beside a step is the f
 - **Show source text** shows the plan as the source wrote it, and **Show steps** goes back.
 - **Explain again** (the round arrow) reads the plan again, for example after a change of the table.
 
-Only a single query that reads data has a plan.
+Only a single query that reads data has a plan. A query with parameters is explained with their values. When it did not run yet, the application asks for them.
 
 ![The plan of a query that reads every row of order_lines, with the advice to create an index](images/query-plan.png)
 
@@ -183,7 +183,7 @@ If the source expects a very different number of rows than it finds, the plan of
 | SQLite | No | The time of the whole query |
 | PostgreSQL | Yes | Yes |
 | MySQL, MariaDB | Yes | Yes |
-| SQL Server | Yes | **Run and measure** is not offered |
+| SQL Server | Yes | Yes |
 
 For a SQLite table, right-click it and select **Analysis** > **Explain live reads** to see the plan of the query that repeats while an application watches the table.
 

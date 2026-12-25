@@ -120,7 +120,7 @@ A script is a text file with SQL statements. Use it to create the same tables in
 
    | Option | Effect |
    | --- | --- |
-   | **Remove existing tables first** | The script starts with DROP statements. When somebody runs it, the tables and their rows in that database are deleted first. |
+   | **Remove existing tables first** | The script starts with DROP statements. When somebody runs it, the tables and their rows in that database are deleted first. Views and functions of the same name are replaced too. Rights that users have on these objects are not part of the script. |
    | **Add the rows** | The script also contains the rows. |
    | **Most rows of each table** | Limits the rows. Leave it empty to write all rows. A row that refers to a row outside the limit is left out, so that the script still runs. The message at the bottom says how many tables have more rows. |
    | **Result** | **Open in a new editor**, or **Save as a file**. For a file, select **Browse…** beside **File**, and choose a folder and a name. |
@@ -165,6 +165,8 @@ The dialog lists the entries that need it and says why, for example a view that 
 - **Open** (<kbd>Enter</kbd>) closes the dialog and opens the selected entry.
 
 The list knows only the database itself. It cannot see programs, saved queries or other databases.
+
+SQL Server tells only the owners of a database which views, functions and default values use a table. For other users, the list has only the tables that refer to it.
 
 ## Fill a table with sample data
 
