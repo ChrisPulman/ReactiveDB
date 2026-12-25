@@ -6,6 +6,8 @@ using ReactiveDB;
 using ReactiveUI.Primitives;
 using ReactiveUI.Primitives.Async;
 
+await Smoke.TypeMatrixChecks.VerifyAsync().ConfigureAwait(false);
+
 await Smoke.QuerySmokeChecks.VerifyAsync().ConfigureAwait(false);
 
 if (!await Smoke.IntegerWindowChecks.VerifyAsync().ConfigureAwait(false))

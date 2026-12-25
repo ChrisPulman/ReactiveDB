@@ -29,13 +29,6 @@ internal static partial class SqlTransferFiles
     /// <summary>Canonical SQL text conversion shared with CAST to VARCHAR.</summary>
     private static readonly Func<object, object?> Text = SqlCast.Resolve("VARCHAR");
 
-    /// <summary>CLR types the Parquet writer accepts.</summary>
-    private static readonly HashSet<Type> ParquetTypes =
-    [
-        typeof(bool), typeof(sbyte), typeof(byte), typeof(short), typeof(ushort), typeof(int), typeof(uint), typeof(long), typeof(ulong),
-        typeof(float), typeof(double), typeof(string), typeof(byte[]), typeof(Guid), typeof(DateOnly),
-    ];
-
     /// <summary>Streams ordered source files into rows keyed by the target columns.</summary>
     /// <param name="files">Host file grant for validation immediately before opening each file.</param>
     /// <param name="paths">Ordered local inputs.</param>
@@ -90,7 +83,7 @@ internal static partial class SqlTransferFiles
     /// <param name="token">Write cancellation.</param>
     /// <returns>Number of rows written.</returns>
     /// <exception cref="IOException">The destination exists and OVERWRITE is false.</exception>
-    /// <exception cref="NotSupportedException">A column has a type the Parquet writer cannot store.</exception>
+    /// <exception cref="NotSupportedException">A column type or value has no Parquet representation.</exception>
     internal static async ValueTask<long> WriteAsync(SqlResult source, string destination, SqlTransferOptions options, CancellationToken token)
     {
         if (!options.Overwrite && Path.Exists(destination))
@@ -103,12 +96,11 @@ internal static partial class SqlTransferFiles
             source = await pending.ResolveAsync(token).ConfigureAwait(false);
         }
 
-        Dictionary<string, Type>? schema = null;
+        ParquetField[] fields = [];
         if (options.Format == SqlTransferFormat.Parquet)
         {
-            var buffered = await SqlStatementLimits.Active.CollectAsync(source.Rows, token).ConfigureAwait(false);
-            schema = ParquetSchema(source.Names, buffered);
-            source = source with { Rows = ParquetRows(source.Names, buffered).ToAsyncEnumerable() };
+            (fields, var rows) = await SqlCopyParquet.BindAsync(source, token).ConfigureAwait(false);
+            source = source with { Rows = rows };
         }
 
         var staged = Path.Combine(Path.GetDirectoryName(destination)!, $".{Guid.NewGuid():N}.tmp");
@@ -124,7 +116,7 @@ internal static partial class SqlTransferFiles
                     {
                         SqlTransferFormat.Csv => await WriteCsvAsync(source, stream, options, token).ConfigureAwait(false),
                         SqlTransferFormat.Json => await WriteJsonAsync(source, stream, options.Array, token).ConfigureAwait(false),
-                        _ => await Parquet.WriteAsync(source.Rows, schema!, stream, options.Compression, token).ConfigureAwait(false),
+                        _ => await Parquet.WriteFieldsAsync(source.Rows, fields, stream, options.Compression, false, false, token).ConfigureAwait(false),
                     };
                 }
 
@@ -386,56 +378,4 @@ internal static partial class SqlTransferFiles
             $"COPY cannot write the nested list, struct or map value in column '{column}' in this build. Select scalar columns or convert it explicitly."),
         _ => (string)Text(value)!,
     };
-
-    /// <summary>Copies buffered rows with binary values as byte arrays for the Parquet writer.</summary>
-    /// <param name="names">Column order.</param>
-    /// <param name="rows">Buffered rows.</param>
-    /// <returns>Writer rows.</returns>
-    private static List<Row> ParquetRows(string[] names, List<Row> rows)
-    {
-        var result = new List<Row>(rows.Count);
-        foreach (var row in rows)
-        {
-            var copy = new Dictionary<string, object?>(names.Length, StringComparer.Ordinal);
-            foreach (var name in names)
-            {
-                copy[name] = row[name] is Blob blob ? blob.Bytes.ToArray() : row[name];
-            }
-
-            result.Add(copy);
-        }
-
-        return result;
-    }
-
-    /// <summary>Infers one Parquet column type per field from its non-null values.</summary>
-    /// <param name="names">Column order.</param>
-    /// <param name="rows">Buffered rows.</param>
-    /// <returns>Writer schema.</returns>
-    /// <exception cref="NotSupportedException">A column type is outside the writer's supported set.</exception>
-    private static Dictionary<string, Type> ParquetSchema(string[] names, List<Row> rows)
-    {
-        var schema = new Dictionary<string, Type>(names.Length, StringComparer.Ordinal);
-        foreach (var name in names)
-        {
-            var type = typeof(string);
-            foreach (var row in rows)
-            {
-                if (row[name] is not { } value)
-                {
-                    continue;
-                }
-
-                type = value.GetType();
-                break;
-            }
-
-            type = type == typeof(Blob) ? typeof(byte[]) : type;
-            schema[name] = ParquetTypes.Contains(type)
-                ? type
-                : throw new NotSupportedException($"COPY TO PARQUET cannot store column '{name}' of type {type.Name} in this build. Cast it or use FORMAT csv or json.");
-        }
-
-        return schema;
-    }
 }

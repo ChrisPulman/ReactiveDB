@@ -55,3 +55,31 @@ For each heading, identify the individual behaviors and add paired success and f
 | §23.1 | Text distance, bits and scalar aliases |
 | §23.2 | Collection, enum and aggregate overloads |
 | §23.5 | Cross-family acceptance |
+
+## Acceptance criteria review
+
+At `895314cb2`, all 85 numbered SQL criteria are mapped in the [criteria table](../SqlConformance.md#acceptance-criteria). DDL-12a and DDL-12b have their own rows, so the table has 87 rows. In 67 rows every clause has a test. The other 20 rows name the work that remains. The section entries above stay open, because a criterion does not cover all the text in its section.
+
+### Gaps and their tasks
+
+The review found these gaps. [NodeTasks.md](NodeTasks.md) now lists each one in the acceptance of the task in the last column.
+
+| Gap | Criteria | Current behavior | Task |
+| --- | --- | --- | --- |
+| G1 | SQLFRONT-05 | `SELECT 1_000 + 2` fails with `FormatException`. The number token ends before the underscore. | S2 |
+| G2 | SQLFRONT-10 | An ambiguous `id` fails with `Unknown mapped column 'id'`. The message does not say that the name is ambiguous or list the candidates. | S2 |
+| G3 | SQLFRONT-11, 13 and 14 | A script returns one affected-row count and no query results. Statements run in turn before later statements are parsed. | S3 |
+| G4 | AGGREGATE-08 and 10 | A window in a grouped query fails with `Apply windows to grouped results through a derived table.` The derived-table form works. `SqlWindowFrameTests.RejectsInvalidWindow` must change with the fix. | S5 |
+| G5 | AGGREGATE-10 | Approximate aggregates have fixed-input accuracy tests, but no seeded distribution or merge-order tests. No merge operation was found. | V4 |
+| G6 | OPS-04 | `table_oid` is a position in the sorted catalog. A table that is dropped and created again gets the same value. | S10 |
+
+### Defect for S5
+
+DDL-12b fails for a caller column that has the name of an inner variable. After `CREATE MACRO m(items, y) AS [x + y FOR x IN items]`, the query `SELECT m([1,2], x) FROM (VALUES (10)) q(x)` returns `[2,4]`. The correct result is `[11,12]`. The qualified argument `q.x` gives the correct result. S5 lists DDL-12b in its acceptance.
+
+### Behavior outside the numbered criteria
+
+- A projection that repeats an unaliased expression fails with `Duplicate projection column.` This includes `INSERT INTO t SELECT i, i FROM range(2) r(i)`, which §07.2 maps by position.
+- `CREATE TABLE "o k" (i INTEGER)` fails. Quoted names in table definitions do not accept spaces or quote characters.
+- `DESCRIBE` returns a null type for a computed column such as `id + 1`.
+- `PRAGMA storage_info` reports `persistent = false` and no block location, also after a checkpoint.

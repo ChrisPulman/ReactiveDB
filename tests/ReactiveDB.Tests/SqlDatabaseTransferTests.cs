@@ -89,8 +89,8 @@ public sealed class SqlDatabaseTransferTests
     public async Task ExportFailuresPublishNothing()
     {
         using var root = new TransferRoot();
-        _ = await root.ExecuteAsync("CREATE TABLE money (amount DECIMAL(18,2))");
-        _ = await root.ExecuteAsync("INSERT INTO money VALUES (1.25)");
+        _ = await root.ExecuteAsync("CREATE TABLE money (amount HUGEINT)");
+        _ = await root.ExecuteAsync("INSERT INTO money VALUES (1)");
         await Assert.That(async () => await root.ExecuteAsync("EXPORT DATABASE 'x' (FORMAT parquet)")).Throws<NotSupportedException>();
         await Assert.That(Directory.GetFileSystemEntries(root.Path)).IsEmpty();
         _ = Directory.CreateDirectory(root.Combine("exists"));

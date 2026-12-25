@@ -36,6 +36,92 @@ public sealed class SqlConformanceScopeTests
         await Assert.That(string.Join(", ", required)).IsEmpty();
     }
 
+    /// <summary>Requires one mapped row, with evidence or remaining work, for each numbered SQL criterion.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task InventoryMapsAcceptanceCriteria()
+    {
+        const int numberedCriteria = 85;
+        const int extensions = 2;
+        const int cells = 6;
+        var required = RequiredCriteria();
+        await Assert.That(required.Count).IsEqualTo(numberedCriteria + extensions);
+        var gaps = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var line in Read("R14-review.md"))
+        {
+            if (line.StartsWith("| G", StringComparison.Ordinal))
+            {
+                _ = gaps.Add(line.Split('|')[1].Trim());
+            }
+        }
+
+        foreach (var line in Read("SqlConformance.md"))
+        {
+            var fields = line.Split('|', StringSplitOptions.TrimEntries);
+            if (fields.Length != cells || !IsCriterion(fields[1]))
+            {
+                continue;
+            }
+
+            await Assert.That(required.Remove(fields[1])).IsTrue().Because(fields[1]);
+            await Assert.That(IsMapped(fields[2], fields[3], fields[4], gaps)).IsTrue().Because(fields[1]);
+        }
+
+        await Assert.That(string.Join(", ", required)).IsEmpty();
+    }
+
+    /// <summary>Collects the numbered criteria from the SQL chapters.</summary>
+    /// <returns>Distinct identifiers.</returns>
+    private static HashSet<string> RequiredCriteria()
+    {
+        const string bullet = "- ";
+        const string marker = "**";
+        var required = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var line in Read("TechnicalSpecification.md"))
+        {
+            var text = line.StartsWith(bullet, StringComparison.Ordinal) ? line[bullet.Length..] : line;
+            if (!text.StartsWith(marker, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var id = text.Split(marker)[1];
+            if (IsCriterion(id))
+            {
+                _ = required.Add(id);
+            }
+        }
+
+        return required;
+    }
+
+    /// <summary>Recognizes a criterion that belongs to this inventory.</summary>
+    /// <param name="id">Candidate identifier.</param>
+    /// <returns>Whether the family is one of the six SQL families and a number follows it.</returns>
+    private static bool IsCriterion(string id)
+    {
+        var dash = id.IndexOf('-');
+        return dash > 0 && dash + 1 < id.Length && char.IsAsciiDigit(id[dash + 1])
+            && id[..dash] is "SQLFRONT" or "DDL" or "DML" or "SELECT" or "AGGREGATE" or "OPS";
+    }
+
+    /// <summary>Checks that a complete row cites tests and that an incomplete row names its owner.</summary>
+    /// <param name="success">Success evidence.</param>
+    /// <param name="failure">Error evidence.</param>
+    /// <param name="remaining">Remaining work.</param>
+    /// <param name="gaps">Gaps described in the review.</param>
+    /// <returns>Whether the row is complete or has an owner.</returns>
+    private static bool IsMapped(string success, string failure, string remaining, HashSet<string> gaps)
+    {
+        if (remaining == "None")
+        {
+            return success.StartsWith('`') && failure.StartsWith('`');
+        }
+
+        var owner = remaining.Split([':', ' ', ','], StringSplitOptions.RemoveEmptyEntries)[0];
+        return owner[0] == 'G' ? gaps.Contains(owner) : owner.Length > 1 && owner[0] is 'S' or 'V' && char.IsAsciiDigit(owner[1]);
+    }
+
     /// <summary>Collects level-three specification headings and selects the SQL chapters.</summary>
     /// <param name="headings">Destination for all headings.</param>
     /// <returns>Sections assigned to the SQL review.</returns>

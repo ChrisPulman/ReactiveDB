@@ -24,9 +24,6 @@ public sealed class SqlCopyTests
     /// <summary>Delay before cancellation.</summary>
     private const int CancelDelay = 20;
 
-    /// <summary>Parquet format name.</summary>
-    private const string ParquetName = "parquet";
-
     /// <summary>One-column table.</summary>
     private const string Single = "CREATE TABLE t (id INTEGER)";
 
@@ -36,46 +33,40 @@ public sealed class SqlCopyTests
     /// <summary>Load statement.</summary>
     private const string Load = "COPY t FROM 'in.csv'";
 
-    /// <summary>Scalar columns every format stores.</summary>
-    private const string Portable = "id INTEGER PRIMARY KEY, big BIGINT, ratio DOUBLE, real REAL, flag BOOLEAN, label VARCHAR, day DATE, payload BLOB, key UUID";
-
-    /// <summary>Columns that CSV and JSON store as canonical text.</summary>
-    private const string Textual = ", amount DECIMAL(18,3), stamp TIMESTAMP";
+    /// <summary>Scalar columns of the round-trip table.</summary>
+    private const string Portable = "id INTEGER PRIMARY KEY, big BIGINT, ratio DOUBLE, real REAL, flag BOOLEAN, label VARCHAR, day DATE, payload BLOB, key UUID, amount DECIMAL(18,3), stamp TIMESTAMP";
 
     /// <summary>Ordered projection of the source table.</summary>
     private const string Ordered = "SELECT * FROM src ORDER BY id";
 
     /// <summary>Round-trips types, nulls, empty strings and quoted text through every format.</summary>
-    /// <param name="format">Format name.</param>
     /// <param name="file">Destination file.</param>
     /// <param name="options">Option list.</param>
     /// <returns>Verification completion.</returns>
     [Test]
-    [Arguments("csv", "src.csv", "")]
-    [Arguments("csv", "src.data", "(FORMAT 'csv', HEADER false, DELIMITER ';', QUOTE '''')")]
-    [Arguments("json", "src.jsonl", "")]
-    [Arguments("json", "src.json", "(FORMAT json, ARRAY)")]
-    [Arguments("parquet", "src.parquet", "")]
-    [Arguments("parquet", "src.bin", "(FORMAT PARQUET, COMPRESSION zstd)")]
-    public async Task RoundTripsEveryFormat(string format, string file, string options)
+    [Arguments("src.csv", "")]
+    [Arguments("src.data", "(FORMAT 'csv', HEADER false, DELIMITER ';', QUOTE '''')")]
+    [Arguments("src.jsonl", "")]
+    [Arguments("src.json", "(FORMAT json, ARRAY)")]
+    [Arguments("src.parquet", "")]
+    [Arguments("src.bin", "(FORMAT PARQUET, COMPRESSION zstd)")]
+    public async Task RoundTripsEveryFormat(string file, string options)
     {
         using var root = new TransferRoot();
-        var declaration = format == ParquetName ? Portable : Portable + Textual;
-        var extra = format == ParquetName ? string.Empty : ", 1234567.125, TIMESTAMP '2024-01-02 03:04:05.123456'";
-        var nulls = format == ParquetName ? string.Empty : ", NULL, NULL";
-        _ = await root.ExecuteAsync($"CREATE TABLE src ({declaration})");
+        _ = await root.ExecuteAsync($"CREATE TABLE src ({Portable})");
         _ = await root.ExecuteAsync(
-            $"""
+            """
             INSERT INTO src VALUES
-            (1, 9007199254740993, 0.1, 1.5, true, 'a,"b";' || chr(10) || 'c''d', DATE '2024-02-29', BLOB '\x00\xff', '00112233-4455-6677-8899-aabbccddeeff'{extra}),
-            (2, NULL, NULL, NULL, NULL, '', NULL, NULL, NULL{nulls}),
-            (3, -1, -2.5e300, -0.25, false, NULL, DATE '0001-01-01', BLOB '', '00000000-0000-0000-0000-000000000000'{extra})
+            (1, 9007199254740993, 0.1, 1.5, true, 'a,"b";' || chr(10) || 'c''d', DATE '2024-02-29', BLOB '\x00\xff', '00112233-4455-6677-8899-aabbccddeeff',
+                1234567.125, TIMESTAMP '2024-01-02 03:04:05.123456'),
+            (2, NULL, NULL, NULL, NULL, '', NULL, NULL, NULL, NULL, NULL),
+            (3, -1, -2.5e300, -0.25, false, NULL, DATE '0001-01-01', BLOB '', '00000000-0000-0000-0000-000000000000', 1234567.125, TIMESTAMP '2024-01-02 03:04:05.123456')
             """);
         var version = root.Database.Current.Version;
 
         await Assert.That(await root.ExecuteAsync($"COPY src TO '{file}' {options}")).IsEqualTo(Three);
         await Assert.That(root.Database.Current.Version).IsEqualTo(version);
-        _ = await root.ExecuteAsync($"CREATE TABLE dst ({declaration})");
+        _ = await root.ExecuteAsync($"CREATE TABLE dst ({Portable})");
         var input = options.Replace(", ARRAY", string.Empty, StringComparison.Ordinal).Replace(", COMPRESSION zstd", string.Empty, StringComparison.Ordinal);
         await Assert.That(await root.ExecuteAsync($"COPY dst FROM '{file}' {input}")).IsEqualTo(Three);
         await Assert.That(await TransferRoot.RowsAsync(root.Database.Current, "SELECT * FROM dst ORDER BY id"))
@@ -395,7 +386,7 @@ public sealed class SqlCopyTests
     /// <returns>Verification completion.</returns>
     [Test]
     [Arguments("COPY (SELECT [1, 2] AS l) TO 'x.csv'")]
-    [Arguments("COPY (SELECT 1.5::DECIMAL(4,2) AS m) TO 'x.parquet'")]
+    [Arguments("COPY (SELECT INTERVAL '1 day' AS m) TO 'x.parquet'")]
     public async Task RejectsUnsupportedValues(string sql)
     {
         using var root = new TransferRoot();
