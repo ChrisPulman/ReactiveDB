@@ -103,6 +103,23 @@ public sealed class ErrorTextTests
     public async Task ExplainsClrColumns() =>
         await Assert.That(ErrorText.For(new FileNotFoundException("Cannot load assembly 'Microsoft.SqlServer.Types, Version=10.0.0.0'."))).Contains("ToString()");
 
+    /// <summary>A JSON text that ends too early is named as such wherever it was cut, and a wrong value is not.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ExplainsCutJson()
+    {
+        const string complete = """{"id":2500,"part":-1.5e+10,"name":"a\u00e9\n","yes":true,"no":false,"none":null,"list":[1,{"a":2}]}""";
+        for (var length = 1; length < complete.Length; length++)
+        {
+            await Assert.That(JsonFailure(complete[..length])).IsEqualTo("The JSON text ends too early. Copy the file again from its source.").Because(complete[..length]);
+        }
+
+        foreach (var wrong in (string[])["""{"id":25x}""", """{"yes":trye}""", """{"id" 1}"""])
+        {
+            await Assert.That(JsonFailure(wrong)).StartsWith("This is not valid JSON.").Because(wrong);
+        }
+    }
+
     /// <summary>Messages of every source become advice that names the nearest table or column and marks the mistake, and keep the original text.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -146,5 +163,21 @@ public sealed class ErrorTextTests
         await Assert.That(NearestName.Find("ITEM", Names)).IsEqualTo("items");
         await Assert.That(NearestName.Find("warehouse", Names)).IsNull();
         await Assert.That(NearestName.Find("xy", Names)).IsNull();
+    }
+
+    /// <summary>Reads a JSON text that is not valid.</summary>
+    /// <param name="text">Text.</param>
+    /// <returns>The explanation, or an empty string when the text is valid.</returns>
+    private static string JsonFailure(string text)
+    {
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(text);
+            return string.Empty;
+        }
+        catch (System.Text.Json.JsonException error)
+        {
+            return ErrorText.For(error);
+        }
     }
 }

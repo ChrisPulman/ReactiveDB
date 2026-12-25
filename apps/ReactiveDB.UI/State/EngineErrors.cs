@@ -61,7 +61,7 @@ internal static class EngineErrors
         new(null, "Unknown or repeated UPDATE column '", Quote, "The column '{name}' does not exist, or it is set twice.", Browse, NameKind.Object),
         new(null, "Repeated column '", Quote, "The column '{name}' is listed twice.", "Remove one of them.", NameKind.Place),
         new(null, NoValue + QuoteEnd, null, "A column name or value is missing.", "Look for a comma or operator without a value after it."),
-        new(null, NoValue, QuoteEnd, "There is no column named '{name}'.", Browse, NameKind.Object) { NeedsName = true },
+        new(null, NoValue, QuoteEnd, "There is no column named '{name}'.", Browse, NameKind.Object) { Accepts = ErrorNames.IsColumn },
         new(
             null,
             NoValue,
@@ -210,6 +210,8 @@ internal static class EngineErrors
         new(null, "Expected object at ", null, "The JSON text holds values instead of records.", "Rows are made of objects such as {\"name\": \"Ann\"}, one after another or in a list."),
         new(null, "Expected depth to be zero at the end of the JSON payload", null, CutJson, Again),
         new(null, "but instead reached end of data", null, CutJson, Again),
+        new(null, Quote, "' is an invalid end of a number", CutJson, Again) { Accepts = ErrorNames.IsCutJson },
+        new(null, Quote, "' is an invalid JSON literal", CutJson, Again) { Accepts = ErrorNames.IsCutJson },
         new(null, "BytePositionInLine", null, "This is not valid JSON.", "The message tells the line and the position of the mistake. Both numbers start at 0."),
         new(null, "Delta table feature configuration is unsupported", null, "This Delta Lake table uses settings that are not supported.", LakeHelp),
         new(null, "Delta deletion vectors are unsupported", null, "This Delta Lake table marks deleted rows in separate files, which is not supported.", LakeHelp),
