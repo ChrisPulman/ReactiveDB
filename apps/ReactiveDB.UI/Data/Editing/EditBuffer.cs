@@ -595,8 +595,10 @@ internal sealed class EditBuffer : IRowSource, IDisposable
     /// <returns>The rows, and the position after the last stored row.</returns>
     private async ValueTask<(object?[]?[] Rows, int End)> BlockAsync(int first, int count, bool adds, CancellationToken cancellationToken)
     {
+        // Counting can end at any moment, so the number is read afterwards: it is exact when nothing is counted any more.
+        var isCounting = _rows.HasMore;
         var end = _rows.Count;
-        if (!adds || first >= end || !_rows.HasMore || !State.Added.IsEmpty)
+        if (!adds || first >= end || !isCounting || !State.Added.IsEmpty)
         {
             return (await LoadAsync(first, Math.Clamp(end - first, 0, count), cancellationToken).ConfigureAwait(false), end);
         }

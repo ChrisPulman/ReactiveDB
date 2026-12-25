@@ -27,6 +27,9 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
     /// <summary>Gets the completion of the latest change, which has to read the rows that are not in memory. It never fails.</summary>
     internal Task Changing { get; private set; } = Task.CompletedTask;
 
+    /// <summary>Gets a value indicating whether the latest change is still reading its rows.</summary>
+    internal bool IsChanging => !Changing.IsCompleted;
+
     /// <summary>Gets a value indicating whether complete rows are selected.</summary>
     internal bool SelectsRows => grid.Current is not null && grid.Columns.Count > 1 && grid.Range is { Left: 0 } range && range.Right == grid.Columns.Count - 1;
 

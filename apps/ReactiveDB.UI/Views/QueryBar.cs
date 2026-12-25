@@ -72,6 +72,9 @@ internal sealed class QueryBar : WrapPanel
     /// <summary>Gets a value indicating whether the query is repeated after changes.</summary>
     internal bool IsLive => _live is { IsChecked: true };
 
+    /// <summary>Gets a value indicating whether a query is running, or its outcome is not shown yet.</summary>
+    internal bool IsRunning => _cancel.IsEnabled;
+
     /// <summary>Adds an input before the button with further commands, which stays the last one.</summary>
     /// <param name="input">Input.</param>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]

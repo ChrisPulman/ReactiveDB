@@ -189,6 +189,37 @@ public sealed class TableSafetyTests
             await Assert.That(await page.ReadAsync("SELECT count(*) FROM items WHERE name = 'new'")).IsEqualTo("3");
         });
 
+    /// <summary>A change that still reads its rows is saved by a key that was pressed in the meantime.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RunningChangeIsSaved() => TablePage.RunAsync(Shop, Table, static async page =>
+    {
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var change = ChangeAsync(page, reading.Task);
+        page.Press(PhysicalKey.S, RawInputModifiers.Control);
+        reading.SetResult();
+        await change;
+        await Interface.UntilAsync(() => page.Message.StartsWith("Saved", StringComparison.Ordinal) && !page.Section.IsChanged);
+        await Assert.That(await page.ReadAsync(Everything)).IsEqualTo("2Pear1 3Hammer1");
+    });
+
+    /// <summary>A page asks before it closes while a change still reads its rows.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RunningChangeIsNotLost() => TablePage.RunAsync(Shop, Table, static async page =>
+    {
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var change = ChangeAsync(page, reading.Task);
+        var closing = page.Section.CanCloseAsync().AsTask();
+        Interface.Click(await page.DialogAsync(), "Cancel");
+        await Assert.That(await closing).IsFalse();
+        reading.SetResult();
+        await change;
+        await Assert.That(page.Text(0, Name)).IsEqualTo("Pear");
+    });
+
     /// <summary>Enter chooses from the rows that contain the typed text, however fast it follows.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -221,4 +252,18 @@ public sealed class TableSafetyTests
         await page.SettleAsync();
         await Assert.That(Interface.Find<FilterBar>(page.Section.View).IsVisible).IsFalse();
     });
+
+    /// <summary>Starts to change the first name, as a paste does whose rows are not in memory.</summary>
+    /// <param name="page">Page.</param>
+    /// <param name="reading">Completes when the rows were read.</param>
+    /// <returns>Completion of the change.</returns>
+    private static Task ChangeAsync(TablePage page, Task reading)
+    {
+        page.Select(0, Name);
+        return page.Section.Actions!.RunAsync(async actions =>
+        {
+            await reading;
+            await actions.SetAsync("Pear");
+        });
+    }
 }

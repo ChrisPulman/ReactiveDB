@@ -134,6 +134,12 @@ internal sealed class RowSaver(AppShell shell, TableRows rows, RowActions action
             return false;
         }
 
+        if (actions.IsChanging
+            && !await shell.Dialogs.ConfirmAsync("Close without the latest change?", $"The rows of {rows.Table.Item.Name} that it changes are still being read.", "Close", true))
+        {
+            return false;
+        }
+
         if (!rows.HasChanges)
         {
             return true;

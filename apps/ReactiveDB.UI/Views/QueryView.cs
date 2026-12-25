@@ -490,7 +490,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
             return;
         }
 
-        if (_isPreparing || IsBusy || run.Phase.Value is RunPhase.Running)
+        if (_isPreparing || IsBusy || Bar.IsRunning)
         {
             _changed = true;
             return;

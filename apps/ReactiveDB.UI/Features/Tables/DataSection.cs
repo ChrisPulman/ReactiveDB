@@ -122,7 +122,7 @@ internal sealed class DataSection : ISection, IRowsOwner
     public Control View => _view;
 
     /// <inheritdoc/>
-    public bool IsChanged => HasChanges || Editing is { IsOpen: true } || _view.Form.HasInput;
+    public bool IsChanged => CanSave || _view.Form.HasInput;
 
     /// <inheritdoc/>
     public IReadOnlyList<Control> Areas
@@ -180,6 +180,9 @@ internal sealed class DataSection : ISection, IRowsOwner
 
     /// <summary>Gets a value indicating whether anything is not saved.</summary>
     internal bool HasChanges => Rows is { HasChanges: true };
+
+    /// <summary>Gets a value indicating whether there is something to save. A value that is being typed and a change that still reads its rows become changes first.</summary>
+    internal bool CanSave => HasChanges || Actions is { IsChanging: true } || Editing is { IsOpen: true };
 
     /// <summary>Gets a value indicating whether rows can be changed now.</summary>
     internal bool CanEdit => Rows is { Edits: not null, IsSaving: false };

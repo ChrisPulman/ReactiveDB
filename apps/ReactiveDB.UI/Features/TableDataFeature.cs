@@ -192,7 +192,7 @@ internal static class TableDataFeature
         CreateChange(TableCommandIds.Save, "Save changes", "Store every change in one transaction", static section => section.SaveAsync()) with
         {
             TitleFor = static target => SectionOf(target) is { HasChanges: true, Saver: { } saver } ? $"Save {saver.Changes}" : "Save changes",
-            Applies = static target => SectionOf(target) is { CanEdit: true } section && (section.HasChanges || section.Editing is { IsOpen: true }),
+            Applies = static target => SectionOf(target) is { CanEdit: true, CanSave: true },
         },
         CreateChange(TableCommandIds.Discard, "Discard changes", "Drop every change that is not saved", static section => section.Saver!.DiscardAsync()),
         CreateChange(TableCommandIds.Preview, "Preview SQL of changes", "Show the statements that store the changes", static section => section.Saver!.PreviewAsync()),
