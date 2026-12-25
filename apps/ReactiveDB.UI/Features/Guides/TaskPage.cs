@@ -92,6 +92,9 @@ internal sealed class TaskPage : IPage, IRowsOwner
     /// <summary>Change or repair that the page asks for or makes, so that another one has to wait, or null.</summary>
     private string? _running;
 
+    /// <summary>Course of events of this change or repair, or null.</summary>
+    private object? _course;
+
     /// <summary>Whether the source has changed since the tables were read.</summary>
     private bool _isStale;
 
@@ -537,18 +540,22 @@ internal sealed class TaskPage : IPage, IRowsOwner
         }
     }
 
-    /// <summary>Reserves the page for a change, or tells the user that an earlier one has not ended. A second press for the same change needs no answer.</summary>
+    /// <summary>Reserves the page for a change, or tells the user that an earlier one has not ended. Whoever asks for the same change again waits for it, so its question is not late.</summary>
     /// <param name="work">Identifies the change.</param>
     /// <returns>Whether the change can start.</returns>
     private bool TryBegin(string work)
     {
         if (_running is null)
         {
-            _running = work;
+            (_running, _course) = (work, _shell.Steps.Course);
             return true;
         }
 
-        if (_running != work)
+        if (_running == work)
+        {
+            _shell.Steps.Continue(_course);
+        }
+        else
         {
             _shell.Work.Report("The earlier change of this page has not ended. Try again when it has.");
         }

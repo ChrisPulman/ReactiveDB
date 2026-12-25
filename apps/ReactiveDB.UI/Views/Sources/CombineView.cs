@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using Avalonia.Automation;
-using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
@@ -21,9 +20,6 @@ internal sealed class CombineView : UserControl
     /// <summary>Every source followed by its tables.</summary>
     private readonly List<CombineEntry> _entries = [];
 
-    /// <summary>Entries that match the search.</summary>
-    private readonly AvaloniaList<CombineEntry> _shown = [];
-
     /// <summary>Search box.</summary>
     private readonly TextBox _search = new() { PlaceholderText = "Find a table" };
 
@@ -36,18 +32,22 @@ internal sealed class CombineView : UserControl
     /// <summary>Tells what is selected, or what is wrong.</summary>
     private readonly TextBlock _summary = Build.Text(string.Empty, Palette.Muted);
 
+    /// <summary>Entries that match the search.</summary>
+    private readonly EntryList<CombineEntry> _shown;
+
     /// <summary>Names that no selected table can have.</summary>
     private readonly IReadOnlyCollection<string> _taken;
 
-    /// <summary>Whether the list is being filled again.</summary>
-    private bool _isFiltering;
-
     /// <summary>Initializes a new instance of the <see cref="CombineView"/> class.</summary>
     /// <param name="taken">Names that no selected table can have.</param>
-    private CombineView(IReadOnlyCollection<string> taken) => _taken = taken;
+    private CombineView(IReadOnlyCollection<string> taken)
+    {
+        _taken = taken;
+        _shown = EntryList<CombineEntry>.Create(_list, static entry => entry, OnSelected, OnFilled);
+    }
 
     /// <summary>Gets the listed entries.</summary>
-    internal IReadOnlyList<CombineEntry> Shown => _shown;
+    internal IReadOnlyList<CombineEntry> Shown => _shown.Entries;
 
     /// <summary>Gets the selected tables in the order of the list.</summary>
     internal IReadOnlyList<HubChoice> Choices
@@ -78,10 +78,8 @@ internal sealed class CombineView : UserControl
         AutomationProperties.SetLiveSetting(view._summary, AutomationLiveSetting.Polite);
         _ = Build.Paint(view._list, BorderBrushProperty, Palette.Border);
         view._list.Classes.Add(AppStyles.Dense);
-        view._list.ItemsSource = view._shown;
         view._list.ItemTemplate = new FuncDataTemplate<CombineEntry>(static (entry, _) => entry is null ? new Panel() : CombineRow.Create(entry));
-        view._list.ContainerPrepared += (_, e) => AutomationProperties.SetName(e.Container, (e.Container.DataContext as CombineEntry ?? view._shown[e.Index]).Accessible);
-        view._list.SelectionChanged += (_, _) => view.OnSelected();
+        view._list.ContainerPrepared += (_, e) => AutomationProperties.SetName(e.Container, (e.Container.DataContext as CombineEntry ?? view._shown.Entries[e.Index]).Accessible);
         view._list.Tapped += (_, _) => view.Toggle();
         view._list.AddHandler(KeyDownEvent, view.OnKey, Avalonia.Interactivity.RoutingStrategies.Tunnel);
         ListKeys.PassEnter(view._list, view);
@@ -208,21 +206,9 @@ internal sealed class CombineView : UserControl
     private void Filter()
     {
         var text = _search.Text?.Trim() ?? string.Empty;
-        var current = _list.SelectedItem;
-        var focused = FocusedEntry();
 
         // The name that is being typed may no longer contain the text by which its table was found.
-        var shown = text.Length == 0 ? _entries : Matching(text, _name.IsKeyboardFocusWithin ? current : null);
-        _isFiltering = true;
-        _shown.Clear();
-        _shown.AddRange(shown);
-        _list.SelectedItem = current;
-        _isFiltering = false;
-        OnSelected();
-        if (focused is not null)
-        {
-            FocusRow(focused);
-        }
+        _shown.Fill(text.Length == 0 ? _entries : Matching(text, _name.IsKeyboardFocusWithin ? _shown.Chosen : null));
     }
 
     /// <summary>Lists the tables that contain a text. Their source is listed once above its first match.</summary>
@@ -258,24 +244,10 @@ internal sealed class CombineView : UserControl
         return shown;
     }
 
-    /// <summary>Gets the entry whose row has the keyboard. It is not always selected, because the Tab key only moves into the list.</summary>
-    /// <returns>The entry, or null when the keyboard is somewhere else.</returns>
-    private CombineEntry? FocusedEntry() =>
-        FocusFinder.Current(_list)?.FindAncestorOfType<ListBoxItem>(true) is { } row && _list.IsVisualAncestorOf(row) ? _list.ItemFromContainer(row) as CombineEntry : null;
-
-    /// <summary>Moves the keyboard to a row, which was created again.</summary>
-    /// <param name="entry">Entry of the row. When it is no longer listed, the search box gets the keyboard.</param>
-    private void FocusRow(CombineEntry entry)
-    {
-        _list.ScrollIntoView(entry);
-        UpdateLayout();
-        _ = (_list.ContainerFromItem(entry) ?? _search).Focus(NavigationMethod.Tab);
-    }
-
     /// <summary>Selects or releases the current table.</summary>
     private void Toggle()
     {
-        if (_list.SelectedItem is not CombineEntry { Item: { } item } entry)
+        if (_shown.Chosen is not { Item: { } item } entry)
         {
             return;
         }
@@ -310,16 +282,24 @@ internal sealed class CombineView : UserControl
         container.FindDescendantOfType<CombineRow>()?.Refresh();
     }
 
+    /// <summary>Shows the present state of the entries. A row stays while its entry stays, also when that has changed meanwhile.</summary>
+    private void OnFilled()
+    {
+        foreach (var container in _list.GetRealizedContainers())
+        {
+            if (_list.ItemFromContainer(container) is CombineEntry entry)
+            {
+                Refresh(entry);
+            }
+        }
+
+        OnSelected();
+    }
+
     /// <summary>Offers the name of the current table.</summary>
     private void OnSelected()
     {
-        // The list is empty for a moment while it is filled again. The input would lose the keyboard if it were disabled then.
-        if (_isFiltering)
-        {
-            return;
-        }
-
-        var entry = _list.SelectedItem as CombineEntry;
+        var entry = _shown.Chosen;
         _name.Text = entry is { IsSelected: true } ? entry.Name : string.Empty;
         _name.IsEnabled = entry is { IsSelected: true };
     }
@@ -329,7 +309,7 @@ internal sealed class CombineView : UserControl
     {
         // The box also reports the names that this view writes into it.
         var name = _name.Text?.Trim() ?? string.Empty;
-        if (_list.SelectedItem is not CombineEntry { IsSelected: true } entry || entry.Name == name)
+        if (_shown.Chosen is not { IsSelected: true } entry || entry.Name == name)
         {
             return;
         }

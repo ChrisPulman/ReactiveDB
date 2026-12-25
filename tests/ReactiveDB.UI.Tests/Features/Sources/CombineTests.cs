@@ -201,6 +201,31 @@ public sealed class CombineTests
         await Assert.That(await SessionReader.TextAsync(hub, "SELECT count(*) FROM people")).IsEqualTo("3");
     });
 
+    /// <summary>The row of a source tells how many tables it has, although it was visible before they were known.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task VisibleSourceShowsItsTables() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        const string Known = "SQLite, all tables known";
+        _ = await OpenAsync(view, directory);
+        var hub = await CombineAsync(view);
+        var changing = view.Shell.Commands.RunAsync(view.Shell.Commands.Find(Change)!, new(view.Shell, hub));
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        var combine = Interface.Find<CombineView>(view.Shell.Dialogs);
+        var list = Interface.Find<ListBox>(combine);
+        list.UpdateLayout();
+        var (source, row) = (combine.Shown[0], list.ContainerFromIndex(0));
+        source.Remark = Known;
+        combine.AddTables(source, [], string.Empty);
+        list.UpdateLayout();
+        await Assert.That(list.ContainerFromIndex(0)).IsSameReferenceAs(row);
+        await Assert.That(HasText(view, Known)).IsTrue();
+        await Assert.That(Avalonia.Automation.AutomationProperties.GetName(row!)).EndsWith(Known);
+        Interface.Press(view, PhysicalKey.Escape);
+        await changing;
+    });
+
     /// <summary>Reports whether the menu of a table offers a copy in memory.</summary>
     /// <param name="view">Application view.</param>
     /// <param name="session">Source of the table.</param>

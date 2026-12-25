@@ -8,7 +8,7 @@ namespace ReactiveDB.UI.Data.Editing;
 
 /// <summary>The unsaved state of one row. Instances never change.</summary>
 /// <param name="Index">Position of the row when it was edited.</param>
-/// <param name="Key">Key of the stored row, or an empty key for a new row.</param>
+/// <param name="Key">Key of the stored row, or the identity of a new row.</param>
 /// <param name="Original">Values as they were read, or null for a new row.</param>
 /// <param name="Current">Values to show, which can be <see cref="DefaultValue"/> or <see cref="RejectedText"/>.</param>
 internal sealed record RowEdit(int Index, RowKey Key, object?[]? Original, object?[] Current)

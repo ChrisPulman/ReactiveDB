@@ -73,8 +73,8 @@ internal sealed class GridPanel : UserControl, IDisposable
     /// <summary>Gets or sets a value indicating whether the menu of a cell opens its value. An owner with a command of its own for that turns it off.</summary>
     internal bool OffersValue { get; set; } = true;
 
-    /// <summary>Gets or sets the function that completes a copy, for example with a table name and dialect.</summary>
-    internal Func<CopyRequest, CopyRequest>? Prepare { get; set; }
+    /// <summary>Gets or sets the function that completes a copy, for example with a table name and dialect. It returns null, and says why, when nothing can be copied now.</summary>
+    internal Func<CopyRequest, CopyRequest?>? Prepare { get; set; }
 
     /// <inheritdoc/>
     public void Dispose()
@@ -143,7 +143,11 @@ internal sealed class GridPanel : UserControl, IDisposable
         var token = StartCopy();
         try
         {
-            var complete = Prepare?.Invoke(request) ?? request;
+            if ((Prepare is { } prepare ? prepare(request) : request) is not { } complete)
+            {
+                return;
+            }
+
             var text = await Task.Run(() => GridCopy.FormatAsync(complete, token), token);
             token.ThrowIfCancellationRequested();
             await clipboard.SetTextAsync(text);
@@ -313,7 +317,7 @@ internal sealed class GridPanel : UserControl, IDisposable
         }
 
         var range = Grid.Range;
-        if (range.Top == range.Bottom && range.Left == range.Right)
+        if (Grid.IsReleased || (range.Top == range.Bottom && range.Left == range.Right))
         {
             Summary.Text = string.Empty;
             return;

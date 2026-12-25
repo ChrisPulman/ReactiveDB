@@ -55,7 +55,7 @@ internal sealed class EditColumns
             values[column] = IsAssigned(column) ? DefaultValue.Instance : null;
         }
 
-        return new(index, new([]), null, values);
+        return new(index, RowKey.Create(), null, values);
     }
 
     /// <summary>Creates a row with the values of another one, except for values that the source assigns and keys that must be new.</summary>

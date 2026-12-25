@@ -68,6 +68,9 @@ internal sealed class StartPage : UserControl
     /// <summary>Guidance sections.</summary>
     private readonly Grid _guides = new() { ColumnSpacing = SectionGap, RowSpacing = SectionGap };
 
+    /// <summary>Creates the buttons again.</summary>
+    private readonly Rebuilder _buttons;
+
     /// <summary>Subscriptions while the page is on the screen.</summary>
     private MultipleDisposable? _subscriptions;
 
@@ -76,7 +79,11 @@ internal sealed class StartPage : UserControl
 
     /// <summary>Initializes a new instance of the <see cref="StartPage"/> class.</summary>
     /// <param name="shell">Application.</param>
-    private StartPage(AppShell shell) => _shell = shell;
+    private StartPage(AppShell shell)
+    {
+        _shell = shell;
+        _buttons = Rebuilder.Create(this);
+    }
 
     /// <summary>Creates the page.</summary>
     /// <param name="shell">Application.</param>
@@ -201,11 +208,16 @@ internal sealed class StartPage : UserControl
         Arrange(_guides, Math.Max(1, (int)(width / GuideWidth)));
     }
 
-    /// <summary>Creates the content.</summary>
+    /// <summary>Creates the content again. The user stays at the same button.</summary>
     private void Refresh()
     {
         _recent = _shell.Settings.State.Value.Recent;
-        var focused = FocusFinder.IsWithin(this);
+        _buttons.Run(CreateContent);
+    }
+
+    /// <summary>Creates the content.</summary>
+    private void CreateContent()
+    {
         var title = Heading("What would you like to do?", 1);
         title.FontSize = TitleSize;
         var hint = Build.Text("Choose a first step, or drop files anywhere in this window.", Palette.Muted);
@@ -228,9 +240,9 @@ internal sealed class StartPage : UserControl
         ArrangeSections();
         _sections.Children.Clear();
         _sections.Children.AddRange([head, _tiles]);
-        if (_recent.Count != 0)
+        if (_recent is { Count: > 0 } recent)
         {
-            _sections.Children.Add(CreateRecent(_recent));
+            _sections.Children.Add(CreateRecent(recent));
         }
 
         foreach (var create in _shell.StartSections)
@@ -239,10 +251,6 @@ internal sealed class StartPage : UserControl
         }
 
         _sections.Children.Add(_guides);
-        if (focused)
-        {
-            _ = FocusFinder.Focus(this);
-        }
     }
 
     /// <summary>Adds a first step when its command exists.</summary>

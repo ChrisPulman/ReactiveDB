@@ -144,6 +144,8 @@ internal sealed class MissingFiles : IDisposable
     /// <returns>Completion of the checks.</returns>
     private async Task RunAsync()
     {
+        _shell.Steps.BeginAlone();
+
         // The source of the token is disposed when the application closes, also while files are being looked at.
         var closing = _closing.Token;
         using var timer = new PeriodicTimer(Interval);

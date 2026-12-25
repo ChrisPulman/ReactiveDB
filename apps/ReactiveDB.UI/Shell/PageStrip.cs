@@ -33,8 +33,12 @@ internal sealed class PageStrip : UserControl
     /// <summary>Builds the context menu of a page.</summary>
     private readonly Func<IPage, IReadOnlyList<Control>> _menu;
 
-    /// <summary>Page tabs.</summary>
-    private readonly TabStrip _tabs = new() { ItemsPanel = new FuncTemplate<Panel?>(static () => new StackPanel { Orientation = Orientation.Horizontal }) };
+    /// <summary>Page tabs. None is selected while the start page is visible beside them.</summary>
+    private readonly TabStrip _tabs = new()
+    {
+        ItemsPanel = new FuncTemplate<Panel?>(static () => new StackPanel { Orientation = Orientation.Horizontal }),
+        [ListBox.SelectionModeProperty] = SelectionMode.Single,
+    };
 
     /// <summary>Scrolls the tabs.</summary>
     private readonly ScrollViewer _scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
@@ -169,12 +173,21 @@ internal sealed class PageStrip : UserControl
     /// <summary>Offers the list of all pages when some tabs are out of sight.</summary>
     private void Arrange() => _all.IsVisible = _scroll.Extent.Width > _scroll.Bounds.Width + (_all.IsVisible ? _all.Bounds.Width : 0) + 1;
 
-    /// <summary>Activates the tab selected by the user.</summary>
+    /// <summary>Activates the tab selected by the user. Ctrl and a click on the active tab would leave none selected.</summary>
     private void OnSelected()
     {
-        if (!_arranging && _tabs.SelectedItem is PageTab tab)
+        if (_arranging)
+        {
+            return;
+        }
+
+        if (_tabs.SelectedItem is PageTab tab)
         {
             _pages.Activate(tab.Page, false);
+        }
+        else
+        {
+            Select(_pages.Current);
         }
     }
 

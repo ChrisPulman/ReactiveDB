@@ -96,6 +96,23 @@ internal sealed class RowForm : UserControl
         }
     }
 
+    /// <summary>Gets a value indicating whether the user is changing a value, with typed text or with an open list or calendar.</summary>
+    internal bool IsUsed
+    {
+        get
+        {
+            foreach (var shown in _fields)
+            {
+                if (shown.IsUsed)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
+
     /// <summary>Creates the form.</summary>
     /// <param name="actions">Actions of the owner.</param>
     /// <returns>The form.</returns>
@@ -162,12 +179,37 @@ internal sealed class RowForm : UserControl
         Update();
     }
 
+    /// <summary>Goes on with the same row at another place. What the user is typing or choosing stays as it is.</summary>
+    /// <param name="before">Earlier place of the row.</param>
+    /// <param name="row">Present place of the row.</param>
+    internal void Follow(int before, int row)
+    {
+        if (_row != before)
+        {
+            return;
+        }
+
+        _row = row;
+        foreach (var field in _fields)
+        {
+            field.Follow(row);
+        }
+    }
+
     /// <summary>Shows changed values.</summary>
     internal void Update()
     {
         var total = _rows?.Rows.Count ?? 0;
         var isShown = _row >= 0 && _row < total;
         _title.Text = isShown ? $"Row {_row + 1:N0} of {total:N0}" : "No row";
+        if (!isShown)
+        {
+            foreach (var field in _fields)
+            {
+                field.Leave();
+            }
+        }
+
         _items.IsVisible = isShown;
         if (!isShown)
         {

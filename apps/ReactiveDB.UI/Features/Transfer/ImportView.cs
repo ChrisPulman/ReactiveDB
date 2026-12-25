@@ -32,6 +32,9 @@ internal sealed class ImportView : UserControl, IDisposable
     /// <summary>Holds the form that tells how rows are read.</summary>
     private readonly ContentControl _readingHost = new() { Focusable = false };
 
+    /// <summary>Asks for files.</summary>
+    private readonly Files _files;
+
     /// <summary>Opens files.</summary>
     private readonly LatestWork _opening = new();
 
@@ -54,7 +57,8 @@ internal sealed class ImportView : UserControl, IDisposable
     /// <param name="paths">First files.</param>
     private ImportView(AppShell shell, IDataSession session, CatalogItem? target, IReadOnlyList<string> paths)
     {
-        _data = DataBox.Create(shell.Files, paths, () => _ = OpenAsync());
+        _files = shell.Files;
+        _data = DataBox.Create(_files, paths, () => _ = OpenAsync());
         _itemField = Build.Field("Rows from", _items);
         Store = StorePanel.Create(shell, session, target, _itemField, _readingHost);
     }
@@ -173,7 +177,7 @@ internal sealed class ImportView : UserControl, IDisposable
         }
 
         _readingForm?.Dispose();
-        _readingForm = FormView.Create(ImportForms.Reading(item, _ => Changed()), new(this), null);
+        _readingForm = FormView.Create(ImportForms.Reading(item, _ => Changed()), _files, null);
         AutomationProperties.SetName(_readingForm, "How the data is read");
         _readingHost.Content = _readingForm;
         Changed();

@@ -39,7 +39,7 @@ internal static class LinkSources
         var location = $"{recent.Location}:{recent.Port}";
         if (Find(shell, location, recent.Database) is { } open)
         {
-            shell.Explorer.Select(open, null);
+            shell.Sources.ShowOpen(open);
             return;
         }
 
@@ -49,7 +49,6 @@ internal static class LinkSources
             return;
         }
 
-        var inputs = shell.Inputs;
         var (succeeded, session) = await shell.Work.RunAsync($"Connecting to {invitation.Name}", async token =>
         {
             var opened = await LinkSession.OpenAsync(invitation.Target, invitation.Identity(), token).ConfigureAwait(false);
@@ -57,7 +56,7 @@ internal static class LinkSources
         });
         if (succeeded)
         {
-            await AddAsync(shell, new(session!, invitation, true), inputs);
+            await AddAsync(shell, new(session!, invitation, true));
         }
     }
 
@@ -99,20 +98,18 @@ internal static class LinkSources
     /// <summary>Shows a connected database, or the one that is open already. A new invitation replaces the open one, whose access may have ended.</summary>
     /// <param name="shell">Application.</param>
     /// <param name="opening">Connected database.</param>
-    /// <param name="inputs">Number of keys and clicks before the connection was opened in the background, or null.</param>
     /// <returns>Completion of the first catalog read.</returns>
-    private static async Task AddAsync(AppShell shell, LinkOpening opening, long? inputs = null)
+    private static async Task AddAsync(AppShell shell, LinkOpening opening)
     {
         var (session, invitation, isRemembered) = opening;
         if (Find(shell, session.Location, session.Name) is { } open && (open.Fingerprint == session.Fingerprint || !await shell.Sources.CloseAsync(open)))
         {
             await session.DisposeAsync();
-            shell.Explorer.Select(open, null);
-            shell.Work.Report($"{open.Name} is already open.");
+            shell.Sources.ShowOpen(open);
             return;
         }
 
-        await shell.Sources.AddAsync(session, isRemembered ? Recent(invitation) : null, inputs);
+        await shell.Sources.AddAsync(session, isRemembered ? Recent(invitation) : null);
         var now = TimeProvider.System.GetLocalNow();
         if (CertificateFacts.NeedsAttention(invitation.Expires, now))
         {

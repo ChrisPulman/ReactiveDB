@@ -36,6 +36,11 @@ internal readonly struct RowKey : IEquatable<RowKey>
     /// <inheritdoc/>
     public override int GetHashCode() => _hash;
 
+    /// <summary>Creates the identity of a new row, which has no key before it is stored.</summary>
+    /// <returns>A key that no other row has.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static RowKey Create() => new([new()]);
+
     /// <summary>Reads the key of a row.</summary>
     /// <param name="row">Row values in the column order of the table.</param>
     /// <param name="ordinals">Positions of the key columns.</param>
@@ -49,5 +54,22 @@ internal readonly struct RowKey : IEquatable<RowKey>
         }
 
         return new(values);
+    }
+
+    /// <summary>Reports whether a row has this key, without creating the key of the row.</summary>
+    /// <param name="row">Row values in the column order of the table.</param>
+    /// <param name="ordinals">Positions of the key columns.</param>
+    /// <returns>Whether it is the row that the key identifies.</returns>
+    internal bool IsOf(object?[] row, int[] ordinals)
+    {
+        for (var index = 0; index < ordinals.Length; index++)
+        {
+            if (!ValueComparer.Same(Values[index], ValueComparer.At(row, ordinals[index])))
+            {
+                return false;
+            }
+        }
+
+        return ordinals.Length == Values.Length;
     }
 }

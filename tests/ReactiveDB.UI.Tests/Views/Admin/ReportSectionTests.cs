@@ -4,6 +4,8 @@
 
 using System.Collections.Concurrent;
 using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
 using Avalonia.Input;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Admin;
@@ -190,6 +192,46 @@ public sealed class ReportSectionTests
                 lists.Refresh();
                 return Interface.UntilAsync(() => Volatile.Read(ref reads) > before && !lists.IsLoading);
             }
+        });
+    }
+
+    /// <summary>A list of subjects that the user has opened stays open while the subjects are read again, and the rows belong to the chosen one.</summary>
+    /// <param name="isOffered">Whether the chosen subject still exists after the read.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task OpenSubjectsStay(bool isOffered)
+    {
+        using var directory = new TemporaryDirectory();
+        await Interface.RunAsync(async view =>
+        {
+            const string start = "first";
+            const string last = "third";
+            const string subjects = "Subject";
+            var arrived = Task.FromResult<IReadOnlyList<FormChoice>>(FormChoice.From(start, "second", last));
+            var session = await AdminPage.CreateAsync(view.Shell, directory.File(Shop));
+            AddProbe(view.Shell, context => ReportSection.Create(context, [new(Probe, ProbeTitle, "Depends on a subject.", static (subject, _) =>
+                Task.FromResult(new AdminTable([new(subjects)], [[subject]]))) { ChoiceName = subjects, Choices = _ => Volatile.Read(ref arrived) }]));
+            var lists = await AdminPage.OpenAsync(view, session, Probe);
+            await Interface.UntilAsync(() => !lists.IsLoading && Shows(start));
+            var gate = new TaskCompletionSource<IReadOnlyList<FormChoice>>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref arrived, gate.Task);
+            lists.Refresh();
+            var box = Interface.Find<ComboBox>(lists.View, static box => AutomationProperties.GetName(box) == subjects);
+            _ = box.Focus();
+            Interface.Press(view, PhysicalKey.F4);
+            Interface.Press(view, PhysicalKey.ArrowDown);
+            gate.SetResult(isOffered ? FormChoice.From("new", start, "second", last) : FormChoice.From("new", start));
+            await Interface.UntilAsync(() => !lists.IsLoading);
+            await Assert.That(box.IsDropDownOpen).IsTrue();
+            Interface.Press(view, PhysicalKey.ArrowDown);
+            Interface.Press(view, PhysicalKey.Enter);
+            await Interface.UntilAsync(() => !lists.IsLoading && Shows(isOffered ? last : "new"));
+            await Assert.That(box.SelectedItem?.ToString()).IsEqualTo(isOffered ? last : "new");
+            await Assert.That(FocusFinder.IsWithin(box)).IsTrue();
+
+            bool Shows(string subject) => lists.Rows.Count == 1 && Equals(lists.Rows[0].Values[0], subject);
         });
     }
 

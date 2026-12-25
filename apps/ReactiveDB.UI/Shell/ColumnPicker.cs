@@ -42,6 +42,9 @@ internal sealed class ColumnPicker : UserControl
     /// <summary>Called after a change by the user.</summary>
     private readonly Action _changed;
 
+    /// <summary>Columns that were offered last. Their marks return when nothing is offered for a while, for example because a read has failed.</summary>
+    private Dictionary<string, ColumnEntry> _known = [];
+
     /// <summary>Initializes a new instance of the <see cref="ColumnPicker"/> class.</summary>
     /// <param name="changed">Called after a change by the user.</param>
     private ColumnPicker(Action changed)
@@ -94,17 +97,12 @@ internal sealed class ColumnPicker : UserControl
         return picker;
     }
 
-    /// <summary>Replaces the offered columns. Columns that are still offered keep their state, and the list keeps its row and the keyboard.</summary>
+    /// <summary>Replaces the offered columns. Columns that are still offered keep their state, and the list keeps its row and the keyboard. Controls that have the keyboard stay visible.</summary>
     /// <param name="choices">Columns.</param>
     internal void Offer(IReadOnlyList<FormChoice> choices)
     {
-        var known = new Dictionary<string, ColumnEntry>(StringComparer.Ordinal);
-        foreach (var entry in _all)
-        {
-            known[entry.Name] = entry;
-        }
-
-        if (choices.Count != 0 && IsSame(known, choices))
+        Remember();
+        if (_all.Count != 0 && IsSame(_known, choices))
         {
             return;
         }
@@ -114,20 +112,14 @@ internal sealed class ColumnPicker : UserControl
         _all.Clear();
         foreach (var choice in choices)
         {
-            _all.Add(new(choice.Text, choice.Detail, known.TryGetValue(choice.Text, out var entry) ? entry.IsChecked : choice.IsChecked));
+            _all.Add(new(choice.Text, choice.Detail, _known.TryGetValue(choice.Text, out var entry) ? entry.IsChecked : choice.IsChecked));
         }
 
-        _search.IsVisible = _all.Count > SearchedColumns;
-        _nothing.IsVisible = _all.Count == 0;
-        _list.IsVisible = !_nothing.IsVisible;
-        _buttons.IsVisible = !_nothing.IsVisible;
-
-        // The dialog keeps its size while the list becomes shorter.
-        _list.MinHeight = _search.IsVisible ? ListHeight : 0;
+        ShowParts(focused);
         List(current);
-        if (focused && _entries.Count != 0)
+        if (focused)
         {
-            FocusRow(_list.SelectedIndex);
+            ReturnKeyboard();
         }
     }
 
@@ -146,6 +138,49 @@ internal sealed class ColumnPicker : UserControl
         }
 
         return choices.Count == known.Count;
+    }
+
+    /// <summary>Remembers the marks of the offered columns.</summary>
+    private void Remember()
+    {
+        if (_all.Count == 0)
+        {
+            return;
+        }
+
+        var known = new Dictionary<string, ColumnEntry>(StringComparer.Ordinal);
+        foreach (var entry in _all)
+        {
+            known[entry.Name] = entry;
+        }
+
+        _known = known;
+    }
+
+    /// <summary>Shows the parts that suit the number of columns. A part that has the keyboard stays.</summary>
+    /// <param name="needsButtons">Whether the buttons take the keyboard when there are no rows.</param>
+    private void ShowParts(bool needsButtons)
+    {
+        _search.IsVisible = _all.Count > SearchedColumns || FocusFinder.IsWithin(_search);
+        _nothing.IsVisible = _all.Count == 0;
+        _buttons.IsVisible = !_nothing.IsVisible || needsButtons || FocusFinder.IsWithin(_buttons);
+        _list.IsVisible = !_nothing.IsVisible;
+
+        // The dialog keeps its size while the list becomes shorter.
+        _list.MinHeight = _search.IsVisible ? ListHeight : 0;
+    }
+
+    /// <summary>Gives the keyboard back to the rows, or to the buttons when there are none.</summary>
+    private void ReturnKeyboard()
+    {
+        if (_entries.Count == 0)
+        {
+            _ = FocusFinder.Focus(_buttons);
+        }
+        else
+        {
+            FocusRow(_list.SelectedIndex);
+        }
     }
 
     /// <summary>Lists the columns that contain the search text.</summary>

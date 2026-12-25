@@ -257,7 +257,6 @@ internal sealed class CombineCommands(AppShell shell)
     /// <returns>Completion after the copy.</returns>
     private async Task LoadAsync(HubSession hub, HubTable table)
     {
-        var inputs = shell.Inputs;
         var (measured, size) = await shell.Work.RunAsync($"Measuring {table.Name}", token => HubSize.MeasureAsync(table, token));
         if (!measured)
         {
@@ -268,7 +267,7 @@ internal sealed class CombineCommands(AppShell shell)
             + (size.Available == 0 ? string.Empty : $" This computer has {StatusText.Size(size.Available)} of free memory.")
             + (size.IsRisky ? " The computer can become slow or run out of memory. Use a WHERE condition in your queries instead." : string.Empty)
             + " Later changes in the source do not appear in the copy.";
-        if (!await shell.Dialogs.ConfirmAsync($"Load {table.Name} into memory?", text, size.IsRisky ? "Load anyway" : "Load into memory", size.IsRisky, isLate: shell.Interrupts(inputs)))
+        if (!await shell.Dialogs.ConfirmAsync($"Load {table.Name} into memory?", text, size.IsRisky ? "Load anyway" : "Load into memory", size.IsRisky))
         {
             return;
         }

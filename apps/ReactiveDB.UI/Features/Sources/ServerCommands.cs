@@ -171,7 +171,6 @@ internal sealed class ServerCommands(AppShell shell, SourceMemory memory, IPassw
         }
 
         ServerAddress? address = null;
-        var inputs = shell.Inputs;
         var (succeeded, session) = await shell.Work.RunAsync($"Connecting to {saved.Name}", async token =>
         {
             var password = await vault.ReadAsync(saved.Name, token).ConfigureAwait(false);
@@ -180,11 +179,11 @@ internal sealed class ServerCommands(AppShell shell, SourceMemory memory, IPassw
         });
         if (succeeded)
         {
-            await AddAsync(session!, address, null, inputs);
+            await AddAsync(session!, address, null);
         }
         else if (shell.Work.Latest.Value is { IsError: true, Text: var failure })
         {
-            await ConnectAsync(start with { Failure = failure, IsLate = shell.Interrupts(inputs) });
+            await ConnectAsync(start with { Failure = failure });
         }
     }
 
@@ -205,16 +204,15 @@ internal sealed class ServerCommands(AppShell shell, SourceMemory memory, IPassw
     /// <param name="session">Connection.</param>
     /// <param name="address">Server, or null for a file or link.</param>
     /// <param name="recent">Entry for the recent list, or null to create it from the server.</param>
-    /// <param name="inputs">Number of keys and clicks before the connection was opened in the background, or null.</param>
     /// <returns>Completion after the source is shown.</returns>
-    private Task AddAsync(IDataSession session, ServerAddress? address, RecentSource? recent, long? inputs = null)
+    private Task AddAsync(IDataSession session, ServerAddress? address, RecentSource? recent)
     {
         if (address is not null)
         {
             _addresses[session] = address;
         }
 
-        return shell.Sources.AddAsync(session, recent ?? address?.ToRecent(), inputs);
+        return shell.Sources.AddAsync(session, recent ?? address?.ToRecent());
     }
 
     /// <summary>Lists the saved connections for the Open menu and the palette.</summary>
@@ -402,16 +400,14 @@ internal sealed class ServerCommands(AppShell shell, SourceMemory memory, IPassw
         address = address with { Details = address.Details with { Database = chosen, Label = string.Empty } };
         if (shell.Sources.Find(address.Details.Location) is { } open)
         {
-            shell.Explorer.Select(open, null);
-            shell.Work.Report($"{open.Name} is already open.");
+            shell.Sources.ShowOpen(open);
             return;
         }
 
-        var inputs = shell.Inputs;
         var (opened, database) = await shell.Work.RunAsync($"Opening {chosen}", token => OpenAsync(address, token));
         if (opened)
         {
-            await AddAsync(database!, address, null, inputs);
+            await AddAsync(database!, address, null);
         }
     }
 }

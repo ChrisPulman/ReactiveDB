@@ -25,11 +25,11 @@ internal sealed class StructureSection : ISection
     /// <summary>Reads the structure.</summary>
     private readonly LoadPanel<TableModel> _panel;
 
+    /// <summary>The latest review.</summary>
+    private readonly SingleWork _review;
+
     /// <summary>Designer, or null until the structure was read.</summary>
     private TableDesigner? _designer;
-
-    /// <summary>The latest review.</summary>
-    private Task _review = Task.CompletedTask;
 
     /// <summary>Whether another review was requested while the previous one still brings the pages up to date.</summary>
     private bool _isRequested;
@@ -47,6 +47,7 @@ internal sealed class StructureSection : ISection
     {
         _context = context;
         _item = item;
+        _review = new(Shell.Steps);
         _panel = new("Reading the structure…", (_, token) => Session.DescribeAsync(_item, token).AsTask(), ShowTable);
     }
 
@@ -172,13 +173,13 @@ internal sealed class StructureSection : ISection
     /// <returns>Completion of the review.</returns>
     private Task ReviewAsync()
     {
-        if (_review.IsCompleted && _designer is { } designer)
+        if (_designer is not { } designer)
         {
-            return _review = TryReviewAsync(designer);
+            return Task.CompletedTask;
         }
 
-        _isRequested |= _wasShown;
-        return _review;
+        _isRequested |= _review.IsRunning && _wasShown;
+        return _review.RunAsync(() => TryReviewAsync(designer));
     }
 
     /// <summary>Shows the statements of the changes and runs them, or shows why that failed.</summary>

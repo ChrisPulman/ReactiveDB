@@ -73,6 +73,30 @@ public sealed class UndoTests
         await Assert.That(page.Texts("name")).IsEqualTo(expected);
     });
 
+    /// <summary>The question about a later change opens while the user continues elsewhere. Keys that are not meant for it undo nothing.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateQuestionUndoesNothing() => TablePage.RunAsync(Items, Table, static async page =>
+    {
+        page.Select(0, "name");
+        page.Type("Fig");
+        page.Press(PhysicalKey.Enter);
+        page.Type("Saw");
+        page.Press(PhysicalKey.Enter);
+        await page.SaveAsync();
+        _ = await page.Section.Session.ExecuteAsync("UPDATE items SET name = 'later' WHERE id = 1", CancellationToken.None);
+        using var typing = Interface.ContinueDuring(page.Shell, "Undo: ");
+        var undoing = page.Shell.Commands.RunAsync(UndoChange);
+        _ = await page.DialogAsync();
+        page.Press(PhysicalKey.Enter);
+        page.Press(PhysicalKey.Space);
+        await Assert.That(page.Shell.Dialogs.IsOpen).IsTrue();
+        page.Repeat(PhysicalKey.Escape, 1 + 1);
+        await undoing;
+        await Assert.That(await page.ReadAsync("SELECT name FROM items ORDER BY id")).IsEqualTo("later Saw Pear");
+    });
+
     /// <summary>Without a saved change the command says so.</summary>
     /// <returns>Test completion.</returns>
     [Test]

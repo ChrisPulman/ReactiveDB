@@ -55,6 +55,15 @@ internal sealed partial class ResultGrid
         return row >= 0 && row < _rows && position >= 0 && position < _columns.Count ? (row, _columns.Model(position)) : null;
     }
 
+    /// <summary>Checks whether a point is on a row: on one of its cells or on its number.</summary>
+    /// <param name="point">Point in the grid.</param>
+    /// <returns>Whether there is a row.</returns>
+    internal bool HasRowAt(Point point)
+    {
+        var (row, _) = HitTest(point);
+        return row >= 0 && row < _rows;
+    }
+
     /// <inheritdoc/>
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
     {
@@ -217,6 +226,12 @@ internal sealed partial class ResultGrid
     {
         switch (key)
         {
+            case Key.C when IsReleased:
+            {
+                Refuse();
+                return true;
+            }
+
             case Key.C:
             {
                 Copying.OnNext(shift ? CopyStyle.Headers : CopyStyle.Plain);
@@ -337,7 +352,7 @@ internal sealed partial class ResultGrid
             return;
         }
 
-        SetRange(_range.MoveTo(Math.Clamp(row, 0, _rows - 1), Math.Clamp(position, 0, _columns.Count - 1), extend));
+        SetRange(_range.MoveTo(Math.Clamp(row, 0, _rows - 1), Math.Clamp(position, 0, _columns.Count - 1), extend && !IsReleased));
         Reveal();
     }
 
@@ -352,7 +367,7 @@ internal sealed partial class ResultGrid
         }
 
         var current = Math.Clamp(row, 0, _rows - 1);
-        SetRange(new(extend ? _range.AnchorRow : current, _columns.Count - 1, current, 0));
+        SetRange(new(extend && !IsReleased ? _range.AnchorRow : current, _columns.Count - 1, current, 0));
         Offset = _offset.WithY(Reveal(_offset.Y, current * RowHeight, RowHeight, Viewport.Height));
     }
 
@@ -368,6 +383,7 @@ internal sealed partial class ResultGrid
         var peer = ControlAutomationPeer.FromElement(this) as ResultGridPeer;
         var before = peer?.Value;
         IsReleased = false;
+        Selections++;
         _range = range;
         _restoring = null;
         InvalidateVisual();
@@ -422,6 +438,7 @@ internal sealed partial class ResultGrid
     {
         if (_source is not { } source || Current is not { } cell)
         {
+            Refuse();
             return;
         }
 
@@ -436,6 +453,15 @@ internal sealed partial class ResultGrid
         else
         {
             Refused.OnNext(EditBuffer.Loading);
+        }
+    }
+
+    /// <summary>Says that a key needs a selected row, when nothing is selected although there are rows.</summary>
+    private void Refuse()
+    {
+        if (IsReleased && _rows != 0)
+        {
+            Refused.OnNext(NothingSelected);
         }
     }
 
@@ -499,7 +525,7 @@ internal sealed partial class ResultGrid
         row = Math.Min(row, _rows - 1);
         if (position == NumberPosition)
         {
-            if (row < _range.Top || row > _range.Bottom || _range.Right - _range.Left + 1 < _columns.Count)
+            if (IsReleased || row < _range.Top || row > _range.Bottom || _range.Right - _range.Left + 1 < _columns.Count)
             {
                 SelectRow(row, false);
             }
@@ -508,7 +534,7 @@ internal sealed partial class ResultGrid
         }
 
         position = Math.Min(position, _columns.Count - 1);
-        if (!_range.Contains(row, position))
+        if (IsReleased || !_range.Contains(row, position))
         {
             Select(row, position, false);
         }

@@ -170,6 +170,10 @@ public sealed class TableEditingTests
             await page.SaveAsync();
             await Assert.That(page.Section.IsChanged).IsFalse().Because(page.Edits.Error);
             await Assert.That(await page.ReadAsync("SELECT id || name FROM items WHERE sold IS NOT NULL ORDER BY id")).IsEqualTo("1Apple 2Pear");
+
+            // The empty row that was offered is gone, and the one beside it was not chosen.
+            await Assert.That(page.Grid.Current).IsNull();
+            page.Select(1, Name);
             await page.Shell.Commands.RunAsync("rows-duplicate");
             await Assert.That(page.Message).IsEqualTo("Copied the row to the end.");
         });
@@ -287,6 +291,29 @@ public sealed class TableEditingTests
         await Assert.That(await page.ReadAsync("SELECT quantity FROM items ORDER BY id")).IsEqualTo("6 102 ");
         await Assert.That(page.Section.IsChanged).IsFalse();
         await Assert.That(page.Layout.Notice.IsVisible).IsFalse();
+    });
+
+    /// <summary>The question about a row that somebody else changed opens while the user continues elsewhere. Keys that are not meant for it decide nothing.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateConflictKeepsTheChange() => TablePage.RunAsync(Shop, Table, static async page =>
+    {
+        page.Select(0, Quantity);
+        page.Type("6");
+        page.Press(PhysicalKey.Enter);
+        _ = await page.Section.Session.ExecuteAsync("UPDATE items SET quantity = 101 WHERE id = 1", CancellationToken.None);
+        using var typing = Interface.ContinueDuring(page.Shell, "Save ");
+        page.Press(PhysicalKey.S, RawInputModifiers.Control);
+        _ = await page.DialogAsync();
+        page.Press(PhysicalKey.Enter);
+        page.Press(PhysicalKey.Space);
+        await Assert.That((page.Shell.Dialogs.IsOpen, page.Section.IsChanged)).IsEqualTo((true, true));
+        page.Repeat(PhysicalKey.Escape, 1 + 1);
+        await page.ClosedAsync();
+        await Interface.UntilAsync(() => page.Section.Saver is { IsSaving: false });
+        await Assert.That(page.Text(0, Quantity)).IsEqualTo("6");
+        await Assert.That(await page.ReadAsync("SELECT quantity FROM items WHERE id = 1")).IsEqualTo("101");
     });
 
     /// <summary>When one side deleted the row, the choices say what happens to the row and not to its values.</summary>

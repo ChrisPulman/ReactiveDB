@@ -172,7 +172,7 @@ internal sealed class FilterForm(GuideSource source, Question question, Question
             FormField.Columns(Several, "Values", Array.ConvertAll([.. filter.Values], static value => new FormChoice(value, null, string.Empty, true))) with
             {
                 DependsOn = [Target],
-                Load = OfferAsync,
+                Load = (values, token) => OfferSeveralAsync(filter, values, token),
                 IsVisible = values => IsText(values) && Selected(values) is FilterOperator.OneOf,
                 IsRequired = true,
                 Help = $"The first {MaximumValues} different values.",
@@ -257,4 +257,32 @@ internal sealed class FilterForm(GuideSource source, Question question, Question
         values.Choice<QuestionColumn>(Target) is { } column && IsText(values)
             ? await ColumnValues.ReadAsync(source, columns.Table(column), column.Name, MaximumValues, cancellationToken).ConfigureAwait(false)
             : [];
+
+    /// <summary>Reads the different values of a text column, and adds those of the condition that no row has at the moment or that are not among the first ones.</summary>
+    /// <param name="filter">Condition that is changed.</param>
+    /// <param name="values">Values.</param>
+    /// <param name="cancellationToken">Stops the read.</param>
+    /// <returns>Choices.</returns>
+    private async Task<IReadOnlyList<FormChoice>> OfferSeveralAsync(QuestionFilter filter, FormValues values, CancellationToken cancellationToken)
+    {
+        var offered = await OfferAsync(values, cancellationToken).ConfigureAwait(false);
+        if (filter.Operator is not FilterOperator.OneOf || values.Choice<QuestionColumn>(Target) != filter.Column || values.Choice<string>(Target) != filter.Label)
+        {
+            return offered;
+        }
+
+        var missing = new HashSet<string>(filter.Values, StringComparer.Ordinal);
+        var choices = new List<FormChoice>(offered.Count + missing.Count);
+        foreach (var choice in offered)
+        {
+            choices.Add(choice with { IsChecked = missing.Remove(choice.Text) });
+        }
+
+        foreach (var value in missing)
+        {
+            choices.Add(new(value, null, string.Empty, true));
+        }
+
+        return choices;
+    }
 }

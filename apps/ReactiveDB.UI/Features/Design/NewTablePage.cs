@@ -46,7 +46,7 @@ internal sealed class NewTablePage : IPage
     private readonly CheckBox _copy = new();
 
     /// <summary>The latest review.</summary>
-    private Task _review = Task.CompletedTask;
+    private readonly SingleWork _review;
 
     /// <summary>Whether the table was created.</summary>
     private bool _isDone;
@@ -63,6 +63,7 @@ internal sealed class NewTablePage : IPage
     private NewTablePage(AppShell shell, IDataSession session, string key, TableModel table, TableModel? template)
     {
         _shell = shell;
+        _review = new(shell.Steps);
         _template = template;
         Session = session;
         Key = key;
@@ -208,7 +209,8 @@ internal sealed class NewTablePage : IPage
 
     /// <summary>Shows the statements and creates the table. One review is open at a time.</summary>
     /// <returns>Completion of the review.</returns>
-    private Task ReviewAsync() => _review.IsCompleted ? _review = CheckAndCreateAsync() : _review;
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private Task ReviewAsync() => _review.RunAsync(CheckAndCreateAsync);
 
     /// <summary>Shows what is missing, or the statements. Changes that are made while the source is asked are part of them too.</summary>
     /// <returns>Completion of the review.</returns>

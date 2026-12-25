@@ -243,6 +243,30 @@ public sealed class ExplorerTests
         }
     });
 
+    /// <summary>After a dialog that was opened from the explorer, the keyboard is on the selected entry, although a refresh has changed the rows meanwhile.</summary>
+    /// <param name="isShorter">Whether fewer entries follow, instead of others in the same places.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task DialogReturnsToTheSelectedEntry(bool isShorter) => Interface.RunAsync(async view =>
+    {
+        string[] names = ["a", "b", "c", "d", "e"];
+        var session = await OpenAsync(view, parent => parent is null ? Array.ConvertAll(names, static name => new CatalogItem(CatalogKind.Table, name, Schema)) : []);
+        _ = view.Shell.Pages.Open("page", static () => new FakePage("page"));
+        var explorer = view.Shell.Explorer;
+        _ = explorer.FocusList();
+        Interface.Press(view, PhysicalKey.End);
+        var answer = view.Shell.Dialogs.ConfirmAsync("Delete it?", "It is gone afterwards.", "Delete");
+        names = isShorter ? ["a"] : ["e", "f", "g", "h", "i"];
+        await explorer.RefreshAsync(session);
+        Interface.Press(view, PhysicalKey.Escape);
+        _ = await answer;
+        await Assert.That(FocusFinder.IsWithin(explorer)).IsTrue();
+        await Assert.That(Interface.Focused(view)!.DataContext).IsSameReferenceAs(explorer.List.SelectedItem);
+    });
+
     /// <summary>A slow refresh keeps what the user has selected meanwhile, and does not take the keyboard from a page.</summary>
     /// <returns>Test completion.</returns>
     [Test]

@@ -63,6 +63,17 @@ internal static class TableKeys
         or TableCommandIds.Redo
         or TableCommandIds.Save;
 
+    /// <summary>Checks whether a command uses the current row.</summary>
+    /// <param name="id">Command identifier.</param>
+    /// <returns>Whether it does nothing while no row is selected.</returns>
+    internal static bool NeedsRow(string id) => id
+        is TableCommandIds.Duplicate
+        or TableCommandIds.Delete
+        or TableCommandIds.SetNull
+        or TableCommandIds.FillDown
+        or TableCommandIds.Paste
+        or TableCommandIds.OpenValue;
+
     /// <summary>Gets the shortcut to show beside a command.</summary>
     /// <param name="id">Command identifier.</param>
     /// <returns>The shortcut, or null.</returns>

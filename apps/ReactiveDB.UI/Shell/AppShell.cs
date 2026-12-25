@@ -48,11 +48,14 @@ internal sealed class AppShell : IAsyncDisposable
     /// <summary>Gets the open pages.</summary>
     internal Workspace Pages => field ??= Workspace.Create(this);
 
+    /// <summary>Gets the keys and clicks of the user. They tell whether something that has finished would interrupt other work.</summary>
+    internal UserSteps Steps { get; } = new();
+
     /// <summary>Gets the dialogs.</summary>
-    internal DialogHost Dialogs { get; } = DialogHost.Create();
+    internal DialogHost Dialogs => field ??= DialogHost.Create(Steps);
 
     /// <summary>Gets the file dialogs.</summary>
-    internal Files Files => field ??= new(Pages);
+    internal Files Files => field ??= new(Pages, Steps);
 
     /// <summary>Gets the open sources.</summary>
     internal SourceList Sources => field ??= new(this);
@@ -111,9 +114,6 @@ internal sealed class AppShell : IAsyncDisposable
 
     /// <summary>Gets or sets a value indicating whether the explorer had the keyboard more recently than the pages.</summary>
     internal bool UsesExplorer { get; set; }
-
-    /// <summary>Gets the number of keys and clicks outside dialogs. A difference tells that the user continued with something else while work was running.</summary>
-    internal long Inputs { get; private set; }
 
     /// <summary>Gets what commands without a menu act on: the explorer entry or the page that was used last.</summary>
     internal CommandTarget Target => (Pages.Current, Explorer.Selected) switch
@@ -177,14 +177,6 @@ internal sealed class AppShell : IAsyncDisposable
         _ = shell.MissingFiles.DisposeWith(shell._owned);
         return shell;
     }
-
-    /// <summary>Counts a key or a click. An answer to a dialog does not tell that the user is busy.</summary>
-    internal void CountInput() => Inputs += Dialogs.IsOpen ? 0 : 1;
-
-    /// <summary>Reports whether a dialog that follows work in the background would interrupt the user.</summary>
-    /// <param name="inputs">Number of keys and clicks when the work started.</param>
-    /// <returns>Whether the user has continued with something else since then, or uses another dialog.</returns>
-    internal bool Interrupts(long inputs) => Inputs != inputs || Dialogs.IsOpen;
 
     /// <summary>Opens a catalog entry with the first command that accepts it, as a double-click does.</summary>
     /// <param name="session">Source.</param>

@@ -82,6 +82,9 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
     /// <summary>Stops a script that did not start yet, or null while none is prepared.</summary>
     private CancellationTokenSource? _stopping;
 
+    /// <summary>Course of events of the script that is prepared, or null.</summary>
+    private object? _preparing;
+
     /// <summary>Repetition that makes room for a script of the user. Its outcome is not shown.</summary>
     private QueryRun? _replaced;
 
@@ -432,7 +435,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
 
         if (_stopping is not null)
         {
-            _status.Text = IsStopping ? "The earlier script is still being stopped. Try again in a moment." : "Another script is about to start. Press Esc to stop it, then try again.";
+            KeepPreparing();
             return;
         }
 
@@ -464,6 +467,13 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         Start(ready, false);
     }
 
+    /// <summary>Tells why a second script does not start. Whoever starts a script again waits for the questions about the first one, so they are not late.</summary>
+    private void KeepPreparing()
+    {
+        _actions.Steps?.Continue(_preparing);
+        _status.Text = IsStopping ? "The earlier script is still being stopped. Try again in a moment." : "Another script is about to start. Press Esc to stop it, then try again.";
+    }
+
     /// <summary>Lets the owner of the editor ask what it needs to know, and waits for other work in the execution scope.</summary>
     /// <param name="script">Script.</param>
     /// <returns>The script to run, or null when it must not run.</returns>
@@ -472,6 +482,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         using var stopping = new CancellationTokenSource();
         var token = stopping.Token;
         _stopping = stopping;
+        _preparing = _actions.Steps?.Course;
         Bar.SetPreparing(true);
         try
         {

@@ -180,7 +180,7 @@ internal static class ShellCommands
     {
         Order = order,
         IsGlobal = true,
-        Applies = static target => target.Shell.Pages.Items.Count > 1,
+        Applies = static target => target.Shell.Pages.CanStep,
     };
 
     /// <summary>Creates a command that moves a tab.</summary>

@@ -187,6 +187,7 @@ internal sealed class QueryPage : IPage, IRowsOwner
         {
             Panes = shell.ResultPanes,
             Prepare = new QueryGate(shell, session, memory).PrepareAsync,
+            Steps = shell.Steps,
             Storage = () => CreateStorage(shell),
             Menu = () => shell.Commands.Menu(CommandPlaces.EditorMenu, new(shell, session, item, page)),
         };

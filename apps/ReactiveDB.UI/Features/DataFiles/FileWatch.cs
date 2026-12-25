@@ -83,6 +83,7 @@ internal sealed class FileWatch
     /// <returns>Completion of the check.</returns>
     internal async Task CheckAsync()
     {
+        _shell.Steps.BeginAlone();
         if (_isChecking || (_checked != 0 && Stopwatch.GetElapsedTime(_checked) < Interval))
         {
             return;

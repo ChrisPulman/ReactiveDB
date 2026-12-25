@@ -124,13 +124,24 @@ internal static class Interface
     {
         if (items is [.., var item] && item.Text.StartsWith(activity, StringComparison.Ordinal))
         {
-            shell.CountInput();
+            shell.Steps.Count();
         }
     });
 
     /// <summary>Lets the user continue with something else as soon as no dialog is open.</summary>
     /// <param name="shell">Application.</param>
-    internal static void ContinueAfterDialogs(AppShell shell) => shell.Dialogs.Children.CollectionChanged += (_, _) => shell.CountInput();
+    internal static void ContinueAfterDialogs(AppShell shell) => shell.Dialogs.Children.CollectionChanged += (_, _) => shell.Steps.Count();
+
+    /// <summary>Runs work for which the user has asked before continuing with something else.</summary>
+    /// <param name="shell">Application.</param>
+    /// <param name="work">Work that has taken a while.</param>
+    /// <returns>Completion of the work.</returns>
+    internal static async Task LateAsync(AppShell shell, Func<Task> work)
+    {
+        shell.Steps.Begin();
+        shell.Steps.Count();
+        await work();
+    }
 
     /// <summary>Waits until the application reports a text, which can follow the change that it describes.</summary>
     /// <param name="work">Reports of the application.</param>
@@ -192,6 +203,14 @@ internal static class Interface
         Dispatcher.UIThread.RunJobs();
     }
 
+    /// <summary>Finishes everything that waits for the interface, and draws the windows.</summary>
+    internal static void Draw()
+    {
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        Dispatcher.UIThread.RunJobs();
+    }
+
     /// <summary>Clicks the center of a control.</summary>
     /// <param name="control">Visible control.</param>
     /// <param name="button">Mouse button.</param>
@@ -247,14 +266,6 @@ internal static class Interface
         (window.Width, window.Height) = (width, height);
         Dispatcher.UIThread.RunJobs();
         window.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
-    }
-
-    /// <summary>Finishes everything that waits for the interface, and draws the windows.</summary>
-    private static void Draw()
-    {
-        Dispatcher.UIThread.RunJobs();
-        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
         Dispatcher.UIThread.RunJobs();
     }
 

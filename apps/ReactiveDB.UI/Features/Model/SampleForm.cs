@@ -12,6 +12,7 @@ using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Model;
 using ReactiveDB.UI.Data.Results;
 using ReactiveDB.UI.Data.Schema;
+using ReactiveDB.UI.Features.Tables;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.Views;
@@ -119,8 +120,12 @@ internal sealed class SampleForm : IDisposable
         }
 
         await shell.RefreshAsync(session);
-        _ = shell.OpenTable(session, item, SectionIds.Data);
-        _ = shell.Pages.Current?.HandleKey(Key.F5, KeyModifiers.None);
+        if (shell.OpenTable(session, item, SectionIds.Data) is { Current: DataSection } page)
+        {
+            // The user can have gone on to another page, where the key would run a script.
+            _ = page.HandleKey(Key.F5, KeyModifiers.None);
+        }
+
         shell.Work.Report($"Added {StatusText.Rows(stored)} to {item.Name}");
     }
 

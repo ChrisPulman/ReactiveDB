@@ -30,11 +30,20 @@ internal sealed class FormView : UserControl, IDisposable
     /// <summary>Latest values of the fields that a load depends on.</summary>
     private readonly Dictionary<string, object?[]> _loaded = [];
 
+    /// <summary>Texts of these values, which tell whether another value still means the same.</summary>
+    private readonly Dictionary<string, object?[]> _shown = [];
+
     /// <summary>Stops the loads of a field when newer ones start.</summary>
     private readonly Dictionary<string, CancellationTokenSource> _loading = [];
 
     /// <summary>Latest load of each field, which may still run.</summary>
     private readonly Dictionary<string, Task> _loads = [];
+
+    /// <summary>Fields whose offered values were read for the present values of the fields that they depend on.</summary>
+    private readonly HashSet<string> _offered = [];
+
+    /// <summary>Fields whose offered values are read again, although nothing that they depend on has changed.</summary>
+    private readonly HashSet<string> _outdated = [];
 
     /// <summary>Previewed SQL, or null when the form has none.</summary>
     private TextBox? _preview;
@@ -147,7 +156,7 @@ internal sealed class FormView : UserControl, IDisposable
     /// <summary>Reads the offered values again after the data has changed. The chosen values stay.</summary>
     internal void Reload()
     {
-        _loaded.Clear();
+        _outdated.UnionWith(_loaded.Keys);
         Schedule();
     }
 
@@ -249,7 +258,7 @@ internal sealed class FormView : UserControl, IDisposable
             input.Explain(hint(values));
         }
 
-        if (input.Field is { LoadsWhenOpened: false, Load: { } load } && input.View.IsVisible && NeedsLoad(input.Field, values))
+        if (input.Field is { LoadsWhenOpened: false, Load: { } load } && input.View.IsVisible && NeedsLoad(input, values))
         {
             _loads[input.Field.Id] = LoadAsync(input, load, values);
         }
@@ -277,30 +286,41 @@ internal sealed class FormView : UserControl, IDisposable
     private void LoadOpened(FormInput input, Func<FormValues, CancellationToken, Task<IReadOnlyList<FormChoice>>> load)
     {
         var values = Values;
-        if (NeedsLoad(input.Field, values))
+        if (NeedsLoad(input, values))
         {
             _loads[input.Field.Id] = LoadAsync(input, load, values);
         }
     }
 
-    /// <summary>Reports whether the fields that a load depends on have changed.</summary>
-    /// <param name="field">Field with a load.</param>
+    /// <summary>Reports whether the fields that a load depends on have changed, or the data has.</summary>
+    /// <param name="input">Field with a load.</param>
     /// <param name="values">Current values.</param>
     /// <returns>Whether to load.</returns>
-    private bool NeedsLoad(FormField field, FormValues values)
+    private bool NeedsLoad(FormInput input, FormValues values)
     {
-        var current = new object?[field.DependsOn.Count];
+        var field = input.Field;
+        var (current, shown) = (new object?[field.DependsOn.Count], new object?[field.DependsOn.Count]);
         for (var index = 0; index < current.Length; index++)
         {
-            current[index] = values[field.DependsOn[index]];
+            var id = field.DependsOn[index];
+            current[index] = values[id];
+            shown[index] = _inputs.Find(other => other.Field.Id == id)?.Shown?.Invoke() ?? current[index];
         }
 
+        var isOutdated = _outdated.Remove(field.Id);
         if (_loaded.TryGetValue(field.Id, out var previous) && previous.AsSpan().SequenceEqual(current))
         {
-            return false;
+            return isOutdated;
         }
 
         _loaded[field.Id] = current;
+        _ = _offered.Remove(field.Id);
+        if (!_shown.TryGetValue(field.Id, out var before) || !before.AsSpan().SequenceEqual(shown))
+        {
+            input.Renew?.Invoke();
+        }
+
+        _shown[field.Id] = shown;
         return true;
     }
 
@@ -330,8 +350,9 @@ internal sealed class FormView : UserControl, IDisposable
                 return;
             }
 
+            _ = _offered.Add(input.Field.Id);
             input.Offer(choices);
-            input.Show(null);
+            input.Show(input.Field.Kind is FieldKind.Choice ? input.Reject() : null);
             Schedule();
         }
         catch (Exception error)
@@ -341,12 +362,16 @@ internal sealed class FormView : UserControl, IDisposable
                 return;
             }
 
-            input.Offer([]);
+            if (!_offered.Contains(input.Field.Id))
+            {
+                input.Offer([]);
+            }
+
             input.Show(ErrorText.For(error));
             if (input.Field.LoadsWhenOpened)
             {
                 // Opening the list again tries again.
-                _ = _loaded.Remove(input.Field.Id);
+                _ = _outdated.Add(input.Field.Id);
             }
         }
     }

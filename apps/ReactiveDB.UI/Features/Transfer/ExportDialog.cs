@@ -350,14 +350,14 @@ internal static class ExportDialog
     {
         var folder = Path.GetDirectoryName(files[0].Path) ?? string.Empty;
         shell.Settings.Update(settings => settings with { TransferFolder = folder });
-        var (started, inputs) = (TimeProvider.System.GetTimestamp(), shell.Inputs);
+        var started = TimeProvider.System.GetTimestamp();
         var (format, options, replaces) = (ExportForm.FormatOf(values), ExportForm.OptionsOf(values), values.Flag(ExportForm.Replace));
         var (succeeded, result) = await shell.Work.RunAsync(
             request,
             (progress, token) => Task.Run(() => ExportRun.SaveAsync(format, options, files, replaces, progress, token), token));
         if (succeeded && result is not null)
         {
-            await report.FinishAsync(result, started, inputs);
+            await report.FinishAsync(result, started);
         }
     }
 }

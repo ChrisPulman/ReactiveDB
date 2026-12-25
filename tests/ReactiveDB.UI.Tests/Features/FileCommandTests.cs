@@ -350,6 +350,29 @@ public sealed class FileCommandTests
         });
     }
 
+    /// <summary>A file reaches its limits on a worker while the user goes on. A key that was meant for something else does not answer the question.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task LateLimitsTakeNoKeys()
+    {
+        using var directory = new TemporaryDirectory();
+        await FileWindow.WriteAsync(directory);
+        await Interface.RunAsync(async view =>
+        {
+            var session = await FileWindow.OpenAsync(view, directory.Path);
+            var path = session.Find(await FileWindow.ItemAsync(session, Nested))!.Origin.Path;
+            await Interface.LateAsync(view.Shell, () => Task.Run(() => FileLimits.Exceed(path, null)));
+            _ = await FileWindow.DialogAsync(view);
+            Interface.Press(view, PhysicalKey.Enter);
+            Interface.Press(view, PhysicalKey.Space);
+            await Assert.That(view.Shell.Dialogs.IsOpen).IsTrue();
+            Interface.Press(view, PhysicalKey.Escape);
+            await Assert.That(view.Shell.Dialogs.IsOpen).IsTrue();
+            Interface.Press(view, PhysicalKey.Escape);
+            await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
+        });
+    }
+
     /// <summary>Every dialog fits into small and large windows.</summary>
     /// <param name="width">Window width.</param>
     /// <param name="height">Window height.</param>

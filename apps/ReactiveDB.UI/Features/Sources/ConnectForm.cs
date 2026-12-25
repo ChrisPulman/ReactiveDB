@@ -73,7 +73,7 @@ internal sealed class ConnectForm : IDisposable
         // Only the password of a known server is missing.
         var isKnown = _start is { Address: not null, OnlySaves: false };
         Action start = isKnown ? () => _view.Form.Focus(ConnectFields.Password) : () => _ = FocusFinder.Focus(_view.Form);
-        var options = new DialogOptions { Extra = [_test], Start = start, IsLate = _start.IsLate };
+        var options = new DialogOptions { Extra = [_test], Start = start };
         return _shell.Dialogs.ShowAsync(
             title,
             _view,

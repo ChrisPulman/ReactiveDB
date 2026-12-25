@@ -35,6 +35,12 @@ internal static class TableDataFeature
     /// <summary>Requirement of the commands that change rows.</summary>
     private const string NeedsEditing = "Open the rows of a table that can be edited first.";
 
+    /// <summary>Requirement of the commands that use the current cell.</summary>
+    private const string NeedsCell = "Select a row of a table first.";
+
+    /// <summary>Requirement of the commands that change the current row.</summary>
+    private const string NeedsEditableRow = "Select a row of a table that can be edited first.";
+
     /// <summary>Requirement of the commands for unsaved changes.</summary>
     private const string NeedsChanges = "Change a row first.";
 
@@ -94,10 +100,12 @@ internal static class TableDataFeature
         Create(TableCommandIds.FilterValue, "Filter by this value", "Show only rows with the current value", static section => section.FilterByValue(FilterOperator.Equal)) with
         {
             Applies = static target => SectionOf(target) is { HasCell: true },
+            Requirement = NeedsCell,
         },
         Create(TableCommandIds.ExcludeValue, "Exclude this value", "Hide the rows with the current value", static section => section.FilterByValue(FilterOperator.NotEqual)) with
         {
             Applies = static target => SectionOf(target) is { HasCell: true },
+            Requirement = NeedsCell,
         },
         Create(TableCommandIds.Find, "Find in all columns", "Show only rows that contain a text in any column", static section => section.FocusFind()),
         CreateSort(TableCommandIds.SortAscending, "ascending", "smallest", false),
@@ -115,6 +123,7 @@ internal static class TableDataFeature
         Create(TableCommandIds.OpenValue, "Open value…", "Show the complete value, load it from a file or save it to one", static section => section.OpenValueAsync()) with
         {
             Applies = static target => SectionOf(target) is { HasCell: true },
+            Requirement = NeedsCell,
         },
         Create(TableCommandIds.Referenced, "Go to referenced row", "Open the row of another table to which this row refers", static section => section.Follow(section.Outgoing()[0])) with
         {
@@ -140,6 +149,7 @@ internal static class TableDataFeature
         Create(id, $"Sort by this column, {order}", $"Order the rows by the current column, the {first} value first", section => section.Sort(section.CurrentColumn, descending, false)) with
         {
             Applies = static target => SectionOf(target) is { HasCell: true },
+            Requirement = NeedsCell,
         };
 
     /// <summary>Creates a command that changes rows.</summary>
@@ -151,7 +161,7 @@ internal static class TableDataFeature
     private static AppCommand CreateEdit(string id, string title, string tip, Func<RowActions, Task> run) => Create(id, title, tip, section => section.ChangeAsync(run)) with
     {
         Order = EditOrder,
-        Requirement = NeedsEditing,
+        Requirement = NeedsEditableRow,
         Applies = static target => SectionOf(target) is { CanEdit: true, HasCell: true },
     };
 
@@ -178,7 +188,11 @@ internal static class TableDataFeature
         CreateEdit(TableCommandIds.SetNull, "Set to null", "Remove the selected values", static actions => actions.SetAsync(null)),
         CreateEdit(TableCommandIds.SetDefault, "Set to default", "Let the database fill the selected cells", static actions => actions.SetAsync(DefaultValue.Instance)),
         CreateEdit(TableCommandIds.FillDown, "Fill down", "Copy the first selected row into the rows below it", static actions => actions.FillDownAsync()),
-        CreateEdit(TableCommandIds.Paste, "Paste cells", "Write copied cells from a spreadsheet, starting at the current cell", static actions => actions.PasteAsync()) with { Applies = CanEdit },
+        CreateEdit(TableCommandIds.Paste, "Paste cells", "Write copied cells from a spreadsheet, starting at the current cell", static actions => actions.PasteAsync()) with
+        {
+            Requirement = NeedsEditing,
+            Applies = CanEdit,
+        },
         CreateEdit(TableCommandIds.Revert, "Discard changes of these rows", "Return the selected rows to their stored values", static actions => actions.RevertAsync()) with
         {
             Applies = static target => SectionOf(target) is { CanEdit: true, HasChanges: true, HasCell: true },

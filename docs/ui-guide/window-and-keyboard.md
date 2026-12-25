@@ -76,7 +76,7 @@ The result of an operation is shown at the bottom. A message about a success dis
 
 Work that takes longer, such as an import or a backup, shows its progress and **Cancel** there. You can continue to work in the meantime, also in the same database. When several operations run, select the line to see all of them.
 
-When a question about such work appears while you do something else, it does not take the keys that you are typing. Press <kbd>Tab</kbd> or use the mouse to answer it.
+When a question or form of such work appears while you do something else, it does not take the keys that you are typing. Press <kbd>Tab</kbd> or use the mouse to answer it. A page that opens at such a moment gets a tab, but the page in which you work stays in front. The line at the bottom then says that the new page is open.
 
 When you close the window during such work, one question names everything that would be lost and what happens to it. Work that only reads for the display, such as counting rows, stops without a question. A source stays open while its rows are copied or exported.
 

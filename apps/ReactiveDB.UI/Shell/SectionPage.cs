@@ -91,6 +91,9 @@ internal sealed class SectionPage : IPage, IRowsOwner
     /// <summary>Gets the identifier of the visible section, or null.</summary>
     internal string? CurrentId => _current < 0 ? null : _sections[_current].Id;
 
+    /// <summary>Gets a value indicating whether the user can be working in the visible section, although something that was started before asks for another one now.</summary>
+    private bool IsBusy => _current >= 0 && _context.Shell.Steps.IsLate && ReferenceEquals(_context.Shell.Pages.Current, this);
+
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
@@ -135,7 +138,7 @@ internal sealed class SectionPage : IPage, IRowsOwner
                 continue;
             }
 
-            Select(index, false);
+            Reveal(index);
             if (!await section.CanCloseAsync())
             {
                 return false;
@@ -170,26 +173,26 @@ internal sealed class SectionPage : IPage, IRowsOwner
 
         if (page._current < 0)
         {
-            page.Select(0, true);
+            page.Select(0, !shell.Steps.IsLate);
         }
 
         return page;
     }
 
-    /// <summary>Shows a section by its identity.</summary>
+    /// <summary>Shows a section by its identity, unless the user has continued in another one meanwhile.</summary>
     /// <param name="id">Section identity.</param>
     internal void Go(string id)
     {
         var index = Array.FindIndex(_sections, section => section.Id == id);
-        if (index >= 0)
+        if (index >= 0 && !IsBusy)
         {
-            Select(index, true);
+            Select(index, !_context.Shell.Steps.IsLate);
         }
     }
 
     /// <summary>Shows the first section.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal void GoFirst() => Select(0, true);
+    internal void GoFirst() => Go(_sections[0].Id);
 
     /// <summary>Asks about unsaved changes of every section but one.</summary>
     /// <param name="keep">Section that is not asked, or null.</param>
@@ -203,7 +206,7 @@ internal sealed class SectionPage : IPage, IRowsOwner
                 continue;
             }
 
-            Select(index, false);
+            Reveal(index);
             if (!await section.CanCloseAsync())
             {
                 return false;
@@ -269,6 +272,16 @@ internal sealed class SectionPage : IPage, IRowsOwner
         layout.Children.Add(Build.Docked(scroll, Dock.Top));
         layout.Children.Add(_content);
         return layout;
+    }
+
+    /// <summary>Shows a section with unsaved work before it asks about it, unless the user works in another one.</summary>
+    /// <param name="index">Position.</param>
+    private void Reveal(int index)
+    {
+        if (!IsBusy)
+        {
+            Select(index, false);
+        }
     }
 
     /// <summary>Shows a section and creates it the first time.</summary>

@@ -8,6 +8,7 @@ using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Model;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Shell;
+using ReactiveDB.UI.State;
 using ReactiveDB.UI.State.Design;
 using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.Design;
@@ -49,6 +50,9 @@ internal sealed class ComparePage : IPage
     /// <summary>Closes the page together with the other source.</summary>
     private readonly IDisposable _removed;
 
+    /// <summary>The latest review.</summary>
+    private readonly SingleWork _review;
+
     /// <summary>Structure to match.</summary>
     private CompareSide _source;
 
@@ -57,9 +61,6 @@ internal sealed class ComparePage : IPage
 
     /// <summary>The latest comparison, or null.</summary>
     private StructureComparison? _comparison;
-
-    /// <summary>The latest review, which ends with the structure that it changed, or null.</summary>
-    private Task<CompareSide?> _review = Task.FromResult<CompareSide?>(null);
 
     /// <summary>Whether the page was closed.</summary>
     private bool _isClosed;
@@ -72,6 +73,7 @@ internal sealed class ComparePage : IPage
     private ComparePage(AppShell shell, CompareSide source, CompareSide target, string key)
     {
         _shell = shell;
+        _review = new(shell.Steps);
         (_source, _target) = (source, target);
         Key = key;
         Title = new(new("Compare structure", target.Session.Name));
@@ -284,13 +286,9 @@ internal sealed class ComparePage : IPage
     /// <returns>Completion of the review.</returns>
     private async Task ReviewAsync()
     {
-        if (!_review.IsCompleted)
-        {
-            return;
-        }
-
-        _review = TryReviewAsync();
-        if (await _review is not { } changed)
+        CompareSide? changed = null;
+        await _review.RunAsync(async () => changed = await TryReviewAsync());
+        if (changed is null)
         {
             return;
         }

@@ -56,15 +56,18 @@ internal sealed class HeldSession(IDataSession inner) : IDataSession, ISchemaCat
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public IRelationReader OpenReader() => inner.OpenReader();
+    public IRelationReader OpenReader() => new HeldReader(inner.OpenReader(), token => PassAsync(nameof(OpenReader), token));
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public string SelectSql(CatalogItem relation) => inner.SelectSql(relation);
 
     /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ValueTask<ExecutionResult> ExecuteAsync(string sql, CancellationToken cancellationToken) => inner.ExecuteAsync(sql, cancellationToken);
+    public async ValueTask<ExecutionResult> ExecuteAsync(string sql, CancellationToken cancellationToken)
+    {
+        await PassAsync(nameof(ExecuteAsync), cancellationToken);
+        return await inner.ExecuteAsync(sql, cancellationToken);
+    }
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

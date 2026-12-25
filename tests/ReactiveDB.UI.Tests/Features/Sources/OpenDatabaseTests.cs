@@ -380,7 +380,7 @@ public sealed class OpenDatabaseTests
         Interface.Press(view, PhysicalKey.Enter);
         await creating;
         await Assert.That(shell.Sources.Items[0].Name).IsEqualTo(Name);
-        await Assert.That(shell.Sources.MovesKeyboard).IsFalse();
+        await Assert.That(shell.Work.Latest.Value.Text).IsEqualTo($"{Name} is open.");
 
         // The copy is saved, but it does not open.
         var saving = shell.Commands.RunAsync("save-copy", new(shell, shell.Sources.Items[0]));

@@ -181,6 +181,24 @@ public sealed class QuestionPageTests
         await Assert.That(page.Question.Filters.Count).IsEqualTo(Both);
     });
 
+    /// <summary>A condition keeps the values that no row has at the moment when the user adds another one.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ConditionKeepsItsValues() => Interface.RunAsync(static async view =>
+    {
+        const string absent = "delayed";
+        _ = await GuidePages.OpenSampleAsync(view);
+        var page = await OpenAsync(view);
+        page.Change(new([]) { Tables = [new(Orders, Orders, "main")], Filters = [new(FilterOperator.OneOf, ["sent", absent]) { Column = new(Orders, Status) }] });
+        page.EditFilter(0);
+        var list = Interface.Find<ListBox>(view.Shell.Dialogs, static list => list.IsEffectivelyVisible);
+        await Interface.UntilAsync(() => list.ItemCount > Both);
+        GuidePages.Check(view, "open");
+        await GuidePages.AcceptAsync(view, "Change");
+        await Assert.That(string.Join(" ", page.Question.Filters[0].Values)).IsEqualTo($"open sent {absent}");
+    });
+
     /// <summary>A saved question returns with every part, and closing asks only while something is not saved.</summary>
     /// <returns>Test completion.</returns>
     [Test]
