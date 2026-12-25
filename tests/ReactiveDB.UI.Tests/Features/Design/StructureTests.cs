@@ -175,7 +175,7 @@ public sealed class StructureTests
         await DesignWindow.AcceptAsync(view, Run);
         await Interface.UntilAsync(() => !designer.Design.IsChanged);
         page = await TablePage.OpenAsync(view, session, item);
-        await Interface.UntilAsync(() => page.Rows.Table.Columns[1].Name == "city");
+        await Interface.UntilAsync(() => page.Section.Rows is { } rows && rows.Table.Columns[1].Name == "city");
         await Assert.That(string.Join(' ', page.Grid.Columns.Order)).IsEqualTo("0 1 2");
     });
 

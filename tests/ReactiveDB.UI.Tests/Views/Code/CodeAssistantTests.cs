@@ -55,7 +55,7 @@ public sealed class CodeAssistantTests
         await Assert.That(window.Query.Assistant.Proposals.IsOpen).IsTrue();
         Interface.Press(window.View, PhysicalKey.F5);
         await Assert.That(window.Query.Assistant.Proposals.IsOpen).IsFalse();
-        await Interface.UntilAsync(() => window.Query.Current is { Phase.Value: RunPhase.Completed or RunPhase.Failed });
+        await Interface.UntilAsync(() => !window.Query.Bar.IsRunning && window.Query.Current is { Phase.Value: RunPhase.Completed or RunPhase.Failed });
         await Assert.That(window.Query.Assistant.Proposals.IsOpen).IsFalse();
     });
 

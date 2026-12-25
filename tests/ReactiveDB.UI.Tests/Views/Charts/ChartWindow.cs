@@ -45,7 +45,7 @@ internal static class ChartWindow
     {
         var earlier = editor.Current;
         Interface.Press(view, PhysicalKey.F5);
-        await Interface.UntilAsync(() => !ReferenceEquals(editor.Current, earlier) && editor.Current is { Phase.Value: RunPhase.Completed });
+        await Interface.UntilAsync(() => !editor.Bar.IsRunning && !ReferenceEquals(editor.Current, earlier) && editor.Current is { Phase.Value: RunPhase.Completed });
     }
 
     /// <summary>Selects a view of the result.</summary>

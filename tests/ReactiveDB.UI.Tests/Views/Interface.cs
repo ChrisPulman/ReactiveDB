@@ -64,6 +64,10 @@ internal static class Interface
             {
                 throw new TimeoutException($"The check did not end. The window shows: {Texts(view)}", error);
             }
+            catch (OperationCanceledException error)
+            {
+                throw new OperationCanceledException($"{error.Message} The window shows: {Texts(view)}", error);
+            }
             finally
             {
                 await view.DisposeAsync();
@@ -175,6 +179,8 @@ internal static class Interface
     /// <param name="count">Number of clicks.</param>
     internal static void Click(Control control, MouseButton button = MouseButton.Left, int count = 1)
     {
+        // A press draws the window before anything else. A list that was just read would then move the control away from the place that was measured.
+        Draw();
         var window = TopLevel.GetTopLevel(control)!;
         var point = control.TranslatePoint(new Rect(control.Bounds.Size).Center, window)!.Value;
         for (var click = 0; click < count; click++)
@@ -222,6 +228,14 @@ internal static class Interface
         (window.Width, window.Height) = (width, height);
         Dispatcher.UIThread.RunJobs();
         window.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    /// <summary>Finishes everything that waits for the interface, and draws the windows.</summary>
+    private static void Draw()
+    {
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
         Dispatcher.UIThread.RunJobs();
     }
 

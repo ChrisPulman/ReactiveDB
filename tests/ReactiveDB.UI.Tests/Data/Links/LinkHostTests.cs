@@ -5,6 +5,7 @@
 using System.Security.Authentication;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Links;
+using ReactiveDB.UI.Tests.Data.Editing;
 
 namespace ReactiveDB.UI.Tests.Data.Links;
 
@@ -43,12 +44,6 @@ public sealed class LinkHostTests
 
     /// <summary>Position of the binary column in the query with every type.</summary>
     private const int BytesColumn = 8;
-
-    /// <summary>Largest number of attempts while a client notices a change.</summary>
-    private const int Attempts = 200;
-
-    /// <summary>Time between two attempts.</summary>
-    private static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(20);
 
     /// <summary>Shared query.</summary>
     private static readonly SharedOperation List = new(ListName, "SELECT id, name FROM items ORDER BY id", false, "All items") { Columns = [new("id", "INTEGER"), new("name", "VARCHAR")] };
@@ -163,7 +158,7 @@ public sealed class LinkHostTests
         await Assert.That(await fixture.RequestsAsync(operation.Name)).Contains("Ada|slow||Failed: it took longer than the limit of 1 second");
         fixture.Update(operation with { Seconds = SharedOperation.DefaultSeconds });
         var running = Task.Run(() => SessionReader.TextAsync(ada, operation.Name));
-        await UntilAsync(() => fixture.Host.Connected().Count == 1);
+        await Eventually.HoldsAsync(() => fixture.Host.Connected().Count == 1);
         fixture.Revoke(client, operation);
         await Assert.That(async () => await running).Throws<AuthenticationException>();
     }
@@ -237,7 +232,7 @@ public sealed class LinkHostTests
         using var client = new System.Net.Sockets.TcpClient();
         await client.ConnectAsync(LinkAddresses.Localhost, fixture.Host.Port);
         await client.GetStream().WriteAsync("GET / HTTP/1.1\r\n\r\n"u8.ToArray());
-        await UntilAsync(() => fixture.Activity.Total > 1);
+        await Eventually.HoldsAsync(() => fixture.Activity.Total > 1);
         await Assert.That(() => LinkHost.Start(fixture.Database, new(System.Net.IPAddress.Loopback, fixture.Host.Port), stranger.Certificate, [], new([], []), fixture.Activity))
             .Throws<IOException>().WithMessageContaining("is used by another program");
     }
@@ -251,18 +246,4 @@ public sealed class LinkHostTests
     [Arguments(5480, "Port 5480 is reserved on this computer. Choose another port.")]
     public async Task DeniedPortIsExplained(int port, string message) =>
         await Assert.That(LinkHost.Explain(new((int)System.Net.Sockets.SocketError.AccessDenied), port)).IsEqualTo(message);
-
-    /// <summary>Waits for a change on another thread.</summary>
-    /// <param name="condition">Expected state.</param>
-    /// <returns>Completion when it is reached.</returns>
-    private static async Task UntilAsync(Func<bool> condition)
-    {
-        using var timer = new PeriodicTimer(Pause);
-        for (var attempt = 0; attempt < Attempts && !condition(); attempt++)
-        {
-            _ = await timer.WaitForNextTickAsync();
-        }
-
-        await Assert.That(condition()).IsTrue();
-    }
 }

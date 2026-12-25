@@ -127,7 +127,7 @@ public sealed class KeyboardTests
         var query = Interface.Find<QueryView>(view);
         query.Sql = "SELECT 1 AS one";
         Interface.Press(view, PhysicalKey.F5);
-        await Interface.UntilAsync(() => query.Current is { Phase.Value: ReactiveDB.UI.State.RunPhase.Completed });
+        await Interface.UntilAsync(() => !query.Bar.IsRunning && query.Current is { Phase.Value: ReactiveDB.UI.State.RunPhase.Completed });
         var areas = new List<string>();
         for (var step = 0; step < AreaSteps; step++)
         {

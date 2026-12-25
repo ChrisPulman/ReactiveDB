@@ -92,7 +92,7 @@ public sealed class ExportDialogTests
         view.Shell.OpenEditor!(target.Source, "SELECT random() AS value", null);
         var query = Interface.Find<QueryView>(view);
         Interface.Press(view, PhysicalKey.F5);
-        await Interface.UntilAsync(() => query.Current is { Phase.Value: RunPhase.Completed });
+        await Interface.UntilAsync(() => !query.Bar.IsRunning && query.Current is { Phase.Value: RunPhase.Completed });
         var page = (QueryPage)view.Shell.Pages.Current!;
         await Assert.That(page.Offer!.IsComplete).IsTrue();
         var shown = CellText.Format(page.Offer.Rows!.Row(0)![0]);

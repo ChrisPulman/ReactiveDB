@@ -88,12 +88,12 @@ public sealed class WorkbenchTests
         var query = Interface.Find<QueryView>(view);
         query.Sql = Script;
         Interface.Press(view, PhysicalKey.F5);
-        await Interface.UntilAsync(() => query.Current is { Phase.Value: RunPhase.Completed });
+        await Interface.UntilAsync(() => !query.Bar.IsRunning && query.Current is { Phase.Value: RunPhase.Completed });
         await Assert.That(query.Current!.Rows!.Count).IsEqualTo(ScriptRows);
         await Interface.UntilAsync(() => explorer.OnlyRelation(query.Session) is not null);
         query.Sql = "SELECT missing FROM items";
         Interface.Press(view, PhysicalKey.Enter, RawInputModifiers.Control);
-        await Interface.UntilAsync(() => query.Current is { Phase.Value: RunPhase.Failed });
+        await Interface.UntilAsync(() => !query.Bar.IsRunning && query.Current is { Phase.Value: RunPhase.Failed });
         await Assert.That(query.Current.Error).IsNotNull();
         var closing = view.Shell.Commands.RunAsync("close-source");
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
@@ -117,7 +117,7 @@ public sealed class WorkbenchTests
         var query = Interface.Find<QueryView>(view);
         query.Sql = "CREATE TABLE kept(id INTEGER); INSERT INTO missing VALUES (1);";
         Interface.Press(view, PhysicalKey.F5);
-        await Interface.UntilAsync(() => query.Current is { Phase.Value: RunPhase.Failed });
+        await Interface.UntilAsync(() => !query.Bar.IsRunning && query.Current is { Phase.Value: RunPhase.Failed });
         await Interface.UntilAsync(() => view.Shell.Explorer.OnlyRelation(query.Session)?.Name == "kept");
         await Assert.That(ErrorText.Describe(query.Current!.Failure!, query.Sql).Message).Contains("There is no table or view named 'missing'");
     });

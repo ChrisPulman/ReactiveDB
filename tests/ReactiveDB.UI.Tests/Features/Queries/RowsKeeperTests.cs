@@ -117,7 +117,7 @@ public sealed class RowsKeeperTests
         var saving = window.Shell.Commands.RunAsync(SaveTable);
         await Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen);
         _ = await Task.Run(() => window.Page.Session.ExecuteAsync("INSERT INTO items VALUES (50, 'new')", CancellationToken.None).AsTask());
-        await Interface.UntilAsync(() => window.Query.Current is { Phase.Value: UI.State.RunPhase.Completed } run && run.Rows!.Count > count);
+        await Interface.UntilAsync(() => !window.Query.Bar.IsRunning && window.Query.Current is { Phase.Value: UI.State.RunPhase.Completed } run && run.Rows!.Count > count);
         EnterName(window, "kept");
         await window.AnswerAsync(Create);
         await saving;

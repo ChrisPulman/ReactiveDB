@@ -110,7 +110,7 @@ public sealed class QueryTransactionTests
         var asking = window.Query.AskAsync("SELECT 1");
         await Assert.That(asking.IsCompleted).IsFalse();
         window.Press("SELECT 7", PhysicalKey.F5);
-        await Interface.UntilAsync(() => window.Query.Current is { Phase.Value: RunPhase.Completed });
+        await Interface.UntilAsync(() => !window.Query.Bar.IsRunning && window.Query.Current is { Phase.Value: RunPhase.Completed });
         await Assert.That($"{window.Query.Current!.Rows!.Cell(0, 0)}").IsEqualTo("7");
         _ = await asking;
     });
@@ -218,7 +218,7 @@ public sealed class QueryTransactionTests
         await Assert.That(window.Query.Current).IsSameReferenceAs(before);
         release.SetResult();
         _ = await work;
-        await Interface.UntilAsync(() => window.Query.Current is { Phase.Value: RunPhase.Completed, Rows.Count: > 0 } run && $"{run.Rows!.Cell(0, 0)}" == changed);
+        await Interface.UntilAsync(() => !window.Query.Bar.IsRunning && window.Query.Current is { Phase.Value: RunPhase.Completed, Rows.Count: > 0 } run && $"{run.Rows!.Cell(0, 0)}" == changed);
     });
 
     /// <summary>Waits until the editor asked its source everything that follows a script.</summary>

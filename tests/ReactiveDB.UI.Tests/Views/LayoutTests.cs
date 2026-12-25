@@ -49,7 +49,7 @@ public sealed class LayoutTests
             shell.OpenEditor!(shell.Sources.Items[0], Query, null);
             var query = Interface.Find<QueryView>(view);
             Interface.Press(view, PhysicalKey.F5);
-            await Interface.UntilAsync(() => query.Current is { Phase.Value: RunPhase.Completed });
+            await Interface.UntilAsync(() => !query.Bar.IsRunning && query.Current is { Phase.Value: RunPhase.Completed });
             await CheckAsync(view, "editor with rows");
             await Assert.That(shell.Explorer.IsEffectivelyVisible).IsEqualTo(width >= CompactWidth);
             Interface.Press(view, PhysicalKey.B, RawInputModifiers.Control);

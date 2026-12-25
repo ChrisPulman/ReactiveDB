@@ -29,8 +29,8 @@ internal sealed record QueryWindow(MainView View, QueryPage Page)
     /// <summary>Gets the shared parts of the application.</summary>
     internal AppShell Shell => View.Shell;
 
-    /// <summary>Gets a value indicating whether the latest script ended.</summary>
-    internal bool IsFinished => Query.Current is { Phase.Value: not RunPhase.Running } && !Shell.Dialogs.IsOpen;
+    /// <summary>Gets a value indicating whether the latest script ended and the window shows its outcome.</summary>
+    internal bool IsFinished => Query is { Bar.IsRunning: false, Current.Phase.Value: not RunPhase.Running } && !Shell.Dialogs.IsOpen;
 
     /// <summary>Lists every kind of source with SQL that is available.</summary>
     /// <returns>Adapter names.</returns>

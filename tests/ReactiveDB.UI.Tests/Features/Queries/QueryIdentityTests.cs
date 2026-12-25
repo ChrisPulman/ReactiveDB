@@ -167,7 +167,7 @@ public sealed class QueryIdentityTests
 
             await entry.Run();
             var page = (QueryPage)window.Shell.Pages.Current!;
-            await Interface.UntilAsync(() => page.Query.Current is { Phase.Value: not RunPhase.Running });
+            await Interface.UntilAsync(() => !page.Query.Bar.IsRunning && page.Query.Current is { Phase.Value: not RunPhase.Running });
             return page.Query.Current!.Rows?.Cell(0, 0);
         }
 
