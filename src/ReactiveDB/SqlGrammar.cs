@@ -134,11 +134,13 @@ internal static class SqlGrammar
     /// <summary>Bounded, linear-time grammar shared by all row types.</summary>
     internal static readonly Regex Statement = new(
         """\A\s*SELECT\s+(?<unique>DISTINCT\s+)?(?<select>(?:[^'";]|'(?:[^']|'')*'|"(?:[^"]|"")*")+?)"""
-        + @"\s+FROM\s+(?<table>(?:(?:information_schema|recurring)\.)?\w+)(?:\s*\((?<args>(?:[^()';]|'(?:[^']|'')*'|\([^()]*\))*)\))?(?:\s+WITH\s+ORDINALITY(?<ordinality>))?(?:\s+(?:AS\s+)?(?<alias>\w+)(?:\s*\(\s*(?<column>\w+(?:\s*,\s*\w+)*)\s*\))?)??"
+        + @"\s+FROM\s+(?<table>(?:(?:information_schema|recurring)\.)?\w+)(?:\s*\((?<args>" + SourceArguments
+        + @")\))?(?:\s+WITH\s+ORDINALITY(?<ordinality>))?(?:\s+(?:AS\s+)?(?<alias>\w+)(?:\s*\(\s*(?<column>\w+(?:\s*,\s*\w+)*)\s*\))?)??"
         + @"(?:\s+TABLESAMPLE\b\s*(?<leftSample>" + SqlSampling.Relation + "))?"
         + @"(?:\s+(?:(?<natural>NATURAL\s+)|(?<asof>ASOF\s+))?(?:(?:(?<kind>INNER|SEMI|ANTI|CROSS|POSITIONAL)|(?<kind>LEFT|RIGHT|FULL)(?:\s+OUTER)?)\s+)?JOIN\s+"
         + @"(?<right>(?:(?:information_schema|recurring)\.)?\w+)"
-        + @"(?:\s*\((?<rightArgs>(?:[^()';]|'(?:[^']|'')*'|\([^()]*\))*)\))?(?:\s+WITH\s+ORDINALITY(?<rightOrdinality>))?(?:\s+(?:AS\s+)?(?<rightAlias>\w+)(?:\s*\(\s*(?<rightColumn>\w+(?:\s*,\s*\w+)*)\s*\))?)??"
+        + @"(?:\s*\((?<rightArgs>" + SourceArguments
+        + @")\))?(?:\s+WITH\s+ORDINALITY(?<rightOrdinality>))?(?:\s+(?:AS\s+)?(?<rightAlias>\w+)(?:\s*\(\s*(?<rightColumn>\w+(?:\s*,\s*\w+)*)\s*\))?)??"
         + @"(?:\s+TABLESAMPLE\b\s*(?<rightSample>" + SqlSampling.Relation + "))?"
         + """(?:\s+USING\s*\(\s*(?<key>\w+(?:\s*,\s*\w+)*)\s*\)|\s+ON\s+(?<condition>(?:[^'";]|'(?:[^']|'')*'|"(?:[^"]|"")*")+?))?)?"""
         + """(?:\s+WHERE\s+(?<filter>(?:[^'";]|'(?:[^']|'')*'|"(?:[^"]|"")*")+?))?"""
@@ -151,6 +153,12 @@ internal static class SqlGrammar
         + @"(?:\s+LIMIT\s+(?<limit>ALL|\d+|(?:\d+(?:\.\d*)?|\.\d+)\s*%))?(?:\s+OFFSET\s+(?<offset>\d+)(?:\s+ROWS?)?)?(?:\s+FETCH\s+(?:FIRST|NEXT)\s+(?<fetch>\d+)\s+ROWS?\s+(?<fetchmode>ONLY|WITH\s+TIES))?\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
+
+    /// <summary>Quoted fields and nested calls in a table argument list.</summary>
+    private const string SourceToken = """(?:[^()'";]|'(?:[^']|'')*'|"(?:[^"]|"")*")""";
+
+    /// <summary>Allows nested casts with parameterized declarations in either join input.</summary>
+    private const string SourceArguments = "(?:" + SourceToken + @"|\((?:" + SourceToken + @"|\(" + SourceToken + @"*\))*\))*";
 
     /// <summary>Opening of a DISTINCT ON list.</summary>
     private static readonly Regex DistinctOn = new(

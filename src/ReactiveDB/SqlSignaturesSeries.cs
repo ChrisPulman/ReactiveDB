@@ -23,6 +23,7 @@ internal static class SqlSignaturesSeries
         registry.Table(series, table, "start:TIMESTAMP", "stop:TIMESTAMP", interval);
         registry.Table(series, table, "start:TIMESTAMP WITH TIME ZONE", "stop:TIMESTAMP WITH TIME ZONE", interval);
         registry.Table("generate_subscripts", table, "array:ANY[]", "dimension:BIGINT");
+        registry.Table("repeat", table, "value:ANY", "count:BIGINT");
         registry.Table("unnest", table, "array:ANY[]");
     }
 }

@@ -42,3 +42,19 @@ ORDER BY t.n,g.p;
 The first input produces two timestamps and the second produces three. Ordinality starts at one for each input. Replace `generate_series` with `range` to exclude the stop and get one and two timestamps respectively.
 
 For descending intervals use a negative step. Zero or mixed-sign steps raise `FormatException`. Null bounds or a step pointing away from the stop produce an empty series. Use `LEFT JOIN LATERAL ... ON TRUE` to keep such inputs with null output columns. Each scan reads its own bounds and streams results without building a list of timestamps.
+
+## Repeating values per input row
+
+Use `FROM repeat(value, count)` to stream copies of a single value. Both arguments can reference preceding inputs. For example, this query expands device labels into sampling slots.
+
+```sql
+SELECT d.label, r.slot, r.reading
+FROM (VALUES ('north', 2), ('south', 0)) d(label, slots)
+LEFT JOIN LATERAL repeat(upper(d.label), d.slots)
+    WITH ORDINALITY r(reading, slot) ON TRUE
+ORDER BY d.label, r.slot;
+```
+
+The north device yields slots 1 and 2 with the same reading. The south device has no slots, so the left join preserves it with two null fields. Numbering restarts per scan, before filters. The value is evaluated once per scan, including for volatile expressions. A null value yields null copies. A null or zero count yields no rows. Counts must be nonnegative integers that fit in a signed BIGINT.
+
+Use `SELECT repeat('a', 3)` to concatenate text into one string. Use `FROM repeat_row(1, 'a', num_rows=3)` for several constant fields.
