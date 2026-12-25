@@ -306,14 +306,18 @@ public sealed class LatePageTests
     {
         var sources = view.Shell.Sources;
         var own = await OpenAsync(view, Own);
-        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var (reached, gate) = (new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
         sources.Openers.Insert(0, async _ =>
         {
+            reached.SetResult();
             await gate.Task;
             await OpenOther(view);
             return true;
         });
         var first = sources.OpenPathsAsync(["slow"]);
+
+        // Both requests find out the complete path on other threads. The second one must not get ahead, because this check waits for it.
+        await reached.Task;
         Interface.Type(view, "SEL");
         await (again ? sources.OpenPathsAsync(["slow"]) : Task.CompletedTask);
         gate.SetResult();

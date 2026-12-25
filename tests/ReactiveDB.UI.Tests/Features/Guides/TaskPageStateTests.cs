@@ -2,7 +2,9 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Microsoft.Data.Sqlite;
@@ -207,18 +209,29 @@ public sealed class TaskPageStateTests
         await ChangeAsync(view, ChangeEight);
         await Interface.UntilAsync(() => page.Answer is { IsAnswered: true, Results.Selected.Rows.Count: 0 });
         var open = Interface.Find<Button>(page.View, static button => button.Content is "Open in editor");
-        HeldMouse? mouse = null;
+        var window = TopLevel.GetTopLevel(view)!;
+        Rect? place = null;
 
-        // The change is taken back, but the page does not show that yet.
-        using var refreshed = view.Shell.Refreshed.Subscribe(_ => mouse ??= HeldMouse.Press(open));
+        // The change is taken back, but the page does not show that yet. A count that ends now can still move the button, so the space bar holds it.
+        using var refreshed = view.Shell.Refreshed.Subscribe(_ => place ??= Hold());
         Interface.Click(view, Undo);
         await Interface.UntilAsync(() => page.Answer is { IsAnswered: true, Results.Selected.Rows.Count: > 0 });
-        await Assert.That(mouse).IsNotNull();
+        Interface.Draw();
         await Assert.That(open.IsPressed).IsTrue();
-        mouse!.Release();
+        await Assert.That(open.Bounds).IsEqualTo(place!.Value);
+        window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
         await Assert.That(view.Shell.Pages.Current).IsTypeOf<QueryPage>();
         view.Shell.Pages.Activate(page);
         await Assert.That(GuidePages.HasButton(view, Undo)).IsFalse();
+
+        Rect Hold()
+        {
+            _ = open.Focus();
+            window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+            Interface.Draw();
+            return open.Bounds;
+        }
     });
 
     /// <summary>The keyboard stays in the page when the button that made a change has nothing more to do.</summary>
