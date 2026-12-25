@@ -17,7 +17,7 @@ internal static class SqlLateralSources
 
     /// <summary>Finds candidate join inputs outside quoted SQL values and identifiers.</summary>
     private static readonly Regex Inputs = new(
-        """'(?:[^']|'')*'|"(?:[^"]|"")*"|(?:\bJOIN|,)\s*(?<lateral>LATERAL\s+)?(?<call>(?:(?<json>json_each|json_tree)|range|generate_series)\s*\()""",
+        """'(?:[^']|'')*'|"(?:[^"]|"")*"|(?:\bJOIN|,)\s*(?<lateral>LATERAL\s+)?(?<call>(?:(?<json>json_each|json_tree)|range|generate_series|repeat)\s*\()""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -49,6 +49,7 @@ internal static class SqlLateralSources
     /// <returns>Whether the statement might contain a matching function.</returns>
     private static bool MayContainSource(string sql) =>
         sql.Contains("range", StringComparison.OrdinalIgnoreCase)
+        || sql.Contains("repeat", StringComparison.OrdinalIgnoreCase)
         || sql.Contains("generate_series", StringComparison.OrdinalIgnoreCase)
         || sql.Contains("json_each", StringComparison.OrdinalIgnoreCase)
         || sql.Contains("json_tree", StringComparison.OrdinalIgnoreCase);

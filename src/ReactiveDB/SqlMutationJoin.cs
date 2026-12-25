@@ -8,7 +8,7 @@ namespace ReactiveDB;
 
 /// <summary>Matches each original target row to at most one buffered source row.</summary>
 /// <typeparam name="T">Typed destination row.</typeparam>
-internal sealed class SqlMutationJoin<T>
+internal sealed partial class SqlMutationJoin<T>
 {
     /// <summary>Bound source query.</summary>
     private readonly SqlResult _source;
@@ -61,14 +61,14 @@ internal sealed class SqlMutationJoin<T>
     internal ValueTask<Func<T, bool>> MatchAsync(string condition, IReadOnlyDictionary<string, Func<T, object?>> columns, Func<T, bool> filter, CancellationToken token)
     {
         var index = Key(condition, columns);
-        return index is null ? ScanAsync(filter, token) : IndexAsync(index.Value.Read, index.Value.Field, index.Value.Safe, token);
+        return index is null ? ScanAsync(filter, token) : IndexAsync(index, token);
     }
 
     /// <summary>Resolves a direct comparison between target and source.</summary>
     /// <param name="condition">Join condition.</param>
     /// <param name="columns">Target columns.</param>
     /// <returns>Selectors for indexable equality.</returns>
-    internal (Func<T, object?> Read, string Field, bool Safe)? Key(string condition, IReadOnlyDictionary<string, Func<T, object?>> columns)
+    private (Func<T, object?> Read, string Field, bool Safe)? Component(string condition, IReadOnlyDictionary<string, Func<T, object?>> columns)
     {
         var match = SqlJoinSchema.Equality.Match(condition);
         if (match.Success)
@@ -97,22 +97,19 @@ internal sealed class SqlMutationJoin<T>
             : alias.Equals(Alias, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Indexes first matches using the same numeric and null semantics as SELECT joins.</summary>
-    /// <param name="read">Target key.</param>
-    /// <param name="field">Source key name.</param>
-    /// <param name="safe">Whether null matches null.</param>
+    /// <param name="plan">Bound source and probe accessors.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Indexed target predicate.</returns>
-    private async ValueTask<Func<T, bool>> IndexAsync(Func<T, object?> read, string field, bool safe, CancellationToken token)
+    private async ValueTask<Func<T, bool>> IndexAsync(SqlMutationPlan<T> plan, CancellationToken token)
     {
-        var keys = new SqlJoinKeys([], safe);
         var limits = SqlStatementLimits.Active;
-        var lookup = new Dictionary<object, Row>(keys);
+        var lookup = new Dictionary<object, Row>(plan.Comparer);
         await using var cursor = _source.Rows.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
             var row = cursor.Current;
-            if (keys.Scalar(row[field]) is not { } key)
+            if (plan.Source(row) is not { } key)
             {
                 continue;
             }
@@ -130,7 +127,7 @@ internal sealed class SqlMutationJoin<T>
             _ = lookup.TryAdd(key, row);
         }
 
-        return row => keys.Scalar(read(row)) is { } key && lookup.TryGetValue(key, out _current);
+        return row => plan.Probe(row) is { } key && lookup.TryGetValue(key, out _current);
     }
 
     /// <summary>Scans a stable input for the first matching row, including cross products.</summary>

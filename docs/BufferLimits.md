@@ -40,7 +40,7 @@ The ordered query can scan 100,000 rows while keeping only the ten best candidat
 | Equality SEMI and ANTI joins | Distinct matchable right keys. Repeated probes and duplicate right keys consume no additional positions. |
 | ASOF joins | Each indexed right row, plus unmatchable rows when unmatched right output is requested. |
 | CROSS and general predicate joins | All right rows before the first probe. POSITIONAL joins stream both inputs. |
-| UPDATE FROM and DELETE USING | Direct equality lookups retain the first source row per matchable key. General scans and joins evaluated with nested subqueries retain all source rows. |
+| UPDATE FROM and DELETE USING | Direct single-column and compound equality lookups retain the first source row per matchable key. General scans and joins evaluated with nested subqueries retain all source rows. |
 | Window projection | Input rows after filtering, before window evaluation and QUALIFY. |
 | Fixed reservoir | Actual slots filled, up to the requested size. |
 | Percentage reservoir | All input positions before the shuffle, except the streaming 0% and 100% paths. |

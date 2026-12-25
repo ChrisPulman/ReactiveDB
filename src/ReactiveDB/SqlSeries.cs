@@ -65,6 +65,11 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
             return SqlTokenize.Bind(statement, right, projection, queries, cancellationToken);
         }
 
+        if (name == "repeat")
+        {
+            return BindRepeat(statement, right, projection, queries, cancellationToken);
+        }
+
         if (!IsSeries(name))
         {
             throw SqlInterchangeRejection.TableFunction(name);

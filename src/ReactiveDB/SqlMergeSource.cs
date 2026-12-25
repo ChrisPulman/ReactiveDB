@@ -28,17 +28,16 @@ internal sealed class SqlMergeSource<T>(List<Row> rows, SqlMutationJoin<T> join,
 
     /// <summary>Builds a reverse chain so the first match is in source order.</summary>
     /// <param name="key">Direct equality accessors.</param>
-    internal void Index((Func<T, object?> Read, string Field, bool Safe) key)
+    internal void Index(SqlMutationPlan<T> key)
     {
-        var keys = new SqlJoinKeys([], key.Safe);
-        var indexHeads = new Dictionary<object, int>(rows.Count, keys);
+        var indexHeads = new Dictionary<object, int>(rows.Count, key.Comparer);
         _first = indexHeads;
-        _key = row => keys.Scalar(key.Read(row));
+        _key = key.Probe;
         _next = new int[rows.Count];
         for (var index = rows.Count - 1; index >= 0; index--)
         {
             token.ThrowIfCancellationRequested();
-            if (keys.Scalar(rows[index][key.Field]) is not { } value)
+            if (key.Source(rows[index]) is not { } value)
             {
                 continue;
             }

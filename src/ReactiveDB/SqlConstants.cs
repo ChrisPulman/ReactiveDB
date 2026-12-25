@@ -289,6 +289,42 @@ internal ref struct SqlConstants
         return bool.TryParse(token, out var boolean) ? boolean : ParseNumericLiteral(token);
     }
 
+    /// <summary>Reads common ingestion fields without running the general literal matcher.</summary>
+    /// <param name="source">Remaining VALUES input at the start of a field.</param>
+    /// <returns>Literal prefix length, or zero for an expression or container.</returns>
+    private static int ValueLiteralLength(ReadOnlySpan<char> source)
+    {
+        var length = PlainFieldLength(source);
+        if (length > 0 && EndsField(source[length..].TrimStart()))
+        {
+            return length;
+        }
+
+        var matches = Literal.EnumerateMatches(source);
+        return matches.MoveNext() ? matches.Current.Length : 0;
+    }
+
+    /// <summary>Locates the first closing quote or the end of an unsigned digit sequence.</summary>
+    /// <param name="source">Unconsumed field and following delimiters.</param>
+    /// <returns>Candidate width, or zero when the complete grammar is needed.</returns>
+    private static int PlainFieldLength(ReadOnlySpan<char> source)
+    {
+        if (source.StartsWith('\''))
+        {
+            const int quotePairWidth = 2;
+            var end = source[1..].IndexOf('\'');
+            return end < 0 ? 0 : end + quotePairWidth;
+        }
+
+        var digits = source.IndexOfAnyExceptInRange('0', '9');
+        return digits < 0 ? source.Length : digits;
+    }
+
+    /// <summary>Tests for the end of a value in a row, list or structure.</summary>
+    /// <param name="remaining">Input following a field and any whitespace.</param>
+    /// <returns>Whether a complete value can be consumed.</returns>
+    private static bool EndsField(ReadOnlySpan<char> remaining) => remaining.IsEmpty || remaining[0] is ',' or ')' or ']';
+
     /// <summary>Parses integer, fixed-point, and exponent literals without losing exact decimal digits.</summary>
     /// <param name="token">Numeric token.</param>
     /// <returns>Boxed numeric value.</returns>
@@ -493,11 +529,10 @@ internal ref struct SqlConstants
     private object? ReadValue(int depth)
     {
         var start = _rest;
-        var matches = Literal.EnumerateMatches(start);
+        var length = ValueLiteralLength(start);
         object? value;
-        if (matches.MoveNext())
+        if (length != 0)
         {
-            var length = matches.Current.Length;
             _rest = start[length..].TrimStart();
             value = ConvertLiteral(start[..length]);
         }
@@ -510,7 +545,7 @@ internal ref struct SqlConstants
             return ReadExpression(start, depth);
         }
 
-        return _rest.IsEmpty || _rest[0] is ',' or ')' or ']' ? value : ReadExpression(start, depth);
+        return EndsField(_rest) ? value : ReadExpression(start, depth);
     }
 
     /// <summary>Parses and evaluates one constant expression through the scalar binder.</summary>
