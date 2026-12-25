@@ -6,6 +6,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.State.Design;
 using ReactiveDB.UI.Tests.State.Design;
@@ -65,6 +66,30 @@ public sealed class NewTableTests
         await Assert.That(await DesignSource.ValueAsync(session, "SELECT MAX(id) FROM visits")).IsEqualTo("2");
         var table = await DesignWindow.DescribeAsync(session, Visits);
         await Assert.That((table.Columns[0].Type, table.Columns[1].Type, table.Columns[^1].Type)).IsEqualTo(("INTEGER", "TIMESTAMP", "VARCHAR"));
+    });
+
+    /// <summary>Verifies that names typed while the statements are written are part of the new table.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ChangesDuringTheCheckAreCreated() => Interface.RunAsync(static async view =>
+    {
+        var session = await DesignWindow.OpenHeldAsync(view, string.Empty);
+        await DesignWindow.RunAsync(view, "new-table", session, null);
+        _ = await DesignWindow.DesignerAsync(view);
+        Interface.Type(view, Visits);
+        Interface.Press(view, PhysicalKey.Enter);
+        Interface.Type(view, "place");
+        var checking = session.Hold(nameof(ISchemaCatalog.BrowseAsync));
+        Interface.Press(view, PhysicalKey.S, RawInputModifiers.Control);
+        await Interface.UntilAsync(() => checking.IsReached);
+        Interface.Press(view, PhysicalKey.Enter);
+        Interface.Type(view, "note");
+        checking.Open();
+        _ = await DesignWindow.DialogAsync(view);
+        await DesignWindow.AcceptAsync(view, Create);
+        await Interface.UntilAsync(() => view.Shell.Pages.Current is { Item.Name: Visits });
+        await Assert.That(DesignWindow.Columns(await DesignWindow.DescribeAsync(session, Visits))).IsEqualTo("id, place, note");
     });
 
     /// <summary>Verifies that names and types can have several words, although a space at the end does not belong to them.</summary>

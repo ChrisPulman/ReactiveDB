@@ -7,6 +7,7 @@ using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Native;
 using ReactiveDB.UI.Features.Sources;
 using ReactiveDB.UI.State;
+using ReactiveDB.UI.Tests.Data.Editing;
 using ReactiveDB.UI.Tests.Views;
 
 namespace ReactiveDB.UI.Tests.Shell;
@@ -14,9 +15,6 @@ namespace ReactiveDB.UI.Tests.Shell;
 /// <summary>Checks that a closed source gives its rows back, even while menus, list rows or pages still know it.</summary>
 public sealed class SourceReleaseTests
 {
-    /// <summary>Clean-ups after which everything that is not needed must be gone.</summary>
-    private const int Attempts = 10;
-
     /// <summary>Commands that open pages of a source.</summary>
     private static readonly string[] _pages = ["open-source", "new-query", "ask-question", "show-diagram"];
 
@@ -31,7 +29,7 @@ public sealed class SourceReleaseTests
         await session.DisposeAsync();
         await Assert.That(session.File).IsNull();
         await Assert.That(() => session.Snapshot).Throws<ObjectDisposedException>();
-        await Assert.That(await IsReleasedAsync(rows)).IsTrue();
+        await ReleasedAsync(rows);
         await session.DisposeAsync();
         GC.KeepAlive(session);
     }
@@ -54,7 +52,7 @@ public sealed class SourceReleaseTests
         var menu = shell.Commands.ContextMenu(new(shell, session));
         await shell.Pages.CloseAsync([.. shell.Pages.Items]);
         await session.DisposeAsync();
-        await Assert.That(await IsReleasedAsync(rows)).IsTrue();
+        await ReleasedAsync(rows);
         GC.KeepAlive(menu);
         GC.KeepAlive(session);
     });
@@ -67,16 +65,14 @@ public sealed class SourceReleaseTests
 
     /// <summary>Waits until nothing needs an object anymore.</summary>
     /// <param name="reference">Object.</param>
-    /// <returns>Whether it is gone.</returns>
-    private static async Task<bool> IsReleasedAsync(WeakReference reference)
+    /// <returns>Completion when it is gone. Work that was canceled can still need it for a moment.</returns>
+    private static Task ReleasedAsync(WeakReference reference)
     {
         var memory = new ProcessMemory();
-        for (var attempt = 0; attempt < Attempts && reference.IsAlive; attempt++)
+        return Eventually.HoldsAsync(() =>
         {
             memory.Compact();
-            await Task.Delay(TimeSpan.FromMilliseconds(Attempts));
-        }
-
-        return !reference.IsAlive;
+            return !reference.IsAlive;
+        });
     }
 }

@@ -6,7 +6,10 @@ using Avalonia.Input;
 using Avalonia.VisualTree;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Native;
+using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Features.Design;
+using ReactiveDB.UI.Tests.Data;
+using ReactiveDB.UI.Tests.Features.Tables;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.Design;
@@ -27,6 +30,21 @@ public sealed class CompareTests
 
     /// <summary>Name of the table that differs.</summary>
     private const string People = "people";
+
+    /// <summary>Text of the button that shows the steps.</summary>
+    private const string Review = "Review changes…";
+
+    /// <summary>Text of the button that opens the script.</summary>
+    private const string Editor = "Open in editor";
+
+    /// <summary>Text of the button that runs the steps.</summary>
+    private const string RunAll = "Run all steps";
+
+    /// <summary>Tables of the first database.</summary>
+    private const string FirstScript = "CREATE TABLE people(id INTEGER PRIMARY KEY, email VARCHAR(50)); CREATE TABLE visits(id INTEGER PRIMARY KEY);";
+
+    /// <summary>Tables of the second database.</summary>
+    private const string SecondScript = "CREATE TABLE people(id INTEGER PRIMARY KEY); CREATE TABLE logs(id INTEGER PRIMARY KEY);";
 
     /// <summary>Verifies that two databases are compared, reviewed and made equal with the keyboard.</summary>
     /// <returns>Completion of the test.</returns>
@@ -49,12 +67,12 @@ public sealed class CompareTests
         Interface.Press(view, PhysicalKey.Space);
         await Assert.That(DesignWindow.Texts(view)).Contains("Chosen: 3 of 3 tables and views that differ.");
         await Assert.That(string.Join('\n', LayoutCheck.Problems(view.Shell.Pages.Current!.View))).IsEmpty();
-        Interface.Click(view, "Review changes…");
+        Interface.Click(view, Review);
         var dialog = await DesignWindow.DialogAsync(view);
         await Assert.That(DesignWindow.Texts(dialog)).Contains("Deletes data");
         await Assert.That(DesignWindow.Texts(dialog)).Contains("people: Add column email");
         Interface.Type(view, Archive);
-        await DesignWindow.AcceptAsync(view, "Run all steps");
+        await DesignWindow.AcceptAsync(view, RunAll);
         await Interface.UntilAsync(() => DesignWindow.Texts(view).Contains("Both structures are the same.", StringComparison.Ordinal));
         await Assert.That(DesignWindow.Columns(await DesignWindow.DescribeAsync(archive, People))).IsEqualTo("id, email");
         await Assert.That(string.Join('\n', LayoutCheck.Problems(view.Shell.Pages.Current!.View))).IsEmpty();
@@ -74,9 +92,9 @@ public sealed class CompareTests
         Interface.Press(view, PhysicalKey.ArrowDown);
         Interface.Press(view, PhysicalKey.Space);
         await Assert.That(DesignWindow.Texts(view)).Contains("Chosen: 1 of 3 tables and views that differ.");
-        Interface.Click(view, "Review changes…");
+        Interface.Click(view, Review);
         _ = await DesignWindow.DialogAsync(view);
-        await DesignWindow.AcceptAsync(view, "Run all steps");
+        await DesignWindow.AcceptAsync(view, RunAll);
         await Interface.UntilAsync(() => DesignWindow.Texts(view).Contains("of 2 tables and views that differ.", StringComparison.Ordinal));
         await Assert.That(DesignWindow.Texts(view)).Contains("Chosen: 0 of 2 tables and views that differ.");
     });
@@ -134,7 +152,7 @@ public sealed class CompareTests
         _ = await ListAsync(view);
         Interface.Click(view, "Swap");
         await Interface.UntilAsync(() => DesignWindow.Texts(view).Contains("Remove column email", StringComparison.Ordinal));
-        Interface.Click(view, "Open in editor");
+        Interface.Click(view, Editor);
         await Interface.UntilAsync(() => script.Length != 0);
         await Assert.That(script).Contains("people DROP COLUMN email");
     });
@@ -156,14 +174,114 @@ public sealed class CompareTests
         await Assert.That(DesignWindow.Texts(list)).Contains("main.people").And.Contains("sales.people");
     });
 
+    /// <summary>Verifies that steps never run on the other database when the direction changes while they are written.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task SwappedDirectionsNeedNewSteps() => Interface.RunAsync(static async view =>
+    {
+        var (_, archive) = await OpenHeldAsync(view);
+        var script = string.Empty;
+        view.Shell.OpenEditor = (session, sql, _) => script = $"{session.Name}: {sql}";
+        foreach (var button in (string[])[Review, Editor])
+        {
+            await CompareAsync(view);
+            var writing = archive.Hold(nameof(ISchemaCatalog.DescribeAsync));
+            Interface.Click(view, button);
+            await Interface.UntilAsync(() => writing.IsReached);
+            Interface.Click(view, "Swap");
+            view.Shell.Work.Report("Waiting.");
+            writing.Open();
+            await Interface.ReportsAsync(view.Shell.Work, "The direction was swapped in the meantime.");
+            await Assert.That((view.Shell.Dialogs.IsOpen, script)).IsEqualTo((false, string.Empty));
+            await Assert.That(await view.Shell.Pages.CloseAsync(view.Shell.Pages.Current!)).IsTrue();
+        }
+
+        // The other direction can be used as soon as it is compared.
+        await CompareAsync(view);
+        Interface.Click(view, "Swap");
+        await Interface.UntilAsync(() => DesignWindow.Texts(view).Contains("Remove column email", StringComparison.Ordinal));
+        Interface.Click(view, Editor);
+        await Interface.UntilAsync(() => script.Length != 0);
+        await Assert.That(script).StartsWith("memory: -- Changes memory to match archive");
+    });
+
+    /// <summary>Verifies that the changes ask about rows that are not saved, and that rows entered afterwards stay.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task UnsavedRowsSurviveTheChanges() => Interface.RunAsync(static async view =>
+    {
+        var (_, archive) = await OpenHeldAsync(view);
+        var logs = new CatalogItem(CatalogKind.Table, "logs", DesignWindow.Schema);
+        await EnterRowAsync(view, archive, logs, "1");
+        await CompareAsync(view);
+        Interface.Click(view, Review);
+        var dialog = await DesignWindow.DialogAsync(view);
+        await Assert.That(DesignWindow.Texts(dialog)).Contains("Save the changes?");
+        Interface.Press(view, PhysicalKey.Escape);
+        await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
+        await Assert.That((await TablePage.OpenAsync(view, archive, logs)).Section.IsChanged).IsTrue();
+
+        view.Shell.Pages.Activate(view.Shell.Pages.Items[^1]);
+        Interface.Click(view, Review);
+        dialog = await DesignWindow.DialogAsync(view);
+        Interface.Click(dialog, "Save");
+        await Interface.UntilAsync(() => DesignWindow.Texts(view.Shell.Dialogs).Contains("Change archive?", StringComparison.Ordinal));
+        var listing = archive.Hold(nameof(ISchemaCatalog.BrowseAsync));
+        Interface.Click(Interface.Find<DialogLayer>(view), RunAll);
+        await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
+        await Interface.UntilAsync(() => listing.IsReached);
+        await EnterRowAsync(view, archive, logs, "2");
+        listing.Open();
+        await Interface.ReportsAsync(view.Shell.Work, "Changed archive.");
+        var page = await TablePage.OpenAsync(view, archive, logs);
+        await Assert.That(page.Section.IsChanged).IsTrue();
+        await page.SaveAsync();
+        await Assert.That(await page.ReadAsync("SELECT id FROM logs ORDER BY id")).IsEqualTo("1 2");
+        await Assert.That(DesignWindow.Columns(await DesignWindow.DescribeAsync(archive, People))).IsEqualTo("id, email");
+    });
+
+    /// <summary>Opens two databases whose requests can be stopped.</summary>
+    /// <param name="view">Window content.</param>
+    /// <returns>The databases.</returns>
+    private static async Task<(HeldSession Memory, HeldSession Archive)> OpenHeldAsync(MainView view) =>
+        (await DesignWindow.OpenHeldAsync(view, FirstScript), await DesignWindow.OpenHeldAsync(view, SecondScript, Archive));
+
+    /// <summary>Compares the first database with the second one.</summary>
+    /// <param name="view">Window content.</param>
+    /// <returns>Completion of the comparison.</returns>
+    private static async Task CompareAsync(MainView view)
+    {
+        await DesignWindow.RunAsync(view, Command, view.Shell.Sources.Items[0], null);
+        _ = await DesignWindow.DialogAsync(view);
+        await DesignWindow.AcceptAsync(view, Compare);
+        _ = await ListAsync(view);
+    }
+
+    /// <summary>Enters a row without saving it.</summary>
+    /// <param name="view">Window content.</param>
+    /// <param name="session">Source.</param>
+    /// <param name="item">Table.</param>
+    /// <param name="key">Key of the row.</param>
+    /// <returns>Completion of the entry.</returns>
+    private static async Task EnterRowAsync(MainView view, HeldSession session, CatalogItem item, string key)
+    {
+        var page = await TablePage.OpenAsync(view, session, item);
+        page.Press(PhysicalKey.Insert);
+        page.Type(key);
+        page.Press(PhysicalKey.Enter);
+        await Assert.That(page.Section.IsChanged).IsTrue();
+    }
+
     /// <summary>Opens two databases.</summary>
     /// <param name="view">Window content.</param>
     /// <returns>The second database.</returns>
     private static async Task<NativeSession> OpenAsync(MainView view)
     {
-        _ = await DesignWindow.OpenAsync(view, "CREATE TABLE people(id INTEGER PRIMARY KEY, email VARCHAR(50)); CREATE TABLE visits(id INTEGER PRIMARY KEY);");
+        _ = await DesignWindow.OpenAsync(view, FirstScript);
         var archive = new NativeSession(NativeStore.CreateMemory(null), Archive, Archive);
-        _ = await archive.ExecuteAsync("CREATE TABLE people(id INTEGER PRIMARY KEY); CREATE TABLE logs(id INTEGER PRIMARY KEY);", CancellationToken.None);
+        _ = await archive.ExecuteAsync(SecondScript, CancellationToken.None);
         await view.Shell.Sources.AddAsync(archive, null);
         return archive;
     }

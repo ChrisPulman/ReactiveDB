@@ -116,7 +116,7 @@ public sealed class ObjectPageTests
         await Interface.UntilAsync(() => Fact(page, "Next value: 2") is not null);
         _ = await session.ExecuteAsync("DROP TABLE visits; DROP SEQUENCE tickets", CancellationToken.None);
         Interface.Press(view, PhysicalKey.F5);
-        await Interface.UntilAsync(() => DesignWindow.Texts(view.Shell.Pages.Current!.View).Contains("Try again", StringComparison.Ordinal));
+        await Interface.UntilAsync(() => view.Shell.Pages.Current is { } current && DesignWindow.Texts(current.View).Contains("Try again", StringComparison.Ordinal));
     });
 
     /// <summary>Opens the entries of the tests.</summary>

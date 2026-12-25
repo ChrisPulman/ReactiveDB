@@ -15,6 +15,7 @@ using ReactiveDB.UI.Tests.Features.Tables;
 using ReactiveDB.UI.Tests.Features.Transfer;
 using ReactiveDB.UI.Tests.State.Design;
 using ReactiveDB.UI.Tests.Views;
+using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.Design;
 
 namespace ReactiveDB.UI.Tests.Features.Design;
@@ -27,6 +28,18 @@ public sealed class StructureTests
 
     /// <summary>Table that another one refers to.</summary>
     private const string Customers = "customers";
+
+    /// <summary>New name of the city column.</summary>
+    private const string Town = "town";
+
+    /// <summary>Second new name of the city column.</summary>
+    private const string Towns = "towns";
+
+    /// <summary>Columns of the customers after the second change.</summary>
+    private const string RenamedColumns = "id, name, towns";
+
+    /// <summary>Report after a change.</summary>
+    private const string Changed = "Changed customers.";
 
     /// <summary>Position of the city column.</summary>
     private const int City = 2;
@@ -54,8 +67,8 @@ public sealed class StructureTests
         await Assert.That(view.Shell.Work.Latest.Value.Text ?? string.Empty).DoesNotContain("editor");
         Interface.Press(view, PhysicalKey.ArrowDown);
         Interface.Press(view, PhysicalKey.ArrowDown);
-        Interface.Type(view, "town");
-        await Assert.That(designer.Design.Current.Indexes[0].Parts[0]).IsEqualTo("town");
+        Interface.Type(view, Town);
+        await Assert.That(designer.Design.Current.Indexes[0].Parts[0]).IsEqualTo(Town);
         Interface.Press(view, PhysicalKey.Enter);
         await Assert.That(NameOfFocus(view)).IsEqualTo("Name of column 4");
         Interface.Type(view, "created_at");
@@ -79,7 +92,7 @@ public sealed class StructureTests
         var table = await DesignWindow.DescribeAsync(session, Customers);
         await Assert.That(DesignWindow.Columns(table)).IsEqualTo("id, name, created_at, town");
         await Assert.That(table.ReferencedBy.Count).IsEqualTo(1);
-        await Interface.UntilAsync(() => view.Shell.Work.Latest.Value.Text == "Changed customers.");
+        await Interface.UntilAsync(() => view.Shell.Work.Latest.Value.Text == Changed);
     });
 
     /// <summary>Verifies that data is deleted only after typing the name, and that undo works across fields.</summary>
@@ -266,12 +279,127 @@ public sealed class StructureTests
         var session = await DesignWindow.OpenAsync(view, Script);
         var designer = await DesignWindow.OpenStructureAsync(view, session, Customers);
         Interface.Press(view, PhysicalKey.ArrowDown);
-        Interface.Type(view, "town");
+        Interface.Type(view, Town);
         _ = await session.ExecuteAsync("ALTER TABLE customers RENAME COLUMN name TO town", CancellationToken.None);
         Interface.Press(view, PhysicalKey.S, RawInputModifiers.Control);
         await Interface.UntilAsync(() => !designer.Design.IsChanged);
         await Interface.ReportsAsync(view.Shell.Work, "customers already has this structure.");
-        await Assert.That(designer.Design.Current.Columns[1].Name).IsEqualTo("town");
+        await Assert.That(designer.Design.Current.Columns[1].Name).IsEqualTo(Town);
+    });
+
+    /// <summary>Verifies that a change made while the source is still asked about the first one is part of the same review.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ChangesDuringTheCheckAreReviewed() => Interface.RunAsync(static async view =>
+    {
+        var session = await DesignWindow.OpenHeldAsync(view, Script);
+        var designer = await DesignWindow.OpenStructureAsync(view, session, Customers);
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        Interface.Type(view, "title");
+        var checking = session.Hold(nameof(ISchemaCatalog.DependentsAsync));
+        Interface.Press(view, PhysicalKey.S, RawInputModifiers.Control);
+        await Interface.UntilAsync(() => checking.IsReached);
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        Interface.Type(view, Town);
+        checking.Open();
+        var dialog = await DesignWindow.DialogAsync(view);
+        await Assert.That(DesignWindow.Texts(dialog)).Contains(" title").And.Contains($" {Town}");
+        await DesignWindow.AcceptAsync(view, Run);
+        await Interface.UntilAsync(() => !designer.Design.IsChanged);
+        await Assert.That(DesignWindow.Columns(await DesignWindow.DescribeAsync(session, Customers))).IsEqualTo("id, title, town");
+    });
+
+    /// <summary>Verifies that text typed directly after a review stays when the structure has been read again.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ChangesAfterTheReviewStay() => Interface.RunAsync(static async view =>
+    {
+        var session = await DesignWindow.OpenHeldAsync(view, Script);
+        var designer = await RenameCityAsync(view, session);
+        var reading = session.Hold(nameof(ISchemaCatalog.DescribeAsync));
+        await RunAsync(view);
+        await Interface.UntilAsync(() => reading.IsReached);
+        Interface.Type(view, "s");
+        reading.Open();
+        await Interface.ReportsAsync(view.Shell.Work, Changed);
+        var column = designer.Design.Current.Columns[City];
+        await Assert.That((column.Name, column.Original, designer.Design.IsChanged)).IsEqualTo((Towns, Town, true));
+        Interface.Press(view, PhysicalKey.S, RawInputModifiers.Control);
+        _ = await DesignWindow.DialogAsync(view);
+        await DesignWindow.AcceptAsync(view, Run);
+        await Interface.UntilAsync(() => !designer.Design.IsChanged);
+        var table = await DesignWindow.DescribeAsync(session, Customers);
+        await Assert.That((DesignWindow.Columns(table), table.Indexes.Count)).IsEqualTo((RenamedColumns, 1));
+        await Assert.That(await DesignSource.ValueAsync(session, "SELECT MAX(towns) FROM customers")).IsEqualTo("Rome");
+    });
+
+    /// <summary>Verifies that a review requested while the explorer is still read after the previous one opens when that is done.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task EarlyRequestsForAReviewCount() => Interface.RunAsync(static async view =>
+    {
+        var session = await DesignWindow.OpenHeldAsync(view, Script);
+        var designer = await RenameCityAsync(view, session);
+        var listing = session.Hold(nameof(ISchemaCatalog.BrowseAsync));
+        await RunAsync(view);
+        await Interface.UntilAsync(() => listing.IsReached && !designer.Design.IsChanged);
+        Interface.Type(view, "s");
+        Interface.Press(view, PhysicalKey.S, RawInputModifiers.Control);
+        listing.Open();
+        var dialog = await DesignWindow.DialogAsync(view);
+        await Assert.That(DesignWindow.Texts(dialog)).Contains(Towns);
+        await DesignWindow.AcceptAsync(view, Run);
+        await Interface.UntilAsync(() => !designer.Design.IsChanged);
+        await Assert.That(DesignWindow.Columns(await DesignWindow.DescribeAsync(session, Customers))).IsEqualTo(RenamedColumns);
+    });
+
+    /// <summary>Verifies that a review requested while the table is still read after a canceled one opens when that is done.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RequestsAfterACanceledReviewCount() => Interface.RunAsync(static async view =>
+    {
+        var session = await DesignWindow.OpenHeldAsync(view, Script);
+        var designer = await RenameCityAsync(view, session);
+        var reading = session.Hold(nameof(ISchemaCatalog.DescribeAsync));
+        Interface.Press(view, PhysicalKey.Escape);
+        await Interface.UntilAsync(() => reading.IsReached && !view.Shell.Dialogs.IsOpen);
+        designer.Design.Edit(null, static table => DesignEdits.Rename(table, City, Towns, SqlDialects.Native));
+        Interface.Press(view, PhysicalKey.S, RawInputModifiers.Control);
+        reading.Open();
+        var dialog = await DesignWindow.DialogAsync(view);
+        await Assert.That(DesignWindow.Texts(dialog)).Contains(Towns);
+        await DesignWindow.AcceptAsync(view, Run);
+        await Interface.UntilAsync(() => !designer.Design.IsChanged);
+        await Assert.That(DesignWindow.Columns(await DesignWindow.DescribeAsync(session, Customers))).IsEqualTo(RenamedColumns);
+    });
+
+    /// <summary>Verifies that a value entered in the rows while the explorer is still read after a change of the structure is not lost.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RowsEnteredAfterTheReviewStay() => Interface.RunAsync(static async view =>
+    {
+        var session = await DesignWindow.OpenHeldAsync(view, Script);
+        var item = new CatalogItem(CatalogKind.Table, Customers, DesignWindow.Schema);
+        _ = await TablePage.OpenAsync(view, session, item);
+        var designer = await RenameCityAsync(view, session);
+        var listing = session.Hold(nameof(ISchemaCatalog.BrowseAsync));
+        await RunAsync(view);
+        await Interface.UntilAsync(() => listing.IsReached && !designer.Design.IsChanged);
+        var page = await TablePage.OpenAsync(view, session, item);
+        page.Select(0, "name");
+        page.Type("Eve");
+        page.Press(PhysicalKey.Enter);
+        await Assert.That(page.Section.IsChanged).IsTrue();
+        listing.Open();
+        await Interface.ReportsAsync(view.Shell.Work, Changed);
+        page = await TablePage.OpenAsync(view, session, item);
+        await Assert.That((page.Section.IsChanged, page.Text(0, "name"))).IsEqualTo((true, "Eve"));
+        await Assert.That(page.Rows.IndexOf(Town)).IsEqualTo(City);
     });
 
     /// <summary>Verifies that a column that becomes required names its missing values, and that the dialog then starts on the way out.</summary>
@@ -471,6 +599,31 @@ public sealed class StructureTests
             Interface.Press(view, PhysicalKey.Escape);
             await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
         });
+
+    /// <summary>Opens the structure of the customers, renames the city column and shows the steps.</summary>
+    /// <param name="view">Window content.</param>
+    /// <param name="session">Source.</param>
+    /// <returns>The designer.</returns>
+    private static async Task<TableDesigner> RenameCityAsync(MainView view, IDataSession session)
+    {
+        var designer = await DesignWindow.OpenStructureAsync(view, session, Customers);
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        Interface.Type(view, Town);
+        await Assert.That(designer.Design.Current.Columns[City].Name).IsEqualTo(Town);
+        Interface.Press(view, PhysicalKey.S, RawInputModifiers.Control);
+        _ = await DesignWindow.DialogAsync(view);
+        return designer;
+    }
+
+    /// <summary>Runs the shown steps and waits only until the dialog closes.</summary>
+    /// <param name="view">Window content.</param>
+    /// <returns>Completion of the steps.</returns>
+    private static async Task RunAsync(MainView view)
+    {
+        Interface.Click(Interface.Find<DialogLayer>(view), Run);
+        await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
+    }
 
     /// <summary>Counts the lines that have controls.</summary>
     /// <param name="list">Lines of the designer.</param>

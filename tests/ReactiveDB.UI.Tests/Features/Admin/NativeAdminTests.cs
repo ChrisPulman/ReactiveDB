@@ -31,6 +31,9 @@ public sealed class NativeAdminTests
     /// <summary>Two databases and one earlier version of each.</summary>
     private const int Copies = 4;
 
+    /// <summary>Button that writes a backup.</summary>
+    private const string BackUp = "Back up";
+
     /// <summary>Button that removes an index.</summary>
     private const string Remove = "Remove index…";
 
@@ -64,7 +67,7 @@ public sealed class NativeAdminTests
             Interface.Press(view, PhysicalKey.Digit1, (RawInputModifiers)Gestures.SectionModifier);
             await Assert.That(SectionPageOf(view).Current).IsSameReferenceAs(overview);
             Interface.Click(overview.View, "Open table items");
-            await Interface.UntilAsync(() => view.Shell.Pages.Current?.Title.Value.Text != session.Name || Interface.Find<QueryView>(view) is not null);
+            await Interface.UntilAsync(() => view.Shell.Pages.Current?.Title.Value.Text == "items");
         });
     }
 
@@ -377,7 +380,7 @@ public sealed class NativeAdminTests
             await Assert.That(lists.Current).IsEqualTo(Backups.BackupsReport);
             Interface.Click(lists.View, "Back up…");
             await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
-            Interface.Click(shell.Dialogs, "Back up");
+            Interface.Click(shell.Dialogs, BackUp);
             await Interface.UntilAsync(() => shell.Work.Latest.Value.Text.StartsWith("Backed up to", StringComparison.Ordinal) && !lists.IsLoading && lists.Rows.Count == 1);
             await Assert.That(shell.Work.Latest.Value.Text).EndsWith("The copy has no errors.");
             await Assert.That(shell.Settings.State.Value.BackupFolder).IsEqualTo(directory.Path);
@@ -394,6 +397,34 @@ public sealed class NativeAdminTests
             Interface.Click(shell.Dialogs, "Restore");
             await Interface.UntilAsync(() => shell.Sources.Items.Count == Copies - 1);
             await Assert.That(shell.Sources.Items[Copies - 1 - 1].Name).IsNotEqualTo(shell.Sources.Items[1].Name);
+        });
+    }
+
+    /// <summary>The form of a backup stays open while other work has reserved the database, and writes the backup afterwards.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task BackupsWaitForOtherWork()
+    {
+        using var directory = new TemporaryDirectory();
+        await Interface.RunAsync(async view =>
+        {
+            var shell = view.Shell;
+            var session = await AdminPage.CreateAsync(shell, directory.File(Shop));
+            var end = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var work = shell.Work.RunAsync(new("Merging the change log", session), async (_, _) =>
+            {
+                await end.Task;
+                return true;
+            });
+            var written = Backups.WriteAsync(shell, session);
+            await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
+            Interface.Click(shell.Dialogs, BackUp);
+            await Interface.UntilAsync(() => written.IsCompleted || AdminPage.TextOf(shell.Dialogs).Contains("or cancel it: Merging the change log.", StringComparison.Ordinal));
+            await Assert.That(shell.Dialogs.IsOpen).IsTrue();
+            end.SetResult();
+            _ = await work;
+            Interface.Click(shell.Dialogs, BackUp);
+            await Assert.That(await written).IsTrue();
         });
     }
 

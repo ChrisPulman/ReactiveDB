@@ -161,7 +161,9 @@ public sealed class QueryTransactionTests
             window.Press("TRUNCATE TABLE items", PhysicalKey.F5);
             await Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen);
             await Assert.That(window.Shows("saves the open transaction at once")).IsTrue();
+            var earlier = window.Query.Current;
             await window.AnswerAsync("Delete");
+            await Interface.UntilAsync(() => !ReferenceEquals(window.Query.Current, earlier));
             _ = await window.FinishAsync();
             await Assert.That(window.Query.InTransaction).IsFalse();
         });
@@ -218,7 +220,7 @@ public sealed class QueryTransactionTests
         await Assert.That(window.Query.Current).IsSameReferenceAs(before);
         release.SetResult();
         _ = await work;
-        await Interface.UntilAsync(() => !window.Query.Bar.IsRunning && window.Query.Current is { Phase.Value: RunPhase.Completed, Rows.Count: > 0 } run && $"{run.Rows!.Cell(0, 0)}" == changed);
+        await Interface.UntilAsync(() => !window.Query.Bar.IsRunning && window.Query.Current is { Phase.Value: RunPhase.Completed, Rows: { Count: > 0 } rows } && $"{rows.Cell(0, 0)}" == changed);
     });
 
     /// <summary>Waits until the editor asked its source everything that follows a script.</summary>

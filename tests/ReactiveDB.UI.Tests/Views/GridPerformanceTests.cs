@@ -9,6 +9,7 @@ namespace ReactiveDB.UI.Tests.Views;
 
 /// <summary>Measures frames and the first display of large results.</summary>
 /// <remarks>The time limits leave room for slow build machines without optimized code. The output has the measured times.</remarks>
+[NotInParallel]
 public sealed class GridPerformanceTests
 {
     /// <summary>Rows in a large result.</summary>

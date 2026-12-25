@@ -129,7 +129,7 @@ public sealed class DesignLayoutTests
     private static async Task CheckPageAsync<T>(MainView view, string name)
         where T : Control
     {
-        await Interface.UntilAsync(() => IsShown<T>(view.Shell.Pages.Current!.View));
+        await Interface.UntilAsync(() => view.Shell.Pages.Current is { } current && IsShown<T>(current.View));
         await CheckAsync(view, name);
     }
 

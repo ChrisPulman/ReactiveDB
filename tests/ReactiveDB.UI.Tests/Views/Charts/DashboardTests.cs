@@ -64,10 +64,10 @@ public sealed class DashboardTests
         var board = ((DashboardPage)view.Shell.Pages.Current!).Board;
         await Interface.UntilAsync(() => board.Dashboard.Tiles.Count == 1);
         var tile = board.Tile(board.Dashboard.Tiles[0].Id)!;
-        await Interface.UntilAsync(() => tile.Body!.Number == "17");
+        await Interface.UntilAsync(() => tile.Body?.Number == "17");
         await Assert.That(tile.IsFocused).IsTrue();
         _ = await session.ExecuteAsync("INSERT INTO sales VALUES ('Bern', 1000);", default);
-        await Interface.UntilAsync(() => tile.Body!.Number == "1,017");
+        await Interface.UntilAsync(() => tile.Body?.Number == "1,017");
         await Assert.That(TileText.Trend(tile.State.Result!)).IsEqualTo("Up 1,000 from 17");
         view.UpdateLayout();
         await Assert.That(Interface.Find<TrendLine>(tile).Bounds.Height).IsGreaterThan(Corner);
@@ -124,7 +124,7 @@ public sealed class DashboardTests
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         Interface.Click(view.Shell.Dialogs, $"Discard {view.Shell.Sources.Items[0].Name}");
         await Assert.That(await closed).IsTrue();
-        await Interface.UntilAsync(() => board.Tile("a")!.State.IsMissing);
+        await Interface.UntilAsync(() => board.Tile("a")?.State.IsMissing is true);
         await Assert.That(board.Tile("a")!.Status).Contains("is not open");
     });
 
@@ -147,7 +147,7 @@ public sealed class DashboardTests
         await view.Shell.Commands.RunAsync(DashboardFeature.Open);
         var board = ((DashboardPage)view.Shell.Pages.Current!).Board;
         var tile = board.Tile(board.Dashboard.Tiles[0].Id)!;
-        await Interface.UntilAsync(() => tile.Body!.Chart!.Model is not null);
+        await Interface.UntilAsync(() => tile.Body?.Chart?.Model is not null);
         await Assert.That(tile.Body!.Chart!.Model!.Settings.Kind).IsEqualTo(ChartKind.HorizontalBar);
     });
 
@@ -187,7 +187,7 @@ public sealed class DashboardTests
     {
         Interface.Resize(view, width, height);
         var board = await OpenAsync(view);
-        await Interface.UntilAsync(() => board.Tile("c")!.State.Result is not null);
+        await Interface.UntilAsync(() => board.Tile("c")?.State.Result is not null);
         await Assert.That(string.Join('\n', LayoutCheck.Problems(view))).IsEmpty();
     });
 

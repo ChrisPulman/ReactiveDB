@@ -5,6 +5,8 @@
 using System.Collections.Concurrent;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.State.Charts;
+using ReactiveDB.UI.Tests.Data;
+using ReactiveDB.UI.Tests.Data.Editing;
 using ReactiveDB.UI.Views.Charts;
 
 namespace ReactiveDB.UI.Tests.State;
@@ -39,7 +41,12 @@ public sealed class DashboardFeedTests
     public async Task FollowsCommits()
     {
         await using var session = SourceFactory.CreateMemory(1);
+        var reported = 0L;
+        using var changes = session.Changes!.Subscribe(new ActionObserver(version => Volatile.Write(ref reported, version)));
         _ = await session.ExecuteAsync(Script, default);
+
+        // The report of the last statement would run the tiles a second time when it comes after them.
+        await Eventually.HoldsAsync(() => Volatile.Read(ref reported) == session.Snapshot.Version);
         var states = new BlockingCollection<TileState>();
         await using var feed = new DashboardFeed(source => source.Fits(session) ? session : null, states.Add, TimeProvider.System);
         feed.Replace([Tile(session, Number, TileKind.Number, CountSql), Tile(session, "rows", TileKind.Table, "SELECT * FROM t"), Tile(session, Wrong, TileKind.Table, "SELECT * FROM missing")]);

@@ -3,12 +3,15 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections.Concurrent;
+using Avalonia;
+using Avalonia.Input;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Admin;
 using ReactiveDB.UI.Features.Admin;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.Tests.Features.Admin;
+using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.Admin;
 
 namespace ReactiveDB.UI.Tests.Views.Admin;
@@ -134,6 +137,62 @@ public sealed class ReportSectionTests
         });
     }
 
+    /// <summary>Selected cells and the visible part of a list stay when the list is read again, also when the rows have other places then.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task SelectedCellsStayWhenRowsAreReadAgain()
+    {
+        using var directory = new TemporaryDirectory();
+        await Interface.RunAsync(async view =>
+        {
+            const int count = 200;
+            const int first = 2;
+            const int last = 4;
+            const int middle = 100;
+            var shell = view.Shell;
+            var added = 0;
+            var reads = 0;
+            var session = await AdminPage.CreateAsync(shell, directory.File(Shop));
+            AddProbe(shell, context => ReportSection.Create(context, [new(Probe, ProbeTitle, "Has many rows.", (_, _) =>
+            {
+                _ = Interlocked.Increment(ref reads);
+                return Task.FromResult(new AdminTable([new("Id"), new("Name")], Rows(Volatile.Read(ref added), count)));
+            })]));
+            var lists = await AdminPage.OpenAsync(view, session, Probe);
+            view.UpdateLayout();
+            var grid = lists.Grid;
+            grid.Select(first, 0);
+            _ = grid.Focus();
+            for (var row = first; row < last; row++)
+            {
+                Interface.Press(view, PhysicalKey.ArrowDown, RawInputModifiers.Shift);
+            }
+
+            Interface.Press(view, PhysicalKey.ArrowRight, RawInputModifiers.Shift);
+            var selected = new GridRange(first, 0, last, 1);
+            await Assert.That(grid.Range).IsEqualTo(selected);
+            grid.Offset = grid.Offset.WithY(grid.RowHeight * middle);
+            var offset = grid.Offset;
+            await ReadAgainAsync();
+            await Assert.That(grid.Range).IsEqualTo(selected);
+            await Assert.That(grid.Offset).IsEqualTo(offset);
+
+            // A new first row moves all others.
+            Volatile.Write(ref added, 1);
+            await ReadAgainAsync();
+            await Assert.That(lists.Rows.Count).IsEqualTo(count + 1);
+            await Assert.That(grid.Range).IsEqualTo(new(first + 1, 0, last + 1, 1));
+            await Assert.That(grid.Offset).IsEqualTo(offset);
+
+            Task ReadAgainAsync()
+            {
+                var before = Volatile.Read(ref reads);
+                lists.Refresh();
+                return Interface.UntilAsync(() => Volatile.Read(ref reads) > before && !lists.IsLoading);
+            }
+        });
+    }
+
     /// <summary>A read that another list replaced can end with any error, which nobody needs to see.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -163,6 +222,21 @@ public sealed class ReportSectionTests
         await using var registration = cancellationToken.Register(end.SetResult);
         await end.Task;
         throw new InvalidOperationException(Interrupted);
+    }
+
+    /// <summary>Creates the rows of an example.</summary>
+    /// <param name="added">Rows that came before the others since the first read.</param>
+    /// <param name="count">Other rows.</param>
+    /// <returns>The rows.</returns>
+    private static object?[][] Rows(int added, int count)
+    {
+        var rows = new object?[added + count][];
+        for (var row = 0; row < rows.Length; row++)
+        {
+            rows[row] = [row < added ? "new" : $"row {row - added}", "name"];
+        }
+
+        return rows;
     }
 
     /// <summary>Adds a section to every source.</summary>

@@ -112,6 +112,7 @@ public sealed class TableLoadingTests
     {
         var session = new SlowSession(Total);
         var page = await TablePage.OpenAsync(view, session, new(CatalogKind.Table, SlowSession.Table, null));
+        await page.CountedAsync(Total);
         session.Wait = Never;
         page.Layout.Find.Text = "x";
         await Interface.UntilAsync(() => page.Layout.Cancel.IsEffectivelyVisible);
@@ -156,6 +157,7 @@ public sealed class TableLoadingTests
     public Task SelectionAndSearchUseEveryRow() => Interface.RunAsync(static async view =>
     {
         var page = await TablePage.OpenAsync(view, new SlowSession(Total), new(CatalogKind.Table, SlowSession.Table, null));
+        await page.CountedAsync(Total);
         await SelectAllAsync(page, "2,000 cells, sum 499,500, average 499.5, minimum 0, maximum 999");
         Find(page, "999");
         await Interface.UntilAsync(() => page.Grid.Current is { Row: Total - 1 });
@@ -168,6 +170,7 @@ public sealed class TableLoadingTests
     public Task LargeTablesAreReadInPart() => Interface.RunAsync(static async view =>
     {
         var page = await TablePage.OpenAsync(view, new SlowSession(Total * Total), new(CatalogKind.Table, SlowSession.Table, null));
+        await page.CountedAsync(Total * Total);
         await SelectAllAsync(page, "First 20,000 cells, sum 49,995,000, average 4,999.5, minimum 0, maximum 9,999");
         Find(page, "777777");
         await Interface.UntilAsync(() => Interface.Find<GridFindBar>(page.View).Outcome == "Not found in the loaded rows. Find in all columns searches every row.");
@@ -181,6 +184,7 @@ public sealed class TableLoadingTests
     {
         const int last = 99_999_999;
         var page = await TablePage.OpenAsync(view, new SlowSession(last + 1), new(CatalogKind.Table, SlowSession.Table, null));
+        await page.CountedAsync(last + 1);
         var width = page.Grid.Columns.Width(0);
         page.Grid.GoTo(last);
         await Interface.UntilAsync(() => page.Text(last, Id) == $"{last}");

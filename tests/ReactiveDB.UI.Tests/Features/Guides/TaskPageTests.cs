@@ -120,7 +120,7 @@ public sealed class TaskPageTests
         await Interface.UntilAsync(() => page.Script is not null);
         await Assert.That(page.Script!.Meaning).Contains("latest placed");
         await GuidePages.ChooseAsync(view, Table, "products");
-        await Interface.UntilAsync(() => page.Script!.Meaning.Contains("products", StringComparison.Ordinal));
+        await Interface.UntilAsync(() => page.Script?.Meaning.Contains("products", StringComparison.Ordinal) is true);
         await Assert.That(page.Script!.Meaning).Contains("latest price for each category");
     });
 

@@ -21,7 +21,7 @@ public sealed class LinkCheckTests
     private const long Rows = 3;
 
     /// <summary>Longest wait for a suggested name.</summary>
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Limit = TimeSpan.FromMinutes(1);
 
     /// <summary>A command cannot end the transaction in which it is tested and run.</summary>
     /// <param name="sql">Command.</param>

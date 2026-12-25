@@ -386,6 +386,32 @@ public sealed class FormDialogTests
         await Assert.That(ErrorText.For(new InputException("Correct the marked field."))).IsEqualTo("Correct the marked field.");
     });
 
+    /// <summary>A form stays open with its values while other work has reserved the source that its action needs.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task FormsStayOpenWhileTheirSourceIsReserved() => Interface.RunAsync(static async view =>
+    {
+        var shell = view.Shell;
+        await shell.Commands.RunAsync(CommandIds.Sample);
+        var end = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var source = shell.Sources.Items[0];
+        var work = shell.Work.RunAsync(new("Merging the change log", source), async (_, _) =>
+        {
+            await end.Task;
+            return true;
+        });
+        var shown = FormDialog.ShowAsync(shell, new("Copy", Create, [FormField.Text(Name, "Name")]) { Reserves = source });
+        Interface.Type(view, Orders);
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => shown.IsCompleted || HasText(view, "Wait until this finishes, or cancel it: Merging the change log."));
+        await Assert.That(shell.Dialogs.IsOpen).IsTrue();
+        end.SetResult();
+        await Assert.That((await work).Succeeded).IsTrue();
+        Interface.Click(shell.Dialogs, Create);
+        await Assert.That((await shown)!.Text(Name)).IsEqualTo(Orders);
+    });
+
     /// <summary>Returns the accessible name of a control.</summary>
     /// <param name="control">Control.</param>
     /// <returns>The name.</returns>

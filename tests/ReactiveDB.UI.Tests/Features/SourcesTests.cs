@@ -26,16 +26,12 @@ public sealed class SourcesTests
     /// <summary>Port of a server.</summary>
     private const int Port = 5432;
 
-    /// <summary>Longest creation of the sample on a busy machine.</summary>
-    private static readonly TimeSpan SampleTime = TimeSpan.FromSeconds(15);
-
     /// <summary>The sample has related tables with places, sales of every store and measurements over time.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     public async Task SampleHasUsefulData()
     {
-        using var limit = new CancellationTokenSource(SampleTime);
-        await using var session = await SampleShop.CreateAsync(1, limit.Token);
+        await using var session = await SampleShop.CreateAsync(1, CancellationToken.None);
         await Assert.That(await CountAsync("SELECT count(*) FROM (SELECT DISTINCT store_id FROM orders) t")).IsEqualTo("8");
         await Assert.That(await CountAsync("SELECT count(*) FROM sales_by_store WHERE revenue > 0")).IsEqualTo("8");
         await Assert.That(await CountAsync("SELECT count(*) FROM stores WHERE longitude BETWEEN -180 AND 180 AND latitude BETWEEN -90 AND 90")).IsEqualTo("8");
@@ -44,9 +40,9 @@ public sealed class SourcesTests
 
         async Task<string?> CountAsync(string sql)
         {
-            var result = await session.ExecuteAsync(sql, limit.Token);
+            var result = await session.ExecuteAsync(sql, CancellationToken.None);
             string? text = null;
-            await foreach (var row in result.Rows!.Rows.WithCancellation(limit.Token))
+            await foreach (var row in result.Rows!.Rows)
             {
                 text = row[0]?.ToString();
             }

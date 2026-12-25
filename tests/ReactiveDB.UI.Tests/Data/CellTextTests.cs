@@ -124,6 +124,7 @@ public sealed class CellTextTests
     /// <summary>A preview does no work for text that is not shown.</summary>
     /// <returns>Test completion.</returns>
     [Test]
+    [NotInParallel]
     public async Task PreviewsHugeValuesAtOnce()
     {
         var list = new object?[ManyElements];

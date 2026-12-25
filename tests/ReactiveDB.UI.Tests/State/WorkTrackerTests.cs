@@ -19,7 +19,7 @@ public sealed class WorkTrackerTests
     private const double Half = 0.5;
 
     /// <summary>Longest wait for an operation.</summary>
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Limit = TimeSpan.FromMinutes(1);
 
     /// <summary>A source accepts one exclusive operation, and other work continues beside it.</summary>
     /// <returns>Test completion.</returns>

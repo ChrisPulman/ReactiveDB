@@ -182,6 +182,23 @@ public sealed class TableDesignTests
         await Assert.That(design.Current).IsSameReferenceAs(design.Stored);
     }
 
+    /// <summary>Verifies that a request takes over what the source or somebody else changed in a column, and keeps only its own changes.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task OnlyRequestedChangesOfAColumnStay()
+    {
+        var design = Create();
+        design.Edit(null, static table => DesignEdits.Set(table, 1, table.Columns[1] with { Required = true }));
+        var stored = design.Stored!;
+        design.Rebase(stored with { Columns = SqlList.Map(stored.Columns, static column => column with { Type = "TEXT", Default = "'none'" }) });
+        foreach (var column in design.Current.Columns)
+        {
+            await Assert.That((column.Type, column.Default)).IsEqualTo(("TEXT", "'none'"));
+        }
+
+        await Assert.That(design.Current.Columns[1].Required).IsTrue();
+    }
+
     /// <summary>Verifies suggested types.</summary>
     /// <param name="name">Column name.</param>
     /// <param name="family">Expected kind of value.</param>

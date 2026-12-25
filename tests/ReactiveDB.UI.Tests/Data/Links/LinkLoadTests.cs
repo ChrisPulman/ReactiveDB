@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Sockets;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Links;
+using ReactiveDB.UI.Tests.Data.Editing;
 
 namespace ReactiveDB.UI.Tests.Data.Links;
 
@@ -34,10 +35,7 @@ public sealed class LinkLoadTests
         await using var ada = await fixture.ConnectAsync(identity);
         using var leaving = new CancellationTokenSource();
         var running = Array.ConvertAll(new int[clients], _ => Task.Run(() => ada.RunAsync(slow.Name, leaving.Token)));
-        using (var timer = new PeriodicTimer(TimeSpan.FromSeconds(1)))
-        {
-            _ = await timer.WaitForNextTickAsync(CancellationToken.None);
-        }
+        await Eventually.HoldsAsync(() => fixture.Host.Running() != 0);
 
         await leaving.CancelAsync();
         foreach (var task in running)

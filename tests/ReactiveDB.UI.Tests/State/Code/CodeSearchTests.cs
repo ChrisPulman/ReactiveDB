@@ -88,6 +88,7 @@ public sealed class CodeSearchTests
     /// <summary>No expression takes much longer than others.</summary>
     /// <returns>Test completion.</returns>
     [Test]
+    [NotInParallel]
     public async Task NeedsLimitedTime()
     {
         var text = new string('a', LongLength);

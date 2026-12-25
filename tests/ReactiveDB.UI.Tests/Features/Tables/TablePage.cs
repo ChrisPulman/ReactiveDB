@@ -109,6 +109,18 @@ internal sealed class TablePage(MainView view, DataSection section)
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal Task SettleAsync() => Interface.UntilAsync(() => section.Rows is { } rows && !rows.Pages.Status.Value.IsLoading && Grid.Source is not null);
 
+    /// <summary>Waits until the grid knows every row, because the rows are counted after the first ones are displayed.</summary>
+    /// <param name="rows">Rows of the table.</param>
+    /// <returns>Completion when the end of the table can be reached.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Task CountedAsync(int rows) => Interface.UntilAsync(() => (int)Math.Round(Grid.Extent.Height / Grid.RowHeight) == rows);
+
+    /// <summary>Waits until the line below the rows has a text, which it receives after the rows.</summary>
+    /// <param name="text">Expected text.</param>
+    /// <returns>Completion when it is displayed.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Task TellsAsync(string text) => Interface.UntilAsync(() => Layout.Status.Text == text);
+
     /// <summary>Gets the texts of a column in display order.</summary>
     /// <param name="column">Column name.</param>
     /// <param name="count">Largest number of rows.</param>

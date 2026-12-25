@@ -36,6 +36,9 @@ public sealed class ComparePageTests
     /// <summary>Columns at the start of the list whose choice changes, so that the second one becomes the key.</summary>
     private const int KeyColumns = 2;
 
+    /// <summary>Lists of columns in the settings.</summary>
+    private const int ColumnLists = 2;
+
     /// <summary>Position of the changed cells.</summary>
     private const int PriceColumn = 3;
 
@@ -89,12 +92,12 @@ public sealed class ComparePageTests
         await Interface.UntilAsync(() => shell.Explorer.FindTable(target, Stock) is not null);
 
         var command = shell.Commands.RunAsync(Compare, new(shell, source, new(CatalogKind.Table, Stock), null));
-        await Interface.UntilAsync(() => FormKeys.Shows(view, Ready) && FormKeys.Shows(view, PriceType));
+        await Interface.UntilAsync(() => FormKeys.Shows(view, Ready) && HasColumns(view));
         await CheckLayoutAsync(view, shell.Dialogs);
         Interface.Click(shell.Dialogs, CompareButton);
         await command;
         var page = shell.Pages.Current!;
-        await Interface.UntilAsync(() => Text(page) == "Only left: 1, Only right: 1, Changed: 1");
+        await ShowsAsync(page, "Only left: 1, Only right: 1, Changed: 1");
         await CheckLayoutAsync(view, page.View);
         var grid = Interface.Find<ResultGrid>(page.View);
         await Assert.That(await SessionReader.TextAsync(grid.Source!.ScanAsync(0, grid.Source.Count, CancellationToken.None)))
@@ -107,17 +110,17 @@ public sealed class ComparePageTests
         Interface.Press(view, PhysicalKey.Space);
         await Assert.That(grid.Source.Count).IsEqualTo(TargetNumber);
         await EqualizeAsync(view, page);
-        await Interface.UntilAsync(() => Text(page) == "Only left: 0, Only right: 1, Changed: 0");
+        await ShowsAsync(page, "Only left: 0, Only right: 1, Changed: 0");
         await Assert.That(await SessionReader.TextAsync(target, All)).IsEqualTo("1|one|1.00|NULL;2|two|2.00|1;3|three|3.00|1;4|four|4.00|1");
 
         Interface.Click(page.View, "Undo the change");
-        await Interface.UntilAsync(() => Text(page) == "Only left: 1, Only right: 1, Changed: 1");
+        await ShowsAsync(page, "Only left: 1, Only right: 1, Changed: 1");
         await Assert.That(await SessionReader.TextAsync(target, All)).IsEqualTo("2|two|2.50|1;3|three|3.00|1;4|four|4.00|1");
 
         _ = await target.ExecuteAsync("DELETE FROM stock WHERE id = 4", CancellationToken.None);
         _ = grid.Focus();
         Interface.Press(view, PhysicalKey.F5);
-        await Interface.UntilAsync(() => Text(page) == "Only left: 1, Only right: 0, Changed: 1");
+        await ShowsAsync(page, "Only left: 1, Only right: 0, Changed: 1");
         await Assert.That(((IRowsOwner)page).Offer!.Rows!.Count).IsEqualTo(TargetNumber);
         var closing = shell.Sources.CloseAsync(target);
         await Interface.UntilAsync(() => FormKeys.Shows(view, "Discard memory 2?"));
@@ -155,7 +158,7 @@ public sealed class ComparePageTests
         _ = await source.ExecuteAsync($"{Left}; CREATE TABLE store AS SELECT * FROM stock", CancellationToken.None);
         await shell.Sources.AddAsync(source, null);
         var command = shell.Commands.RunAsync(Compare, new(shell, source, new(CatalogKind.Table, Stock), null));
-        await Interface.UntilAsync(() => FormKeys.Shows(view, Ready) && FormKeys.Shows(view, PriceType));
+        await Interface.UntilAsync(() => FormKeys.Shows(view, Ready) && HasColumns(view));
         Interface.Click(shell.Dialogs, CompareButton);
         await Interface.UntilAsync(() => FormKeys.Shows(view, "Both sides are the same."));
         FormKeys.Choose(view, "Right table or view", "main.store");
@@ -172,9 +175,9 @@ public sealed class ComparePageTests
         Interface.Click(shell.Dialogs, CompareButton);
         await command;
         var page = shell.Pages.Current!;
-        await Interface.UntilAsync(() => Text(page) == "Only left: 0, Only right: 0, Changed: 0");
+        await ShowsAsync(page, "Only left: 0, Only right: 0, Changed: 0");
         Interface.Click(page.View, "Settings…");
-        await Interface.UntilAsync(() => shell.Dialogs.IsOpen && FormKeys.Shows(view, PriceType));
+        await Interface.UntilAsync(() => shell.Dialogs.IsOpen && HasColumns(view));
         await Assert.That(string.Join(',', KeyOf(view).Selected)).IsEqualTo("name");
     });
 
@@ -195,12 +198,12 @@ public sealed class ComparePageTests
         FormKeys.Choose(view, "Right source", "Another file");
         FormKeys.Enter(view, "Right file", path);
         await Interface.UntilAsync(() => FormKeys.Shows(view, "delivery"));
-        await Interface.UntilAsync(() => FormKeys.Shows(view, PriceType));
+        await Interface.UntilAsync(() => HasColumns(view));
         Interface.Click(shell.Dialogs, CompareButton);
         await command;
         await Assert.That(shell.Sources.Items.Count).IsEqualTo(TargetNumber);
         var page = shell.Pages.Current!;
-        await Interface.UntilAsync(() => Text(page) == "Only left: 0, Only right: 0, Changed: 1");
+        await ShowsAsync(page, "Only left: 0, Only right: 0, Changed: 1");
         Interface.Click(page.View, Equalize);
         await Interface.UntilAsync(() => FormKeys.Shows(view, "Left: stock in memory 1"));
         FormKeys.Choose(view, "How", "Write a script");
@@ -226,7 +229,7 @@ public sealed class ComparePageTests
         {
             await DataCompare.Open(shell, new(source, new(CatalogKind.Table, Stock)), new(source, new(CatalogKind.Table, "store")));
             var page = shell.Pages.Current!;
-            await Interface.UntilAsync(() => Text(page) == "Only left: 0, Only right: 0, Changed: 30,000");
+            await ShowsAsync(page, "Only left: 0, Only right: 0, Changed: 30,000");
             await shell.Pages.CloseAsync(page);
             Interface.Resize(view, Sizes[0].Width, Sizes[0].Height + index);
             closed.Add(new(page));
@@ -241,6 +244,20 @@ public sealed class ComparePageTests
     /// <returns>List of the columns.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static ColumnPicker KeyOf(MainView view) => Interface.Find<ColumnPicker>(view.Shell.Dialogs);
+
+    /// <summary>Tells whether the key and the compared columns were read. Each list arrives on its own, and moves the buttons below it.</summary>
+    /// <param name="view">Main view.</param>
+    /// <returns>Whether both lists have a selected column.</returns>
+    private static bool HasColumns(MainView view)
+    {
+        var complete = 0;
+        foreach (var visual in Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(view.Shell.Dialogs))
+        {
+            complete += visual is ColumnPicker { IsEffectivelyVisible: true, Selected.Count: > 0 } ? 1 : 0;
+        }
+
+        return complete == ColumnLists && FormKeys.Shows(view, PriceType);
+    }
 
     /// <summary>Changes the second table with the shown differences.</summary>
     /// <param name="view">Main view.</param>
@@ -268,6 +285,14 @@ public sealed class ComparePageTests
             await Assert.That(LayoutCheck.Problems(part)).IsEmpty();
         }
     }
+
+    /// <summary>Waits for the end of a comparison. Its numbers are already displayed while it still reads, but its buttons do not work before the end.</summary>
+    /// <param name="page">Comparison.</param>
+    /// <param name="filters">Expected texts of the filters.</param>
+    /// <returns>Completion when the comparison can be used.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static Task ShowsAsync(IPage page, string filters) =>
+        Interface.UntilAsync(() => Text(page) == filters && Interface.Find<Button>(page.View, static button => Interface.NameOf(button) == "Compare again").IsEffectivelyVisible);
 
     /// <summary>Reads the filters.</summary>
     /// <param name="page">Comparison.</param>

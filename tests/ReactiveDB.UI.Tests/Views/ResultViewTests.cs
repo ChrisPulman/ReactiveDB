@@ -112,7 +112,7 @@ public sealed class ResultViewTests
                 await Assert.That(results.Grid.Source!.Count).IsEqualTo(1 + 1 + 1);
 
                 first.SetResult();
-                await Interface.UntilAsync(() => results.Grid.Source!.Count == 1);
+                await Interface.UntilAsync(() => results.Grid.Source?.Count == 1);
                 await Assert.That(results.Opacity).IsEqualTo(1);
                 await Assert.That(window.Panes).IsEqualTo("Grid");
                 await Assert.That(((MenuItem)results.Panel.Commands!(new(GridTargetKind.Header, -1, 0, default))[0]).IsEnabled).IsFalse();

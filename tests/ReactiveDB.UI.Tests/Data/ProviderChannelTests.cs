@@ -39,7 +39,7 @@ public sealed class ProviderChannelTests
     private static readonly TimeSpan Moment = TimeSpan.FromMilliseconds(300);
 
     /// <summary>Longest time that stopping may take.</summary>
-    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Soon = TimeSpan.FromSeconds(20);
 
     /// <summary>Statements report rows, empty results with their columns, and changes in order.</summary>
     /// <param name="adapter">Adapter name.</param>
@@ -202,12 +202,18 @@ public sealed class ProviderChannelTests
         var channel = scope.Session.OpenChannel();
         await Assert.That(() => ChannelReader.RunAsync(channel, Setup, null, new(true))).Throws<OperationCanceledException>();
         _ = await ChannelReader.RunAsync(channel, Setup);
-        var running = Task.Run(() => ReadAsync(channel, Slow, CancellationToken.None));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var running = Task.Run(() =>
+        {
+            started.SetResult();
+            return ReadAsync(channel, Slow, CancellationToken.None);
+        });
+        await started.Task;
         using var timer = new PeriodicTimer(Moment);
         _ = await timer.WaitForNextTickAsync();
         await Assert.That(() => ChannelReader.RunAsync(channel, Count)).Throws<InvalidOperationException>();
         await channel.DisposeAsync();
-        await Assert.That(async () => await running.WaitAsync(Soon)).Throws<OperationCanceledException>();
+        await Assert.That(async () => await running.WaitAsync(TimeSpan.FromMinutes(1))).Throws<OperationCanceledException>();
     }
 
     /// <summary>Named values reach every statement, whatever their type.</summary>

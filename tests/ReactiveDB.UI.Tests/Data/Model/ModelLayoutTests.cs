@@ -34,6 +34,7 @@ public sealed class ModelLayoutTests
     /// <summary>A thousand tables are arranged without overlaps, and always in the same way.</summary>
     /// <returns>Test completion.</returns>
     [Test]
+    [NotInParallel]
     public async Task ManyTablesDoNotOverlap()
     {
         var (sizes, links) = Create(ManyTables);

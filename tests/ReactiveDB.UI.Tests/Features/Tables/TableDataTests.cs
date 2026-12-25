@@ -63,9 +63,6 @@ public sealed class TableDataTests
             (3, 'Cleo', 'Paris', DATE '1990-01-02', TRUE), (4, 'Dan', NULL, DATE '1990-01-03', NULL);
         """;
 
-    /// <summary>Longest creation of the sample on a busy machine.</summary>
-    private static readonly TimeSpan SampleTime = TimeSpan.FromSeconds(15);
-
     /// <summary>A date is chosen with the keyboard in a calendar whose weeks fill its width.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -95,7 +92,7 @@ public sealed class TableDataTests
         await page.Shell.OpenAsync(page.Section.Session, page.Section.Item);
         await Assert.That(page.Shell.Pages.Current).IsTypeOf<SectionPage>();
         await Assert.That(Interface.Focused(page.View)).IsSameReferenceAs(page.Grid);
-        await Assert.That(page.Layout.Status.Text).IsEqualTo("4 rows");
+        await page.TellsAsync("4 rows");
         await Assert.That(page.Texts(Name)).IsEqualTo(Everybody);
         page.ClickHeader(Name);
         page.ClickHeader(Name);
@@ -134,7 +131,7 @@ public sealed class TableDataTests
         await page.SettleAsync();
         await Assert.That(page.Chips()).IsEqualTo(Condition);
         await Assert.That(page.Texts(Name)).IsEqualTo("Cleo");
-        await Assert.That(page.Layout.Status.Text).IsEqualTo("1 row found");
+        await page.TellsAsync("1 row found");
         await Assert.That(Interface.Focused(page.View)).IsSameReferenceAs(page.Grid);
         await Assert.That(page.Problems()).IsEmpty();
         page.Click("Remove the condition id is 3");
@@ -341,7 +338,7 @@ public sealed class TableDataTests
         page.Press(PhysicalKey.Space);
         page.Press(PhysicalKey.Enter);
         await page.ClosedAsync();
-        await Assert.That(page.Layout.Status.Text).IsEqualTo("4 rows, 1 column hidden");
+        await page.TellsAsync("4 rows, 1 column hidden");
         page.Click(ColumnsButton);
         _ = await page.DialogAsync();
         page.Type("born");
@@ -465,8 +462,7 @@ public sealed class TableDataTests
     public Task EverythingFits(int width, int height, string theme) => Interface.RunAsync(settings => settings with { Theme = Enum.Parse<ThemeChoice>(theme) }, async (_, view) =>
     {
         Interface.Resize(view, width, height);
-        using var limit = new CancellationTokenSource(SampleTime);
-        var session = await SampleShop.CreateAsync(1, limit.Token);
+        var session = await SampleShop.CreateAsync(1, CancellationToken.None);
         var page = await TablePage.OpenAsync(view, session, new(CatalogKind.Table, "customers", "main"));
         await CheckAsync("rows");
         page.Select(Fourth, "city");

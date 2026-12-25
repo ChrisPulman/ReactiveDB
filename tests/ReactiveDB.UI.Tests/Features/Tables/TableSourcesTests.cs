@@ -107,7 +107,7 @@ public sealed class TableSourcesTests
         page.Press(PhysicalKey.Enter);
         await page.SaveAsync();
         await Interface.UntilAsync(() => page.Shell.Explorer.FindTable(page.Section.Session, Notes) is { Rows: 1 });
-        await Assert.That(page.Layout.Status.Text).IsEqualTo("1 row");
+        await page.TellsAsync("1 row");
     });
 
     /// <summary>Equal rows of a table without key are all shown, and the page tells why they cannot be changed.</summary>
@@ -141,7 +141,7 @@ public sealed class TableSourcesTests
             var session = await FileSession.OpenAsync(path, CancellationToken.None);
             var page = await TablePage.OpenAsync(view, session, (await SessionReader.ItemsAsync(session, null)).GetAt(0).Value);
             await Assert.That(page.Texts(Name)).IsEqualTo("Tea Coffee Water");
-            await Assert.That(page.Layout.Status.Text).IsEqualTo("3 rows");
+            await page.TellsAsync("3 rows");
             await Assert.That(page.Layout.Restriction.IsVisible).IsTrue();
             page.ClickHeader(Name);
             await page.SettleAsync();
@@ -160,7 +160,7 @@ public sealed class TableSourcesTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task KeepsOnlyWhatIsShown() => TablePage.RunAsync(Large, "big", static async page =>
     {
-        await Assert.That(page.Layout.Status.Text).IsEqualTo($"{ManyRows:N0} rows");
+        await page.TellsAsync($"{ManyRows:N0} rows");
         page.Press(PhysicalKey.End, RawInputModifiers.Control);
         await page.SettleAsync();
         await Interface.UntilAsync(() => page.Rows.Rows.Row(ManyRows - 1) is not null);

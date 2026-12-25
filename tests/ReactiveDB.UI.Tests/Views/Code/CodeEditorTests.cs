@@ -222,6 +222,7 @@ public sealed class CodeEditorTests
     /// <summary>A script of five megabytes accepts letters at once at its start and its end.</summary>
     /// <returns>Test completion.</returns>
     [Test]
+    [NotInParallel]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task LargeScriptStaysFluid() => CodeWindow.RunAsync(CodeSyntax.Native, Large(), static async window =>
     {

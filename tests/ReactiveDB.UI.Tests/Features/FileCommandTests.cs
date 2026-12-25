@@ -108,7 +108,7 @@ public sealed class FileCommandTests
             _ = time.Focus();
             Interface.Type(view, "1999-01-01 10:00");
             Interface.Click(dialog, "Open");
-            await Interface.UntilAsync(() => Interface.Find<TextBlock>(dialog, static text => text.Text?.Contains("did not exist", StringComparison.Ordinal) == true) is not null);
+            await Interface.UntilAsync(() => HasText(dialog, "did not exist"));
             _ = way.Focus();
             Interface.Press(view, PhysicalKey.ArrowUp);
             var reference = FileWindow.Input<ComboBox>(dialog, "Branch or tag");

@@ -8,6 +8,7 @@ using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Native;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Shell;
+using ReactiveDB.UI.Tests.Data;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.Design;
@@ -26,13 +27,35 @@ internal static class DesignWindow
     /// <returns>The session.</returns>
     internal static async Task<NativeSession> OpenAsync(MainView view, string script)
     {
-        var session = new NativeSession(NativeStore.CreateMemory(null), "memory", "memory");
+        var session = await CreateAsync("memory", script);
+        await AddAsync(view, session);
+        return session;
+    }
+
+    /// <summary>Opens a database in memory whose requests can be stopped.</summary>
+    /// <param name="view">Window content.</param>
+    /// <param name="script">Statements that fill it.</param>
+    /// <param name="name">Name of the source.</param>
+    /// <returns>The session.</returns>
+    internal static async Task<HeldSession> OpenHeldAsync(MainView view, string script, string name = "memory")
+    {
+        var session = new HeldSession(await CreateAsync(name, script));
+        await AddAsync(view, session);
+        return session;
+    }
+
+    /// <summary>Creates a database in memory.</summary>
+    /// <param name="name">Name of the source.</param>
+    /// <param name="script">Statements that fill it.</param>
+    /// <returns>The session.</returns>
+    internal static async Task<NativeSession> CreateAsync(string name, string script)
+    {
+        var session = new NativeSession(NativeStore.CreateMemory(null), name, name);
         if (script.Length != 0)
         {
             _ = await session.ExecuteAsync(script, CancellationToken.None);
         }
 
-        await AddAsync(view, session);
         return session;
     }
 

@@ -88,7 +88,11 @@ internal sealed record QueryWindow(MainView View, QueryPage Page)
     /// <returns>The first value of the first row, or null.</returns>
     internal async Task<object?> ExecuteAsync(string sql)
     {
+        var earlier = Query.Current;
         Press(sql, PhysicalKey.F5);
+
+        // The script waits when the editor still asks its source for something, for example for the present schema.
+        await Interface.UntilAsync(() => !ReferenceEquals(Query.Current, earlier));
         return await FinishAsync();
     }
 

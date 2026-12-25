@@ -116,7 +116,7 @@ public sealed class ExportDialogTests
         var target = await OpenSampleAsync(view);
         await view.Shell.Commands.RunAsync("query-rows", target);
         var page = (QueryPage)view.Shell.Pages.Current!;
-        await Interface.UntilAsync(() => page.Offer!.IsComplete);
+        await Interface.UntilAsync(() => page.Offer?.IsComplete is true);
         await Assert.That(TransferSource.IsWhole(page.Offer!)).IsTrue();
         await Assert.That(CompareInput.From(page.Offer!).Item).IsEqualTo(target.Item);
         await Assert.That(TransferSource.IsWhole(page.Offer! with { Sql = $"{page.Offer!.Sql} LIMIT 1" })).IsFalse();

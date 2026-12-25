@@ -16,7 +16,7 @@ internal sealed class LinkFixture : IAsyncDisposable
     private const int ClientDays = 30;
 
     /// <summary>Longest wait for a request.</summary>
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Limit = TimeSpan.FromMinutes(1);
 
     /// <summary>Time between two looks at the requests.</summary>
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(5);

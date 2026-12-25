@@ -1,0 +1,148 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
+using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Editing;
+using ReactiveDB.UI.Data.Schema;
+
+namespace ReactiveDB.UI.Tests.Data;
+
+/// <summary>Another source whose requests about the structure can be stopped, so that a test acts while they run.</summary>
+/// <param name="inner">The source that answers.</param>
+internal sealed class HeldSession(IDataSession inner) : IDataSession, ISchemaCatalog
+{
+    /// <summary>Stopped requests by the name of their method.</summary>
+    private readonly ConcurrentDictionary<string, RequestGate> _gates = new(StringComparer.Ordinal);
+
+    /// <inheritdoc/>
+    public string Name => inner.Name;
+
+    /// <inheritdoc/>
+    public string Adapter => inner.Adapter;
+
+    /// <inheritdoc/>
+    public string Location => inner.Location;
+
+    /// <inheritdoc/>
+    public bool CanImport => inner.CanImport;
+
+    /// <inheritdoc/>
+    public IObservable<long>? Changes => inner.Changes;
+
+    /// <inheritdoc/>
+    public string StarterSql => inner.StarterSql;
+
+    /// <inheritdoc/>
+    public ISqlDialect Dialect => inner.Dialect;
+
+    /// <inheritdoc/>
+    public IRowEditor? Editor => inner.Editor;
+
+    /// <inheritdoc/>
+    public ISchemaCatalog Catalog => this;
+
+    /// <summary>Gets the catalog that answers.</summary>
+    private ISchemaCatalog Source => inner.Catalog!;
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public IQueryChannel OpenChannel() => inner.OpenChannel();
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public IRelationReader OpenReader() => inner.OpenReader();
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public string SelectSql(CatalogItem relation) => inner.SelectSql(relation);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<ExecutionResult> ExecuteAsync(string sql, CancellationToken cancellationToken) => inner.ExecuteAsync(sql, cancellationToken);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> ImportAsync(string table, RowShape rows, IProgress<long> progress, CancellationToken cancellationToken) =>
+        inner.ImportAsync(table, rows, progress, cancellationToken);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<long> StoreAsync(StoreRequest request, RowShape rows, IProgress<long> progress, CancellationToken cancellationToken) =>
+        inner.StoreAsync(request, rows, progress, cancellationToken);
+
+    /// <inheritdoc/>
+    public async IAsyncEnumerable<CatalogItem> BrowseAsync(CatalogItem? parent, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await PassAsync(nameof(BrowseAsync), cancellationToken);
+        await foreach (var item in inner.BrowseAsync(parent, cancellationToken))
+        {
+            yield return item;
+        }
+    }
+
+    /// <inheritdoc/>
+    async IAsyncEnumerable<CatalogItem> ISchemaCatalog.BrowseAsync(CatalogItem? parent, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await PassAsync(nameof(BrowseAsync), cancellationToken);
+        await foreach (var item in Source.BrowseAsync(parent, cancellationToken))
+        {
+            yield return item;
+        }
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<TableModel> DescribeAsync(CatalogItem relation, CancellationToken cancellationToken)
+    {
+        await PassAsync(nameof(DescribeAsync), cancellationToken);
+        return await inner.DescribeAsync(relation, cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<IReadOnlyList<CatalogItem>> SearchAsync(string text, int limit, CancellationToken cancellationToken) => Source.SearchAsync(text, limit, cancellationToken);
+
+    /// <inheritdoc/>
+    public async ValueTask<IReadOnlyList<TableModel>> DatabaseModelAsync(CatalogItem? scope, IProgress<long>? progress, CancellationToken cancellationToken)
+    {
+        await PassAsync(nameof(DatabaseModelAsync), cancellationToken);
+        return await Source.DatabaseModelAsync(scope, progress, cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public async ValueTask<IReadOnlyList<DependentModel>?> DependentsAsync(CatalogItem item, CancellationToken cancellationToken)
+    {
+        await PassAsync(nameof(DependentsAsync), cancellationToken);
+        return await Source.DependentsAsync(item, cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<SequenceDetails> SequenceAsync(CatalogItem sequence, CancellationToken cancellationToken) => Source.SequenceAsync(sequence, cancellationToken);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<RoutineDetails> RoutineAsync(CatalogItem routine, CancellationToken cancellationToken) => Source.RoutineAsync(routine, cancellationToken);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask DisposeAsync() => inner.DisposeAsync();
+
+    /// <summary>Stops every further request of one kind.</summary>
+    /// <param name="request">Name of the method.</param>
+    /// <returns>The gate, which lets the requests pass again.</returns>
+    internal RequestGate Hold(string request)
+    {
+        var gate = new RequestGate();
+        _gates[request] = gate;
+        return gate;
+    }
+
+    /// <summary>Waits while requests of one kind are stopped.</summary>
+    /// <param name="request">Name of the method.</param>
+    /// <param name="cancellationToken">Stops the wait.</param>
+    /// <returns>Completion when the request can continue.</returns>
+    private Task PassAsync(string request, CancellationToken cancellationToken) => _gates.TryGetValue(request, out var gate) ? gate.PassAsync(cancellationToken) : Task.CompletedTask;
+}

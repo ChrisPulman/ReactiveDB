@@ -109,9 +109,9 @@ public sealed class DiagramTests
         await Assert.That(shell.Pages.Current).IsNotAssignableTo<DiagramPage>();
         await Assert.That(pane.Canvas.Selected?.Title).IsEqualTo(Orders);
         await Assert.That(DiagramProbe.Titles(pane.Canvas)).IsEqualTo(Around);
-        pane.AddRelated(DiagramProbe.Find(pane.Canvas, "order_lines").Table);
+        pane.AddRelated(DiagramProbe.Find(pane.Canvas, "order_lines").Model.Item);
         await Interface.UntilAsync(() => DiagramProbe.Titles(pane.Canvas) is "customers,order_lines,orders,products,stores");
-        pane.Hide(DiagramProbe.Find(pane.Canvas, "products").Table);
+        pane.Hide(DiagramProbe.Find(pane.Canvas, "products").Model.Item);
         await Interface.UntilAsync(() => DiagramProbe.Titles(pane.Canvas) is Around);
     });
 
@@ -135,7 +135,7 @@ public sealed class DiagramTests
         await Assert.That(string.Join('\n', LayoutCheck.Problems(layer))).IsEmpty();
         await Assert.That(Interface.Find<TextBox>(layer, static box => box.IsReadOnly).Text).Contains("REFERENCES");
         Interface.Click(layer, "Create relation");
-        await Interface.UntilAsync(() => canvas.Scene!.Lines.Count == 1);
+        await Interface.UntilAsync(() => canvas.Scene?.Lines.Count == 1);
         await Assert.That(view.Shell.Dialogs.IsOpen).IsFalse();
         await Assert.That(canvas.Scene!.Lines[0].From.Title).IsEqualTo(People);
     });
@@ -163,7 +163,7 @@ public sealed class DiagramTests
         await Interface.UntilAsync(() => Added() > 1);
         _ = await session.ExecuteAsync("ALTER TABLE people RENAME TO persons", CancellationToken.None);
         await view.Shell.RefreshAsync(session);
-        await Interface.UntilAsync(() => DesignEdits.IndexOf(pane.Canvas.Scene!.Boxes, static box => box.Title == "persons") >= 0);
+        await Interface.UntilAsync(() => pane.Canvas.Scene is { } scene && DesignEdits.IndexOf(scene.Boxes, static box => box.Title == "persons") >= 0);
 
         int Added() => DiagramProbe.Find(pane.Canvas, People).Model.Columns.Count - people.Columns.Count;
     });
@@ -219,8 +219,8 @@ public sealed class DiagramTests
         Interface.Press(view, PhysicalKey.ArrowRight, RawInputModifiers.Shift);
         var places = DiagramProbe.Places(canvas);
         var stores = DiagramProbe.Find(canvas, Stores).Table;
-        pane.Hide(stores);
-        await Interface.UntilAsync(() => canvas.Scene!.Boxes.Count == SampleTables - 1);
+        pane.Hide(DiagramProbe.Find(canvas, Stores).Model.Item);
+        await Interface.UntilAsync(() => canvas.Scene?.Boxes.Count == SampleTables - 1);
         foreach (var (title, place) in DiagramProbe.Places(canvas))
         {
             await Assert.That(place).IsEqualTo(places[title]).Because(title);
@@ -266,8 +266,8 @@ public sealed class DiagramTests
         foreach (var name in (string[])[Customers, Stores])
         {
             var count = canvas.Scene!.Boxes.Count;
-            pane.Hide(DiagramProbe.Find(canvas, name).Table);
-            await Interface.UntilAsync(() => canvas.Scene!.Boxes.Count == count - 1);
+            pane.Hide(DiagramProbe.Find(canvas, name).Model.Item);
+            await Interface.UntilAsync(() => canvas.Scene?.Boxes.Count == count - 1);
         }
 
         Interface.Press(view, PhysicalKey.F, RawInputModifiers.Control);
@@ -333,7 +333,7 @@ public sealed class DiagramTests
             Interface.Press(view, PhysicalKey.Space);
             Interface.Click(Interface.Find<DialogLayer>(view), "Show");
             await choosing;
-            await Interface.UntilAsync(() => pane.Canvas.Scene!.Boxes.Count == SampleTables - 1);
+            await Interface.UntilAsync(() => pane.Canvas.Scene?.Boxes.Count == SampleTables - 1);
         });
 
     /// <summary>The images contain every table, and the pixels of a large diagram stay within limits.</summary>
@@ -366,6 +366,7 @@ public sealed class DiagramTests
     /// <summary>A diagram of a thousand tables starts with the most related ones, and stays fluid when it shows all.</summary>
     /// <returns>Test completion.</returns>
     [Test]
+    [NotInParallel]
     public async Task ThousandTablesStayFluid()
     {
         var script = new StringBuilder();
@@ -384,7 +385,7 @@ public sealed class DiagramTests
             await Assert.That(string.Join('\n', LayoutCheck.Problems(pane))).IsEmpty();
             started = Stopwatch.GetTimestamp();
             Interface.Click(pane, "Show all 1,000");
-            await Interface.UntilAsync(() => pane.Canvas.Scene!.Boxes.Count == ManyTables);
+            await Interface.UntilAsync(() => pane.Canvas.Scene?.Boxes.Count == ManyTables);
             await Assert.That(DiagramProbe.IsComplete(pane.Canvas)).IsTrue();
             var all = Stopwatch.GetElapsedTime(started);
             var times = new List<TimeSpan>(Frames);
