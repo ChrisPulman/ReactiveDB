@@ -549,7 +549,7 @@ The [Iceberg adapter](IcebergHistory.md) now selects a branch, a tag or the reco
 
 ### ORC export (R19)
 
-The optional [ORC writer](OrcExport.md) streams nullable scalar rows to non-seekable destinations using DIRECT stripes with optional zlib, Snappy, LZO, LZ4 or Zstandard blocks. The writer bounds encoded bytes and cell counts independently. Apache ORC Java 2.3.1 read the historical-date fixture in all six output modes. The reverse test reads an Apache-generated zlib file with nullable lists. Nested export, index generation and broader cross-reader validation remain open. R19 stays open pending broader interchange verification.
+The optional [ORC writer](OrcExport.md) streams nullable scalars, lists, maps, structs and tagged unions to non-seekable destinations using DIRECT stripes with optional zlib, Snappy, LZO, LZ4 or Zstandard blocks. The writer bounds encoded bytes and cell counts independently. Apache ORC Java 2.3.1 read the historical-date fixture and a two-stripe list, struct, map and union fixture in all six output modes. The reverse test reads an Apache-generated zlib file with nullable lists. Nested round trips exercise empty and null containers and nullable union payloads across stripes. Index generation and broader cross-reader validation remain open. R19 stays open pending broader interchange verification.
 
 ### Arrow decimal, interval and Null interchange
 

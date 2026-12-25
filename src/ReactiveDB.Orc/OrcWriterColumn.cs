@@ -7,9 +7,14 @@ namespace ReactiveDB;
 /// <summary>Encodes one ORC column into its stripe streams.</summary>
 /// <param name="column">Validated column declaration.</param>
 /// <param name="budget">Combined stripe bound.</param>
-internal sealed partial class OrcWriterColumn(OrcColumn column, OrcWriteBudget budget)
+/// <param name="id">Physical identifier.</param>
+/// <param name="children">Captured child streams.</param>
+internal sealed partial class OrcWriterColumn(OrcColumn column, OrcWriteBudget budget, int id, OrcWriterColumn[] children)
 {
-    /// <summary>Validated scalar declaration.</summary>
+    /// <summary>Shared limits.</summary>
+    private readonly OrcWriteBudget _budget = budget;
+
+    /// <summary>Validated field declaration.</summary>
     private readonly OrcColumn _column = column;
 
     /// <summary>Presence bits in logical row order.</summary>
@@ -24,10 +29,31 @@ internal sealed partial class OrcWriterColumn(OrcColumn column, OrcWriteBudget b
     /// <summary>Whether a presence stream must be published.</summary>
     private bool _nullable;
 
+    /// <summary>Number of elements across non-null collections.</summary>
+    private int _elements;
+
+    /// <summary>Whether this column has already consumed its reserved first slot.</summary>
+    private bool _started;
+
+    /// <summary>Gets the physical identifier.</summary>
+    internal int Id { get; } = id;
+
+    /// <summary>Gets the immutable field properties.</summary>
+    internal OrcColumn Column => _column;
+
+    /// <summary>Gets encoders in physical order.</summary>
+    internal OrcWriterColumn[] Children { get; } = children;
+
     /// <summary>Consumes a value before the producer can mutate the row.</summary>
     /// <param name="value">One cell in this column.</param>
     internal void Add(object? value)
     {
+        if (_started)
+        {
+            _budget.Repeat();
+        }
+
+        _started = true;
         _present.Bit(value is not null);
         if (value is null)
         {
@@ -35,24 +61,62 @@ internal sealed partial class OrcWriterColumn(OrcColumn column, OrcWriteBudget b
             return;
         }
 
-        WriteScalar(value);
+        if (Children.Length == 0)
+        {
+            WriteScalar(value);
+            return;
+        }
+
+        WriteNested(value);
     }
 
     /// <summary>Completes the streams and queues payloads in physical byte order.</summary>
-    /// <param name="id">One-based column identifier.</param>
     /// <param name="streams">Payload segments.</param>
-    internal void Finish(int id, List<(int Column, int Kind, ReadOnlyMemory<byte> Data)> streams)
+    internal void Finish(List<(int Column, int Kind, ReadOnlyMemory<byte> Data)> streams)
     {
         const int lengthKind = 2;
-        const int secondaryKind = 5;
         _present.Finish();
         _data.Finish();
         if (_nullable)
         {
-            streams.Add((id, 0, _present.Written));
+            streams.Add((Id, 0, _present.Written));
         }
 
-        streams.Add((id, 1, _data.Written));
+        if (_column.Kind != OrcColumnKind.Struct)
+        {
+            streams.Add((Id, _column.Kind is OrcColumnKind.Map or OrcColumnKind.List ? lengthKind : 1, _data.Written));
+        }
+
+        foreach (var child in Children)
+        {
+            child.Finish(streams);
+        }
+
+        FinishSecondary(streams);
+    }
+
+    /// <summary>Reuses storage after the destination consumed the stripe.</summary>
+    internal void Reset()
+    {
+        foreach (var child in Children)
+        {
+            child.Reset();
+        }
+
+        _elements = 0;
+        _started = false;
+        _nullable = false;
+        _present.Reset();
+        _data.Reset();
+        _secondary.Reset();
+    }
+
+    /// <summary>Queues optional auxiliary streams for scalar data.</summary>
+    /// <param name="streams">Output descriptors.</param>
+    private void FinishSecondary(List<(int Column, int Kind, ReadOnlyMemory<byte> Data)> streams)
+    {
+        const int lengthKind = 2;
+        const int secondaryKind = 5;
         var kind = _column.Kind switch
         {
             OrcColumnKind.Binary or OrcColumnKind.String => lengthKind,
@@ -64,15 +128,6 @@ internal sealed partial class OrcWriterColumn(OrcColumn column, OrcWriteBudget b
             return;
         }
 
-        streams.Add((id, kind, _secondary.Written));
-    }
-
-    /// <summary>Reuses storage after the destination consumed the stripe.</summary>
-    internal void Reset()
-    {
-        _nullable = false;
-        _present.Reset();
-        _data.Reset();
-        _secondary.Reset();
+        streams.Add((Id, kind, _secondary.Written));
     }
 }
