@@ -15,6 +15,9 @@ public sealed class SettingsTests
     /// <summary>Recent file.</summary>
     private const string Location = "/data/one.dbrx";
 
+    /// <summary>Title of an editor.</summary>
+    private const string Title = "Query 1";
+
     /// <summary>Text of an editor.</summary>
     private const string Sql = "SELECT 1";
 
@@ -86,7 +89,7 @@ public sealed class SettingsTests
         var path = directory.File(FileName);
         using var first = new SettingsStore(path);
         using var second = new SettingsStore(path);
-        first.Update(static settings => settings with { Editors = [new(Location, "Query 1", Sql)] });
+        first.Update(static settings => settings with { Editors = [new(Location, Title, Sql)] });
         await first.FlushAsync();
         second.Update(static settings => settings with { Theme = ThemeChoice.Dark });
         await second.FlushAsync();
@@ -118,6 +121,17 @@ public sealed class SettingsTests
 
         using var restarted = new SettingsStore(path);
         await Assert.That(restarted.State.Value.Recent).HasSingleItem();
+    }
+
+    /// <summary>Unsaved editors of a file do not come back in a new file with the same name.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task NewFilesHaveNoEditors()
+    {
+        var settings = Settings.Default with { Editors = [new(Location, Title, "SELECT 1"), new("/data/two.dbrx", Title, "SELECT 2")] };
+        await Assert.That(settings.WithoutEditors(Location).Editors!).HasSingleItem();
+        await Assert.That(settings.WithoutEditors(Location).Editors![0].Sql).IsEqualTo("SELECT 2");
+        await Assert.That(settings.WithoutEditors("/data/three.dbrx")).IsSameReferenceAs(settings);
     }
 
     /// <summary>A file of an earlier version keeps its values, and newer preferences start with their defaults.</summary>
@@ -154,6 +168,33 @@ public sealed class SettingsTests
         await Assert.That(settings.Recent).IsEmpty();
     }
 
+    /// <summary>Entries without a needed value are left out, and the others stay. The text of an editor is never lost.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task IncompleteEntriesAreLeftOut()
+    {
+        using var store = await LoadAsync("""
+            {
+              "Recent": [null, {}, {"Location":"/x"}, {"Adapter":"","Location":"/a.dbrx","Database":null}, {"Adapter":"","Location":"/b.dbrx"}],
+              "Editors": [null, {"Title":"1"}, {"Location":"/b.dbrx","Title":"Query 1","Sql":"SELECT 1","File":{},"Query":{"Name":"n"}}]
+            }
+            """);
+        var settings = store.State.Value;
+        await Assert.That(settings.Recent).HasSingleItem();
+        await Assert.That(settings.Recent[0].Location).IsEqualTo("/b.dbrx");
+        await Assert.That(settings.Editors!).HasSingleItem();
+        await Assert.That(settings.Editors![0]).IsEqualTo(new("/b.dbrx", Title, Sql));
+    }
+
+    /// <summary>A value that appears twice makes the file unreadable, but the application still starts.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RepeatedValuesDoNotStopTheStart()
+    {
+        using var store = await LoadAsync("""{ "Theme": "Dark", "Theme": "Light" }""");
+        await Assert.That(store.State.Value).IsEqualTo(Settings.Default);
+    }
+
     /// <summary>The window, the splitters and unsaved editors survive a restart.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -164,7 +205,7 @@ public sealed class SettingsTests
         var layout = WindowLayout.Default.WithSplit("editor", Split) with { Width = Width, HidesExplorer = true };
         using (var store = new SettingsStore(path))
         {
-            store.Update(settings => settings with { Layout = layout, Editors = [new(Location, "Query 1", Sql)] });
+            store.Update(settings => settings with { Layout = layout, Editors = [new(Location, Title, Sql)] });
             await store.FlushAsync();
         }
 

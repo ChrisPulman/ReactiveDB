@@ -72,7 +72,7 @@ internal sealed class DataBox : UserControl, IDisposable
         var buttons = Build.Row(
             Build.Action("Files…", "Choose one or more data files", () => _ = view.ChooseFilesAsync()),
             Build.Action("Folder…", "Choose a folder of data files, or a Delta Lake or Iceberg table", () => _ = view.ChooseFolderAsync()),
-            Build.Action("Paste", "Use the text of the clipboard", () => _ = view.PasteAsync()));
+            Build.Action("Paste", "Use the text of the clipboard", () => view.PasteAsync().Watch()));
         var line = new Grid { ColumnDefinitions = new("*,Auto"), ColumnSpacing = Build.Gap };
         line.Children.AddRange([view._paths, Build.Placed(buttons, 0, 1)]);
         var layout = new StackPanel { Spacing = Build.Gap };

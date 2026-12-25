@@ -244,7 +244,7 @@ internal sealed class GridPainter(ResultGrid grid) : IDisposable
         var bottom = Math.Min(range.Bottom, first + _frame.Count - 1);
         var left = Math.Max(range.Left, area.First);
         var right = Math.Min(range.Right, area.Last);
-        if (top > bottom || left > right)
+        if (top > bottom || left > right || grid.IsReleased)
         {
             return;
         }
@@ -302,7 +302,7 @@ internal sealed class GridPainter(ResultGrid grid) : IDisposable
     private void DrawFocus(DrawingContext context, in GridArea area)
     {
         var (row, position) = (grid.Range.Row, grid.Range.Column);
-        if (!grid.IsFocused || row >= (grid.Source?.Count ?? 0) || position < area.First || position > area.Last)
+        if (!grid.IsFocused || grid.IsReleased || row >= (grid.Source?.Count ?? 0) || position < area.First || position > area.Last)
         {
             return;
         }

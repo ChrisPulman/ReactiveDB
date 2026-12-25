@@ -45,6 +45,35 @@ internal static class RelationHints
         return result.Count > Maximum ? result[..Maximum] : result;
     }
 
+    /// <summary>Finds the columns that connect one table: those of a declared relation, or those with matching names.</summary>
+    /// <param name="question">Question.</param>
+    /// <param name="other">Table to add.</param>
+    /// <param name="database">Every table of the source.</param>
+    /// <returns>The suggestion, or null when nothing speaks for a connection that the question does not have yet.</returns>
+    internal static RelationHint? For(Question question, TableModel other, IReadOnlyList<TableModel> database)
+    {
+        // Only this table can be the other side, and it is meant even when another schema has a table with its name.
+        TableModel[] target = [other];
+        var result = new List<RelationHint>();
+        foreach (var table in question.Tables)
+        {
+            if (Model(table, database) is { } model)
+            {
+                AddDeclared(result, question, table, model, target);
+            }
+        }
+
+        foreach (var table in question.Tables)
+        {
+            if (Model(table, database) is { } model)
+            {
+                AddNamed(result, question, table, model, target);
+            }
+        }
+
+        return result.Find(hint => hint.Table.Is(other.Item));
+    }
+
     /// <summary>Finds the definition of a table.</summary>
     /// <param name="table">Table of a question.</param>
     /// <param name="database">Every table of the source.</param>

@@ -22,7 +22,9 @@ public sealed class LimitTests
     {
         const string sql = "SELECT count(*) AS n FROM ";
         using var directory = new TemporaryDirectory();
-        var path = directory.File($"huge.csv{extension}");
+
+        // On macOS the temporary directory is reached through a link, and the limits belong to the real file.
+        var path = LinkedPath.Resolve(directory.File($"huge.csv{extension}"));
         await WriteAsync(path);
         await using var session = await FileSession.OpenAsync(path, CancellationToken.None);
         var source = session.Source((await SessionReader.ItemsAsync(session, null)).GetAt(0).Value);

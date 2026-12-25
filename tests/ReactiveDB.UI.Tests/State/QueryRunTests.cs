@@ -7,6 +7,7 @@ using System.Runtime.CompilerServices;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Results;
 using ReactiveDB.UI.State;
+using ReactiveDB.UI.State.Code;
 using ReactiveDB.UI.Tests.Data;
 
 namespace ReactiveDB.UI.Tests.State;
@@ -62,6 +63,18 @@ public sealed class QueryRunTests
         await Assert.That(run.Affected).IsEqualTo(Changed);
         await Assert.That(ReferenceEquals(run.Rows, outcomes[^1].Rows)).IsTrue();
         await Assert.That(RunText.Outcome(run)).StartsWith("3 statements in ");
+    }
+
+    /// <summary>A server that receives a whole script reports fewer outcomes than statements, and the text still counts what the user wrote.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CountsWrittenStatements()
+    {
+        const string script = "CREATE TABLE a (n INT); INSERT INTO a VALUES (1); SELECT n FROM a; SELECT 'a;b'";
+        await using var channel = new ScriptChannel(static sql => [new(sql, SessionReader.Rows(Column, "1"), 0), new(sql, SessionReader.Rows(Column, "2"), 1)]);
+        await using var run = new QueryRun(channel, script, new(Limit));
+        await run.Completion;
+        await Assert.That(RunText.Outcome(run, false, CodeSyntax.MySql)).StartsWith("4 statements in ");
     }
 
     /// <summary>One result is described with its rows, and a limited one says that there are more.</summary>

@@ -110,16 +110,16 @@ internal sealed class CodeFindBar : UserControl, IDisposable
             bar._case,
             bar._words,
             bar._expression,
-            Build.Action("Previous", "Find the previous place (Shift+F3)", () => _ = bar.FindAsync(false)),
-            Build.Action("Next", "Find the next place (F3)", () => _ = bar.FindAsync(true)),
+            Build.Action("Previous", "Find the previous place (Shift+F3)", () => bar.FindAsync(false).Watch()),
+            Build.Action("Next", "Find the next place (F3)", () => bar.FindAsync(true).Watch()),
             Build.IconAction(Icons.Close, "Close find bar", bar.Close),
             bar._status,
         ]);
         bar._replacing.Children.AddRange(
         [
             bar._replacement,
-            Build.Action("Replace", "Replace the selected place and find the next one", () => _ = bar.ReplaceOneAsync()),
-            Build.Action("Replace all", "Replace every place", () => _ = bar.ReplaceAllAsync()),
+            Build.Action("Replace", "Replace the selected place and find the next one", () => bar.ReplaceOneAsync().Watch()),
+            Build.Action("Replace all", "Replace every place", () => bar.ReplaceAllAsync().Watch()),
         ]);
         bar._going.Children.AddRange([bar._line, Build.Action("Go", "Go to the line", bar.GoTo), Build.IconAction(Icons.Close, "Close line input", bar.Close)]);
         var layout = new StackPanel { Margin = BarMargin, Spacing = Build.Gap };
@@ -215,11 +215,11 @@ internal sealed class CodeFindBar : UserControl, IDisposable
         }
         else if (_replacement.IsFocused)
         {
-            _ = ReplaceOneAsync();
+            ReplaceOneAsync().Watch();
         }
         else
         {
-            _ = FindAsync((e.KeyModifiers & KeyModifiers.Shift) == 0);
+            FindAsync((e.KeyModifiers & KeyModifiers.Shift) == 0).Watch();
         }
     }
 
@@ -270,7 +270,7 @@ internal sealed class CodeFindBar : UserControl, IDisposable
     {
         if (IsVisible && _finding.IsVisible)
         {
-            _ = RefreshAsync(select);
+            RefreshAsync(select).Watch();
         }
     }
 

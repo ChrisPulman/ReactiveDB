@@ -31,7 +31,7 @@ internal static class ShellCommands
             new(CommandGroup.Open, "Left or Right", "Collapse or expand an entry"),
             new(CommandGroup.Open, "Letters", "Go to the entry that starts with them"),
             new(CommandGroup.Names, "F2", "Rename the selected entry, where the source allows it"),
-            new(CommandGroup.Names, "Delete", "Drop the selected entry, where the source allows it"),
+            new(CommandGroup.Names, "Delete", "Delete the selected entry, where the source allows it"),
             new(CommandGroup.Pages, "Enter", "Move from a tab into its page"),
             new(CommandGroup.Pages, "Delete", "Close the selected tab"),
             new(CommandGroup.Help, "Esc", "Close a dialog, or cancel what is running in the page"));
@@ -69,9 +69,9 @@ internal static class ShellCommands
             Gesture = new(Key.F1),
             IsGlobal = true,
         },
-        new(CommandIds.Explorer, "Show or hide the data sources", CommandGroup.View, static target => target.Shell.ToggleExplorer?.Invoke())
+        new(CommandIds.Explorer, "Show or hide the explorer", CommandGroup.View, static target => target.Shell.ToggleExplorer?.Invoke())
         {
-            Tip = "Give the page the whole width, or show the list on the left again",
+            Tip = "Give the page the whole width, or show the explorer on the left again",
             Places = CommandPlaces.ToolsMenu,
             Gesture = new(Key.B, KeyModifiers.Control),
             IsGlobal = true,
@@ -79,7 +79,7 @@ internal static class ShellCommands
         new("find-table", "Search tables and columns", CommandGroup.View, FindTable)
         {
             Order = 1,
-            Tip = "Go to the search box above the list of sources",
+            Tip = "Go to the search box of the explorer",
             Places = CommandPlaces.ToolsMenu,
             Gesture = new(Key.P, KeyModifiers.Control),
             IsGlobal = true,
@@ -87,14 +87,14 @@ internal static class ShellCommands
         new("next-area", "Move to the next area", CommandGroup.View, static target => AreaNavigator.Step(target.Shell, 1))
         {
             Order = LaterOrder,
-            Tip = "Move between the data sources, the page and its results",
+            Tip = "Move between the explorer, the page and its results",
             Gesture = new(Key.F6),
             IsGlobal = true,
         },
         new("previous-area", "Move to the previous area", CommandGroup.View, static target => AreaNavigator.Step(target.Shell, -1))
         {
             Order = LaterOrder + 1,
-            Tip = "Move between the results, the page and the data sources",
+            Tip = "Move between the results, the page and the explorer",
             Gesture = new(Key.F6, KeyModifiers.Shift),
             IsGlobal = true,
         });

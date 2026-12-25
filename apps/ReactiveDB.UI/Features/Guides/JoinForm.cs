@@ -38,28 +38,29 @@ internal sealed class JoinForm(Question question, QuestionColumns columns)
     internal async Task<Question?> JoinAsync(AppShell shell, IReadOnlyList<TableModel> database)
     {
         var tables = new List<FormChoice>(database.Count);
+        TableModel? first = null;
         foreach (var model in database)
         {
             tables.Add(new(GuideTables.Name(model.Item), model));
-        }
-
-        var used = new List<FormChoice>();
-        foreach (var (column, _) in columns.All())
-        {
-            used.Add(new(columns.Name(column), column));
+            first ??= RelationHints.For(question, model, database) is null ? null : model;
         }
 
         var spec = new FormSpec(
             "Add a table",
             "Add",
             [
-                FormField.Choice(Table, "Table", [.. tables]) with { IsRequired = true },
-                FormField.Choice(Left, "Rows belong together when this column", [.. used]) with { IsRequired = true },
+                FormField.Choice(Table, "Table", [.. tables]) with { IsRequired = true, Default = first },
+                FormField.Choice(Left, "Rows belong together when this column") with
+                {
+                    IsRequired = true,
+                    DependsOn = [Table],
+                    Load = (values, _) => Task.FromResult<IReadOnlyList<FormChoice>>(Used(Hint(values, database))),
+                },
                 FormField.Choice(Right, "is equal to this column of the new table") with
                 {
                     IsRequired = true,
                     DependsOn = [Table],
-                    Load = static (values, _) => Task.FromResult<IReadOnlyList<FormChoice>>(Columns(values.Choice<TableModel>(Table))),
+                    Load = (values, _) => Task.FromResult<IReadOnlyList<FormChoice>>(Added(values.Choice<TableModel>(Table), Hint(values, database))),
                 },
                 FormField.Check(Keeps, "Also show rows without a partner in the new table"),
             ]);
@@ -68,9 +69,11 @@ internal sealed class JoinForm(Question question, QuestionColumns columns)
             return null;
         }
 
+        var link = new QuestionLink(left, result.Text(Right));
         var added = new QuestionTable(RelationHints.Alias(question, table.Item.Name), table.Item.Name, table.Item.Schema, table.Item.Database)
         {
-            Links = [new(left, result.Text(Right))],
+            // A relation can need more than the two columns that the form shows.
+            Links = Hint(result, database) is { Table.Links: [var suggested, ..] links } && suggested == link ? links : [link],
             KeepsAll = result.Flag(Keeps),
         };
         return question with { Tables = [.. question.Tables, added] };
@@ -96,8 +99,43 @@ internal sealed class JoinForm(Question question, QuestionColumns columns)
             : null;
     }
 
-    /// <summary>Lists the columns of a table.</summary>
+    /// <summary>Lists the columns of a new table.</summary>
     /// <param name="table">Table, or null.</param>
-    /// <returns>Choices.</returns>
-    private static FormChoice[] Columns(TableModel? table) => table is null ? [] : SqlList.Map(table.Columns, static column => new FormChoice(column.Name));
+    /// <param name="hint">Suggested connection, or null.</param>
+    /// <returns>Choices, with the suggested one selected.</returns>
+    private static List<FormChoice> Added(TableModel? table, RelationHint? hint)
+    {
+        var choices = Start(hint);
+        foreach (var column in table?.Columns ?? [])
+        {
+            choices.Add(new(column.Name, column.Name, string.Empty, column.Name == hint?.Table.Links[0].Column));
+        }
+
+        return choices;
+    }
+
+    /// <summary>Starts a list of columns. Without a suggestion the user has to choose, because any other column would only look like one.</summary>
+    /// <param name="hint">Suggested connection, or null.</param>
+    /// <returns>The first choices.</returns>
+    private static List<FormChoice> Start(RelationHint? hint) => hint is null ? [new("(choose a column)", string.Empty, string.Empty, true)] : [];
+
+    /// <summary>Finds the connection to suggest for the chosen table.</summary>
+    /// <param name="values">Values.</param>
+    /// <param name="database">Every table of the source.</param>
+    /// <returns>The suggestion, or null.</returns>
+    private RelationHint? Hint(FormValues values, IReadOnlyList<TableModel> database) => values.Choice<TableModel>(Table) is { } table ? RelationHints.For(question, table, database) : null;
+
+    /// <summary>Lists the columns of the tables that the question already has.</summary>
+    /// <param name="hint">Suggested connection, or null.</param>
+    /// <returns>Choices, with the suggested one selected.</returns>
+    private List<FormChoice> Used(RelationHint? hint)
+    {
+        var choices = Start(hint);
+        foreach (var (column, _) in columns.All())
+        {
+            choices.Add(new(columns.Name(column), column, string.Empty, column == hint?.Table.Links[0].Left));
+        }
+
+        return choices;
+    }
 }

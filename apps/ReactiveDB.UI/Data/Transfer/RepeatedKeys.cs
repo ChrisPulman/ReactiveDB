@@ -13,7 +13,7 @@ internal sealed class RepeatedKeys
     private const char Separator = '\u001f';
 
     /// <summary>Positions of the columns of each key, with the keys that were seen.</summary>
-    private readonly List<(int[] Positions, HashSet<object> Seen)> _keys = [];
+    private readonly List<(int[] Positions, KeySet Seen)> _keys = [];
 
     /// <summary>Converted columns.</summary>
     private readonly ImportColumn[] _columns;
@@ -29,7 +29,7 @@ internal sealed class RepeatedKeys
             var positions = Array.ConvertAll([.. key.Columns], name => Array.FindIndex(_columns, column => column.Name == name));
             if (positions.Length != 0 && Array.TrueForAll(positions, static position => position >= 0))
             {
-                _keys.Add((positions, []));
+                _keys.Add((positions, new()));
             }
         }
     }

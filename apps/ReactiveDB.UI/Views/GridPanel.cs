@@ -255,7 +255,7 @@ internal sealed class GridPanel : UserControl, IDisposable
         var name = Grid.Source?.Columns.Current is { } names && column < names.Length ? names[column] : string.Empty;
         items.AddRange(
         [
-            Build.Command("Copy name", () => _ = TopLevel.GetTopLevel(this)?.Clipboard?.SetTextAsync(name)),
+            Build.Command("Copy name", () => TopLevel.GetTopLevel(this)?.Clipboard?.SetTextAsync(name)?.Watch()),
             Build.Command("Fit to contents", () => Grid.FitColumn(column)),
             new Separator(),
             Build.Command("Hide column", () => Grid.HideColumn(column), columns.Count > 1),

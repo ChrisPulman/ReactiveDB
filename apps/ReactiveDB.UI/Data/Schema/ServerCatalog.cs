@@ -67,7 +67,7 @@ internal sealed class ServerCatalog(
         var sql = await QueriesAsync(scope, cancellationToken).ConfigureAwait(false);
         await foreach (var row in query(sql.Relations, Parameters(scope), cancellationToken).ConfigureAwait(false))
         {
-            yield return Relation(row, scope.Database) with { Rows = CatalogRow.Number(row, "estimated_rows") };
+            yield return Relation(row, scope.Database) with { Rows = CatalogRow.Number(row, "estimated_rows"), IsEstimate = true };
         }
     }
 

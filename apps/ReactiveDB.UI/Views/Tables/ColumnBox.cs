@@ -108,7 +108,7 @@ internal sealed class ColumnBox : UserControl
         e.Handled = true;
     }
 
-    /// <summary>Completes a part of a name: to the first column that starts with it, or else to the first that contains it.</summary>
+    /// <summary>Completes a part of a name: to the column with that name in other letters, to the first column that starts with it, or else to the first that contains it.</summary>
     private void Complete()
     {
         var typed = Text.Trim();
@@ -117,7 +117,8 @@ internal sealed class ColumnBox : UserControl
             return;
         }
 
-        var name = _names.Find(name => name.StartsWith(typed, StringComparison.CurrentCultureIgnoreCase))
+        var name = _names.Find(name => name.Equals(typed, StringComparison.CurrentCultureIgnoreCase))
+            ?? _names.Find(name => name.StartsWith(typed, StringComparison.CurrentCultureIgnoreCase))
             ?? _names.Find(name => name.Contains(typed, StringComparison.CurrentCultureIgnoreCase));
         if (name is not null)
         {

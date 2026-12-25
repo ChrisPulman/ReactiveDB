@@ -30,7 +30,7 @@ internal static class AdminText
             return string.Empty;
         }
 
-        return format is AdminFormat.Text && CellText.IsNumeric(value) ? value : Format(value, format);
+        return format is AdminFormat.Text or AdminFormat.Id && CellText.IsNumeric(value) ? value : Format(value, format);
     }
 
     /// <summary>Writes a value for people.</summary>
@@ -46,6 +46,7 @@ internal static class AdminText
         AdminFormat.Percent when Number(value) is { } percent => $"{percent:0.#}%",
         AdminFormat.Time => Time(value),
         AdminFormat.YesNo => IsTrue(value) ? "yes" : "no",
+        AdminFormat.Id => CellText.Format(value),
         _ when Number(value) is { } number && CellText.IsNumeric(value) && number % 1 is 0 => number.ToString("N0", CultureInfo.CurrentCulture),
         _ => CellText.Format(value),
     };

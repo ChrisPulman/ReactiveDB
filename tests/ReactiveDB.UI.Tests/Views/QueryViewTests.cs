@@ -75,7 +75,7 @@ public sealed class QueryViewTests
     {
         window.Editor.Sql = Waiting;
         window.Press("Run");
-        await Interface.UntilAsync(() => window.Shows("Running"));
+        await Interface.UntilAsync(() => window.Editor.Current is { Outcomes.Count: 1 } && window.Shows("Running"));
         window.Press("Cancel");
         await window.FinishedAsync();
         await Interface.UntilAsync(() => window.Shows("Canceled after"));
@@ -168,6 +168,9 @@ public sealed class QueryViewTests
                 window.Choose("Other");
                 await Assert.That(created[0].IsEffectivelyVisible).IsTrue();
                 await Assert.That(window.Editor.Results.Grid.IsEffectivelyVisible).IsFalse();
+                await Assert.That(window.Editor.Results.Panel.Summary.IsVisible).IsFalse();
+                window.Choose("Grid");
+                await Assert.That(window.Editor.Results.Panel.Summary.IsVisible).IsTrue();
                 await window.ExecuteAsync(Command);
                 await Assert.That(created[0].IsDisposed).IsTrue();
                 await Assert.That(created.Count).IsEqualTo(1);

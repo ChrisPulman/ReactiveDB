@@ -117,7 +117,7 @@ internal sealed class DetailsSection : ISection
         _commands = commands;
         _open = open;
         _panel = GridPanel.Create(context.Shell.Work.Report);
-        _openState = Build.Action("Open selected", "Open the table the way it was, as another entry in the list", () => _ = OpenStateAsync());
+        _openState = Build.Action("Open selected", "Open the table the way it was, as another entry in the explorer", () => _ = OpenStateAsync());
         _stop = Build.Action("Stop", "Stop reading", Stop);
     }
 
@@ -307,7 +307,7 @@ internal sealed class DetailsSection : ISection
         var item = _context.Item!;
         var report = await RunAsync(async (_, token) =>
         {
-            var relation = session.Find(item) ?? throw new InputException($"{item.Name} is no longer in the list. Its file was moved or deleted.");
+            var relation = session.Find(item) ?? throw new InputException($"{item.Name} is no longer in the explorer. Its file was moved or deleted.");
             return await FileReports.ReadAsync(relation, session.Folder, token).ConfigureAwait(false);
         });
         if (report is null)
@@ -454,7 +454,7 @@ internal sealed class DetailsSection : ISection
             { } sort when sort.Column == column => new(column, true),
             _ => new(column, false),
         };
-        _order = _sort is { } order ? ValueOrder.Sort(Array.ConvertAll(list.Rows, row => row[column]), order.Descending) : [];
+        _order = _sort is { } order ? ValueOrder.Sort(Array.ConvertAll(list.Rows, row => ValueOrder.Key(row[column])), order.Descending, CancellationToken.None) : [];
         _panel.Grid.Sorts = _sort is { } shown ? [shown] : [];
         _rows.Replace(_order.Length == 0 ? list.Rows : Array.ConvertAll(_order, index => list.Rows[index]));
     }

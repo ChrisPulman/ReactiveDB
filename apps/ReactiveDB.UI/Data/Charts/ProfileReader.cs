@@ -62,8 +62,8 @@ internal static class ProfileReader
     /// <summary>Position of the number of rows.</summary>
     private const int RowsField = 9;
 
-    /// <summary>Different values from which the engine reports an estimate.</summary>
-    private const int EstimatedFrom = 1000;
+    /// <summary>Different values that the engine counts exactly. It estimates larger numbers.</summary>
+    private const int ExactValues = 16;
 
     /// <summary>Summarizes a part of the rows, or all rows that were received.</summary>
     /// <param name="target">Rows.</param>
@@ -213,6 +213,13 @@ internal static class ProfileReader
     {
         var (type, minimum, maximum) = (Text(row[TypeField]), Text(row[MinimumField]), Text(row[MaximumField]));
         var distinct = row[DistinctField] is null ? (long?)null : Whole(row[DistinctField]);
+        var isEstimate = distinct > ExactValues;
+        if (isEstimate && column is { Distinct: { } counted, IsDistinctEstimate: false })
+        {
+            // All rows have at least the values that were counted in a part of them.
+            distinct = Math.Max(distinct ?? 0, counted);
+        }
+
         var lower = Place(column.Kind, Text(row[QuartileField]));
         var median = Place(column.Kind, Text(row[QuartileField + 1]));
         var upper = Place(column.Kind, Text(row[QuartileField + 1 + 1]));
@@ -221,7 +228,7 @@ internal static class ProfileReader
             Type = column.Type.Length == 0 && type is not null ? type : column.Type,
             Rows = Whole(row[RowsField]),
             Distinct = distinct,
-            IsDistinctEstimate = distinct >= EstimatedFrom,
+            IsDistinctEstimate = isEstimate,
             Minimum = Shown(minimum),
             Maximum = Shown(maximum),
             Average = column.Kind is AxisKind.Number ? Known(Place(AxisKind.Number, Text(row[AverageField]))) : null,

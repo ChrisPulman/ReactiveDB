@@ -90,9 +90,11 @@ internal sealed class FormInputs(Files files, Action changed)
         }
 
         view.Children.Add(content);
-        if (field.Help.Length != 0)
+        var note = field.Help.Length == 0 && field.Hint is null ? null : Build.Text(field.Help, Palette.Muted);
+        if (note is not null)
         {
-            view.Children.Add(Build.Text(field.Help, Palette.Muted));
+            note.IsVisible = field.Help.Length != 0;
+            view.Children.Add(note);
             AutomationProperties.SetHelpText(editor, field.Help);
         }
 
@@ -102,7 +104,7 @@ internal sealed class FormInputs(Files files, Action changed)
         view.Children.Add(problem);
         AutomationProperties.SetName(editor, field.Label);
         AutomationProperties.SetIsRequiredForForm(editor, field.IsRequired);
-        return new(field, editor, view, problem, read, reject ?? (static () => null), offer ?? (static _ => { }), editor as TextBox);
+        return new(field, editor, view, problem, read, reject ?? (static () => null), offer ?? (static _ => { }), editor as TextBox) { Note = note };
     }
 
     /// <summary>Reads a number typed with the separators of the user or with a period.</summary>
@@ -128,6 +130,22 @@ internal sealed class FormInputs(Files files, Action changed)
         }
 
         return choices.Count == 0 ? -1 : 0;
+    }
+
+    /// <summary>Finds the choice that is selected whenever it is offered.</summary>
+    /// <param name="choices">Offered values.</param>
+    /// <returns>Its position, or -1.</returns>
+    private static int Start(IReadOnlyList<FormChoice> choices)
+    {
+        for (var index = 0; index < choices.Count; index++)
+        {
+            if (choices[index].IsChecked)
+            {
+                return index;
+            }
+        }
+
+        return -1;
     }
 
     /// <summary>Formats the first value of a text input.</summary>
@@ -215,7 +233,7 @@ internal sealed class FormInputs(Files files, Action changed)
         {
             var wanted = (box.SelectedItem as FormChoice)?.Result ?? field.Default;
             box.ItemsSource = choices;
-            box.SelectedIndex = Find(choices, wanted);
+            box.SelectedIndex = Start(choices) is >= 0 and var start ? start : Find(choices, wanted);
         }
     }
 
@@ -243,7 +261,7 @@ internal sealed class FormInputs(Files files, Action changed)
 
         void Offer(IReadOnlyList<FormChoice> choices)
         {
-            var text = box.Text;
+            var text = string.IsNullOrWhiteSpace(box.Text) && Start(choices) is >= 0 and var start ? choices[start].Text : box.Text;
             box.ItemsSource = choices;
             box.Text = text;
         }

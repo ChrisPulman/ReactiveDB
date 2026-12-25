@@ -6,7 +6,9 @@ using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Layout;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.Tests.Shell;
@@ -99,6 +101,20 @@ public sealed class ExplorerTests
         // The other button is no double click, which would open the table.
         Interface.Click(row, MouseButton.Right);
         await Assert.That(view.Shell.UsesExplorer).IsTrue();
+    });
+
+    /// <summary>Scrolling the explorer does not change what keys act on, because the keyboard stays in the page.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ScrollingKeepsTheKeysInThePage() => Interface.RunAsync(static async view =>
+    {
+        var session = await OpenAsync(view, static parent => parent is null ? Array.ConvertAll(new int[ManyTables], static _ => new CatalogItem(CatalogKind.Table, Customers, Schema)) : []);
+        view.Shell.Pages.Open("page", () => new FakePage("page", session)).Focus();
+        await Assert.That(view.Shell.UsesExplorer).IsFalse();
+        Interface.Click(Interface.Find<ScrollBar>(view.Shell.Explorer, static bar => bar is { IsEffectivelyVisible: true, Orientation: Orientation.Vertical }));
+        await Assert.That(view.Shell.Explorer.IsKeyboardFocusWithin).IsFalse();
+        await Assert.That(view.Shell.UsesExplorer).IsFalse();
     });
 
     /// <summary>The only table of the default schema is not the only table of a source whose other schemas were not read yet.</summary>
@@ -289,6 +305,19 @@ public sealed class ExplorerTests
         await Assert.That(menu.Exists(static item => item is MenuItem { Header: "Query rows" })).IsTrue();
         await Assert.That(menu.Exists(static item => item is MenuItem { Header: "shop" })).IsTrue();
         await Assert.That(menu.Exists(static item => item is MenuItem { Header: "Close page" })).IsFalse();
+    });
+
+    /// <summary>The number of rows that a server only estimates is not shown like a counted one.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task EstimatesAreNamed() => Interface.RunAsync(static async view =>
+    {
+        await using var session = new FakeSession("shop", static _ => []);
+        using var counted = new ExplorerNode(session, new(CatalogKind.Table, Customers, Schema, "InnoDB") { Rows = CustomerRows }, 1);
+        using var estimated = new ExplorerNode(session, new(CatalogKind.Table, Customers, Schema, "InnoDB") { Rows = CustomerRows, IsEstimate = true }, 1);
+        await Assert.That(NodeText.Detail(estimated)).IsEqualTo($"about {NodeText.Detail(counted)}");
+        await Assert.That(NodeText.Accessible(estimated)).Contains("about ");
     });
 
     /// <summary>After a right-click, keys act on the entry that is marked in the explorer and not on the page of another source.</summary>

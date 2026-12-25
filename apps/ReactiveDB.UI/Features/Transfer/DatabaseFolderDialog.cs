@@ -66,7 +66,7 @@ internal static class DatabaseFolderDialog
         var form = new FormSpec($"Export {session.Name} as a folder", "Export", fields)
         {
             Text = Describe(limits),
-            Submit = static (values, _, _) => Path.Exists(PathOf(values)) ? throw new InputException("This folder exists already. Choose another name.") : Task.CompletedTask,
+            Submit = static (values, _, _) => Path.Exists(FolderPlace.Of(PathOf(values)).Path) ? throw new InputException("This folder exists already. Choose another name.") : Task.CompletedTask,
         };
         if (await FormDialog.ShowAsync(shell, form) is not { } values)
         {

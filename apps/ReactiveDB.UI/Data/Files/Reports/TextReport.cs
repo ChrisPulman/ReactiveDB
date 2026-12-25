@@ -30,7 +30,7 @@ internal static class TextReport
         facts.AddRange(
         [
             ("Compression", FileCompression.Method(path)?.ToString()),
-            ("Delimiter", TextNames.Delimiter(text.Options.Delimiter)),
+            ("Character between fields", TextNames.Delimiter(text.Options.Delimiter)),
             ("Encoding", TextNames.Encoding(text.Options.Encoding)),
             ("Read by", text.IsReadInPlace ? "SQL queries, in place" : "ReactiveDB, which decodes the file for every query"),
         ]);

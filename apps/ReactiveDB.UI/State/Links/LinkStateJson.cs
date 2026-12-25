@@ -8,7 +8,7 @@ using ReactiveDB.UI.Data.Links;
 namespace ReactiveDB.UI.State.Links;
 
 /// <summary>Writes shared databases and saved connections as JSON without reflection.</summary>
-[JsonSourceGenerationOptions(WriteIndented = true)]
+[JsonSourceGenerationOptions(WriteIndented = true, RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(SharedDefinition))]
 [JsonSerializable(typeof(LinkInvitation))]
 internal sealed partial class LinkStateJson : JsonSerializerContext;

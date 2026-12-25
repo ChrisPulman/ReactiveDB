@@ -46,6 +46,9 @@ internal sealed class ResultView : UserControl, IDisposable
     /// <summary>Most rows sorted at once on the calling thread, which takes a few milliseconds and shows a repeated query without a flicker.</summary>
     private const int ImmediateRows = 5000;
 
+    /// <summary>Most rows sorted without a note, because more of them can take seconds.</summary>
+    private const int QuietRows = 50_000;
+
     /// <summary>Height of the strips.</summary>
     private const double StripHeight = 30;
 
@@ -99,6 +102,9 @@ internal sealed class ResultView : UserControl, IDisposable
 
     /// <summary>Stops the present sorting, or null when nothing is being sorted.</summary>
     private CancellationTokenSource? _sorting;
+
+    /// <summary>Whether a note says that rows are being sorted.</summary>
+    private bool _isSortNoted;
 
     /// <summary>Outcomes with rows, in the order of the strip.</summary>
     private QueryOutcome[] _results = [];
@@ -239,6 +245,12 @@ internal sealed class ResultView : UserControl, IDisposable
         {
             _report($"Up to {SortedRows.MaximumRows:N0} rows can be sorted here. Add ORDER BY to the query instead.");
             return;
+        }
+
+        _isSortNoted = rows.Count > QuietRows;
+        if (_isSortNoted)
+        {
+            _report($"Sorting {StatusText.Count(rows.Count, "row")}…");
         }
 
         if (!await ArrangeAsync(rows, column, descending))
@@ -384,6 +396,9 @@ internal sealed class ResultView : UserControl, IDisposable
         ShowRows(rows, keepView);
         ShowPanes(outcome);
         Panel.IsVisible = rows is not null && !_other.IsVisible;
+
+        // The statistics belong to selected cells, which another view does not show.
+        Panel.Summary.IsVisible = Panel.IsVisible;
         _note.IsVisible = Panel.IsVisible && rows is { Count: 0 } && outcome?.Duration is not null;
         _note.Text = outcome is { IsStopped: true } ? StoppedEarly : NoRows;
         _error.IsVisible = _failed;
@@ -482,15 +497,14 @@ internal sealed class ResultView : UserControl, IDisposable
         }
         catch (IOException error)
         {
+            // The note is removed first, so that the explanation stays.
+            FinishSorting(sorting);
             _report(ErrorText.For(error));
             return false;
         }
         finally
         {
-            if (ReferenceEquals(_sorting, sorting))
-            {
-                StopSorting();
-            }
+            FinishSorting(sorting);
         }
 
         if (!ReferenceEquals(rows, Selected?.Rows))
@@ -509,6 +523,23 @@ internal sealed class ResultView : UserControl, IDisposable
         _sorting?.Cancel();
         _sorting?.Dispose();
         _sorting = null;
+        if (!_isSortNoted)
+        {
+            return;
+        }
+
+        _isSortNoted = false;
+        _report(string.Empty);
+    }
+
+    /// <summary>Ends a sorting that no other one has replaced.</summary>
+    /// <param name="sorting">The sorting.</param>
+    private void FinishSorting(CancellationTokenSource sorting)
+    {
+        if (ReferenceEquals(_sorting, sorting))
+        {
+            StopSorting();
+        }
     }
 
     /// <summary>Offers the other views that can show a finished result, and creates the selected one.</summary>

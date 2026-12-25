@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Runtime.CompilerServices;
+using ReactiveDB.UI.Data.Schema;
 
 namespace ReactiveDB.UI.Data.Transfer;
 
@@ -46,7 +47,7 @@ internal static class RelationList
     }
 
     /// <summary>Reports whether an entry is in a schema.</summary>
-    /// <param name="session">Source of the entry. The name of a MySQL source is its default database.</param>
+    /// <param name="session">Source of the entry. The database of a MySQL source is its default schema.</param>
     /// <param name="item">Table or view.</param>
     /// <param name="schema">Schema, an attached database that stands for its default schema, or null for the default one.</param>
     /// <returns>Whether the entry is there.</returns>
@@ -64,7 +65,7 @@ internal static class RelationList
         }
 
         var named = schema ?? item.Schema;
-        return (schema is null || item.Schema is null) && (Array.IndexOf(DefaultSchemas, named) >= 0 || named == session.Name);
+        return (schema is null || item.Schema is null) && (Array.IndexOf(DefaultSchemas, named) >= 0 || (session.Dialect == SqlDialects.MySql && ProviderSession.IsNamedLikeDatabase(session, named)));
     }
 
     /// <summary>

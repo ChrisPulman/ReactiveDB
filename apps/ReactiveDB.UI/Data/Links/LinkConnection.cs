@@ -2,7 +2,9 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 
@@ -133,8 +135,7 @@ internal sealed class LinkConnection(LinkTarget target, LinkIdentity identity) :
         }
         catch (IOException error) when (error is not EndOfStreamException || operation != LinkProtocol.ListOperation)
         {
-            const string reasons = "It may be expired, withdrawn, unknown to the server or meant for another purpose. Ask the owner of the database for a new invitation.";
-            throw new AuthenticationException($"{target.Name} refused the client certificate. {reasons}", error);
+            throw Refusal(error);
         }
     }
 
@@ -165,7 +166,7 @@ internal sealed class LinkConnection(LinkTarget target, LinkIdentity identity) :
             waiting.CancelAfter(TimeSpan.FromSeconds(seconds));
             try
             {
-                await socket.ConnectAsync(target.Hosts[_host], target.Port, waiting.Token).ConfigureAwait(false);
+                await AttachAsync(socket, target.Hosts[_host], waiting.Token).ConfigureAwait(false);
                 return socket;
             }
             catch (Exception error) when (!cancellationToken.IsCancellationRequested && error is SocketException or NotSupportedException or OperationCanceledException)
@@ -193,6 +194,25 @@ internal sealed class LinkConnection(LinkTarget target, LinkIdentity identity) :
         throw new IOException($"{target.Addresses()} cannot be reached. Check that the database is shared now, the address and port, and the firewall of that computer. {detail}", failure);
     }
 
+    /// <summary>Connects a socket to a host. On this computer, the address on which databases are shared comes first, because Windows waits two seconds at one where nothing listens.</summary>
+    /// <param name="socket">Socket.</param>
+    /// <param name="host">Name or address.</param>
+    /// <param name="cancellationToken">Stops the attempt.</param>
+    /// <returns>Completion when it is connected.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private ValueTask AttachAsync(Socket socket, string host, CancellationToken cancellationToken) => host.Equals(LinkAddresses.Localhost, StringComparison.OrdinalIgnoreCase)
+        ? socket.ConnectAsync([LinkAddresses.OnlyThisComputer, IPAddress.IPv6Loopback], target.Port, cancellationToken)
+        : socket.ConnectAsync(host, target.Port, cancellationToken);
+
+    /// <summary>Explains that the server does not accept this client.</summary>
+    /// <param name="error">Error of the connection.</param>
+    /// <returns>The error to throw.</returns>
+    private AuthenticationException Refusal(Exception error)
+    {
+        const string reasons = "It may be expired, withdrawn, unknown to the server or meant for another purpose. Ask the owner of the database for a new invitation.";
+        return new($"{target.Name} refused the client certificate. {reasons} {error.GetBaseException().Message}", error);
+    }
+
     /// <summary>Proves both identities on a connected socket.</summary>
     /// <typeparam name="T">Encrypted connection.</typeparam>
     /// <param name="socket">Connected socket, closed after a failure.</param>
@@ -200,7 +220,7 @@ internal sealed class LinkConnection(LinkTarget target, LinkIdentity identity) :
     /// <param name="cancellationToken">Stops waiting.</param>
     /// <returns>The encrypted connection.</returns>
     /// <exception cref="IOException">The program at the address does not answer like a database link.</exception>
-    /// <exception cref="AuthenticationException">The identity of the server could not be verified.</exception>
+    /// <exception cref="AuthenticationException">The identity of the server could not be verified, or the server refused the client certificate.</exception>
     private async Task<T> SecureAsync<T>(Socket socket, Func<CancellationToken, Task<T>> connect, CancellationToken cancellationToken)
     {
         using var waiting = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -217,6 +237,13 @@ internal sealed class LinkConnection(LinkTarget target, LinkIdentity identity) :
         catch (AuthenticationException error)
         {
             socket.Dispose();
+            if (error.GetBaseException() is not AuthenticationException)
+            {
+                // The certificate of the server passed its check, so the other side ended the handshake.
+                // Up to TLS 1.2, which macOS uses, the server checks the client certificate before the handshake ends.
+                throw Refusal(error);
+            }
+
             var revocation = target.CheckRevocation ? ", and whether revocation can be checked" : string.Empty;
             var advice = $"If the owner has replaced the certificates, ask for a new invitation. Otherwise check the address and the certificate authority{revocation}.";
             throw new AuthenticationException($"The identity of {target.Name} could not be verified. {advice} {error.GetBaseException().Message}", error);

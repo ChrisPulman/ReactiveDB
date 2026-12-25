@@ -37,8 +37,8 @@ internal sealed class NativeChanges : IAsyncDisposable
     {
         _attachments = attachments;
         attachments.Changed += OnAttachmentsChanged;
-        var token = _closing.Token;
-        _watching.Add(Task.Run(() => WatchAsync(store, token)));
+        var (token, version) = (_closing.Token, store.Current.Version);
+        _watching.Add(Task.Run(() => WatchAsync(store, version, token)));
     }
 
     /// <summary>Gets the committed versions.</summary>
@@ -73,23 +73,29 @@ internal sealed class NativeChanges : IAsyncDisposable
 
     /// <summary>Publishes the commits of one database until it closes.</summary>
     /// <param name="store">Database to watch.</param>
+    /// <param name="known">Version that is not reported, because nothing changed yet, or null.</param>
     /// <param name="cancellationToken">Stops watching.</param>
     /// <returns>The watcher.</returns>
-    private async Task WatchAsync(NativeStore store, CancellationToken cancellationToken)
+    private async Task WatchAsync(NativeStore store, long? known, CancellationToken cancellationToken)
     {
         try
         {
             await foreach (var snapshot in store.WatchAsync(cancellationToken).ConfigureAwait(false))
             {
+                if (snapshot.Version == known)
+                {
+                    continue;
+                }
+
                 lock (_gate)
                 {
                     _signal.OnNext(snapshot.Version);
                 }
             }
         }
-        catch (OperationCanceledException)
+        catch (Exception error) when (error is OperationCanceledException or ObjectDisposedException)
         {
-            // The database was detached or the session is closing.
+            // The database was detached or the session is closing. Either can happen before a watcher on a busy computer starts.
         }
     }
 
@@ -123,7 +129,7 @@ internal sealed class NativeChanges : IAsyncDisposable
                 var stop = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token);
                 _attached.Add(attachment, stop);
                 var token = stop.Token;
-                _watching.Add(Task.Run(() => WatchAsync(attachment.Store, token)));
+                _watching.Add(Task.Run(() => WatchAsync(attachment.Store, null, token)));
             }
         }
     }

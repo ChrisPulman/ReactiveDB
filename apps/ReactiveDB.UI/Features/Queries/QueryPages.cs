@@ -22,6 +22,9 @@ internal sealed class QueryPages
     /// <summary>Waits until typing pauses.</summary>
     private readonly DispatcherTimer _saving = new() { Interval = SaveDelay };
 
+    /// <summary>Stored editors that belong to this window.</summary>
+    private readonly List<SavedEditor> _own = [];
+
     /// <summary>Number of opened editors.</summary>
     private int _opened;
 
@@ -51,6 +54,11 @@ internal sealed class QueryPages
         shell.OpenEditor = (session, sql, title) => pages.Open(session, sql, title);
         _ = shell.Sources.Added.Subscribe(pages.Restore);
         _ = shell.Closing.Subscribe(_ => pages.Store());
+        shell.Sources.Closing.Add(_ =>
+        {
+            pages.Store();
+            return Task.FromResult(true);
+        });
         return pages;
     }
 
@@ -116,24 +124,26 @@ internal sealed class QueryPages
         return Open(session, sql, title);
     }
 
-    /// <summary>Joins the changed editors of open sources with the stored ones of other sources.</summary>
+    /// <summary>Replaces the stored editors that this window knows. Editors that another window stored stay.</summary>
     /// <param name="settings">Stored preferences.</param>
-    /// <param name="sources">Locations of the open sources.</param>
+    /// <param name="own">Editors of open sources that this window stored or restored.</param>
     /// <param name="opened">Changed editors of the open sources.</param>
     /// <returns>The editors to store.</returns>
-    private static List<SavedEditor> Merge(Settings settings, HashSet<string> sources, List<SavedEditor> opened)
+    private static List<SavedEditor> Merge(Settings settings, List<SavedEditor> own, List<SavedEditor> opened)
     {
-        List<SavedEditor> editors = [];
         if (!settings.RestoreEditors)
         {
-            return editors;
+            return [];
         }
 
-        foreach (var editor in settings.Editors ?? [])
+        List<SavedEditor> editors = [.. settings.Editors ?? []];
+        foreach (var editor in own)
         {
-            if (!sources.Contains(editor.Location))
+            // The query of an editor is another object after the preferences were read from the file.
+            var index = editors.FindIndex(stored => (stored.Location, stored.Title, stored.Sql) == (editor.Location, editor.Title, editor.Sql));
+            if (index >= 0)
             {
-                editors.Add(editor);
+                editors.RemoveAt(index);
             }
         }
 
@@ -170,6 +180,7 @@ internal sealed class QueryPages
             return;
         }
 
+        _ = _own.RemoveAll(editor => editor.Location == session.Location);
         foreach (var editor in _shell.Settings.State.Value.Editors ?? [])
         {
             if (editor.Location != session.Location)
@@ -181,10 +192,11 @@ internal sealed class QueryPages
             page.File = editor.File;
             page.Stored = editor.Query;
             page.MarkChanged();
+            _own.Add(editor);
         }
     }
 
-    /// <summary>Stores the changed editors of open sources and keeps those of closed ones.</summary>
+    /// <summary>Stores the changed editors of open sources and keeps those of closed ones and of other windows.</summary>
     private void Store()
     {
         _saving.Stop();
@@ -197,11 +209,15 @@ internal sealed class QueryPages
         }
 
         var stored = _shell.Settings.State.Value;
-        if (!Merge(stored, sources, opened).SequenceEqual(stored.Editors ?? []))
+        var own = _own.FindAll(editor => sources.Contains(editor.Location));
+        if (!Merge(stored, own, opened).SequenceEqual(stored.Editors ?? []))
         {
-            // Another window can have stored editors of other sources since then.
-            _shell.Settings.Update(current => current with { Editors = Merge(current, sources, opened) });
+            // Another window can have stored editors since then.
+            _shell.Settings.Update(current => current with { Editors = Merge(current, own, opened) });
         }
+
+        _ = _own.RemoveAll(editor => sources.Contains(editor.Location));
+        _own.AddRange(opened);
     }
 
     /// <summary>Lists the changed editors of open sources.</summary>
@@ -210,7 +226,7 @@ internal sealed class QueryPages
     {
         foreach (var page in _shell.Pages.Items)
         {
-            if (page is QueryPage { Title.Value: { IsChanged: true } title } query && !SourceList.IsMemory(query.Session))
+            if (page is QueryPage { Title.Value: { IsChanged: true } title } query && _shell.Sources.IsOpen(query.Session) && !SourceList.IsMemory(query.Session))
             {
                 editors.Add(new(query.Session.Location, title.Text, query.Sql, query.File, query.Stored));
             }

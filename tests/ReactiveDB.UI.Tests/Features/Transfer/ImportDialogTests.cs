@@ -56,9 +56,8 @@ public sealed class ImportDialogTests
     /// <returns>Completion of the test.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task NewTableIsCreated() => Interface.RunAsync(static async view =>
+    public Task NewTableIsCreated() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var path = directory.File("cities 2026.csv");
         await File.WriteAllTextAsync(path, "id;city;people\n1;Bern;134000\n2;Zug;x\n3;Chur;38000\n");
         var (session, command) = await OpenAsync(view, null);
@@ -92,10 +91,9 @@ public sealed class ImportDialogTests
     /// <returns>Completion of the test.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task LongNamesStayOnOneLine() => Interface.RunAsync(static async view =>
+    public Task LongNamesStayOnOneLine() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
         const string name = "The name of this column is so long that it does not fit into the list, however wide the window is and whatever the size of the letters";
-        using var directory = new TemporaryDirectory();
         var path = directory.File("long.csv");
         await File.WriteAllTextAsync(path, $"id;{name}\n1;Bern\n");
         var (_, command) = await OpenAsync(view, null);
@@ -166,10 +164,9 @@ public sealed class ImportDialogTests
     /// <returns>Completion of the test.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task LatestInputIsShown() => Interface.RunAsync(static async view =>
+    public Task LatestInputIsShown() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
         const string firstName = "Name for first";
-        using var directory = new TemporaryDirectory();
         var path = directory.File("towns.csv");
         await File.WriteAllTextAsync(path, "id,city\n1,Bern\n");
         var (_, command) = await OpenAsync(view, null);
@@ -202,9 +199,8 @@ public sealed class ImportDialogTests
     /// <returns>Completion of the test.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task TableOfTheSchemaOpens() => Interface.RunAsync(static async view =>
+    public Task TableOfTheSchemaOpens() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var path = directory.File("items.csv");
         await File.WriteAllTextAsync(path, "id,city\n1,Bern\n");
         var (session, command) = await OpenAsync(view, null);
@@ -221,9 +217,8 @@ public sealed class ImportDialogTests
     /// <returns>Completion of the test.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task DroppedFileIsImported() => Interface.RunAsync(static async view =>
+    public Task DroppedFileIsImported() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var path = directory.File("dropped.csv");
         await File.WriteAllTextAsync(path, "id,name\n1,one\n");
         var shell = view.Shell;

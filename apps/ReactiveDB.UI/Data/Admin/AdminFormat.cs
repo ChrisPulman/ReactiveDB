@@ -7,7 +7,7 @@ namespace ReactiveDB.UI.Data.Admin;
 /// <summary>How a value of an administration list is shown. Lists keep and sort the original values.</summary>
 internal enum AdminFormat
 {
-    /// <summary>Text or a plain number.</summary>
+    /// <summary>Text or a number that says how many.</summary>
     Text = 0,
 
     /// <summary>A number of bytes.</summary>
@@ -24,4 +24,7 @@ internal enum AdminFormat
 
     /// <summary>A yes or no answer.</summary>
     YesNo = 5,
+
+    /// <summary>Text or a number that names something, such as a session, which has no separators.</summary>
+    Id = 6,
 }

@@ -109,6 +109,13 @@ internal sealed class TaskPage : IPage, IRowsOwner
         Title = new(new(task.Title, source.Session.Name));
         _answer = AnswerView.Create(source.Session, shell.ResultPanes, shell.Work, PreviewRows);
         _layout = AskLayout.Create(("Choices", _choices), (task.Changes ? "Preview" : "Answer", _answer), "task", shell.Settings);
+
+        // Whoever checks a change compares the exact values.
+        if (task.Changes)
+        {
+            _answer.Results.Grid.Moments.Writer = null;
+        }
+
         _change = Build.Action(task.Title, "Show what will happen and ask before anything changes", () => _ = ChangeAsync());
         _undo = Build.Action("Undo", "Return the changed rows to their earlier values", () => _ = UndoAsync());
         _saveView = Build.Action("Save as view", "Keep the query in the database, where it can be used like a table", () => _ = SaveViewAsync());

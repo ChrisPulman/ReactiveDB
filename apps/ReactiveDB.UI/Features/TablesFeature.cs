@@ -31,7 +31,7 @@ internal static class TablesFeature
             Requirement = "Select a table or view first.",
             Places = CommandPlaces.RelationMenu | CommandPlaces.Activate,
         },
-        new AppCommand("open-source", "Overview", CommandGroup.Open, static target => target.Shell.OpenSource(target.Source))
+        new AppCommand("open-source", "Overview", CommandGroup.Open, static target => target.Shell.OpenSource(target.Source)?.GoFirst())
         {
             Tip = "Show the size, health and activity of this source",
             NeedsSource = true,

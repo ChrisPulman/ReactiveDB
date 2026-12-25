@@ -324,13 +324,16 @@ internal sealed class ProfileView : DockPanel, IDisposable
             return;
         }
 
-        progress.Report(new("Counting the rows"));
+        progress.Report(new("counting the rows"));
         var total = await Task.Run(() => ProfileReader.CountAsync(target, token), token);
         _scope.Text = $"First look at {received:N0} of {StatusText.Rows(total)}";
         if (total <= AutomaticRows)
         {
             await CompleteAsync(progress, token);
+            return;
         }
+
+        _work.Text = Limit(target);
     });
 
     /// <summary>Calculates the numbers for every row.</summary>

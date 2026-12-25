@@ -92,7 +92,7 @@ internal static class FilesFeature
         {
             Order = First,
             NeedsSource = true,
-            Tip = "Change the delimiter, header, types, encoding and other ways to read this text file",
+            Tip = "Change the character between fields, the column names, the types, the encoding and other ways to read this text file",
             TitleFor = static target => FileEntries.Relation(target) is { Origin.Kind: FileKind.Json } ? "JSON options…" : "Text options…",
             Applies = static target => FileEntries.Relation(target) is { } relation && (relation.Text is not null || relation.Origin is { Kind: FileKind.Json, Group: null }),
             Accepts = IsFiles,
@@ -175,7 +175,7 @@ internal static class FilesFeature
         new AppCommand(RemoveEntry, "Remove from list", CommandGroup.Close, FileEntries.RemoveAsync)
         {
             NeedsSource = true,
-            Tip = "Take this entry out of the list. The files stay as they are",
+            Tip = "Take this entry out of the explorer. The files stay as they are",
             Applies = static target => FileEntries.Relation(target) is { Origin.IsAdded: true },
             Accepts = IsFiles,
             Places = CommandPlaces.RelationMenu,

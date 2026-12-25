@@ -27,7 +27,9 @@ internal sealed class QuestionStore
             ? null
             : new(
                 Path.Combine(folder, FileName),
-                static json => JsonSerializer.Deserialize(json, SavedQuestionsJson.Default.SavedQuestionArray),
+                static json => [.. StoredEntries.Complete(
+                    JsonSerializer.Deserialize(json, SavedQuestionsJson.Default.SavedQuestionArray),
+                    static item => item is { Name.Length: > 0, Source: not null, Location: not null, Question.Tables: not null })],
                 static items => JsonSerializer.SerializeToUtf8Bytes(items, SavedQuestionsJson.Default.SavedQuestionArray));
         Items = _file?.TryRead(out var items) is true && items is not null ? items : [];
     }

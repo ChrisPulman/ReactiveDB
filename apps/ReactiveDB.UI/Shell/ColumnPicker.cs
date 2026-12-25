@@ -94,20 +94,27 @@ internal sealed class ColumnPicker : UserControl
         return picker;
     }
 
-    /// <summary>Replaces the offered columns. Columns that are still offered keep their state.</summary>
+    /// <summary>Replaces the offered columns. Columns that are still offered keep their state, and the list keeps its row and the keyboard.</summary>
     /// <param name="choices">Columns.</param>
     internal void Offer(IReadOnlyList<FormChoice> choices)
     {
-        var states = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var known = new Dictionary<string, ColumnEntry>(StringComparer.Ordinal);
         foreach (var entry in _all)
         {
-            states[entry.Name] = entry.IsChecked;
+            known[entry.Name] = entry;
         }
 
+        if (choices.Count != 0 && IsSame(known, choices))
+        {
+            return;
+        }
+
+        // Replaced rows lose the keyboard at once.
+        var (focused, current) = (FocusFinder.IsWithin(_list), (_list.SelectedItem as ColumnEntry)?.Name);
         _all.Clear();
         foreach (var choice in choices)
         {
-            _all.Add(new(choice.Text, choice.Detail, states.GetValueOrDefault(choice.Text, choice.IsChecked)));
+            _all.Add(new(choice.Text, choice.Detail, known.TryGetValue(choice.Text, out var entry) ? entry.IsChecked : choice.IsChecked));
         }
 
         _search.IsVisible = _all.Count > SearchedColumns;
@@ -117,16 +124,53 @@ internal sealed class ColumnPicker : UserControl
 
         // The dialog keeps its size while the list becomes shorter.
         _list.MinHeight = _search.IsVisible ? ListHeight : 0;
-        List();
+        List(current);
+        if (focused && _entries.Count != 0)
+        {
+            FocusRow(_list.SelectedIndex);
+        }
+    }
+
+    /// <summary>Reports whether columns are offered already.</summary>
+    /// <param name="known">Offered columns by name.</param>
+    /// <param name="choices">Columns.</param>
+    /// <returns>Whether the list can stay as it is.</returns>
+    private static bool IsSame(Dictionary<string, ColumnEntry> known, IReadOnlyList<FormChoice> choices)
+    {
+        foreach (var choice in choices)
+        {
+            if (!known.TryGetValue(choice.Text, out var entry) || entry.Detail != choice.Detail)
+            {
+                return false;
+            }
+        }
+
+        return choices.Count == known.Count;
     }
 
     /// <summary>Lists the columns that contain the search text.</summary>
-    private void List()
+    /// <param name="current">Column of the row that is selected when it is listed, or null for the first one.</param>
+    private void List(string? current = null)
     {
         var text = _search.IsVisible ? _search.Text?.Trim() ?? string.Empty : string.Empty;
         _entries.Clear();
         _entries.AddRange(_all.FindAll(entry => entry.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase)));
-        _list.SelectedIndex = _entries.Count == 0 ? -1 : 0;
+        var row = _entries.Count == 0 ? -1 : 0;
+        for (var index = 1; index < _entries.Count && current is not null; index++)
+        {
+            row = _entries[index].Name == current ? index : row;
+        }
+
+        _list.SelectedIndex = row;
+    }
+
+    /// <summary>Moves the keyboard to a row.</summary>
+    /// <param name="row">Position in the list.</param>
+    private void FocusRow(int row)
+    {
+        _list.ScrollIntoView(row);
+        UpdateLayout();
+        _ = _list.ContainerFromIndex(row)?.Focus();
     }
 
     /// <summary>Moves from the search text into the list.</summary>
@@ -215,14 +259,10 @@ internal sealed class ColumnPicker : UserControl
         _list.ItemsSource = _entries;
         _list.SelectedIndex = selected;
         _changed();
-        if (!focused || selected < 0)
+        if (focused && selected >= 0)
         {
-            return;
+            FocusRow(selected);
         }
-
-        _list.ScrollIntoView(selected);
-        UpdateLayout();
-        _ = _list.ContainerFromIndex(selected)?.Focus();
     }
 
     /// <summary>Selects and moves columns with the keyboard, and lets Enter submit the form.</summary>

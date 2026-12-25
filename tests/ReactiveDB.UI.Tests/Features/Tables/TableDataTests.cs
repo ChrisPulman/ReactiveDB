@@ -35,6 +35,9 @@ public sealed class TableDataTests
     /// <summary>People who live in Paris.</summary>
     private const string Parisians = "Bob Cleo";
 
+    /// <summary>Condition of the rows.</summary>
+    private const string Condition = "id is 3";
+
     /// <summary>Button that opens the list of columns.</summary>
     private const string ColumnsButton = "Columns…";
 
@@ -129,7 +132,7 @@ public sealed class TableDataTests
         await Assert.That((Interface.Focused(page.View) as TextBox)?.Text).IsEqualTo("3");
         page.Press(PhysicalKey.Enter);
         await page.SettleAsync();
-        await Assert.That(page.Chips()).IsEqualTo("id is 3");
+        await Assert.That(page.Chips()).IsEqualTo(Condition);
         await Assert.That(page.Texts(Name)).IsEqualTo("Cleo");
         await Assert.That(page.Layout.Status.Text).IsEqualTo("1 row found");
         await Assert.That(Interface.Focused(page.View)).IsSameReferenceAs(page.Grid);
@@ -138,6 +141,27 @@ public sealed class TableDataTests
         await page.SettleAsync();
         await Assert.That(page.Texts(Name)).IsEqualTo(Everybody);
         await Assert.That(Interface.Find<FilterBar>(page.View, static bar => !bar.IsVisible)).IsNotNull();
+    });
+
+    /// <summary>Escape in a condition returns to the condition that was changed, and to the rows from a new one.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task EscapeReturnsToTheCondition() => TablePage.RunAsync(People, Table, static async page =>
+    {
+        page.Select(0, "id");
+        page.Press(PhysicalKey.L, RawInputModifiers.Control);
+        page.Press(PhysicalKey.Escape);
+        await Assert.That(Interface.Focused(page.View)).IsSameReferenceAs(page.Grid);
+        page.Press(PhysicalKey.L, RawInputModifiers.Control);
+        page.Type("3");
+        page.Press(PhysicalKey.Enter);
+        await page.SettleAsync();
+        page.Click(Condition);
+        await Interface.UntilAsync(() => Interface.Focused(page.View) is TextBox);
+        page.Press(PhysicalKey.Escape);
+        await Assert.That(Avalonia.Automation.AutomationProperties.GetName(Interface.Focused(page.View)!)).IsEqualTo(Condition);
+        await Assert.That(page.Chips()).IsEqualTo(Condition);
     });
 
     /// <summary>A click on the column of a condition lists every column, typed text narrows the list, and Enter takes the chosen one.</summary>

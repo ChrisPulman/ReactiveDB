@@ -12,8 +12,10 @@ using ReactiveDB.UI.Platform;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State.Sources;
 using ReactiveDB.UI.Tests.Data;
+using ReactiveDB.UI.Tests.Features.Transfer;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
+using ReactiveDB.UI.Views.Sources;
 
 namespace ReactiveDB.UI.Tests.Features.Sources;
 
@@ -87,6 +89,25 @@ public sealed class ConnectionTests
         await connecting;
     });
 
+    /// <summary>The help below the fields is about the chosen database system only.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task HelpIsAboutTheChosenSystem() => Interface.RunAsync(static async view =>
+    {
+        const string user = "the database with the name of the user is opened";
+        var connecting = view.Shell.Commands.RunAsync(Connect);
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        FormKeys.Choose(view, "Database type", "PostgreSQL");
+        await Interface.UntilAsync(() => HasText(view, user));
+        FormKeys.Choose(view, "Database type", "MySQL");
+        await Interface.UntilAsync(() => !HasText(view, user));
+        await Assert.That(HasText(view, "Open the list to see the databases of the server.")).IsTrue();
+        await Assert.That(HasText(view, "SQL Server then")).IsFalse();
+        Interface.Press(view, PhysicalKey.Escape);
+        await connecting;
+    });
+
     /// <summary>A failed test stays in the form and does not open a source.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -98,7 +119,7 @@ public sealed class ConnectionTests
         Fill(view, Server, "127.0.0.1");
         Fill(view, "Port", "1");
         Interface.Click(Button(view, Test));
-        await Interface.UntilAsync(() => Button(view, Test).IsEffectivelyVisible && HasText(view, "The server cannot be reached."));
+        await Interface.UntilAsync(() => HasText(view, "The server cannot be reached.") && Button(view, Test).IsEffectivelyVisible);
         await Assert.That(view.Shell.Dialogs.IsOpen).IsTrue();
         await Assert.That(view.Shell.Sources.Items).IsEmpty();
 
@@ -113,9 +134,8 @@ public sealed class ConnectionTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task SqliteFileIsCreatedAndProtected() => Interface.RunAsync(static async view =>
+    public Task SqliteFileIsCreatedAndProtected() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var path = directory.File("shop.sqlite");
         await OpenFileAsync(view, path, CreatesFile);
         _ = await SessionReader.TextAsync(view.Shell.Sources.Items[0], "CREATE TABLE items(id INTEGER)");
@@ -131,9 +151,8 @@ public sealed class ConnectionTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task TestDoesNotCreateTheFile() => Interface.RunAsync(static async view =>
+    public Task TestDoesNotCreateTheFile() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var path = directory.File("new.sqlite");
         var connecting = view.Shell.Commands.RunAsync(Connect);
         await FillFileAsync(view, path, CreatesFile);
@@ -200,6 +219,7 @@ public sealed class ConnectionTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public async Task SavedConnectionsAreManaged()
     {
+        const string last = "Zoo";
         using var directory = new TemporaryDirectory();
         var memory = new SourceMemory(directory.Path);
         memory.SaveConnection(new("Work", Servers.PostgreSql, Host, 1, "shop", "ann"), null);
@@ -217,18 +237,21 @@ public sealed class ConnectionTests
             Fill(view, Server, OtherHost);
             Interface.Press(view, PhysicalKey.Enter);
             await Interface.UntilAsync(() => HasText(view, OtherHost));
+            await Assert.That(Interface.Find<ChoiceList>(view).Selected!.Title).IsEqualTo(Copy);
+            Interface.Press(view, PhysicalKey.ArrowUp);
             Interface.Click(Button(view, "Edit…"));
             await Interface.UntilAsync(() => HasText(view, "Edit Work"));
             Fill(view, Name, Copy);
             Interface.Press(view, PhysicalKey.Enter);
             await Interface.UntilAsync(() => HasText(view, "Another connection is saved as Work copy"));
-            Fill(view, Name, Renamed);
+            Fill(view, Name, last);
             Interface.Press(view, PhysicalKey.Enter);
-            await Interface.UntilAsync(() => HasText(view, Renamed));
+            await Interface.UntilAsync(() => HasText(view, last));
+            await Assert.That(Interface.Find<ChoiceList>(view).Selected!.Title).IsEqualTo(last);
             Interface.Click(Button(view, "Remove"));
             await Interface.UntilAsync(() => HasText(view, "The server and its data stay."));
-            Interface.Click(Button(view, "Remove Office"));
-            await Interface.UntilAsync(() => HasText(view, "Choose a connection.") && !HasText(view, Renamed));
+            Interface.Click(Button(view, $"Remove {last}"));
+            await Interface.UntilAsync(() => HasText(view, "Choose a connection.") && !HasText(view, last));
             Interface.Press(view, PhysicalKey.Escape);
             await managing;
         });

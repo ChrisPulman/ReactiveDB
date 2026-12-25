@@ -22,9 +22,8 @@ public sealed class ShareRecoveryTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task ForgetsClientWithoutFile() => Interface.RunAsync(static async view =>
+    public Task ForgetsClientWithoutFile() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var folder = directory.File("missing");
         var window = new LinkWindow(view);
         await window.ShareAsync(await window.AddShopAsync());

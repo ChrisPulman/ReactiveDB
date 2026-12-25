@@ -68,6 +68,21 @@ public sealed class ReportSectionTests
         });
     }
 
+    /// <summary>The command 'Overview' returns to the overview when the page of the source shows another section.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task OverviewCommandShowsTheOverview()
+    {
+        using var directory = new TemporaryDirectory();
+        await Interface.RunAsync(async view =>
+        {
+            var session = await AdminPage.CreateAsync(view.Shell, directory.File(Shop));
+            _ = await AdminPage.OpenAsync(view, session, AdminSections.Settings);
+            await view.Shell.Commands.RunAsync("open-source", new(view.Shell, session));
+            await Assert.That((view.Shell.Pages.Current as SectionPage)?.CurrentId).IsEqualTo(SectionIds.Overview);
+        });
+    }
+
     /// <summary>Work that ends before the interface has shown its start still updates a list.</summary>
     /// <returns>Test completion.</returns>
     [Test]

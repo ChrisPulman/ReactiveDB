@@ -91,7 +91,7 @@ internal static class NativeReports
 
         return new(
             [
-                new(AdminNames.Name), new("Read-only", AdminFormat.YesNo), new(AdminNames.Version), new("File", AdminFormat.Size), new("Change log", AdminFormat.Size),
+                new(AdminNames.Name), new("Read-only", AdminFormat.YesNo), new(AdminNames.Version, AdminFormat.Id), new("File", AdminFormat.Size), new("Change log", AdminFormat.Size),
                 new("Commits in the log"), new(AdminNames.Path),
             ],
             [.. rows]);
@@ -113,7 +113,7 @@ internal static class NativeReports
             rows[index] = [version.Version, version.Saved, version.Bytes, version.IsBase ? BaseVersion : "Change"];
         }
 
-        return new([new(AdminNames.Version), new(AdminNames.Saved, AdminFormat.Time), new(AdminNames.Size, AdminFormat.Size), new(AdminNames.Kind)], rows);
+        return new([new(AdminNames.Version, AdminFormat.Id), new(AdminNames.Saved, AdminFormat.Time), new(AdminNames.Size, AdminFormat.Size), new(AdminNames.Kind)], rows);
     }
 
     /// <summary>Lists the snapshots that the user took.</summary>
@@ -128,7 +128,7 @@ internal static class NativeReports
             rows.Add([pin.Name, pin.Created, pin.Snapshot.Version, current - pin.Snapshot.Version]);
         }
 
-        return new([new(AdminNames.Name), new("Taken", AdminFormat.Time), new(AdminNames.Version), new("Commits since then")], [.. rows]);
+        return new([new(AdminNames.Name), new("Taken", AdminFormat.Time), new(AdminNames.Version, AdminFormat.Id), new("Commits since then")], [.. rows]);
     }
 
     /// <summary>Compares two states of a database table by table.</summary>

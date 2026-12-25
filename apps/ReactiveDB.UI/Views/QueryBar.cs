@@ -44,7 +44,7 @@ internal sealed class QueryBar : WrapPanel
         LineSpacing = Build.Gap;
         _run = Build.Action("Run", "Run the selection or the whole script (F5)", view.Run);
         _run.Classes.Add("accent");
-        _statement = Build.Action("Run statement", "Run the statement at the caret (Ctrl+Enter). Its lines are marked beside the numbers.", () => _ = view.RunStatementAsync());
+        _statement = Build.Action("Run statement", "Run the statement at the cursor (Ctrl+Enter). Its lines are marked beside the numbers.", () => _ = view.RunStatementAsync());
         _cancel = Build.Action("Cancel", "Stop the running query (Esc)", view.Cancel);
         Children.AddRange([_run, _statement, _cancel, CreateLimit(view), Build.Action("Export…", "Save every row of this query to a file", () => actions.Export(view))]);
         if (view.Session.CanImport)

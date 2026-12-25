@@ -25,6 +25,7 @@ internal static class FormDialog
         };
         using var form = FormView.Create(spec, shell.Files, edit);
         view = form;
+        form.Corrected = shell.Dialogs.ClearFailure;
         FormValues? values = null;
         var options = new DialogOptions { IsWide = spec.IsWide, IsDanger = spec.IsDanger, Start = spec.Start.Length == 0 ? null : () => form.Focus(spec.Start) };
         var done = await shell.Dialogs.ShowAsync(
@@ -33,6 +34,7 @@ internal static class FormDialog
             spec.Action,
             async (progress, token) =>
             {
+                await view.WhenLoadedAsync(token);
                 values = Read(view, spec);
                 if (spec.Submit is { } submit)
                 {

@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using ReactiveDB.UI.Data.Native;
+using ReactiveDB.UI.State.Code;
 
 namespace ReactiveDB.UI.State;
 
@@ -19,8 +20,9 @@ internal static class RunText
     /// <summary>Describes a finished script.</summary>
     /// <param name="run">Execution.</param>
     /// <param name="inTransaction">Whether a transaction is still open.</param>
+    /// <param name="syntax">Language of the script, or null when every statement has its own outcome.</param>
     /// <returns>Status text.</returns>
-    internal static string Outcome(QueryRun run, bool inTransaction = false)
+    internal static string Outcome(QueryRun run, bool inTransaction = false, CodeSyntax? syntax = null)
     {
         var time = StatusText.Duration(run.Elapsed);
         return run.Phase.Value switch
@@ -28,7 +30,7 @@ internal static class RunText
             RunPhase.Failed => $"Failed after {time}{Undone(run, inTransaction)}",
             RunPhase.Canceled when run.Rows is { } rows => $"Canceled after {time}, {StatusText.Rows(rows.Count)} received{Undone(run, inTransaction)}",
             RunPhase.Canceled => $"Canceled after {time}{Undone(run, inTransaction)}",
-            _ => Completed(run),
+            _ => Completed(run, syntax),
         };
     }
 
@@ -50,14 +52,15 @@ internal static class RunText
 
     /// <summary>Describes a script that ended normally.</summary>
     /// <param name="run">Execution.</param>
+    /// <param name="syntax">Language of the script, or null when every statement has its own outcome.</param>
     /// <returns>Status text.</returns>
-    private static string Completed(QueryRun run)
+    private static string Completed(QueryRun run, CodeSyntax? syntax)
     {
         if (run.Outcomes is not [var single])
         {
             return run.Outcomes.Count == 0
                 ? $"Done in {StatusText.Duration(run.Elapsed)}"
-                : $"{StatusText.Count(run.Outcomes.Count, "statement")} in {StatusText.Duration(run.Elapsed)}{Changed(run)}{Storage(run)}";
+                : $"{StatusText.Count(Statements(run, syntax), "statement")} in {StatusText.Duration(run.Elapsed)}{Changed(run)}{Storage(run)}";
         }
 
         if (single.Rows is not { } rows)
@@ -72,6 +75,24 @@ internal static class RunText
 
         var text = $"{StatusText.Rows(rows.Count, run.Elapsed)}{Storage(run)}";
         return single.Truncated ? $"First {text}. More are available: raise the limit or export." : text;
+    }
+
+    /// <summary>Counts the statements of a script. A server that receives several at once does not report each of them.</summary>
+    /// <param name="run">Execution.</param>
+    /// <param name="syntax">Language of the script, or null when every statement has its own outcome.</param>
+    /// <returns>Number of statements.</returns>
+    private static int Statements(QueryRun run, CodeSyntax? syntax)
+    {
+        var outcomes = run.Outcomes;
+        for (var index = 1; syntax is not null && index < outcomes.Count; index++)
+        {
+            if (ReferenceEquals(outcomes[index].Sql, outcomes[index - 1].Sql))
+            {
+                return CodeStatements.Split(syntax, run.Sql).Count;
+            }
+        }
+
+        return outcomes.Count;
     }
 
     /// <summary>Counts the rows that a script changed.</summary>

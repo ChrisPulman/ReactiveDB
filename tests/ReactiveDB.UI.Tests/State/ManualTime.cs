@@ -27,6 +27,9 @@ internal sealed class ManualTime : TimeProvider
     /// <inheritdoc/>
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
+    /// <summary>Gets the time until the timer runs, or null when it is not active.</summary>
+    internal TimeSpan? Due => _isActive ? TimeSpan.FromTicks(_due - _now) : null;
+
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public override long GetTimestamp() => _now;

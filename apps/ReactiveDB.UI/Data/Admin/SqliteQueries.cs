@@ -87,7 +87,7 @@ internal static class SqliteQueries
             UNION ALL SELECT 'secure_delete', secure_delete, 0, 'Whether deleted content is overwritten with zeros.' FROM pragma_secure_delete()
             """,
             new(AdminNames.Name),
-            new(AdminNames.Value),
+            new(AdminNames.Value, AdminFormat.Id),
             new(IsKept, AdminFormat.YesNo),
             new(AdminNames.Description))) { Extensions = new("SELECT compile_options FROM pragma_compile_options() ORDER BY 1", new AdminColumn("Feature")) };
 }

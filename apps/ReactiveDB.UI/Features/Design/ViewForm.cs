@@ -36,7 +36,7 @@ internal static class ViewForm
         {
             fields.Add(FormField.Check(StoredField, "Store the rows, and refresh them on request") with
             {
-                Help = "A materialized view answers quickly, but shows the rows of its latest refresh. To refresh it, run REFRESH MATERIALIZED VIEW with its name.",
+                Help = "A materialized view answers quickly, but shows the rows of its latest refresh. To refresh it, right-click it and select Refresh materialized view….",
             });
         }
 

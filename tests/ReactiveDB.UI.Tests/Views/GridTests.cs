@@ -124,7 +124,7 @@ public sealed class GridTests
         await GridWindow.RunAsync(rows, async window =>
         {
             var width = window.Grid.Columns.Width(1);
-            rows.Replace(Values(ManyRows));
+            rows.Replace([.. Values(1), [1, "a name that is longer than the heading in every font"]]);
             GridWindow.Draw();
             await Assert.That(window.Grid.Columns.Width(1)).IsGreaterThan(width);
             var edge = Edge(window, 0);

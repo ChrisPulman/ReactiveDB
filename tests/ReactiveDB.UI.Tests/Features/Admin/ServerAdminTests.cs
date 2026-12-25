@@ -194,8 +194,7 @@ public sealed class ServerAdminTests
             Interface.Press(view, PhysicalKey.A, RawInputModifiers.Control);
             Interface.Type(view, "42");
             Interface.Press(view, PhysicalKey.Enter);
-            await Interface.UntilAsync(() => !shell.Dialogs.IsOpen && !lists.IsLoading);
-            await Assert.That(lists.Rows[FindRow(lists, AdminNames.Name, "user_version")].Text(AdminNames.Value)).IsEqualTo("42");
+            await Interface.UntilAsync(() => !shell.Dialogs.IsOpen && !lists.IsLoading && lists.Rows[FindRow(lists, AdminNames.Name, "user_version")].Text(AdminNames.Value) == "42");
         });
     }
 
@@ -486,7 +485,7 @@ public sealed class ServerAdminTests
             await Assert.That(AdminPage.TextOf(view.Shell.Dialogs)).Contains("which blocks others?");
             Interface.Click(view.Shell.Dialogs, "End session");
             await Interface.UntilAsync(() => waiting.IsCompleted && !lists.IsLoading);
-            await Assert.That(view.Shell.Work.Latest.Value.Text).Contains("was ended");
+            await Interface.ReportsAsync(view.Shell.Work, "was ended");
         });
         await Assert.That((await waiting).Affected).IsEqualTo(1);
     }
@@ -520,7 +519,7 @@ public sealed class ServerAdminTests
             await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
             Interface.Click(view.Shell.Dialogs, "Cancel statement");
             await Interface.UntilAsync(() => waiting.IsCompleted && !lists.IsLoading);
-            await Assert.That(view.Shell.Work.Latest.Value.Text).Contains("was canceled");
+            await Interface.ReportsAsync(view.Shell.Work, "was canceled");
             _ = lists.Grid.Focus();
             for (var index = 0; index < lists.Rows.Count; index++)
             {

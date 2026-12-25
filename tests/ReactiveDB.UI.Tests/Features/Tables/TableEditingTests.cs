@@ -121,6 +121,25 @@ public sealed class TableEditingTests
         await Assert.That(page.Section.IsChanged).IsTrue();
     });
 
+    /// <summary>The form explains a wrong value below its field, so the bar above does not repeat it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task WrongValueIsExplainedOnce() => TablePage.RunAsync(Shop, Table, static async page =>
+    {
+        page.Select(1, Quantity);
+        page.Type("many");
+        page.Press(PhysicalKey.Enter);
+        page.Select(0, Name);
+        page.Select(1, Quantity);
+        await Interface.UntilAsync(() => page.Edits.Error.Length != 0);
+        page.Press(PhysicalKey.Enter, RawInputModifiers.Alt);
+        await Assert.That(page.Section.ShowsForm).IsTrue();
+        await Assert.That(page.Edits.Error).IsEmpty();
+        page.Press(PhysicalKey.Enter, RawInputModifiers.Alt);
+        await Interface.UntilAsync(() => page.Edits.Error.Length != 0);
+    });
+
     /// <summary>A new row starts at the first value that nobody else finds, Tab skips cells that keep their value, and an untouched last row is not stored.</summary>
     /// <returns>Test completion.</returns>
     [Test]

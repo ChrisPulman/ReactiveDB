@@ -146,7 +146,7 @@ internal static class ImportDialog
             ? $"{StatusText.Rows(result.Stored)} stored, {StatusText.Rows(result.Rejected)} left out. The first {result.Problems.Count:N0} are listed."
             : $"{StatusText.Rows(result.Stored)} stored, {StatusText.Rows(result.Rejected)} left out."));
         body.Children.Add(panel);
-        var copy = Build.Action("Copy list", "Copy the rows with their problems", () => _ = CopyAsync());
+        var copy = Build.Action("Copy list", "Copy the rows with their problems", () => CopyAsync().Watch());
         _ = await shell.Dialogs.ShowAsync("Rows that were left out", body, null, null, new DialogOptions { IsWide = true, StartsOnClose = true, Extra = [copy] });
 
         async Task CopyAsync()

@@ -22,6 +22,9 @@ internal static class TriggerForm
     /// <summary>Text of the title and the button for a new trigger.</summary>
     private const string Add = "Add trigger";
 
+    /// <summary>End of the detail of a function that a trigger can run.</summary>
+    private const string ReturnsTrigger = " returns trigger";
+
     /// <summary>Creates the form.</summary>
     /// <param name="session">Source.</param>
     /// <param name="table">Table or view.</param>
@@ -57,9 +60,9 @@ internal static class TriggerForm
         {
             IsRequired = true,
             Help = "PostgreSQL triggers run a function that returns \"trigger\". Create it first with New function.",
-            Load = async (_, token) => SqlList.Map(
-                await DesignCatalog.ProgramsAsync(session, table.Item, CatalogKind.Routine, token).ConfigureAwait(false),
-                routine => new FormChoice($"{session.Dialect.Column(routine.Schema ?? string.Empty)}.{session.Dialect.Column(routine.Name)}")),
+            Load = async (_, token) => Functions(
+                session.Dialect,
+                await DesignCatalog.ProgramsAsync(session, table.Item, CatalogKind.Routine, token).ConfigureAwait(false)),
         }
         : FormField.MultiLine(PartForms.TextField, "Statements") with
         {
@@ -67,6 +70,16 @@ internal static class TriggerForm
             Placeholder = "INSERT INTO log (message) VALUES ('changed')",
             Help = session.Dialect == SqlDialects.SqlServer ? "The rows are in the tables inserted and deleted." : "NEW and OLD are the row after and before the change.",
         };
+
+    /// <summary>Lists the functions that a trigger can run. The only one is chosen already.</summary>
+    /// <param name="dialect">Rules of the source.</param>
+    /// <param name="routines">Functions of the schema.</param>
+    /// <returns>The choices.</returns>
+    private static FormChoice[] Functions(ISqlDialect dialect, IReadOnlyList<CatalogItem> routines)
+    {
+        var functions = DesignEdits.Without(routines, static routine => routine.Detail?.EndsWith(ReturnsTrigger, StringComparison.Ordinal) is not true);
+        return SqlList.Map(functions, routine => new FormChoice($"{dialect.Column(routine.Schema ?? string.Empty)}.{dialect.Column(routine.Name)}") { IsChecked = functions.Count == 1 });
+    }
 
     /// <summary>Adds a trigger.</summary>
     /// <param name="dialect">Rules of the source.</param>

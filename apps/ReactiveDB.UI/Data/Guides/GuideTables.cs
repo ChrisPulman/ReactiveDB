@@ -66,7 +66,7 @@ internal static class GuideTables
     /// <param name="item">Table or view.</param>
     /// <returns>Whether the table belongs to the opened database.</returns>
     internal static bool IsHome(IDataSession session, CatalogItem item) =>
-        item.Database is null && (item.Schema is null or NativeNames.DefaultSchema or "public" or "dbo" || item.Schema == session.Name);
+        item.Database is null && (item.Schema is null or NativeNames.DefaultSchema or "public" or "dbo" || ProviderSession.IsNamedLikeDatabase(session, item.Schema));
 
     /// <summary>Reads every table and view, including those of attached databases.</summary>
     /// <param name="session">Source.</param>

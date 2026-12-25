@@ -70,7 +70,7 @@ internal sealed class SettingsStore : IDisposable
     /// <exception cref="JsonException">The file is not a JSON object.</exception>
     private static Settings Parse(byte[] json)
     {
-        var values = JsonNode.Parse(json) as JsonObject ?? throw new JsonException();
+        var values = JsonNode.Parse(json, null, new() { AllowDuplicateProperties = false }) as JsonObject ?? throw new JsonException();
         var defaults = JsonSerializer.SerializeToNode(Settings.Default, SettingsJson.Default.Settings)!.AsObject();
         foreach (var (name, value) in defaults)
         {

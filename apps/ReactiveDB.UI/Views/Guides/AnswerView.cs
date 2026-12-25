@@ -155,6 +155,7 @@ internal sealed class AnswerView : UserControl, IAsyncDisposable
     internal static AnswerView Create(IDataSession session, IReadOnlyList<ResultPane> panes, WorkTracker work, int limit)
     {
         var view = new AnswerView(session, limit, ResultView.Create(session, panes, work.Report));
+        view.Results.Grid.Moments.Writer = static (_, value) => CellNumber.Rounded(value);
         view._delay.Tick += (_, _) => view.Start();
         view._refresh.Tick += (_, _) => view.ShowProgress();
         view._meaning.Margin = TextMargin;
@@ -317,15 +318,35 @@ internal sealed class AnswerView : UserControl, IAsyncDisposable
         _working = WorkAsync();
     }
 
-    /// <summary>Runs queries until none is wanted.</summary>
+    /// <summary>Runs queries until none is wanted. The view can be used again afterwards, whatever happens.</summary>
     /// <returns>Completion of the queries.</returns>
     private async Task WorkAsync()
     {
-        _refresh.Start();
-        _cancel.IsVisible = true;
-        while (_wanted is { } sql && !_isClosed)
+        try
         {
-            _wanted = null;
+            _refresh.Start();
+            _cancel.IsVisible = true;
+            while (_wanted is { } sql && !_isClosed)
+            {
+                _wanted = null;
+                await AnswerAsync(sql);
+            }
+        }
+        finally
+        {
+            _refresh.Stop();
+            _cancel.IsVisible = false;
+            _isBusy = false;
+        }
+    }
+
+    /// <summary>Runs a query and shows its answer, or why there is none.</summary>
+    /// <param name="sql">Query.</param>
+    /// <returns>Completion of the display.</returns>
+    private async Task AnswerAsync(string sql)
+    {
+        try
+        {
             if (_current is { } previous && !ReferenceEquals(previous, _shown))
             {
                 await previous.DisposeAsync();
@@ -337,16 +358,19 @@ internal sealed class AnswerView : UserControl, IAsyncDisposable
             await run.Completion;
             if (_isClosed || _wanted is not null)
             {
-                continue;
+                return;
             }
 
             ShowOutcome(run);
             Answered?.Invoke(run);
         }
-
-        _refresh.Stop();
-        _cancel.IsVisible = false;
-        _isBusy = false;
+        catch (Exception error)
+        {
+            if (!_isClosed)
+            {
+                Explain(ErrorText.For(error));
+            }
+        }
     }
 
     /// <summary>Shows the rows or the failure of a finished query.</summary>

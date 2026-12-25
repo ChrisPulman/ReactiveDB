@@ -48,6 +48,8 @@ public sealed class CodeCompletionTests
     [Arguments("SELECT su|", "sum(")]
     [Arguments("SELECT double|", "double_it(")]
     [Arguments("SELECT * FROM gener|", "generate_series(")]
+    [Arguments("SELECT * FROM read_c|", "read_csv(")]
+    [Arguments("SELECT st_dist|", "st_distance_spheroid(")]
     [Arguments("sel|", "select")]
     [Arguments("SEL|", "SELECT")]
     [Arguments("SELECT 1; SELECT * FROM orders; SELECT * FROM cus|; SELECT 2", "customers")]
@@ -104,7 +106,8 @@ public sealed class CodeCompletionTests
         await using var source = SourceFactory.CreateMemory(1);
         var functions = (await SourceNames.Of(source).ReadAsync()).Functions;
         List<CodeFunction> items = [.. functions.Items];
-        await Assert.That(string.Join(',', items.FindAll(static function => function.Description.Length == 0).ConvertAll(static function => function.Name))).IsEmpty();
+        await Assert.That(string.Join(',', items.FindAll(static function => function.Description.Length == 0).ConvertAll(static function => function.Name))).IsEmpty()
+            .Because("new functions need a line in State/Code/Functions");
 
         // The functions of enumerations need a type that a database without one cannot show.
         var plain = items.FindAll(static function => function.Example.Length == 0 && !function.Name.StartsWith("enum_", StringComparison.Ordinal)).ConvertAll(static function => function.Name);
@@ -121,7 +124,7 @@ public sealed class CodeCompletionTests
         await using var source = SourceFactory.CreateMemory(1);
         List<CodeFunction> functions = [.. (await SourceNames.Of(source).ReadAsync()).Functions.Items];
         var failures = new List<string>();
-        foreach (var function in functions.FindAll(static function => function.Example.Length != 0))
+        foreach (var function in functions.FindAll(static function => function.Example.Length != 0 && function.Category != CodeFunction.Files))
         {
             using var limit = new CancellationTokenSource(ExampleTime);
             await using var session = SourceFactory.CreateMemory(1);
@@ -145,6 +148,34 @@ public sealed class CodeCompletionTests
         await Assert.That(string.Join(Environment.NewLine, failures)).IsEmpty();
     }
 
+    /// <summary>The examples that read files run when the working folder has such files.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task FileExamplesRun()
+    {
+        using var directory = new TemporaryDirectory();
+        await File.WriteAllTextAsync(directory.File("sales.csv"), "id,amount\n1,5\n");
+        await File.WriteAllTextAsync(directory.File("orders.json"), """[{"id": 1}]""");
+        await File.WriteAllTextAsync(directory.File("events.jsonl"), """{"id": 1}""");
+        await File.WriteAllTextAsync(directory.File("notes.txt"), "text");
+        await using (var stream = File.Create(directory.File("history.parquet")))
+        {
+            IReadOnlyDictionary<string, object?>[] rows = [new Dictionary<string, object?> { ["id"] = 1L }];
+            _ = await Parquet.WriteAsync(rows.ToAsyncEnumerable(), new Dictionary<string, Type> { ["id"] = typeof(long) }, stream, CancellationToken.None);
+        }
+
+        await using var session = SourceFactory.CreateMemory(1);
+        session.WorkingFolder = directory.Path;
+        List<CodeFunction> functions = [.. (await SourceNames.Of(session).ReadAsync()).Functions.Items];
+        var examples = functions.FindAll(static function => function.Category == CodeFunction.Files);
+        await Assert.That(examples.Count).IsGreaterThan(1);
+        foreach (var function in examples)
+        {
+            var result = await session.ExecuteAsync(function.Example, CancellationToken.None);
+            await Assert.That(await result.Rows!.Rows.CountAsync()).IsEqualTo(1).Because(function.Name);
+        }
+    }
+
     /// <summary>The functions of every source are read with their arguments.</summary>
     /// <param name="adapter">Adapter name.</param>
     /// <returns>Test completion.</returns>
@@ -158,6 +189,20 @@ public sealed class CodeCompletionTests
         await Assert.That(functions.Find("UPPER")!.Signatures.Count).IsNotEqualTo(0);
     }
 
+    /// <summary>Finds proposals in an open source.</summary>
+    /// <param name="session">Source.</param>
+    /// <param name="sql">Script. A vertical bar marks the caret.</param>
+    /// <returns>The proposals.</returns>
+    internal static async Task<List<CompletionItem>> FindAsync(IDataSession session, string sql)
+    {
+        var catalog = await SourceNames.Of(session).ReadAsync();
+        using var buffer = new CodeBuffer();
+        var caret = sql.IndexOf('|', StringComparison.Ordinal);
+        buffer.Load(sql.Remove(caret, 1));
+        var excerpt = CodeExcerpt.Read(buffer.Text, new(buffer.Text, CodeSyntax.Native), CodeSyntax.Native, buffer.Text.Position(caret));
+        return [.. new CodeCompletion(CodeSyntax.Native, session.Dialect, catalog, null).Find(excerpt, true).Items];
+    }
+
     /// <summary>Finds proposals in a prepared database.</summary>
     /// <param name="sql">Script. A vertical bar marks the caret.</param>
     /// <returns>The proposals.</returns>
@@ -166,19 +211,5 @@ public sealed class CodeCompletionTests
         await using var session = SourceFactory.CreateMemory(1);
         _ = await session.ExecuteAsync(Setup, CancellationToken.None);
         return await FindAsync(session, sql);
-    }
-
-    /// <summary>Finds proposals in an open source.</summary>
-    /// <param name="session">Source.</param>
-    /// <param name="sql">Script. A vertical bar marks the caret.</param>
-    /// <returns>The proposals.</returns>
-    private static async Task<List<CompletionItem>> FindAsync(IDataSession session, string sql)
-    {
-        var catalog = await SourceNames.Of(session).ReadAsync();
-        using var buffer = new CodeBuffer();
-        var caret = sql.IndexOf('|', StringComparison.Ordinal);
-        buffer.Load(sql.Remove(caret, 1));
-        var excerpt = CodeExcerpt.Read(buffer.Text, new(buffer.Text, CodeSyntax.Native), CodeSyntax.Native, buffer.Text.Position(caret));
-        return [.. new CodeCompletion(CodeSyntax.Native, session.Dialect, catalog, null).Find(excerpt, true).Items];
     }
 }

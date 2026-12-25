@@ -38,9 +38,8 @@ public sealed class CombineTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task TablesAreCombined() => Interface.RunAsync(static async view =>
+    public Task TablesAreCombined() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var (relational, file) = await OpenAsync(view, directory);
         var hub = await CombineAsync(view);
         await Assert.That(hub.Tables.Count).IsEqualTo(1 + 1);
@@ -78,9 +77,8 @@ public sealed class CombineTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task SelectionIsChanged() => Interface.RunAsync(static async view =>
+    public Task SelectionIsChanged() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         _ = await OpenAsync(view, directory);
         var hub = await CombineAsync(view);
         var changing = view.Shell.Commands.RunAsync(view.Shell.Commands.Find(Change)!, new(view.Shell, hub));
@@ -102,9 +100,8 @@ public sealed class CombineTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task SelectionKeepsWhatIsNotFound() => Interface.RunAsync(static async view =>
+    public Task SelectionKeepsWhatIsNotFound() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var (relational, _) = await OpenAsync(view, directory);
         var hub = await CombineAsync(view);
         _ = await SessionReader.TextAsync(relational, "ALTER TABLE orders RENAME TO old_orders");
@@ -120,9 +117,8 @@ public sealed class CombineTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task OwnTablesAreNotReplaced() => Interface.RunAsync(static async view =>
+    public Task OwnTablesAreNotReplaced() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var (relational, _) = await OpenAsync(view, directory);
         var hub = await CombineAsync(view);
         _ = await SessionReader.TextAsync(hub, $"CREATE TABLE {Notes}(id INTEGER)");

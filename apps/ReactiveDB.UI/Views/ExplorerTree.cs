@@ -256,7 +256,7 @@ internal sealed class ExplorerTree : IDisposable
     /// <returns>Whether to expand it.</returns>
     private static bool IsUsual(IDataSession session, CatalogItem item, bool isOnly) => item.Kind switch
     {
-        CatalogKind.Schema => item.Database is null && (isOnly || DefaultSchemas.Contains(item.Name) || item.Name == session.Name),
+        CatalogKind.Schema => item.Database is null && (isOnly || DefaultSchemas.Contains(item.Name) || ProviderSession.IsNamedLikeDatabase(session, item.Name)),
         CatalogKind.Folder => item.Contents is CatalogKind.Table,
         _ => false,
     };

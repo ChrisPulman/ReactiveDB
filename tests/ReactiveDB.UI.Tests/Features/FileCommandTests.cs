@@ -43,13 +43,13 @@ public sealed class FileCommandTests
             var options = Interface.Find<TextOptionsView>(dialog);
             await Interface.UntilAsync(() => !options.IsLoading);
             await Assert.That(options.Status).IsEqualTo("The file has 3 rows with 3 columns.");
-            var delimiter = FileWindow.Input<ComboBox>(dialog, "Delimiter");
+            var delimiter = FileWindow.Input<ComboBox>(dialog, "Character between fields");
             delimiter.Text = ",";
             await Interface.UntilAsync(() => options.Status.StartsWith("These options do not fit the file.", StringComparison.Ordinal));
             await Assert.That(options.Rows.Count).IsEqualTo(0);
             Interface.Click(dialog, "Use detected options");
             await Interface.UntilAsync(() => !options.IsLoading && options.Status.Contains("3 columns", StringComparison.Ordinal));
-            var header = FileWindow.Input<CheckBox>(dialog, "The first line holds column names");
+            var header = FileWindow.Input<CheckBox>(dialog, "Column names in the first row");
             _ = header.Focus();
             Interface.Press(view, PhysicalKey.Space);
             await Interface.UntilAsync(() => !options.IsLoading && options.Status.Contains("4 rows", StringComparison.Ordinal));

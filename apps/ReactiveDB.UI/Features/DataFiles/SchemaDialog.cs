@@ -59,7 +59,7 @@ internal static class SchemaDialog
         ])
         {
             IsWide = true,
-            Text = "The converted rows become another entry in the list. The file does not change.",
+            Text = "The converted rows become another entry in the explorer. The file does not change.",
             Submit = async (values, _, token) => converted = await ConvertAsync(relation, schema, values, token).ConfigureAwait(false),
         };
         if (await FormDialog.ShowAsync(target.Shell, spec) is not null)

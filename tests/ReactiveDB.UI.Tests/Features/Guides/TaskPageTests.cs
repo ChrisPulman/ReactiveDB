@@ -104,6 +104,7 @@ public sealed class TaskPageTests
         await Assert.That(await SessionReader.TextAsync(session, count)).IsEqualTo(before);
         Interface.Click(view, "Undo");
         await Interface.UntilAsync(() => !GuidePages.HasButton(view, "Undo"));
+        await Interface.ReportsAsync(view.Shell.Work, $"{before} rows restored");
         await Assert.That(await SessionReader.TextAsync(session, count)).IsEqualTo("0");
         await Interface.UntilAsync(() => GuidePages.HasButton(view, $"{action}…"));
     });

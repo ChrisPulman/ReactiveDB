@@ -175,7 +175,7 @@ public sealed class KeyboardTests
         Interface.Press(view, PhysicalKey.P, RawInputModifiers.Control | RawInputModifiers.Shift);
         await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
         Interface.Type(view, "new query");
-        await Assert.That(Interface.Find<PaletteView>(view).Shown[0].Keys).IsEqualTo("Ctrl+N");
+        await Assert.That(Interface.Find<PaletteView>(view).Shown[0].Keys).IsEqualTo(Gestures.Text(new(Key.N, KeyModifiers.Control)));
         Interface.Press(view, PhysicalKey.Enter);
         await Interface.UntilAsync(() => shell.Pages.Items.Count == 1);
         await Assert.That(shell.Dialogs.IsOpen).IsFalse();
@@ -187,9 +187,27 @@ public sealed class KeyboardTests
         await Assert.That(shell.Pages.Current!.Title.Value.Text).IsEqualTo(Table);
         Interface.Press(view, PhysicalKey.F1);
         await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
-        var shortcut = Interface.Find<TextBlock>(shell.Dialogs, static text => text.Text == "Ctrl+Shift+P");
+        var shortcut = Interface.Find<TextBlock>(shell.Dialogs, static text => text.Text == Gestures.Text(new(Key.P, KeyModifiers.Control | KeyModifiers.Shift)));
         await Assert.That(shortcut.IsEffectivelyVisible).IsTrue();
         Interface.Press(view, PhysicalKey.Escape);
+    });
+
+    /// <summary>On the page of a table, saving without changes does not ask for an editor, and commands for the whole source name the source instead of the table.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task TablePagesNameTheirTarget() => Interface.RunAsync(static async view =>
+    {
+        var shell = view.Shell;
+        await shell.Commands.RunAsync(CommandIds.Sample);
+        var session = shell.Sources.Items[0];
+        await shell.OpenAsync(session, new(CatalogKind.Table, Table));
+        await Interface.UntilAsync(() => shell.Target.Relation is not null);
+        Interface.Press(view, PhysicalKey.S, RawInputModifiers.Control);
+        await Interface.UntilAsync(() => shell.Work.Latest.Value.Text == "Change a row first.");
+        var entries = shell.Commands.Entries(shell.Target);
+        await Assert.That(entries.Find(static entry => entry.Title == "Copy tables to…")!.Detail).IsEqualTo(session.Name);
+        await Assert.That(entries.Exists(static entry => entry.Detail == Table)).IsTrue();
     });
 
     /// <summary>Every command has a name of its own, a unique identifier and a shortcut that no other command uses.</summary>

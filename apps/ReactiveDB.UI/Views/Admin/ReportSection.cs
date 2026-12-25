@@ -131,6 +131,7 @@ internal sealed class ReportSection : ISection
         _reports = reports;
         _panel = GridPanel.Create(context.Shell.Work.Report);
         _panel.Grid.WidensLast = true;
+        _panel.Grid.Moments.Writer = _rows.Write;
         _watch = SectionWatch.Create(context, _view, Update);
     }
 
@@ -471,8 +472,9 @@ internal sealed class ReportSection : ISection
     /// <param name="table">Rows.</param>
     private void ShowRows(AdminReport report, AdminTable table)
     {
+        var isReload = _rows.Titles.Length != 0 && _list.Count != 0;
         _rows.Replace(table);
-        ShowGrid(report);
+        ShowGrid(report, isReload);
         _status.Text = Describe();
         ShowState(null, _rows.Total == 0 ? Explain(report) : Missing());
     }
@@ -497,13 +499,13 @@ internal sealed class ReportSection : ISection
 
     /// <summary>Puts the filtered rows into the grid.</summary>
     /// <param name="report">List.</param>
-    private void ShowGrid(AdminReport report)
+    /// <param name="isReload">Whether the same list was read again. Then a row that disappeared leaves nothing selected; a new filter selects its first match.</param>
+    private void ShowGrid(AdminReport report, bool isReload)
     {
         var previous = _selected;
         var column = _panel.Grid.Current?.Column ?? 0;
         var names = _rows.Titles;
         var isSame = _list.Columns.Current.AsSpan().SequenceEqual(names);
-        var wasEmpty = _list.Count == 0;
         _updating = true;
         var list = new RowList(names);
         list.Replace(_rows.Cells());
@@ -513,11 +515,19 @@ internal sealed class ReportSection : ISection
         _panel.Grid.Sorts = _rows.Sort is { } sort ? [new(sort.Column, sort.Descending)] : [];
 
         // A row that disappeared must not hand its place, and the actions on it, to the row that moved up.
-        var first = (isSame && !wasEmpty) || _rows.Visible.Count == 0 ? -1 : 0;
-        var position = previous is null ? first : _rows.Find(previous, report.Keys);
+        var position = previous is null ? -1 : _rows.Find(previous, report.Keys);
+        if (position < 0 && !isReload && _rows.Visible.Count != 0)
+        {
+            position = 0;
+        }
+
         if (position >= 0)
         {
             _panel.Grid.Select(position, Math.Min(column, names.Length - 1));
+        }
+        else
+        {
+            _panel.Grid.Release();
         }
 
         _selected = position >= 0 ? _rows.Visible[position] : null;
@@ -601,7 +611,7 @@ internal sealed class ReportSection : ISection
     /// <summary>Applies the filter.</summary>
     private void OnFilter()
     {
-        if (_updating || _report is not { } report)
+        if (_updating || _closed || _report is not { } report)
         {
             return;
         }
@@ -612,7 +622,7 @@ internal sealed class ReportSection : ISection
             return;
         }
 
-        ShowGrid(report);
+        ShowGrid(report, false);
         _status.Text = Describe();
         ShowState(null, Missing());
     }
@@ -639,7 +649,7 @@ internal sealed class ReportSection : ISection
         }
 
         _rows.SortBy(column);
-        ShowGrid(report);
+        ShowGrid(report, false);
     }
 
     /// <summary>Runs the main action of a row, or shows all of its values.</summary>

@@ -77,15 +77,23 @@ internal static class TextOptionsForm
         var isGroup = text.Grouping.Length != 0;
         var fields = new List<FormField>
         {
-            FormField.EditableChoice(Delimiter, "Delimiter", Choices(Delimiters)) with { Default = Name(Delimiters, options.Delimiter), Help = "Choose one, or type any other character." },
-            FormField.EditableChoice(Quote, "Quote", Choices(Quotes)) with { Default = Name(Quotes, options.Quote), Help = "The character around fields that contain delimiters or line breaks." },
+            FormField.EditableChoice(Delimiter, "Character between fields", Choices(Delimiters)) with
+            {
+                Default = Name(Delimiters, options.Delimiter),
+                Help = "Choose one, or type any other character.",
+            },
+            FormField.EditableChoice(Quote, "Quote", Choices(Quotes)) with
+            {
+                Default = Name(Quotes, options.Quote),
+                Help = "The character around fields that contain a line break or the character between fields.",
+            },
             FormField.Choice(Escape, "A quote inside a quoted field is", new("Written twice", string.Empty), new("Written after a backslash", "\\")) with
             {
                 Default = options.Escape?.ToString() ?? string.Empty,
             },
-            FormField.Check(Header, "The first line holds column names", options.HasHeader),
-            FormField.Number(Skip, "Lines to ignore at the start", options.Skip) with { IsWhole = true, Minimum = 0, Maximum = mostLines },
-            FormField.Text(Missing, "Text for a missing value", options.NullText) with
+            FormField.Check(Header, "Column names in the first row", options.HasHeader),
+            FormField.Number(Skip, "Lines to skip at the start", options.Skip) with { IsWhole = true, Minimum = 0, Maximum = mostLines },
+            FormField.Text(Missing, "Text for missing values", options.NullText) with
             {
                 Help = "Empty fields are always missing values, except in text columns.",
                 Placeholder = "For example NULL or n/a",
@@ -131,9 +139,9 @@ internal static class TextOptionsForm
     {
         var types = values.Choice<string>(Types);
         var bad = values.Choice<string>(BadRows);
-        var (delimiter, quote) = (Character(Delimiters, values.Text(Delimiter), "delimiter"), Character(Quotes, values.Text(Quote), "quote"));
+        var (delimiter, quote) = (Character(Delimiters, values.Text(Delimiter), "character between fields"), Character(Quotes, values.Text(Quote), "quote"));
         return delimiter == quote
-            ? throw new InputException("The delimiter and the quote must be different characters.")
+            ? throw new InputException("The character between fields and the quote must be different.")
             : new()
             {
                 Delimiter = delimiter,

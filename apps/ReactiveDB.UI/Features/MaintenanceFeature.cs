@@ -25,6 +25,7 @@ internal static class MaintenanceFeature
     internal static void Register(AppShell shell)
     {
         RegisterBackups(shell);
+        RegisterTables(shell);
         shell.Commands.Register(
             new AppCommand(CommandNames.MergeLog, "Merge the change log into the file", CommandGroup.Maintain, MergeAsync)
             {
@@ -33,25 +34,6 @@ internal static class MaintenanceFeature
                 NeedsSource = true,
                 Accepts = IsWritableFile,
                 Places = CommandPlaces.SourceMenu,
-                Roles = StartRoles.Maintain,
-            },
-            new AppCommand(CommandNames.UpdateStatistics, "Update statistics", CommandGroup.Maintain, AnalyzeAsync)
-            {
-                Order = 1 + 1,
-                Tip = "Count the values of every table, so that query plans are based on the present data",
-                NeedsSource = true,
-                Accepts = static session => session is NativeSession || CanMaintain(session),
-                Places = CommandPlaces.SourceMenu,
-            },
-            new AppCommand(CommandNames.Maintain, "Maintain…", CommandGroup.Maintain, MaintainForm.ShowAsync)
-            {
-                Order = 1 + 1,
-                TitleFor = static target => target.Relation is { } table ? $"Maintain {table.Name}…" : "Maintain tables…",
-                Tip = "Compact, check or rebuild tables and update statistics",
-                NeedsSource = true,
-                Accepts = CanMaintain,
-                Applies = static target => target.Item is null or { Kind: CatalogKind.Table },
-                Places = CommandPlaces.SourceMenu | CommandPlaces.RelationMenu,
                 Roles = StartRoles.Maintain,
             },
             new AppCommand(CommandNames.CopyReport, "Copy a report as Markdown", CommandGroup.Maintain, ReportText.RunAsync)
@@ -77,6 +59,39 @@ internal static class MaintenanceFeature
                 Roles = StartRoles.Maintain,
             });
     }
+
+    /// <summary>Registers the commands that keep tables and views in order.</summary>
+    /// <param name="shell">Application.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static void RegisterTables(AppShell shell) => shell.Commands.Register(
+        new AppCommand(CommandNames.UpdateStatistics, "Update statistics", CommandGroup.Maintain, AnalyzeAsync)
+        {
+            Order = 1 + 1,
+            Tip = "Count the values of every table, so that query plans are based on the present data",
+            NeedsSource = true,
+            Accepts = static session => session is NativeSession || CanMaintain(session),
+            Places = CommandPlaces.SourceMenu,
+        },
+        new AppCommand(CommandNames.Maintain, "Maintain…", CommandGroup.Maintain, MaintainForm.ShowAsync)
+        {
+            Order = 1 + 1,
+            TitleFor = static target => target.Relation is { } table ? $"Maintain {table.Name}…" : "Maintain tables…",
+            Tip = "Compact, check or rebuild tables and update statistics",
+            NeedsSource = true,
+            Accepts = CanMaintain,
+            Applies = static target => target.Item is null or { Kind: CatalogKind.Table },
+            Places = CommandPlaces.SourceMenu | CommandPlaces.RelationMenu,
+            Roles = StartRoles.Maintain,
+        },
+        new AppCommand(CommandNames.RefreshView, "Refresh materialized view…", CommandGroup.Maintain, RefreshViewForm.ShowAsync)
+        {
+            Order = 1 + 1,
+            Tip = "Run the query of the view again and store its present rows",
+            NeedsSource = true,
+            Accepts = CanMaintain,
+            Applies = static target => StoredView.Is(target.Item),
+            Places = CommandPlaces.RelationMenu,
+        });
 
     /// <summary>Registers the commands that write and read copies.</summary>
     /// <param name="shell">Application.</param>

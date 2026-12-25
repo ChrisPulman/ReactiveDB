@@ -42,6 +42,25 @@ public sealed class SourceMemoryTests
     /// <summary>Usual port of MySQL.</summary>
     private const int MySqlPort = 3306;
 
+    /// <summary>Entries without a needed value are left out, and the others stay.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task IncompleteEntriesAreLeftOut()
+    {
+        using var directory = new TemporaryDirectory();
+        await File.WriteAllTextAsync(directory.File(FileName), """
+            {
+              "Files": [null, {}, {"Path":"/a.dbrx","Attachments":[null, {"Alias":"x"}, {"Alias":"shop","Path":"/shop.dbrx"}]}],
+              "Connections": [null, {"Name":"Broken"}, {"Name":"Wrong","Adapter":"MySQL","Host":"localhost","User":null}, {"Name":"Work","Adapter":"PostgreSQL","Host":"db.example","Port":5432}]
+            }
+            """);
+        var memory = new SourceMemory(directory.Path);
+        await Assert.That(Names(memory)).IsEqualTo("Work");
+        await Assert.That(memory.FindConnection("broken")).IsNull();
+        await Assert.That(memory.Find(First).Attachments!).HasSingleItem();
+        await Assert.That(memory.Find(Second).IsEmpty).IsTrue();
+    }
+
     /// <summary>Facts and connections return after a restart, and empty facts are removed.</summary>
     /// <returns>Test completion.</returns>
     [Test]

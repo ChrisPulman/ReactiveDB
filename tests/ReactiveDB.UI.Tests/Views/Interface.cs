@@ -19,6 +19,9 @@ internal static class Interface
     /// <summary>Longest wait for background work.</summary>
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
 
+    /// <summary>Longest check. One that waits for a dialog which nobody answers would never end.</summary>
+    private static readonly TimeSpan CheckLimit = TimeSpan.FromMinutes(5);
+
     /// <summary>Time between condition checks.</summary>
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(10);
 
@@ -55,7 +58,11 @@ internal static class Interface
             Dispatcher.UIThread.RunJobs();
             try
             {
-                await check(application, view);
+                await check(application, view).WaitAsync(CheckLimit);
+            }
+            catch (TimeoutException error)
+            {
+                throw new TimeoutException($"The check did not end. The window shows: {Texts(view)}", error);
             }
             finally
             {
@@ -68,6 +75,15 @@ internal static class Interface
             return true;
         },
         CancellationToken.None);
+
+    /// <summary>Runs a check in a new window with a directory that is removed after the window has closed its files.</summary>
+    /// <param name="check">Interface check.</param>
+    /// <returns>Completion of the check.</returns>
+    internal static async Task RunWithFilesAsync(Func<MainView, TemporaryDirectory, Task> check)
+    {
+        using var directory = new TemporaryDirectory();
+        await RunAsync(view => check(view, directory));
+    }
 
     /// <summary>Waits for a condition while the interface keeps running.</summary>
     /// <param name="condition">Expected state.</param>
@@ -82,6 +98,24 @@ internal static class Interface
         }
 
         Dispatcher.UIThread.RunJobs();
+    }
+
+    /// <summary>Waits until the application reports a text, which can follow the change that it describes.</summary>
+    /// <param name="work">Reports of the application.</param>
+    /// <param name="text">Expected part of the report.</param>
+    /// <returns>Completion of the check.</returns>
+    internal static async Task ReportsAsync(WorkTracker work, string text)
+    {
+        try
+        {
+            await UntilAsync(() => work.Latest.Value.Text.Contains(text, StringComparison.Ordinal));
+        }
+        catch (OperationCanceledException)
+        {
+            // The next check shows what was reported instead.
+        }
+
+        await Assert.That(work.Latest.Value.Text).Contains(text);
     }
 
     /// <summary>Finds the first control of a type.</summary>
@@ -180,5 +214,23 @@ internal static class Interface
         Dispatcher.UIThread.RunJobs();
         window.UpdateLayout();
         Dispatcher.UIThread.RunJobs();
+    }
+
+    /// <summary>Reads the dialog that is open, or the whole window.</summary>
+    /// <param name="view">Application view.</param>
+    /// <returns>Its visible texts.</returns>
+    private static string Texts(MainView view)
+    {
+        Visual root = view.Shell.Dialogs.IsOpen ? view.Shell.Dialogs : view;
+        var texts = new List<string>();
+        foreach (var visual in root.GetVisualDescendants())
+        {
+            if (visual is TextBlock { IsEffectivelyVisible: true, Text: { Length: > 0 } text })
+            {
+                texts.Add(text);
+            }
+        }
+
+        return string.Join(" | ", texts);
     }
 }

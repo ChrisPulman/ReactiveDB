@@ -77,6 +77,22 @@ public sealed class ProfileViewTests
             await Assert.That(page.Texts("id")).IsEqualTo("2 4 5 6 7");
         });
 
+    /// <summary>A table with too many rows for a complete read shows its number of rows, and no text about work remains.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task FinishesTheFirstLook() => TablePage.RunAsync(
+        "CREATE VIEW numbers AS SELECT range AS n FROM range(1100000)",
+        "numbers",
+        static async page =>
+        {
+            _ = page.Shell.OpenTable(page.Section.Session, page.Rows.Table.Item, SectionIds.Profile);
+            var profile = Interface.Find<ProfileView>(page.View);
+            await Interface.UntilAsync(() => profile is { IsBusy: false, Columns.Count: 1 });
+            _ = Interface.Find<TextBlock>(profile, static text => text.Text is "First look at 10,000 of 1,100,000 rows");
+            await Assert.That(Interface.Find<WorkLine>(profile).Text).IsEmpty();
+        });
+
     /// <summary>The button for all rows is away while they are read, and returns after a stop. The keyboard stays in the view.</summary>
     /// <returns>Test completion.</returns>
     [Test]

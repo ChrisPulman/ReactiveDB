@@ -13,10 +13,13 @@ internal sealed class FilePattern(string pattern)
     /// <summary>Characters that make a path a pattern.</summary>
     private const string Wildcards = "*?[";
 
+    /// <summary>Characters that a query only accepts in brackets. Braces are refused without them, although they mean nothing in a pattern.</summary>
+    private const string Reserved = $"{Wildcards}{{";
+
     /// <summary>Component that stands for any directories.</summary>
     private const string AnyDirectories = "**";
 
-    /// <summary>Length of a wildcard that is written as an ordinary character, such as <c>[*]</c>.</summary>
+    /// <summary>Length of a reserved character that is written as an ordinary character, such as <c>[*]</c>.</summary>
     private const int LiteralLength = 3;
 
     /// <summary>Components of the pattern.</summary>
@@ -28,12 +31,18 @@ internal sealed class FilePattern(string pattern)
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static bool HasWildcards(string path) => path.AsSpan().ContainsAny(Wildcards);
 
+    /// <summary>Reports whether a path has characters that a query does not read as they are.</summary>
+    /// <param name="path">Path.</param>
+    /// <returns>Whether a pattern cannot start with this path.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static bool HasReserved(string path) => path.AsSpan().ContainsAny(Reserved);
+
     /// <summary>Writes a path so that SQL file functions read exactly this file, even when its name looks like a pattern.</summary>
     /// <param name="path">Relative path.</param>
     /// <returns>Quoted text.</returns>
     internal static string Literal(string path)
     {
-        if (!HasWildcards(path))
+        if (!HasReserved(path))
         {
             return SqlName.Literal(path);
         }
@@ -41,7 +50,7 @@ internal sealed class FilePattern(string pattern)
         var output = new StringBuilder(path.Length + LiteralLength);
         foreach (var character in path)
         {
-            _ = Wildcards.Contains(character, StringComparison.Ordinal) ? output.Append('[').Append(character).Append(']') : output.Append(character);
+            _ = Reserved.Contains(character, StringComparison.Ordinal) ? output.Append('[').Append(character).Append(']') : output.Append(character);
         }
 
         return SqlName.Literal(output.ToString());
@@ -61,7 +70,7 @@ internal sealed class FilePattern(string pattern)
                 continue;
             }
 
-            if (text.AsSpan(index) is not ['[', var literal, ']', ..] || !Wildcards.Contains(literal, StringComparison.Ordinal))
+            if (text.AsSpan(index) is not ['[', var literal, ']', ..] || !Reserved.Contains(literal, StringComparison.Ordinal))
             {
                 return null;
             }

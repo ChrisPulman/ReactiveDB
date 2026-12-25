@@ -107,7 +107,7 @@ internal static class WebAddress
     {
         "" => "Enter an address.",
         { Length: > LongestAddress } => "This address is too long.",
-        _ when Path.IsPathFullyQualified(typed) || typed.StartsWith(Uri.UriSchemeFile + Separator, StringComparison.OrdinalIgnoreCase) =>
+        _ when typed[0] is '/' or '\\' || Path.IsPathFullyQualified(typed) || typed.StartsWith(Uri.UriSchemeFile + Separator, StringComparison.OrdinalIgnoreCase) =>
             "This is a path on this computer. Use \"Open database or data file\" for it.",
         _ => null,
     };

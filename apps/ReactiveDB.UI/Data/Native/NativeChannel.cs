@@ -222,15 +222,16 @@ internal sealed class NativeChannel(NativeStore store, NativeAttachments attachm
         var kind = isPrepared
             ? await NativeRunner.PreparedKindAsync(sql, transaction.Store.Current, cancellationToken).ConfigureAwait(false)
             : SqlScript.Classify(sql);
+        var statement = isPrepared ? SqlMarkers.Inline(target.Sql, options.Parameters) : target.Sql;
         if (kind is not StatementKind.Query)
         {
-            return await new NativeWrite(sql, target.Sql, staged, kind).RunAsync(options.Parameters, cancellationToken).ConfigureAwait(false);
+            return await new NativeWrite(sql, statement, staged, kind).RunAsync(options.Parameters, cancellationToken).ConfigureAwait(false);
         }
 
-        var text = RowLimit.Apply(target.Sql, options.RowLimit);
+        var text = RowLimit.Apply(statement, options.RowLimit);
         var bound = options.Parameters is null ? null : SqlMarkers.Bind(text, options.Parameters);
         var rows = bound is null ? staged.QuerySql(text, cancellationToken) : bound.Query(staged, cancellationToken);
-        return NativeRows.Create(sql, rows, cancellationToken, () => staged.QuerySql(NativeRows.Description(SqlMarkers.Inline(target.Sql, options.Parameters)), cancellationToken));
+        return NativeRows.Create(sql, rows, cancellationToken, () => staged.QuerySql(NativeRows.Description(SqlMarkers.Inline(statement, options.Parameters)), cancellationToken));
     }
 
     /// <summary>Runs an atomic script with savepoints as one unit.</summary>

@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Admin;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State.Design;
@@ -138,7 +139,7 @@ internal static class ObjectCommands
             Tip = "Run statements whenever rows of this table change",
             NeedsSource = true,
             Accepts = static session => DesignAccess.Has(session, DialectFeatures.Triggers),
-            Applies = static target => target.Item?.Kind is not CatalogKind.Column && (IsInTable(target, CatalogKind.Trigger) || (IsOwn(target) && target.Relation is not null)),
+            Applies = CanTrigger,
             Places = CommandPlaces.RelationMenu | CommandPlaces.FolderMenu,
         };
         yield return new("word-search-index", "Word search index…", CommandGroup.Design, FullTextForm.ShowAsync)
@@ -253,6 +254,12 @@ internal static class ObjectCommands
     /// <param name="target">Selected entry.</param>
     /// <returns>Whether it does.</returns>
     private static bool IsAttached(CommandTarget target) => target.Session is { } session && DesignAccess.IsAttached(session.Dialect, target.Item);
+
+    /// <summary>Reports whether an entry can have a trigger. PostgreSQL allows none for a materialized view.</summary>
+    /// <param name="target">Entry.</param>
+    /// <returns>Whether it can.</returns>
+    private static bool CanTrigger(CommandTarget target) => target.Item?.Kind is not CatalogKind.Column && !StoredView.Is(target.Item)
+        && (IsInTable(target, CatalogKind.Trigger) || (IsOwn(target) && target.Relation is not null));
 
     /// <summary>Reports whether a new part can be added at the selected entry.</summary>
     /// <param name="target">Selected entry.</param>

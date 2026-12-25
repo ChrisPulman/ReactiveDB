@@ -26,7 +26,11 @@ internal static class RenameForm
 
         var isPart = plan.Table is not null && !item.IsRelation;
         var rows = plan.Table is { Item.Kind: CatalogKind.Table } && !isPart ? "All rows stay as they are. " : string.Empty;
-        var field = FormField.Text(PlaceFields.NameField, "New name", item.Name) with { IsRequired = true };
+        var field = FormField.Text(PlaceFields.NameField, "New name", item.Name) with
+        {
+            IsRequired = true,
+            Validate = values => Name(values) == item.Name ? $"{item.Name} is the present name. Enter another one." : null,
+        };
         var name = item.Name;
         var form = new ObjectForm(session, $"Rename {DesignText.Kind(item)} {item.Name}", "Rename", [field], Write)
         {

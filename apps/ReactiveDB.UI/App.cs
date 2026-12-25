@@ -147,6 +147,17 @@ internal sealed class App : Application
         var window = MainWindow.Create(view);
         var faults = new Faults(view.Shell.Work, TimeProvider.System);
         Dispatcher.UIThread.UnhandledException += (_, e) => e.Handled = faults.Report(e.Exception);
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            e.SetObserved();
+            Dispatcher.UIThread.Post(
+                static state =>
+                {
+                    var (reports, error) = ((Faults Reports, Exception Error))state!;
+                    reports.ReportIgnored(error);
+                },
+                (faults, e.Exception.InnerException ?? e.Exception));
+        };
         window.Opened += (_, _) => Start(view, window, paths);
         return window;
     }

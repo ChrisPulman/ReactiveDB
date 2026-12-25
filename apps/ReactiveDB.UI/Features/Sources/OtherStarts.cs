@@ -15,6 +15,12 @@ namespace ReactiveDB.UI.Features.Sources;
 /// <param name="window">Window that shows the files.</param>
 internal sealed class OtherStarts(AppShell shell, Window window)
 {
+    /// <summary>Paths that were received and are not opened yet.</summary>
+    private readonly List<string> _paths = [];
+
+    /// <summary>1 while received paths are being opened, otherwise 0.</summary>
+    private int _opening;
+
     /// <summary>Receives files until the window closes.</summary>
     /// <param name="shell">Shared parts of the application.</param>
     /// <param name="window">Window that shows the files.</param>
@@ -36,20 +42,10 @@ internal sealed class OtherStarts(AppShell shell, Window window)
         }
     }
 
-    /// <summary>Receives paths on a worker thread.</summary>
+    /// <summary>Brings the window to the front and opens paths once no dialog is open, because the page behind a question must not change.</summary>
     /// <param name="paths">Paths.</param>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private void Receive(string[] paths) => Dispatcher.UIThread.Post(
-        static state =>
-        {
-            var (starts, received) = ((OtherStarts Starts, string[] Paths))state!;
-            starts.Open(received);
-        },
-        (this, paths));
-
-    /// <summary>Opens paths and brings the window to the front.</summary>
-    /// <param name="paths">Paths.</param>
-    private void Open(string[] paths)
+    /// <returns>Completion after the paths were opened, or passed to an earlier call that still waits.</returns>
+    internal async Task OpenAsync(string[] paths)
     {
         if (window.WindowState is WindowState.Minimized)
         {
@@ -57,6 +53,41 @@ internal sealed class OtherStarts(AppShell shell, Window window)
         }
 
         window.Activate();
-        _ = shell.Sources.OpenPathsAsync(paths);
+        _paths.AddRange(paths);
+        if (Interlocked.Exchange(ref _opening, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            while (_paths.Count != 0)
+            {
+                if (shell.Dialogs.IsOpen)
+                {
+                    shell.Work.Report($"{Path.GetFileName(_paths[0])} opens when you have finished here.");
+                    await shell.Dialogs.WhenClosedAsync();
+                }
+
+                string[] next = [.. _paths];
+                _paths.Clear();
+                await shell.Sources.OpenPathsAsync(next);
+            }
+        }
+        finally
+        {
+            _ = Interlocked.Exchange(ref _opening, 0);
+        }
     }
+
+    /// <summary>Receives paths on a worker thread.</summary>
+    /// <param name="paths">Paths.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void Receive(string[] paths) => Dispatcher.UIThread.Post(
+        static state =>
+        {
+            var (starts, received) = ((OtherStarts Starts, string[] Paths))state!;
+            _ = starts.OpenAsync(received);
+        },
+        (this, paths));
 }

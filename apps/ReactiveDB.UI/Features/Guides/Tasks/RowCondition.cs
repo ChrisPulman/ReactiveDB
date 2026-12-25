@@ -55,7 +55,7 @@ internal sealed class RowCondition(GuideForm form)
         {
             DependsOn = [GuideForm.Table, Column],
             IsVisible = static values => GuideForm.Has(values, Column) && NeedsValue(values),
-            Help = "Write dates as 2024-01-31.",
+            Hint = values => TaskFields.WritingHint(form, values, Column),
             Load = async (values, token) => Model(values) is { } column && form.Source.Format(column).Kind is ValueKind.Text or ValueKind.Choice
                 ? await ColumnValues.ReadAsync(form.Source, values.Choice<TableModel>(GuideForm.Table)!, values.Text(Column), Suggested, token).ConfigureAwait(false)
                 : [],

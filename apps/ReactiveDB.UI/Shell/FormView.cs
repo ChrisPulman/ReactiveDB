@@ -33,6 +33,9 @@ internal sealed class FormView : UserControl, IDisposable
     /// <summary>Stops the loads of a field when newer ones start.</summary>
     private readonly Dictionary<string, CancellationTokenSource> _loading = [];
 
+    /// <summary>Latest load of each field, which may still run.</summary>
+    private readonly Dictionary<string, Task> _loads = [];
+
     /// <summary>Previewed SQL, or null when the form has none.</summary>
     private TextBox? _preview;
 
@@ -41,6 +44,9 @@ internal sealed class FormView : UserControl, IDisposable
 
     /// <summary>Whether problems are visible because the user has submitted the form.</summary>
     private bool _checks;
+
+    /// <summary>Whether the last check marked a field that was not corrected yet.</summary>
+    private bool _isMarked;
 
     /// <summary>Whether the form is closed.</summary>
     private bool _closed;
@@ -66,6 +72,9 @@ internal sealed class FormView : UserControl, IDisposable
             return new(values);
         }
     }
+
+    /// <summary>Gets or sets the action that runs when the last marked problem was corrected.</summary>
+    internal Action? Corrected { get; set; }
 
     /// <summary>Gets the previewed SQL, or an empty string.</summary>
     internal string Sql { get; private set; } = string.Empty;
@@ -136,12 +145,32 @@ internal sealed class FormView : UserControl, IDisposable
         Schedule();
     }
 
+    /// <summary>Waits until every offered value was read, so that a quick answer is not taken for a missing one.</summary>
+    /// <param name="cancellationToken">Stops waiting.</param>
+    /// <returns>Completion when nothing is read any more.</returns>
+    internal async Task WhenLoadedAsync(CancellationToken cancellationToken)
+    {
+        ApplyPending();
+        while (Array.Find([.. _loads.Values], static load => !load.IsCompleted) is { } running)
+        {
+            await running.WaitAsync(cancellationToken);
+
+            // The values that were read can start the load of another field.
+            ApplyPending();
+        }
+    }
+
     /// <summary>Checks every visible field, shows the problems and moves the keyboard to the first one.</summary>
     /// <returns>Whether the values can be used.</returns>
     internal bool Validate()
     {
         _checks = true;
-        if (ShowProblems(Values) is not { } first)
+
+        // A suggested value can be about to appear.
+        ApplyPending();
+        var first = ShowProblems(Values);
+        _isMarked = first is not null;
+        if (first is null)
         {
             return true;
         }
@@ -157,6 +186,15 @@ internal sealed class FormView : UserControl, IDisposable
         if (Interlocked.Exchange(ref _pending, 1) == 0)
         {
             Dispatcher.UIThread.Post(RunUpdate, DispatcherPriority.Input);
+        }
+    }
+
+    /// <summary>Applies scheduled changes now.</summary>
+    private void ApplyPending()
+    {
+        if (Volatile.Read(ref _pending) != 0)
+        {
+            RunUpdate();
         }
     }
 
@@ -176,25 +214,39 @@ internal sealed class FormView : UserControl, IDisposable
         var values = Values;
         foreach (var input in _inputs)
         {
-            input.View.IsVisible = input.Field.IsVisible?.Invoke(values) ?? true;
-            if (input.Field.Suggest is { } suggest)
-            {
-                input.Propose(suggest(values));
-            }
-
-            if (input.Field is { LoadsWhenOpened: false, Load: { } load } && input.View.IsVisible && NeedsLoad(input.Field, values))
-            {
-                _ = LoadAsync(input, load, values);
-            }
+            ShowInput(input, values);
         }
 
-        if (_checks)
+        if (_checks && ShowProblems(values) is null && _isMarked)
         {
-            _ = ShowProblems(values);
+            _isMarked = false;
+            Corrected?.Invoke();
         }
 
         ShowSql(values);
         _spec.Changed?.Invoke(values);
+    }
+
+    /// <summary>Applies the current values to one field.</summary>
+    /// <param name="input">Field.</param>
+    /// <param name="values">Current values.</param>
+    private void ShowInput(FormInput input, FormValues values)
+    {
+        input.View.IsVisible = input.Field.IsVisible?.Invoke(values) ?? true;
+        if (input.Field.Suggest is { } suggest)
+        {
+            input.Propose(suggest(values));
+        }
+
+        if (input.Field.Hint is { } hint)
+        {
+            input.Explain(hint(values));
+        }
+
+        if (input.Field is { LoadsWhenOpened: false, Load: { } load } && input.View.IsVisible && NeedsLoad(input.Field, values))
+        {
+            _loads[input.Field.Id] = LoadAsync(input, load, values);
+        }
     }
 
     /// <summary>Shows the problem of every visible field.</summary>
@@ -221,7 +273,7 @@ internal sealed class FormView : UserControl, IDisposable
         var values = Values;
         if (NeedsLoad(input.Field, values))
         {
-            _ = LoadAsync(input, load, values);
+            _loads[input.Field.Id] = LoadAsync(input, load, values);
         }
     }
 
@@ -300,7 +352,7 @@ internal sealed class FormView : UserControl, IDisposable
     {
         _preview = new() { IsReadOnly = true, AcceptsReturn = true, FontFamily = Build.Monospace, TextWrapping = TextWrapping.Wrap, MaxHeight = PreviewHeight };
         AutomationProperties.SetName(_preview, "SQL preview");
-        var buttons = Build.Row(Build.Action("Copy", "Copy the SQL", () => _ = CopyAsync()));
+        var buttons = Build.Row(Build.Action("Copy", "Copy the SQL", () => CopyAsync().Watch()));
         if (edit is not null)
         {
             buttons.Children.Add(Build.Action("Open in editor", "Close this dialog and continue with the SQL", edit));

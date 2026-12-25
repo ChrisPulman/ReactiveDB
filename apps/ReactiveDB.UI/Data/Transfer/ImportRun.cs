@@ -13,6 +13,9 @@ namespace ReactiveDB.UI.Data.Transfer;
 /// <param name="progress">Receives the rows and bytes.</param>
 internal sealed class ImportRun(ImportPlan plan, IProgress<WorkProgress> progress) : IProgress<long>
 {
+    /// <summary>Rows whose numbers are known. The writer of ReactiveDB asks only about the rows of one statement, which has far fewer.</summary>
+    private const int RecentRows = 1024;
+
     /// <summary>Converts the values.</summary>
     private readonly RowConverter _converter = new(plan);
 
@@ -25,8 +28,11 @@ internal sealed class ImportRun(ImportPlan plan, IProgress<WorkProgress> progres
     /// <summary>Finds repeated keys, or null when every row must be stored or the existing row of a key is searched anyway.</summary>
     private readonly RepeatedKeys? _keys = plan.SkipsErrors && plan.Mode is not (ImportMode.Update or ImportMode.AddNew) ? new(plan) : null;
 
-    /// <summary>Numbers of the rows with a problem, in ascending order.</summary>
-    private readonly List<long> _numbers = [];
+    /// <summary>Numbers of the last rows that were passed on, each at the remainder of its position.</summary>
+    private readonly long[] _recent = new long[RecentRows];
+
+    /// <summary>Rows that were passed on.</summary>
+    private long _passed;
 
     /// <summary>Rows with a problem.</summary>
     private long _rejected;
@@ -150,21 +156,10 @@ internal sealed class ImportRun(ImportPlan plan, IProgress<WorkProgress> progres
     }
 
     /// <summary>Finds the number of a row in the file from its position among the stored rows.</summary>
-    /// <param name="position">Position, starting with one.</param>
+    /// <param name="position">Position of one of the last rows, starting with one.</param>
     /// <returns>Row number.</returns>
-    private long NumberOf(long position)
-    {
-        var number = position;
-        foreach (var rejected in _numbers)
-        {
-            if (rejected <= number)
-            {
-                number++;
-            }
-        }
-
-        return number;
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private long NumberOf(long position) => _recent[position % RecentRows];
 
     /// <summary>Converts every row and leaves out the ones that do not fit.</summary>
     /// <param name="cancellationToken">Stops the work.</param>
@@ -178,6 +173,8 @@ internal sealed class ImportRun(ImportPlan plan, IProgress<WorkProgress> progres
             var values = new object?[width];
             if ((_converter.Convert(row, values) ?? _keys?.Find(row.Number, values)) is not { } problem)
             {
+                _passed++;
+                _recent[_passed % RecentRows] = row.Number;
                 yield return values;
                 continue;
             }
@@ -188,7 +185,6 @@ internal sealed class ImportRun(ImportPlan plan, IProgress<WorkProgress> progres
             }
 
             _rejected++;
-            _numbers.Add(row.Number);
             if (_problems.Count < ImportResult.MaximumProblems)
             {
                 _problems.Add(problem);

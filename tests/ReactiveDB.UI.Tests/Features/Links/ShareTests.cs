@@ -27,9 +27,8 @@ public sealed class ShareTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task SharesUsesAndWithdraws() => Interface.RunAsync(static async view =>
+    public Task SharesUsesAndWithdraws() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var window = new LinkWindow(view);
         var shop = await window.AddShopAsync();
         await window.ShareAsync(shop);
@@ -114,9 +113,8 @@ public sealed class ShareTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task ContinuesAfterInterruption() => Interface.RunAsync(static async view =>
+    public Task ContinuesAfterInterruption() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var window = new LinkWindow(view);
         var shop = await window.AddShopAsync();
         await window.ShareAsync(shop);

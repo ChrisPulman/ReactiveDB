@@ -39,9 +39,8 @@ public sealed class ExportDialogTests
     /// <returns>Completion of the test.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task TableIsExported() => Interface.RunAsync(static async view =>
+    public Task TableIsExported() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var path = directory.File("stores.csv");
         await File.WriteAllTextAsync(path, "old");
         var target = await OpenSampleAsync(view);
@@ -74,9 +73,8 @@ public sealed class ExportDialogTests
     /// <returns>Completion of the test.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task RemovedFolderIsNotSuggested() => Interface.RunAsync(static async view =>
+    public Task RemovedFolderIsNotSuggested() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var target = await OpenSampleAsync(view);
         view.Shell.Settings.Update(settings => settings with { TransferFolder = directory.Path });
         await Assert.That(ExportForm.Folder(view.Shell, target.Source!)).IsEqualTo(directory.Path);
@@ -88,9 +86,8 @@ public sealed class ExportDialogTests
     /// <returns>Completion of the test.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task CompleteResultIsNotRunAgain() => Interface.RunAsync(static async view =>
+    public Task CompleteResultIsNotRunAgain() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var target = await OpenSampleAsync(view);
         view.Shell.OpenEditor!(target.Source, "SELECT random() AS value", null);
         var query = Interface.Find<QueryView>(view);
@@ -129,9 +126,8 @@ public sealed class ExportDialogTests
     /// <returns>Completion of the test.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task TablesAreExported() => Interface.RunAsync(static async view =>
+    public Task TablesAreExported() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var target = await OpenSampleAsync(view) with { Item = null };
         var command = view.Shell.Commands.RunAsync("export-tables", target);
         await Interface.UntilAsync(() => FormKeys.Shows(view, "sales_by_store"));
@@ -157,6 +153,29 @@ public sealed class ExportDialogTests
         Interface.Press(view, PhysicalKey.Escape);
         await command;
         await Assert.That(File.Exists(Path.Combine(directory.File("all"), "sales_by_store.parquet"))).IsTrue();
+    });
+
+    /// <summary>The rare options of Parquet files reach the file.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ParquetOptionsAreWritten() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        var path = directory.File("stores.parquet");
+        var command = view.Shell.Commands.RunAsync(CommandIds.Export, await OpenSampleAsync(view));
+        await Interface.UntilAsync(() => FormKeys.Shows(view, "Export stores"));
+        FormKeys.Choose(view, Format, "Parquet");
+        FormKeys.Toggle(view, "More options");
+        FormKeys.Toggle(view, "Filters that find single values faster");
+        FormKeys.Toggle(view, "Checksums that reveal damage");
+        await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
+        FormKeys.Enter(view, SaveTo, path);
+        Interface.Click(view.Shell.Dialogs, Export);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, Finished));
+        Interface.Press(view, PhysicalKey.Escape);
+        await command;
+        await using var stream = File.OpenRead(path);
+        await Assert.That((await Parquet.ReadBloomFiltersAsync(stream, ["id"], CancellationToken.None))[0]).IsNotNull();
     });
 
     /// <summary>Opens the sample and gets one of its tables.</summary>

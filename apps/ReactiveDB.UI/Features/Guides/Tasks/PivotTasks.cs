@@ -192,7 +192,7 @@ internal static class PivotTasks
     private static FormField[] SubtotalFields(GuideForm form) =>
     [
         form.TableField(ColumnUse.Group),
-        form.ColumnsField(Parts, "Groups, from large to small", ColumnUse.Group, FirstLevels),
+        form.GroupsField(Parts, "Groups, from large to small", FirstLevels),
         FormField.Choice(Levels, "Subtotals", new("For each group from left to right", string.Empty), new("For every combination of groups", Cube), new("For each column alone", Single)),
         TaskFields.TotalField(true),
         form.ColumnField(TaskFields.Value, "Of", ColumnUse.Number) with { IsVisible = TaskFields.NeedsValue },

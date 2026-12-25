@@ -166,7 +166,14 @@ internal sealed class SourceMemory
     {
         // Without this file, questions are asked again and saved connections must be entered again.
         var content = JsonSerializer.Deserialize(json, SourceFileJson.Default.SourceFile) ?? SourceFile.Empty;
-        return new(content.Files ?? [], content.Connections ?? []);
+        return new(
+            StoredEntries.Complete(content.Files, static file => file.Path is not null)
+                .ConvertAll(static file => file.Attachments is { } attachments
+                    ? file with { Attachments = StoredEntries.Complete(attachments, static item => item is { Alias: not null, Path: not null }) }
+                    : file),
+            StoredEntries.Complete(
+                content.Connections,
+                static item => item is { Name.Length: > 0, Adapter: not null, Host: not null, Database: not null, User: not null, Extra: not null, Authority: not null }));
     }
 
     /// <summary>Changes the file after the previous write. Another window can have changed it since it was read, so the change is applied to its present content.</summary>

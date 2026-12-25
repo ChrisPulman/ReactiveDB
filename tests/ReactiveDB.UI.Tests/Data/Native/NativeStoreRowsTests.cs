@@ -135,7 +135,7 @@ public sealed class NativeStoreRowsTests
         async Task<long> CopyAsync(StoreRequest target, params string[] columns)
         {
             var result = await files.ExecuteAsync(files.SelectSql(item), CancellationToken.None);
-            var shape = await RowShape.InferAsync(result.Rows!, true, CancellationToken.None);
+            await using var shape = await RowShape.InferAsync(result.Rows!, true, CancellationToken.None);
             return await session.StoreAsync(target, shape.Select(columns), new Progress<long>(), CancellationToken.None);
         }
     }

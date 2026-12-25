@@ -203,7 +203,7 @@ internal static class ExportDialog
         var chosen = 0;
         await foreach (var relation in RelationList.ReadAsync(session, parent, cancellationToken).ConfigureAwait(false))
         {
-            if (isServer && relation.Schema != session.Name)
+            if (isServer && !ProviderSession.IsNamedLikeDatabase(session, relation.Schema))
             {
                 found.Add(relation);
                 continue;

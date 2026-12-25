@@ -204,6 +204,38 @@ internal sealed class GuideForm(GuideSource source, IReadOnlyList<TableModel> ta
         },
     };
 
+    /// <summary>Offers the groups of a summary. Those that divide the rows into kinds are selected at first, because the rows of one key are hardly ever a group of their own.</summary>
+    /// <param name="id">Value name.</param>
+    /// <param name="label">Label.</param>
+    /// <param name="selected">Largest number of columns that are selected at first.</param>
+    /// <returns>The field.</returns>
+    internal FormField GroupsField(string id, string label, int selected) => ColumnsField(id, label, ColumnUse.Group, 0) with
+    {
+        Load = (values, _) =>
+        {
+            var table = values.Choice<TableModel>(Table);
+            var choices = Offer(table, ColumnUse.Group);
+            var count = 0;
+            for (var index = 0; index < choices.Count && count < selected; index++)
+            {
+                if (!ColumnFit.IsCategory(source, table!, choices[index].Text))
+                {
+                    continue;
+                }
+
+                choices[index] = choices[index] with { IsChecked = true };
+                count++;
+            }
+
+            if (count == 0 && choices.Count != 0)
+            {
+                choices[0] = choices[0] with { IsChecked = true };
+            }
+
+            return Task.FromResult<IReadOnlyList<FormChoice>>(choices);
+        },
+    };
+
     /// <summary>Gets the chosen table.</summary>
     /// <param name="values">Values.</param>
     /// <param name="id">Value name.</param>

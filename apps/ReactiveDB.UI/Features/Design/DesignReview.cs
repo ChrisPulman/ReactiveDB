@@ -129,7 +129,7 @@ internal sealed class DesignReview
 
         var edits = false;
         var open = shell.OpenEditor;
-        List<Control> extra = [Build.Action("Copy SQL", "Copy the whole script", () => _ = CopyAsync())];
+        List<Control> extra = [Build.Action("Copy SQL", "Copy the whole script", () => CopyAsync().Watch())];
         if (open is not null)
         {
             extra.Add(Build.Action("Open in editor", "Close this dialog and continue with the script", () =>

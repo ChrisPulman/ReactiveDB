@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Guides;
 using ReactiveDB.UI.Data.Native;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Data.Transfer;
@@ -22,6 +23,9 @@ public sealed class CopyRulesTests
 
     /// <summary>Table that two databases of a server have.</summary>
     private const string Words = "words";
+
+    /// <summary>Creates that table.</summary>
+    private const string CreateWords = "CREATE TABLE words (id INTEGER PRIMARY KEY)";
 
     /// <summary>Table of a database that is attached or cannot be changed.</summary>
     private const string Books = "books";
@@ -274,14 +278,40 @@ public sealed class CopyRulesTests
 
         await using var closing = scope;
         await using var other = await Servers.OpenAsync(Servers.MySql);
-        _ = await scope.Session.ExecuteAsync("CREATE TABLE words (id INTEGER PRIMARY KEY)", CancellationToken.None);
-        _ = await other.Session.ExecuteAsync("CREATE TABLE words (id INTEGER PRIMARY KEY)", CancellationToken.None);
+        _ = await scope.Session.ExecuteAsync(CreateWords, CancellationToken.None);
+        _ = await other.Session.ExecuteAsync(CreateWords, CancellationToken.None);
         var relations = new Dictionary<string, CatalogItem>(StringComparer.Ordinal);
         var choices = await ExportDialog.RelationsAsync(scope.Session, null, relations, CancellationToken.None);
         await Assert.That(string.Join(',', Array.ConvertAll(Array.FindAll([.. choices], static choice => choice.IsChecked), static choice => choice.Text))).IsEqualTo(Words);
         await Assert.That(relations[Words].Schema).IsEqualTo(scope.Schema);
         await Assert.That(choices[0].Text).IsEqualTo(Words);
         await Assert.That(Array.Exists([.. relations.Values], item => item.Schema == other.Schema)).IsTrue();
+    }
+
+    /// <summary>The name that the user gave a connection does not hide which of the databases of the server is its own.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task NamedConnectionsKnowTheirDatabase()
+    {
+        if (await Servers.TryOpenAsync(Servers.MySql) is not { } scope)
+        {
+            return;
+        }
+
+        await using var closing = scope;
+        await using var named = await scope.AnotherAsync(scope.Details with { Label = "Work" });
+        _ = await named.ExecuteAsync($"{CreateWords}; INSERT INTO words VALUES (1)", CancellationToken.None);
+        var relations = new Dictionary<string, CatalogItem>(StringComparer.Ordinal);
+        var choices = await ExportDialog.RelationsAsync(named, null, relations, CancellationToken.None);
+        await Assert.That(choices[0] is { Text: Words, IsChecked: true }).IsTrue();
+        await Assert.That(GuideTables.IsHome(named, relations[Words])).IsTrue();
+
+        await using var source = SourceFactory.CreateMemory(1);
+        _ = await source.ExecuteAsync(CreateWords, CancellationToken.None);
+        var plan = new CopyPlan(source, await ItemsAsync(source, null), named, null, ExistingTables.Stop, true, false);
+        await Assert.That(await CopyRun.FindExistingAsync(plan, CancellationToken.None)).IsEquivalentTo([Words]);
+        var itself = plan with { Source = scope.Session, Items = [relations[Words]], Existing = ExistingTables.Replace };
+        await Assert.That(() => CopyRun.CheckAsync(itself, CancellationToken.None)).Throws<InputException>().WithMessageContaining("onto itself");
     }
 
     /// <summary>A database that is open for reading only offers its tables, also when it is attached.</summary>

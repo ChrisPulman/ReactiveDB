@@ -221,6 +221,8 @@ internal static class TableDataFeature
             TitleFor = static target => UndoHistory.Latest(target)?.Title ?? "Undo last saved change",
             NeedsSource = true,
             Accepts = static session => session is NativeSession,
+            Requirement = UndoHistory.Nothing,
+            Applies = static target => UndoHistory.Latest(target) is not null,
             Places = CommandPlaces.SourceMenu,
         },
         new(TableCommandIds.History, "Undo history…", CommandGroup.Rows, UndoHistory.ShowAsync)

@@ -201,6 +201,17 @@ public sealed class MemoryTrimTests
         await Assert.That(memory.Log).IsEqualTo(Small);
     }
 
+    /// <summary>The clean-up starts a moment after a source has closed. The code that closed it still holds its rows until then.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task WaitsUntilTheRowsAreFree()
+    {
+        var time = new ManualTime();
+        using var trim = new MemoryTrim(time, new FakeMemory { Used = MemoryTrim.QuickHeap + 1 });
+        trim.AfterClosing();
+        await Assert.That(time.Due > TimeSpan.Zero).IsTrue();
+    }
+
     /// <summary>Small databases and imports are not worth a clean-up.</summary>
     /// <returns>Test completion.</returns>
     [Test]

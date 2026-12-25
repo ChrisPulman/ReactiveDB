@@ -311,7 +311,7 @@ internal sealed class ExplorerView : UserControl, IDisposable
         _list.AddHandler(PointerReleasedEvent, (_, _) => _pressed = null, RoutingStrategies.Tunnel);
         _list.AddHandler(PointerMovedEvent, OnPointerMoved, RoutingStrategies.Tunnel);
         _list.ContextRequested += OnContextRequested;
-        AutomationProperties.SetName(_list, "Data sources");
+        AutomationProperties.SetName(_list, "Explorer");
     }
 
     /// <summary>Connects the search box to its events.</summary>

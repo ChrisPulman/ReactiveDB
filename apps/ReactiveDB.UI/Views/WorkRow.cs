@@ -14,14 +14,17 @@ internal sealed class WorkRow : UserControl
     /// <summary>Width of the progress indicator.</summary>
     private const double ProgressWidth = 110;
 
-    /// <summary>Largest width of the description before it is shortened.</summary>
+    /// <summary>Largest width of the name before it is shortened.</summary>
     private const double TextWidth = 340;
 
     /// <summary>Progress indicator.</summary>
     private readonly ProgressBar _progress = new() { Maximum = 1, MinWidth = ProgressWidth, Width = ProgressWidth };
 
-    /// <summary>Description of the operation.</summary>
+    /// <summary>Name of the operation, which gives way when there is little space.</summary>
     private readonly TextBlock _text = Build.Label(string.Empty);
+
+    /// <summary>Progress and time, which are never shortened.</summary>
+    private readonly TextBlock _detail = Build.Label(string.Empty);
 
     /// <summary>Stops the operation.</summary>
     private readonly Button _cancel;
@@ -45,6 +48,7 @@ internal sealed class WorkRow : UserControl
         var layout = new DockPanel { HorizontalSpacing = Build.Gap };
         layout.Children.Add(Build.Docked(row._cancel, Dock.Right));
         layout.Children.Add(Build.Docked(row._progress, Dock.Left));
+        layout.Children.Add(Build.Docked(row._detail, Dock.Right));
         layout.Children.Add(row._text);
         row.Content = layout;
         return row;
@@ -67,12 +71,13 @@ internal sealed class WorkRow : UserControl
         }
 
         var progress = item.Progress;
-        var detail = progress?.Text is { Length: > 0 } text ? $"{text}, " : string.Empty;
-        _text.Text = $"{(item.IsCanceling ? "Canceling: " : string.Empty)}{item.Text}, {detail}{StatusText.Duration(item.Elapsed)}";
+        var name = item.IsCanceling ? $"Canceling: {item.Text}" : item.Text;
+        _text.Text = name;
+        _detail.Text = progress?.Text is { Length: > 0 } text ? $"{text}, {StatusText.Duration(item.Elapsed)}" : StatusText.Duration(item.Elapsed);
         _cancel.IsEnabled = !item.IsCanceling;
         AutomationProperties.SetName(_cancel, $"Cancel: {item.Text}");
         AutomationProperties.SetName(_progress, item.Text);
-        ToolTip.SetTip(_text, item.Text);
+        ToolTip.SetTip(_text, name);
         _progress.IsIndeterminate = progress?.Fraction is null;
         _progress.Value = progress?.Fraction ?? 0;
     }

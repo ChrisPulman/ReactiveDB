@@ -110,15 +110,44 @@ internal sealed record Settings(
         return this with { Recent = recent };
     }
 
+    /// <summary>Removes the unsaved editors of a source, because another one takes its place.</summary>
+    /// <param name="location">Location of the source.</param>
+    /// <returns>Updated preferences.</returns>
+    internal Settings WithoutEditors(string location)
+    {
+        var editors = new List<SavedEditor>();
+        foreach (var editor in Editors ?? [])
+        {
+            if (editor.Location != location)
+            {
+                editors.Add(editor);
+            }
+        }
+
+        return editors.Count == (Editors?.Count ?? 0) ? this : this with { Editors = editors };
+    }
+
     /// <summary>Replaces values that no form would accept, which only a damaged or edited file contains.</summary>
     /// <returns>Usable preferences.</returns>
     internal Settings Repaired() => this with
     {
+        Recent = StoredEntries.Complete(Recent, static item => item is { Adapter: not null, Location.Length: > 0, Database: not null, User: not null, Extra: not null }),
+        Editors = Editors is null
+            ? null
+            : StoredEntries.Complete(Editors, static item => item is { Location: not null, Title: not null, Sql: not null }).ConvertAll(WithUsableOrigin),
         RowLimit = Math.Max(0, RowLimit),
-        Recent = Recent ?? [],
         ResultMemory = ResultMemory <= 0 ? DefaultResultMemory : Math.Clamp(ResultMemory, SmallestResultMemory, LargestResultLimit),
         ResultDisk = Math.Clamp(ResultDisk, 0, LargestResultLimit),
         GridTextSize = Math.Clamp(GridTextSize, SmallestTextSize, LargestTextSize),
         EditorTextSize = Math.Clamp(EditorTextSize, SmallestTextSize, LargestTextSize),
+    };
+
+    /// <summary>Forgets an incomplete file or saved query of an editor. Its text stays.</summary>
+    /// <param name="editor">Editor.</param>
+    /// <returns>Usable editor.</returns>
+    private static SavedEditor WithUsableOrigin(SavedEditor editor) => editor with
+    {
+        File = editor.File is { Path.Length: > 0 } file ? file : null,
+        Query = editor.Query is { Name: not null, Folder: not null, Sql: not null, Location: not null, Source: not null, Parameters: not null } query ? query : null,
     };
 }

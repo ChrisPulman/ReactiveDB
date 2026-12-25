@@ -270,6 +270,13 @@ internal sealed partial class ResultGrid
             return true;
         }
 
+        if (IsReleased && key is >= Key.PageUp and <= Key.Down)
+        {
+            SetRange(_range);
+            Reveal();
+            return true;
+        }
+
         var page = Math.Max(1, (int)(Viewport.Height / RowHeight) - 1);
         (int Rows, int Columns)? step = key switch
         {
@@ -351,13 +358,14 @@ internal sealed partial class ResultGrid
     /// <param name="range">Selected cells.</param>
     private void SetRange(GridRange range)
     {
-        if (range == _range)
+        if (range == _range && !IsReleased)
         {
             return;
         }
 
         var peer = ControlAutomationPeer.FromElement(this) as ResultGridPeer;
         var before = peer?.Value;
+        IsReleased = false;
         _range = range;
         _restoring = null;
         InvalidateVisual();

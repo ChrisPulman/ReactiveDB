@@ -31,6 +31,12 @@ public sealed class ScriptFormTests
     /// <summary>Button that writes a description.</summary>
     private const string Describe = "Write description";
 
+    /// <summary>Explains a name without a folder.</summary>
+    private const string FullPath = "Enter the full path, such as";
+
+    /// <summary>Button that writes a script.</summary>
+    private const string Write = "Write script";
+
     /// <summary>Longest wait for a dialog.</summary>
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
@@ -65,7 +71,7 @@ public sealed class ScriptFormTests
     {
         var shown = FormProbe.Open(view, ModelFeature.Script);
         await FormProbe.CheckAsync(view);
-        Interface.Click(view.Shell.Dialogs, "Write script");
+        Interface.Click(view.Shell.Dialogs, Write);
         await shown.WaitAsync(Patience);
         await Assert.That(Interface.Find<QueryView>(view).Sql).Contains("MACRO twice").And.Contains("SEQUENCE numbers START 5");
     });
@@ -79,13 +85,21 @@ public sealed class ScriptFormTests
         var shown = FormProbe.Open(view, ModelFeature.Dictionary);
         await FormProbe.SetAsync(view, nameof(File), WebPage);
         Interface.Click(view.Shell.Dialogs, Describe);
-        await Interface.UntilAsync(() => DesignWindow.Texts(view.Shell.Dialogs).Contains("Enter the full path, such as", StringComparison.Ordinal));
+        await Interface.UntilAsync(() => DesignWindow.Texts(view.Shell.Dialogs).Contains(FullPath, StringComparison.Ordinal));
         await FormProbe.SetAsync(view, nameof(File), Path.Combine(Path.GetTempPath(), "shop.txt"));
         Interface.Click(view.Shell.Dialogs, Describe);
         await Interface.UntilAsync(() => DesignWindow.Texts(view.Shell.Dialogs).Contains("End the name in .html or .md.", StringComparison.Ordinal));
         Interface.Press(view, PhysicalKey.Escape);
         await shown.WaitAsync(Patience);
         await Assert.That(File.Exists(WebPage)).IsFalse();
+        shown = FormProbe.Open(view, ModelFeature.Script);
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        FormProbe.Find<ComboBox>(view, "Result").SelectedIndex = 1;
+        await FormProbe.SetAsync(view, nameof(File), "shop.sql");
+        Interface.Click(view.Shell.Dialogs, Write);
+        await Interface.UntilAsync(() => DesignWindow.Texts(view.Shell.Dialogs).Contains(FullPath, StringComparison.Ordinal));
+        Interface.Press(view, PhysicalKey.Escape);
+        await shown.WaitAsync(Patience);
     });
 
     /// <summary>The list of what uses an entry continues with the followed entry after going back.</summary>

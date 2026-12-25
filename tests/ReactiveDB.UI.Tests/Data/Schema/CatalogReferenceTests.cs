@@ -133,10 +133,12 @@ public sealed class CatalogReferenceTests
         await CheckCountAsync(NativeCatalog.Create(() => [new(null, false, native.RunAsync)]), new(CatalogKind.Table, Region, NativeReader.MainSchema), native, count);
 
         using var directory = new TemporaryDirectory();
-        var connected = ProviderDialect.Sqlite.Connect(ProviderText.Sqlite(directory.File("many.db"), true));
+        var file = ProviderText.Sqlite(directory.File("many.db"), true);
+        var connected = ProviderDialect.Sqlite.Connect(file);
         _ = await connected.ExecuteSqlAsync($"BEGIN; {script} COMMIT;", null, CancellationToken.None);
         var sqlite = new CountingQuery(CatalogRecord.From(connected));
         await CheckCountAsync(SqliteCatalog.Create(sqlite.RunAsync), new(CatalogKind.Table, Region), sqlite, count);
+        await ProviderConnection.ClearPoolAsync(ProviderDialect.Sqlite, file);
         await using var postgreSql = await CatalogServer.OpenPostgreSqlAsync(script.ToString());
         if (postgreSql is not null)
         {

@@ -25,6 +25,9 @@ internal sealed class QueryHistory(AppShell shell, QueryPages pages, StoredList<
     /// <summary>Name of one entry.</summary>
     private const string Unit = "script";
 
+    /// <summary>Kept instead of a failure when the user stopped a script.</summary>
+    private const string Canceled = "Canceled";
+
     /// <summary>Format of the time of a script.</summary>
     private const string TimeFormat = "yyyy-MM-dd HH:mm";
 
@@ -45,7 +48,7 @@ internal sealed class QueryHistory(AppShell shell, QueryPages pages, StoredList<
 
         var failure = run.Phase.Value switch
         {
-            RunPhase.Canceled => "Canceled",
+            RunPhase.Canceled => Canceled,
             RunPhase.Failed => run.Error,
             _ => null,
         };
@@ -64,7 +67,7 @@ internal sealed class QueryHistory(AppShell shell, QueryPages pages, StoredList<
             static (entry, text) => Matches(entry, text) ? 0 : SearchView<HistoryEntry>.NoMatch,
             CreateRow,
             Explain);
-        var one = new CheckBox { Content = target.Session is null ? "Only the selected source" : $"Only {target.Session.Name}", IsEnabled = target.Session is not null };
+        var one = new CheckBox { Content = Build.Text(target.Session is null ? "Only the selected source" : $"Only {target.Session.Name}"), IsEnabled = target.Session is not null };
         one.IsCheckedChanged += (_, _) => Fill();
         var options = new WrapPanel { ItemSpacing = Build.Gap + Build.Gap };
         options.Children.AddRange([one, CreateSwitch()]);
@@ -151,8 +154,14 @@ internal sealed class QueryHistory(AppShell shell, QueryPages pages, StoredList<
         var sql = Build.Label(line);
         sql.FontFamily = Build.Monospace;
         sql.TextTrimming = TextTrimming.CharacterEllipsis;
-        var facts = $"{TimeOf(entry)} · {(entry.Failure is null ? StatusText.Rows(entry.Rows) : "failed")}";
-        var details = Build.Label(facts, entry.Failure is null ? Palette.Muted : Palette.Danger);
+        var (outcome, color) = entry.Failure switch
+        {
+            null => (StatusText.Rows(entry.Rows), Palette.Muted),
+            Canceled => ("canceled", Palette.Muted),
+            _ => ("failed", Palette.Danger),
+        };
+        var facts = $"{TimeOf(entry)} · {outcome}";
+        var details = Build.Label(facts, color);
         details.TextTrimming = TextTrimming.CharacterEllipsis;
         var row = new StackPanel();
         row.Children.AddRange([sql, details]);

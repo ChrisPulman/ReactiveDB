@@ -99,7 +99,7 @@ internal static class WindowTasks
     {
         var table = form.Model(values);
         var rows = new PlainRows(form, table);
-        var place = GuideForm.Free(table, "place");
+        var place = form.Read(GuideForm.Free(table, "Place"));
         var count = TaskFields.Whole(values, TaskFields.Count);
         var sql = $"""
             SELECT {(rows.IsRenamed ? $"{rows.All("q")}, {place}" : "*")}
@@ -159,7 +159,7 @@ internal static class WindowTasks
         var table = form.Model(values);
         var rows = new PlainRows(form, table);
         var value = rows.Value(values, TaskFields.Value);
-        var before = GuideForm.Free(table, "previous_value");
+        var before = form.Read(GuideForm.Free(table, "Previous value"));
         var percent = form.Parts.Calculate(CalculationKind.Percent, $"({value} - {before})", before);
         var sql = $"""
             SELECT {rows.All("q")}, {value} - {before}{form.As(GuideForm.Free(table, "Change"))}, {percent}{form.As(GuideForm.Free(table, "Change in percent"))}

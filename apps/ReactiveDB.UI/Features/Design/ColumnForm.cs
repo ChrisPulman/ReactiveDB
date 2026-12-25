@@ -76,7 +76,10 @@ internal static class ColumnForm
         };
         if ((dialect.Features & (DialectFeatures.Identity | DialectFeatures.Sequences)) != 0 && !DesignAccess.IsAttached(dialect, table.Item))
         {
-            fields.Add(FormField.Check(NumberedField, "New rows get the next number", DesignEdits.IsNumbered(column)));
+            fields.Add(FormField.Check(NumberedField, "New rows get the next number", DesignEdits.IsNumbered(column)) with
+            {
+                Hint = static values => values.Flag(NumberedField) ? "The next number takes the place of a default value." : string.Empty,
+            });
         }
 
         fields.Add(FormField.Text(DefaultField, "Default value", column.Default ?? string.Empty) with
@@ -86,7 +89,12 @@ internal static class ColumnForm
         });
         if ((dialect.Features & DialectFeatures.ComputedColumns) != 0)
         {
-            fields.Add(FormField.Text(ComputedField, "Formula", column.Computed ?? string.Empty) with { Help = "Leave empty for a normal column. Example: price * quantity" });
+            fields.Add(FormField.Text(ComputedField, "Formula", column.Computed ?? string.Empty) with
+            {
+                Hint = static values => values.Text(ComputedField).Length == 0
+                    ? "Leave empty for a normal column. Example: price * quantity"
+                    : "The formula writes every value, so there is no default value.",
+            });
         }
 
         if ((dialect.Features & DialectFeatures.Comments) != 0)

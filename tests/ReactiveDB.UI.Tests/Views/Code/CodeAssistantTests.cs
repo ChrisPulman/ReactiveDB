@@ -8,6 +8,7 @@ using Avalonia.Controls.Documents;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.VisualTree;
+using ReactiveDB.UI.State;
 using ReactiveDB.UI.State.Code;
 using ReactiveDB.UI.Tests.Features.Queries;
 
@@ -41,6 +42,21 @@ public sealed class CodeAssistantTests
         Interface.Press(window.View, PhysicalKey.ArrowUp);
         Interface.Press(window.View, PhysicalKey.Enter);
         await Assert.That(window.Page.Sql).IsEqualTo("select * from customers c join orders ON orders.customer_id = c.id");
+    });
+
+    /// <summary>The proposals close when the query runs, because they would cover its rows.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RunningClosesProposals() => RunAsync(static async window =>
+    {
+        window.Page.Focus();
+        Interface.Type(window.View, "select * from cu");
+        await Assert.That(window.Query.Assistant.Proposals.IsOpen).IsTrue();
+        Interface.Press(window.View, PhysicalKey.F5);
+        await Assert.That(window.Query.Assistant.Proposals.IsOpen).IsFalse();
+        await Interface.UntilAsync(() => window.Query.Current is { Phase.Value: RunPhase.Completed or RunPhase.Failed });
+        await Assert.That(window.Query.Assistant.Proposals.IsOpen).IsFalse();
     });
 
     /// <summary>A word that is complete leaves Enter to the editor, and Escape hides the proposals.</summary>

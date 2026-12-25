@@ -184,6 +184,7 @@ internal static class EngineErrors
         new(null, "XLSX package exceeds limits", null, "The Excel file is too large or damaged.", "Save it again, or export it as CSV and import that."),
         new(null, "CSV width differs", null, "A line has more or fewer fields than the first one.", "In Text options, the setting 'Lines that do not fit the columns' decides what happens to them."),
         new(null, "cannot pass through links", null, "Queries do not follow links to other files or folders.", LinkHelp),
+        new(null, "The export manifest is ", null, "The file manifest.json of the folder is damaged or was changed, so nothing was imported.", "Export the database again."),
         new(null, "Unterminated CSV quote", null, "A text in quotes does not end.", "In Text options, choose another Quote, or leave out the lines that do not fit the columns."),
         new(null, "Truncated Parquet file", null, DamagedFile, Again),
         new(null, "Truncated compact input", null, DamagedFile, Again),

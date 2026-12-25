@@ -338,18 +338,18 @@ internal sealed class CodeCompletion(CodeSyntax syntax, ISqlDialect dialect, Cod
     {
         foreach (var function in catalog.Functions.Items)
         {
-            if (!matches(function))
+            if (function.IsWord || !matches(function))
             {
                 continue;
             }
 
             var signature = function.Signatures[0];
             var kind = function.Category == CodeFunction.Own ? CompletionKind.Macro : CompletionKind.Function;
-            _items.Add(new(function.Name, $"{function.Name}(", kind, signature[Math.Min(signature.Length, function.Name.Length)..]) { Order = order });
+            _items.Add(new(function.Name, function.Start, kind, signature[Math.Min(signature.Length, function.Name.Length)..]) { Order = order });
         }
     }
 
-    /// <summary>Adds keywords and types in the case that the user prefers.</summary>
+    /// <summary>Adds keywords, types and functions without parentheses in the case that the user prefers.</summary>
     /// <param name="prefix">Typed letters.</param>
     /// <param name="isStart">Whether a statement starts here.</param>
     /// <param name="excerpt">Statement.</param>
@@ -357,18 +357,36 @@ internal sealed class CodeCompletion(CodeSyntax syntax, ISqlDialect dialect, Cod
     private void AddWords(string prefix, bool isStart, CodeExcerpt excerpt, Func<string, bool> matches)
     {
         var isLower = IsLower(prefix, excerpt);
-        foreach (var words in (IReadOnlyList<string>[])[syntax.Words.Keywords, syntax.Words.Types])
+        AddKeywords(syntax.Words.Keywords, isLower, isStart, matches);
+        AddKeywords(syntax.Words.Types, isLower, isStart, matches);
+        foreach (var function in catalog.Functions.Items)
         {
-            foreach (var word in words)
+            if (!function.IsWord || !matches(function.Name.ToUpperInvariant()))
             {
-                if (!matches(word))
-                {
-                    continue;
-                }
-
-                var text = isLower ? word.ToLowerInvariant() : word;
-                _items.Add(new(text, text, CompletionKind.Keyword, string.Empty) { Order = isStart && Starts.Contains(word) ? First : 0 });
+                continue;
             }
+
+            var text = isLower ? function.Name : function.Name.ToUpperInvariant();
+            _items.Add(new(text, text, CompletionKind.Function, function.Signatures[0][function.Name.Length..]));
+        }
+    }
+
+    /// <summary>Adds words without a value.</summary>
+    /// <param name="words">Keywords or types in capital letters.</param>
+    /// <param name="isLower">Whether to insert small letters.</param>
+    /// <param name="isStart">Whether a statement starts here.</param>
+    /// <param name="matches">Selects them.</param>
+    private void AddKeywords(IReadOnlyList<string> words, bool isLower, bool isStart, Func<string, bool> matches)
+    {
+        foreach (var word in words)
+        {
+            if (!matches(word) || catalog.Functions.Find(word) is { IsWord: true })
+            {
+                continue;
+            }
+
+            var text = isLower ? word.ToLowerInvariant() : word;
+            _items.Add(new(text, text, CompletionKind.Keyword, string.Empty) { Order = isStart && Starts.Contains(word) ? First : 0 });
         }
     }
 }

@@ -103,7 +103,7 @@ internal sealed class GridFindBar : UserControl, IDisposable
             return;
         }
 
-        _ = FindAsync(_text.Text, forward);
+        FindAsync(_text.Text, forward).Watch();
     }
 
     /// <inheritdoc/>

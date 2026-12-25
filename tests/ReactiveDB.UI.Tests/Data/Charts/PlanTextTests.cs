@@ -48,6 +48,12 @@ public sealed class PlanTextTests
         }
     }
 
+    /// <summary>The summary of an estimated plan says nothing about earlier runs of the query.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task SummarizesEstimatedPlans() =>
+        await Assert.That(PlanText.Summary(PostgreSqlPlan.Read("""[{"Plan": {"Node Type": "Seq Scan", "Relation Name": "t"}}]"""))).IsEqualTo("Estimated without running the query.");
+
     /// <summary>Parallel workers share the time of a step, so their times are not added.</summary>
     /// <returns>Test completion.</returns>
     [Test]

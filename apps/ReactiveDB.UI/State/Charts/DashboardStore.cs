@@ -81,7 +81,7 @@ internal sealed class DashboardStore(string? folder)
     /// <param name="cancellationToken">Stops the write.</param>
     /// <returns>A task that completes when the file is written.</returns>
     internal static async Task WriteAsync(Dashboard dashboard, string path, CancellationToken cancellationToken) =>
-        _ = await AtomicFile.WriteIfChangedAsync(path, JsonSerializer.SerializeToUtf8Bytes(dashboard, DashboardJson.Default.Dashboard), cancellationToken).ConfigureAwait(false);
+        _ = await AtomicFile.WriteIfChangedAsync(path, Format(dashboard), cancellationToken).ConfigureAwait(false);
 
     /// <summary>Reads all dashboards once. A damaged file is left out and stays unchanged.</summary>
     /// <returns>The names of damaged files for the first caller, who tells the person about them.</returns>
@@ -145,7 +145,7 @@ internal sealed class DashboardStore(string? folder)
                 File.Move(path, $"{path}.damaged", overwrite: true);
             }
 
-            return WriteAsync(dashboard, path, CancellationToken.None);
+            return AtomicFile.WritePrivateAsync(path, Format(dashboard), CancellationToken.None);
         });
         return _writing;
     }
@@ -206,6 +206,12 @@ internal sealed class DashboardStore(string? folder)
 
         return unused;
     }
+
+    /// <summary>Creates the content of a file.</summary>
+    /// <param name="dashboard">Dashboard.</param>
+    /// <returns>The content.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static byte[] Format(Dashboard dashboard) => JsonSerializer.SerializeToUtf8Bytes(dashboard, DashboardJson.Default.Dashboard);
 
     /// <summary>Determines whether a file contained every needed value.</summary>
     /// <param name="dashboard">Content of the file, or null.</param>

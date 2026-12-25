@@ -260,7 +260,7 @@ internal sealed class ChartPane : DockPanel, IDisposable
             Placement = PlacementMode.BottomEdgeAlignedRight,
             ItemsSource = new[]
             {
-                Build.Command("Copy as a picture", () => _ = CopyAsync(), isReady),
+                Build.Command("Copy as a picture", () => CopyAsync().Watch(), isReady),
                 Build.Command("Save as PNG…", () => _ = SaveAsAsync(PictureExtension), isReady),
                 Build.Command("Save as SVG…", () => _ = SaveAsAsync(VectorExtension), isReady),
                 Build.Command("Add to dashboard…", () => _ = _shell.Commands.RunAsync(CommandIds.AddToDashboard), isReady),

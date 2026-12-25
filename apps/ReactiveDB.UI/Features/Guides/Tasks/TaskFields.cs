@@ -2,7 +2,9 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using ReactiveDB.UI.Data.Editing;
 using ReactiveDB.UI.Data.Guides;
+using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Shell;
 
 namespace ReactiveDB.UI.Features.Guides.Tasks;
@@ -73,6 +75,26 @@ internal static class TaskFields
     /// <returns>Whether periods apply.</returns>
     internal static bool IsDate(GuideForm form, FormValues values, string column) =>
         values.Choice<object>(GuideForm.Table) is not null && form.Find(values, column) is { } model && QuestionColumns.IsDate(form.Source.Format(model).Kind);
+
+    /// <summary>Explains how to write a value of a chosen column.</summary>
+    /// <param name="form">Form.</param>
+    /// <param name="values">Values.</param>
+    /// <param name="column">Value name of the column.</param>
+    /// <returns>One sentence, or an empty string for values that are written as they are read.</returns>
+    internal static string WritingHint(GuideForm form, FormValues values, string column)
+    {
+        if (values.Choice<TableModel>(GuideForm.Table) is not { } table || form.Find(values, column) is not { } model)
+        {
+            return string.Empty;
+        }
+
+        if (ColumnFit.Score(form.Source, table, model, ColumnUse.Date) != ColumnFit.None)
+        {
+            return "Write dates as 2024-01-31.";
+        }
+
+        return form.Source.Format(model).Kind is ValueKind.Number or ValueKind.Real ? "Write decimals with a point, such as 1.5." : string.Empty;
+    }
 
     /// <summary>Asks for a whole number.</summary>
     /// <param name="id">Value name.</param>

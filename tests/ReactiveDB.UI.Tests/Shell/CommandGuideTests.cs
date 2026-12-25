@@ -81,6 +81,20 @@ public sealed class CommandGuideTests
         await Assert.That(string.Join(' ', missing)).IsEqualTo(string.Empty);
     });
 
+    /// <summary>Finds the top of the repository.</summary>
+    /// <returns>Folder.</returns>
+    /// <exception cref="DirectoryNotFoundException">The tests run outside the repository.</exception>
+    internal static string Root()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "ReactiveDB.slnx")))
+        {
+            folder = folder.Parent;
+        }
+
+        return folder?.FullName ?? throw new DirectoryNotFoundException("The repository was not found above the tests.");
+    }
+
     /// <summary>Writes the reference.</summary>
     /// <param name="commands">Commands of the application.</param>
     /// <returns>Markdown.</returns>
@@ -176,18 +190,4 @@ public sealed class CommandGuideTests
         { Id: "theme-system" or "theme-light" or "theme-dark" } => "buttons at the top right",
         _ => "command search",
     };
-
-    /// <summary>Finds the top of the repository.</summary>
-    /// <returns>Folder.</returns>
-    /// <exception cref="DirectoryNotFoundException">The tests run outside the repository.</exception>
-    private static string Root()
-    {
-        var folder = new DirectoryInfo(AppContext.BaseDirectory);
-        while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "ReactiveDB.slnx")))
-        {
-            folder = folder.Parent;
-        }
-
-        return folder?.FullName ?? throw new DirectoryNotFoundException("The repository was not found above the tests.");
-    }
 }

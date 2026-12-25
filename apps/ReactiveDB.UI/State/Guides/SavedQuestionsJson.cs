@@ -7,6 +7,6 @@ using System.Text.Json.Serialization;
 namespace ReactiveDB.UI.State.Guides;
 
 /// <summary>Reads and writes saved questions without reflection.</summary>
-[JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault)]
+[JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault, RespectNullableAnnotations = true)]
 [JsonSerializable(typeof(SavedQuestion[]))]
 internal sealed partial class SavedQuestionsJson : JsonSerializerContext;

@@ -164,7 +164,8 @@ internal sealed class QueryPage : IPage, IRowsOwner
             return false;
         }
 
-        var returns = _shell is { IsClosing: true, Settings.State.Value.RestoreEditors: true } && !SourceList.IsMemory(Session);
+        // The text returns when the source is opened again. That is of no use for a source that exists only in memory.
+        var returns = (_shell.IsClosing || _shell.Sources.IsClosing(Session)) && _shell.Settings.State.Value.RestoreEditors && !SourceList.IsMemory(Session);
         return !Title.Value.IsChanged || returns || await CanDiscardAsync();
     }
 
@@ -280,8 +281,8 @@ internal sealed class QueryPage : IPage, IRowsOwner
         _ = editor.Buffer.Changed.Subscribe(_ => OnChanged());
         if (SchemaChooser.Add(_view) is { } chooser)
         {
-            _ = _view.Finished.Subscribe(run => _ = chooser.FollowAsync(run));
-            _refreshing = _shell.Refreshed.Subscribe(session => _ = ReferenceEquals(session, _view.Session) ? chooser.LoadAsync() : Task.CompletedTask);
+            _ = _view.Finished.Subscribe(run => chooser.FollowAsync(run).Watch());
+            _refreshing = _shell.Refreshed.Where(session => ReferenceEquals(session, _view.Session)).Subscribe(_ => chooser.LoadAsync().Watch());
         }
 
         DragDrop.SetAllowDrop(editor, true);

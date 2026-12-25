@@ -20,6 +20,15 @@ internal sealed class SourceList(AppShell shell) : IDisposable
     /// <summary>Paths that are being opened, so that a second request does not open them twice.</summary>
     private readonly HashSet<string> _opening = [];
 
+    /// <summary>Sources whose pages are asked whether they can close.</summary>
+    private readonly HashSet<IDataSession> _closing = [];
+
+    /// <summary>Failures that the latest message about files lists, by path.</summary>
+    private readonly OrderedDictionary<string, string> _failures = [];
+
+    /// <summary>Latest message about files that could not be opened.</summary>
+    private string _failureText = string.Empty;
+
     /// <summary>Gets the open sources.</summary>
     internal IReadOnlyList<IDataSession> Items => _items;
 
@@ -59,6 +68,18 @@ internal sealed class SourceList(AppShell shell) : IDisposable
     /// <returns>Whether closing it discards its tables.</returns>
     internal static bool IsMemory(IDataSession session) => session is HubSession or NativeSession { File: null };
 
+    /// <summary>Reports whether a source is about to close, together with its pages.</summary>
+    /// <param name="session">Source.</param>
+    /// <returns>Whether its pages are being asked.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal bool IsClosing(IDataSession session) => _closing.Contains(session);
+
+    /// <summary>Reports whether a source is open.</summary>
+    /// <param name="session">Source.</param>
+    /// <returns>Whether it is in the list.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal bool IsOpen(IDataSession session) => _items.Contains(session);
+
     /// <summary>Finds an open source.</summary>
     /// <param name="location">Local path or location text.</param>
     /// <returns>The source, or null.</returns>
@@ -67,10 +88,14 @@ internal sealed class SourceList(AppShell shell) : IDisposable
 
     /// <summary>Opens files and folders supplied by the command line, a drop or the operating system.</summary>
     /// <param name="paths">Local paths.</param>
-    /// <returns>Completion of opening. Failures are published together.</returns>
+    /// <returns>Completion of opening. Failures are published together, also with those of an earlier call that are still shown.</returns>
     internal async Task OpenPathsAsync(IReadOnlyList<string> paths)
     {
-        var failures = new List<string>();
+        if (!shell.Work.Latest.Value.IsError || shell.Work.Latest.Value.Text != _failureText)
+        {
+            _failures.Clear();
+        }
+
         foreach (var path in paths)
         {
             if (shell.Work.Latest.Value.IsError)
@@ -80,16 +105,20 @@ internal sealed class SourceList(AppShell shell) : IDisposable
             }
 
             await OpenPathAsync(path);
+            _ = _failures.Remove(path);
             if (shell.Work.Latest.Value is { IsError: true } failure)
             {
-                failures.Add($"{Path.GetFileName(path)}: {failure.Text}");
+                _failures.Add(path, $"{Path.GetFileName(path)}: {failure.Text}");
             }
         }
 
-        if (failures.Count > 0)
+        if (_failures.Count == 0)
         {
-            shell.Work.Report(new IOException(string.Join(Environment.NewLine, failures)));
+            return;
         }
+
+        shell.Work.Report(new IOException(string.Join(Environment.NewLine, _failures.Values)));
+        _failureText = shell.Work.Latest.Value.Text;
     }
 
     /// <summary>Opens a path, or selects it when it is already open.</summary>
@@ -213,7 +242,7 @@ internal sealed class SourceList(AppShell shell) : IDisposable
             return false;
         }
 
-        if (!await shell.Pages.CanCloseAsync(session) || !await CanDiscardAsync(session) || !await CanLeaveAsync(session) || !_items.Remove(session))
+        if (!await CanCloseAsync(session) || !_items.Remove(session))
         {
             return false;
         }
@@ -249,8 +278,8 @@ internal sealed class SourceList(AppShell shell) : IDisposable
             }
         }
 
-        var isMissing = await Task.Run(() => IsMissing(session));
-        if ((!isMissing && !IsMemory(session)) || !await Task.Run(() => HasTablesAsync(session)))
+        var isMissing = await Task.Run(() => MissingFiles.IsMissing(session));
+        if ((!isMissing && !IsMemory(session)) || !await Task.Run(() => LosesTablesAsync(session)))
         {
             return true;
         }
@@ -280,10 +309,20 @@ internal sealed class SourceList(AppShell shell) : IDisposable
         }
     }
 
-    /// <summary>Reports whether the file of a database is gone while the database is open.</summary>
-    /// <param name="session">Source.</param>
-    /// <returns>Whether only the memory still has its tables. The original of a private copy is somewhere else.</returns>
-    private static bool IsMissing(IDataSession session) => session is NativeSession { File: not null, IsCopy: false, Store.Path: { } path } && !File.Exists(path);
+    /// <summary>Reports whether tables are lost when a database closes.</summary>
+    /// <param name="session">Database whose only copy is in memory.</param>
+    /// <returns>Whether it still has tables. SQLite cannot read a deleted file once its connections have ended.</returns>
+    private static async Task<bool> LosesTablesAsync(IDataSession session)
+    {
+        try
+        {
+            return await HasTablesAsync(session).ConfigureAwait(false);
+        }
+        catch (Exception) when (session is ProviderSession)
+        {
+            return false;
+        }
+    }
 
     /// <summary>Reports whether a database holds anything that could be lost.</summary>
     /// <param name="session">Database whose only copy is in memory.</param>
@@ -307,6 +346,22 @@ internal sealed class SourceList(AppShell shell) : IDisposable
         }
 
         return false;
+    }
+
+    /// <summary>Asks everyone who could lose something when a source closes.</summary>
+    /// <param name="session">Source.</param>
+    /// <returns>Whether it can close.</returns>
+    private async Task<bool> CanCloseAsync(IDataSession session)
+    {
+        _ = _closing.Add(session);
+        try
+        {
+            return await shell.Pages.CanCloseAsync(session) && await CanDiscardAsync(session) && await CanLeaveAsync(session);
+        }
+        finally
+        {
+            _ = _closing.Remove(session);
+        }
     }
 
     /// <summary>Asks the other sources whether a source can close.</summary>

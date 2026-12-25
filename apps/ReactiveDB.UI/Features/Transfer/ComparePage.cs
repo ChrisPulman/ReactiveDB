@@ -30,6 +30,12 @@ internal sealed class ComparePage : IPage, IRowsOwner
     /// <summary>Most columns that a message names.</summary>
     private const int ShownColumns = 5;
 
+    /// <summary>Width of a filter, which fits a number of six digits, so that the buttons beside it stay in their place while rows are counted.</summary>
+    private const double CountWidth = 130;
+
+    /// <summary>Width of the buttons that start and stop the comparison.</summary>
+    private const double StartWidth = 120;
+
     /// <summary>Time between two updates of the numbers.</summary>
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromMilliseconds(200);
 
@@ -241,7 +247,7 @@ internal sealed class ComparePage : IPage, IRowsOwner
             (DifferenceKinds.Changed, "Changed", "Show rows with different values"),
         ])
         {
-            var button = new ToggleButton { Content = text, IsChecked = true };
+            var button = new ToggleButton { Content = text, IsChecked = true, MinWidth = CountWidth, HorizontalContentAlignment = Avalonia.Layout.HorizontalAlignment.Center };
             ToolTip.SetTip(button, tip);
             AutomationProperties.SetHelpText(button, tip);
             button.IsCheckedChanged += (_, _) => ShowRows();
@@ -250,6 +256,12 @@ internal sealed class ComparePage : IPage, IRowsOwner
         }
 
         var settings = Build.Action("Settings…", "Choose other tables, another key or other columns", () => _ = DataCompare.AskAsync(_shell, _plan.Left.Input, _plan.Right.Input, _plan));
+        foreach (var button in (ReadOnlySpan<Button>)[_again, _cancel])
+        {
+            // One takes the place of the other when the comparison ends, and the buttons beside them stay under the pointer.
+            (button.MinWidth, button.HorizontalContentAlignment) = (StartWidth, Avalonia.Layout.HorizontalAlignment.Center);
+        }
+
         bar.Children.AddRange([_again, _cancel, settings, _equalize, _export, _undo]);
         AutomationProperties.SetName(_grid.Grid, "Differences");
         AutomationProperties.SetLiveSetting(_status, AutomationLiveSetting.Polite);

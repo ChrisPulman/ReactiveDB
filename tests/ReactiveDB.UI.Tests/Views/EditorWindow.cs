@@ -52,6 +52,9 @@ internal sealed class EditorWindow : IAsyncDisposable
     /// <summary>Gets the preferences.</summary>
     internal Settings Settings => _settings.State.Value;
 
+    /// <summary>Gets the latest short outcome.</summary>
+    internal string Latest => _work.Latest.Value.Text;
+
     /// <summary>Gets the latest value shown in full.</summary>
     internal (string Name, string Text) Inspected { get; private set; }
 

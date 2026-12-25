@@ -173,6 +173,7 @@ public sealed class MySqlCatalogTests
         await Assert.That(schemas).DoesNotContain("information_schema");
         await Assert.That(await TreeAsync(server, server.Name)).IsEqualTo(ExpectedTree);
         await Assert.That(await TreeAsync(server, $"{server.Name} 2")).IsEqualTo(ExpectedOtherTree);
+        await Assert.That(Array.Find(await CatalogText.ChildrenAsync(catalog, Schema(server.Name)), static item => item.Name == Customers)!.IsEstimate).IsTrue();
         var broken = new CatalogItem(CatalogKind.View, "broken", server.Name);
         await Assert.That(async () => await CatalogText.ChildrenAsync(catalog, broken)).Throws<InvalidOperationException>();
     }

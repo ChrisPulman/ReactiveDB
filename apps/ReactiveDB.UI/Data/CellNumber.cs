@@ -16,6 +16,15 @@ internal static class CellNumber
     /// <summary>Digits that a real number always keeps.</summary>
     private const int RealDigits = 15;
 
+    /// <summary>Significant digits of a number that is easy to read.</summary>
+    private const int LongestDigits = 8;
+
+    /// <summary>Significant digits of a rounded number.</summary>
+    private const int RoundedDigits = 6;
+
+    /// <summary>Decimals that a rounded number always keeps, because they can be cents.</summary>
+    private const int FewestDecimals = 2;
+
     /// <summary>Decimal base.</summary>
     private const int Base = 10;
 
@@ -36,6 +45,44 @@ internal static class CellNumber
         var rounded = Plain(real.ToString("G15", CultureInfo.InvariantCulture));
         return Digits(rounded) < RealDigits ? rounded : Plain(real.ToString("R", CultureInfo.InvariantCulture));
     }
+
+    /// <summary>Formats a number for reading when it has more digits than anybody reads, such as a calculated distance.</summary>
+    /// <param name="value">Stored value.</param>
+    /// <returns>A rounded text, or null for other values and for numbers that are short enough.</returns>
+    internal static string? Rounded(object? value)
+    {
+        if (value is not (double or float or decimal))
+        {
+            return null;
+        }
+
+        var text = value is decimal exact ? Display(exact) : CellText.Format(value);
+        var point = text.IndexOf('.');
+        if (point < 0 || Digits(text) <= LongestDigits || !decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number))
+        {
+            return null;
+        }
+
+        var size = Math.Abs(number);
+        if (size < 1)
+        {
+            // The zeros after the point say how small the number is, so they do not count.
+            return Plain(((double)number).ToString("G6", CultureInfo.InvariantCulture));
+        }
+
+        var whole = decimal.Truncate(size).ToString(CultureInfo.InvariantCulture).Length;
+        return decimal.Round(number, Math.Max(FewestDecimals, RoundedDigits - whole)).ToString("0.######", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Writes a whole number with separators for thousands.</summary>
+    /// <param name="value">Stored value.</param>
+    /// <returns>The text, or null for other values.</returns>
+    internal static string? Grouped(object? value) => value switch
+    {
+        long number => number.ToString("N0", CultureInfo.CurrentCulture),
+        int number => number.ToString("N0", CultureInfo.CurrentCulture),
+        _ => null,
+    };
 
     /// <summary>Formats an integer with a decimal scale.</summary>
     /// <param name="value">Unscaled integer.</param>
@@ -66,7 +113,7 @@ internal static class CellNumber
         var count = 0;
         foreach (var character in text)
         {
-            count += count == 0 && character is '0' or '-' or '.' ? 0 : 1;
+            count += character is '-' or '.' || (count == 0 && character is '0') ? 0 : 1;
         }
 
         return count;

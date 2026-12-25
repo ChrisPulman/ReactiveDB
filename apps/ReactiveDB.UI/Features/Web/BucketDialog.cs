@@ -153,6 +153,7 @@ internal sealed class BucketDialog(AppShell shell, WebTransfers transfers)
         var root = await transfers.FolderAsync();
         var suggestion = await Task.Run(() => WebFields.FreeName(root, listing.Place.Name));
         using var place = FormView.Create(new(Title, string.Empty, PlaceFields(root, suggestion)), shell.Files, null);
+        place.Corrected = shell.Dialogs.ClearFailure;
         var view = BucketView.Create(listing, place);
         var isBack = false;
         IReadOnlyList<BucketFile> files = [];

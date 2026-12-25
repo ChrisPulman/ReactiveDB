@@ -146,13 +146,14 @@ internal sealed class NativeRunner(NativeStore store, NativeAttachments attachme
     {
         var snapshot = selection.Database.Current;
         var kind = await PreparedKindAsync(sql, snapshot, cancellationToken).ConfigureAwait(false);
+        var text = SqlMarkers.Inline(sql, options.Parameters);
         if (kind is StatementKind.Query)
         {
-            return NativeRows.Create(sql, snapshot.QuerySql(sql, cancellationToken), cancellationToken);
+            return NativeRows.Create(sql, snapshot.QuerySql(text, cancellationToken), cancellationToken);
         }
 
         var database = attachments.Writable(selection.Scope.Catalog);
-        return await WriteAsync(database, new(sql, sql, database.Executor, kind), options, cancellationToken).ConfigureAwait(false);
+        return await WriteAsync(database, new(sql, text, database.Executor, kind), options, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Runs a query that reads files in the working folder.</summary>
@@ -165,7 +166,8 @@ internal sealed class NativeRunner(NativeStore store, NativeAttachments attachme
     {
         if (SqlScript.Classify(sql) is not StatementKind.Query)
         {
-            throw new InvalidOperationException("A statement that reads files cannot also change the database. Run only the query, then select ⋯ and 'Save rows as a table'.");
+            throw new InvalidOperationException(
+                "A statement that reads files cannot also change the database. Run only the query. Then open the menu … above the editor, and select 'Save rows as a table'.");
         }
 
         var folder = store.WorkingFolder ?? throw new InvalidOperationException(

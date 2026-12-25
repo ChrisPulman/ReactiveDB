@@ -13,6 +13,9 @@ public sealed class QuestionStoreTests
     /// <summary>Name of a question.</summary>
     private const string Name = "Sales per city";
 
+    /// <summary>File with the questions.</summary>
+    private const string FileName = "questions.json";
+
     /// <summary>Name of another question.</summary>
     private const string OtherName = "Other";
 
@@ -43,6 +46,21 @@ public sealed class QuestionStoreTests
         await Assert.That(new QuestionStore(directory.Path).Items).HasSingleItem();
     }
 
+    /// <summary>Entries without a needed value are left out, and the others stay.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task IncompleteQuestionsAreLeftOut()
+    {
+        using var directory = new TemporaryDirectory();
+        await File.WriteAllTextAsync(
+            directory.File(FileName),
+            """[null, {}, {"Name":"Broken","Source":"shop","Location":"here"}, {"Name":"Other","Source":"shop","Location":"here","Question":{"Tables":[]}}]""");
+        var store = new QuestionStore(directory.Path);
+        await Assert.That(store.Items).HasSingleItem();
+        await Assert.That(store.Find("broken")).IsNull();
+        await Assert.That(store.Find(OtherName)).IsNotNull();
+    }
+
     /// <summary>Two windows that are open at the same time keep the questions of each other.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -63,7 +81,7 @@ public sealed class QuestionStoreTests
     {
         using var directory = new TemporaryDirectory();
         await new QuestionStore(directory.Path).SaveAsync(new(Name, string.Empty, string.Empty, new([])));
-        await using (new FileStream(directory.File("questions.json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        await using (new FileStream(directory.File(FileName), FileMode.Open, FileAccess.ReadWrite, FileShare.None))
         {
             var store = new QuestionStore(directory.Path);
             await Assert.That(() => store.SaveAsync(new(OtherName, string.Empty, string.Empty, new([])))).Throws<IOException>();
@@ -79,7 +97,7 @@ public sealed class QuestionStoreTests
     {
         const string damaged = "damaged";
         using var directory = new TemporaryDirectory();
-        await File.WriteAllTextAsync(directory.File("questions.json"), damaged);
+        await File.WriteAllTextAsync(directory.File(FileName), damaged);
         var store = new QuestionStore(directory.Path);
         await Assert.That(store.Items).IsEmpty();
         await store.SaveAsync(new(Name, string.Empty, string.Empty, new([])));

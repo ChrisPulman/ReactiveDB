@@ -228,7 +228,7 @@ internal sealed class ExportRun
         }
     }
 
-    /// <summary>Moves the complete files to their final paths.</summary>
+    /// <summary>Moves the complete files to their final paths, or none of them when one cannot be moved.</summary>
     /// <param name="replaces">Whether existing files can be replaced.</param>
     /// <returns>What was written.</returns>
     private ExportResult Finish(bool replaces)
@@ -253,18 +253,10 @@ internal sealed class ExportRun
             }
 
             bytes += new FileInfo(temporary).Length;
-            if (replaces)
-            {
-                AtomicFile.Replace(temporary, AtomicFile.Resolve(path));
-            }
-            else
-            {
-                File.Move(temporary, path);
-            }
-
             paths[index] = path;
         }
 
+        FileSet.Place(_files.ConvertAll(static file => (file.Temporary, file.Path)), replaces);
         return new(paths, _rows, bytes, notes);
     }
 

@@ -148,6 +148,9 @@ internal static class NativeFunctions
         bar(value, minimum, maximum, width) -> VARCHAR|Draws a bar of the given width.|SELECT bar(3, 0, 10, 20) AS a
         format_bytes(bytes) -> VARCHAR|Writes a number of bytes with a readable unit.|SELECT format_bytes(5000) AS a
         pg_size_pretty(bytes) -> VARCHAR|Writes a number of bytes with a readable unit, like format_bytes.|SELECT pg_size_pretty(5000) AS a
+        formatReadableSize(bytes) -> VARCHAR|Writes a number of bytes with a readable unit, like format_bytes.|SELECT formatReadableSize(5000) AS a
+        formatReadableDecimalSize(bytes) -> VARCHAR|Writes a number of bytes with units of 1000.|SELECT formatReadableDecimalSize(5000) AS a
+        parse_formatted_bytes(text) -> UBIGINT|Reads a size with a unit and returns its number of bytes.|SELECT parse_formatted_bytes('5 KiB') AS a
         format_sql(sql) -> VARCHAR|Arranges a SQL text over several lines.|SELECT format_sql('select 1 from t') AS a
         len(value) -> BIGINT|Counts the characters of a text or the values of a list, like length.|SELECT len('abc') AS a
         strlen(text) -> BIGINT|Counts the bytes of a text.|SELECT strlen('é') AS a
@@ -160,6 +163,11 @@ internal static class NativeFunctions
         ucase(text) -> VARCHAR|Changes letters to upper case, like upper.|SELECT ucase('abc') AS a
         ltrim(text, characters) -> VARCHAR|Removes spaces, or the given characters, from the start.|SELECT ltrim('  a ') AS a
         rtrim(text, characters) -> VARCHAR|Removes spaces, or the given characters, from the end.|SELECT rtrim(' a  ') AS a
+        sqlite_lower(text) -> VARCHAR|Changes only the letters A to Z to lower case, as SQLite does.|SELECT sqlite_lower('ABC') AS a
+        sqlite_upper(text) -> VARCHAR|Changes only the letters a to z to upper case, as SQLite does.|SELECT sqlite_upper('abc') AS a
+        sqlite_trim(text) -> VARCHAR|Removes only plain spaces at both ends, as SQLite does.|SELECT sqlite_trim(' a ') AS a
+        sqlite_ltrim(text) -> VARCHAR|Removes only plain spaces from the start, as SQLite does.|SELECT sqlite_ltrim(' a') AS a
+        sqlite_rtrim(text) -> VARCHAR|Removes only plain spaces from the end, as SQLite does.|SELECT sqlite_rtrim('a ') AS a
         lpad(text, length, fill) -> VARCHAR|Adds characters at the start up to a length, and cuts a longer text.|SELECT lpad('7', 3, '0') AS a
         rpad(text, length, fill) -> VARCHAR|Adds characters at the end up to a length, and cuts a longer text.|SELECT rpad('a', 3, '.') AS a
         left(text, count) -> VARCHAR|Returns the first characters.|SELECT left('abc', 2) AS a
@@ -237,6 +245,7 @@ internal static class NativeFunctions
         multiply(first, second) -> ANY|Multiplies two values, like the operator *.|SELECT multiply(2, 3) AS a
         divide(number, divisor) -> ANY|Divides integers without a remainder, like the operator //.|SELECT divide(7, 2) AS a
         fdiv(number, divisor) -> ANY|Divides and rounds down to a whole number.|SELECT fdiv(7, 2) AS a
+        decimal_division(number, divisor, digits) -> DECIMAL|Divides exactly and keeps a number of decimal places, 6 when none is given.|SELECT decimal_division(1, 3, 4) AS a
         fmod(number, divisor) -> ANY|Returns the remainder that belongs to fdiv.|SELECT fmod(7, 2) AS a
         ceiling(number) -> ANY|Rounds up to a whole number, like ceil.|SELECT ceiling(1.2) AS a
         trunc(number, digits) -> ANY|Removes the digits after the decimal point without rounding.|SELECT trunc(1.9) AS a
@@ -290,6 +299,11 @@ internal static class NativeFunctions
         #Date and time
         now() -> TIMESTAMP|Returns the time at which the transaction started.|SELECT now() AS a
         today() -> DATE|Returns the present date.|SELECT today() AS a
+        current_date -> DATE|Returns the present date, like today. It is written without parentheses.|SELECT current_date AS a
+        current_time -> TIME|Returns the present time. It is written without parentheses.|SELECT current_time AS a
+        current_timestamp -> TIMESTAMP|Returns the time at which the transaction started, like now. It is written without parentheses.|SELECT current_timestamp AS a
+        localtime -> TIME|Returns the present time without a time zone. It is written without parentheses.|SELECT localtime AS a
+        localtimestamp -> TIMESTAMP|Returns the present date and time without a time zone. It is written without parentheses.|SELECT localtimestamp AS a
         date_trunc(part, date) -> TIMESTAMP|Sets the smaller parts of a date to their start.|SELECT date_trunc('month', DATE '2026-05-17') AS a
         date_part(part, date) -> BIGINT|Returns a part of a date, such as year, month or hour.|SELECT date_part('year', DATE '2026-05-17') AS a
         date_diff(part, start, end) -> BIGINT|Counts the borders of a part between two dates.|SELECT date_diff('day', DATE '2026-05-01', DATE '2026-05-17') AS a
@@ -375,8 +389,10 @@ internal static class NativeFunctions
         current_catalog() -> VARCHAR|Returns the name of the present database, like current_database.|SELECT current_catalog() AS a
         current_schema() -> VARCHAR|Returns the name of the present schema.|SELECT current_schema() AS a
         current_schemas(system) -> VARCHAR[]|Returns the schemas in which names are searched.|SELECT current_schemas(true) AS a
+        in_search_path(database, schema) -> BOOLEAN|Tells whether names are searched in a schema.|SELECT in_search_path('reactivedb', 'main') AS a
         current_setting(name) -> VARCHAR|Returns the value of a setting.|SELECT current_setting('bignum_max_digits') AS a
         current_query() -> VARCHAR|Returns the text of the running statement.|SELECT current_query() AS a
+        current_query_id() -> UBIGINT|Returns the number of the running statement.|SELECT current_query_id() AS a
         getvariable(name) -> ANY|Returns a value stored with SET VARIABLE, or null.|SELECT getvariable('limit') AS a
         #Types
         typeof(value) -> VARCHAR|Returns the type of a value as text.|SELECT typeof(1.5) AS a
@@ -386,10 +402,18 @@ internal static class NativeFunctions
         can_cast_implicitly(value, example) -> BOOLEAN|Tells whether a value converts to the type of another one by itself.|SELECT can_cast_implicitly(1, 1.5) AS a
         make_type(name) -> TYPE|Creates a type from its name.|SELECT make_type('INTEGER') AS a
         stats(value) -> STRUCT|Shows what the engine knows about the values of an expression.|SELECT stats(1) AS a
+        replace_type(value, type, replacement) -> ANY|Converts a value, or its parts of one type, to another type. Examples give both types.|SELECT replace_type(1, 0::INTEGER, ''::VARCHAR) AS a
+        sleep_ms(milliseconds) -> NULL|Waits before it returns null, for tests of slow statements.|SELECT sleep_ms(1) AS a
         #Lists
         list_value(value, ...) -> ANY[]|Creates a list.|SELECT list_value(1, 2) AS a
+        list_pack(value, ...) -> ANY[]|Creates a list, like list_value.|SELECT list_pack(1, 2) AS a
+        array_value(value, ...) -> ANY[]|Creates a list, like list_value.|SELECT array_value(1, 2) AS a
         list_concat(list, ...) -> ANY[]|Joins lists.|SELECT list_concat([1], [2]) AS a
+        list_cat(list, ...) -> ANY[]|Joins lists, like list_concat.|SELECT list_cat([1], [2]) AS a
+        array_concat(list, ...) -> ANY[]|Joins lists, like list_concat.|SELECT array_concat([1], [2]) AS a
+        array_cat(list, ...) -> ANY[]|Joins lists, like list_concat.|SELECT array_cat([1], [2]) AS a
         list_zip(list, ...) -> STRUCT[]|Joins the elements of lists at the same place.|SELECT list_zip([1, 2], ['a', 'b']) AS a
+        array_zip(list, ...) -> STRUCT[]|Joins the elements of lists at the same place, like list_zip.|SELECT array_zip([1, 2], ['a', 'b']) AS a
         list_transform(list, function) -> ANY[]|Applies a function to every element.|SELECT list_transform([1, 2], x -> x + 1) AS a
         list_filter(list, function) -> ANY[]|Keeps the elements for which a function is true.|SELECT list_filter([1, 2, 3], x -> x > 1) AS a
         list_reduce(list, function, start) -> ANY|Combines all elements to one value.|SELECT list_reduce([1, 2, 3], (x, y) -> x + y) AS a
@@ -399,6 +423,58 @@ internal static class NativeFunctions
         list_min(list) -> ANY|Returns the smallest element of a list.|SELECT list_min([3, 1, 2]) AS a
         list_max(list) -> ANY|Returns the largest element of a list.|SELECT list_max([3, 1, 2]) AS a
         list_count(list) -> BIGINT|Counts the elements that are not null.|SELECT list_count([1, NULL]) AS a
+        list_mean(list) -> DOUBLE|Returns the mean of the elements of a list, like list_avg.|SELECT list_mean([1, 2, 6]) AS a
+        list_favg(list) -> DOUBLE|Returns the mean of the elements with a more exact sum.|SELECT list_favg([1, 2, 6]) AS a
+        list_fsum(list) -> DOUBLE|Adds the elements of a list with a correction for rounding.|SELECT list_fsum([0.1, 0.2]) AS a
+        list_kahan_sum(list) -> DOUBLE|Adds the elements of a list with a correction for rounding, like list_fsum.|SELECT list_kahan_sum([0.1, 0.2]) AS a
+        list_sumkahan(list) -> DOUBLE|Adds the elements of a list with a correction for rounding, like list_fsum.|SELECT list_sumkahan([0.1, 0.2]) AS a
+        list_sum_no_overflow(list) -> ANY|Adds the elements of a list, like list_sum.|SELECT list_sum_no_overflow([1, 2, 3]) AS a
+        list_product(list) -> DOUBLE|Multiplies the elements of a list.|SELECT list_product([2, 3, 4]) AS a
+        list_median(list) -> ANY|Returns the middle element of a list.|SELECT list_median([1, 2, 9]) AS a
+        list_mode(list) -> ANY|Returns the most frequent element of a list.|SELECT list_mode([1, 2, 2]) AS a
+        list_mad(list) -> ANY|Returns the median distance of the elements from their median.|SELECT list_mad([1, 2, 9]) AS a
+        array_mad(list) -> ANY|Returns the median distance of the elements from their median, like list_mad.|SELECT array_mad([1, 2, 9]) AS a
+        list_quantile(list, part) -> ANY|Returns the element below which a part of the list lies, from 0 to 1.|SELECT list_quantile([1, 2, 3, 4], 0.25) AS a
+        list_quantile_disc(list, part) -> ANY|Returns the element below which a part of the list lies, like list_quantile.|SELECT list_quantile_disc([1, 2, 3, 4], 0.25) AS a
+        list_quantile_cont(list, part) -> DOUBLE|Returns the value below which a part of the list lies, also between two elements.|SELECT list_quantile_cont([1, 2, 3, 4], 0.25) AS a
+        list_approx_quantile(list, part) -> ANY|Estimates the value below which a part of the list lies.|SELECT list_approx_quantile([1, 2, 3, 4], 0.25) AS a
+        list_reservoir_quantile(list, part) -> ANY|Estimates the value below which a part of the list lies from a sample of it.|SELECT list_reservoir_quantile([1, 2, 3, 4], 0.25) AS a
+        list_stddev(list) -> DOUBLE|Returns the standard deviation of the elements as a sample.|SELECT list_stddev([1, 2, 6]) AS a
+        list_stddev_samp(list) -> DOUBLE|Returns the standard deviation of the elements as a sample, like list_stddev.|SELECT list_stddev_samp([1, 2, 6]) AS a
+        list_stddev_pop(list) -> DOUBLE|Returns the standard deviation when the elements are all there are, not a sample.|SELECT list_stddev_pop([1, 2, 6]) AS a
+        list_variance(list) -> DOUBLE|Returns the variance of the elements as a sample.|SELECT list_variance([1, 2, 6]) AS a
+        list_var_samp(list) -> DOUBLE|Returns the variance of the elements as a sample, like list_variance.|SELECT list_var_samp([1, 2, 6]) AS a
+        list_var_sample(list) -> DOUBLE|Returns the variance of the elements as a sample, like list_variance.|SELECT list_var_sample([1, 2, 6]) AS a
+        list_var_pop(list) -> DOUBLE|Returns the variance when the elements are all there are, not a sample.|SELECT list_var_pop([1, 2, 6]) AS a
+        list_variance_pop(list) -> DOUBLE|Returns the variance when the elements are all there are, like list_var_pop.|SELECT list_variance_pop([1, 2, 6]) AS a
+        list_sem(list) -> DOUBLE|Returns the standard error of the mean of the elements.|SELECT list_sem([1, 2, 6]) AS a
+        list_skewness(list) -> DOUBLE|Tells whether the elements reach further to one side of their mean.|SELECT list_skewness([1, 2, 9]) AS a
+        list_kurtosis(list) -> DOUBLE|Tells how much of the spread comes from a few extreme elements, for a sample.|SELECT list_kurtosis([1, 2, 3, 9]) AS a
+        list_kurtosis_pop(list) -> DOUBLE|Tells how much of the spread comes from a few extreme elements, when they are all there are.|SELECT list_kurtosis_pop([1, 2, 3, 9]) AS a
+        list_entropy(list) -> DOUBLE|Returns how evenly the elements are spread over the different values, in bits.|SELECT list_entropy(['a', 'a', 'b']) AS a
+        list_geomean(list) -> DOUBLE|Returns the geometric mean of the elements.|SELECT list_geomean([1, 4]) AS a
+        list_geometric_mean(list) -> DOUBLE|Returns the geometric mean of the elements, like list_geomean.|SELECT list_geometric_mean([1, 4]) AS a
+        list_first(list) -> ANY|Returns the first element of a list.|SELECT list_first([3, 1, 2]) AS a
+        list_arbitrary(list) -> ANY|Returns an element of a list, like list_first.|SELECT list_arbitrary([3, 1, 2]) AS a
+        list_last(list) -> ANY|Returns the last element of a list.|SELECT list_last([3, 1, 2]) AS a
+        list_any_value(list) -> ANY|Returns the first element that is not null.|SELECT list_any_value([NULL, 1, 2]) AS a
+        list_approx_count_distinct(list) -> BIGINT|Estimates how many different elements a list has.|SELECT list_approx_count_distinct([1, 1, 2]) AS a
+        list_approx_top_k(list, k) -> ANY[]|Estimates the most frequent elements of a list.|SELECT list_approx_top_k([1, 1, 2], 1) AS a
+        list_histogram(list) -> MAP|Counts how often each element occurs in a list.|SELECT list_histogram([1, 1, 2]) AS a
+        list_histogram_exact(list, elements) -> MAP|Counts how often the given elements occur in a list.|SELECT list_histogram_exact([1, 1, 2], [1, 2]) AS a
+        is_histogram_other_bin(value) -> BOOLEAN|Tells whether a key of a histogram stands for all values outside its ranges.|SELECT is_histogram_other_bin(1) AS a
+        list_string_agg(list) -> VARCHAR|Joins the elements of a list with commas.|SELECT list_string_agg(['a', 'b']) AS a
+        list_group_concat(list) -> VARCHAR|Joins the elements of a list with commas, like list_string_agg.|SELECT list_group_concat(['a', 'b']) AS a
+        list_listagg(list) -> VARCHAR|Joins the elements of a list with commas, like list_string_agg.|SELECT list_listagg(['a', 'b']) AS a
+        list_list(list) -> ANY[]|Collects the elements of a list in a new one.|SELECT list_list([1, 2]) AS a
+        list_array_agg(list) -> ANY[]|Collects the elements of a list in a new one, like list_list.|SELECT list_array_agg([1, 2]) AS a
+        list_bool_and(list) -> BOOLEAN|Tells whether every element is true.|SELECT list_bool_and([true, false]) AS a
+        list_bool_or(list) -> BOOLEAN|Tells whether an element is true.|SELECT list_bool_or([true, false]) AS a
+        list_bit_and(list) -> BIGINT|Combines the bits of the elements with AND.|SELECT list_bit_and([5, 6]) AS a
+        list_bit_or(list) -> BIGINT|Combines the bits of the elements with OR.|SELECT list_bit_or([5, 6]) AS a
+        list_bit_xor(list) -> BIGINT|Combines the bits of the elements with exclusive OR.|SELECT list_bit_xor([5, 6]) AS a
+        list_bitstring_agg(list) -> BIT|Returns bits that show which numbers occur in a list.|SELECT list_bitstring_agg([1, 3]) AS a
+        list_bitstring(list) -> BIT|Returns bits that show which numbers occur in a list, like list_bitstring_agg.|SELECT list_bitstring([1, 3]) AS a
         unnest(list) -> TABLE|Returns a row for each element of a list.|SELECT unnest([1, 2, 3]) AS a
         array_transform(list, function) -> ANY[]|Applies a function to every element, like list_transform.|SELECT array_transform([1, 2], x -> x + 1) AS a
         array_filter(list, function) -> ANY[]|Keeps the elements for which a function is true, like list_filter.|SELECT array_filter([1, 2], x -> x > 1) AS a
@@ -440,6 +516,9 @@ internal static class NativeFunctions
         list_cosine_distance(first, second) -> DOUBLE|Returns 1 minus the cosine similarity of two vectors.|SELECT list_cosine_distance([1.0, 0.0], [1.0, 1.0]) AS a
         array_cross_product(first, second) -> DOUBLE[]|Returns the vector that stands at a right angle to two others in space.|SELECT array_cross_product([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]) AS a
         array_length(list, dimension) -> INTEGER|Counts the values of a list.|SELECT array_length([4, 5, 6]) AS a
+        array_lower(list, dimension) -> INTEGER|Returns the place of the first value of a list, which is 1.|SELECT array_lower([4, 5, 6], 1) AS a
+        array_upper(list, dimension) -> INTEGER|Returns the place of the last value of a list.|SELECT array_upper([4, 5, 6], 1) AS a
+        array_ndims(list) -> INTEGER|Counts how deep lists lie inside each other.|SELECT array_ndims([[1], [2]]) AS a
         array_to_string(list, separator) -> VARCHAR|Joins the values of a list.|SELECT array_to_string([1, 2, 3], '-') AS a
         array_to_string_comma_default(list) -> VARCHAR|Joins the values of a list with commas.|SELECT array_to_string_comma_default([1, 2, 3]) AS a
         flatten(lists) -> ANY[]|Joins the lists inside a list.|SELECT flatten([[1, 2], [3]]) AS a
@@ -459,6 +538,7 @@ internal static class NativeFunctions
         element_at(map, key) -> ANY[]|Returns the value of a key as a list, like map_extract.|SELECT element_at(MAP {'a': 1}, 'a') AS a
         cardinality(map) -> BIGINT|Counts the pairs of a map.|SELECT cardinality(MAP {'a': 1}) AS a
         struct_pack(name := value, ...) -> STRUCT|Creates a value with named fields.|SELECT struct_pack(x := 1, y := 2) AS a
+        row(value, ...) -> STRUCT|Creates a value with fields that have no names.|SELECT row(1, 'a') AS a
         struct_extract(struct, name) -> ANY|Returns a field.|SELECT struct_extract({'x': 1}, 'x') AS a
         struct_extract_at(struct, index) -> ANY|Returns a field by its place, counted from 1.|SELECT struct_extract_at({'x': 1}, 1) AS a
         struct_insert(struct, name := value) -> STRUCT|Adds a field.|SELECT struct_insert({'x': 1}, y := 2) AS a
@@ -487,6 +567,15 @@ internal static class NativeFunctions
         variant_group_array(value) -> VARIANT|Collects the values of a group as one variant.|SELECT variant_group_array(v) AS a FROM range(3) t(v)
         variant_group_object(key, value) -> VARIANT|Collects named values of a group as one variant.|SELECT variant_group_object(v::VARCHAR, v) AS a FROM range(3) t(v)
         variant_extract(variant, path) -> VARIANT|Returns a part of a variant.|SELECT variant_extract({'a': 1}::VARIANT, 'a') AS a
+        variant_extract_string(variant, path) -> VARCHAR|Returns a part of a variant as text.|SELECT variant_extract_string({'a': 'x'}::VARIANT, 'a') AS a
+        variant_type(variant) -> VARCHAR|Returns the kind of value that a variant holds.|SELECT variant_type({'a': 1}::VARIANT) AS a
+        variant_typeof(variant) -> VARCHAR|Returns the type of a variant with the names of its fields.|SELECT variant_typeof({'a': 1}::VARIANT) AS a
+        variant_keys(variant) -> VARCHAR[]|Lists the names of the fields of a variant.|SELECT variant_keys({'a': 1, 'b': 2}::VARIANT) AS a
+        variant_array_length(variant) -> BIGINT|Counts the elements of a list in a variant.|SELECT variant_array_length([1, 2]::VARIANT) AS a
+        variant_exists(variant, path) -> BOOLEAN|Tells whether a variant has a part.|SELECT variant_exists({'a': 1}::VARIANT, 'a') AS a
+        variant_contains(variant, part) -> BOOLEAN|Tells whether a variant contains another one.|SELECT variant_contains({'a': 1, 'b': 2}::VARIANT, {'a': 1}::VARIANT) AS a
+        variant_normalize(variant) -> VARIANT|Writes a variant with its fields in a fixed order.|SELECT variant_normalize({'b': 1, 'a': 2}::VARIANT) AS a
+        variant_comparator(variant) -> BLOB|Returns bytes that sort in the same order as the variants.|SELECT variant_comparator(1::VARIANT) AS a
         json(text) -> JSON|Checks a text and writes it as compact JSON.|SELECT json('{"a": 1}') AS a
         json_valid(text) -> BOOLEAN|Tells whether a text is JSON.|SELECT json_valid('{"a": 1}') AS a
         json_type(json, path) -> VARCHAR|Returns the type of a JSON value.|SELECT json_type('{"a": 1}', '$.a') AS a
@@ -545,5 +634,12 @@ internal static class NativeFunctions
         reactivedb_prepared_statements() -> TABLE|Lists the statements stored with PREPARE.|SELECT * FROM reactivedb_prepared_statements()
         reactivedb_keywords() -> TABLE|Lists the words with a meaning in SQL.|SELECT * FROM reactivedb_keywords()
         reactivedb_version() -> TABLE|Returns the version of ReactiveDB.|SELECT * FROM reactivedb_version()
+        pragma_version() -> TABLE|Returns the version of ReactiveDB and of its source.|SELECT * FROM pragma_version()
+        pragma_database_size() -> TABLE|Shows how much space the database uses in its file and in memory.|SELECT * FROM pragma_database_size()
+        pragma_metadata_info() -> TABLE|Shows how the database file is built.|SELECT * FROM pragma_metadata_info()
+        pragma_platform() -> TABLE|Returns the system that ReactiveDB runs on.|SELECT * FROM pragma_platform()
+        pragma_database_list() -> TABLE|Lists the open and attached databases with their files.|SELECT * FROM pragma_database_list()
+        pragma_show_tables() -> TABLE|Lists the names of the tables and views.|SELECT * FROM pragma_show_tables()
+        pragma_show_tables_expanded() -> TABLE|Lists the tables and views with their columns and types.|SELECT * FROM pragma_show_tables_expanded()
         """;
 }

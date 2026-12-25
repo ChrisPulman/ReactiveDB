@@ -6,7 +6,9 @@ using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Admin;
 using ReactiveDB.UI.Data.Model;
 using ReactiveDB.UI.Data.Transfer;
+using ReactiveDB.UI.Platform;
 using ReactiveDB.UI.State;
+using ReactiveDB.UI.State.Charts;
 using ReactiveDB.UI.Tests.Data;
 
 namespace ReactiveDB.UI.Tests.Platform;
@@ -100,5 +102,60 @@ public sealed class FileRightsTests
         store.Update(static settings => settings with { Theme = ThemeChoice.Dark });
         await store.FlushAsync();
         await Assert.That(File.GetUnixFileMode(profile)).IsEqualTo(Private | UnixFileMode.UserExecute);
+        foreach (var file in Directory.GetFiles(profile))
+        {
+            await Assert.That(File.GetUnixFileMode(file)).IsEqualTo(Private).Because(file);
+        }
+    }
+
+    /// <summary>Other users cannot read a dashboard, which contains SQL, even when it is the first thing that is stored.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task DashboardsArePrivate()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var directory = new TemporaryDirectory();
+        var profile = directory.File("profile");
+        var folder = Path.Combine(profile, DashboardStore.FolderName);
+        var store = new DashboardStore(folder);
+        await store.SaveAsync(new("Sales", []));
+        await Assert.That(File.GetUnixFileMode(folder)).IsEqualTo(Private | UnixFileMode.UserExecute);
+        await Assert.That(File.GetUnixFileMode(Directory.GetFiles(folder)[0])).IsEqualTo(Private);
+
+        // A dashboard that is saved for somebody else is an ordinary file.
+        var shared = directory.File("shared.json");
+        await DashboardStore.WriteAsync(new("Sales", []), shared, CancellationToken.None);
+        await Assert.That(File.GetUnixFileMode(shared)).IsNotEqualTo(Private);
+    }
+
+    /// <summary>Nobody can read a private file while its new content is written.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task TemporaryFilesHaveTheRightsOfTheFile()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var directory = new TemporaryDirectory();
+        var file = directory.File("private.txt");
+        await File.WriteAllTextAsync(file, "old");
+        File.SetUnixFileMode(file, Private);
+        UnixFileMode? seen = null;
+        await AtomicFile.ReplaceAsync(
+            file,
+            async temporary =>
+            {
+                await File.WriteAllTextAsync(temporary, "new");
+                seen = OperatingSystem.IsWindows() ? null : File.GetUnixFileMode(temporary);
+            },
+            CancellationToken.None);
+        await Assert.That(seen).IsEqualTo(Private);
+        await Assert.That(await File.ReadAllTextAsync(file)).IsEqualTo("new");
     }
 }

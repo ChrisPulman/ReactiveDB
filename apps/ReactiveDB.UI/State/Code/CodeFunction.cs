@@ -15,9 +15,18 @@ internal sealed record CodeFunction(string Name, string Category, IReadOnlyList<
     /// <summary>Category of functions that return rows.</summary>
     internal const string Tables = "Tables";
 
+    /// <summary>Category of functions that return the rows of files.</summary>
+    internal const string Files = "Files in the working folder";
+
     /// <summary>Category of macros and functions that were created in the database.</summary>
     internal const string Own = "In this database";
 
     /// <summary>Gets a value indicating whether the function stands in FROM.</summary>
-    internal bool IsTable => Category == Tables;
+    internal bool IsTable => Category is Tables or Files;
+
+    /// <summary>Gets what an editor inserts: the name and the start of the arguments.</summary>
+    internal string Start => IsWord ? Name : $"{Name}(";
+
+    /// <summary>Gets a value indicating whether the function is a word such as current_date, which is written without parentheses.</summary>
+    internal bool IsWord => !Signatures[0].StartsWith($"{Name}(", StringComparison.Ordinal);
 }

@@ -52,38 +52,24 @@ internal sealed class RowSaver(AppShell shell, TableRows rows, RowActions action
             return false;
         }
 
+        var (isSaved, isMissing) = (false, false);
         rows.IsSaving = true;
         try
         {
-            while (await StoreAsync() is { } outcome)
-            {
-                if (outcome.Conflicts.Count == 0)
-                {
-                    await FinishAsync(outcome.Applied);
-                    return true;
-                }
-
-                if (!await ResolveAsync(outcome.Conflicts))
-                {
-                    return false;
-                }
-
-                if (rows.HasChanges)
-                {
-                    continue;
-                }
-
-                // Only the current values were kept, so there is nothing left to store.
-                reload();
-                return true;
-            }
-
-            return false;
+            (var saves, isMissing) = await shell.MissingFiles.AskAsync(rows.Session);
+            isSaved = saves && await SaveAllAsync(isMissing);
         }
         finally
         {
             rows.IsSaving = false;
         }
+
+        if (isSaved && isMissing)
+        {
+            await shell.MissingFiles.CopyAsync(rows.Session);
+        }
+
+        return isSaved;
     }
 
     /// <summary>Goes to the first value that cannot be saved.</summary>
@@ -181,6 +167,37 @@ internal sealed class RowSaver(AppShell shell, TableRows rows, RowActions action
         _ => item,
     };
 
+    /// <summary>Stores the changes and asks about rows that somebody else changed, until everything is stored.</summary>
+    /// <param name="isMissing">Whether the file of the database no longer exists.</param>
+    /// <returns>Whether everything is stored now.</returns>
+    private async Task<bool> SaveAllAsync(bool isMissing)
+    {
+        while (await StoreAsync() is { } outcome)
+        {
+            if (outcome.Conflicts.Count == 0)
+            {
+                await FinishAsync(outcome.Applied, isMissing);
+                return true;
+            }
+
+            if (!await ResolveAsync(outcome.Conflicts))
+            {
+                return false;
+            }
+
+            if (rows.HasChanges)
+            {
+                continue;
+            }
+
+            // Only the current values were kept, so there is nothing left to store.
+            reload();
+            return true;
+        }
+
+        return false;
+    }
+
     /// <summary>Stores the changes once.</summary>
     /// <returns>The outcome, or null after a failure that was reported.</returns>
     private async Task<ApplyOutcome?> StoreAsync()
@@ -216,14 +233,18 @@ internal sealed class RowSaver(AppShell shell, TableRows rows, RowActions action
 
     /// <summary>Reads the stored rows and then forgets the changes, so that the earlier values do not appear in between.</summary>
     /// <param name="applied">Number of stored rows.</param>
+    /// <param name="isMissing">Whether the file of the database no longer exists.</param>
     /// <returns>Completion of the change.</returns>
-    private async Task FinishAsync(long applied)
+    private async Task FinishAsync(long applied, bool isMissing)
     {
         var summary = _edits.Summary.Value;
         reload();
         await rows.SettleAsync();
         _edits.Clear();
-        shell.Work.Report($"Saved {StatusText.Count(applied, "change")} of {rows.Table.Item.Name}.");
+        var changes = $"{StatusText.Count(applied, "change")} of {rows.Table.Item.Name}";
+        shell.Work.Report(isMissing
+            ? $"Kept {changes} in the open database only, because its file no longer exists. Save a copy to keep the changes."
+            : $"Saved {changes}.");
         if (rows.Table.Item.Rows is not null && summary.Added != summary.Deleted)
         {
             // The list of tables shows how many rows there are.

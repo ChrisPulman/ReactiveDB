@@ -14,12 +14,13 @@ internal static class ValueOrder
     private const int KeyLength = 200;
 
     /// <summary>Calculates the order of the values of a column.</summary>
-    /// <param name="values">Values in their present order.</param>
+    /// <param name="keys">Values in their present order, converted by <see cref="Key"/>.</param>
     /// <param name="isDescending">Whether the largest value comes first.</param>
+    /// <param name="cancellationToken">Stops the work.</param>
     /// <returns>Positions of the values in their new order. Equal values keep their order.</returns>
-    internal static int[] Sort(object?[] values, bool isDescending)
+    /// <exception cref="OperationCanceledException">The order is no longer needed.</exception>
+    internal static int[] Sort(object?[] keys, bool isDescending, CancellationToken cancellationToken)
     {
-        var keys = Array.ConvertAll(values, Key);
         if (Array.Exists(keys, static key => key is double))
         {
             // Numbers of different types can be compared only after all of them were converted in the same way.
@@ -32,19 +33,30 @@ internal static class ValueOrder
             order[index] = index;
         }
 
-        Array.Sort(order, (left, right) =>
+        try
         {
-            var result = Compare(keys[left], keys[right], isDescending);
-            return result == 0 ? left.CompareTo(right) : result;
-        });
+            Array.Sort(order, (left, right) =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var result = Compare(keys[left], keys[right], isDescending);
+                return result == 0 ? left.CompareTo(right) : result;
+            });
+        }
+        catch (InvalidOperationException error) when (error.InnerException is OperationCanceledException)
+        {
+            // Sorting wraps what a comparison throws.
+            throw new OperationCanceledException(error.InnerException.Message, error, cancellationToken);
+        }
+
         return order;
     }
 
     /// <summary>Converts a value to one of the few types that are compared.</summary>
     /// <param name="value">Stored value.</param>
-    /// <returns>A number, a time, an interval, a text or null.</returns>
-    private static object? Key(object? value) => value switch
+    /// <returns>A number, a time, an interval, the start of a text, or null.</returns>
+    internal static object? Key(object? value) => value switch
     {
+        string { Length: > KeyLength } text => text[..KeyLength],
         null or string or long or decimal or double or DateTime or Interval => value,
         _ => Number(value) ?? Time(value) ?? CellText.Format(value, KeyLength),
     };

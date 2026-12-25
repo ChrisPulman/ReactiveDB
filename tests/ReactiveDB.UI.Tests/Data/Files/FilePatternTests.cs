@@ -38,6 +38,7 @@ public sealed class FilePatternTests
     [Arguments("plain.csv")]
     [Arguments("data[1].csv")]
     [Arguments("what?*.csv")]
+    [Arguments("sales {1}.csv")]
     [Arguments("[[]].csv")]
     public async Task WritesNamesLiterally(string name)
     {

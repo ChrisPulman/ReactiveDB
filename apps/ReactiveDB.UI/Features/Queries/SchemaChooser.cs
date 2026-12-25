@@ -42,9 +42,9 @@ internal sealed class SchemaChooser(QueryView view)
         var chooser = new SchemaChooser(view);
         AutomationProperties.SetName(chooser._input, "Schema");
         ToolTip.SetTip(chooser._input, "Names without a schema are searched here by this editor");
-        chooser._input.SelectionChanged += (_, _) => _ = chooser.UseAsync();
+        chooser._input.SelectionChanged += (_, _) => chooser.UseAsync().Watch();
         view.Bar.AddChoice(chooser._input);
-        _ = chooser.LoadAsync();
+        chooser.LoadAsync().Watch();
         return chooser;
     }
 

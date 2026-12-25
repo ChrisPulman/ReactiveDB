@@ -115,10 +115,10 @@ internal static class PostgreSqlQueries
             FROM pg_settings ORDER BY name
             """,
             new(AdminNames.Name),
-            new(AdminNames.Value),
+            new(AdminNames.Value, AdminFormat.Id),
             new("Unit"),
             new("Changed", AdminFormat.YesNo),
-            new(AdminNames.Default),
+            new(AdminNames.Default, AdminFormat.Id),
             new(AdminNames.Description),
             new("Changed by"),
             new("Category")))
@@ -160,12 +160,12 @@ internal static class PostgreSqlQueries
             FROM pg_stat_activity WHERE datname IS NOT NULL AND usename IS NOT NULL AND pid <> pg_backend_pid()
             ORDER BY cardinality(pg_blocking_pids(pid)) DESC, state = 'idle', query_start
             """,
-            new(AdminNames.Session),
+            new(AdminNames.Session, AdminFormat.Id),
             new(AdminNames.User),
             new(AdminNames.Database),
             new(AdminNames.State),
             new(AdminNames.Duration, AdminFormat.Seconds),
-            new(AdminNames.BlockedBy),
+            new(AdminNames.BlockedBy, AdminFormat.Id),
             new(AdminNames.Statement),
             new("Transaction", AdminFormat.Seconds),
             new("Waits for"),
@@ -178,10 +178,10 @@ internal static class PostgreSqlQueries
             FROM pg_locks l LEFT JOIN pg_stat_activity a ON a.pid = l.pid
             WHERE l.pid <> pg_backend_pid() AND (l.database IS NULL OR l.database = (SELECT oid FROM pg_database WHERE datname = current_database())) ORDER BY l.granted, l.pid, 5
             """,
-            new(AdminNames.Session),
+            new(AdminNames.Session, AdminFormat.Id),
             new(AdminNames.User),
             new("Granted", AdminFormat.YesNo),
-            new(AdminNames.BlockedBy),
+            new(AdminNames.BlockedBy, AdminFormat.Id),
             new(AdminNames.Table),
             new("Mode"),
             new(AdminNames.Kind),

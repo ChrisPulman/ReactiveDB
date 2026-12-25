@@ -107,7 +107,7 @@ public sealed class QueryIdentityTests
         await Interface.UntilAsync(() => window.Shell.Work.Items.Value.Count == 0);
         _ = window.Shell.Commands.RunAsync("query-history", new(window.Shell, other, null, page));
         await Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen && window.Shows("2 scripts"));
-        Interface.Find<CheckBox>(window.Shell.Dialogs, static box => box.Content is string text && text.StartsWith("Only", StringComparison.Ordinal)).IsChecked = true;
+        Interface.Find<CheckBox>(window.Shell.Dialogs, static box => box.Content is TextBlock { Text: { } text } && text.StartsWith("Only", StringComparison.Ordinal)).IsChecked = true;
         await Interface.UntilAsync(() => window.Shows("1 script"));
         await Assert.That(window.Shows("SELECT 'history'")).IsFalse();
     });

@@ -5,6 +5,7 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
 
@@ -118,6 +119,34 @@ public sealed class TableLoadingTests
         await Interface.UntilAsync(() => page.Layout.Elapsed.Text is { Length: > 0 });
         page.Click(Stop);
         await Interface.UntilAsync(() => page.Layout.Elapsed.Text is { Length: 0 });
+    });
+
+    /// <summary>A cell that the user changes while the table is opened again is kept, and so are the rows around it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateChangeIsKept() => Interface.RunAsync(static async view =>
+    {
+        const string word = "changed";
+        var opened = new TaskCompletionSource<TableModel>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = 0;
+        var session = new SlowSession(Total) { Editor = new PlainEditor() };
+        var page = await TablePage.OpenAsync(view, session, new(CatalogKind.Table, SlowSession.Table, null));
+        session.Describe = () => Interlocked.Increment(ref requests) == 1 ? Task.FromResult(SlowSession.Definition(";phone VARCHAR")) : opened.Task;
+        page.Press(PhysicalKey.F5);
+        await Interface.UntilAsync(() => Volatile.Read(ref requests) > 1);
+        page.Select(0, "name");
+        page.Type(word);
+        page.Press(PhysicalKey.Enter);
+        await Assert.That(page.Rows.HasChanges).IsTrue();
+        opened.SetResult(SlowSession.Definition(";phone VARCHAR"));
+        await Interface.UntilAsync(() => page.Message.StartsWith("The structure of this table changed.", StringComparison.Ordinal));
+        await Assert.That(page.Text(0, "name")).IsEqualTo(word);
+        await Assert.That(page.Section.IsChanged).IsTrue();
+        page.Press(PhysicalKey.Z, RawInputModifiers.Control);
+        await Assert.That(page.Section.IsChanged).IsFalse();
+        page.Press(PhysicalKey.F5);
+        await Interface.UntilAsync(() => page.Rows.IndexOf("phone") > 0);
     });
 
     /// <summary>Statistics and the search in the rows also use rows that were not visible yet.</summary>

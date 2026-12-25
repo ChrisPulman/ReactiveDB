@@ -111,9 +111,8 @@ public sealed class ShareAddingTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task UsesNewInvitation() => Interface.RunAsync(static async view =>
+    public Task UsesNewInvitation() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var paths = (First: directory.File("first.rdblink"), Second: directory.File("second.rdblink"));
         var window = new LinkWindow(view);
         await window.ShareAsync(await window.AddShopAsync());

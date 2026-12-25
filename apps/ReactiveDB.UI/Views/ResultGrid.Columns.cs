@@ -229,7 +229,7 @@ internal sealed partial class ResultGrid
         var longest = new PriorityQueue<string, int>();
         foreach (var values in _sample)
         {
-            var text = column < values.Length ? CellText.Preview(values[column]) : string.Empty;
+            var text = column < values.Length ? Moments.Preview(column, values[column]) : string.Empty;
             longest.Enqueue(text, text.Length);
             if (longest.Count > texts)
             {

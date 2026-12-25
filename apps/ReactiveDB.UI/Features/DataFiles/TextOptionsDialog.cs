@@ -48,6 +48,7 @@ internal static class TextOptionsDialog
         }
 
         using var view = TextOptionsView.Create(text, shell.Files);
+        view.Corrected = shell.Dialogs.ClearFailure;
         var options = new DialogOptions { IsWide = true, Start = view.FocusFirst, Extra = [Build.Action("Use detected options", "Set every option to what was found in the file", view.Reset)] };
         return await shell.Dialogs.ShowAsync(
             $"Text options of {relation.Name}",

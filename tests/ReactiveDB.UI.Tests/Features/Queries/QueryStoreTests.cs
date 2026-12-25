@@ -5,6 +5,7 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
+using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Features.Queries;
 using ReactiveDB.UI.Tests.Views;
 
@@ -146,6 +147,43 @@ public sealed class QueryStoreTests
         Interface.Press(window.View, PhysicalKey.Enter);
         await Interface.UntilAsync(() => !ReferenceEquals(window.Shell.Pages.Current, window.Page));
         await Assert.That(((QueryPage)window.Shell.Pages.Current!).Sql).IsEqualTo("SELECT * FROM items");
+    });
+
+    /// <summary>The history does not call a script failed that the user stopped.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task HistoryTellsCanceledScripts() => QueryWindow.RunAsync(Items, static async window =>
+    {
+        window.Press("SELECT sum(a.range * b.range) FROM range(1000000) a, range(1000000) b", PhysicalKey.F5);
+        await Interface.UntilAsync(() => window.Shows("Running"));
+        Interface.Click(window.View, "Cancel");
+        _ = await window.FinishAsync();
+        Interface.Press(window.View, PhysicalKey.H, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await Interface.UntilAsync(() => window.Shows("1 script"));
+        await Assert.That(window.Shows("· canceled")).IsTrue();
+        await Assert.That(window.Shows("failed")).IsFalse();
+    });
+
+    /// <summary>The history shows the whole name of a source, and does not take an underscore as the mark of an access key.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task HistoryShowsUnderscores() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        const string name = "shop_2026.db";
+        const string only = $"Only {name}";
+        var session = await SourceFactory.OpenSqliteAsync(directory.File(name), true, CancellationToken.None);
+        await view.Shell.Sources.AddAsync(session, null);
+        view.Shell.OpenEditor!(session, string.Empty, null);
+        view.Shell.Pages.Current!.Focus();
+        Interface.Press(view, PhysicalKey.H, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        var line = Interface.Find<TextBlock>(view.Shell.Dialogs, static text => text.Text == only).TextLayout.TextLines[0];
+
+        // The end of the paragraph counts as one letter.
+        await Assert.That(line.Length - 1).IsEqualTo(only.Length);
+        Interface.Press(view, PhysicalKey.Escape);
     });
 
     /// <summary>The shortcut arranges the script, keeps the caret at its word and can be undone.</summary>

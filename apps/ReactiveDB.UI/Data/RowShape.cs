@@ -12,7 +12,7 @@ namespace ReactiveDB.UI.Data;
 /// <param name="Names">Ordered column names.</param>
 /// <param name="Types">Inferred nullable CLR type of each column.</param>
 /// <param name="Rows">The complete stream, converted to those types.</param>
-internal sealed record RowShape(string[] Names, Type[] Types, IAsyncEnumerable<object?[]> Rows)
+internal sealed record RowShape(string[] Names, Type[] Types, IAsyncEnumerable<object?[]> Rows) : IAsyncDisposable
 {
     /// <summary>Rows inspected before types are fixed.</summary>
     internal const int SampleRows = 1024;
@@ -20,13 +20,24 @@ internal sealed record RowShape(string[] Names, Type[] Types, IAsyncEnumerable<o
     /// <summary>Largest unscaled magnitude that a decimal can hold.</summary>
     private static readonly BigInteger MaximumDecimal = new(decimal.MaxValue);
 
-    /// <summary>Gets a function that finds the number of a row in its file from its position in <see cref="Rows"/>, for rows that follow left out ones.</summary>
+    /// <summary>
+    /// Gets a function that finds the number of a row in its file from its position in <see cref="Rows"/>, for rows that follow left out ones.
+    /// It knows the last thousand rows that were read.
+    /// </summary>
     internal Func<long, long> NumberOf { get; init; } = static position => position;
+
+    /// <summary>Gets the opened source of a sampled stream, or null when the stream opens its source on its own.</summary>
+    private IAsyncDisposable? Source { get; init; }
+
+    /// <summary>Closes the source, also when no row was read after the sample. Files can only be replaced or deleted afterwards on Windows.</summary>
+    /// <returns>Completion of closing.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask DisposeAsync() => Source?.DisposeAsync() ?? ValueTask.CompletedTask;
 
     /// <summary>Samples a stream, fixes its schema and keeps the remainder lazy.</summary>
     /// <param name="source">Single-use source.</param>
     /// <param name="cancellationToken">Stops sampling and the returned stream.</param>
-    /// <returns>The typed stream. Enumerate it once to release the source.</returns>
+    /// <returns>The typed stream. Dispose it to close the source.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Task<RowShape> InferAsync(ResultSet source, CancellationToken cancellationToken) => InferAsync(source, false, cancellationToken);
 
@@ -34,7 +45,7 @@ internal sealed record RowShape(string[] Names, Type[] Types, IAsyncEnumerable<o
     /// <param name="source">Single-use source.</param>
     /// <param name="keepValues">Whether values stay as they are, because the destination converts them to types that were chosen by the user.</param>
     /// <param name="cancellationToken">Stops sampling and the returned stream.</param>
-    /// <returns>The stream with its inferred types. Enumerate it once to release the source.</returns>
+    /// <returns>The stream with its inferred types. Dispose it to close the source.</returns>
     internal static async Task<RowShape> InferAsync(ResultSet source, bool keepValues, CancellationToken cancellationToken)
     {
         var cursor = source.Rows.GetAsyncEnumerator(cancellationToken);
@@ -59,7 +70,7 @@ internal sealed record RowShape(string[] Names, Type[] Types, IAsyncEnumerable<o
             types[column] = Infer(sample, column);
         }
 
-        return new(names, types, ReadAsync(sample, cursor, names, keepValues ? null : types, cancellationToken));
+        return new(names, types, ReadAsync(sample, cursor, names, keepValues ? null : types, cancellationToken)) { Source = cursor };
     }
 
     /// <summary>Converts file format scalars to ordinary CLR values.</summary>
@@ -91,7 +102,7 @@ internal sealed record RowShape(string[] Names, Type[] Types, IAsyncEnumerable<o
         }
 
         var rows = Rows.Select(row => Array.ConvertAll(ordinals, ordinal => ordinal < row.Length ? row[ordinal] : null));
-        return new([.. names], types, rows);
+        return new([.. names], types, rows) { Source = Source };
     }
 
     /// <summary>Replays the sample, then streams the remaining rows.</summary>

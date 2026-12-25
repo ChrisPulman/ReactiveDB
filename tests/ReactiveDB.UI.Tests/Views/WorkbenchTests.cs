@@ -60,9 +60,8 @@ public sealed class WorkbenchTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task OpensFilesAndReportsFailures() => Interface.RunAsync(static async view =>
+    public Task OpensFilesAndReportsFailures() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var path = directory.File(FileName);
         await File.WriteAllTextAsync(path, Rows);
         await view.Shell.Sources.OpenPathsAsync([directory.File("missing.dbrx"), path]);

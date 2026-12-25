@@ -30,6 +30,8 @@ public sealed class CodeParametersTests
     [Arguments(nameof(CodeLanguage.Sqlite), "SELECT :a, @p, $c, ?, ?7", ":a @p $c Parameter 1 ?7", "SELECT :a, @p, $c, @parameter1, @parameter7")]
     [Arguments(nameof(CodeLanguage.MySql), "SET @a = 1; SELECT @a, @b, @@version, ?, @c := 2", "@b Parameter 1", "SET @a = 1; SELECT @a, @b, @@version, @p1, @c := 2")]
     [Arguments(nameof(CodeLanguage.SqlServer), "DECLARE @a int = 1, @b int; EXEC p @c = @d; SELECT @a, @e", "@d @e", "DECLARE @a int = 1, @b int; EXEC p @c = @d; SELECT @a, @e")]
+    [Arguments(nameof(CodeLanguage.Native), "PREPARE q AS SELECT $1, $2; EXECUTE q(1, ?)", "Parameter 1", "PREPARE q AS SELECT $1, $2; EXECUTE q(1, $p1)")]
+    [Arguments(nameof(CodeLanguage.PostgreSql), "prepare q(int) AS SELECT $1; EXECUTE q(2)", "", "prepare q(int) AS SELECT $1; EXECUTE q(2)")]
     [Arguments(nameof(CodeLanguage.SqlServer), "CREATE PROCEDURE p @a int AS SELECT @a", "", "CREATE PROCEDURE p @a int AS SELECT @a")]
     public async Task FindsParameters(string language, string sql, string labels, string sent)
     {

@@ -85,16 +85,42 @@ internal static class LinkAddresses
     /// <returns>The free port, or null when it is used.</returns>
     private static int? TryPort(int port)
     {
+        if (port != 0 && IsUsed(port))
+        {
+            return null;
+        }
+
         // Both kinds of addresses, because a program that uses only one of them takes the port as well.
         using var listener = TcpListener.Create(port);
         try
         {
+            if (OperatingSystem.IsWindows())
+            {
+                // Otherwise Windows allows the port here although a program uses it on one address.
+                listener.ExclusiveAddressUse = true;
+            }
+
             listener.Start();
             return ((IPEndPoint)listener.LocalEndpoint).Port;
         }
         catch (SocketException)
         {
             return null;
+        }
+    }
+
+    /// <summary>Reports whether a program listens at a port. macOS allows it a second time when that program uses one address only.</summary>
+    /// <param name="port">Port.</param>
+    /// <returns>Whether the port is used. A system that does not list the programs reports it as free.</returns>
+    private static bool IsUsed(int port)
+    {
+        try
+        {
+            return Array.Exists(IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners(), used => used.Port == port);
+        }
+        catch (Exception error) when (error is NetworkInformationException or PlatformNotSupportedException)
+        {
+            return false;
         }
     }
 }

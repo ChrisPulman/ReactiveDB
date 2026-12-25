@@ -112,19 +112,20 @@ internal sealed class SortedRows : IRowSource
     /// <param name="rows">Rows of a finished result.</param>
     /// <param name="column">Column that decides.</param>
     /// <param name="isDescending">Whether the largest value comes first.</param>
-    /// <param name="cancellationToken">Stops the reading.</param>
+    /// <param name="cancellationToken">Stops the work.</param>
     /// <returns>The sorted rows.</returns>
     internal static SortedRows Create(ResultPages rows, int column, bool isDescending, CancellationToken cancellationToken)
     {
+        // Only what decides the order is kept, because the values of a million rows can be long.
         var values = new object?[rows.Count];
         var index = 0;
         foreach (var row in rows.Scan(0, values.Length, cancellationToken))
         {
-            values[index] = column < row.Length ? row[column] : null;
+            values[index] = column < row.Length ? ValueOrder.Key(row[column]) : null;
             index++;
         }
 
-        return new(rows, column, isDescending, ValueOrder.Sort(values, isDescending));
+        return new(rows, column, isDescending, ValueOrder.Sort(values, isDescending, cancellationToken));
     }
 
     /// <summary>Reads some rows. Those that are stored near each other are read together.</summary>

@@ -22,6 +22,15 @@ public sealed class ExportTests
     /// <summary>Name of a text file.</summary>
     private const string CsvFile = "items.csv";
 
+    /// <summary>Name of a Markdown file.</summary>
+    private const string MarkdownFile = "items.md";
+
+    /// <summary>Name of a web page.</summary>
+    private const string PageFile = "items.html";
+
+    /// <summary>Name of a workbook.</summary>
+    private const string WorkbookFile = "items.xlsx";
+
     /// <summary>Rows of the table.</summary>
     private const int Rows = 3;
 
@@ -70,6 +79,42 @@ public sealed class ExportTests
         await Assert.That(Plain(stored)).IsEqualTo(Plain(expected));
     }
 
+    /// <summary>Filters of a Parquet file rule out missing values, keep the present ones and grow with the rows.</summary>
+    /// <param name="rows">Rows in the table.</param>
+    /// <param name="group">Rows in a row group.</param>
+    /// <param name="bytes">Expected size of one filter.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(5000, 2000, 2528)]
+    [Arguments(3, 50_000, 1280)]
+    [Arguments(3, 1, 32)]
+    public async Task ParquetFiltersRuleOutValues(int rows, int group, int bytes)
+    {
+        using var directory = new TemporaryDirectory();
+        await using var session = SourceFactory.CreateMemory(1);
+        _ = await session.ExecuteAsync($"CREATE TABLE items AS SELECT i * 2 AS id, 'name ' || i AS name FROM range({rows}) t(i)", CancellationToken.None);
+        var path = directory.File("items.parquet");
+        _ = await SaveAsync(session, path, ExportOptions.Default with { GroupRows = group, HasFilters = true, HasChecksums = true });
+        await using var stream = File.OpenRead(path);
+        var filters = await Parquet.ReadBloomFiltersAsync(stream, ["id"], CancellationToken.None);
+        await Assert.That(filters.Count).IsEqualTo(((rows - 1) / group) + 1);
+        await Assert.That(filters[0]!.ToBytes().Length).IsEqualTo(bytes);
+        const int missing = 1000;
+        const int most = 50;
+        var unexpected = 0;
+        for (var id = 0L; id < Math.Min(rows, group); id++)
+        {
+            await Assert.That(filters[0]!.MightContain(BitConverter.GetBytes(id + id))).IsTrue();
+        }
+
+        for (var id = 0L; id < missing; id++)
+        {
+            unexpected += filters[0]!.MightContain(BitConverter.GetBytes(id + id + 1)) ? 1 : 0;
+        }
+
+        await Assert.That(unexpected).IsLessThan(most);
+    }
+
     /// <summary>A worksheet keeps numbers and dates and writes everything else as text.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -78,7 +123,7 @@ public sealed class ExportTests
         using var directory = new TemporaryDirectory();
         await using var session = SourceFactory.CreateMemory(1);
         _ = await session.ExecuteAsync(Script, CancellationToken.None);
-        var path = directory.File("items.xlsx");
+        var path = directory.File(WorkbookFile);
         _ = await SaveAsync(session, path, ExportOptions.Default);
         await using var file = await FileSession.OpenAsync(path, CancellationToken.None);
         var row = await SessionReader.FirstAsync(file, file.SelectSql((await SessionReader.ItemsAsync(file, null)).GetAt(0).Value));
@@ -224,14 +269,58 @@ public sealed class ExportTests
         using var directory = new TemporaryDirectory();
         await using var session = SourceFactory.CreateMemory(1);
         _ = await session.ExecuteAsync(Script, CancellationToken.None);
-        _ = await SaveAsync(session, directory.File("items.md"), ExportOptions.Default, ["id", "name"]);
-        _ = await SaveAsync(session, directory.File("items.html"), ExportOptions.Default, ["id", "name"]);
-        await Assert.That(await File.ReadAllTextAsync(directory.File("items.md")))
+        _ = await SaveAsync(session, directory.File(MarkdownFile), ExportOptions.Default, ["id", "name"]);
+        _ = await SaveAsync(session, directory.File(PageFile), ExportOptions.Default, ["id", "name"]);
+        await Assert.That(await File.ReadAllTextAsync(directory.File(MarkdownFile)))
             .IsEqualTo("| id | name |\n| ---: | --- |\n| 1 | one |\n| 2 |  |\n| 3 | a\\|b, \"c\" &lt;d> |\n");
-        await Assert.That(await File.ReadAllTextAsync(directory.File("items.html"))).Contains("<tr><td class=\"n\">3</td><td>a|b, &quot;c&quot; &lt;d&gt;</td></tr>");
+        await Assert.That(await File.ReadAllTextAsync(directory.File(PageFile))).Contains("<tr><td class=\"n\">3</td><td>a|b, &quot;c&quot; &lt;d&gt;</td></tr>");
         _ = await session.ExecuteAsync("UPDATE items SET name = '*a* `b` &lt;\rc'", CancellationToken.None);
         _ = await SaveAsync(session, directory.File("marks.md"), ExportOptions.Default, ["name"]);
         await Assert.That(await File.ReadAllTextAsync(directory.File("marks.md"))).Contains("| \\*a\\* \\`b\\` &amp;lt;<br>c |\n");
+    }
+
+    /// <summary>Values that somebody else wrote cannot become links, pictures, tags or scripts in Markdown and in web pages.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ForeignValuesStayText()
+    {
+        using var directory = new TemporaryDirectory();
+        await using var session = SourceFactory.CreateMemory(1);
+        _ = await session.ExecuteAsync("CREATE TABLE items (id INTEGER, name VARCHAR)", CancellationToken.None);
+        _ = await session.ExecuteAsync(
+            "INSERT INTO items VALUES (1, '<script>alert(1)</script>|'), (2, '![x](https://a.example/p.png) ~~y~~'), (3, '_z_ order_id'), (4, '\"><img src=x onerror=alert(1)>')",
+            CancellationToken.None);
+        foreach (var name in new[] { MarkdownFile, PageFile })
+        {
+            var file = new ExportFile(directory.File(name), [token => TransferSource.FromQueryAsync(session, Items, "SELECT id AS \"<b>id</b>\", name FROM items ORDER BY id", null, token)]);
+            _ = await ExportRun.SaveAsync(ExportFormat.ForPath(name)!, ExportOptions.Default, [file], false, new Progress<WorkProgress>(), CancellationToken.None);
+        }
+
+        var markdown = await File.ReadAllTextAsync(directory.File(MarkdownFile));
+        await Assert.That(markdown).Contains("| &lt;b>id&lt;/b> |").And.Contains("| 1 | &lt;script>alert(1)&lt;/script>\\| |");
+        await Assert.That(markdown).Contains("| 2 | !\\[x](https://a.example/p.png) \\~\\~y\\~\\~ |").And.Contains("| 3 | \\_z\\_ order_id |");
+        var page = await File.ReadAllTextAsync(directory.File(PageFile));
+        await Assert.That(page).DoesNotContain("<script").And.DoesNotContain("<img").And.DoesNotContain("<b>");
+        await Assert.That(page).Contains("<td>&lt;script&gt;alert(1)&lt;/script&gt;|</td>");
+    }
+
+    /// <summary>A text that starts like a formula is written as it is. In a workbook, it is a text and not a formula.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task FormulasAreWrittenAsText()
+    {
+        using var directory = new TemporaryDirectory();
+        await using var session = SourceFactory.CreateMemory(1);
+        _ = await session.ExecuteAsync("CREATE TABLE items (id INTEGER, name VARCHAR)", CancellationToken.None);
+        _ = await session.ExecuteAsync("INSERT INTO items VALUES (1, '=1+1'), (2, '+1'), (3, '-1'), (4, '@SUM(1)'), (5, '=HYPERLINK(\"http://a.example\")')", CancellationToken.None);
+        _ = await SaveAsync(session, directory.File("items.csv"), ExportOptions.Default);
+        await Assert.That((await File.ReadAllTextAsync(directory.File("items.csv"))).ReplaceLineEndings("\n"))
+            .IsEqualTo("id,name\n1,=1+1\n2,+1\n3,-1\n4,@SUM(1)\n5,\"=HYPERLINK(\"\"http://a.example\"\")\"\n");
+        _ = await SaveAsync(session, directory.File(WorkbookFile), ExportOptions.Default);
+        await using var archive = await System.IO.Compression.ZipFile.OpenReadAsync(directory.File(WorkbookFile), CancellationToken.None);
+        using var reader = new StreamReader(await archive.GetEntry("xl/worksheets/sheet1.xml")!.OpenAsync(CancellationToken.None));
+        var sheet = await reader.ReadToEndAsync();
+        await Assert.That(sheet).Contains("=1+1").And.Contains("@SUM(1)").And.DoesNotContain("<f>").And.DoesNotContain("<f ");
     }
 
     /// <summary>Received rows of a whole table keep the declared types and keys, also when the values alone suggest others.</summary>
@@ -305,6 +394,34 @@ public sealed class ExportTests
             .Throws<InputException>();
         await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo("kept");
         await Assert.That(Directory.GetFiles(directory.Path).Length).IsEqualTo(1);
+    }
+
+    /// <summary>When one of several files cannot be put in place, the others get their earlier content back and new ones disappear.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task FailedFileUndoesTheOthers()
+    {
+        using var directory = new TemporaryDirectory();
+        await using var session = SourceFactory.CreateMemory(1);
+        _ = await session.ExecuteAsync(Script, CancellationToken.None);
+        string[] names = ["present.csv", "new.csv", "taken.csv", "last.csv"];
+        var files = Array.ConvertAll(names, name => new ExportFile(directory.File(name), [token => TransferSource.FromRelationAsync(session, new(CatalogKind.Table, Items), token)]));
+        await File.WriteAllTextAsync(files[0].Path, "kept");
+        await File.WriteAllTextAsync(files[^1].Path, "kept too");
+
+        // A folder with the name of a file refuses the file only when everything is written.
+        _ = Directory.CreateDirectory(files[2].Path);
+        var error = await Assert.That(() => ExportRun.SaveAsync(ExportFormat.Csv, ExportOptions.Default, files, true, new Progress<WorkProgress>(), CancellationToken.None))
+            .Throws<InputException>();
+        await Assert.That(error!.Message).StartsWith("'taken.csv' could not be written. No file was changed.");
+        await Assert.That(await File.ReadAllTextAsync(files[0].Path)).IsEqualTo("kept");
+        await Assert.That(await File.ReadAllTextAsync(files[^1].Path)).IsEqualTo("kept too");
+        await Assert.That(Directory.GetFiles(directory.Path)).IsEquivalentTo([files[0].Path, files[^1].Path]);
+        Directory.Delete(files[2].Path);
+        var result = await ExportRun.SaveAsync(ExportFormat.Csv, ExportOptions.Default, files, true, new Progress<WorkProgress>(), CancellationToken.None);
+        await Assert.That(Names(result)).IsEqualTo(string.Join(',', names));
+        await Assert.That(await File.ReadAllTextAsync(files[0].Path)).StartsWith("id,big");
+        await Assert.That(Directory.GetFiles(directory.Path).Length).IsEqualTo(names.Length);
     }
 
     /// <summary>Several tables fill one workbook with a worksheet for each.</summary>

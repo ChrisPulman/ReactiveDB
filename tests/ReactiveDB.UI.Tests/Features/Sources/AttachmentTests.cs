@@ -51,9 +51,8 @@ public sealed class AttachmentTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task AttachedFileComesBack() => Interface.RunAsync(static async view =>
+    public Task AttachedFileComesBack() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         await DatabaseSamples.CreateAsync(directory.File(Name), 1);
         await DatabaseSamples.CreateAsync(directory.File(Other), Rows);
         var session = (NativeSession)(await view.Shell.Sources.OpenPathAsync(directory.File(Name)))!;
@@ -82,9 +81,8 @@ public sealed class AttachmentTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task OpenSourceIsLent() => Interface.RunAsync(static async view =>
+    public Task OpenSourceIsLent() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         await DatabaseSamples.CreateAsync(directory.File(Name), 1);
         await DatabaseSamples.CreateAsync(directory.File(Other), Rows);
         var session = (NativeSession)(await view.Shell.Sources.OpenPathAsync(directory.File(Name)))!;
@@ -110,9 +108,8 @@ public sealed class AttachmentTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task UnsavedWorkKeepsLentSourceOpen() => Interface.RunAsync(static async view =>
+    public Task UnsavedWorkKeepsLentSourceOpen() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         await DatabaseSamples.CreateAsync(directory.File(Name), 1);
         await DatabaseSamples.CreateAsync(directory.File(Other), Rows);
         var session = (NativeSession)(await view.Shell.Sources.OpenPathAsync(directory.File(Name)))!;

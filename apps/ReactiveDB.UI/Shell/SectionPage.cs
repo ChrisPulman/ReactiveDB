@@ -182,6 +182,10 @@ internal sealed class SectionPage : IPage, IRowsOwner
         }
     }
 
+    /// <summary>Shows the first section.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void GoFirst() => Select(0, true);
+
     /// <summary>Asks about unsaved changes of every section but one.</summary>
     /// <param name="keep">Section that is not asked, or null.</param>
     /// <returns>Whether the other sections can be closed.</returns>

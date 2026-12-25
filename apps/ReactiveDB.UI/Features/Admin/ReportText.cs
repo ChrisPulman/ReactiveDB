@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Input.Platform;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Admin;
+using ReactiveDB.UI.Data.Transfer;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.Views.Admin;
@@ -146,7 +147,7 @@ internal static class ReportText
         }
 
         List<AdminColumn> columns = [.. table.Columns];
-        _ = text.AppendLine($"| {string.Join(" | ", columns.ConvertAll(static column => column.Title))} |");
+        _ = text.AppendLine($"| {string.Join(" | ", columns.ConvertAll(static column => MarkdownText.Cell(column.Title)))} |");
         _ = text.AppendLine($"|{string.Concat(columns.ConvertAll(static _ => " --- |"))}");
         for (var index = 0; index < Math.Min(MaximumRows, table.Rows.Length); index++)
         {
@@ -154,7 +155,7 @@ internal static class ReportText
             var cells = new string[columns.Count];
             for (var column = 0; column < cells.Length; column++)
             {
-                cells[column] = AdminText.Format(column < row.Length ? row[column] : null, columns[column].Format).Replace("|", "\\|", StringComparison.Ordinal).ReplaceLineEndings(" ");
+                cells[column] = MarkdownText.Cell(AdminText.Format(column < row.Length ? row[column] : null, columns[column].Format));
             }
 
             _ = text.AppendLine($"| {string.Join(" | ", cells)} |");

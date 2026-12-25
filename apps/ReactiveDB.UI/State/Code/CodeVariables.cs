@@ -31,7 +31,7 @@ internal sealed class CodeVariables(CodeSyntax syntax, string sql, CodeStatement
     internal void Read(List<CodeToken> found)
     {
         var tokens = CodeStatements.Tokens(syntax, _text);
-        if (IsRoutine(tokens))
+        if (IsStored(tokens))
         {
             return;
         }
@@ -50,11 +50,16 @@ internal sealed class CodeVariables(CodeSyntax syntax, string sql, CodeStatement
         }
     }
 
-    /// <summary>Reports whether the statement defines a routine, whose names belong to the server.</summary>
+    /// <summary>Reports whether the statement stores a routine or a prepared statement, whose parameters receive their values when it is called.</summary>
     /// <param name="tokens">Tokens.</param>
     /// <returns>Whether parameters are not asked for.</returns>
-    private bool IsRoutine(List<CodeToken> tokens)
+    private bool IsStored(List<CodeToken> tokens)
     {
+        if (tokens.Count > 0 && tokens[0].Is(_text, "PREPARE"))
+        {
+            return true;
+        }
+
         if (tokens.Count == 0 || (!tokens[0].Is(_text, "CREATE") && !tokens[0].Is(_text, "ALTER")))
         {
             return false;

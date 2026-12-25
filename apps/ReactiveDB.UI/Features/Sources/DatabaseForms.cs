@@ -116,6 +116,7 @@ internal static class DatabaseForms
             return;
         }
 
+        shell.Settings.Update(current => current.WithoutEditors(destination));
         shell.Work.Report($"Saved a copy as {destination}.");
         if (answer.Flag(Opens))
         {
@@ -135,6 +136,14 @@ internal static class DatabaseForms
             return;
         }
 
-        await (created ? shell.Sources.AddAsync(session, new(string.Empty, session.Location)) : session.DisposeAsync().AsTask());
+        if (!created)
+        {
+            await session.DisposeAsync();
+            return;
+        }
+
+        // Unsaved editors of an earlier file at this place do not belong to the new one.
+        shell.Settings.Update(current => current.WithoutEditors(session.Location));
+        await shell.Sources.AddAsync(session, new(string.Empty, session.Location));
     }
 }

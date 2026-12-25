@@ -208,8 +208,11 @@ internal sealed partial class ResultGrid : Control, IDisposable
     /// <summary>Gets the selected columns of the result in display order.</summary>
     internal int[] SelectedColumns => ModelColumns(_range.Left, Math.Min(_range.Right, _columns.Count - 1));
 
-    /// <summary>Gets the current row and column of the result, or null in an empty grid.</summary>
-    internal (int Row, int Column)? Current => _rows == 0 || _columns.Count == 0 ? null : (_range.Row, _columns.Model(_range.Column));
+    /// <summary>Gets a value indicating whether nothing is selected until the user selects a cell.</summary>
+    internal bool IsReleased { get; private set; }
+
+    /// <summary>Gets the current row and column of the result, or null in an empty grid and while nothing is selected.</summary>
+    internal (int Row, int Column)? Current => _rows == 0 || _columns.Count == 0 || IsReleased ? null : (_range.Row, _columns.Model(_range.Column));
 
     /// <summary>Gets the size of the scrollable cells.</summary>
     internal Size Extent => new(_columns.Total, _rows * RowHeight);
@@ -339,6 +342,7 @@ internal sealed partial class ResultGrid : Control, IDisposable
         _changes?.Dispose();
         _source = source;
         Painter.Clear();
+        IsReleased = false;
         _restoring = (_offset, _range);
         if (!keepView || source is null || !_names.AsSpan().SequenceEqual(source.Columns.Current))
         {
@@ -381,6 +385,13 @@ internal sealed partial class ResultGrid : Control, IDisposable
     /// <param name="column">Column of the result.</param>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void Select(int row, int column) => Select(row, _columns.PositionOf(column), false);
+
+    /// <summary>Selects nothing, because the row that was selected does not exist any more. The next arrow key selects a cell at the same place.</summary>
+    internal void Release()
+    {
+        IsReleased = true;
+        InvalidateVisual();
+    }
 
     /// <summary>Selects every cell.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]

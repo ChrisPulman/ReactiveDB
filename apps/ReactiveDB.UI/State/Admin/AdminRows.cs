@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Admin;
 
 namespace ReactiveDB.UI.State.Admin;
@@ -100,6 +101,13 @@ internal sealed class AdminRows
 
         return cells;
     }
+
+    /// <summary>Writes a number that says how many of something exist.</summary>
+    /// <param name="column">Column.</param>
+    /// <param name="value">Value.</param>
+    /// <returns>Text with separators for thousands, or null for other values.</returns>
+    internal string? Write(int column, object? value) =>
+        column < _table.Columns.Count && _table.Columns[column].Format is AdminFormat.Text && CellText.IsNumeric(value) ? AdminText.Format(value, AdminFormat.Text) : null;
 
     /// <summary>Finds the row that describes the same thing as a row of an earlier list.</summary>
     /// <param name="row">Earlier row.</param>

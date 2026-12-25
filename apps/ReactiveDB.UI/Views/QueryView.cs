@@ -379,6 +379,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
             return;
         }
 
+        Assistant.Close();
         var ready = await PrepareAsync(script);
         if (IsClosed)
         {
@@ -522,7 +523,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         ShowTransaction(run);
         KeepKeyboard();
         ShowOutcomes(run);
-        _status.Text = RunText.Outcome(run, Channel.InTransaction);
+        _status.Text = RunText.Outcome(run, Channel.InTransaction, Editor.Syntax);
         Finished.OnNext(run);
         if (run.Phase.Value is RunPhase.Failed && run.Failure is { } failure)
         {

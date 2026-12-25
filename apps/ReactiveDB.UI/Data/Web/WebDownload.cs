@@ -5,6 +5,7 @@
 using System.Buffers;
 using System.Text;
 using ReactiveDB.UI.Data.Admin;
+using ReactiveDB.UI.Platform;
 using ReactiveDB.UI.State;
 
 namespace ReactiveDB.UI.Data.Web;
@@ -37,10 +38,22 @@ internal static class WebDownload
             cancellationToken.ThrowIfCancellationRequested();
             if (!replaces && File.Exists(path))
             {
-                throw new InputException($"{Path.GetFileName(path)} appeared in the folder during the download, and it is not replaced. Download the file again with another name.");
+                throw new InputException("A file with this name appeared in the folder meanwhile, and it is not replaced. Download the file again with another name.");
             }
 
-            File.Move(partial, path, replaces);
+            if (replaces)
+            {
+                AtomicFile.Replace(partial, AtomicFile.Resolve(path));
+            }
+            else
+            {
+                File.Move(partial, path);
+            }
+        }
+        catch (InputException problem)
+        {
+            // Several downloads can run at the same time.
+            throw new InputException($"{Path.GetFileName(path)} was not downloaded. {problem.Message}", problem);
         }
         finally
         {

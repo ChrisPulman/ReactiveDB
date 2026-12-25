@@ -265,14 +265,16 @@ internal sealed class DialogLayer : Panel
         return Build.Paint(card, Border.BorderBrushProperty, Palette.Border);
     }
 
-    /// <summary>Applies the dialog with Ctrl+Enter from every field, and with Enter from a check box or a choice, which would only use the key up.</summary>
+    /// <summary>
+    /// Applies the dialog with Ctrl+Enter from every field, and with Enter from a check box or a choice, which would only use the key up. The closing button keeps its key.
+    /// </summary>
     /// <param name="sender">Dialog.</param>
     /// <param name="e">Key details.</param>
     private void OnFirstKey(object? sender, KeyEventArgs e)
     {
         // Enter alone starts a new line in a long text.
         var applies = e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta || (e is { KeyModifiers: KeyModifiers.None, Source: CheckBox or RadioButton } && _primary is { IsDefault: true });
-        if (e.Key is not Key.Enter || !applies || _primary is not { IsEffectivelyEnabled: true } primary)
+        if (e.Key is not Key.Enter || !applies || ReferenceEquals(e.Source, _close) || _primary is not { IsEffectivelyEnabled: true } primary)
         {
             return;
         }

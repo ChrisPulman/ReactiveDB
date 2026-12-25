@@ -122,6 +122,14 @@ internal static class ColumnFit
         return true;
     }
 
+    /// <summary>Reports whether the values of a column divide the rows into kinds, and do not identify them.</summary>
+    /// <param name="source">Source.</param>
+    /// <param name="table">Table or view.</param>
+    /// <param name="name">Column name.</param>
+    /// <returns>Whether a total for each value says something.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static bool IsCategory(GuideSource source, TableModel table, string name) => !IsReference(name) && Score(source, table, table.Column(name)!, ColumnUse.Group) >= Good;
+
     /// <summary>Reports whether a column names the row above, such as the manager of an employee.</summary>
     /// <param name="name">Column name.</param>
     /// <returns>Whether the name tells so.</returns>

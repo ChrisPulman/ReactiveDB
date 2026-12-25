@@ -154,7 +154,7 @@ internal sealed class MemoryTrim : IDisposable
         }
     }
 
-    /// <summary>Cleans up once, as soon as no query runs. Requests that arrive while one waits are joined.</summary>
+    /// <summary>Cleans up once, a moment later and when no query runs. Requests that arrive while one waits are joined.</summary>
     private void Request()
     {
         lock (_gate)
@@ -162,7 +162,8 @@ internal sealed class MemoryTrim : IDisposable
             _waiting = CleanUp.First;
             if (!_isCollecting)
             {
-                _ = _timer.Change(TimeSpan.Zero, CheckInterval);
+                // The code that asks still holds what it has just closed or read.
+                _ = _timer.Change(CheckInterval, CheckInterval);
             }
         }
     }

@@ -25,6 +25,21 @@ public sealed class ProviderSessionTests
     /// <summary>Another name.</summary>
     private const string Changed = "changed";
 
+    /// <summary>A read that ends after its source was closed leaves no file open, so that Windows can delete it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task LateReadsLeaveNoFileOpen()
+    {
+        using var directory = new TemporaryDirectory();
+        var session = (ProviderSession)await SourceFactory.OpenSqliteAsync(directory.File("late.db"), true, CancellationToken.None);
+        _ = await SessionReader.TextAsync(session, Setup);
+        await session.DisposeAsync();
+        await foreach (var row in session.RowsAsync(Count, null, CancellationToken.None))
+        {
+            await Assert.That(row[0]).IsEqualTo(1L);
+        }
+    }
+
     /// <summary>The error of a statement after a query is reported.</summary>
     /// <param name="adapter">Adapter name.</param>
     /// <returns>Test completion.</returns>

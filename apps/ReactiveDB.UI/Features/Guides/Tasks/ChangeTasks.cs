@@ -73,7 +73,7 @@ internal static class ChangeTasks
             Load = (values, token) => EmptyAsync(form, values, token),
         },
         FormField.Choice(How, "With") with { DependsOn = [GuideForm.Table, Column], Load = (values, _) => Task.FromResult<IReadOnlyList<FormChoice>>(Ways(form, values)) },
-        FormField.Text(Entered, "Value") with { IsVisible = static values => values.Text(How).Length == 0, Help = "Write dates as 2024-01-31." },
+        FormField.Text(Entered, "Value") with { IsVisible = static values => values.Text(How).Length == 0, Hint = values => TaskFields.WritingHint(form, values, Column) },
         FormField.Check(Blank, "Texts with nothing or only spaces are empty too", true) with { IsVisible = values => IsText(form, values) },
     ];
 
@@ -284,7 +284,7 @@ internal static class ChangeTasks
         form.ChangedField(ColumnUse.Any),
         FormField.Choice(Column, "Change") with { DependsOn = [GuideForm.Table], IsRequired = true, Load = (values, _) => Task.FromResult<IReadOnlyList<FormChoice>>(Changeable(form, values)) },
         FormField.Choice(How, "How") with { DependsOn = [GuideForm.Table, Column], Load = (values, _) => Task.FromResult<IReadOnlyList<FormChoice>>(Changes(form, values)) },
-        FormField.Text(Entered, "Value") with { IsVisible = static values => NeedsValue(values.Text(How)), Help = "Write dates as 2024-01-31 and decimals with a point." },
+        FormField.Text(Entered, "Value") with { IsVisible = static values => NeedsValue(values.Text(How)), Hint = values => TaskFields.WritingHint(form, values, Column) },
         .. new RowCondition(form).Fields(),
     ];
 

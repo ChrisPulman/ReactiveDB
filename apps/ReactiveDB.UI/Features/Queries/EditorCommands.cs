@@ -34,7 +34,7 @@ internal static class EditorCommands
         var format = new QueryFormat(shell.Work);
         shell.Commands.Register(
             Create("run-script", "Run selection or script", static page => page.Query.Run()) with { Tip = "Run the selected text, or everything in the editor (F5)" },
-            Create("run-statement", "Run the statement at the caret", static page => page.Query.RunStatementAsync()) with { Tip = "Run only the statement that holds the caret (Ctrl+Enter)" },
+            Create("run-statement", "Run the statement at the cursor", static page => page.Query.RunStatementAsync()) with { Tip = "Run only the statement at the cursor (Ctrl+Enter)" },
             InMenu(Create("find-text", "Find in the editor", static page => page.Query.ShowFind(false)))
                 with { Order = TextOrder, Tip = "Find text or a pattern in the editor", Gesture = new(Key.F, KeyModifiers.Control) },
             InMenu(Create("replace-text", "Replace in the editor", static page => page.Query.ShowFind(true)))
@@ -61,7 +61,7 @@ internal static class EditorCommands
             InMenu(Create("save-query", "Save as a named query…", saved.SaveAsync)) with
             {
                 Order = SaveOrder,
-                Tip = "Named queries run with one click from the start page, the palette and the menu of their source",
+                Tip = "Named queries run with one click from the start page, the command search and the menu of their source",
             });
         shell.Commands.Register(
             new AppCommand("open-sql", "Open SQL file…", CommandGroup.Sources, _ => files.ChooseAsync()) { Order = OpenOrder, Tip = "Open a SQL script in an editor", Places = CommandPlaces.OpenMenu },
@@ -142,7 +142,7 @@ internal static class EditorCommands
             new() { IsWide = true, Start = view.FocusSearch, Ready = view.IsSelected, Extra = [open] });
         if (inserted && view.Selected is { } selected)
         {
-            page!.Insert($"{selected.Name}(");
+            page!.Insert(selected.Start);
         }
 
         page?.Focus();

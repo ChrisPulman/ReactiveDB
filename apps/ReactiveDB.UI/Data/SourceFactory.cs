@@ -96,9 +96,14 @@ internal static class SourceFactory
             throw new IOException($"'{Path.GetFileName(full)}' already exists. Open it instead, or choose another name.");
         }
 
-        var session = new ProviderSession(ProviderDialect.Sqlite, ProviderText.Sqlite(full, create, isReadOnly), Path.GetFileName(full), full, isReadOnly);
+        var session = new ProviderSession(ProviderDialect.Sqlite, ProviderText.Sqlite(full, false, isReadOnly), Path.GetFileName(full), full, isReadOnly);
+        if (create)
+        {
+            // SQLite fills an empty file. The connections never create one, so a file that is deleted later does not come back empty.
+            await new FileStream(full, FileMode.CreateNew).DisposeAsync().ConfigureAwait(false);
+        }
 
-        // Rewriting the header value makes SQLite create the file and verifies that an existing one is a database.
+        // Rewriting the header value makes SQLite fill the file and verifies that an existing one is a database.
         var sql = create ? "PRAGMA user_version = 0" : "SELECT count(*) FROM sqlite_master";
         await session.VerifyAsync(sql, cancellationToken).ConfigureAwait(false);
         return session;
@@ -112,7 +117,7 @@ internal static class SourceFactory
     internal static async Task<IDataSession> OpenServerAsync(ProviderDialect dialect, ServerDetails server, CancellationToken cancellationToken)
     {
         var name = server.Database.Length == 0 ? server.Host : server.Database;
-        var session = new ProviderSession(dialect, dialect.Build(server), server.Label.Length == 0 ? name : server.Label, server.Location, server.IsReadOnly);
+        var session = new ProviderSession(dialect, dialect.Build(server), server.Label.Length == 0 ? name : server.Label, server.Location, server.IsReadOnly) { DatabaseName = server.Database };
         await session.VerifyAsync("SELECT 1", cancellationToken).ConfigureAwait(false);
         return session;
     }

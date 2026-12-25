@@ -19,6 +19,9 @@ internal sealed class ProviderSession(ProviderDialect provider, string connectio
     /// <summary>Catalog reader, created when it is first used.</summary>
     private ISchemaCatalog? _catalog;
 
+    /// <summary>Whether the source was closed. Reads that were running can end later.</summary>
+    private volatile bool _isClosed;
+
     /// <inheritdoc/>
     public string Name { get; } = name;
 
@@ -54,6 +57,9 @@ internal sealed class ProviderSession(ProviderDialect provider, string connectio
 
     /// <summary>Gets a value indicating whether the server is MariaDB instead of MySQL. It is known after the session was opened.</summary>
     internal bool IsMariaDb { get; private set; }
+
+    /// <summary>Gets the database that the connection opens, or an empty string when the server chooses. The name of the session can be another one, which the user gave the connection.</summary>
+    internal string DatabaseName { get; init; } = string.Empty;
 
     /// <summary>Gets the version reported by the source, or an empty string before the session was opened.</summary>
     internal string Version { get; private set; } = string.Empty;
@@ -106,8 +112,18 @@ internal sealed class ProviderSession(ProviderDialect provider, string connectio
     }
 
     /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ValueTask DisposeAsync() => ProviderConnection.ClearPoolAsync(Provider, connectionString);
+    public ValueTask DisposeAsync()
+    {
+        _isClosed = true;
+        return ProviderConnection.ClearPoolAsync(Provider, connectionString);
+    }
+
+    /// <summary>Reports whether a schema is named after the opened database, as the own schema of a MySQL source is. A source without a server has no other name than its own.</summary>
+    /// <param name="session">Source.</param>
+    /// <param name="schema">Schema, or null.</param>
+    /// <returns>Whether it is.</returns>
+    internal static bool IsNamedLikeDatabase(IDataSession session, string? schema) =>
+        schema is { Length: > 0 } && schema == (session is ProviderSession provider ? provider.DatabaseName : session.Name);
 
     /// <summary>Connects once, so that failures appear before the session is shown, and learns what the server is.</summary>
     /// <param name="sql">Inexpensive statement that proves the source usable.</param>
@@ -126,7 +142,7 @@ internal sealed class ProviderSession(ProviderDialect provider, string connectio
         catch
         {
             // The pool would keep a file open that turned out not to be a database.
-            await DisposeAsync().ConfigureAwait(false);
+            await ProviderConnection.ClearPoolAsync(Provider, connectionString).ConfigureAwait(false);
             throw;
         }
     }
@@ -170,7 +186,7 @@ internal sealed class ProviderSession(ProviderDialect provider, string connectio
     internal async Task<ProviderSession> OpenDatabaseAsync(string database, CancellationToken cancellationToken)
     {
         var text = ProviderText.WithDatabase(Provider, connectionString, database);
-        var session = new ProviderSession(Provider, text, database, $"{ServerLocation.Of(Location)}/{database}", IsReadOnly);
+        var session = new ProviderSession(Provider, text, database, $"{ServerLocation.Of(Location)}/{database}", IsReadOnly) { DatabaseName = database };
         await session.VerifyAsync("SELECT 1", cancellationToken).ConfigureAwait(false);
         return session;
     }
@@ -254,7 +270,11 @@ internal sealed class ProviderSession(ProviderDialect provider, string connectio
     /// <param name="cancellationToken">Stops waiting.</param>
     /// <returns>The open connection.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private ValueTask<ProviderConnection> OpenAsync(CancellationToken cancellationToken) => ProviderConnection.OpenAsync(Provider, connectionString, cancellationToken);
+    private ValueTask<ProviderConnection> OpenAsync(CancellationToken cancellationToken) => ProviderConnection.OpenAsync(Provider, connectionString, cancellationToken, ReturnAsync);
+
+    /// <summary>Closes the pool once more when a connection returns to it after the source was closed. Otherwise the file would stay open, so that Windows refuses to delete it.</summary>
+    /// <returns>Completion of the close.</returns>
+    private ValueTask ReturnAsync() => _isClosed ? ProviderConnection.ClearPoolAsync(Provider, connectionString) : ValueTask.CompletedTask;
 
     /// <summary>Refuses to change a source that was opened for reading.</summary>
     /// <exception cref="InvalidOperationException">The session only reads.</exception>

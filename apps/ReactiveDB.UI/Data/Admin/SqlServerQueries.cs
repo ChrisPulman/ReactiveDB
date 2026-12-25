@@ -84,8 +84,8 @@ internal static class SqlServerQueries
         new(
             "SELECT name, CAST(value_in_use AS nvarchar(128)), CAST(value AS nvarchar(128)), description, is_dynamic, is_advanced FROM sys.configurations ORDER BY name",
             new(AdminNames.Name),
-            new(AdminNames.Value),
-            new("Configured"),
+            new(AdminNames.Value, AdminFormat.Id),
+            new("Configured", AdminFormat.Id),
             new(AdminNames.Description),
             new("Without a restart", AdminFormat.YesNo),
             new("Advanced", AdminFormat.YesNo)))
@@ -101,7 +101,7 @@ internal static class SqlServerQueries
             new(AdminNames.Size, AdminFormat.Size),
             new(AdminNames.State),
             new("Recovery model"),
-            new("Compatibility"),
+            new("Compatibility", AdminFormat.Id),
             new("Created", AdminFormat.Time),
             new("Open here", AdminFormat.YesNo)),
         Unused = new(
@@ -125,12 +125,12 @@ internal static class SqlServerQueries
             FROM sys.dm_exec_sessions s LEFT JOIN sys.dm_exec_requests r ON r.session_id = s.session_id OUTER APPLY sys.dm_exec_sql_text(r.sql_handle) q
             WHERE s.is_user_process = 1 AND s.session_id <> @@SPID ORDER BY CASE WHEN r.session_id IS NULL THEN 1 ELSE 0 END, 5 DESC
             """,
-            new(AdminNames.Session),
+            new(AdminNames.Session, AdminFormat.Id),
             new(AdminNames.User),
             new(AdminNames.Database),
             new(AdminNames.State),
             new(AdminNames.Duration, AdminFormat.Seconds),
-            new(AdminNames.BlockedBy),
+            new(AdminNames.BlockedBy, AdminFormat.Id),
             new(AdminNames.Statement),
             new("Waits for"),
             new("Application"),
@@ -143,9 +143,9 @@ internal static class SqlServerQueries
             FROM sys.dm_tran_locks l LEFT JOIN sys.dm_exec_requests r ON r.session_id = l.request_session_id
             WHERE l.resource_database_id = DB_ID() AND l.request_session_id <> @@SPID ORDER BY 2, 1
             """,
-            new(AdminNames.Session),
+            new(AdminNames.Session, AdminFormat.Id),
             new("Granted", AdminFormat.YesNo),
-            new(AdminNames.BlockedBy),
+            new(AdminNames.BlockedBy, AdminFormat.Id),
             new(AdminNames.Table),
             new("Mode"),
             new(AdminNames.Kind)),

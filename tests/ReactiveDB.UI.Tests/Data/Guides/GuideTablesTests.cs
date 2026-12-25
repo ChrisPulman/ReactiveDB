@@ -62,6 +62,22 @@ public sealed class GuideTablesTests
         await Assert.That(string.Join(' ', names)).IsEqualTo("guides.big_orders guides.orders copies.notes");
     }
 
+    /// <summary>A chosen table is connected by its reference in either direction. Nothing is suggested for tables that have nothing in common, or that are connected already.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ChosenTablesAreConnectedByTheirKeys()
+    {
+        const string line = "order_id";
+        TableModel[] tables = [Table(Home, Customers, 1, "id", "name"), Table(Home, Orders, 1, "id", Reference), Table(Home, "order_lines", 1, line, "sku"), Table(Home, "notes", 1, "id", "body")];
+        var question = new Question([new(Customers, Customers, Home)]);
+        await Assert.That(RelationHints.For(question, tables[1], tables)!.Detail).IsEqualTo("customers.id = orders.customer_id");
+        await Assert.That(RelationHints.For(question, tables[2], tables)).IsNull();
+        await Assert.That(RelationHints.For(question, tables[^1], tables)).IsNull();
+        question = new([new(Orders, Orders, Home)]);
+        await Assert.That(RelationHints.For(question, tables[0], tables)!.Detail).IsEqualTo("orders.customer_id = customers.id");
+        await Assert.That(RelationHints.For(question, tables[2], tables)!.Detail).IsEqualTo("orders.id = order_lines.order_id");
+    }
+
     /// <summary>A task starts with a table of the opened database.</summary>
     /// <returns>Test completion.</returns>
     [Test]

@@ -177,9 +177,12 @@ internal sealed class StorePanel : UserControl, IDisposable
     /// <summary>Creates the destination form.</summary>
     /// <param name="target">Selected entry of the destination, or null.</param>
     /// <returns>Form.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private FormView CreateForm(CatalogItem? target) =>
-        FormView.Create(ImportForms.Destination(_session, target, SuggestName, () => _rows is { Table: not null }, _ => Changed()), _shell.Files, null);
+    private FormView CreateForm(CatalogItem? target)
+    {
+        var form = FormView.Create(ImportForms.Destination(_session, target, SuggestName, () => _rows is { Table: not null }, _ => Changed()), _shell.Files, null);
+        form.Corrected = _shell.Dialogs.ClearFailure;
+        return form;
+    }
 
     /// <summary>Suggests the name of a new table.</summary>
     /// <returns>Name.</returns>

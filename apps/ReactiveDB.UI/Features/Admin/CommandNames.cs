@@ -16,7 +16,7 @@ internal static class CommandNames
     internal const string SaveMemory = NativeHealth.SaveCommand;
 
     /// <summary>Writes a consistent copy.</summary>
-    internal const string BackUp = "back-up";
+    internal const string BackUp = Shell.CommandIds.BackUp;
 
     /// <summary>Restores a backup into a new file.</summary>
     internal const string Restore = "restore-backup";
@@ -32,6 +32,9 @@ internal static class CommandNames
 
     /// <summary>Updates the statistics of every table.</summary>
     internal const string UpdateStatistics = "update-statistics";
+
+    /// <summary>Calculates the rows of a materialized view again.</summary>
+    internal const string RefreshView = "refresh-view";
 
     /// <summary>Runs maintenance on a table or database.</summary>
     internal const string Maintain = "maintain";

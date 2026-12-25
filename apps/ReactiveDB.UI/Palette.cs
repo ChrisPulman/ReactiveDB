@@ -130,6 +130,7 @@ internal static class Palette
         ("CheckBoxCheckGlyphForegroundChecked", OnAccent),
         ("CheckBoxCheckGlyphForegroundCheckedPointerOver", OnAccent),
         ("CheckBoxCheckGlyphForegroundCheckedPressed", OnAccent),
+        ("SystemControlBackgroundChromeMediumLowBrush", Surface),
         ("SystemControlHighlightListAccentLowBrush", Selection),
         ("SystemControlHighlightListAccentMediumBrush", Selection),
         ("SystemControlHighlightListAccentHighBrush", Selection),

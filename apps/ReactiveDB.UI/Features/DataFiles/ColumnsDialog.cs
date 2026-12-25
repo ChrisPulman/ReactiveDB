@@ -57,7 +57,7 @@ internal static class ColumnsDialog
 
         var spec = new FormSpec($"Read only some columns of {relation.Name}", "Open", inputs)
         {
-            Text = "The chosen columns become another entry in the list. Only they are read from the file, which is faster for wide tables.",
+            Text = "The chosen columns become another entry in the explorer. Only they are read from the file, which is faster for wide tables.",
             Validate = values => Problem(values, fields),
         };
         if (await FormDialog.ShowAsync(target.Shell, spec) is { } answer)

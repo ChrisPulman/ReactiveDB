@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.IO.Enumeration;
+using System.Runtime.CompilerServices;
 
 namespace ReactiveDB.UI.Data.Files;
 
@@ -43,7 +44,7 @@ internal sealed class FileScan(string root, int maximum = FileScan.MaximumFiles,
     internal bool IsPartial { get; private set; }
 
     /// <summary>Gets a value indicating whether a query with a pattern finds the same files. Otherwise it must name them one by one.</summary>
-    internal bool IsSearchable => !IsPartial && !_hasObstacle && _visited <= SearchableEntries;
+    internal bool IsSearchable => !IsPartial && !_hasObstacle && _visited <= SearchableEntries && !FilePattern.HasReserved(root);
 
     /// <summary>Visits every directory.</summary>
     /// <param name="cancellationToken">Stops the search.</param>
@@ -106,7 +107,7 @@ internal sealed class FileScan(string root, int maximum = FileScan.MaximumFiles,
             }
 
             var isFlat = IsFlat(directory, files);
-            var isListed = !IsSearchable || FilePattern.HasWildcards(directory) || (!isFlat && Tables.Exists(table => Relative(table).StartsWith(directory, StringComparison.Ordinal)));
+            var isListed = !IsSearchable || FilePattern.HasReserved(directory) || (!isFlat && Tables.Exists(table => Relative(table).StartsWith(directory, StringComparison.Ordinal)));
             yield return ($"{directory}{(isFlat ? string.Empty : "**/")}*{extension}", files, isListed);
         }
 
@@ -121,6 +122,12 @@ internal sealed class FileScan(string root, int maximum = FileScan.MaximumFiles,
             files.Add(file);
         }
     }
+
+    /// <summary>Gets attributes that hide a name with a leading dot on every system, although Windows shows it.</summary>
+    /// <param name="entry">File or directory.</param>
+    /// <returns>The attributes.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static FileAttributes Attributes(ref FileSystemEntry entry) => entry.FileName.StartsWith('.') ? entry.Attributes | FileAttributes.Hidden : entry.Attributes;
 
     /// <summary>Reports whether every file of a group lies directly in its directory.</summary>
     /// <param name="directory">Relative directory with a trailing slash, or empty text.</param>
@@ -149,7 +156,8 @@ internal sealed class FileScan(string root, int maximum = FileScan.MaximumFiles,
         List<string> directories = [];
         try
         {
-            foreach (var (path, attributes) in new FileSystemEnumerable<(string Path, FileAttributes Attributes)>(directory, static (ref entry) => (entry.ToFullPath(), entry.Attributes), Entries))
+            var entries = new FileSystemEnumerable<(string Path, FileAttributes Attributes)>(directory, static (ref entry) => (entry.ToFullPath(), Attributes(ref entry)), Entries);
+            foreach (var (path, attributes) in entries)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 _visited++;

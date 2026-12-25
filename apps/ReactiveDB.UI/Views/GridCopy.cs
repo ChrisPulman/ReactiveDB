@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Transfer;
 
 namespace ReactiveDB.UI.Views;
 
@@ -49,15 +50,6 @@ internal sealed class GridCopy(CopyRequest request)
     /// <param name="text">Cell text.</param>
     /// <returns>Text for one cell.</returns>
     private static string Spreadsheet(string text) => text.AsSpan().ContainsAny(Quoted) ? SqlName.Quote(text, '"', '"') : text;
-
-    /// <summary>Escapes text for a Markdown table.</summary>
-    /// <param name="text">Cell text.</param>
-    /// <returns>Text for one cell.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static string Markdown(string text) => text
-        .Replace("\\", @"\\", StringComparison.Ordinal)
-        .Replace("|", "\\|", StringComparison.Ordinal)
-        .ReplaceLineEndings("<br>");
 
     /// <summary>Formats a value without knowledge of the source.</summary>
     /// <param name="value">Stored value.</param>
@@ -108,7 +100,7 @@ internal sealed class GridCopy(CopyRequest request)
         }
         else if (request.Style is CopyStyle.Markdown)
         {
-            _ = _text.Append("| ").AppendJoin(" | ", Array.ConvertAll(_names, Markdown)).AppendLine(" |")
+            _ = _text.Append("| ").AppendJoin(" | ", Array.ConvertAll(_names, MarkdownText.Cell)).AppendLine(" |")
                 .Append('|').AppendJoin('|', Array.ConvertAll(_names, static _ => " --- ")).AppendLine("|");
         }
     }
@@ -134,7 +126,7 @@ internal sealed class GridCopy(CopyRequest request)
 
             case CopyStyle.Markdown:
             {
-                _ = _text.Append("| ").AppendJoin(" | ", Array.ConvertAll(values, static value => Markdown(CellText.Format(value)))).AppendLine(" |");
+                _ = _text.Append("| ").AppendJoin(" | ", Array.ConvertAll(values, static value => MarkdownText.Cell(CellText.Format(value)))).AppendLine(" |");
                 break;
             }
 

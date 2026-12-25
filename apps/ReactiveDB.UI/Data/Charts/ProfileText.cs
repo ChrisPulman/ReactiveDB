@@ -114,8 +114,8 @@ internal static class ProfileText
         };
         if (column.Minimum is { } minimum && column.Maximum is { } maximum)
         {
-            facts.Add(("Smallest", minimum));
-            facts.Add(("Largest", maximum));
+            facts.Add(("Smallest", Exact(column, minimum)));
+            facts.Add(("Largest", Exact(column, maximum)));
         }
 
         if (column.Average is { } average)
@@ -150,14 +150,23 @@ internal static class ProfileText
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static string Number(double value) => ChartTicks.Full(value);
 
-    /// <summary>Writes the smallest or the largest value.</summary>
+    /// <summary>Writes the smallest or the largest value in a sentence.</summary>
     /// <param name="column">Summary.</param>
     /// <param name="text">Exact value.</param>
     /// <returns>A long fraction with fewer digits, otherwise the beginning of the value.</returns>
     private static string Limit(ColumnSummary column, string text) =>
         column.Kind is AxisKind.Number && text.Length > NumberLength && text.Contains('.', StringComparison.Ordinal) && double.TryParse(text, CultureInfo.InvariantCulture, out var number)
             ? Number(number)
-            : Short(text);
+            : Short(Exact(column, text));
+
+    /// <summary>Writes a value like the average beside it, with separators for thousands.</summary>
+    /// <param name="column">Summary.</param>
+    /// <param name="text">Exact value.</param>
+    /// <returns>A number with all of its digits, or the same text for other values.</returns>
+    private static string Exact(ColumnSummary column, string text) =>
+        column.Kind is AxisKind.Number && decimal.TryParse(text, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var number)
+            ? number.ToString($"N{number.Scale}", CultureInfo.CurrentCulture)
+            : text;
 
     /// <summary>Shortens a value.</summary>
     /// <param name="text">Text.</param>

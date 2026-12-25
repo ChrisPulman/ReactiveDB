@@ -57,7 +57,7 @@ internal sealed class ErrorPanel : UserControl
         AutomationProperties.SetLiveSetting(_message, AutomationLiveSetting.Assertive);
         AutomationProperties.SetName(_original, "Original message");
         var parts = new StackPanel { Margin = PanelMargin, Spacing = PartSpacing };
-        parts.Children.AddRange([_message, _hint, Build.Row(_show, Build.Action("Copy", "Copy the message and the original text", () => _ = CopyAsync())), _original]);
+        parts.Children.AddRange([_message, _hint, Build.Row(_show, Build.Action("Copy", "Copy the message and the original text", () => CopyAsync().Watch())), _original]);
         Content = parts;
     }
 

@@ -69,6 +69,21 @@ public sealed class FormDialogTests
     /// <summary>Entered number.</summary>
     private const int Entered = 7;
 
+    /// <summary>A value that the form is about to suggest counts already. The Enter key can come before the form shows it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task SuggestedValuesCountAtOnce() => Interface.RunAsync(static async view =>
+    {
+        var suggestion = string.Empty;
+        using var form = FormView.Create(new(string.Empty, string.Empty, [FormField.Text(Name, Name) with { IsRequired = true, Suggest = _ => suggestion }]), view.Shell.Files, null);
+        await Assert.That(form.Validate()).IsFalse();
+        suggestion = Orders;
+        form.Refresh();
+        await Assert.That(form.Validate()).IsTrue();
+        await Assert.That(form.Values.Text(Name)).IsEqualTo(Orders);
+    });
+
     /// <summary>The keyboard starts in the first field, missing and wrong values are marked, and typed values are returned.</summary>
     /// <returns>Test completion.</returns>
     [Test]

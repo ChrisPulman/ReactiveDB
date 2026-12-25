@@ -23,6 +23,9 @@ public sealed class OpenDatabaseTests
     /// <summary>Name of the test database.</summary>
     private const string Name = "shop.dbrx";
 
+    /// <summary>Content that no program reads.</summary>
+    private const string Damaged = "damaged";
+
     /// <summary>Counts the rows of the test table.</summary>
     private const string Count = "SELECT count(*) FROM items";
 
@@ -33,9 +36,8 @@ public sealed class OpenDatabaseTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task UsedDatabaseOpensAsCopy() => Interface.RunAsync(static async view =>
+    public Task UsedDatabaseOpensAsCopy() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var path = directory.File(Name);
         await DatabaseSamples.CreateAsync(path, Rows);
         await using var owner = await Task.Run(() => SourceFactory.OpenDatabaseAsync(path, false, CancellationToken.None));
@@ -59,10 +61,9 @@ public sealed class OpenDatabaseTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task DeletedFileIsNoticedBeforeClosing() => Interface.RunAsync(static async view =>
+    public Task DeletedFileIsNoticedBeforeClosing() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
         const string discard = "Discard shop.dbrx";
-        using var directory = new TemporaryDirectory();
         var path = directory.File(Name);
         await DatabaseSamples.CreateAsync(path, Rows);
         var session = (NativeSession)(await view.Shell.Sources.OpenPathAsync(path))!;
@@ -85,9 +86,8 @@ public sealed class OpenDatabaseTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task ProtectedDatabaseOpensAsCopy() => Interface.RunAsync(static async view =>
+    public Task ProtectedDatabaseOpensAsCopy() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var path = directory.File(Name);
         await DatabaseSamples.CreateAsync(path, Rows);
 
@@ -107,17 +107,62 @@ public sealed class OpenDatabaseTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task EarlierFailureIsNotRepeated() => Interface.RunAsync(static async view =>
+    public Task EarlierFailureIsNotRepeated() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var path = directory.File(Name);
-        await File.WriteAllTextAsync(path, "damaged");
+        await File.WriteAllTextAsync(path, Damaged);
         view.Shell.Work.Report(new IOException("An earlier failure."));
         var opening = view.Shell.Sources.OpenPathsAsync([path]);
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         Interface.Press(view, PhysicalKey.Escape);
         await opening;
         await Assert.That(view.Shell.Work.Latest.Value.Text).DoesNotContain(Name);
+    });
+
+    /// <summary>The message about a file that did not open stays when the next one opens, until the same file opens or the user dismisses it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task FailuresStayUntilTheirFileOpens() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        const string broken = "goods.sqlite";
+        const string other = "stock.sqlite";
+        var good = directory.File("good.csv");
+        await File.WriteAllTextAsync(good, "id,name\n1,tea\n");
+        await File.WriteAllTextAsync(directory.File(broken), Damaged);
+        await File.WriteAllTextAsync(directory.File(other), Damaged);
+        await view.Shell.Sources.OpenPathsAsync([directory.File(broken)]);
+        await Assert.That(view.Shell.Work.Latest.Value.Text).Contains(broken);
+        await view.Shell.Sources.OpenPathsAsync([good]);
+        await Assert.That(view.Shell.Work.Latest.Value.Text).Contains(broken);
+        await view.Shell.Sources.OpenPathsAsync([directory.File(other)]);
+        await Assert.That(view.Shell.Work.Latest.Value.Text).Contains(broken);
+        await Assert.That(view.Shell.Work.Latest.Value.Text).Contains(other);
+        view.Shell.Work.Report(string.Empty);
+        await view.Shell.Sources.OpenPathsAsync([directory.File(other)]);
+        await Assert.That(view.Shell.Work.Latest.Value.Text).DoesNotContain(broken);
+    });
+
+    /// <summary>A file that another start of the application hands over waits until the open question is answered.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task HandedOverFilesWaitForTheDialog() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        var (first, second) = (directory.File("first.dbrx"), directory.File("second.dbrx"));
+        await DatabaseSamples.CreateAsync(first, Rows);
+        await DatabaseSamples.CreateAsync(second, Rows);
+        var question = view.Shell.Dialogs.ConfirmAsync("Discard the changes?", "They are not saved.", "Discard");
+        var starts = new OtherStarts(view.Shell, (Window)TopLevel.GetTopLevel(view)!);
+        var opening = starts.OpenAsync([first]);
+        await starts.OpenAsync([second]);
+        await Assert.That(view.Shell.Work.Latest.Value.Text).StartsWith("first.dbrx opens when");
+        await Assert.That(view.Shell.Sources.Items.Count).IsEqualTo(0);
+        await Assert.That(view.Shell.Dialogs.IsOpen).IsTrue();
+        Interface.Press(view, PhysicalKey.Escape);
+        await Assert.That(await question).IsFalse();
+        await opening;
+        await Assert.That(view.Shell.Sources.Items.Count).IsEqualTo(1 + 1);
     });
 
     /// <summary>A name with a dot gets the extension without which the file could not be opened as a database.</summary>
@@ -142,9 +187,8 @@ public sealed class OpenDatabaseTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task DamagedDatabaseIsRecovered() => Interface.RunAsync(static async view =>
+    public Task DamagedDatabaseIsRecovered() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var path = directory.File(Name);
         await DatabaseSamples.CreateAsync(path, Rows);
         DatabaseSamples.Damage(path);
@@ -175,9 +219,8 @@ public sealed class OpenDatabaseTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task DamagedFileIsExplained() => Interface.RunAsync(static async view =>
+    public Task DamagedFileIsExplained() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var path = directory.File(Name);
         await File.WriteAllTextAsync(path, "This is not a database, but its name says so.");
         var opening = view.Shell.Sources.OpenPathAsync(path);
@@ -193,9 +236,8 @@ public sealed class OpenDatabaseTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task ApplicationTableAsksOnce() => Interface.RunAsync(static async view =>
+    public Task ApplicationTableAsksOnce() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var path = directory.File(Name);
         await DatabaseSamples.CreateApplicationAsync(path);
         var opening = view.Shell.Sources.OpenPathAsync(path);
@@ -225,9 +267,8 @@ public sealed class OpenDatabaseTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task ReadOnlyDatabaseRefusesChanges() => Interface.RunAsync(static async view =>
+    public Task ReadOnlyDatabaseRefusesChanges() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var path = directory.File(Name);
         await DatabaseSamples.CreateAsync(path, Rows);
         var recent = new RecentSource(string.Empty, path, Extra: RecentSource.ReadOnly);
@@ -247,9 +288,8 @@ public sealed class OpenDatabaseTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task DatabaseIsCreated() => Interface.RunAsync(static async view =>
+    public Task DatabaseIsCreated() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var creating = view.Shell.Commands.RunAsync("new-database");
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
@@ -269,9 +309,8 @@ public sealed class OpenDatabaseTests
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task CopyIsSaved() => Interface.RunAsync(static async view =>
+    public Task CopyIsSaved() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var path = directory.File(Name);
         await DatabaseSamples.CreateAsync(path, Rows);
         _ = await view.Shell.Sources.OpenPathAsync(path);

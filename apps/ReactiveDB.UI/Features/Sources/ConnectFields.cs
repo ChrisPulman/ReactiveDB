@@ -65,6 +65,12 @@ internal static class ConnectFields
     /// <summary>Revocation field.</summary>
     private const string Revocation = "revocation";
 
+    /// <summary>Explains the list of databases.</summary>
+    private const string DatabaseHelp = "Open the list to see the databases of the server.";
+
+    /// <summary>Explains the automatic encryption.</summary>
+    private const string EncryptionHelp = "Automatic uses encryption when the server offers it.";
+
     /// <summary>Field that shows the other settings.</summary>
     private const string More = "more";
 
@@ -176,13 +182,18 @@ internal static class ConnectFields
         return (session, new(string.Empty, path, Extra: isReadOnly ? RecentSource.ReadOnly : string.Empty));
     }
 
+    /// <summary>Reports whether connecting creates a file.</summary>
+    /// <param name="values">Answers.</param>
+    /// <returns>Whether the user asked for it.</returns>
+    internal static bool CreatesFile(FormValues values) => IsFile(values) && values.Flag(Creates);
+
     /// <summary>Checks a file that will be created, without creating it.</summary>
     /// <param name="values">Answers.</param>
     /// <returns>What connecting will do, or null when nothing will be created.</returns>
     /// <exception cref="InputException">The file cannot be created.</exception>
     internal static string? CheckNewFile(FormValues values)
     {
-        if (!IsFile(values) || !values.Flag(Creates))
+        if (!CreatesFile(values))
         {
             return null;
         }
@@ -284,7 +295,9 @@ internal static class ConnectFields
         {
             Default = known.Database,
             IsVisible = IsServer,
-            Help = "Open the list to see the databases of the server. PostgreSQL uses the database with the name of the user when it is empty.",
+            Hint = static values => values.Choice<ProviderDialect>(Adapter) == ProviderDialect.PostgreSql
+                ? $"{DatabaseHelp} When it is empty, the database with the name of the user is opened."
+                : DatabaseHelp,
             Load = load,
             LoadsWhenOpened = true,
             DependsOn = [Adapter, Host, Port, User, Password, Encryption, ServerAuthority, Extra],
@@ -342,7 +355,7 @@ internal static class ConnectFields
         {
             Default = known.Encryption,
             IsVisible = ShowsMore,
-            Help = "Automatic uses encryption when the server offers it. SQL Server then requires a trusted certificate.",
+            Hint = static values => values.Choice<ProviderDialect>(Adapter) == ProviderDialect.SqlServer ? $"{EncryptionHelp} SQL Server then requires a trusted certificate." : EncryptionHelp,
         },
         FormField.Note("Others on the network can read your password and data.") with
         {

@@ -37,7 +37,7 @@ internal static class MarkupExport
         var rule = new StringBuilder("|");
         foreach (var column in rows.Columns)
         {
-            _ = line.Append(' ').Append(Markdown(column.Name)).Append(" |");
+            _ = line.Append(' ').Append(MarkdownText.Cell(column.Name)).Append(" |");
             _ = rule.Append(IsNumeric(column) ? " ---: |" : " --- |");
         }
 
@@ -48,7 +48,7 @@ internal static class MarkupExport
             _ = line.Clear().Append('|');
             foreach (var value in row)
             {
-                _ = line.Append(' ').Append(Markdown(value is null ? options.NullText : cells.Format(value))).Append(" |");
+                _ = line.Append(' ').Append(MarkdownText.Cell(value is null ? options.NullText : cells.Format(value))).Append(" |");
             }
 
             await writer.WriteAsync(line.Append('\n'), cancellationToken).ConfigureAwait(false);
@@ -101,17 +101,4 @@ internal static class MarkupExport
     /// <returns>Whether it holds numbers.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static bool IsNumeric(TransferColumn column) => column.Format.Kind is ValueKind.Integer or ValueKind.Number or ValueKind.Real;
-
-    /// <summary>Escapes text for a cell of a Markdown table.</summary>
-    /// <param name="text">Text.</param>
-    /// <returns>One line.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static string Markdown(string text) => text
-        .Replace("\\", @"\\", StringComparison.Ordinal)
-        .Replace("|", @"\|", StringComparison.Ordinal)
-        .Replace("*", @"\*", StringComparison.Ordinal)
-        .Replace("`", @"\`", StringComparison.Ordinal)
-        .Replace("&", "&amp;", StringComparison.Ordinal)
-        .Replace("<", "&lt;", StringComparison.Ordinal)
-        .ReplaceLineEndings("<br>");
 }

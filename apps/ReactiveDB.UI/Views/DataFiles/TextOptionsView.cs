@@ -94,6 +94,9 @@ internal sealed class TextOptionsView : UserControl, IDisposable
     /// <summary>Gets a value indicating whether the preview is being read.</summary>
     internal bool IsLoading => _loading is not null;
 
+    /// <summary>Gets or sets the action after the marked options were corrected, or null.</summary>
+    internal Action? Corrected { get; set; }
+
     /// <inheritdoc/>
     public void Dispose()
     {
@@ -273,6 +276,7 @@ internal sealed class TextOptionsView : UserControl, IDisposable
         _shown = string.Empty;
         var columns = _columns.Count == 0 ? [new TextColumn("name", TextType)] : _columns;
         _form = FormView.Create(new(string.Empty, string.Empty, TextOptionsForm.Fields(text, columns)) { Sql = Preview }, _files, null);
+        _form.Corrected = () => Corrected?.Invoke();
         _place.Content = _form;
     }
 

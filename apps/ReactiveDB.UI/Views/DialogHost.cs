@@ -24,6 +24,9 @@ internal sealed class DialogHost : Panel
     /// <summary>Control of a dialog that had the keyboard last, or null.</summary>
     private InputElement? _latest;
 
+    /// <summary>Completes when the last dialog closes, or null while nobody waits for it.</summary>
+    private TaskCompletionSource? _closing;
+
     /// <summary>Gets a value indicating whether a dialog is open.</summary>
     internal bool IsOpen => _layers.Count != 0;
 
@@ -119,6 +122,17 @@ internal sealed class DialogHost : Panel
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void Dismiss() => Top?.Dismiss();
 
+    /// <summary>Waits until no dialog is open, for work that would change the view behind it.</summary>
+    /// <returns>Completion after the last dialog was closed.</returns>
+    internal async Task WhenClosedAsync()
+    {
+        while (IsOpen)
+        {
+            _closing ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+            await _closing.Task;
+        }
+    }
+
     /// <summary>Closes every dialog, which happens when the window closes.</summary>
     internal void CloseAll()
     {
@@ -186,6 +200,13 @@ internal sealed class DialogHost : Panel
     {
         IsVisible = IsOpen;
         Behind?.IsHitTestVisible = !IsOpen;
+        if (IsOpen)
+        {
+            return;
+        }
+
+        _closing?.SetResult();
+        _closing = null;
     }
 
     /// <summary>Returns the keyboard to where it was before a dialog.</summary>

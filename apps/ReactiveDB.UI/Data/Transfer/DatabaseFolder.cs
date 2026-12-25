@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Globalization;
-using System.Text.Json;
 using ReactiveDB.UI.Data.Editing;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.State;
@@ -21,12 +20,6 @@ internal static class DatabaseFolder
 
     /// <summary>Format that has no exact numbers and no times in this engine.</summary>
     internal const string Parquet = "parquet";
-
-    /// <summary>File that describes the folder.</summary>
-    internal const string ManifestName = "manifest.json";
-
-    /// <summary>Character that separates the schema from the name of a table in the files.</summary>
-    private const char SchemaSeparator = '\u2040';
 
     /// <summary>Column names in the answer about the types.</summary>
     private const string ColumnsSql = "SELECT table_schema, table_name, column_name, data_type FROM information_schema.columns ORDER BY table_schema, table_name, ordinal_position";
@@ -94,40 +87,8 @@ internal static class DatabaseFolder
     /// <param name="cancellationToken">Stops the work.</param>
     /// <returns>Contents.</returns>
     /// <exception cref="InputException">The folder does not hold an exported database.</exception>
-    internal static async Task<FolderContents> ReadAsync(string path, CancellationToken cancellationToken)
-    {
-        var manifest = Path.Combine(path, ManifestName);
-        if (!File.Exists(manifest))
-        {
-            throw new InputException($"This folder does not hold an exported database, because it has no {ManifestName}.");
-        }
-
-        await using var stream = File.OpenRead(manifest);
-        using var document = await ParseAsync(stream, cancellationToken).ConfigureAwait(false);
-        if (!document.RootElement.TryGetProperty("tables", out var entries) || !document.RootElement.TryGetProperty("data", out var format))
-        {
-            throw new InputException($"{ManifestName} does not describe an exported database.");
-        }
-
-        List<string> tables = [];
-        List<string> schemas = [];
-        var bytes = 0L;
-        foreach (var entry in entries.EnumerateArray())
-        {
-            var name = entry.GetProperty("name").GetString()!;
-            var separator = name.IndexOf(SchemaSeparator, StringComparison.Ordinal);
-            if (separator > 0 && !schemas.Contains(name[..separator]))
-            {
-                schemas.Add(name[..separator]);
-            }
-
-            tables.Add(name.Replace(SchemaSeparator, '.'));
-            var file = new FileInfo(Path.Combine(path, entry.GetProperty("file").GetString()!));
-            bytes += file.Exists ? file.Length : throw new InputException($"The file {file.Name} is missing in this folder.");
-        }
-
-        return new(format.GetString() ?? string.Empty, tables, schemas, bytes);
-    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Task<FolderContents> ReadAsync(string path, CancellationToken cancellationToken) => FolderManifest.ReadAsync(FolderPlace.Of(path).Path, cancellationToken);
 
     /// <summary>Creates everything that a folder holds. Either all of it is stored or nothing.</summary>
     /// <param name="session">Database.</param>
@@ -201,23 +162,6 @@ internal static class DatabaseFolder
             : throw new InputException($"{session.Name} already has {StatusText.Count(taken.Count, "table")} of this folder: {string.Join(", ", taken)}. Import the folder into a new database.");
     }
 
-    /// <summary>Reads a JSON document.</summary>
-    /// <param name="stream">File.</param>
-    /// <param name="cancellationToken">Stops the work.</param>
-    /// <returns>Document.</returns>
-    /// <exception cref="InputException">The file is damaged.</exception>
-    private static async Task<JsonDocument> ParseAsync(Stream stream, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await JsonDocument.ParseAsync(stream, default, cancellationToken).ConfigureAwait(false);
-        }
-        catch (JsonException error)
-        {
-            throw new InputException($"{ManifestName} is damaged: {error.Message}");
-        }
-    }
-
     /// <summary>Runs a statement that may use the files beside a folder.</summary>
     /// <param name="session">Database.</param>
     /// <param name="path">Folder.</param>
@@ -226,18 +170,7 @@ internal static class DatabaseFolder
     /// <returns>Number of rows.</returns>
     private static async Task<long> RunAsync(NativeSession session, string path, string sql, CancellationToken cancellationToken)
     {
-        var working = session.WorkingFolder;
-        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-        session.WorkingFolder = Path.GetDirectoryName(full);
-        try
-        {
-            var name = $"'{Path.GetFileName(full).Replace("'", "''", StringComparison.Ordinal)}'";
-            var result = await session.ExecuteAsync(string.Format(CultureInfo.InvariantCulture, sql, name), cancellationToken).ConfigureAwait(false);
-            return result.Affected;
-        }
-        finally
-        {
-            session.WorkingFolder = working;
-        }
+        var place = FolderPlace.Of(path);
+        return await session.Store.RunInFolderAsync(place.Parent, string.Format(CultureInfo.InvariantCulture, sql, place.Literal), cancellationToken).ConfigureAwait(false);
     }
 }

@@ -4,6 +4,7 @@
 
 using System.Runtime.CompilerServices;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Editing;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Tests.Data.Editing;
 
@@ -37,12 +38,18 @@ internal sealed class SlowSession(int total) : IDataSession
     /// <inheritdoc/>
     public ISqlDialect Dialect => SqlDialects.Native;
 
+    /// <summary>Gets the editor of the rows, or null for a source that only reads.</summary>
+    public IRowEditor? Editor { get; init; }
+
+    /// <summary>Gets or sets the function that describes the table.</summary>
+    internal Func<Task<TableModel>> Describe { get; set; } = static () => Task.FromResult(Definition());
+
     /// <summary>Gets or sets the task that every page waits for.</summary>
     internal Task Wait { get; set; } = Task.CompletedTask;
 
     /// <inheritdoc/>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public ValueTask<TableModel> DescribeAsync(CatalogItem relation, CancellationToken cancellationToken) => ValueTask.FromResult(TestTable.Create(Table, "id INTEGER!;name VARCHAR", "id"));
+    public ValueTask<TableModel> DescribeAsync(CatalogItem relation, CancellationToken cancellationToken) => new(Describe());
 
     /// <inheritdoc/>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -67,4 +74,10 @@ internal sealed class SlowSession(int total) : IDataSession
     /// <inheritdoc/>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+    /// <summary>Describes the table.</summary>
+    /// <param name="more">Definition of a further column with its separator, or an empty string.</param>
+    /// <returns>The definition.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static TableModel Definition(string more = "") => TestTable.Create(Table, $"id INTEGER!;name VARCHAR{more}", "id");
 }

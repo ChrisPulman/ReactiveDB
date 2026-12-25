@@ -25,6 +25,15 @@ internal static class TypedExport
     /// <summary>Nanoseconds in a tick.</summary>
     private const int TickNanoseconds = 100;
 
+    /// <summary>Bits of a Bloom filter for each value, with which about one of a hundred missing values is not recognized.</summary>
+    private const int FilterBits = 10;
+
+    /// <summary>Bytes of a block, of which a Bloom filter needs a whole number.</summary>
+    private const int FilterBlock = 32;
+
+    /// <summary>Values that every Bloom filter has room for, because the number of rows can be an estimate.</summary>
+    private const int FilterValues = 1000;
+
     /// <summary>Start of the ORC calendar.</summary>
     private static readonly DateTime OrcEpoch = new(2015, 1, 1, 0, 0, 0, DateTimeKind.Unspecified);
 
@@ -44,7 +53,14 @@ internal static class TypedExport
             fields[index] = Field(rows.Columns[index].Name, formats[index]);
         }
 
-        var settings = new ParquetWriteOptions { Compression = options.ParquetCodec, RowGroupSize = options.GroupRows, DictionaryEncoding = true };
+        var settings = new ParquetWriteOptions
+        {
+            Compression = options.ParquetCodec,
+            RowGroupSize = options.GroupRows,
+            DictionaryEncoding = true,
+            WritePageChecksums = options.HasChecksums,
+            BloomFilterBytes = options.HasFilters ? FilterBytes(rows.Count ?? options.GroupRows, options.GroupRows) : 0,
+        };
         _ = await Parquet.WriteFieldsAsync(StoredRows.NamedAsync(rows, formats, ParquetValue, cancellationToken), fields, stream, settings, cancellationToken).ConfigureAwait(false);
         return null;
     }
@@ -208,6 +224,17 @@ internal static class TypedExport
         DateTimeOffset instant => new DateTime(Microseconds(instant.UtcTicks), DateTimeKind.Utc),
         _ => ParquetValue(value, format),
     };
+
+    /// <summary>Selects the size of a Bloom filter.</summary>
+    /// <param name="rows">Expected rows.</param>
+    /// <param name="group">Most rows in a row group.</param>
+    /// <returns>Bytes for one column of a row group.</returns>
+    private static int FilterBytes(long rows, int group)
+    {
+        const int bitsOfByte = 8;
+        var values = Math.Clamp(rows, Math.Min(FilterValues, group), group);
+        return (int)((((values * FilterBits / bitsOfByte) - 1) / FilterBlock) + 1) * FilterBlock;
+    }
 
     /// <summary>Selects the ORC type of a form.</summary>
     /// <param name="format">Form.</param>

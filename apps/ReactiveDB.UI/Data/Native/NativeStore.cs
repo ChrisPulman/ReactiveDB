@@ -19,6 +19,15 @@ internal sealed class NativeStore : IAsyncDisposable
     /// <summary>Name of an extension to load, or null.</summary>
     private readonly string? _extension;
 
+    /// <summary>Guards the folder that the statements of the database use.</summary>
+    private readonly Lock _folderGate = new();
+
+    /// <summary>Folder that the user has chosen, or null.</summary>
+    private string? _workingFolder;
+
+    /// <summary>Whether a single statement uses another folder now.</summary>
+    private bool _isFolderLent;
+
     /// <summary>Database in memory, or null for a file and after closing.</summary>
     private Database? _memory;
 
@@ -38,6 +47,7 @@ internal sealed class NativeStore : IAsyncDisposable
     {
         _extension = extension;
         _memory = memory;
+        _workingFolder = memory.FileTransferRoot;
     }
 
     /// <summary>Initializes a new instance of the <see cref="NativeStore"/> class.</summary>
@@ -51,6 +61,7 @@ internal sealed class NativeStore : IAsyncDisposable
         Schema = schema;
         ApplicationTables = tables;
         Path = path;
+        _workingFolder = file.FileTransferRoot;
     }
 
     /// <summary>Gets what is disposed after the database was closed, such as a temporary copy, or null.</summary>
@@ -89,16 +100,19 @@ internal sealed class NativeStore : IAsyncDisposable
     /// <summary>Gets or sets the only directory that SQL can read and write, or null for none.</summary>
     internal string? WorkingFolder
     {
-        get => File?.FileTransferRoot ?? _memory?.FileTransferRoot;
+        get => _workingFolder;
         set
         {
-            if (File is { } file)
+            // A database checks the folder and completes its path.
+            var folder = new Database { FileTransferRoot = value }.FileTransferRoot;
+            lock (_folderGate)
             {
-                file.FileTransferRoot = value;
-            }
-            else
-            {
-                Memory.FileTransferRoot = value;
+                if (!_isFolderLent)
+                {
+                    Grant(folder);
+                }
+
+                _workingFolder = folder;
             }
         }
     }
@@ -121,6 +135,7 @@ internal sealed class NativeStore : IAsyncDisposable
         // Menus, recycled rows and other small objects can know a closed source for a long time. They must not keep its rows in memory.
         File = null;
         _memory = null;
+        _workingFolder = null;
         Owned?.Dispose();
     }
 
@@ -234,6 +249,15 @@ internal sealed class NativeStore : IAsyncDisposable
         token => File is { } file ? file.ExecuteBatchAsync(sql, token) : Memory.ExecuteBatchAsync(sql, token),
         cancellationToken);
 
+    /// <summary>Runs one statement that reads or writes files in another folder. Queries of other tabs keep the folder that the user has chosen.</summary>
+    /// <param name="folder">Folder that only this statement uses.</param>
+    /// <param name="sql">Statement.</param>
+    /// <param name="cancellationToken">Undoes the statement.</param>
+    /// <returns>The number of changed or written rows.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal ValueTask<long> RunInFolderAsync(string folder, string sql, CancellationToken cancellationToken) =>
+        Writer.RunAsync(token => RunLentAsync(folder, sql, token), cancellationToken);
+
     /// <summary>Runs one transaction alone and repeats it when a writer outside the interface commits first.</summary>
     /// <param name="write">Changes to stage.</param>
     /// <param name="cancellationToken">Undoes the changes.</param>
@@ -281,4 +305,46 @@ internal sealed class NativeStore : IAsyncDisposable
     /// <returns>The current state and later ones.</returns>
     internal IAsyncEnumerable<DatabaseSnapshot> WatchAsync(CancellationToken cancellationToken) =>
         File?.WatchAsync(cancellationToken) ?? Memory.WatchAsync(cancellationToken);
+
+    /// <summary>Runs one statement in another folder. The caller holds the lock of the writers, so no other statement that uses files runs meanwhile.</summary>
+    /// <param name="folder">Folder that only this statement uses.</param>
+    /// <param name="sql">Statement.</param>
+    /// <param name="cancellationToken">Undoes the statement.</param>
+    /// <returns>The number of changed or written rows.</returns>
+    private async ValueTask<long> RunLentAsync(string folder, string sql, CancellationToken cancellationToken)
+    {
+        lock (_folderGate)
+        {
+            Grant(folder);
+            _isFolderLent = true;
+        }
+
+        try
+        {
+            return await Executor.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_folderGate)
+            {
+                // Somebody can have deleted the folder meanwhile.
+                _isFolderLent = false;
+                Grant(Directory.Exists(_workingFolder) ? _workingFolder : null);
+            }
+        }
+    }
+
+    /// <summary>Tells the database which folder its statements can use.</summary>
+    /// <param name="folder">Existing folder, or null for none.</param>
+    private void Grant(string? folder)
+    {
+        if (File is { } file)
+        {
+            file.FileTransferRoot = folder;
+        }
+        else
+        {
+            Memory.FileTransferRoot = folder;
+        }
+    }
 }

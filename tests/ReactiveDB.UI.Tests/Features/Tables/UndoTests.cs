@@ -79,6 +79,9 @@ public sealed class UndoTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task ExplainsNothingToUndo() => TablePage.RunAsync(Items, Table, static async page =>
     {
+        // A script changes rows without an entry in the history.
+        _ = await page.Section.Session.ExecuteAsync("UPDATE items SET name = 'other' WHERE id = 1", CancellationToken.None);
+        await Assert.That(page.Shell.Commands.Find(UndoChange)!.Applies(page.Shell.Target)).IsFalse();
         await page.Shell.Commands.RunAsync(UndoChange);
         await Assert.That(page.Message).IsEqualTo("There is no saved change to undo.");
         var showing = page.Shell.Commands.RunAsync("undo-history");
@@ -86,6 +89,8 @@ public sealed class UndoTests
         _ = Interface.Find<TextBlock>(dialog, static text => text.Text == "Nothing was changed yet.");
         page.Press(PhysicalKey.Escape);
         await showing;
+        await RenameAsync(page, 1, "Vase");
+        await Assert.That(page.Shell.Commands.Find(UndoChange)!.Applies(page.Shell.Target)).IsTrue();
     });
 
     /// <summary>Changes a name and saves it.</summary>

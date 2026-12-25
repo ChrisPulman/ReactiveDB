@@ -2,11 +2,13 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using Avalonia.Input;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Features.Queries;
 using ReactiveDB.UI.Features.Sources;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
+using ReactiveDB.UI.Tests.Features.Transfer;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
 
@@ -17,6 +19,9 @@ public sealed class SourcesTests
 {
     /// <summary>Text of an unsaved editor.</summary>
     private const string Unsaved = "SELECT 42 AS answer";
+
+    /// <summary>File of a database.</summary>
+    private const string DatabaseName = "shop.dbrx";
 
     /// <summary>Port of a server.</summary>
     private const int Port = 5432;
@@ -56,7 +61,7 @@ public sealed class SourcesTests
     public async Task UnsavedEditorsReturn()
     {
         using var directory = new TemporaryDirectory();
-        var path = directory.File("shop.dbrx");
+        var path = directory.File(DatabaseName);
         IReadOnlyList<SavedEditor>? editors = null;
         await Interface.RunAsync(async (application, view) =>
         {
@@ -75,6 +80,51 @@ public sealed class SourcesTests
             var page = (QueryPage)view.Shell.Pages.Items[0];
             await Assert.That(page.Sql).IsEqualTo(Unsaved);
             await Assert.That(page.Title.Value.IsChanged).IsTrue();
+        });
+    }
+
+    /// <summary>The text of an editor is kept without a question when its source closes, and returns with the source, also when other editors were used meanwhile.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ClosedSourcesKeepTheirEditors()
+    {
+        using var directory = new TemporaryDirectory();
+        var (path, other) = (directory.File(DatabaseName), directory.File("other.dbrx"));
+        await Interface.RunAsync(async view =>
+        {
+            var session = await CreateAsync(view.Shell, path);
+            view.Shell.OpenEditor!(session, string.Empty, null);
+            Interface.Type(view, Unsaved);
+            await Assert.That(await view.Shell.Sources.CloseAsync(session)).IsTrue();
+            await Assert.That(view.Shell.Pages.Items.Count).IsEqualTo(0);
+            var second = await CreateAsync(view.Shell, other);
+            view.Shell.OpenEditor!(second, string.Empty, null);
+            Interface.Type(view, "SELECT 2");
+            await Assert.That(await view.Shell.Sources.CloseAsync(second)).IsTrue();
+            await view.Shell.Sources.OpenPathsAsync([path]);
+            await Interface.UntilAsync(() => view.Shell.Pages.Items.Count != 0);
+            await Assert.That(((QueryPage)view.Shell.Pages.Items[0]).Sql).IsEqualTo(Unsaved);
+            await Assert.That(Array.FindAll([.. view.Shell.Pages.Items], static page => page is QueryPage).Length).IsEqualTo(1);
+        });
+    }
+
+    /// <summary>The editors of a deleted database do not open for a new one with the same path.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task NewDatabasesStartWithoutEditors()
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File(DatabaseName);
+        await Interface.RunAsync(settings => settings with { Editors = [new(path, "Query 1", Unsaved)] }, async (_, view) =>
+        {
+            var creating = view.Shell.Commands.RunAsync(CommandIds.NewDatabase);
+            await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+            FormKeys.Enter(view, "Database file", path);
+            Interface.Press(view, PhysicalKey.Enter);
+            await creating;
+            await Assert.That(view.Shell.Sources.Items.Count).IsEqualTo(1);
+            await Assert.That(Array.Exists([.. view.Shell.Pages.Items], static page => page is QueryPage { Sql: Unsaved })).IsFalse();
+            await Assert.That(view.Shell.Settings.State.Value.Editors).IsEmpty();
         });
     }
 
@@ -97,6 +147,41 @@ public sealed class SourcesTests
             }
 
             await first.DisposeAsync();
+        }
+
+        using var restarted = new SettingsStore(file);
+        await Assert.That(restarted.State.Value.Editors!.Count).IsEqualTo(1 + 1);
+    });
+
+    /// <summary>Two windows that use the same database keep the unsaved editors of each other, and an editor that opens again is not stored twice.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task WindowsShareADatabase() => Interface.RunAsync(static async _ =>
+    {
+        using var directory = new TemporaryDirectory();
+        var file = directory.File("settings.json");
+        var database = directory.File("shared.db");
+        await (await SourceFactory.OpenSqliteAsync(database, true, CancellationToken.None)).DisposeAsync();
+        await using (var first = AppShell.Create(new(file)))
+        {
+            await using var second = AppShell.Create(new(file));
+            foreach (var (shell, sql) in new[] { (first, Unsaved), (second, "SELECT 43") })
+            {
+                var session = await SourceFactory.OpenSqliteAsync(database, false, CancellationToken.None);
+                await shell.Sources.AddAsync(session, null);
+                shell.OpenEditor!(session, string.Empty, null);
+                ((QueryPage)shell.Pages.Current!).Query.Editor.Buffer.Insert(sql);
+            }
+
+            await first.DisposeAsync();
+        }
+
+        await using (var again = AppShell.Create(new(file)))
+        {
+            await again.Sources.AddAsync(await SourceFactory.OpenSqliteAsync(database, false, CancellationToken.None), null);
+            await Assert.That(string.Join(';', Array.ConvertAll([.. again.Pages.Items], static page => ((QueryPage)page).Sql))).IsEqualTo($"{Unsaved};SELECT 43");
+            ((QueryPage)again.Pages.Items[0]).Query.Editor.Buffer.Insert("-- ");
         }
 
         using var restarted = new SettingsStore(file);

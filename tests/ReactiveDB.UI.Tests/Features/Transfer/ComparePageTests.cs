@@ -182,9 +182,8 @@ public sealed class ComparePageTests
     /// <returns>Completion of the test.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task FileIsComparedAndScriptIsWritten() => Interface.RunAsync(static async view =>
+    public Task FileIsComparedAndScriptIsWritten() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var path = Path.Combine(directory.Path, "delivery.csv");
         await File.WriteAllTextAsync(path, "id,name,price\n1,one,1.00\n2,deux,2.00\n3,three,3.00\n");
         var shell = view.Shell;
@@ -218,12 +217,11 @@ public sealed class ComparePageTests
     public Task ClosedPagesAreReleased() => Interface.RunAsync(static async view =>
     {
         const int comparisons = 4;
-        const int maximumGrowth = 2 << 20;
         var shell = view.Shell;
         var source = SourceFactory.CreateMemory(1);
         _ = await source.ExecuteAsync(ManyRows, CancellationToken.None);
         await shell.Sources.AddAsync(source, null);
-        var before = 0L;
+        var closed = new List<WeakReference>();
         for (var index = 0; index < comparisons; index++)
         {
             await DataCompare.Open(shell, new(source, new(CatalogKind.Table, Stock)), new(source, new(CatalogKind.Table, "store")));
@@ -231,10 +229,12 @@ public sealed class ComparePageTests
             await Interface.UntilAsync(() => Text(page) == "Only left: 0, Only right: 0, Changed: 30,000");
             await shell.Pages.CloseAsync(page);
             Interface.Resize(view, Sizes[0].Width, Sizes[0].Height + index);
-            before = index == 0 ? GC.GetTotalMemory(true) : before;
+            closed.Add(new(page));
         }
 
-        await Assert.That(GC.GetTotalMemory(true) - before).IsLessThan(maximumGrowth);
+        // The window can keep the last page until it shows another one. The others must be gone after a complete collection.
+        _ = GC.GetTotalMemory(true);
+        await Assert.That(closed.FindAll(static page => page.IsAlive).Count).IsLessThanOrEqualTo(1);
     });
 
     /// <summary>Finds the choice of the key.</summary>

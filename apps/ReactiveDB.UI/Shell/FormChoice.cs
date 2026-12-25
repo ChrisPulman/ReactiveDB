@@ -8,7 +8,7 @@ namespace ReactiveDB.UI.Shell;
 /// <param name="Text">Display text, or the exact column name.</param>
 /// <param name="Value">Value returned by the form, or null to return the text.</param>
 /// <param name="Detail">Secondary text, such as a column type.</param>
-/// <param name="IsChecked">Whether the column starts selected in a list of columns.</param>
+/// <param name="IsChecked">Whether the column starts selected in a list of columns, or a loaded choice is selected instead of the earlier one.</param>
 internal sealed record FormChoice(string Text, object? Value = null, string Detail = "", bool IsChecked = false)
 {
     /// <summary>Gets the value returned by the form.</summary>

@@ -155,12 +155,21 @@ internal sealed class CodeAssistant : IDisposable
         _isAsked = true;
         ShowProposals(Read());
         var (version, names) = (_editor.Buffer.Text.Version, Names.Latest);
-        if (ReferenceEquals(await Names.ReadAsync(), names) || version != _editor.Buffer.Text.Version || !_editor.IsFocused)
+        if (ReferenceEquals(await Names.ReadAsync(), names) || version != _editor.Buffer.Text.Version || !_isAsked || !_editor.IsFocused)
         {
             return;
         }
 
         ShowProposals(Read());
+    }
+
+    /// <summary>Hides everything, also what is still looked up.</summary>
+    internal void Close()
+    {
+        _isAsked = false;
+        _proposals.Close();
+        _arguments.Close();
+        _hover.Close();
     }
 
     /// <summary>Counts the letters that a proposal replaces.</summary>
@@ -172,14 +181,6 @@ internal sealed class CodeAssistant : IDisposable
     /// <returns>The statement.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private CodeExcerpt Read() => CodeExcerpt.Read(_editor.Buffer.Text, _editor.States, _editor.Syntax, _editor.Buffer.Caret);
-
-    /// <summary>Hides everything.</summary>
-    private void Close()
-    {
-        _proposals.Close();
-        _arguments.Close();
-        _hover.Close();
-    }
 
     /// <summary>Follows typed text.</summary>
     /// <param name="text">Text.</param>

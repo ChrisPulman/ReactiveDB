@@ -135,6 +135,11 @@ internal sealed class ServerCommands(AppShell shell, SourceMemory memory, IPassw
             return;
         }
 
+        if (ConnectFields.CreatesFile(answer!))
+        {
+            shell.Settings.Update(current => current.WithoutEditors(session.Location));
+        }
+
         await AddAsync(session, address, recent);
         if (address is not null && answer!.Flag(ConnectFields.Saves))
         {
@@ -217,6 +222,7 @@ internal sealed class ServerCommands(AppShell shell, SourceMemory memory, IPassw
     private async Task ManageAsync()
     {
         memory.Refresh();
+        var place = 0;
         while (memory.Connections.Count != 0)
         {
             var choices = new List<ChoiceItem>(memory.Connections.Count);
@@ -225,7 +231,7 @@ internal sealed class ServerCommands(AppShell shell, SourceMemory memory, IPassw
                 choices.Add(new(saved.Name, $"{saved.Adapter}, {saved.Location}{(saved.KeepsPassword ? ", with password" : string.Empty)}", saved));
             }
 
-            var list = ChoiceList.Create("Choose a connection.", "Saved connections", choices, 0);
+            var list = ChoiceList.Create("Choose a connection.", "Saved connections", choices, Math.Min(place, choices.Count - 1));
             var step = SavedStep.Connect;
             var options = new DialogOptions { Start = list.FocusSelected, Extra = [Button("Edit…", SavedStep.Edit), Button("Duplicate…", SavedStep.Duplicate), Button("Remove", SavedStep.Remove)] };
             var connects = await shell.Dialogs.ShowAsync("Saved connections", list, Connect, static (_, _) => Task.CompletedTask, options);
@@ -240,7 +246,11 @@ internal sealed class ServerCommands(AppShell shell, SourceMemory memory, IPassw
                 return;
             }
 
-            await RunAsync(chosen, step);
+            place = PlaceOf(chosen.Name);
+            if (await RunAsync(chosen, step) is { } name)
+            {
+                place = PlaceOf(name);
+            }
 
             Avalonia.Controls.Button Button(string text, SavedStep next) => Build.Action(text, $"{text.TrimEnd('…')} the selected connection", () =>
             {
@@ -253,13 +263,12 @@ internal sealed class ServerCommands(AppShell shell, SourceMemory memory, IPassw
     /// <summary>Changes a saved connection.</summary>
     /// <param name="saved">Saved connection.</param>
     /// <param name="step">What to do.</param>
-    /// <returns>Completion of the change.</returns>
-    private async Task RunAsync(SavedConnection saved, SavedStep step)
+    /// <returns>Name of the connection to select afterwards, or null when it was removed.</returns>
+    private async Task<string?> RunAsync(SavedConnection saved, SavedStep step)
     {
         if (step is SavedStep.Edit)
         {
-            await EditAsync(StartOf(saved), saved.Name);
-            return;
+            return await EditAsync(StartOf(saved), saved.Name) ?? saved.Name;
         }
 
         if (step is SavedStep.Duplicate)
@@ -271,24 +280,24 @@ internal sealed class ServerCommands(AppShell shell, SourceMemory memory, IPassw
             }
 
             // The password belongs to the original connection.
-            await EditAsync(StartOf(saved) with { Name = name, KeepsPassword = false }, null);
-            return;
+            return await EditAsync(StartOf(saved) with { Name = name, KeepsPassword = false }, null) ?? saved.Name;
         }
 
         var text = $"The settings of {saved.Name} are removed from this computer. The server and its data stay.";
         if (!await shell.Dialogs.ConfirmAsync($"Remove {saved.Name}?", text, $"Remove {saved.Name}", true))
         {
-            return;
+            return saved.Name;
         }
 
         await _keeper.RemoveAsync(saved);
+        return null;
     }
 
     /// <summary>Changes the settings of a saved connection, or saves new ones.</summary>
     /// <param name="start">First values.</param>
     /// <param name="previous">Name of the saved connection, or null for a new one.</param>
-    /// <returns>Completion of the dialog.</returns>
-    private async Task EditAsync(ConnectStart start, string? previous)
+    /// <returns>Its name, or null when the user canceled.</returns>
+    private async Task<string?> EditAsync(ConnectStart start, string? previous)
     {
         var first = start with { OnlySaves = true };
         using var form = new ConnectForm(shell, vault, first);
@@ -303,7 +312,26 @@ internal sealed class ServerCommands(AppShell shell, SourceMemory memory, IPassw
         if (saved)
         {
             await _keeper.SaveAsync(answer!, address!, previous);
+            return answer!.Text(ConnectFields.Name);
         }
+
+        return null;
+    }
+
+    /// <summary>Finds a saved connection.</summary>
+    /// <param name="name">Name.</param>
+    /// <returns>Its place in the list, or 0 when it does not exist any more.</returns>
+    private int PlaceOf(string name)
+    {
+        for (var index = 0; index < memory.Connections.Count; index++)
+        {
+            if (memory.Connections[index].Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return index;
+            }
+        }
+
+        return 0;
     }
 
     /// <summary>Creates the first values of the form from an open connection.</summary>

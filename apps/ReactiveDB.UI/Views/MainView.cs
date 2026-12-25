@@ -15,6 +15,9 @@ namespace ReactiveDB.UI.Views;
 /// <summary>The complete interface, hosted by a window or by a single-view platform.</summary>
 internal sealed class MainView : UserControl, IAsyncDisposable
 {
+    /// <summary>Smallest height of a window whose empty status bar keeps its place.</summary>
+    private const double RoomyHeight = 480;
+
     /// <summary>Child controls with subscriptions.</summary>
     private readonly List<IDisposable> _owned = [];
 
@@ -49,6 +52,7 @@ internal sealed class MainView : UserControl, IAsyncDisposable
         var body = ShellBody.Create(shell);
         var status = StatusBar.Create(shell.Work, text => _ = shell.Dialogs.MessageAsync("Details", text));
         view._owned.AddRange([bar, body, status]);
+        view.SizeChanged += (_, e) => status.KeepsPlace = e.NewSize.Height >= RoomyHeight;
         var layout = new DockPanel();
         layout.Children.Add(Build.Docked(bar, Dock.Top));
         layout.Children.Add(Build.Docked(status, Dock.Bottom));
@@ -62,7 +66,7 @@ internal sealed class MainView : UserControl, IAsyncDisposable
         shell.Pages.AddHandler(GotFocusEvent, (_, _) => shell.UsesExplorer = shell.Pages.Current is null, handledEventsToo: true);
 
         // An entry that kept the keyboard while the pages changed does not receive it again when it is pressed.
-        shell.Explorer.AddHandler(PointerPressedEvent, (_, _) => shell.UsesExplorer = true, RoutingStrategies.Tunnel, true);
+        shell.Explorer.AddHandler(PointerPressedEvent, (_, _) => shell.UsesExplorer |= shell.Explorer.IsKeyboardFocusWithin, RoutingStrategies.Tunnel, true);
         layout.AddHandler(GotFocusEvent, (_, _) => shell.Dialogs.KeepKeyboard(), handledEventsToo: true);
         view.AcceptFiles();
         Presence.Watch(view);

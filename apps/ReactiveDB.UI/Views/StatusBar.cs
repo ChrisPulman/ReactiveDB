@@ -7,6 +7,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input.Platform;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using ReactiveDB.UI.State;
@@ -24,19 +25,25 @@ internal sealed class StatusBar : UserControl, IDisposable
     /// <summary>Lines of a message before it is shortened.</summary>
     private const int MessageLines = 2;
 
-    /// <summary>Smallest height, which prevents movement when work starts beside a message.</summary>
-    private const double LineHeight = 26;
+    /// <summary>Height with and without a message. Two lines of text and the buttons fit.</summary>
+    private const double BarHeight = 34;
+
+    /// <summary>Width below which a message gets a line of its own while something runs.</summary>
+    private const double NarrowWidth = 1100;
 
     /// <summary>Largest height of the operation list.</summary>
     private const double ListHeight = 260;
 
+    /// <summary>Largest width of the operation list with its border. A row with a long text is wider than the lists of the theme.</summary>
+    private const double ListWidth = 580;
+
     /// <summary>Space around the content.</summary>
-    private static readonly Thickness ContentMargin = new(12, 4);
+    private static readonly Thickness ContentMargin = new(12, 0);
 
     /// <summary>Time between progress updates.</summary>
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromMilliseconds(100);
 
-    /// <summary>Time before an operation appears, so that fast ones do not move the layout.</summary>
+    /// <summary>Time before an operation appears, so that fast ones do not flicker.</summary>
     private static readonly TimeSpan QuietTime = TimeSpan.FromMilliseconds(80);
 
     /// <summary>Tracked operations.</summary>
@@ -57,6 +64,9 @@ internal sealed class StatusBar : UserControl, IDisposable
     /// <summary>Rows of the operation list.</summary>
     private readonly StackPanel _list = new() { Spacing = Build.Gap };
 
+    /// <summary>Shows the operation list. The rows can only be in one list, so the same one opens every time.</summary>
+    private readonly Flyout _overview;
+
     /// <summary>Opens the operation list.</summary>
     private readonly Button _all;
 
@@ -69,6 +79,9 @@ internal sealed class StatusBar : UserControl, IDisposable
     /// <summary>Actions for a failure.</summary>
     private readonly StackPanel _errors;
 
+    /// <summary>Whether the bar shows a message or running work.</summary>
+    private bool _isUsed;
+
     /// <summary>Time of the latest message.</summary>
     private long _noticed;
 
@@ -79,12 +92,25 @@ internal sealed class StatusBar : UserControl, IDisposable
     {
         _work = work;
         _details = details;
+        _overview = new() { Content = new ScrollViewer { Content = _list, MaxHeight = ListHeight }, Placement = PlacementMode.TopEdgeAlignedRight };
         _all = Build.TipAbove(Build.Action(string.Empty, "Show every running operation", ShowAll));
         _errors = Build.Row(
             Build.TipAbove(Build.Action("Details", "Show the complete message", () => _details(_work.Latest.Value.Text))),
-            Build.TipAbove(Build.Action("Copy", "Copy the complete message", () => _ = CopyAsync())));
+            Build.TipAbove(Build.Action("Copy", "Copy the complete message", () => CopyAsync().Watch())));
         _actions = Build.Row(_errors, Build.TipAbove(Build.IconAction(Icons.Close, "Dismiss message", () => _work.Report(string.Empty))));
     }
+
+    /// <summary>Gets or sets a value indicating whether the empty bar keeps its place, so that a message moves nothing. A small window needs the place for its page.</summary>
+    internal bool KeepsPlace
+    {
+        get;
+        set
+        {
+            field = value;
+            IsVisible = value || _isUsed;
+        }
+    }
+    = true;
 
     /// <summary>Gets or sets the time after which the message of a successful action disappears.</summary>
     internal TimeSpan NoticeTime { get; set; } = TimeSpan.FromSeconds(NoticeSeconds);
@@ -103,17 +129,18 @@ internal sealed class StatusBar : UserControl, IDisposable
     internal static StatusBar Create(WorkTracker work, Action<string> details)
     {
         var bar = new StatusBar(work, details);
+        bar.Resources["FlyoutThemeMaxWidth"] = ListWidth;
         bar._notice.TextWrapping = TextWrapping.Wrap;
         bar._notice.MaxLines = MessageLines;
         AutomationProperties.SetLiveSetting(bar._notice, AutomationLiveSetting.Polite);
-        var running = Build.Row(bar._all, bar._newest);
-        running.IsVisible = false;
-        var layout = new DockPanel { Margin = ContentMargin, MinHeight = LineHeight, HorizontalSpacing = Build.Gap };
+        var running = new DockPanel { HorizontalSpacing = Build.Gap, HorizontalAlignment = HorizontalAlignment.Right, IsVisible = false };
+        running.Children.AddRange([Build.Docked(bar._all, Dock.Left), bar._newest]);
+        var layout = new DockPanel { Margin = ContentMargin, HorizontalSpacing = Build.Gap };
         layout.Children.Add(Build.Docked(running, Dock.Right));
         layout.Children.Add(Build.Docked(bar._actions, Dock.Right));
         layout.Children.Add(bar._notice);
         bar.Content = layout;
-        bar.IsVisible = false;
+        bar.MinHeight = BarHeight;
         bar._timer.Tick += (_, _) => bar.Update(running);
         _ = work.Items.Subscribe(_ => bar.Update(running)).DisposeWith(bar._subscriptions);
         _ = work.Latest.Subscribe(notice => bar.Show(notice, running)).DisposeWith(bar._subscriptions);
@@ -123,7 +150,7 @@ internal sealed class StatusBar : UserControl, IDisposable
     /// <summary>Displays a message.</summary>
     /// <param name="notice">Message.</param>
     /// <param name="running">Panel of the running operations.</param>
-    private void Show(Notice notice, StackPanel running)
+    private void Show(Notice notice, DockPanel running)
     {
         _noticed = Stopwatch.GetTimestamp();
         _notice.Text = notice.Text;
@@ -136,7 +163,7 @@ internal sealed class StatusBar : UserControl, IDisposable
 
     /// <summary>Displays progress and hides an old message.</summary>
     /// <param name="running">Panel of the running operations.</param>
-    private void Update(StackPanel running)
+    private void Update(DockPanel running)
     {
         var items = _work.Items.Value;
         var notice = _work.Latest.Value;
@@ -147,6 +174,7 @@ internal sealed class StatusBar : UserControl, IDisposable
             return;
         }
 
+        var hasNotice = notice.Text.Length != 0;
         running.IsVisible = items.Count != 0 && items[0].Elapsed >= QuietTime;
         _all.IsVisible = items.Count > 1;
         _all.Content = $"{items.Count:N0} running";
@@ -155,16 +183,28 @@ internal sealed class StatusBar : UserControl, IDisposable
             _newest.Show(items[^1]);
         }
 
-        IsVisible = running.IsVisible || notice.Text.Length != 0;
+        Arrange(running, hasNotice);
         FillList(items);
-        _timer.IsEnabled = items.Count != 0 || notice is { IsError: false, Text.Length: > 0 };
+        _timer.IsEnabled = items.Count != 0 || (hasNotice && !notice.IsError);
+        _isUsed = running.IsVisible || hasNotice;
+        IsVisible = KeepsPlace || _isUsed;
+    }
+
+    /// <summary>Puts the running operations beside the message, or above it when the window is too narrow for both.</summary>
+    /// <param name="running">Panel of the running operations.</param>
+    /// <param name="hasNotice">Whether there is a message.</param>
+    private void Arrange(DockPanel running, bool hasNotice)
+    {
+        var isStacked = hasNotice && running.IsVisible && TopLevel.GetTopLevel(this)?.ClientSize.Width < NarrowWidth;
+        DockPanel.SetDock(running, isStacked ? Dock.Top : Dock.Right);
+        Height = isStacked ? double.NaN : BarHeight;
     }
 
     /// <summary>Opens the operation list.</summary>
     private void ShowAll()
     {
         FillList(_work.Items.Value);
-        new Flyout { Content = new ScrollViewer { Content = _list, MaxHeight = ListHeight }, Placement = PlacementMode.TopEdgeAlignedRight }.ShowAt(_all);
+        _overview.ShowAt(_all);
     }
 
     /// <summary>Displays every operation in the list, newest first.</summary>

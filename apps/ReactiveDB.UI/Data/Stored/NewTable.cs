@@ -59,7 +59,7 @@ internal sealed class NewTable(IDataSession target, string name, string? schema)
     /// <exception cref="InputException">The columns are unknown.</exception>
     internal async Task<long> StoreAsync(IRowSource rows, IProgress<long> progress, CancellationToken cancellationToken)
     {
-        var shape = await RowShape.InferAsync(new(rows.Columns, rows.ScanAsync(0, rows.Count, cancellationToken)), cancellationToken).ConfigureAwait(false);
+        await using var shape = await RowShape.InferAsync(new(rows.Columns, rows.ScanAsync(0, rows.Count, cancellationToken)), cancellationToken).ConfigureAwait(false);
         if (shape.Names.Length == 0)
         {
             throw new InputException("The query returned no rows, so the columns of the new table are unknown.");

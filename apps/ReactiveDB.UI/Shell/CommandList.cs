@@ -191,7 +191,7 @@ internal sealed class CommandList(AppShell shell)
             items.Add(new Separator());
         }
 
-        items.Add(new MenuItem { Header = MenuText(target.Source.Name), ItemsSource = source });
+        items.Add(new MenuItem { Header = MenuText(target.Source.Name, false), ItemsSource = source });
         return items;
     }
 
@@ -209,7 +209,7 @@ internal sealed class CommandList(AppShell shell)
             }
 
             var ready = command.IsReady(target) || (command.NeedsSource && command.Requirement is null);
-            var detail = command.NeedsSource && command.IsReady(target) ? target.Name : CommandGroups.Name(command.Group);
+            var detail = command.NeedsSource && command.IsReady(target) ? TargetName(command, target) : CommandGroups.Name(command.Group);
             entries.Add(new(command.TitleOf(target), ready ? detail : command.Requirement ?? detail, Icons.Command, () => RunAsync(command, target))
             {
                 Keys = command.Keys,
@@ -255,6 +255,17 @@ internal sealed class CommandList(AppShell shell)
         return result;
     }
 
+    /// <summary>Names what a command acts on. One that no menu of the selected entry offers uses the whole source.</summary>
+    /// <param name="command">Command.</param>
+    /// <param name="target">Target.</param>
+    /// <returns>The name.</returns>
+    private static string TargetName(AppCommand command, CommandTarget target)
+    {
+        const CommandPlaces whole = CommandPlaces.SourceMenu | CommandPlaces.DatabaseMenu | CommandPlaces.SchemaMenu;
+        var isWhole = target.Item is { } item && (command.Places & whole) != 0 && (command.Places & (PlaceOf(item.Kind) | CommandPlaces.PageMenu)) == 0;
+        return isWhole ? target.Session?.Name ?? string.Empty : target.Name;
+    }
+
     /// <summary>Selects the menu of a catalog entry.</summary>
     /// <param name="kind">Entry kind.</param>
     /// <returns>The menu.</returns>
@@ -282,18 +293,25 @@ internal sealed class CommandList(AppShell shell)
 
         foreach (var choice in choices)
         {
-            var item = Build.Command(MenuText(choice.Title), () => Post(choice.Run), choice.IsReady);
+            var item = Build.Command(MenuText(choice.Title, true), () => Post(choice.Run), choice.IsReady);
             Explain(item, choice.Title, choice.Detail);
             items.Add(item);
         }
     }
 
-    /// <summary>Creates the text of a menu entry. A long title ends early, and names with underscores are not read as access keys.</summary>
+    /// <summary>Creates the text of a menu entry. A long title is shortened, and names with underscores are not read as access keys.</summary>
     /// <param name="title">Title.</param>
+    /// <param name="keepsEnd">Whether the middle is left out instead of the end. The end of a source tells its place, which can be all that differs.</param>
     /// <returns>Menu text.</returns>
-    private static string MenuText(string title)
+    private static string MenuText(string title, bool keepsEnd)
     {
-        var text = title.Length > MaximumText ? $"{title.AsSpan(0, MaximumText).TrimEnd()}…" : title;
+        const int half = MaximumText / 2;
+        var text = (title.Length > MaximumText, keepsEnd) switch
+        {
+            (false, _) => title,
+            (_, true) => $"{title.AsSpan(0, half).TrimEnd()}…{title.AsSpan(title.Length - half).TrimStart()}",
+            _ => $"{title.AsSpan(0, MaximumText).TrimEnd()}…",
+        };
         return text.Replace("_", "__", StringComparison.Ordinal);
     }
 
@@ -336,7 +354,7 @@ internal sealed class CommandList(AppShell shell)
         }
 
         var title = command.TitleOf(target);
-        var item = Build.Command(MenuText(title), () => Post(() => RunAsync(command, target)), ready);
+        var item = Build.Command(MenuText(title, false), () => Post(() => RunAsync(command, target)), ready);
         item.InputGesture = command.Gesture;
         Explain(item, title, ready ? command.Tip : command.Requirement!);
 

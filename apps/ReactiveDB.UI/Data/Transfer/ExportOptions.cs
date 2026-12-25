@@ -37,6 +37,12 @@ internal sealed record ExportOptions
     /// <summary>Gets the number of rows in a Parquet row group.</summary>
     internal int GroupRows { get; init; } = DefaultGroupRows;
 
+    /// <summary>Gets a value indicating whether each Parquet row group has filters that rule out missing values.</summary>
+    internal bool HasFilters { get; init; }
+
+    /// <summary>Gets a value indicating whether Parquet pages have checksums that reveal damage.</summary>
+    internal bool HasChecksums { get; init; }
+
     /// <summary>Gets the codec of Avro blocks.</summary>
     internal AvroCodec AvroCodec { get; init; } = AvroCodec.Deflate;
 

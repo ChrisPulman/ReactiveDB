@@ -6,6 +6,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using ReactiveDB.UI.State.Tables;
 
 namespace ReactiveDB.UI.Views.Tables;
@@ -48,6 +49,9 @@ internal sealed class FilterBar : UserControl
 
     /// <summary>Condition that the form changes, or null while it is closed or adds a new one.</summary>
     private FilterCondition? _changing;
+
+    /// <summary>Control that had the keyboard before the form opened, or null.</summary>
+    private InputElement? _opener;
 
     /// <summary>Initializes a new instance of the <see cref="FilterBar"/> class.</summary>
     /// <param name="apply">Applies changed conditions.</param>
@@ -135,7 +139,8 @@ internal sealed class FilterBar : UserControl
             return;
         }
 
-        var form = FilterForm.Create(rows, column, changing, _check, Accept, Close);
+        var form = FilterForm.Create(rows, column, changing, _check, Accept, Cancel);
+        _opener = _form.IsVisible ? _opener : FocusFinder.Current(this);
         _changing = changing;
         _form.Content = form;
         _form.IsVisible = true;
@@ -217,6 +222,18 @@ internal sealed class FilterBar : UserControl
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private void Apply(IReadOnlyList<FilterCondition> conditions) => _apply(conditions);
 
+    /// <summary>Closes the form without a change and returns the keyboard to where it was: the condition, a button or the rows.</summary>
+    private void Cancel()
+    {
+        var (index, opener) = (IndexOf(_conditions, _changing), _opener);
+        CloseForm();
+        var place = index < 0 ? opener : _chips.Children[index].FindDescendantOfType<Button>(false, static button => button.Content is TextBlock);
+        if (place is not { IsEffectivelyVisible: true, IsEffectivelyEnabled: true } || !place.Focus(NavigationMethod.Tab))
+        {
+            _leave();
+        }
+    }
+
     /// <summary>Closes the form and returns the keyboard to the rows.</summary>
     private void Close()
     {
@@ -228,6 +245,7 @@ internal sealed class FilterBar : UserControl
     private void CloseForm()
     {
         _changing = null;
+        _opener = null;
         _form.Content = null;
         _form.IsVisible = false;
         IsVisible = _chips.IsVisible;

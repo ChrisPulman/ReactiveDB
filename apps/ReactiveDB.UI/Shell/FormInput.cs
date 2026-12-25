@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using Avalonia.Automation;
 using Avalonia.Controls;
 using ReactiveDB.UI.Views;
 
@@ -26,6 +27,9 @@ internal sealed record FormInput(
     Action<IReadOnlyList<FormChoice>> Offer,
     TextBox? Box)
 {
+    /// <summary>Gets the sentence below the control, or null when the field has none.</summary>
+    internal TextBlock? Note { get; init; }
+
     /// <summary>Shows a suggestion unless the user has typed something else.</summary>
     /// <param name="text">Suggestion.</param>
     internal void Propose(string text)
@@ -39,6 +43,20 @@ internal sealed record FormInput(
 
         Box.Tag = text;
         Box.Text = text;
+    }
+
+    /// <summary>Shows the sentence that suits the other values.</summary>
+    /// <param name="text">Sentence, or an empty string for none.</param>
+    internal void Explain(string text)
+    {
+        if (Note is not { } note || note.Text == text)
+        {
+            return;
+        }
+
+        note.Text = text;
+        note.IsVisible = text.Length != 0;
+        AutomationProperties.SetHelpText(Editor!, text);
     }
 
     /// <summary>Finds the first problem of the value.</summary>

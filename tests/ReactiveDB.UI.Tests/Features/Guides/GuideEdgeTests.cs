@@ -34,6 +34,35 @@ public sealed class GuideEdgeTests
         INSERT INTO documents VALUES ('{"a":1}', 'x'), (NULL, 'y');
         """;
 
+    /// <summary>Pattern with a group that is not a part of the answer.</summary>
+    private const string Group = "(?:ann|bo)@";
+
+    /// <summary>Text found by the pattern with a group.</summary>
+    private const string GroupedName = "ann@";
+
+    /// <summary>Lists patterns for every available source that knows them.</summary>
+    /// <returns>Source, pattern and found text. An empty pattern stands for words with capital letters.</returns>
+    public static IEnumerable<(string Adapter, string Pattern, string Expected)> Patterns()
+    {
+        const string capitals = "SQL";
+        foreach (var adapter in GuideSources.All())
+        {
+            if (adapter is Servers.Sqlite)
+            {
+                continue;
+            }
+
+            yield return (adapter, string.Empty, capitals);
+            yield return (adapter, "[(]Oslo", "(Oslo");
+            yield return (adapter, "\\(Oslo\\)", "(Oslo)");
+            yield return adapter is Servers.MySql ? (adapter, Group, GroupedName) : (adapter, "([a-z]+)@", "ann");
+            if (adapter is Servers.PostgreSql)
+            {
+                yield return (adapter, Group, GroupedName);
+            }
+        }
+    }
+
     /// <summary>A word is found exactly as it is written, also with accents.</summary>
     /// <param name="adapter">Source.</param>
     /// <returns>Test completion.</returns>
@@ -66,19 +95,7 @@ public sealed class GuideEdgeTests
     /// <param name="expected">Found texts, or an empty string when the source does not know the pattern.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments(GuideSources.Native, "", "SQL")]
-    [Arguments(GuideSources.Native, "[(]Oslo", "(Oslo")]
-    [Arguments(GuideSources.Native, "\\(Oslo\\)", "(Oslo)")]
-    [Arguments(GuideSources.Native, "([a-z]+)@", "ann")]
-    [Arguments(Servers.PostgreSql, "", "SQL")]
-    [Arguments(Servers.PostgreSql, "[(]Oslo", "(Oslo")]
-    [Arguments(Servers.PostgreSql, "\\(Oslo\\)", "(Oslo)")]
-    [Arguments(Servers.PostgreSql, "([a-z]+)@", "ann")]
-    [Arguments(Servers.PostgreSql, "(?:ann|bo)@", "ann@")]
-    [Arguments(Servers.MySql, "", "SQL")]
-    [Arguments(Servers.MySql, "[(]Oslo", "(Oslo")]
-    [Arguments(Servers.MySql, "\\(Oslo\\)", "(Oslo)")]
-    [Arguments(Servers.MySql, "(?:ann|bo)@", "ann@")]
+    [MethodDataSource(typeof(GuideEdgeTests), nameof(Patterns))]
     public async Task PatternsAreExact(string adapter, string pattern, string expected)
     {
         await using var shop = await GuideShop.OpenAsync(adapter, Texts);
@@ -105,7 +122,33 @@ public sealed class GuideEdgeTests
     {
         await using var shop = await GuideShop.OpenAsync(GuideSources.Native, "CREATE TABLE bookings (id INTEGER PRIMARY KEY, room_id INTEGER, status VARCHAR(10), day DATE)");
         var script = await GuideAnswers.WriteAsync(shop, "subtotals", "table=bookings");
-        await Assert.That(script.Meaning).Contains("status and room_id");
+        await Assert.That(script.Meaning).Contains("status").And.DoesNotContain("room_id");
+    }
+
+    /// <summary>Calculated columns have headings in plain words in every source, also when the table has a column with that name.</summary>
+    /// <param name="adapter">Source.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [MethodDataSource(typeof(GuideSources), nameof(GuideSources.All))]
+    public async Task HeadingsAreWords(string adapter)
+    {
+        await using var shop = await GuideShop.OpenAsync(
+            adapter,
+            """
+            CREATE TABLE sales (id INTEGER PRIMARY KEY, quantity INTEGER); INSERT INTO sales VALUES (1, 4), (2, 6);
+            CREATE TABLE races (id INTEGER PRIMARY KEY, place VARCHAR(10), points INTEGER); INSERT INTO races VALUES (1, 'Oslo', 7), (2, 'Oslo', 9)
+            """);
+        await Assert.That(await HeadingsAsync("rank", "table=sales; order=quantity")).EndsWith("quantity|Place");
+        await Assert.That(await HeadingsAsync("compare-previous", "table=sales; value=quantity")).EndsWith("quantity|Previous value|Change|Change in percent");
+        await Assert.That(await HeadingsAsync("rank", "table=races; order=points")).EndsWith("points|Place_2");
+
+        async Task<string> HeadingsAsync(string task, string chosen)
+        {
+            var script = await GuideAnswers.WriteAsync(shop, task, chosen);
+            var result = await shop.Session.ExecuteAsync(script.Query, CancellationToken.None);
+            _ = await SessionReader.TextAsync(result.Rows!.Rows);
+            return string.Join('|', result.Rows.Columns.Current);
+        }
     }
 
     /// <summary>The limits of ranges have no rounding errors where the division by the number of ranges has none.</summary>

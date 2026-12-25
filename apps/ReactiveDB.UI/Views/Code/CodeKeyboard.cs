@@ -64,9 +64,9 @@ internal static class CodeKeyboard
         var keys = Hotkeys();
         (List<KeyGesture> Gestures, Action Run)[] commands =
         [
-            (keys.Copy, () => _ = editor.CopyAsync()),
-            (keys.Cut, () => _ = editor.CutAsync()),
-            (keys.Paste, () => _ = editor.PasteAsync()),
+            (keys.Copy, () => editor.CopyAsync().Watch()),
+            (keys.Cut, () => editor.CutAsync().Watch()),
+            (keys.Paste, () => editor.PasteAsync().Watch()),
             (keys.Undo, () => _ = editor.Buffer.Undo()),
             (keys.Redo, () => _ = editor.Buffer.Redo()),
             (keys.SelectAll, editor.SelectAll),

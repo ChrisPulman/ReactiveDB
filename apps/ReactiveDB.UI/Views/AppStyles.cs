@@ -3,9 +3,11 @@
 // See the LICENSE file in the project root for full license information.
 
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
+using Avalonia.Data;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Styling;
 
@@ -26,6 +28,9 @@ internal static class AppStyles
     /// <summary>State of a control that cannot be used.</summary>
     private const string Disabled = ":disabled";
 
+    /// <summary>Name of the text box inside a selection box that accepts typing.</summary>
+    private const string TypedChoice = "PART_EditableTextBox";
+
     /// <summary>Opacity of a destructive button under the pointer.</summary>
     private const double HoverOpacity = 0.85;
 
@@ -38,11 +43,8 @@ internal static class AppStyles
     /// <summary>Space around a row of a dense list.</summary>
     private static readonly Thickness DensePadding = new(4, 1);
 
-    /// <summary>Space around the text of a selection box. The theme has more below than above, so the text is higher than in a text box.</summary>
-    private static readonly Thickness ChoicePadding = new(12, 3, 0, 1);
-
-    /// <summary>Space around the text of a selection box that accepts typing.</summary>
-    private static readonly Thickness TypedChoicePadding = new(11, 2, 32, 2);
+    /// <summary>Space around the text of a selection box. Above and below it is as wide as the border of a text box, so that both texts are equally high.</summary>
+    private static readonly Thickness ChoicePadding = new(12, 1, 0, 1);
 
     /// <summary>Space around the text of a menu entry, which puts it in line with the separators. The compact theme leaves almost none.</summary>
     private static readonly Thickness MenuPadding = new(12, 4);
@@ -76,7 +78,18 @@ internal static class AppStyles
         },
 
         // The text box inside a selection box has a background of its own when it is disabled, which made the box much darker than the others.
-        Clear(static selector => selector.OfType<ComboBox>().Class(Disabled).Template().OfType<TextBox>().Name("PART_EditableTextBox").Template().OfType<Border>().Name("PART_BorderElement")),
+        Clear(static selector => selector.OfType<ComboBox>().Class(Disabled).Template().OfType<TextBox>().Name(TypedChoice).Template().OfType<Border>().Name("PART_BorderElement")),
+        new Style(static selector => selector.OfType<ComboBox>().PropertyEquals(ComboBox.IsEditableProperty, true).Template().OfType<TextBox>().Name(TypedChoice))
+        {
+            // The keyboard is in this text box, so screen readers need the name there too. The template puts the text at the top of a box with a fixed height.
+            Setters =
+            {
+                new Setter(AutomationProperties.NameProperty, new TemplateBinding(AutomationProperties.NameProperty)),
+                new Setter(AutomationProperties.HelpTextProperty, new TemplateBinding(AutomationProperties.HelpTextProperty)),
+                new Setter(Avalonia.Layout.Layoutable.VerticalAlignmentProperty, Avalonia.Layout.VerticalAlignment.Stretch),
+                new Setter(TextBox.VerticalContentAlignmentProperty, Avalonia.Layout.VerticalAlignment.Center),
+            },
+        },
         TipBeside(static selector => selector.Is<Button>(), PlacementMode.BottomEdgeAlignedLeft),
         TipBeside(static selector => selector.Is<ComboBox>(), PlacementMode.BottomEdgeAlignedLeft),
         TipBeside(static selector => selector.Is<TextBox>(), PlacementMode.BottomEdgeAlignedLeft),
@@ -90,11 +103,8 @@ internal static class AppStyles
 
     /// <summary>Puts the text of selection boxes at the height of the text in text boxes.</summary>
     /// <param name="resources">Resources of the application.</param>
-    internal static void AlignChoices(IResourceDictionary resources)
-    {
-        resources["ComboBoxPadding"] = ChoicePadding;
-        resources["ComboBoxEditableTextPadding"] = TypedChoicePadding;
-    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static void AlignChoices(IResourceDictionary resources) => resources["ComboBoxPadding"] = ChoicePadding;
 
     /// <summary>Shows tooltips beside a control. At the lower edge of the screen, a tooltip at the pointer moves over the control and takes the click that is meant for it.</summary>
     /// <param name="selector">Finds the controls.</param>

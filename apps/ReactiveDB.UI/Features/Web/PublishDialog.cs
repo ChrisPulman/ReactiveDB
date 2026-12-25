@@ -165,7 +165,7 @@ internal static class PublishDialog
             body.Children.Add(Build.Text("The signatures are left out, because they allow uploads. Readers of a private file need presigned addresses for reading."));
         }
 
-        var copy = Build.Action("Copy addresses", "Copy both addresses to the clipboard", () => _ = TopLevel.GetTopLevel(shell.Dialogs)?.Clipboard?.SetTextAsync(text));
+        var copy = Build.Action("Copy addresses", "Copy both addresses to the clipboard", () => TopLevel.GetTopLevel(shell.Dialogs)?.Clipboard?.SetTextAsync(text)?.Watch());
         return shell.Dialogs.ShowAsync("The file is published", body, null, null, new DialogOptions { StartsOnClose = true, Extra = [copy] });
     }
 }

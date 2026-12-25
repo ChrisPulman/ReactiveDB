@@ -24,6 +24,9 @@ internal sealed record CatalogItem(CatalogKind Kind, string Name, string? Schema
     /// <summary>Gets the number of rows from the catalog, or null when the source does not know it.</summary>
     internal long? Rows { get; init; }
 
+    /// <summary>Gets a value indicating whether the number of rows is an estimate of the server.</summary>
+    internal bool IsEstimate { get; init; }
+
     /// <summary>Gets a value indicating whether the entry belongs to a catalog that cannot be changed.</summary>
     internal bool IsReadOnly { get; init; }
 

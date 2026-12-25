@@ -38,12 +38,13 @@ internal static class NodeText
     /// <returns>Detail and row count.</returns>
     internal static string Detail(ExplorerNode node)
     {
-        if (node.Item is not { Rows: { } rows })
+        if (node.Item is not { Rows: { } count, IsEstimate: var isEstimate })
         {
             return node.Detail;
         }
 
-        return node.Detail.Length == 0 ? StatusText.Rows(rows) : $"{StatusText.Rows(rows)}, {node.Detail}";
+        var rows = isEstimate ? $"about {StatusText.Rows(count)}" : StatusText.Rows(count);
+        return node.Detail.Length == 0 ? rows : $"{rows}, {node.Detail}";
     }
 
     /// <summary>Lists the facts about a column.</summary>

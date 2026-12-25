@@ -11,13 +11,13 @@ internal static class LinkedPath
     private const int MaximumLinks = 40;
 
     /// <summary>Follows every link in a path.</summary>
-    /// <param name="path">Full path.</param>
+    /// <param name="path">Full path, on Windows with either separator.</param>
     /// <returns>The real path. It is unchanged when it has no links or when one of them cannot be read.</returns>
     internal static string Resolve(string path)
     {
         try
         {
-            var full = Path.TrimEndingDirectorySeparator(path);
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
             for (var count = 0; count < MaximumLinks; count++)
             {
                 if (Follow(full) is not { } next)

@@ -49,8 +49,8 @@ internal sealed class ConnectForm : IDisposable
         _start = start;
         _test = Build.Action(TestText, "Connect once and tell whether it works", () => _ = TestAsync());
         var buttons = Build.Row(
-            Build.Action("Paste connection string", "Fill the form from a connection string on the clipboard", () => _ = PasteAsync()),
-            Build.Action("Copy connection string", "Copy the settings for another program, without the password", () => _ = CopyAsync()));
+            Build.Action("Paste connection string", "Fill the form from a connection string on the clipboard", () => PasteAsync().Watch()),
+            Build.Action("Copy connection string", "Copy the settings for another program, without the password", () => CopyAsync().Watch()));
         _view = ConnectView.Create(CreateForm(start), buttons);
         _view.ShowResult(start.Failure, true);
     }
@@ -99,8 +99,12 @@ internal sealed class ConnectForm : IDisposable
     /// <summary>Creates a form.</summary>
     /// <param name="start">First values.</param>
     /// <returns>The form.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private FormView CreateForm(ConnectStart start) => FormView.Create(new(string.Empty, string.Empty, ConnectFields.Create(start, _vault)), _shell.Files, null);
+    private FormView CreateForm(ConnectStart start)
+    {
+        var form = FormView.Create(new(string.Empty, string.Empty, ConnectFields.Create(start, _vault)), _shell.Files, null);
+        form.Corrected = _shell.Dialogs.ClearFailure;
+        return form;
+    }
 
     /// <summary>Connects once, or stops a running test.</summary>
     /// <returns>Completion of the test.</returns>

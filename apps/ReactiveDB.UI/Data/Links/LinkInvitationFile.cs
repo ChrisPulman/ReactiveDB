@@ -119,7 +119,7 @@ internal static class LinkInvitationFile
         var file = information.Length > MaximumSize ? [] : File.ReadAllBytes(path);
         if (file.Length <= start + TagSize || !file.AsSpan().StartsWith(Mark))
         {
-            throw new InvalidDataException($"'{information.Name}' is not an invitation that this version can read. Ask the owner of the database for a new one.");
+            throw Unreadable(information);
         }
 
         var key = Derive(password, file.AsSpan(Mark.Length, SaltSize));
@@ -128,7 +128,11 @@ internal static class LinkInvitationFile
         {
             using var cipher = new AesGcm(key, TagSize);
             cipher.Decrypt(file.AsSpan(Mark.Length + SaltSize, NonceSize), file.AsSpan(start + TagSize), file.AsSpan(start, TagSize), content, Mark);
-            return JsonSerializer.Deserialize(content, LinkFileJson.Default.LinkInvitation)!;
+            return JsonSerializer.Deserialize(content, LinkFileJson.Default.LinkInvitation) is { IsComplete: true } invitation ? invitation : throw Unreadable(information);
+        }
+        catch (JsonException error)
+        {
+            throw Unreadable(information, error);
         }
         catch (AuthenticationTagMismatchException error)
         {
@@ -140,6 +144,13 @@ internal static class LinkInvitationFile
             CryptographicOperations.ZeroMemory(content);
         }
     }
+
+    /// <summary>Describes a file with other contents.</summary>
+    /// <param name="file">File.</param>
+    /// <param name="cause">Cause, or null.</param>
+    /// <returns>The error.</returns>
+    private static InvalidDataException Unreadable(FileInfo file, Exception? cause = null) =>
+        new($"'{file.Name}' is not an invitation that this version can read. Ask the owner of the database for a new one.", cause);
 
     /// <summary>Derives the encryption key.</summary>
     /// <param name="password">Password. Spaces around it come from copying and are ignored.</param>

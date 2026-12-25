@@ -43,9 +43,9 @@ internal static class MySqlQueries
             FROM information_schema.SYSTEM_VARIABLES WHERE VARIABLE_SCOPE <> 'SESSION ONLY' ORDER BY 1
             """,
             new(AdminNames.Name),
-            new(AdminNames.Value),
+            new(AdminNames.Value, AdminFormat.Id),
             new("Changed", AdminFormat.YesNo),
-            new(AdminNames.Default),
+            new(AdminNames.Default, AdminFormat.Id),
             new(AdminNames.Description),
             new("Changed by")),
         Waits(
@@ -63,7 +63,7 @@ internal static class MySqlQueries
         new(
             "SELECT VARIABLE_NAME, VARIABLE_VALUE FROM performance_schema.global_variables ORDER BY 1",
             new(AdminNames.Name),
-            new(AdminNames.Value)),
+            new(AdminNames.Value, AdminFormat.Id)),
         Waits("SELECT waiting_pid, blocking_pid, wait_started, waiting_query, blocking_query, CONCAT(locked_table, ' ', waiting_lock_mode) FROM sys.innodb_lock_waits ORDER BY 3"));
 
     /// <summary>Creates the query for waiting sessions.</summary>
@@ -71,8 +71,8 @@ internal static class MySqlQueries
     /// <returns>The query with its titles.</returns>
     private static AdminQuery Waits(string sql) => new(
         sql,
-        new(AdminNames.Session),
-        new(AdminNames.BlockedBy),
+        new(AdminNames.Session, AdminFormat.Id),
+        new(AdminNames.BlockedBy, AdminFormat.Id),
         new("Waiting since", AdminFormat.Time),
         new(AdminNames.Statement),
         new("Statement of the other session"),
@@ -120,7 +120,7 @@ internal static class MySqlQueries
         SELECT ID, USER, DB, COMMAND, CASE WHEN COMMAND = 'Sleep' THEN NULL ELSE TIME END, LEFT(INFO, 4000), STATE, HOST, TIME
         FROM information_schema.PROCESSLIST WHERE ID <> CONNECTION_ID() ORDER BY COMMAND IN ('Sleep', 'Daemon'), TIME DESC
         """,
-        new(AdminNames.Session),
+        new(AdminNames.Session, AdminFormat.Id),
         new(AdminNames.User),
         new(AdminNames.Database),
         new(AdminNames.State),

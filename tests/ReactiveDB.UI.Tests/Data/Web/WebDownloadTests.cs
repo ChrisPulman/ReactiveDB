@@ -16,6 +16,9 @@ public sealed class WebDownloadTests
     /// <summary>Local file.</summary>
     private const string Local = "sales.csv";
 
+    /// <summary>Text of a small file.</summary>
+    private const string Text = "id\n1\n";
+
     /// <summary>Accepted size.</summary>
     private const long Limit = 1L << 30;
 
@@ -62,9 +65,9 @@ public sealed class WebDownloadTests
     {
         using var directory = new TemporaryDirectory();
         await using var server = new WebServer { SendsParts = false };
-        await SaveAsync(Source(server.Add(Remote, "id\n1\n")), directory.File(Local));
+        await SaveAsync(Source(server.Add(Remote, Text)), directory.File(Local));
         await SaveAsync(Source(server.Add("/empty.csv", string.Empty)), directory.File("empty.csv"));
-        await Assert.That(await File.ReadAllTextAsync(directory.File(Local))).IsEqualTo("id\n1\n");
+        await Assert.That(await File.ReadAllTextAsync(directory.File(Local))).IsEqualTo(Text);
         await Assert.That(new FileInfo(directory.File("empty.csv")).Length).IsEqualTo(0);
     }
 
@@ -86,7 +89,7 @@ public sealed class WebDownloadTests
                 _ = server.Add(Remote, Content(length));
             }
         });
-        await Assert.That(await FailureAsync(web, directory, log)).StartsWith("The file on the server was changed while it was downloaded. Nothing was stored.");
+        await Assert.That(await FailureAsync(web, directory, log)).StartsWith("sales.csv was not downloaded. The file on the server was changed while it was downloaded. Nothing was stored.");
     }
 
     /// <summary>A short interruption does not end the download.</summary>
@@ -114,7 +117,7 @@ public sealed class WebDownloadTests
         var count = 0;
         server.Before = _ => Interlocked.Increment(ref count) > FirstRequests ? throw new IOException() : Task.CompletedTask;
         var message = await FailureAsync(web, directory);
-        await Assert.That(message).StartsWith("The download stopped at 1 MiB of 8.6 MiB.");
+        await Assert.That(message).StartsWith("sales.csv was not downloaded. The download stopped at 1 MiB of 8.6 MiB.");
         await Assert.That(message).Contains("127.0.0.1 cannot be reached");
     }
 
@@ -243,7 +246,32 @@ public sealed class WebDownloadTests
     {
         using var directory = new TemporaryDirectory();
         await using var server = new WebServer();
-        await Assert.That(await FailureAsync(Source(server.Add(Remote, "\uFEFF\n<!DOCTYPE html><html></html>")), directory)).StartsWith("This is the address of a web page");
+        var message = await FailureAsync(Source(server.Add(Remote, "\uFEFF\n<!DOCTYPE html><html></html>")), directory);
+        await Assert.That(message).StartsWith("sales.csv was not downloaded. This is the address of a web page");
+    }
+
+    /// <summary>A download that replaces a private file through a link keeps the link and the rights.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ReplacedFilesKeepTheirRights()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        const UnixFileMode rights = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        using var directory = new TemporaryDirectory();
+        await using var server = new WebServer();
+        var (file, link) = (directory.File("private.csv"), directory.File(Local));
+        await File.WriteAllTextAsync(file, "old");
+        File.SetUnixFileMode(file, rights);
+        _ = File.CreateSymbolicLink(link, file);
+        var web = Source(server.Add(Remote, Text));
+        await WebDownload.SaveAsync(web, await web.OpenAsync(CancellationToken.None), link, true, new WorkLog(), CancellationToken.None);
+        await Assert.That(new FileInfo(link).LinkTarget).IsEqualTo(file);
+        await Assert.That(await File.ReadAllTextAsync(file)).IsEqualTo(Text);
+        await Assert.That(File.GetUnixFileMode(file)).IsEqualTo(rights);
     }
 
     /// <summary>A published file opens with its manifest, and a wrong manifest is explained.</summary>

@@ -13,9 +13,14 @@ internal static class SqlMarkers
 {
     /// <summary>Lists the parameters that a script needs.</summary>
     /// <param name="sql">Script or statement.</param>
-    /// <returns>Names without the leading character, in order of appearance. Question marks are numbered from 1.</returns>
+    /// <returns>Names without the leading character, in order of appearance. Question marks are numbered from 1. PREPARE needs none, because EXECUTE gives the values.</returns>
     internal static IReadOnlyList<string> Find(string sql)
     {
+        if (NativeStatement.StartsWith(sql, "PREPARE"))
+        {
+            return [];
+        }
+
         var names = new List<string>();
         var position = 0;
         var words = new SqlWords(sql, '?');

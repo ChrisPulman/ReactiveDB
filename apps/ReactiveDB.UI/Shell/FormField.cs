@@ -13,6 +13,9 @@ internal sealed record FormField(FieldKind Kind, string Id, string Label)
     /// <summary>Gets one sentence below the input.</summary>
     internal string Help { get; init; } = string.Empty;
 
+    /// <summary>Gets a function that writes the sentence below the input from other values, or null when it is always <see cref="Help"/>.</summary>
+    internal Func<FormValues, string>? Hint { get; init; }
+
     /// <summary>Gets an example shown in an empty input.</summary>
     internal string Placeholder { get; init; } = string.Empty;
 

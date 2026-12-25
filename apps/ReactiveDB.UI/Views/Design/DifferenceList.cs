@@ -10,6 +10,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.VisualTree;
+using ReactiveDB.UI.Data;
 using ReactiveDB.UI.State.Design;
 
 namespace ReactiveDB.UI.Views.Design;
@@ -76,6 +77,12 @@ internal sealed class DifferenceList : UserControl
     /// <param name="differences">Differences.</param>
     internal void Show(IReadOnlyList<StructureDifference> differences)
     {
+        var choices = new Dictionary<(CatalogKind Kind, string? Schema, string Name, DifferenceKind Difference), bool>();
+        foreach (var row in _rows)
+        {
+            _ = row.Difference.CanChange && choices.TryAdd(KeyOf(row.Difference), row.IsChosen);
+        }
+
         _rows.Clear();
         var hasSchemas = false;
         foreach (var difference in differences)
@@ -85,7 +92,9 @@ internal sealed class DifferenceList : UserControl
 
         foreach (var difference in differences)
         {
-            _rows.Add(new(difference, hasSchemas ? PartText.Name(difference.Item, null) : difference.Item.Name));
+            var row = new DifferenceRow(difference, hasSchemas ? PartText.Name(difference.Item, null) : difference.Item.Name);
+            row.IsChosen = choices.TryGetValue(KeyOf(difference), out var isChosen) ? isChosen && difference.CanChange : row.IsChosen;
+            _rows.Add(row);
         }
 
         ShowRows();
@@ -124,6 +133,13 @@ internal sealed class DifferenceList : UserControl
 
         _ = _list.ContainerFromIndex(Math.Max(0, _list.SelectedIndex))?.Focus() ?? _list.Focus();
     }
+
+    /// <summary>Gets what identifies a difference in another comparison of the same structures. A table that has to be deleted now is not the one that was missing before.</summary>
+    /// <param name="difference">Difference.</param>
+    /// <returns>The key.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static (CatalogKind Kind, string? Schema, string Name, DifferenceKind Difference) KeyOf(StructureDifference difference) =>
+        (difference.Item.Kind, difference.Item.Schema, difference.Item.Name, difference.Kind);
 
     /// <summary>Creates a mark with the kind of difference.</summary>
     /// <param name="row">Row.</param>

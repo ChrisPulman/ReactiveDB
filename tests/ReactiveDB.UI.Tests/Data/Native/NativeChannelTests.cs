@@ -129,6 +129,25 @@ public sealed class NativeChannelTests
         await Assert.That(await ScriptReader.RunAsync(channel, sql)).IsEqualTo(expected);
     }
 
+    /// <summary>Parameters of a prepared statement receive their values from EXECUTE, which can use the parameters of the script.</summary>
+    /// <param name="prepared">Statement to prepare.</param>
+    /// <param name="expected">Outcome.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("SELECT id, $1 AS v FROM d WHERE body = $2", "1|5")]
+    [Arguments("UPDATE d SET id = $1 WHERE body = $2", "affected 1")]
+    public async Task PreparedParametersComeFromTheCall(string prepared, string expected)
+    {
+        const string call = "EXECUTE q(5, $text)";
+        await using var session = SourceFactory.CreateMemory(1);
+        await using var channel = session.OpenChannel();
+        _ = await ScriptReader.RunAsync(channel, "CREATE TABLE d (id INTEGER PRIMARY KEY, body VARCHAR); INSERT INTO d VALUES (1, 'one')");
+        var options = ExecutionOptions.Everything with { Parameters = new Dictionary<string, object?> { ["text"] = "one" } };
+        await Assert.That(await ScriptReader.RunAsync(channel, $"PREPARE q AS {prepared}; {call}", options)).IsEqualTo($"affected 0{ScriptReader.Separator}{expected}");
+        _ = await ScriptReader.RunAsync(channel, "UPDATE d SET id = 1; BEGIN");
+        await Assert.That(await ScriptReader.RunAsync(channel, call, options)).IsEqualTo(expected);
+    }
+
     /// <summary>A transaction without an end stays open for this editor, holds other writers off and explains itself.</summary>
     /// <returns>Test completion.</returns>
     [Test]

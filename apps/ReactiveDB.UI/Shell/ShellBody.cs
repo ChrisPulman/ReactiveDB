@@ -85,7 +85,7 @@ internal sealed class ShellBody : UserControl, IDisposable
         _ = Build.Paint(body._side, Border.BorderBrushProperty, Palette.Border);
         _ = Build.Paint(body._splitter, BackgroundProperty, Palette.Line);
         _ = Build.Paint(body._shade, Panel.BackgroundProperty, Palette.Scrim);
-        AutomationProperties.SetName(body._splitter, "Width of the data sources");
+        AutomationProperties.SetName(body._splitter, "Width of the explorer");
         body._shade.PointerPressed += (_, _) => body.CloseFlyout();
         body._splitter.DragCompleted += (_, _) => body.StoreWidth();
         body._splitter.KeyUp += (_, _) => body.StoreWidth();

@@ -40,6 +40,9 @@ public sealed class ResultViewTests
     /// <summary>Command that sorts with the largest value first.</summary>
     private const string Descending = "Sort descending";
 
+    /// <summary>Number of rows whose sorting is noted.</summary>
+    private const int ManyRows = 60_000;
+
     /// <summary>The menu of a column name sorts the shown rows without running the query again, and the order stays when the same query runs again.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -68,6 +71,25 @@ public sealed class ResultViewTests
         await window.ExecuteAsync(Other);
         await Assert.That(Names(window)).IsEqualTo(QueryOrder);
         await Assert.That(grid.Sorts.Count).IsEqualTo(0);
+    });
+
+    /// <summary>A sorting that can take seconds says so, and the note goes away when it ends or when the rows are replaced.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task NotesALongSort() => EditorWindow.RunAsync(static sql => [new(sql, new(Named(), ManyAsync()), 0)], static async window =>
+    {
+        window.Editor.RowLimit = 0;
+        await window.ExecuteAsync(Read);
+        Choose(window, Descending, 0);
+        await Assert.That(window.Latest).IsEqualTo($"Sorting {ManyRows:N0} rows…");
+        await Interface.UntilAsync(() => window.Editor.Results.Grid.Sorts.Count == 1);
+        await Assert.That(window.Latest).IsEmpty();
+
+        Choose(window, Ascending, 1);
+        await Assert.That(window.Latest).IsNotEmpty();
+        await window.ExecuteAsync(Other);
+        await Interface.UntilAsync(() => window.Latest.Length == 0);
     });
 
     /// <summary>Rows that arrive do not move when the query ends, and the earlier results look out of date while nothing arrives.</summary>
@@ -149,6 +171,17 @@ public sealed class ResultViewTests
         await first;
         yield return [1, "a"];
         await last;
+    }
+
+    /// <summary>Returns many rows.</summary>
+    /// <returns>The rows.</returns>
+    private static async IAsyncEnumerable<object?[]> ManyAsync()
+    {
+        await Task.CompletedTask;
+        for (var row = 0; row < ManyRows; row++)
+        {
+            yield return [row, "a"];
+        }
     }
 
     /// <summary>Uses a command of a column name.</summary>

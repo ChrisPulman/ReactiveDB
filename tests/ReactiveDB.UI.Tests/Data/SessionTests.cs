@@ -94,6 +94,20 @@ public sealed class SessionTests
         await Assert.That(changed.Task.IsCompletedSuccessfully).IsTrue();
     }
 
+    /// <summary>Opening a database reports no change, so that live results do not run twice.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ReportsOnlyChanges()
+    {
+        await using var session = SourceFactory.CreateMemory(1);
+        var reported = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var subscription = session.Changes!.Subscribe(new ActionObserver(version => _ = reported.TrySetResult(version)));
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        await Assert.That(reported.Task.IsCompleted).IsFalse();
+        _ = await SessionReader.TextAsync(session, Setup);
+        await Assert.That(await reported.Task.WaitAsync(TimeSpan.FromMinutes(1))).IsGreaterThan(0);
+    }
+
     /// <summary>SQLite databases are created, browsed, changed and read.</summary>
     /// <returns>Test completion.</returns>
     [Test]

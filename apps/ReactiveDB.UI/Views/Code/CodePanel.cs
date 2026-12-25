@@ -112,7 +112,7 @@ internal sealed class CodePanel : UserControl, IDisposable
         var command = zoom && (e.KeyModifiers & KeyModifiers.Shift) == 0;
         Action? action = e.Key switch
         {
-            Key.F3 => () => _ = _find.FindAsync((e.KeyModifiers & KeyModifiers.Shift) == 0),
+            Key.F3 => () => _find.FindAsync((e.KeyModifiers & KeyModifiers.Shift) == 0).Watch(),
             Key.F when command => () => ShowFind(false),
             Key.H when command => () => ShowFind(true),
             Key.G when command => ShowGoTo,
@@ -152,9 +152,9 @@ internal sealed class CodePanel : UserControl, IDisposable
         var buffer = Editor.Buffer;
         items.AddRange(
         [
-            Command("Cut", new(Key.X, KeyModifiers.Control), () => _ = Editor.CutAsync()),
-            Command("Copy", new(Key.C, KeyModifiers.Control), () => _ = Editor.CopyAsync()),
-            Command("Paste", new(Key.V, KeyModifiers.Control), () => _ = Editor.PasteAsync()),
+            Command("Cut", new(Key.X, KeyModifiers.Control), () => Editor.CutAsync().Watch()),
+            Command("Copy", new(Key.C, KeyModifiers.Control), () => Editor.CopyAsync().Watch()),
+            Command("Paste", new(Key.V, KeyModifiers.Control), () => Editor.PasteAsync().Watch()),
             Command("Select all", new(Key.A, KeyModifiers.Control), Editor.SelectAll),
             new Separator(),
             Command("Undo", new(Key.Z, KeyModifiers.Control), () => _ = buffer.Undo(), buffer.CanUndo),

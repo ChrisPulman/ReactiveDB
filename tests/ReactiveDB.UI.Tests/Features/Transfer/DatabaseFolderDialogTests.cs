@@ -42,9 +42,8 @@ public sealed class DatabaseFolderDialogTests
     /// <returns>Completion of the test.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task DatabaseIsExportedAndImported() => Interface.RunAsync(static async view =>
+    public Task DatabaseIsExportedAndImported() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var shell = view.Shell;
         var source = SourceFactory.CreateMemory(1);
         _ = await source.ExecuteAsync(PricesSql, CancellationToken.None);
@@ -93,9 +92,8 @@ public sealed class DatabaseFolderDialogTests
     /// <returns>Completion of the test.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task DestinationIsChosen() => Interface.RunAsync(static async view =>
+    public Task DestinationIsChosen() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        using var directory = new TemporaryDirectory();
         var shell = view.Shell;
         var source = SourceFactory.CreateMemory(1);
         _ = await source.ExecuteAsync(PricesSql, CancellationToken.None);

@@ -20,7 +20,7 @@ public sealed class EditorCommandsTests
         await Views.Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen && window.Shows("Functions of "));
         var search = Views.Interface.Find<TextBox>(window.Shell.Dialogs);
         var open = Views.Interface.Find<Button>(window.Shell.Dialogs, static button => button.Content is "Open example");
-        search.Text = "kurtosis_pop";
+        search.Text = "current_query_id";
         await Views.Interface.UntilAsync(() => window.Shows("1 function"));
         await Assert.That(open.IsEnabled).IsTrue();
         search.Text = "enum_range_boundary";

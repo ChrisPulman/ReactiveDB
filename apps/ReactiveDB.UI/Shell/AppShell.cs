@@ -54,6 +54,9 @@ internal sealed class AppShell : IAsyncDisposable
     /// <summary>Gets the open sources.</summary>
     internal SourceList Sources => field ??= new(this);
 
+    /// <summary>Gets the watcher of the files of the open databases.</summary>
+    internal MissingFiles MissingFiles => field ??= MissingFiles.Watch(this, Pages.Notice);
+
     /// <summary>Gets the commands.</summary>
     internal CommandList Commands => field ??= new(this);
 
@@ -163,6 +166,7 @@ internal sealed class AppShell : IAsyncDisposable
         explorer.DragText = static node => Names.Of(node.Session, node.Item);
         _ = explorer.Activated.Subscribe(node => _ = shell.OpenAsync(node.Session, node.Item)).DisposeWith(shell._owned);
         _ = shell.Pages.Activated.Subscribe(shell.OnActivated).DisposeWith(shell._owned);
+        _ = shell.MissingFiles.DisposeWith(shell._owned);
         return shell;
     }
 
@@ -290,6 +294,7 @@ internal sealed class AppShell : IAsyncDisposable
     private void OnActivated(IPage? page)
     {
         UsesExplorer = page is null;
+        MissingFiles.Show();
         if (page is { Session: { } session })
         {
             Explorer.Select(session, page.Item);

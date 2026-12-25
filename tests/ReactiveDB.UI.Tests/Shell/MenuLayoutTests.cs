@@ -5,6 +5,7 @@
 using Avalonia.Controls;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.Tests.Views;
+using ReactiveDB.UI.Views;
 
 namespace ReactiveDB.UI.Tests.Shell;
 
@@ -66,6 +67,21 @@ public sealed class MenuLayoutTests
         var item = (MenuItem)items.Find(static item => item is MenuItem { Header: string text } && text.StartsWith("Undo", StringComparison.Ordinal))!;
         await Assert.That(item.Header as string).IsEqualTo("Undo: UPDATE products SET unit__price = 1…");
         await Assert.That(ToolTip.GetTip(item) as string).IsEqualTo($"{title}{Environment.NewLine}Explanation");
+    });
+
+    /// <summary>A long source keeps its end, because two servers can differ only in the port or the user.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LongSourcesKeepTheirEnd() => Interface.RunAsync(static async view =>
+    {
+        const string title = "PostgreSQL · ware_house, db.example.com:5433, reports";
+        var commands = view.Shell.Commands;
+        commands.AddEntries(CommandPlaces.OpenMenu, static () => [new(title, string.Empty, Icons.Server, static () => Task.CompletedTask)]);
+        var items = commands.Menu(CommandPlaces.OpenMenu, view.Shell.Target);
+        var item = (MenuItem)items.Find(static item => item is MenuItem { Header: string text } && text.StartsWith("PostgreSQL", StringComparison.Ordinal))!;
+        await Assert.That(item.Header as string).IsEqualTo("PostgreSQL · ware__ho…le.com:5433, reports");
+        await Assert.That(ToolTip.GetTip(item) as string).IsEqualTo(title);
     });
 
     /// <summary>Creates commands of a group.</summary>

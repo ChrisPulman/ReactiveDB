@@ -12,6 +12,9 @@ internal static class CatalogEntries
     /// <summary>Subtype of a table that a .NET application created without SQL.</summary>
     internal const string ApplicationTable = "APPLICATION TABLE";
 
+    /// <summary>Subtype of a PostgreSQL view that keeps its rows until the next refresh.</summary>
+    internal const string StoredView = "MATERIALIZED VIEW";
+
     /// <summary>Explains why a view has no columns or types.</summary>
     internal const string BrokenView = "This view cannot be read. It may refer to a table or column that no longer exists.";
 

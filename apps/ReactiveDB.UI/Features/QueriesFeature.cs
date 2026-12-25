@@ -37,9 +37,9 @@ internal static class QueriesFeature
         shell.Commands.AddEntries(CommandPlaces.SourceMenu, saved.Entries);
         shell.Commands.AddShortcuts(
             new(CommandGroup.Query, "F5", "Run the selection or the whole script"),
-            new(CommandGroup.Query, "Ctrl+Enter", "Run the selection or the statement at the caret"),
+            new(CommandGroup.Query, "Ctrl+Enter", "Run the selection or the statement at the cursor"),
             new(CommandGroup.Query, "Ctrl+Space", "Propose names and words"),
-            new(CommandGroup.Query, "Ctrl+Shift+Space", "Show the arguments of the function at the caret"),
+            new(CommandGroup.Query, "Ctrl+Shift+Space", "Show the arguments of the function at the cursor"),
             new(CommandGroup.Query, "Esc", "Cancel the running query"),
             new(CommandGroup.Query, "Ctrl+F or Ctrl+H", "Find or replace text, also with regular expressions"),
             new(CommandGroup.Query, "F3 or Shift+F3", "Find the next or previous place"),
@@ -81,7 +81,7 @@ internal static class QueriesFeature
         },
         new AppCommand("insert-name", "Insert name into the editor", CommandGroup.Names, static target => (target.Page as QueryPage)!.Insert(Names.Of(target.Source, target.Item)))
         {
-            Tip = "Write the name where the caret is. You can also drag the entry into the editor",
+            Tip = "Write the name where the cursor is. You can also drag the entry into the editor",
             NeedsSource = true,
             Applies = static target => target is { Item: not null, Page: QueryPage },
             Places = CommandPlaces.RelationMenu | CommandPlaces.ColumnMenu | CommandPlaces.RoutineMenu,

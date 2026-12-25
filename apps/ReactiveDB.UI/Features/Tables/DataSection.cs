@@ -23,6 +23,9 @@ namespace ReactiveDB.UI.Features.Tables;
 /// <summary>Shows the rows of a table or view, with filters, order, search and changes. Only the visible part of the table is in memory.</summary>
 internal sealed class DataSection : ISection, IRowsOwner
 {
+    /// <summary>Tells that the rows cannot be read again because of unsaved changes.</summary>
+    private const string NewStructure = "The structure of this table changed. Save or discard your changes, and then refresh again.";
+
     /// <summary>Time without typing before the search starts.</summary>
     private static readonly TimeSpan FindDelay = TimeSpan.FromMilliseconds(300);
 
@@ -273,7 +276,13 @@ internal sealed class DataSection : ISection, IRowsOwner
     public bool HandleKey(Key key, KeyModifiers modifiers)
     {
         var shell = _context.Shell;
-        if (TableKeys.Find(key, modifiers, FocusFinder.Current(_view) is TextBox) is not { } id || shell.Commands.Find(id) is not { } command || !command.IsReady(Target))
+        if (TableKeys.Find(key, modifiers, FocusFinder.Current(_view) is TextBox) is not { } id || shell.Commands.Find(id) is not { } command)
+        {
+            return false;
+        }
+
+        // Without changes, the keys that save a query elsewhere must not ask for an editor.
+        if (id != TableCommandIds.Save && !command.IsReady(Target))
         {
             return false;
         }
@@ -339,7 +348,7 @@ internal sealed class DataSection : ISection, IRowsOwner
 
         if (rows.HasChanges)
         {
-            _context.Shell.Work.Report("The structure of this table changed. Save or discard your changes, and then refresh again.");
+            _context.Shell.Work.Report(NewStructure);
             return;
         }
 
@@ -681,6 +690,16 @@ internal sealed class DataSection : ISection, IRowsOwner
             if (opening.IsCancellationRequested)
             {
                 await rows.DisposeAsync();
+                return;
+            }
+
+            if (IsChanged)
+            {
+                // The user has changed a value since the rows were asked for. The earlier rows stay until it is saved or discarded.
+                await rows.DisposeAsync();
+                (_isStale, _version) = (true, null);
+                _context.Shell.Work.Report(NewStructure);
+                Status.Update();
                 return;
             }
 
@@ -1197,7 +1216,9 @@ internal sealed class DataSection : ISection, IRowsOwner
         }
 
         var cell = Grid.Current;
-        _edits.ShowError(cell is { } current ? rows.Edits?.Error(current.Row, current.Column) : null);
+
+        // The form shows the mistake below its value.
+        _edits.ShowError(cell is { } current && !_view.ShowsForm ? rows.Edits?.Error(current.Row, current.Column) : null);
         if (_view.ShowsForm)
         {
             _view.Form.Show(rows, Grid.Columns.Order, cell?.Row ?? -1);

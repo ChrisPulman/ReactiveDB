@@ -60,6 +60,11 @@ public sealed class DialogTests
         var answer = view.Shell.Dialogs.ConfirmAsync("Discard memory 1?", "It is not saved.", "Discard memory 1", true);
         Interface.Press(view, PhysicalKey.Enter);
         await Assert.That(await answer).IsFalse();
+
+        // The key that runs a script must not answer the question about that script when it is pressed twice.
+        answer = view.Shell.Dialogs.ConfirmAsync("Discard memory 1?", "It is not saved.", "Discard memory 1", true);
+        Interface.Press(view, PhysicalKey.Enter, RawInputModifiers.Control);
+        await Assert.That(await answer).IsFalse();
     });
 
     /// <summary>A long name in the action is cut, so that both buttons stay inside the dialog.</summary>

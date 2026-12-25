@@ -79,7 +79,7 @@ internal static class LakeDialogs
             },
         ])
         {
-            Text = "The state becomes another entry in the list. The table itself does not change.",
+            Text = "The state becomes another entry in the explorer. The table itself does not change.",
             Submit = async (values, _, token) => chosen = await FindAsync(relation.Origin, values, token).ConfigureAwait(false),
         };
         if (await FormDialog.ShowAsync(target.Shell, spec) is not null)
@@ -110,7 +110,7 @@ internal static class LakeDialogs
             FormField.Choice(Newer, "Second version", states) with { Default = states[0].Value },
         ])
         {
-            Text = "Both versions become entries in the list. If the table has no key, you choose next which columns identify a row.",
+            Text = "Both versions become entries in the explorer. If the table has no key, you choose next which columns identify a row.",
             Validate = static values => Equals(values[Older], values[Newer]) ? "Choose two different versions." : null,
         };
         if (await FormDialog.ShowAsync(target.Shell, spec) is not { } answer)

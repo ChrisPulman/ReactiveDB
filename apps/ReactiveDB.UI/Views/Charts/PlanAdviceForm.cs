@@ -6,6 +6,7 @@ using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Charts.Plans;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Shell;
+using ReactiveDB.UI.State.Design;
 
 namespace ReactiveDB.UI.Views.Charts;
 
@@ -15,9 +16,6 @@ internal static class PlanAdviceForm
     /// <summary>Field with the name of the index.</summary>
     private const string NameField = "name";
 
-    /// <summary>Longest name that every source accepts.</summary>
-    private const int LongestName = 60;
-
     /// <summary>Describes the dialog for a new index.</summary>
     /// <param name="session">Source.</param>
     /// <param name="advice">Table and columns.</param>
@@ -25,8 +23,7 @@ internal static class PlanAdviceForm
     internal static FormSpec Index(IDataSession session, PlanAdvice advice)
     {
         var table = advice.Table.Item.Name;
-        var name = $"{table}_{string.Join('_', advice.Columns)}_index".ToLowerInvariant();
-        var field = FormField.Text(NameField, "Index name", name.Length > LongestName ? name[..LongestName] : name) with { IsRequired = true, Validate = Problem };
+        var field = FormField.Text(NameField, "Index name", DesignNames.Index(advice.Table, advice.Columns)) with { IsRequired = true, Validate = Problem };
         return new($"Create an index on {table}", "Create index", [field])
         {
             Text = $"The index contains {string.Join(", ", advice.Columns)}. It can make this search faster, needs space and slows down changes of the table a little.",

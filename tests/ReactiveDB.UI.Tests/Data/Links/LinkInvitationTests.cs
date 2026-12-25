@@ -14,6 +14,9 @@ public sealed class LinkInvitationTests
     /// <summary>Password of the test files.</summary>
     private const string Password = "long enough";
 
+    /// <summary>Address of the test server.</summary>
+    private const string Address = "127.0.0.1";
+
     /// <summary>Validity of the test client in days.</summary>
     private const int ClientDays = 30;
 
@@ -36,7 +39,7 @@ public sealed class LinkInvitationTests
             var invitation = new LinkInvitation(
                 "Shop",
                 client.Name,
-                ["127.0.0.1"],
+                [Address],
                 fixture.Host.Port,
                 LinkAddresses.Localhost,
                 "AB",
@@ -61,6 +64,52 @@ public sealed class LinkInvitationTests
         await File.WriteAllTextAsync(path, "something else");
         await Assert.That(() => LinkInvitationFile.Read(path, Password)).Throws<InvalidDataException>().WithMessageContaining("not an invitation");
         await Assert.That(() => LinkInvitationFile.Read(directory.File("none"), Password)).Throws<FileNotFoundException>();
+    }
+
+    /// <summary>An invitation with the right password and wrong contents is explained.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task IncompleteInvitationsAreExplained()
+    {
+        const int port = 5000;
+        const int impossiblePort = 70_000;
+        using var directory = new TemporaryDirectory();
+        var path = directory.File($"broken{LinkInvitationFile.Extension}");
+        var valid = new LinkInvitation("Shop", "Ada", [Address], port, string.Empty, string.Empty, [], [1], DateTimeOffset.MaxValue);
+        LinkInvitation[] broken =
+        [
+            null!,
+            valid with { Name = null! },
+            valid with { Hosts = null! },
+            valid with { Hosts = [] },
+            valid with { Hosts = [string.Empty] },
+            valid with { Port = 0 },
+            valid with { Port = impossiblePort },
+            valid with { Authority = null! },
+            valid with { Key = [] },
+        ];
+        await File.WriteAllBytesAsync(path, LinkInvitationFile.Write(valid, Password));
+        await Assert.That(LinkInvitationFile.Read(path, Password).Name).IsEqualTo(valid.Name);
+        foreach (var invitation in broken)
+        {
+            await File.WriteAllBytesAsync(path, LinkInvitationFile.Write(invitation, Password));
+            await Assert.That(() => LinkInvitationFile.Read(path, Password)).Throws<InvalidDataException>().WithMessageContaining("is not an invitation that this version can read");
+        }
+    }
+
+    /// <summary>An invitation with damaged certificates says so, and names the database.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task DamagedCertificatesAreExplained()
+    {
+        const int port = 5000;
+        const string problem = "A certificate in the invitation to Shop is damaged";
+        using var authority = LinkIssuer.CreateAuthority("Ada's computer", TimeProvider.System.GetUtcNow());
+        var key = LinkKeyFile.Write(authority, string.Empty);
+        var broken = new LinkInvitation("Shop", "Ada", [Address], port, string.Empty, string.Empty, [], [1], DateTimeOffset.MaxValue);
+        await Assert.That(broken.Identity).Throws<InvalidDataException>().WithMessageContaining(problem);
+        broken = broken with { Authority = [1], Key = key };
+        await Assert.That(broken.Identity).Throws<InvalidDataException>().WithMessageContaining(problem);
     }
 
     /// <summary>Certificates never outlive their authority, keep their names and survive an export.</summary>

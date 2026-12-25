@@ -56,7 +56,7 @@ internal sealed class ShellBar : UserControl, IDisposable
         var database = Menu("Database", "Actions for the selected source", bar.SourceItems);
         var tools = Menu("Tools", "Settings and other tools", () => shell.Commands.Menu(CommandPlaces.ToolsMenu, shell.Target));
         var settings = Build.IconAction(Icons.Settings, "Preferences", () => _ = shell.Commands.RunAsync(CommandIds.Settings));
-        var explorer = Build.IconAction(Icons.Panel, "Show or hide the data sources (Ctrl+B)", () => _ = shell.Commands.RunAsync(CommandIds.Explorer));
+        var explorer = Build.IconAction(Icons.Panel, "Show or hide the explorer (Ctrl+B)", () => _ = shell.Commands.RunAsync(CommandIds.Explorer));
         bar._wide.AddRange([connect, database, tools, bar._theme, settings]);
         var left = Build.Row(
             Menu("New", "Create a database or table", () => shell.Commands.Menu(CommandPlaces.NewMenu, shell.Target)),

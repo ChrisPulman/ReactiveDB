@@ -40,12 +40,12 @@ internal static class TextNames
     {
         object?[][] rows =
         [
-            ["Delimiter", Delimiter(used.Delimiter), Delimiter(detected.Delimiter)],
+            ["Character between fields", Delimiter(used.Delimiter), Delimiter(detected.Delimiter)],
             ["Quote", used.Quote.ToString(), detected.Quote.ToString()],
             ["Escape character", Escape(used), Escape(detected)],
-            ["First line holds column names", Flag(used.HasHeader), Flag(detected.HasHeader)],
-            ["Lines ignored at the start", (long)used.Skip, (long)detected.Skip],
-            ["Text for a missing value", Null(used), Null(detected)],
+            ["Column names in the first row", Flag(used.HasHeader), Flag(detected.HasHeader)],
+            ["Lines skipped at the start", (long)used.Skip, (long)detected.Skip],
+            ["Text for missing values", Null(used), Null(detected)],
             ["Types", Types(used), Types(detected)],
             ["Lines that do not fit", Bad(used), Bad(detected)],
             ["Encoding", Encoding(used.Encoding), Encoding(detected.Encoding)],

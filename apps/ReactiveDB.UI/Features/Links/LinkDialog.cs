@@ -70,6 +70,7 @@ internal sealed class LinkDialog : IDisposable
     internal static async Task<LinkOpening?> ShowAsync(DialogHost dialogs, Files files, LinkCenter center, string path)
     {
         using var dialog = new LinkDialog(files, center, path);
+        dialog._form.Corrected = dialogs.ClearFailure;
         var body = new StackPanel { Spacing = Build.Gap };
         body.Children.AddRange([dialog._form, dialog._outcome]);
         var options = new DialogOptions { Extra = [dialog._test], Start = path.Length == 0 ? null : () => dialog._form.Focus(LinkForm.PasswordField) };

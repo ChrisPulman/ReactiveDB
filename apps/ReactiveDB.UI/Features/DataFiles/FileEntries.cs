@@ -61,7 +61,7 @@ internal static class FileEntries
 
         ((FileSession)target.Source).Remove(item);
         await target.Shell.RefreshAsync(target.Source);
-        target.Shell.Work.Report($"Removed {item.Name} from the list. The files are unchanged.");
+        target.Shell.Work.Report($"Removed {item.Name} from the explorer. The files are unchanged.");
     }
 
     /// <summary>Lists the source again and starts the page of an entry again, because its columns can be different now.</summary>

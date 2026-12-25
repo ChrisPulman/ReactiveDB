@@ -73,7 +73,7 @@ public sealed class DetailsTests
             Interface.Press(view, PhysicalKey.Enter);
             await Interface.UntilAsync(() => view.Shell.Pages.Items.Count > 1);
             await Assert.That(view.Shell.Pages.Current!.Item!.Name).IsEqualTo("orders_v0");
-            await Assert.That(view.Shell.Work.Latest.Value.Text).Contains("Added orders_v0");
+            await Interface.ReportsAsync(view.Shell.Work, "Added orders_v0");
             await view.Shell.Commands.RunAsync(FilesFeature.RemoveEntry);
             await Assert.That(view.Shell.Pages.Items.Count).IsEqualTo(1);
             await Assert.That(session.Find(new(CatalogKind.Table, "orders_v0"))).IsNull();

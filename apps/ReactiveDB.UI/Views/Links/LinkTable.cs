@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Results;
 using ReactiveUI.Primitives;
 using ReactiveUI.Primitives.Disposables;
@@ -96,6 +97,7 @@ internal sealed class LinkTable : UserControl, IDisposable
         table._hint.VerticalAlignment = VerticalAlignment.Center;
         table._hint.IsHitTestVisible = false;
         table._panel.Commands = table.Menu;
+        table.Grid.Moments.Writer = static (_, value) => CellNumber.Grouped(value);
         table.Grid.Show(table._rows);
         table.Grid.KeyDown += table.OnKey;
         _ = table.Grid.Selected.Subscribe(_ => table.UpdateActions()).DisposeWith(table._subscriptions);

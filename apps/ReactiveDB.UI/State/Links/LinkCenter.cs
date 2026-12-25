@@ -156,7 +156,7 @@ internal sealed class LinkCenter : IDisposable
     {
         try
         {
-            return Files.Read(file) is { } content ? JsonSerializer.Deserialize(content, LinkStateJson.Default.LinkInvitation) : null;
+            return Files.Read(file) is { } content && JsonSerializer.Deserialize(content, LinkStateJson.Default.LinkInvitation) is { IsComplete: true } invitation ? invitation : null;
         }
         catch (JsonException)
         {

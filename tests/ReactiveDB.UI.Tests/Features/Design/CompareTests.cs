@@ -60,6 +60,27 @@ public sealed class CompareTests
         await Assert.That(string.Join('\n', LayoutCheck.Problems(view.Shell.Pages.Current!.View))).IsEmpty();
     });
 
+    /// <summary>Verifies that a difference whose choice was taken back is not chosen again after the others were made equal.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ClearedChoicesStayCleared() => Interface.RunAsync(static async view =>
+    {
+        _ = await OpenAsync(view);
+        await DesignWindow.RunAsync(view, Command, view.Shell.Sources.Items[0], null);
+        _ = await DesignWindow.DialogAsync(view);
+        await DesignWindow.AcceptAsync(view, Compare);
+        _ = await ListAsync(view);
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        Interface.Press(view, PhysicalKey.Space);
+        await Assert.That(DesignWindow.Texts(view)).Contains("Chosen: 1 of 3 tables and views that differ.");
+        Interface.Click(view, "Review changes…");
+        _ = await DesignWindow.DialogAsync(view);
+        await DesignWindow.AcceptAsync(view, "Run all steps");
+        await Interface.UntilAsync(() => DesignWindow.Texts(view).Contains("of 2 tables and views that differ.", StringComparison.Ordinal));
+        await Assert.That(DesignWindow.Texts(view)).Contains("Chosen: 0 of 2 tables and views that differ.");
+    });
+
     /// <summary>Verifies that the page closes together with either source, and that nothing keeps comparing.</summary>
     /// <param name="closesFirst">Whether the source that the page does not change is closed.</param>
     /// <returns>Completion of the test.</returns>

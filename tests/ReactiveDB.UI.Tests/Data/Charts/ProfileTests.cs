@@ -269,6 +269,20 @@ public sealed class ProfileTests
         await Assert.That(ProfileText.All(FewRows)).IsEqualTo("All 1,000 rows");
     }
 
+    /// <summary>The smallest and the largest number are written like the average between them, with every digit.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task NumbersLookAlike()
+    {
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+        var column = new ColumnSummary("a", string.Empty, FewRows) { Filled = FewRows, Sampled = FewRows, Kind = AxisKind.Number, Minimum = "-1000.25", Maximum = "3744000", Average = FewRows };
+        var facts = string.Join(' ', ProfileText.Facts(column));
+        await Assert.That(facts).Contains("(Smallest, -1,000.25)");
+        await Assert.That(facts).Contains("(Largest, 3,744,000)");
+        await Assert.That(ProfileText.Line(column)).Contains("3,744,000");
+        await Assert.That(string.Join(' ', ProfileText.Facts(column with { Kind = AxisKind.Category, Maximum = "3744" }))).Contains("(Largest, 3744)");
+    }
+
     /// <summary>Each of a few whole numbers has a bar of its own.</summary>
     /// <param name="first">Number of the first row.</param>
     /// <param name="factor">Distance between the numbers.</param>
@@ -321,6 +335,21 @@ public sealed class ProfileTests
         }
 
         await Assert.That(statistics.Finish(ProfileReader.SmallBars).Quartiles!.Value.Median).IsEqualTo(half);
+    }
+
+    /// <summary>A number of different values that the source estimates says so, and is never below the values that were counted.</summary>
+    /// <param name="adapter">Adapter name.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [MethodDataSource(nameof(Sources))]
+    public async Task TellsAnEstimate(string adapter)
+    {
+        const int devices = 500;
+        await using var scope = await ChartScope.OpenAsync(adapter);
+        await scope.StoreAsync(Table, [("device", typeof(long))], Rows, static row => [(long)row % devices]);
+        var target = ProfileTarget.Of(scope.Session, await scope.Session.DescribeAsync(await scope.FindAsync(Table), default));
+        var all = await ProfileReader.ReadAllAsync(target, await ProfileReader.ReadSampleAsync(target, default), null, default);
+        await Assert.That(ProfileText.Distinct(all[0])).IsEqualTo(target.IsEngine ? "About 500" : "500");
     }
 
     /// <summary>Reading every value never replaces an exact number of the source by an estimate.</summary>

@@ -22,6 +22,9 @@ namespace ReactiveDB.UI.Features.Tables;
 /// <summary>Takes back changes that were saved in a ReactiveDB database, and asks about rows that were changed again.</summary>
 internal static class UndoHistory
 {
+    /// <summary>Tells that there is nothing to take back.</summary>
+    internal const string Nothing = "There is no saved change to undo.";
+
     /// <summary>Space between two entries.</summary>
     private const double EntryGap = 10;
 
@@ -57,7 +60,7 @@ internal static class UndoHistory
             return UndoAsync(target.Shell, target.Source, log, entry);
         }
 
-        target.Shell.Work.Report("There is no saved change to undo.");
+        target.Shell.Work.Report(Nothing);
         return Task.CompletedTask;
     }
 

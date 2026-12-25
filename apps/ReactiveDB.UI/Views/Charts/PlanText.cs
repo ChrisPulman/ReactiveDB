@@ -61,7 +61,7 @@ internal static class PlanText
     {
         if (!plan.IsMeasured)
         {
-            return "Estimated. The query did not run.";
+            return "Estimated without running the query.";
         }
 
         var returned = plan.Returned is { } rows ? $" and returned {StatusText.Rows((long)rows)}" : string.Empty;

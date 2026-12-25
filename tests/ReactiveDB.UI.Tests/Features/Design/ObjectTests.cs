@@ -167,6 +167,9 @@ public sealed class ObjectTests
         await DesignWindow.RunAsync(view, CommandIds.Rename, session, Item(CatalogKind.Table, Customers));
         var dialog = await DesignWindow.DialogAsync(view);
         await Assert.That(DesignWindow.Texts(dialog)).Contains("All rows stay as they are.");
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => DesignWindow.Texts(dialog).Contains("customers is the present name.", StringComparison.Ordinal));
+        Interface.Press(view, PhysicalKey.A, RawInputModifiers.Control);
         Interface.Type(view, Clients);
         Interface.Press(view, PhysicalKey.Enter);
         await Interface.UntilAsync(() => view.Shell.Pages.Current is { Item.Name: Clients });
@@ -259,7 +262,7 @@ public sealed class ObjectTests
         dialog = await DesignWindow.DialogAsync(view);
         await Assert.That(DesignWindow.Texts(dialog)).Contains("choose all of them again");
         await DesignWindow.AcceptAsync(view, "Change index");
-        await Assert.That(view.Shell.Work.Latest.Value.Text).IsEqualTo("Changed the word search of customers.");
+        await Interface.ReportsAsync(view.Shell.Work, "Changed the word search of customers.");
     });
 
     /// <summary>Verifies that all rows can be deleted without typing the name, because the change can be taken back.</summary>
@@ -340,7 +343,7 @@ public sealed class ObjectTests
             Interface.Type(view, "customers_touched");
             var function = $"{session.Dialect.Column(scope.Schema!)}.\"touched\"";
             await Interface.UntilAsync(() => Interface.Find<ComboBox>(dialog, static box => box.IsEditable).ItemCount != 0);
-            Interface.Find<ComboBox>(dialog, static box => box.IsEditable).Text = function;
+            await Assert.That(Interface.Find<ComboBox>(dialog, static box => box.IsEditable).Text).IsEqualTo(function);
             await DesignWindow.AcceptAsync(view, "Add trigger");
             await Assert.That((await session.DescribeAsync(table, CancellationToken.None)).Triggers[0].Name).IsEqualTo("customers_touched");
             await view.Shell.Pages.CloseAsync([.. view.Shell.Pages.Items]);

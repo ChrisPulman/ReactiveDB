@@ -38,4 +38,37 @@ public sealed class FaultsTests
         clock.Advance((int)Faults.Span.TotalSeconds + 1);
         await Assert.That(faults.Report(new InvalidOperationException())).IsTrue();
     }
+
+    /// <summary>A failed task that nobody waited for is reported when it belongs to the application. A stopped one, and one of a library, are not.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ReportsIgnoredTasks()
+    {
+        using var work = new WorkTracker();
+        var faults = new Faults(work, new ManualTime());
+        faults.ReportIgnored(new InvalidOperationException("Somebody else"));
+        faults.ReportIgnored(Thrown(new OperationCanceledException()));
+        await Assert.That(work.Latest.Value.Text).IsEmpty();
+        var error = Thrown(new InvalidOperationException("The wheel is stuck."));
+        faults.ReportIgnored(error);
+        await Assert.That(work.Latest.Value.Text).StartsWith("This did not work: The wheel is stuck.");
+        work.Report(string.Empty);
+        faults.ReportIgnored(error);
+        await Assert.That(work.Latest.Value.Text).IsEmpty().Because("the message was dismissed");
+    }
+
+    /// <summary>Gives an exception the place where it was thrown.</summary>
+    /// <param name="error">Exception.</param>
+    /// <returns>The same exception.</returns>
+    private static Exception Thrown(Exception error)
+    {
+        try
+        {
+            throw error;
+        }
+        catch (Exception thrown) when (thrown == error)
+        {
+            return thrown;
+        }
+    }
 }

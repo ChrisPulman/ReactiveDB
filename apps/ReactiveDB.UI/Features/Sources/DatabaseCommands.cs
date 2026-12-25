@@ -42,7 +42,7 @@ internal sealed class DatabaseCommands(AppShell shell, DatabaseOpener opener, So
             Accepts = static session => session is NativeSession { IsCopy: false },
             Places = CommandPlaces.SourceMenu,
         },
-        new AppCommand("save-copy", "Save a copy as…", CommandGroup.Sources, target => DatabaseForms.SaveCopyAsync(shell, (NativeSession)target.Source))
+        new AppCommand(CommandIds.SaveCopy, "Save a copy as…", CommandGroup.Sources, target => DatabaseForms.SaveCopyAsync(shell, (NativeSession)target.Source))
         {
             Order = LaterOrder + 1,
             Tip = "Write everything that is stored now to a new database file",

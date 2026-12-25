@@ -59,6 +59,9 @@ internal sealed class ProviderConnection : IAsyncDisposable
     /// <summary>Gets the process that serves this connection on a PostgreSQL server, or zero.</summary>
     internal int ProcessId => _connection is NpgsqlConnection server ? server.ProcessID : 0;
 
+    /// <summary>Gets the work that follows when the connection has returned to its pool, or null.</summary>
+    internal Func<ValueTask>? Returned { get; init; }
+
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
@@ -68,17 +71,22 @@ internal sealed class ProviderConnection : IAsyncDisposable
         }
 
         await _connection.DisposeAsync().ConfigureAwait(false);
+        if (Returned is { } returned)
+        {
+            await returned().ConfigureAwait(false);
+        }
     }
 
     /// <summary>Opens a connection.</summary>
     /// <param name="dialect">Adapter.</param>
     /// <param name="text">Connection string.</param>
     /// <param name="cancellationToken">Stops waiting.</param>
+    /// <param name="returned">Follows when the connection has returned to its pool, or null.</param>
     /// <returns>The open connection.</returns>
-    internal static async ValueTask<ProviderConnection> OpenAsync(ProviderDialect dialect, string text, CancellationToken cancellationToken)
+    internal static async ValueTask<ProviderConnection> OpenAsync(ProviderDialect dialect, string text, CancellationToken cancellationToken, Func<ValueTask>? returned = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var result = new ProviderConnection(dialect, dialect.Open(text));
+        var result = new ProviderConnection(dialect, dialect.Open(text)) { Returned = returned };
         try
         {
             await result._connection.OpenAsync(cancellationToken).ConfigureAwait(false);

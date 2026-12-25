@@ -31,6 +31,12 @@ internal static class CommandIds
     /// <summary>Opens an empty editor.</summary>
     internal const string NewQuery = "new-query";
 
+    /// <summary>Writes a copy of a database to a new file.</summary>
+    internal const string SaveCopy = "save-copy";
+
+    /// <summary>Writes a consistent copy of a database.</summary>
+    internal const string BackUp = "back-up";
+
     /// <summary>Imports a data file.</summary>
     internal const string Import = "import";
 

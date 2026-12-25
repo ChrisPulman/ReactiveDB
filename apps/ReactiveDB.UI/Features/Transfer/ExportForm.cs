@@ -48,6 +48,12 @@ internal static class ExportForm
     /// <summary>Row group field.</summary>
     private const string GroupRows = "group-rows";
 
+    /// <summary>Bloom filter field.</summary>
+    private const string Filters = "filters";
+
+    /// <summary>Checksum field.</summary>
+    private const string Checksums = "checksums";
+
     /// <summary>Avro codec field.</summary>
     private const string AvroCodecField = "avro-codec";
 
@@ -159,6 +165,11 @@ internal static class ExportForm
             Maximum = LargestGroup,
             Help = "Larger groups make smaller files and need more memory.",
         }),
+        Rare(ExportSettings.Parquet, FormField.Check(Filters, "Filters that find single values faster") with
+        {
+            Help = "Programs can skip the parts of the file that do not contain a value (Bloom filters). The file becomes larger.",
+        }),
+        Rare(ExportSettings.Parquet, FormField.Check(Checksums, "Checksums that reveal damage")),
         CreateAvroCompression(),
         CreateOrcCompression(),
         CreateArrowCompression(),
@@ -225,6 +236,8 @@ internal static class ExportForm
         Compression = values[Compression] as QueryCompression?,
         ParquetCodec = values.Choice<ParquetCompression>(ParquetCodec),
         GroupRows = (int)values.Whole(GroupRows, ExportOptions.DefaultGroupRows),
+        HasFilters = values.Flag(Filters),
+        HasChecksums = values.Flag(Checksums),
         AvroCodec = values.Choice<AvroCodec>(AvroCodecField),
         OrcCodec = values.Choice<OrcCompression>(OrcCodec),
         ArrowCodec = values.Choice<ArrowIpcCompression>(ArrowCodec),

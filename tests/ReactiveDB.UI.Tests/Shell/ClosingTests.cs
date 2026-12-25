@@ -104,7 +104,7 @@ public sealed class ClosingTests
         await Interface.UntilAsync(() => page.Questions == 1);
         await Assert.That(window.IsVisible).IsTrue();
         await Assert.That(view.Shell.IsClosing).IsFalse();
-        await Assert.That(view.Shell.Work.Latest.Value.Text).Contains("The source does not answer.");
+        await Interface.ReportsAsync(view.Shell.Work, "The source does not answer.");
         page.Doubt = null;
         window.Close();
         await Interface.UntilAsync(() => !window.IsVisible);

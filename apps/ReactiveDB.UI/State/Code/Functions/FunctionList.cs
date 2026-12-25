@@ -13,13 +13,16 @@ internal static class FunctionList
     /// <summary>Symbol between the parts of a line.</summary>
     private const char Separator = '|';
 
+    /// <summary>Symbols that end the name of a function.</summary>
+    private static readonly System.Buffers.SearchValues<char> NameEnds = System.Buffers.SearchValues.Create("( ");
+
     /// <summary>Returns the described functions of a language.</summary>
     /// <param name="language">Language.</param>
     /// <returns>The functions.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static List<CodeFunction> For(CodeLanguage language) => Read(language switch
     {
-        CodeLanguage.Native => NativeFunctions.Text,
+        CodeLanguage.Native => $"{NativeFunctions.Text}\n{SpatialFunctions.Text}\n{FileFunctions.Text}",
         CodeLanguage.Sqlite => ServerFunctions.Sqlite,
         CodeLanguage.PostgreSql => ServerFunctions.PostgreSql,
         CodeLanguage.MySql => ServerFunctions.MySql,
@@ -43,7 +46,7 @@ internal static class FunctionList
             }
 
             var parts = line.Split(Separator, 1 + 1 + 1);
-            var name = parts[0][..parts[0].IndexOf('(', StringComparison.Ordinal)];
+            var name = parts[0][..parts[0].AsSpan().IndexOfAny(NameEnds)];
             functions.Add(new(name, category, [parts[0]], parts.Length > 1 ? parts[1] : string.Empty, parts.Length > 1 + 1 ? parts[^1] : string.Empty));
         }
 

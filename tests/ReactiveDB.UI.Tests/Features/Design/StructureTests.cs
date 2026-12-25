@@ -12,6 +12,7 @@ using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.State.Design;
 using ReactiveDB.UI.Tests.Features.Tables;
+using ReactiveDB.UI.Tests.Features.Transfer;
 using ReactiveDB.UI.Tests.State.Design;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views.Design;
@@ -194,6 +195,51 @@ public sealed class StructureTests
         await Assert.That(NameOfFocus(view)).IsEqualTo("Name of column 3");
     });
 
+    /// <summary>Verifies that the settings of a column say why the default value is not offered.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task MissingDefaultValueIsExplained() => Interface.RunAsync(static async view =>
+    {
+        const string numbered = "The next number takes the place of a default value.";
+        var session = await DesignWindow.OpenAsync(view, Script);
+        var designer = await DesignWindow.OpenStructureAsync(view, session, Customers);
+        designer.Open(new(DesignPart.Columns, City));
+        var dialog = await DesignWindow.DialogAsync(view);
+        await Assert.That(DesignWindow.Texts(dialog)).DoesNotContain(numbered);
+        Interface.Click(Interface.Find<CheckBox>(dialog, static box => AutomationProperties.GetName(box) == "New rows get the next number"));
+        await Interface.UntilAsync(() => DesignWindow.Texts(dialog).Contains(numbered, StringComparison.Ordinal));
+        await Assert.That(string.Join('\n', LayoutCheck.Problems(dialog))).IsEmpty();
+        Interface.Click(Interface.Find<CheckBox>(dialog, static box => AutomationProperties.GetName(box) == "New rows get the next number"));
+        await Interface.UntilAsync(() => !DesignWindow.Texts(dialog).Contains(numbered, StringComparison.Ordinal));
+        Interface.Press(view, PhysicalKey.Escape);
+    });
+
+    /// <summary>Verifies that a formula says why the default value is not offered. ReactiveDB has no formulas, so the table is in SQLite.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task FormulaExplainsMissingDefaultValue()
+    {
+        using var directory = new TemporaryDirectory();
+        await Interface.RunAsync(async view =>
+        {
+            const string written = "The formula writes every value, so there is no default value.";
+            var session = await SourceFactory.OpenSqliteAsync(directory.File("shop.sqlite"), true, CancellationToken.None);
+            _ = await session.ExecuteAsync(Script, CancellationToken.None);
+            await DesignWindow.AddAsync(view, session);
+            var designer = await DesignWindow.OpenStructureAsync(view, session, Customers, null);
+            designer.Open(new(DesignPart.Columns, City));
+            var dialog = await DesignWindow.DialogAsync(view);
+            await Assert.That(DesignWindow.Texts(dialog)).Contains("Default value");
+            await Assert.That(DesignWindow.Texts(dialog)).DoesNotContain(written);
+            FormKeys.Enter(view, "Formula", "id * 2");
+            await Interface.UntilAsync(() => DesignWindow.Texts(dialog).Contains(written, StringComparison.Ordinal));
+            await Assert.That(DesignWindow.Texts(dialog)).DoesNotContain("Default value");
+            await Assert.That(string.Join('\n', LayoutCheck.Problems(dialog))).IsEmpty();
+            Interface.Press(view, PhysicalKey.Escape);
+        });
+    }
+
     /// <summary>Verifies that the Enter key runs reviewed changes that keep all data, and that nothing else is needed.</summary>
     /// <returns>Completion of the test.</returns>
     [Test]
@@ -224,7 +270,7 @@ public sealed class StructureTests
         _ = await session.ExecuteAsync("ALTER TABLE customers RENAME COLUMN name TO town", CancellationToken.None);
         Interface.Press(view, PhysicalKey.S, RawInputModifiers.Control);
         await Interface.UntilAsync(() => !designer.Design.IsChanged);
-        await Assert.That(view.Shell.Work.Latest.Value.Text).IsEqualTo("customers already has this structure.");
+        await Interface.ReportsAsync(view.Shell.Work, "customers already has this structure.");
         await Assert.That(designer.Design.Current.Columns[1].Name).IsEqualTo("town");
     });
 

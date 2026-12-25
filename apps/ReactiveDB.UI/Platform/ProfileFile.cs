@@ -20,9 +20,6 @@ internal sealed class ProfileFile<T>(string path, Func<byte[], T?> parse, Func<T
     /// <summary>Changes that wait for a file which cannot be used at the moment. The oldest ones are given up after that.</summary>
     private const int MaximumWaiting = 100;
 
-    /// <summary>Rights of a new folder. The SQL texts of a user can contain private values.</summary>
-    private const UnixFileMode FolderMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-
     /// <summary>Changes that were not saved yet.</summary>
     private readonly List<Func<T, T>> _waiting = [];
 
@@ -75,18 +72,21 @@ internal sealed class ProfileFile<T>(string path, Func<byte[], T?> parse, Func<T
     {
         try
         {
+            // Reading and writing never happen on the interface thread.
+            await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+            var folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
+            AtomicFile.CreatePrivateFolder(folder);
+            await using var turn = await ProfileLock.EnterAsync(folder).ConfigureAwait(false);
+
+            // Two changes within a few milliseconds can leave the same time on the file, so the time does not prove that it is the known one.
+            _content = null;
             if (!TryRead(out var present))
             {
                 throw new IOException($"'{Path.GetFileName(path)}' cannot be read at the moment, so the change was not saved.");
             }
 
             var changed = present is null ? content : change(present);
-            if (!OperatingSystem.IsWindows() && Path.GetDirectoryName(path) is { Length: > 0 } folder)
-            {
-                _ = Directory.CreateDirectory(folder, FolderMode);
-            }
-
-            _ = await AtomicFile.WriteIfChangedAsync(path, format(changed), CancellationToken.None).ConfigureAwait(false);
+            _ = await AtomicFile.WritePrivateAsync(path, format(changed), CancellationToken.None).ConfigureAwait(false);
             (_content, _written) = (changed, File.GetLastWriteTimeUtc(path));
             _waiting.Clear();
             return changed;

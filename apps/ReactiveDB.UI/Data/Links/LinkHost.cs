@@ -211,12 +211,12 @@ internal sealed class LinkHost : IAsyncDisposable
             {
                 return;
             }
-            catch (SocketException)
+            catch (SocketException error)
             {
-                // The client gave up before it was served, or the computer cannot accept connections at the moment.
+                // The client gave up before it was served, which Windows reports while accepting, or the computer cannot accept connections at the moment.
                 socket?.Dispose();
                 _ = _slots.Release();
-                if (socket is null)
+                if (socket is null && error.SocketErrorCode is not (SocketError.ConnectionReset or SocketError.ConnectionAborted))
                 {
                     _ = await pause.WaitForNextTickAsync(CancellationToken.None).ConfigureAwait(false);
                 }

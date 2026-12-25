@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
 using Avalonia.Layout;
@@ -14,32 +15,40 @@ namespace ReactiveDB.UI.Tests.Views;
 /// <summary>Tests the styles that add to the theme.</summary>
 public sealed class AppStyleTests
 {
-    /// <summary>Height of the fields.</summary>
-    private const double FieldHeight = 30;
-
     /// <summary>Largest difference that nobody notices.</summary>
     private const double Tolerance = 0.6;
 
     /// <summary>Space between the border of a menu and its text.</summary>
     private const double SmallestSpace = 11;
 
+    /// <summary>Height that a line of text does not reach. A higher box shows its text at the top.</summary>
+    private const double LineHeight = 18;
+
     /// <summary>Text of the fields.</summary>
     private const string Words = "text";
 
-    /// <summary>The text of selection boxes is as high as the text of the text box beside them.</summary>
+    /// <summary>The text of selection boxes is as high as the text of the text box beside them, in every height that the application uses.</summary>
+    /// <param name="height">Height of the fields.</param>
     /// <returns>Test completion.</returns>
     [Test]
+    [Arguments(24.0)]
+    [Arguments(25.0)]
+    [Arguments(26.0)]
+    [Arguments(30.0)]
+    [Arguments(33.0)]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task TextOfFieldsLinesUp() => Interface.RunAsync(static async _ =>
+    public Task TextOfFieldsLinesUp(double height) => Interface.RunAsync(async _ =>
     {
-        var text = new TextBox { Text = Words, Height = FieldHeight, VerticalAlignment = VerticalAlignment.Top, VerticalContentAlignment = VerticalAlignment.Center };
-        var typed = new ComboBox { IsEditable = true, Text = Words, Height = FieldHeight, VerticalAlignment = VerticalAlignment.Top, VerticalContentAlignment = VerticalAlignment.Center };
-        var chosen = new ComboBox { ItemsSource = new[] { Words }, SelectedIndex = 0, Height = FieldHeight, VerticalAlignment = VerticalAlignment.Top };
+        var text = new TextBox { Text = Words, Height = height, VerticalAlignment = VerticalAlignment.Top, VerticalContentAlignment = VerticalAlignment.Center };
+        var typed = new ComboBox { IsEditable = true, Text = Words, Height = height, VerticalAlignment = VerticalAlignment.Top, VerticalContentAlignment = VerticalAlignment.Center };
+        var chosen = new ComboBox { ItemsSource = new[] { Words }, SelectedIndex = 0, Height = height, VerticalAlignment = VerticalAlignment.Top };
         var window = new Window { Content = new StackPanel { Orientation = Orientation.Horizontal, Children = { text, typed, chosen } } };
         window.Show();
         Dispatcher.UIThread.RunJobs();
         var expected = Middle(text.FindDescendantOfType<TextPresenter>()!, window);
-        await Assert.That(Middle(typed.FindDescendantOfType<TextPresenter>()!, window)).IsBetween(expected - Tolerance, expected + Tolerance);
+        var written = typed.FindDescendantOfType<TextPresenter>()!;
+        await Assert.That(written.Bounds.Height).IsLessThan(LineHeight);
+        await Assert.That(Middle(written, window)).IsBetween(expected - Tolerance, expected + Tolerance);
         await Assert.That(Middle(Chosen(chosen), window)).IsBetween(expected - Tolerance, expected + Tolerance);
         window.Close();
     });
@@ -59,6 +68,24 @@ public sealed class AppStyleTests
         window.Close();
     });
 
+    /// <summary>The text box inside a selection box has the name and the help of the box, because it has the keyboard.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task TypedChoicesHaveNames() => Interface.RunAsync(static async _ =>
+    {
+        const string help = "Choose a type or write one.";
+        var typed = new ComboBox { IsEditable = true, Text = Words };
+        AutomationProperties.SetName(typed, Words);
+        AutomationProperties.SetHelpText(typed, help);
+        var window = new Window { Content = typed };
+        window.Show();
+        Dispatcher.UIThread.RunJobs();
+        var box = typed.FindDescendantOfType<TextBox>()!;
+        await Assert.That($"{AutomationProperties.GetName(box)}|{AutomationProperties.GetHelpText(box)}").IsEqualTo($"{Words}|{help}");
+        window.Close();
+    });
+
     /// <summary>Selected text of a text box stays readable, because its background is the one of selected rows.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -71,6 +98,26 @@ public sealed class AppStyleTests
         Dispatcher.UIThread.RunJobs();
         await Assert.That(box.SelectionBrush).IsNotNull();
         await Assert.That(box.SelectionBrush).IsSameReferenceAs(box.FindResource(box.ActualThemeVariant, Palette.Selection));
+        window.Close();
+    });
+
+    /// <summary>A list has the background of text boxes in both themes. The one of the theme is a gray that does not suit the dark colors.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ListsHaveTheColorOfFields() => Interface.RunAsync(static async _ =>
+    {
+        var (box, list) = (new TextBox(), new ListBox { ItemsSource = new[] { Words } });
+        var window = new Window { Content = new StackPanel { Children = { box, list } } };
+        window.Show();
+        foreach (var theme in new[] { Avalonia.Styling.ThemeVariant.Light, Avalonia.Styling.ThemeVariant.Dark })
+        {
+            window.RequestedThemeVariant = theme;
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That(list.Background).IsNotNull();
+            await Assert.That(list.Background).IsSameReferenceAs(box.Background);
+        }
+
         window.Close();
     });
 

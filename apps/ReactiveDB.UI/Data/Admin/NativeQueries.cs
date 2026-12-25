@@ -58,8 +58,8 @@ internal static class NativeQueries
     internal static AdminQuery Settings { get; } = new(
         "SELECT name, value, default_value, description FROM reactivedb_settings() ORDER BY name",
         new(AdminNames.Name),
-        new(AdminNames.Value),
-        new(AdminNames.Default),
+        new(AdminNames.Value, AdminFormat.Id),
+        new(AdminNames.Default, AdminFormat.Id),
         new(AdminNames.Description));
 
     /// <summary>Gets the query that lists the optional functions of ReactiveDB.</summary>
@@ -69,7 +69,7 @@ internal static class NativeQueries
         FROM information_schema.extensions ORDER BY 1
         """,
         new(AdminNames.Name),
-        new(AdminNames.Version),
+        new(AdminNames.Version, AdminFormat.Id),
         new(Loaded, AdminFormat.YesNo),
         new("Installed", AdminFormat.YesNo),
         new("Adds"),
@@ -79,7 +79,7 @@ internal static class NativeQueries
     internal static AdminQuery Variables { get; } = new(
         "SELECT name, value, logical_type FROM reactivedb_variables() ORDER BY name",
         new(AdminNames.Name),
-        new(AdminNames.Value),
+        new(AdminNames.Value, AdminFormat.Id),
         new("Type"));
 
     /// <summary>Gets the query that lists the statements of PREPARE.</summary>

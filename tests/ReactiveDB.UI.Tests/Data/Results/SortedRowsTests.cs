@@ -89,13 +89,48 @@ public sealed class SortedRowsTests
         await Assert.That((long)sorted.Row(1)![0]!).IsEqualTo(ManyRows - 1 - 1);
     }
 
+    /// <summary>Long values take little memory while they are sorted, because only their start decides, and equal starts keep their order.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task LongValuesAreCut()
+    {
+        const int length = 10_000;
+        var text = new string('x', length);
+        await Assert.That(((string)ValueOrder.Key(text)!).Length).IsLessThan(length / Ten);
+        await Assert.That(((string)ValueOrder.Key(new byte[length])!).Length).IsLessThan(length / Ten);
+        using var directory = new TemporaryDirectory();
+        using var storage = new ResultStorage(directory.Path, SmallMemory, LargeDisk);
+        using var pages = new ResultPages(new(), storage);
+        _ = pages.Add([$"{text}b"]);
+        _ = pages.Add([$"{text}a"]);
+        _ = pages.Add([$"w{text}"]);
+        var sorted = SortedRows.Create(pages, 0, false, CancellationToken.None);
+        var order = new List<char>();
+        await foreach (var row in sorted.ScanAsync(0, sorted.Count, CancellationToken.None))
+        {
+            order.Add(((string)row[0]!)[^1]);
+        }
+
+        await Assert.That(string.Concat(order)).IsEqualTo("xba");
+    }
+
+    /// <summary>Sorting stops when it is no longer needed, because many long rows take seconds.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task StopsWhenCanceled()
+    {
+        using var canceled = new CancellationTokenSource();
+        await canceled.CancelAsync();
+        await Assert.That(() => ValueOrder.Sort(["b", "a"], false, canceled.Token)).Throws<OperationCanceledException>();
+    }
+
     /// <summary>Sorts values and describes them.</summary>
     /// <param name="values">Values.</param>
     /// <param name="isDescending">Whether the largest value comes first.</param>
     /// <returns>Sorted texts, separated by commas.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static string Sort(object?[] values, bool isDescending) =>
-        string.Join(',', Array.ConvertAll(ValueOrder.Sort(values, isDescending), index => values[index] switch
+        string.Join(',', Array.ConvertAll(ValueOrder.Sort(Array.ConvertAll(values, ValueOrder.Key), isDescending, CancellationToken.None), index => values[index] switch
         {
             null => "null",
             double number => number.ToString(CultureInfo.InvariantCulture),

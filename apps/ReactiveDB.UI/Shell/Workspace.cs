@@ -41,6 +41,7 @@ internal sealed class Workspace : UserControl, IDisposable
     {
         _strip = PageStrip.Create(this, page => shell.Commands.Menu(CommandPlaces.PageMenu, new(shell, page.Session, page.Item, page)));
         _start = StartPage.Create(shell);
+        Notice = Views.Tables.NoticeBar.Create(FocusCurrent);
     }
 
     /// <summary>Gets the open pages in tab order.</summary>
@@ -51,6 +52,9 @@ internal sealed class Workspace : UserControl, IDisposable
 
     /// <summary>Gets a signal raised after another page became active. Its value is null when no page is left.</summary>
     internal Signal<IPage?> Activated { get; } = new();
+
+    /// <summary>Gets the notice above the active page.</summary>
+    internal Views.Tables.NoticeBar Notice { get; }
 
     /// <summary>Gets the page shown while no other page is open.</summary>
     internal StartPage Start => _start;
@@ -69,9 +73,10 @@ internal sealed class Workspace : UserControl, IDisposable
         view._content.Children.Add(view._start);
 
         // A row that takes its height from the tabs measures them the same way in every window. With another height a tab would keep its old width when its title changes at the same time.
-        var layout = new Grid { RowDefinitions = new("Auto,*") };
+        var layout = new Grid { RowDefinitions = new("Auto,Auto,*") };
         layout.Children.Add(view._strip);
-        layout.Children.Add(Build.Placed(view._content, 1, 0));
+        layout.Children.Add(Build.Placed(view.Notice, 1, 0));
+        layout.Children.Add(Build.Placed(view._content, 1 + 1, 0));
         view.Content = layout;
         return view;
     }
