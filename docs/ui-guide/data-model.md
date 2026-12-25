@@ -228,4 +228,4 @@ Data types come from the definition of a table. For a query, they come from its 
 
 A source that is open read-only does not offer **New relation…** and **Fill with sample data…**.
 
-A diagram that you return to shows the changes that you made in the meantime. When another program changed the tables of a SQLite file or a server, press <kbd>F5</kbd>.
+A diagram that you return to shows the changes that you made in the meantime. When another program changed the tables of a SQLite file or a server, press <kbd>F5</kbd>. When the tables cannot be read again, the diagram stays as it is, and the message at the bottom gives the reason.

@@ -344,7 +344,9 @@ To see the details of a table, run `DESCRIBE products;`. On servers and in SQLit
 1. Run a query in a ReactiveDB database.
 2. Turn on **Live** above the editor.
 
-The query runs again after every change to the database, for example from another tab. Turn **Live** off to stop. You can run another script at any time, also while the query runs again. Only scripts that read data run again, with up to 10,000 rows. SQLite, servers and data files do not have this switch.
+The query runs again after every change to the database, for example from another tab. A chart, map, summary or plan beside the grid keeps its settings, the part that you see and what you have selected in it. After **Use all rows**, all rows are read again each time. After **Run and measure**, the measured numbers of the plan stay until you explain the query again. Turn **Live** off to stop. You can run another script at any time, also while the query runs again. Only scripts that read data run again, with up to 10,000 rows. SQLite, servers and data files do not have this switch.
+
+The rows that you have selected stay selected, also when they move to another place. When your row is gone, or when it is not certain which row it is, nothing is selected.
 
 ## Query files
 

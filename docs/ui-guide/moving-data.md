@@ -100,7 +100,7 @@ The application finds these settings itself. The preview shows the effect of eve
 | **Lines to skip at the start** | The file begins with a title or a note. |
 | **Quote** | Texts stand between single quotes. |
 
-These settings exist for text. Other formats store them in the file.
+These settings exist for text. Other formats store them in the file. When you change a setting, the names, types and boxes that you changed in the list of columns stay.
 
 ## Choose columns, types and the key
 
@@ -313,7 +313,7 @@ The page lists every difference. A changed cell shows the left and the right val
 ## Make two tables equal
 
 1. [Compare the tables](#compare-two-tables).
-2. Hide the kinds of differences that you want to keep, or select some rows.
+2. Hide the kinds of differences that you want to keep, or select some rows. Nothing is selected any more after you show or hide a kind or compare again.
 3. Select **Make equal…**.
 4. In **Table to change**, choose the side that receives the rows and values of the other side.
 5. In **Differences**, choose all rows in the list or only the selected ones.

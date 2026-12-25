@@ -100,7 +100,7 @@ A query opens a page with its rows. You can sort, copy and export them like any 
 
 A command changes the shared database for everybody. Read the description in the question, and select **Run command** only if you want this. The message at the bottom shows how many rows changed. There is no undo.
 
-When the connection is lost, the page says that the database cannot be reached. It tries again every few seconds and shows the rows as soon as the owner shares the database again. A command does not run again by itself. If the connection was lost while it ran, it may have been completed, so check the data first.
+When the connection is lost, the page says that the database cannot be reached, and the earlier rows stay visible. It tries again every few seconds and shows the new rows as soon as the owner shares the database again. A command does not run again by itself. If the connection was lost while it ran, it may have been completed, so check the data first.
 
 ![Rows of the shared query orders.list, with the operations of the shared database in the explorer](images/shared-query.png)
 
