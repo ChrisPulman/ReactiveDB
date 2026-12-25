@@ -45,6 +45,12 @@ internal sealed partial class SqlVectorizedPredicate
                 return;
             }
 
+            if (TemporalKind(slot) is { } temporal)
+            {
+                membership.Add(TemporalValue(temporal, literal));
+                return;
+            }
+
             if (boolean(slot))
             {
                 AddBoolean(membership, literal);
