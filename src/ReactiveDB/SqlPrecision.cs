@@ -40,8 +40,19 @@ internal static class SqlPrecision
             _ => throw new FormatException("Invalid numeric precision function arity."),
         };
         var declaration = SqlCast.ScalarDeclaration(args[0]);
-        return SqlDeclaredReader<T>.Bind(read, SqlFinite.IsFloating(declaration) ? declaration : null);
+        return SqlDeclaredReader<T>.Bind(read, ResultType(declaration, mode));
     }
+
+    /// <summary>Matches the integral promotions used by the rounding operation even for missing inputs.</summary>
+    /// <param name="type">Canonical input declaration.</param>
+    /// <param name="mode">Selected rounding policy.</param>
+    /// <returns>Static result type when independent of precision.</returns>
+    private static string? ResultType(string? type, MidpointRounding mode) => type switch
+    {
+        "UTINYINT" or "USMALLINT" or "UINTEGER" => mode == MidpointRounding.ToZero ? type : "BIGINT",
+        "UBIGINT" => mode == MidpointRounding.ToZero ? type : "HUGEINT",
+        _ => SqlFinite.IsFloating(type) || SqlIntegerMath.KnownInteger(type) ? type : null,
+    };
 
     /// <summary>Resolves aliases to the requested midpoint rule.</summary>
     /// <param name="name">Validated SQL function.</param>

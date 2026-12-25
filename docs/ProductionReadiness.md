@@ -64,7 +64,12 @@ conditional expressions and set operations. Readers can request an inactive
 declared member and receive SQL NULL. An unknown member on a non-null union
 remains an error. Tests distinguish null unions from null payloads and check
 nested promotion, empty result schemas, journal replay and checkpoint recovery.
-R14 remains open for the outstanding query conformance cases.
+
+R14 [view descriptions](ShowCatalog.md) now retain literal and explicit cast
+types through aliases, attached catalogs and database recovery. Chained views
+still resolve their sources against the current catalog. Only standalone
+declarations are cached. Metadata for join views and expressions without
+static declarations remains incomplete.
 
 [Schema recovery](durability.md#schema-recovery-and-sql-field-scanning) uses a
 forward scan for quoted and nested field separators. Windows x64 passed 40
@@ -117,6 +122,20 @@ covariance and linear regression over borrowed buffers and asynchronous streams.
 Tests compare independently masked and selected pairs with scalar results and exercise
 cancellation, buffer reuse and exact partition merges. Signed and unsigned columns and [arithmetic arguments](IntegerStatistics.md#arithmetic-arguments) with integer results through 32 bits support grouped and global SQL dispersion and paired reductions with
 outer and aggregate filters. Tests cover sparse keys, filtered pairs, large offsets, unsigned products beyond Int64 and pooled state growth across scan batches. [Weighted averages](WeightedAverage.md) use compensated batch reductions for integer and DOUBLE arguments with shared aliases and independent masks. Wider dispersion and regression reductions remain open under [#335](https://github.com/ChrisPulman/ReactiveDB/issues/335).
+
+### Wide numeric rounding (R15)
+
+`CEIL`, `CEILING` and `FLOOR` preserve `BIGINT`, `UBIGINT` and `HUGEINT`
+values beyond the exact integer range of `DOUBLE`. For example,
+`even('9007199254740993'::BIGINT)` returns `9007199254740994`. Negative
+odd values round away from zero. Results outside the integer type raise
+an overflow error. Decimal `EVEN` uses fixed-point arithmetic and can carry
+into the wider SQL decimal representation.
+
+For typed nulls and empty tables, `TRUNC` keeps the integer input type.
+`ROUND` and its midpoint variants promote unsigned integers through 32 bits
+to `BIGINT` and `UBIGINT` to `HUGEINT`. Other integer widths stay unchanged.
+The wider type and function review remains open under [#332](https://github.com/ChrisPulman/ReactiveDB/issues/332).
 
 ### Telemetry interpolation
 
