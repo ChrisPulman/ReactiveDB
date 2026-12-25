@@ -7,10 +7,19 @@ namespace ReactiveDB;
 /// <summary>Replaces SQL comments with whitespace.</summary>
 internal static partial class SqlComments
 {
-    /// <summary>Preserves literals while removing nested comments.</summary>
+    /// <summary>Preserves literals while removing nested comments and the line breaks after the text, because .NET 10 loses the groups of a match that ends with a line break.</summary>
     /// <param name="sql">SQL text.</param>
     /// <returns>Normalized SQL.</returns>
     internal static string Normalize(string sql)
+    {
+        ArgumentNullException.ThrowIfNull(sql);
+        return Blank(sql.TrimEnd('\n'));
+    }
+
+    /// <summary>Preserves literals and the line breaks after the text while removing nested comments, so that CURRENT_QUERY() returns the end of a write.</summary>
+    /// <param name="sql">SQL text.</param>
+    /// <returns>SQL without comments.</returns>
+    internal static string Blank(string sql)
     {
         ArgumentNullException.ThrowIfNull(sql);
         sql = Expand(sql);

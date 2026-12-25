@@ -80,7 +80,7 @@ internal static class SqlApplicationPushdown
             return true;
         }
 
-        foreach (var item in select.Split(','))
+        foreach (var item in select.Split(',', StringSplitOptions.TrimEntries))
         {
             if (!Include(Projection.Match(item), statement, columns, used))
             {

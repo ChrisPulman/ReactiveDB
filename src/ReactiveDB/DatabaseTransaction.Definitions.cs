@@ -99,7 +99,7 @@ public sealed partial class DatabaseTransaction
             return false;
         }
 
-        var schema = SchemaStatement.Match(sql);
+        var schema = SchemaStatement.Match(sql.TrimEnd());
         if (!schema.Success)
         {
             return false;

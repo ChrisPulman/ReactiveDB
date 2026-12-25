@@ -457,9 +457,15 @@ internal static class SqlGrammar
     {
         ArgumentNullException.ThrowIfNull(sql);
         sql = SqlComments.Normalize(sql);
-        var match = Statement.Match(sql);
+        var match = Match(sql);
         return match.Success ? match : throw new FormatException("Unsupported SELECT syntax.");
     }
+
+    /// <summary>Matches one statement without the space after it, because .NET 10 loses the clauses of a text that ends with a line break.</summary>
+    /// <param name="sql">SQL input without comments.</param>
+    /// <returns>The clauses, or a failed match.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Match Match(string sql) => Statement.Match(sql.TrimEnd());
 
     /// <summary>Finds unquoted punctuation in a single forward scan, including during schema recovery.</summary>
     /// <param name="text">SQL field or expression list.</param>

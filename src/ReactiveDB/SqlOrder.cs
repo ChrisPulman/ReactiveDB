@@ -20,7 +20,7 @@ internal readonly record struct SqlOrder(string Name, bool Descending, bool Null
     /// <summary>Grammar for a single sort specification.</summary>
     private static readonly Regex Term = new(
         """\A(?<name>"(?:[^"]|"")*"|\w+(?:\.\w+|\s*\(.*\))?|(?<math>.+?[-+*/%].+?))(?:\s+COLLATE\s+(?<collation>\w+(?:\.\w+)*))?(?:\s+(?<direction>ASC|DESC))?(?:\s+NULLS\s+(?<placement>FIRST|LAST))?\z""",
-        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking | RegexOptions.CultureInvariant,
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking | RegexOptions.CultureInvariant | RegexOptions.Singleline,
         TimeSpan.FromSeconds(1));
 
     /// <summary>Resolves projection positions and expands ALL in output order.</summary>

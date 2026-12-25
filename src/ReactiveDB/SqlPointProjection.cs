@@ -35,7 +35,7 @@ internal static partial class SqlPointProjection
 
         if (!Statements.TryGetValue(sql, out var statement))
         {
-            var match = Direct.Match(sql);
+            var match = Direct.Match(sql.TrimEnd());
             if (!match.Success || !long.TryParse(match.Groups["value"].ValueSpan, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number))
             {
                 return null;

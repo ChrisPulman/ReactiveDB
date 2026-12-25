@@ -49,6 +49,21 @@ public sealed class SqlDerivedTests
         await Assert.That(rows.Length).IsEqualTo(Three);
     }
 
+    /// <summary>Keeps the clauses of a nested query that ends with a line break.</summary>
+    /// <param name="sql">Query on several lines.</param>
+    /// <returns>The test task.</returns>
+    [Test]
+    [Arguments("SELECT * FROM (\nSELECT Value FROM numbers\n) AS result")]
+    [Arguments("SELECT * FROM (\r\nSELECT Value FROM numbers WHERE Value > 0\r\n) AS result")]
+    [Arguments("WITH result AS (\nSELECT Value FROM numbers\n) SELECT Value FROM result")]
+    [Arguments("SELECT Value FROM numbers WHERE Value IN (\nSELECT Value FROM numbers\n)\n")]
+    public async Task LineBreaksEndQueries(string sql)
+    {
+        var rows = await Rows().QuerySql(sql, Columns).ToArrayAsync();
+        await Assert.That(rows.Length).IsEqualTo(Three);
+        await Assert.That(rows[^1]["Value"]).IsEqualTo(Two);
+    }
+
     /// <summary>Applies outer clauses to the inner projection for each supported alias form.</summary>
     /// <param name="alias">Optional derived table alias.</param>
     /// <returns>The test task.</returns>

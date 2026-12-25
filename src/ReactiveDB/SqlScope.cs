@@ -192,7 +192,7 @@ internal sealed class SqlScope(
             throw new FormatException("Too many nested query scopes.");
         }
 
-        var text = sql.TrimStart();
+        var text = sql.Trim();
         if (text.StartsWith("WITH", StringComparison.OrdinalIgnoreCase))
         {
             text = Definitions(text["WITH".Length..], tables, depth);
