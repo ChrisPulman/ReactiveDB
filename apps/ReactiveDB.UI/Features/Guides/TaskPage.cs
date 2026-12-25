@@ -71,6 +71,12 @@ internal sealed class TaskPage : IPage, IRowsOwner
     /// <summary>Creates what the query needs.</summary>
     private readonly Button _repair;
 
+    /// <summary>Waits while an action is held down.</summary>
+    private readonly PressGuard _pressed;
+
+    /// <summary>Creates the fields again after a change of the structure, unless the user holds one down or has its list open.</summary>
+    private readonly Rebuilder _renewal;
+
     /// <summary>Offered tables and columns, or null while they are read.</summary>
     private GuideForm? _form;
 
@@ -79,6 +85,15 @@ internal sealed class TaskPage : IPage, IRowsOwner
 
     /// <summary>Latest script, or null while the choices are not complete.</summary>
     private GuideScript? _script;
+
+    /// <summary>Text of the button that makes the change.</summary>
+    private string _action;
+
+    /// <summary>Whether there is something to change.</summary>
+    private bool _isPossible;
+
+    /// <summary>Text of the button that creates what the query needs, or null when nothing is missing.</summary>
+    private string? _remedy;
 
     /// <summary>Statement that has already prepared the source.</summary>
     private string _prepared = string.Empty;
@@ -98,6 +113,9 @@ internal sealed class TaskPage : IPage, IRowsOwner
     /// <summary>Whether the source has changed since the tables were read.</summary>
     private bool _isStale;
 
+    /// <summary>Change of the structure that was made since the tables were read, or null.</summary>
+    private string? _made;
+
     /// <summary>Initializes a new instance of the <see cref="TaskPage"/> class.</summary>
     /// <param name="shell">Application.</param>
     /// <param name="source">Source.</param>
@@ -111,6 +129,7 @@ internal sealed class TaskPage : IPage, IRowsOwner
         _task = task;
         _start = start;
         _runner = new(shell, source);
+        _action = task.Title;
         Key = key;
         Title = new(new(task.Title, source.Session.Name));
         _answer = AnswerView.Create(source.Session, shell.ResultPanes, shell.Work, PreviewRows);
@@ -126,6 +145,8 @@ internal sealed class TaskPage : IPage, IRowsOwner
         _undo = Build.Action("Undo", "Return the changed rows to their earlier values", () => _ = UndoAsync());
         _saveView = Build.Action("Save as view", "Keep the query in the database, where it can be used like a table", () => _ = SaveViewAsync());
         _repair = Build.Action("Create", "Create what the task needs", () => _ = RepairAsync());
+        _pressed = PressGuard.Create(_answer.Actions);
+        _renewal = Rebuilder.Create(_choices, Focus);
     }
 
     /// <inheritdoc/>
@@ -218,12 +239,11 @@ internal sealed class TaskPage : IPage, IRowsOwner
         Build.Emphasize(page._change);
 
         page._change.IsVisible = task.Changes;
-        page._repair.IsVisible = false;
-        page._undo.IsVisible = false;
-        page._saveView.IsVisible = false;
+        page.ShowActions();
         page._answer.Actions.Children.InsertRange(0, [page._change, page._undo, page._repair]);
         page._answer.Actions.Children.AddRange([Build.Action("Open in editor", "Continue with the SQL in an editor", page.OpenEditor), page._saveView]);
         page._answer.Answered = page.OnAnswered;
+        page._answer.Leave = page.Focus;
         page._answer.Wait(task.Title, Reading);
         page._refreshed = shell.Refreshed.Subscribe(page.OnRefreshed);
         page._layout.PropertyChanged += page.OnLayoutChanged;
@@ -350,20 +370,66 @@ internal sealed class TaskPage : IPage, IRowsOwner
             return;
         }
 
-        if (!GuideTables.AreSame(_form.Tables, tables))
+        if (_made is { } made)
         {
-            var form = new GuideForm(_source, tables, _fields.Values.Choice<TableModel>(GuideForm.Table)?.Item ?? _start);
+            _renewal.Run(() => RenewFields(tables, made));
+            return;
+        }
+
+        RenewTables(tables);
+    }
+
+    /// <summary>Shows tables whose structure the page has changed. The same change is not possible again, so its fields start anew. Other choices, also those made during the read, stay.</summary>
+    /// <param name="tables">Every table and view.</param>
+    /// <param name="made">SQL of the change.</param>
+    private void RenewFields(IReadOnlyList<TableModel> tables, string made)
+    {
+        if (_reading.IsCancellationRequested)
+        {
+            // The page was closed while the user held something down.
+            return;
+        }
+
+        _made = null;
+        if (Write(out _)?.Change?.Sql != made)
+        {
+            RenewTables(tables);
+            return;
+        }
+
+        ReplaceFields(new(_source, tables, _start));
+    }
+
+    /// <summary>Offers tables in the present fields when these can stay.</summary>
+    /// <param name="tables">Every table and view.</param>
+    private void RenewTables(IReadOnlyList<TableModel> tables)
+    {
+        if (!GuideTables.AreSame(_form!.Tables, tables))
+        {
+            var form = new GuideForm(_source, tables, _fields!.Values.Choice<TableModel>(GuideForm.Table)?.Item ?? _start);
             if (!OfferTables(_fields, _task.Fields(form)))
             {
-                _fields.Dispose();
-                ShowFields(form);
+                _renewal.Run(() => ReplaceFields(form));
                 return;
             }
 
             _form.Tables = tables;
         }
 
-        _fields.Reload();
+        _fields!.Reload();
+    }
+
+    /// <summary>Creates the fields of the task again.</summary>
+    /// <param name="form">Offered tables and columns.</param>
+    private void ReplaceFields(GuideForm form)
+    {
+        if (_reading.IsCancellationRequested)
+        {
+            return;
+        }
+
+        _fields!.Dispose();
+        ShowFields(form);
     }
 
     /// <summary>Creates the fields of the task.</summary>
@@ -397,21 +463,15 @@ internal sealed class TaskPage : IPage, IRowsOwner
         }
 
         _ = StopCountingAsync();
-        _repair.IsVisible = false;
-        if (Write(out var problem) is not { } script)
+        _remedy = null;
+        _script = Write(out var problem);
+        _isPossible = _script is not null;
+        _action = _script?.Change is { } change ? $"{ChangeRunner.Describe(change, null)}…" : _action;
+        ShowActions();
+        if (_script is not { } script)
         {
-            _script = null;
-            _change.IsEnabled = false;
             _answer.Wait(_task.Title, problem);
             return;
-        }
-
-        _script = script;
-        _saveView.IsVisible = _source.CanSaveView && script is { CanBeView: true, Change: null, Setup: "" };
-        if (script.Change is { } change)
-        {
-            _change.IsEnabled = true;
-            _change.Content = Build.Shown($"{ChangeRunner.Describe(change, null)}…");
         }
 
         if (script.Setup != _prepared)
@@ -427,6 +487,18 @@ internal sealed class TaskPage : IPage, IRowsOwner
             _ = CountAsync(same);
         }
     }
+
+    /// <summary>Shows the actions that are possible now, as soon as none is held down, because a longer text of the first one moves the others.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void ShowActions() => _pressed.Run(() => _answer.KeepKeyboard(() =>
+    {
+        _change.Content = Build.Shown(_action);
+        _change.IsEnabled = _isPossible;
+        _undo.IsVisible = _runner.Undoable is not null;
+        _repair.Content = _remedy;
+        _repair.IsVisible = _remedy is not null;
+        _saveView.IsVisible = _source.CanSaveView && _script is { CanBeView: true, Change: null, Setup: "" };
+    }));
 
     /// <summary>Writes the SQL of the current choices.</summary>
     /// <param name="problem">Receives what is missing.</param>
@@ -483,13 +555,13 @@ internal sealed class TaskPage : IPage, IRowsOwner
         if (_script?.Repair is { } repair)
         {
             var cause = repair.Find(run.Failure?.Message);
-            _repair.IsVisible = cause is not null;
-            if (cause is not null)
+            if (cause is { } missing)
             {
-                _repair.Content = cause.Action;
-                _answer.Explain(cause.Text);
+                _answer.Explain(missing.Text);
             }
 
+            _remedy = cause?.Action;
+            ShowActions();
             return;
         }
 
@@ -527,8 +599,8 @@ internal sealed class TaskPage : IPage, IRowsOwner
             var count = await Task.Run(() => ChangeRunner.CountAsync(_source.Session, change, token), token);
             if (!token.IsCancellationRequested)
             {
-                _change.Content = Build.Shown($"{ChangeRunner.Describe(change, count)}…");
-                _change.IsEnabled = count != 0;
+                (_action, _isPossible) = ($"{ChangeRunner.Describe(change, count)}…", count != 0);
+                ShowActions();
             }
         }
         catch (Exception error)
@@ -608,7 +680,8 @@ internal sealed class TaskPage : IPage, IRowsOwner
             if (succeeded && !_reading.IsCancellationRequested)
             {
                 await _shell.RefreshAsync(Session);
-                _repair.IsVisible = false;
+                _remedy = null;
+                ShowActions();
                 _answer.Run();
             }
         }
@@ -629,16 +702,12 @@ internal sealed class TaskPage : IPage, IRowsOwner
             return;
         }
 
-        _undo.IsVisible = _runner.Undoable is not null;
+        ShowActions();
         if (change.IsDesign)
         {
-            if (_form is null || Write(out _)?.Change?.Sql == change.Sql)
-            {
-                // The same change is not possible again. Other choices were made during the change and stay.
-                _fields?.Dispose();
-                (_fields, _form) = (null, null);
-            }
-
+            // A read that began before the change does not know it.
+            await Ready;
+            _made = change.Sql;
             Ready = LoadAsync();
             await Ready;
             return;
@@ -669,7 +738,7 @@ internal sealed class TaskPage : IPage, IRowsOwner
         {
             if (await _runner.UndoAsync() && !_reading.IsCancellationRequested)
             {
-                _undo.IsVisible = false;
+                ShowActions();
                 _fields?.Reload();
                 _answer.Run();
             }

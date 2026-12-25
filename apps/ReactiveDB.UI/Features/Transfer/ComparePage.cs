@@ -33,9 +33,6 @@ internal sealed class ComparePage : IPage, IRowsOwner
     /// <summary>Width of a filter, which fits a number of six digits, so that the buttons beside it stay in their place while rows are counted.</summary>
     private const double CountWidth = 130;
 
-    /// <summary>Width of the buttons that start and stop the comparison.</summary>
-    private const double StartWidth = 120;
-
     /// <summary>Time between two updates of the numbers.</summary>
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromMilliseconds(200);
 
@@ -47,6 +44,9 @@ internal sealed class ComparePage : IPage, IRowsOwner
 
     /// <summary>Numbers of rows, or a problem.</summary>
     private readonly TextBlock _status = Build.Text(string.Empty, Palette.Muted);
+
+    /// <summary>Filters and actions.</summary>
+    private readonly WrapPanel _bar = new() { ItemSpacing = Build.Gap, LineSpacing = Build.Gap };
 
     /// <summary>List of the differences.</summary>
     private readonly GridPanel _grid;
@@ -240,7 +240,6 @@ internal sealed class ComparePage : IPage, IRowsOwner
     /// <returns>Content of the page.</returns>
     private DockPanel CreateView()
     {
-        var bar = new WrapPanel { ItemSpacing = Build.Gap, LineSpacing = Build.Gap };
         foreach (var (kind, text, tip) in ((DifferenceKinds Kind, string Text, string Tip)[])[
             (DifferenceKinds.Left, "Only left", "Show rows that only the left side has"),
             (DifferenceKinds.Right, "Only right", "Show rows that only the right side has"),
@@ -252,22 +251,16 @@ internal sealed class ComparePage : IPage, IRowsOwner
             AutomationProperties.SetHelpText(button, tip);
             button.IsCheckedChanged += (_, _) => ShowRows();
             _filters.Add((kind, text, button));
-            bar.Children.Add(button);
+            _bar.Children.Add(button);
         }
 
         var settings = Build.Action("Settings…", "Choose other tables, another key or other columns", () => _ = DataCompare.AskAsync(_shell, _plan.Left.Input, _plan.Right.Input, _plan));
-        foreach (var button in (ReadOnlySpan<Button>)[_again, _cancel])
-        {
-            // One takes the place of the other when the comparison ends, and the buttons beside them stay under the pointer.
-            (button.MinWidth, button.HorizontalContentAlignment) = (StartWidth, Avalonia.Layout.HorizontalAlignment.Center);
-        }
-
-        bar.Children.AddRange([_again, _cancel, settings, _equalize, _export, _undo]);
+        _bar.Children.AddRange([_again, _cancel, settings, _equalize, _export, _undo]);
         AutomationProperties.SetName(_grid.Grid, "Differences");
         AutomationProperties.SetLiveSetting(_status, AutomationLiveSetting.Polite);
         _undo.IsVisible = false;
         var head = new StackPanel { Spacing = PageGap, Margin = new(PageGap) };
-        head.Children.AddRange([_sides, bar, _status]);
+        head.Children.AddRange([_sides, _bar, _status]);
         var view = new DockPanel();
         view.Children.AddRange([Build.Docked(head, Dock.Top), _grid]);
         return view;
@@ -333,7 +326,7 @@ internal sealed class ComparePage : IPage, IRowsOwner
         }
     }
 
-    /// <summary>Shows the chosen kinds.</summary>
+    /// <summary>Shows the chosen kinds. Another difference can have the place of the selected one then, so nothing is selected until the user chooses again.</summary>
     private void ShowRows()
     {
         if (_store is not { } store)
@@ -341,9 +334,14 @@ internal sealed class ComparePage : IPage, IRowsOwner
             return;
         }
 
+        var isFirst = _rows is null;
         _rows = new(store, Kinds, false);
         _grid.Grid.Marks = new DifferenceMarks(_rows);
         _grid.Grid.Show(_rows, true);
+        if (!isFirst)
+        {
+            _grid.Grid.Release();
+        }
     }
 
     /// <summary>Shows the latest numbers.</summary>
@@ -357,13 +355,26 @@ internal sealed class ComparePage : IPage, IRowsOwner
         }
 
         var isRunning = _running is not null;
-        (_again.IsVisible, _cancel.IsVisible) = (!isRunning, isRunning);
-        _equalize.IsEnabled = !isRunning && _store is { Count: > 0 };
-        _export.IsEnabled = _equalize.IsEnabled;
-        _undo.IsVisible = _change is not null && !isRunning;
+        UpdateActions(isRunning);
         _status.Text = _problem ?? Describe(counts, isRunning);
         _ = Build.Paint(_status, TextBlock.ForegroundProperty, _problem is null ? Palette.Muted : Palette.Danger);
         _grid.Grid.Update();
+    }
+
+    /// <summary>Enables the actions that can be used now. Each one keeps its place, so that a click on Cancel at the end of the comparison does not start another one.</summary>
+    /// <param name="isRunning">Whether rows are still read.</param>
+    private void UpdateActions(bool isRunning)
+    {
+        var used = FocusFinder.IsWithin(_bar) ? FocusFinder.Current(_bar) : null;
+        (_again.IsEnabled, _cancel.IsEnabled) = (!isRunning, isRunning);
+        _equalize.IsEnabled = !isRunning && _store is { Count: > 0 };
+        _export.IsEnabled = _equalize.IsEnabled;
+        (_undo.IsVisible, _undo.IsEnabled) = (_change is not null, !isRunning);
+        if (used is { IsEffectivelyEnabled: false } or { IsEffectivelyVisible: false })
+        {
+            // The rows do nothing with a second press of the same key.
+            Focus();
+        }
     }
 
     /// <summary>Describes the numbers.</summary>
@@ -398,7 +409,7 @@ internal sealed class ComparePage : IPage, IRowsOwner
         }
 
         var before = Latest();
-        if (!await EqualizeDialog.RunAsync(_shell, store, rows, _grid.Grid.Range))
+        if (!await EqualizeDialog.RunAsync(_shell, store, rows, _grid.Grid.IsReleased ? null : _grid.Grid.Range))
         {
             return;
         }

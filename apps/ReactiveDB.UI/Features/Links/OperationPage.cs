@@ -50,6 +50,9 @@ internal sealed class OperationPage : IPage, IRowsOwner
     /// <summary>Latest run, or null.</summary>
     private QueryRun? _current;
 
+    /// <summary>Run whose rows are shown, which can be an earlier one while the server cannot be reached, or null.</summary>
+    private QueryRun? _shown;
+
     /// <summary>Stops the attempts to reach the server, or null while there are none.</summary>
     private CancellationTokenSource? _waiting;
 
@@ -115,6 +118,11 @@ internal sealed class OperationPage : IPage, IRowsOwner
         {
             await _current.DisposeAsync().ConfigureAwait(false);
         }
+
+        if (_shown is not null && !ReferenceEquals(_shown, _current))
+        {
+            await _shown.DisposeAsync().ConfigureAwait(false);
+        }
     }
 
     /// <inheritdoc/>
@@ -132,7 +140,7 @@ internal sealed class OperationPage : IPage, IRowsOwner
                 return true;
             }
 
-            case Avalonia.Input.Key.Escape when _cancel.IsVisible:
+            case Avalonia.Input.Key.Escape when _cancel.IsEnabled:
             {
                 Cancel();
                 return true;
@@ -176,28 +184,40 @@ internal sealed class OperationPage : IPage, IRowsOwner
 
     /// <summary>Shows the outcome of a run.</summary>
     /// <param name="run">Run.</param>
-    /// <param name="previous">Earlier run, whose rows stay visible until the new ones have arrived.</param>
+    /// <param name="previous">Earlier run, or null.</param>
     /// <returns>Completion of the display.</returns>
     private async Task FinishAsync(QueryRun run, QueryRun? previous)
     {
         await run.Completion;
+        var shown = _shown;
         if (!_closed)
         {
-            Show(run, previous is { Outcomes.Count: > 0 });
+            KeepKeyboard(() => Show(run));
         }
 
-        if (previous is not null)
+        // The rows on the screen need their run. It ends with the page or after newer rows.
+        foreach (var earlier in (QueryRun?[])[previous, ReferenceEquals(shown, previous) ? null : shown])
         {
-            await Task.Run(() => previous.DisposeAsync().AsTask());
+            if (earlier is not null && !ReferenceEquals(earlier, _shown))
+            {
+                await Task.Run(() => earlier.DisposeAsync().AsTask());
+            }
         }
     }
 
-    /// <summary>Shows the rows or explains why there are none.</summary>
+    /// <summary>Shows the rows or explains why there are none. While the server cannot be reached, the earlier rows stay as the user left them.</summary>
     /// <param name="run">Completed run.</param>
-    /// <param name="keepView">Whether the position and the widths of the columns stay.</param>
-    private void Show(QueryRun run, bool keepView)
+    private void Show(QueryRun run)
     {
-        _results.Show(run.Outcomes, keepView);
+        var hasRows = _shown is { Outcomes.Count: > 0 };
+        if (hasRows && run.Failure is not null && !_session.IsReachable.Value)
+        {
+            _ = WaitAsync();
+            return;
+        }
+
+        _shown = run;
+        _results.Show(run.Outcomes, hasRows);
         if (run.Failure is { } failure)
         {
             if (_session.IsReachable.Value)
@@ -220,13 +240,25 @@ internal sealed class OperationPage : IPage, IRowsOwner
         }
     }
 
+    /// <summary>Changes what is shown. A message can take the place of the rows, and then the keyboard goes from them to the first button.</summary>
+    /// <param name="change">Change.</param>
+    private void KeepKeyboard(Action change)
+    {
+        var hadKeyboard = FocusFinder.IsWithin(View);
+        change();
+        if (hadKeyboard && !FocusFinder.IsWithin(View))
+        {
+            Focus();
+        }
+    }
+
     /// <summary>Tries to reach the server until it answers, then runs the query again.</summary>
     /// <returns>Completion of the attempts.</returns>
     private async Task WaitAsync()
     {
         var waiting = new CancellationTokenSource();
         _waiting = waiting;
-        SetRunning($"{_session.Name} cannot be reached. The query runs again as soon as it answers.");
+        SetRunning($"{_session.Name} cannot be reached. The query runs again as soon as it answers.{(_shown is { Outcomes.Count: > 0 } ? " Until then, you see the earlier rows." : string.Empty)}");
         using var timer = new PeriodicTimer(RetryInterval);
         var wasRefused = false;
         try
@@ -258,8 +290,11 @@ internal sealed class OperationPage : IPage, IRowsOwner
                     case { } failure:
                     {
                         StopWaiting();
-                        SetStopped(failure is AuthenticationException ? $"{_session.Name} refused the connection" : $"{_session.Name} did not answer as expected");
-                        _results.ShowError(ErrorText.Describe(failure, null), null);
+                        KeepKeyboard(() =>
+                        {
+                            SetStopped(failure is AuthenticationException ? $"{_session.Name} refused the connection" : $"{_session.Name} did not answer as expected");
+                            _results.ShowError(ErrorText.Describe(failure, null), null);
+                        });
                         return;
                     }
                 }
@@ -301,8 +336,7 @@ internal sealed class OperationPage : IPage, IRowsOwner
     {
         _status.Text = text;
         ToolTip.SetTip(_status, text);
-        _run.IsVisible = false;
-        _cancel.IsVisible = true;
+        _cancel.IsEnabled = true;
     }
 
     /// <summary>Shows an outcome.</summary>
@@ -311,11 +345,18 @@ internal sealed class OperationPage : IPage, IRowsOwner
     {
         _status.Text = text;
         ToolTip.SetTip(_status, text);
-        _run.IsVisible = true;
-        _cancel.IsVisible = false;
+        var hadKeyboard = FocusFinder.IsWithin(_cancel);
+        _cancel.IsEnabled = false;
+        if (hadKeyboard)
+        {
+            Focus();
+        }
     }
 
-    /// <summary>Creates the line with the actions and the area of the rows.</summary>
+    /// <summary>
+    /// Creates the line with the actions and the area of the rows. Both buttons always keep their places, so that a click or a key that comes a moment late cannot start what was just stopped.
+    /// While the server is asked, "Run again" does nothing.
+    /// </summary>
     /// <returns>The content.</returns>
     private DockPanel CreateLayout()
     {

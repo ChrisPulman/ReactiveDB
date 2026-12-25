@@ -16,13 +16,28 @@ internal static class DesignDialogs
     /// <param name="session">Source.</param>
     /// <param name="design">Design.</param>
     /// <param name="line">Place of the part. An index after the last item adds one.</param>
-    /// <returns>Completion of the dialog.</returns>
-    internal static async Task EditAsync(AppShell shell, IDataSession session, TableDesign design, DesignLine line)
+    /// <returns>Place of the part after the dialog, or null when the table has it no more.</returns>
+    internal static async Task<DesignLine?> EditAsync(AppShell shell, IDataSession session, TableDesign design, DesignLine line)
     {
-        var form = PartForms.Create(session, design.Current, line);
-        if (await FormDialog.ShowAsync(shell, form.ToSpec()) is { } values)
+        var before = design.Current;
+        var form = PartForms.Create(session, before, line);
+        var values = await FormDialog.ShowAsync(shell, form.ToSpec());
+
+        // The table can have been read again behind the form, and then the part can be at another place.
+        var place = PartEdits.Follow(before, line, design.Current);
+        if (values is null)
         {
-            design.Edit(null, table => form.Apply(table, values));
+            return place;
         }
+
+        if (place is null)
+        {
+            shell.Work.Fail($"{design.Current.Item.Name} does not have this part any more, so its settings were not changed.");
+            return null;
+        }
+
+        var current = ReferenceEquals(before, design.Current) ? form : PartForms.Create(session, design.Current, place);
+        design.Edit(null, table => current.Apply(table, values));
+        return place;
     }
 }

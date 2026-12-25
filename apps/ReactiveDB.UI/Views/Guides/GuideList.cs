@@ -34,6 +34,7 @@ internal static class GuideList
         var list = SearchList.Create(
             "What do you want to do?",
             "Guided tasks",
+            static item => ((GuideEntry)item).Key,
             static item => CreateRow((GuideEntry)item),
             pattern => Find(entries(), pattern),
             static item => ((GuideEntry)item).Open());

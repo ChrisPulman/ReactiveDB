@@ -24,48 +24,60 @@ internal sealed class SearchList : UserControl
     /// <summary>Searched text.</summary>
     private readonly TextBox _search = new();
 
-    /// <summary>Items that match, drawn only while they are visible.</summary>
+    /// <summary>List of the items that match, drawn only while they are visible.</summary>
     private readonly ListBox _list = new() { Background = Avalonia.Media.Brushes.Transparent };
+
+    /// <summary>Gets what identifies an item.</summary>
+    private readonly Func<object, object> _keyOf;
+
+    /// <summary>Items that match. The selected one and the keyboard stay when they are found again.</summary>
+    private readonly EntryList<object> _items;
 
     /// <summary>Explains an empty list.</summary>
     private readonly TextBlock _empty = Build.Text("Nothing matches. Try fewer or other words.", Palette.Muted);
 
     /// <summary>Initializes a new instance of the <see cref="SearchList"/> class.</summary>
+    /// <param name="keyOf">Gets what identifies an item.</param>
     /// <param name="find">Finds the items that match the searched text.</param>
     /// <param name="choose">Called with the chosen item.</param>
-    private SearchList(Func<string, IReadOnlyList<object>> find, Action<object> choose)
+    private SearchList(Func<object, object> keyOf, Func<string, IReadOnlyList<object>> find, Action<object> choose)
     {
+        _keyOf = keyOf;
         _find = find;
         _choose = choose;
+        _items = EntryList<object>.Create(_list, keyOf, static () => { }, OnFilled);
     }
 
-    /// <summary>Gets or sets the selected item, or null.</summary>
-    internal object? Selected
-    {
-        get => _list.SelectedItem;
-        set => _list.SelectedItem = value;
-    }
+    /// <summary>Gets the selected item, or null.</summary>
+    internal object? Selected => _items.Chosen;
 
     /// <summary>Creates the list.</summary>
     /// <param name="hint">Text of the empty search.</param>
     /// <param name="name">Name of the list.</param>
+    /// <param name="keyOf">Gets what identifies an item when the items are found again.</param>
     /// <param name="row">Creates the row of an item.</param>
     /// <param name="find">Finds the items that match the searched text, best matches first.</param>
     /// <param name="choose">Called with the chosen item.</param>
     /// <returns>The control.</returns>
-    internal static SearchList Create(string hint, string name, Func<object, Control> row, Func<string, IReadOnlyList<object>> find, Action<object> choose)
+    internal static SearchList Create(
+        string hint,
+        string name,
+        Func<object, object> keyOf,
+        Func<object, Control> row,
+        Func<string, IReadOnlyList<object>> find,
+        Action<object> choose)
     {
-        var view = new SearchList(find, choose);
+        var view = new SearchList(keyOf, find, choose);
         view._search.PlaceholderText = hint;
         view._list.Classes.Add(AppStyles.Dense);
         view._list.ItemTemplate = new FuncDataTemplate<object>((item, _) => item is null ? new Panel() : row(item));
         view._list.AddHandler(KeyDownEvent, view.OnListKey, RoutingStrategies.Tunnel);
         view._list.AddHandler(TappedEvent, view.OnTapped, RoutingStrategies.Bubble);
-        view._search.TextChanged += (_, _) => view.Refresh();
+        view._search.TextChanged += (_, _) => view.ShowBest();
         view._search.KeyDown += view.OnSearchKey;
         AutomationProperties.SetName(view._search, hint);
         AutomationProperties.SetName(view._list, name);
-        view.Refresh();
+        view.ShowBest();
         var layout = new DockPanel { VerticalSpacing = Build.Gap };
         layout.Children.AddRange([Build.Docked(view._search, Dock.Top), Build.Docked(view._empty, Dock.Top), view._list]);
         view.Content = layout;
@@ -80,16 +92,42 @@ internal sealed class SearchList : UserControl
     internal void Restart()
     {
         _search.Clear();
-        Refresh();
+        ShowBest();
     }
 
-    /// <summary>Finds the items again.</summary>
-    internal void Refresh()
+    /// <summary>Finds the items again after they have changed. The selected one stays selected, and no other one replaces it when it is gone.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Refresh() => _items.Fill(_find(_search.Text ?? string.Empty));
+
+    /// <summary>Goes on to the next item before the user removes the selected one, so that several can be removed one after another.</summary>
+    /// <param name="key">What identifies the removed item.</param>
+    internal void Leave(object key)
     {
-        var items = _find(_search.Text ?? string.Empty);
-        _list.ItemsSource = items;
-        _list.SelectedIndex = items.Count == 0 ? -1 : 0;
-        _empty.IsVisible = items.Count == 0 && !string.IsNullOrWhiteSpace(_search.Text);
+        if (Selected is not { } selected || !_keyOf(selected).Equals(key))
+        {
+            return;
+        }
+
+        var place = _list.SelectedIndex;
+        _items.Select(place + 1 < _items.Entries.Count ? place + 1 : place - 1);
+    }
+
+    /// <summary>Shows the items that match the searched text, and selects the best one.</summary>
+    private void ShowBest()
+    {
+        Refresh();
+        _items.Select(_items.Entries.Count == 0 ? -1 : 0);
+    }
+
+    /// <summary>Explains an empty list, and selects the first item of a list that had none.</summary>
+    private void OnFilled()
+    {
+        var count = _items.Entries.Count;
+        _empty.IsVisible = count == 0 && !string.IsNullOrWhiteSpace(_search.Text);
+        if (count != 0 && Selected is null && !_items.IsLost)
+        {
+            _items.Select(0);
+        }
     }
 
     /// <summary>Chooses the selected item.</summary>

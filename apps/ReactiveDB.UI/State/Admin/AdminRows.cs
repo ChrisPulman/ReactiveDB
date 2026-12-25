@@ -109,21 +109,54 @@ internal sealed class AdminRows
     internal string? Write(int column, object? value) =>
         column < _table.Columns.Count && _table.Columns[column].Format is AdminFormat.Text && CellText.IsNumeric(value) ? AdminText.Format(value, AdminFormat.Text) : null;
 
-    /// <summary>Finds the row that describes the same thing as a row of an earlier list.</summary>
+    /// <summary>
+    /// Finds the row that describes the same thing as a row of an earlier list.
+    /// Several rows can, such as the locks of one session. Then an equal row is the same one, else the one at the same place among them.
+    /// </summary>
     /// <param name="row">Earlier row.</param>
     /// <param name="keys">Number of leading columns that identify a row.</param>
     /// <returns>The visible position, or -1.</returns>
     internal int Find(AdminRow row, int keys)
     {
+        var places = Places(_table, row, keys);
+        var place = Places(row.Table, row, keys).GetValueOrDefault(row.Values);
+        var (found, isEqual, distance) = (-1, false, int.MaxValue);
         for (var index = 0; index < Visible.Count; index++)
         {
-            if (IsSame(Visible[index].Values, row.Values, keys))
+            var values = Visible[index].Values;
+            if (!places.TryGetValue(values, out var other))
             {
-                return index;
+                continue;
+            }
+
+            var isSame = values.Length == row.Values.Length && IsSame(values, row.Values, values.Length);
+            var away = Math.Abs(other - place);
+            if (isSame == isEqual ? away < distance : isSame)
+            {
+                (found, isEqual, distance) = (index, isSame, away);
             }
         }
 
-        return -1;
+        return found;
+    }
+
+    /// <summary>Numbers the rows of a list that describe the same thing as another row.</summary>
+    /// <param name="table">List in the order of the source.</param>
+    /// <param name="row">Row.</param>
+    /// <param name="keys">Number of leading columns that identify a row.</param>
+    /// <returns>The place of each of these rows among them.</returns>
+    private static Dictionary<object?[], int> Places(AdminTable table, AdminRow row, int keys)
+    {
+        var places = new Dictionary<object?[], int>(ReferenceEqualityComparer.Instance);
+        foreach (var values in table.Rows)
+        {
+            if (IsSame(values, row.Values, keys))
+            {
+                places[values] = places.Count;
+            }
+        }
+
+        return places;
     }
 
     /// <summary>Compares the identity of two rows.</summary>

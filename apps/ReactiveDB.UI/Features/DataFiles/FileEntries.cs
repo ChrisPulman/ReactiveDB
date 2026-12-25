@@ -4,6 +4,7 @@
 
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Shell;
+using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.DataFiles;
 
 namespace ReactiveDB.UI.Features.DataFiles;
@@ -77,20 +78,19 @@ internal static class FileEntries
         }
 
         var position = Position(pages.Items, page);
-        var front = ReferenceEquals(pages.Current, page) ? null : pages.Current;
+        var isFront = ReferenceEquals(pages.Current, page);
+        var hasKeyboard = FocusFinder.IsWithin(page.View) || FocusFinder.Current(page.View) is null;
         var section = page.Current is DetailsSection ? FilesFeature.Details : null;
-        if (!await pages.CloseAsync(page) || target.Shell.OpenTable(target.Source, item, section) is not { } opened)
+        if (!await pages.CloseAsync(page) || target.Shell.OpenTable(target.Source, item, section, false) is not { } opened)
         {
             return;
         }
 
         pages.Move(opened, position);
-        if (front is null)
+        if (isFront)
         {
-            return;
+            pages.Activate(opened, hasKeyboard);
         }
-
-        pages.Activate(front, false);
     }
 
     /// <summary>Finds the page with the rows of an entry.</summary>

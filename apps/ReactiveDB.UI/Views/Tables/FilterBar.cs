@@ -47,6 +47,9 @@ internal sealed class FilterBar : UserControl
     /// <summary>Displayed conditions.</summary>
     private IReadOnlyList<FilterCondition> _conditions = [];
 
+    /// <summary>Texts on the chips of the conditions.</summary>
+    private string[] _texts = [];
+
     /// <summary>Condition that the form changes, or null while it is closed or adds a new one.</summary>
     private FilterCondition? _changing;
 
@@ -84,26 +87,26 @@ internal sealed class FilterBar : UserControl
     /// <param name="conditions">Conditions.</param>
     internal void Show(TableRows rows, IReadOnlyList<FilterCondition> conditions)
     {
-        if (!ReferenceEquals(rows, _rows) || (_changing is not null && IndexOf(conditions, _changing) < 0))
+        if (_changing is not null && IndexOf(conditions, _changing) < 0)
         {
-            // The columns of the form belong to the earlier rows, or its condition was removed elsewhere.
+            // The condition in the form was removed elsewhere.
             CloseForm();
         }
 
-        _rows = rows;
-        _conditions = conditions;
-        _chips.Children.Clear();
-        for (var index = 0; index < conditions.Count; index++)
+        if (!ReferenceEquals(rows, _rows) && _form.Content is FilterForm form)
         {
-            _chips.Children.Add(CreateChip(index, conditions[index]));
+            form.Use(rows);
         }
 
-        if (conditions.Count > 1)
+        // Chips that look the same stay when the table was opened again, so that the user can go on with the pressed or focused one.
+        var texts = TextsOf(rows, conditions);
+        var isSame = HaveSame(_conditions, conditions) && texts.AsSpan().SequenceEqual(_texts);
+        (_rows, _conditions, _texts) = (rows, conditions, texts);
+        if (!isSame)
         {
-            _chips.Children.Add(Build.Action("Clear all", "Remove every condition", () => Apply([])));
+            ShowChips();
         }
 
-        _chips.IsVisible = conditions.Count != 0;
         IsVisible = _chips.IsVisible || _form.IsVisible;
     }
 
@@ -127,6 +130,73 @@ internal sealed class FilterBar : UserControl
         }
 
         return -1;
+    }
+
+    /// <summary>Tells whether the same conditions are shown, so that their chips can stay.</summary>
+    /// <param name="left">First conditions.</param>
+    /// <param name="right">Second conditions.</param>
+    /// <returns>Whether both lists have the same instances.</returns>
+    private static bool HaveSame(IReadOnlyList<FilterCondition> left, IReadOnlyList<FilterCondition> right)
+    {
+        if (left.Count != right.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < left.Count; index++)
+        {
+            if (!ReferenceEquals(left[index], right[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Describes conditions.</summary>
+    /// <param name="rows">Rows.</param>
+    /// <param name="conditions">Conditions.</param>
+    /// <returns>A text for each of them.</returns>
+    private static string[] TextsOf(TableRows rows, IReadOnlyList<FilterCondition> conditions)
+    {
+        var texts = new string[conditions.Count];
+        for (var index = 0; index < texts.Length; index++)
+        {
+            var condition = conditions[index];
+            var column = rows.IndexOf(condition.Column.Name);
+            texts[index] = column < 0 ? $"{condition.Column.Name} no longer exists" : FilterText.Describe(condition, rows.Format(column));
+        }
+
+        return texts;
+    }
+
+    /// <summary>Creates the chips of the conditions. The keyboard stays at the same chip, or at the nearest one.</summary>
+    private void ShowChips()
+    {
+        var place = NamedPlace.Of(_chips);
+        _chips.Children.Clear();
+        for (var index = 0; index < _conditions.Count; index++)
+        {
+            _chips.Children.Add(CreateChip(index, _conditions[index], _texts[index]));
+        }
+
+        if (_conditions.Count > 1)
+        {
+            _chips.Children.Add(Build.Action("Clear all", "Remove every condition", () => Apply([])));
+        }
+
+        _chips.IsVisible = _conditions.Count != 0;
+        if (place is null)
+        {
+            return;
+        }
+
+        UpdateLayout();
+        if (!place.Return())
+        {
+            _leave();
+        }
     }
 
     /// <summary>Opens the form.</summary>
@@ -154,12 +224,12 @@ internal sealed class FilterBar : UserControl
     /// <summary>Creates a chip.</summary>
     /// <param name="index">Position of the condition.</param>
     /// <param name="condition">Condition.</param>
+    /// <param name="text">Its text.</param>
     /// <returns>The chip.</returns>
-    private Border CreateChip(int index, FilterCondition condition)
+    private Border CreateChip(int index, FilterCondition condition, string text)
     {
-        var column = _rows!.IndexOf(condition.Column.Name);
-        var text = column < 0 ? $"{condition.Column.Name} no longer exists" : FilterText.Describe(condition, _rows.Format(column));
-        var edit = Build.TipAbove(Build.Action(text, $"{text}\nChange this condition. Press Delete to remove it.", () => Open(column, condition)));
+        // The column can have another position when the button is pressed.
+        var edit = Build.TipAbove(Build.Action(text, $"{text}\nChange this condition. Press Delete to remove it.", () => Open(_rows!.IndexOf(condition.Column.Name), condition)));
         edit.Content = Build.Label(text);
         edit.MaxWidth = ChipWidth;
         edit.Padding = ChipPadding;

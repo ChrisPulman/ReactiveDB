@@ -36,11 +36,17 @@ internal sealed class PlanView : DockPanel, IDisposable
     /// <summary>Virtualized list of steps.</summary>
     private readonly ListBox _steps = new() { BorderThickness = default, Background = Brushes.Transparent };
 
+    /// <summary>Steps of the plan. The chosen one, the keyboard and the visible part stay when they were measured.</summary>
+    private readonly EntryList<PlanLine> _lines;
+
     /// <summary>Unchanged text of the source.</summary>
     private readonly TextBox _source = new() { IsReadOnly = true, AcceptsReturn = true, FontFamily = Build.Monospace, BorderThickness = default, IsVisible = false };
 
     /// <summary>Warnings and advice.</summary>
     private readonly StackPanel _findings = new() { Spacing = Space };
+
+    /// <summary>Replaces the warnings, unless one of their buttons is held down.</summary>
+    private readonly Rebuilder _advice;
 
     /// <summary>Tells whether the numbers are measured.</summary>
     private readonly TextBlock _summary = Build.Text(string.Empty);
@@ -54,6 +60,15 @@ internal sealed class PlanView : DockPanel, IDisposable
     /// <summary>Asks the source, and measures the query when the first argument is true.</summary>
     private Func<bool, CancellationToken, Task<PlanResult>> _read;
 
+    /// <summary>Explained query, or null when the plan is not about a statement of the user.</summary>
+    private string? _sql;
+
+    /// <summary>Whether the visible plan belongs to an earlier query, so that the next one is shown from its first step.</summary>
+    private bool _isOther;
+
+    /// <summary>Whether the source was asked to measure the query.</summary>
+    private bool _isMeasuring;
+
     /// <summary>Initializes a new instance of the <see cref="PlanView"/> class.</summary>
     /// <param name="shell">Application.</param>
     /// <param name="session">Source.</param>
@@ -63,6 +78,8 @@ internal sealed class PlanView : DockPanel, IDisposable
         _shell = shell;
         _session = session;
         _read = read;
+        _lines = EntryList<PlanLine>.Create(_steps, KeyOf, static () => { }, OnFilled);
+        _advice = Rebuilder.Create(_findings, FocusSteps);
         _work = WorkLine.Create(this, FocusSteps);
         _measure = Build.Action("Run and measure", "Run the query and measure every step. The rows are not shown.", () => _ = MeasureAsync());
         _switch = Build.Action("Show source text", "Show the unchanged plan of the source", Switch);
@@ -92,9 +109,12 @@ internal sealed class PlanView : DockPanel, IDisposable
     /// <param name="session">Source.</param>
     /// <param name="sql">Query.</param>
     /// <returns>The view, which starts to ask the source.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static PlanView Create(AppShell shell, IDataSession session, string sql) =>
-        Create(shell, session, (isMeasured, token) => PlanReader.ReadAsync(session, sql, isMeasured, token), true);
+    internal static PlanView Create(AppShell shell, IDataSession session, string sql)
+    {
+        var view = Create(shell, session, (isMeasured, token) => PlanReader.ReadAsync(session, sql, isMeasured, token), true);
+        view._sql = sql;
+        return view;
+    }
 
     /// <summary>Creates the view of a plan that is not about a statement of the user.</summary>
     /// <param name="shell">Application.</param>
@@ -111,13 +131,28 @@ internal sealed class PlanView : DockPanel, IDisposable
         return view;
     }
 
-    /// <summary>Explains another query.</summary>
+    /// <summary>Explains another query, or the same one again.</summary>
     /// <param name="sql">Query.</param>
     /// <returns>A task that completes when the plan is visible.</returns>
     internal Task ExplainAsync(string sql)
     {
-        _read = (isMeasured, token) => PlanReader.ReadAsync(_session, sql, isMeasured, token);
+        if (sql != _sql)
+        {
+            (_sql, _isOther) = (sql, true);
+            _read = (isMeasured, token) => PlanReader.ReadAsync(_session, sql, isMeasured, token);
+        }
+
         return ReadAsync(false);
+    }
+
+    /// <summary>Explains the query of rows that have changed. The numbers that the user has measured stay.</summary>
+    /// <param name="sql">Query.</param>
+    internal void Update(string sql)
+    {
+        if (sql != _sql || !((IsBusy && _isMeasuring) || Plan is { IsMeasured: true }))
+        {
+            ExplainAsync(sql).Watch();
+        }
     }
 
     /// <summary>Runs the query and measures every step.</summary>
@@ -125,7 +160,7 @@ internal sealed class PlanView : DockPanel, IDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal Task MeasureAsync() => ReadAsync(true);
 
-    /// <summary>Moves the keyboard to the first step, or to the visible text of the source.</summary>
+    /// <summary>Moves the keyboard to the selected or the first step, or to the visible text of the source.</summary>
     internal void FocusSteps()
     {
         // The steps of a new plan have no rows before layout.
@@ -136,7 +171,15 @@ internal sealed class PlanView : DockPanel, IDisposable
             return;
         }
 
-        if (_steps.ContainerFromIndex(Math.Max(0, _steps.SelectedIndex)) is not { } row || !row.Focus(NavigationMethod.Tab))
+        var index = Math.Max(0, _steps.SelectedIndex);
+        if (_steps.ContainerFromIndex(index) is null)
+        {
+            // A step outside the visible part has no row.
+            _steps.ScrollIntoView(index);
+            UpdateLayout();
+        }
+
+        if (_steps.ContainerFromIndex(index) is not { } row || !row.Focus(NavigationMethod.Tab))
         {
             _ = _steps.Focus();
         }
@@ -176,15 +219,20 @@ internal sealed class PlanView : DockPanel, IDisposable
         e.Handled = e.Handled || (e.KeyModifiers is KeyModifiers.None && HandleKey(e.Key));
     }
 
+    /// <summary>Gets what identifies a step in the plan of the same query with other numbers.</summary>
+    /// <param name="line">Step.</param>
+    /// <returns>Its kind, its table and its place below the others.</returns>
+    private static object KeyOf(PlanLine line) => (line.Node.Step, line.Node.Table, line.Depth);
+
     /// <summary>Creates the content.</summary>
     private void Arrange()
     {
         _steps.ItemTemplate = new FuncDataTemplate<PlanLine>(static (line, _) => line is null ? new Panel() : PlanRow.Create(line.Node, line.Depth, line.Total));
         _steps.ContainerPrepared += (_, e) =>
         {
-            if (_steps.ItemsSource is IReadOnlyList<PlanLine> lines && e.Index < lines.Count)
+            if (e.Index < _lines.Entries.Count)
             {
-                AutomationProperties.SetName(e.Container, PlanText.Accessible(lines[e.Index].Node, lines[e.Index].Depth));
+                AutomationProperties.SetName(e.Container, PlanText.Accessible(_lines.Entries[e.Index].Node, _lines.Entries[e.Index].Depth));
             }
         };
         AutomationProperties.SetName(_steps, "Steps of the query");
@@ -208,14 +256,17 @@ internal sealed class PlanView : DockPanel, IDisposable
     /// <summary>Asks the source.</summary>
     /// <param name="isMeasured">Whether to run the query.</param>
     /// <returns>A task that completes when the plan is visible.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private Task ReadAsync(bool isMeasured) => _work.RunAsync(async (_, token) =>
+    private Task ReadAsync(bool isMeasured)
     {
-        var read = _read;
-        var plan = await Task.Run(() => read(isMeasured, token), token);
-        token.ThrowIfCancellationRequested();
-        Show(plan);
-    });
+        _isMeasuring = isMeasured;
+        return _work.RunAsync(async (_, token) =>
+        {
+            var read = _read;
+            var plan = await Task.Run(() => read(isMeasured, token), token);
+            token.ThrowIfCancellationRequested();
+            Show(plan);
+        });
+    }
 
     /// <summary>Displays a plan.</summary>
     /// <param name="plan">Plan.</param>
@@ -229,12 +280,40 @@ internal sealed class PlanView : DockPanel, IDisposable
             lines.Add(new(node, depth, total));
         }
 
-        _steps.ItemsSource = lines;
+        _lines.Fill(lines);
         _source.Text = plan.Source;
         _switch.IsEnabled = plan.Source.Length != 0;
         _summary.Text = PlanText.Summary(plan);
         _work.Text = plan.Note ?? string.Empty;
+        _advice.Run(ShowFindings);
+    }
+
+    /// <summary>Shows the plan of another query from its first step. The step and the place that the user had chosen belong to the earlier one.</summary>
+    private void OnFilled()
+    {
+        if (!_isOther)
+        {
+            return;
+        }
+
+        _isOther = false;
+        _lines.Select(-1);
+        _ = _steps.Scroll?.Offset = default;
+        if (FocusFinder.IsWithin(_steps))
+        {
+            FocusSteps();
+        }
+    }
+
+    /// <summary>Lists the warnings of the present plan.</summary>
+    private void ShowFindings()
+    {
         _findings.Children.Clear();
+        if (Plan is not { } plan)
+        {
+            return;
+        }
+
         foreach (var finding in plan.Findings)
         {
             _findings.Children.Add(Finding(finding));

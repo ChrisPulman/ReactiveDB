@@ -49,6 +49,9 @@ internal sealed class DataBox : UserControl, IDisposable
         _changed = changed;
     }
 
+    /// <summary>Gets a number that is another one as soon as other data is chosen. It stays the same while the user corrects the pasted text.</summary>
+    internal int Choice { get; private set; }
+
     /// <summary>Gets a value indicating whether nothing is selected.</summary>
     internal bool IsEmpty => string.IsNullOrWhiteSpace(_text.IsVisible ? _text.Text : _paths.Text);
 
@@ -139,6 +142,7 @@ internal sealed class DataBox : UserControl, IDisposable
     /// <summary>Uses a typed path instead of pasted text.</summary>
     private void ChangePaths()
     {
+        Choice++;
         _text.IsVisible &= string.IsNullOrEmpty(_paths.Text);
         _paths.PlaceholderText = _text.IsVisible ? "Text below" : PathHint;
         _changed();
@@ -148,6 +152,7 @@ internal sealed class DataBox : UserControl, IDisposable
     /// <param name="paths">Paths.</param>
     private void Use(string paths)
     {
+        Choice++;
         _text.IsVisible = false;
         _paths.Text = paths;
         _changed();

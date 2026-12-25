@@ -90,6 +90,9 @@ internal sealed class RowField : StackPanel
         _clear.Padding = new(Build.Gap, 0);
     }
 
+    /// <summary>Gets the column of the table.</summary>
+    internal int Column => _column;
+
     /// <summary>Gets the control that takes the keyboard.</summary>
     internal Control Editor => _input.Editor;
 
@@ -253,7 +256,7 @@ internal sealed class RowField : StackPanel
 
     /// <summary>Allows changes only of a complete, loaded value while nothing else changes or saves the rows.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private void Lock() => _input.SetReadOnly(!_isEditable || _isShortened || _row < 0 || Refusal is not null);
+    private void Lock() => _input.SetReadOnly(!_isEditable || _isShortened || _row < 0, Refusal is not null);
 
     /// <summary>Removes the value.</summary>
     private void Clear()
@@ -307,10 +310,18 @@ internal sealed class RowField : StackPanel
     /// <summary>Stores a choice at once. Typed text is stored when the keyboard leaves the field.</summary>
     private void OnChanged()
     {
-        if (!_isShowing && Editor is ComboBox)
+        if (_isShowing || Editor is not ComboBox)
         {
-            Commit();
+            return;
         }
+
+        if (Refuses())
+        {
+            _input.Text = _shown;
+            return;
+        }
+
+        Commit();
     }
 
     /// <summary>Stores typed text when the keyboard leaves the field.</summary>
@@ -353,7 +364,7 @@ internal sealed class RowField : StackPanel
 
             case Key.F4 or Key.Down when ValueInput.IsOpening(e):
             {
-                _ = _input.Open();
+                _ = (Editor is ComboBox && Refuses()) || _input.Open();
                 break;
             }
 

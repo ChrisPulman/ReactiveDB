@@ -41,6 +41,12 @@ internal sealed record TableArrangement
     /// <summary>Gets a value indicating whether anything hides rows.</summary>
     internal bool IsFiltered => Filters.Count != 0 || Find.Length != 0;
 
+    /// <summary>Reports whether another arrangement asks for the same rows in the same order. The columns and the form do not matter.</summary>
+    /// <param name="other">Other arrangement.</param>
+    /// <returns>Whether nothing has to be read again for it.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal bool HasSameRows(TableArrangement other) => ReferenceEquals(Filters, other.Filters) && ReferenceEquals(Sort, other.Sort) && Find == other.Find;
+
     /// <summary>Orders the rows by one more column, or no longer by it.</summary>
     /// <param name="name">Column name.</param>
     /// <param name="descending">Whether the largest value comes first, or null to leave the column out.</param>

@@ -105,12 +105,12 @@ internal sealed class ChartOptions : StackPanel
     {
         _isUpdating = true;
         _settings = settings;
-        if (!ReferenceEquals(columns, _columns))
+        if (!OffersSame(columns))
         {
-            _columns = columns;
             _values.Children.Clear();
         }
 
+        _columns = columns;
         var fields = ChartFields.Of(settings, columns);
         Select(_kind, settings.Kind);
         ShowColumns(settings, fields);
@@ -177,6 +177,27 @@ internal sealed class ChartOptions : StackPanel
         return [.. choices];
     }
 
+    /// <summary>Tells whether other columns have the names of the check boxes. After a repeated query only the values differ, and the user can be using a box.</summary>
+    /// <param name="columns">Columns.</param>
+    /// <returns>Whether the check boxes can stay.</returns>
+    private bool OffersSame(IReadOnlyList<ChartColumn> columns)
+    {
+        if (columns.Count != _columns.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < columns.Count; index++)
+        {
+            if (columns[index].Name != _columns[index].Name)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>Changes the text above a field.</summary>
     /// <param name="control">Field.</param>
     /// <param name="text">Label, or null when the field does not apply.</param>
@@ -216,19 +237,17 @@ internal sealed class ChartOptions : StackPanel
         {
             foreach (var column in _columns)
             {
-                // One underscore marks an access key.
-                var check = new CheckBox { Content = column.Name.Replace("_", "__", StringComparison.Ordinal), Tag = column };
-                AutomationProperties.SetName(check, column.Name);
-                check.IsCheckedChanged += (_, _) => Choose(column.Name, check.IsChecked == true);
+                var (name, check) = (column.Name, new CheckBox { Content = Build.Shown(column.Name) });
+                AutomationProperties.SetName(check, name);
+                check.IsCheckedChanged += (_, _) => Choose(name, check.IsChecked == true);
                 _values.Children.Add(check);
             }
         }
 
         var hasNumbers = false;
-        foreach (var child in _values.Children)
+        for (var index = 0; index < _columns.Count; index++)
         {
-            var check = (CheckBox)child;
-            var column = (ChartColumn)check.Tag!;
+            var (check, column) = ((CheckBox)_values.Children[index], _columns[index]);
             check.IsVisible = column.Kind is AxisKind.Number || (column.Kind is AxisKind.Time && settings.Kind is ChartKind.Histogram);
             check.IsChecked = Array.IndexOf(settings.Values, column.Name) >= 0;
             hasNumbers |= check.IsVisible;

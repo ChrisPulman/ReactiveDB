@@ -5,6 +5,7 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input.Platform;
+using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Results;
 using ReactiveDB.UI.Data.Transfer;
 using ReactiveDB.UI.Features.Tables;
@@ -99,17 +100,48 @@ internal static class ImportDialog
     /// <exception cref="InputException">The table exists.</exception>
     private static async Task CheckNameAsync(ImportPlan plan, CancellationToken cancellationToken)
     {
-        if (plan.Mode is not ImportMode.Create)
+        if (plan.Mode is ImportMode.Create && await FindAsync(plan, cancellationToken).ConfigureAwait(false) is { } item)
         {
-            return;
+            throw new InputException($"'{item.Name}' already exists. Choose another name, or select \"Existing table\".");
         }
+    }
 
+    /// <summary>Looks for the table of an import in the catalog.</summary>
+    /// <param name="plan">Import.</param>
+    /// <param name="cancellationToken">Stops the work.</param>
+    /// <returns>The table as the catalog names it, or null.</returns>
+    private static async Task<CatalogItem?> FindAsync(ImportPlan plan, CancellationToken cancellationToken)
+    {
         await foreach (var item in RelationList.ReadAsync(plan.Session, null, cancellationToken).ConfigureAwait(false))
         {
             if (RelationList.IsIn(plan.Session, item, plan.Item.Schema) && item.Name.Equals(plan.Item.Name, StringComparison.OrdinalIgnoreCase))
             {
-                throw new InputException($"'{item.Name}' already exists. Choose another name, or select \"Existing table\".");
+                return item;
             }
+        }
+
+        return null;
+    }
+
+    /// <summary>Finds the table that was filled as the explorer names it, so that both open the same page. The explorer does not know it while the entries of its source are hidden.</summary>
+    /// <param name="shell">Application.</param>
+    /// <param name="plan">Import.</param>
+    /// <returns>The table.</returns>
+    private static async Task<CatalogItem> FindFilledAsync(AppShell shell, ImportPlan plan)
+    {
+        if (shell.Explorer.FindTable(plan.Session, plan.Item.Name, plan.Item.Schema) is { } item)
+        {
+            return item;
+        }
+
+        try
+        {
+            return await Task.Run(() => FindAsync(plan, CancellationToken.None)) ?? plan.Item;
+        }
+        catch (Exception)
+        {
+            // The rows are stored. The page tells why it cannot be read.
+            return plan.Item;
         }
     }
 
@@ -125,9 +157,9 @@ internal static class ImportDialog
         shell.Work.Report($"Stored {StatusText.Rows(result.Stored)} in {plan.Item.Name}{(result.Rejected == 0 ? string.Empty : $", {StatusText.Rows(result.Rejected)} left out")}");
 
         // Whoever types in another page already keeps it, and finds the table in the explorer.
-        if (!shell.Steps.IsLate)
+        if (!shell.Steps.IsLate && await FindFilledAsync(shell, plan) is var item && !shell.Steps.IsLate)
         {
-            await shell.OpenAsync(plan.Session, shell.Explorer.FindTable(plan.Session, plan.Item.Name, plan.Item.Schema) ?? plan.Item);
+            await shell.OpenAsync(plan.Session, item);
         }
 
         if (result.Rejected != 0)

@@ -63,6 +63,9 @@ internal sealed class Workspace : UserControl, IDisposable
     /// <summary>Gets a signal raised after another page became active. Its value is null when no page is left.</summary>
     internal Signal<IPage?> Activated { get; } = new();
 
+    /// <summary>Gets a value indicating whether the present page became active by itself while the keyboard was somewhere else, such as after another page had closed.</summary>
+    internal bool IsQuiet { get; private set; }
+
     /// <summary>Gets the notice above the active page.</summary>
     internal Views.Tables.NoticeBar Notice { get; }
 
@@ -256,25 +259,22 @@ internal sealed class Workspace : UserControl, IDisposable
     /// <summary>Closes the pages of a source without asking. A page that fails does not keep the others open.</summary>
     /// <param name="session">Source, or null for every page.</param>
     /// <returns>Completion of their work.</returns>
-    internal async Task RemoveAsync(IDataSession? session)
-    {
-        Exception? problem = null;
-        foreach (var page in Of(session))
-        {
-            problem = await WorkTracker.TryAsync(() => RemoveAsync(page)) ?? problem;
-        }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Task RemoveAsync(IDataSession? session) => RemoveAllAsync(Of(session));
 
-        if (problem is not null)
-        {
-            ExceptionDispatchInfo.Throw(problem);
-        }
-    }
-
-    /// <summary>Closes pages without asking. All of them leave at once, so that nobody works in one that is about to close.</summary>
+    /// <summary>Closes pages without asking. All of them leave at once, so that nobody works in one that is about to close. A page that fails does not keep the others open.</summary>
     /// <param name="pages">Pages.</param>
     /// <returns>Completion of their work.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal Task RemoveAllAsync(List<IPage> pages) => Task.WhenAll(pages.ConvertAll(RemoveAsync));
+    internal async Task RemoveAllAsync(List<IPage> pages)
+    {
+        // The active page leaves last. The one that takes its place then stays open.
+        List<IPage> leaving = [.. pages.FindAll(page => !ReferenceEquals(page, Current)), .. pages.FindAll(page => ReferenceEquals(page, Current))];
+        var problems = await Task.WhenAll(leaving.ConvertAll(page => WorkTracker.TryAsync(() => RemoveAsync(page))));
+        if (Array.FindLast(problems, static problem => problem is not null) is { } last)
+        {
+            ExceptionDispatchInfo.Throw(last);
+        }
+    }
 
     /// <summary>Lists the pages of a source.</summary>
     /// <param name="session">Source, or null for every page.</param>
@@ -322,10 +322,13 @@ internal sealed class Workspace : UserControl, IDisposable
             Enter(page);
         }
 
-        if (changed)
+        if (!changed)
         {
-            Activated.OnNext(page);
+            return;
         }
+
+        IsQuiet = !focus;
+        Activated.OnNext(page);
     }
 
     /// <summary>Asks a page whether it can close.</summary>

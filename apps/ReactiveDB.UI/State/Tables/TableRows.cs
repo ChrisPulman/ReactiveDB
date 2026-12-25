@@ -148,6 +148,27 @@ internal sealed class TableRows : IAsyncDisposable
         return -1;
     }
 
+    /// <summary>Reports whether the rows of both are recognized by the same columns, so that a key of one can be found in the other.</summary>
+    /// <param name="other">Rows of the same table with another structure.</param>
+    /// <returns>Whether the names of the key columns are the same.</returns>
+    internal bool HasSameKey(TableRows other)
+    {
+        if (_key.Length != other._key.Length)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < _key.Length; index++)
+        {
+            if (Table.Columns[_key[index]].Name != other.Table.Columns[other._key[index]].Name)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>Gets the key of a stored row or the identity of a new one, which stays the same when the row gets another place.</summary>
     /// <param name="index">Place, which can be outside the rows.</param>
     /// <returns>The key, or null for a row that does not exist or is not in memory, and for a table without a key.</returns>

@@ -206,8 +206,8 @@ internal sealed class DataSection : ISection, IRowsOwner
     /// <summary>Gets how the rows are shown together with a search text whose search has not started. A change of the conditions or the order must not remove it.</summary>
     private TableArrangement Wanted => _typing.IsWaiting ? _arrangement with { Find = TypedFind } : _arrangement;
 
-    /// <summary>Gets a value indicating whether other rows must not replace the present ones, because the user has changed a value or is about to.</summary>
-    private bool KeepsRows => IsChanged || (Rows is not null && (_context.Shell.Dialogs.IsOpen || Editing is { IsAsking: true }));
+    /// <summary>Gets a value indicating whether other rows must not replace the present ones, because the user has changed a value or is about to, for example in an open list of the form.</summary>
+    private bool KeepsRows => IsChanged || (Rows is not null && (_context.Shell.Dialogs.IsOpen || Editing is { IsAsking: true } || _view.Form.IsUsed));
 
     /// <summary>Gets the grid.</summary>
     private ResultGrid Grid => Panel.Grid;
@@ -727,16 +727,22 @@ internal sealed class DataSection : ISection, IRowsOwner
             Seen();
             var arrangement = _arrangement;
             var rows = await TableRows.OpenAsync(Session, Item, arrangement, opening.Token, RowFollower.ApplyAsync);
+            if (Rows is not null)
+            {
+                // The earlier rows stay until the current one can be looked for in the new ones.
+                await CellPlace.ArriveAsync(rows, Grid, opening.Token);
+            }
+
             if (opening.IsCancellationRequested)
             {
                 await rows.DisposeAsync();
-                return;
+                opening.Token.ThrowIfCancellationRequested();
             }
 
             if (_typing.IsWaiting)
             {
                 // The rows would replace a search text that is still being typed.
-                ApplyFind();
+                ApplyFind(Current.HasKeyboard);
             }
 
             if (KeepsRows)
@@ -749,11 +755,12 @@ internal sealed class DataSection : ISection, IRowsOwner
                 return;
             }
 
+            var isChosen = Rows is not null && Current.IsChosen;
             await AttachAsync(rows);
-            if (!ReferenceEquals(arrangement, _arrangement))
+            if (!arrangement.HasSameRows(_arrangement))
             {
-                // Conditions of a related row arrived while the table was being opened.
-                Apply(_arrangement);
+                // Conditions of a related row, or another order, arrived while the table was being opened.
+                Apply(_arrangement, isChosen);
             }
         }
         catch (OperationCanceledException) when (_closing.IsCancellationRequested || !ReferenceEquals(_opening, opening))
@@ -779,6 +786,13 @@ internal sealed class DataSection : ISection, IRowsOwner
     private async Task AttachAsync(TableRows rows)
     {
         var previous = Rows;
+        var place = previous is null ? null : CellPlace.Of(previous, Grid);
+        if (previous is not null)
+        {
+            // Widths and the form can have changed while the table was being opened.
+            Remember();
+        }
+
         _following?.Dispose();
         Rows = rows;
         Actions = rows.Edits is null ? null : new(_context.Shell, rows, Grid, FocusValue, _closing.Token);
@@ -786,7 +800,6 @@ internal sealed class DataSection : ISection, IRowsOwner
         Saver = Actions is { } saved ? new(_context.Shell, rows, saved, Current.GoTo, Reload) : null;
         Grid.IsEditable = Editing is not null;
         Grid.Marks = rows.Edits is { } marked ? new EditMarks(marked) : null;
-        var isLost = previous is not null && Grid.Current is not null;
         Grid.Show(rows.Rows);
         Arrange(rows);
         ShowRestriction(rows.Table);
@@ -796,11 +809,7 @@ internal sealed class DataSection : ISection, IRowsOwner
             _view.ShowForm(_arrangement.ShowsForm);
         }
 
-        if (isLost)
-        {
-            Current.Lose();
-        }
-
+        Current.Return(rows, place);
         ShowRow();
         Status.Update();
         _following = Watch(rows);

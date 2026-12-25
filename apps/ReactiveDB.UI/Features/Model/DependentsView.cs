@@ -240,8 +240,13 @@ internal sealed class DependentsView : UserControl
             return;
         }
 
+        // A user who has gone on to a button keeps the keyboard there, because Enter would open an entry in the list.
+        var stays = _shell.Steps.IsLate && !FocusFinder.IsWithin(_list);
         Show(selected.Item, uses);
-        FocusList();
+        if (!stays || FocusFinder.Current(this) is not { } current || !FocusFinder.Accepts(current))
+        {
+            FocusList();
+        }
     }
 
     /// <summary>Returns to the earlier entry.</summary>

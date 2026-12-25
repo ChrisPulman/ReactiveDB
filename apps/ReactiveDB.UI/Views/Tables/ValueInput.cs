@@ -115,11 +115,12 @@ internal sealed class ValueInput : DockPanel
 
     /// <summary>Chooses whether the text can be changed now.</summary>
     /// <param name="isReadOnly">Whether the text can only be read and copied.</param>
-    internal void SetReadOnly(bool isReadOnly)
+    /// <param name="isWaiting">Whether the text can be changed in a moment. A list keeps the keyboard until then, and the owner refuses a choice.</param>
+    internal void SetReadOnly(bool isReadOnly, bool isWaiting)
     {
         if (_box is { } box)
         {
-            box.IsReadOnly = isReadOnly;
+            box.IsReadOnly = isReadOnly || isWaiting;
         }
         else
         {

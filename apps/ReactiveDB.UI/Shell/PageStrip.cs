@@ -46,11 +46,20 @@ internal sealed class PageStrip : UserControl
     /// <summary>Opens the list of all pages.</summary>
     private readonly Button _all;
 
+    /// <summary>Ignores a click that was meant for a tab that has just moved, for example because the pages of a source close.</summary>
+    private readonly AimGuard _aim;
+
+    /// <summary>Page that the user closes in the strip, or null.</summary>
+    private IPage? _closing;
+
     /// <summary>Whether the tabs are being changed by the application instead of the user.</summary>
     private bool _arranging;
 
     /// <summary>Pressed tab that can be dragged.</summary>
     private PageTab? _pressed;
+
+    /// <summary>Tab on which the middle button was pressed, or null.</summary>
+    private PageTab? _middle;
 
     /// <summary>Position of the press.</summary>
     private Point _origin;
@@ -66,6 +75,16 @@ internal sealed class PageStrip : UserControl
         _pages = pages;
         _menu = menu;
         _all = Build.IconAction(Icons.Expanded, "All open pages", ShowAll);
+
+        // The area around the tabs hears of a click before the tabs do.
+        _aim = AimGuard.Create(_scroll);
+    }
+
+    /// <summary>Gets or sets the time that people need to notice that a tab has moved.</summary>
+    internal TimeSpan ReactionTime
+    {
+        get => _aim.ReactionTime;
+        set => _aim.ReactionTime = value;
     }
 
     /// <summary>Creates the strip.</summary>
@@ -96,7 +115,7 @@ internal sealed class PageStrip : UserControl
     /// <summary>Adds a tab at the end.</summary>
     /// <param name="page">Page.</param>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal void Add(IPage page) => Change(() => _ = _tabs.Items.Add(PageTab.Create(page, closed => _ = _pages.CloseAsync(closed))));
+    internal void Add(IPage page) => Change(() => _ = _tabs.Items.Add(PageTab.Create(page, Close)));
 
     /// <summary>Removes a tab.</summary>
     /// <param name="page">Page.</param>
@@ -107,6 +126,13 @@ internal sealed class PageStrip : UserControl
             return;
         }
 
+        // Whoever closes one tab after the other at the same place needs no pause.
+        if (!ReferenceEquals(page, _closing) && _tabs.Items.IndexOf(tab) != _tabs.Items.Count - 1)
+        {
+            _aim.Renew();
+        }
+
+        _closing = null;
         Change(() => _ = _tabs.Items.Remove(tab));
         tab.Dispose();
     }
@@ -144,6 +170,14 @@ internal sealed class PageStrip : UserControl
     /// <returns>The tab, or null.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static PageTab? TabOf(object? source) => (source as Visual)?.FindAncestorOfType<PageTab>(true);
+
+    /// <summary>Closes the page of a tab that the user has clicked.</summary>
+    /// <param name="page">Page.</param>
+    private void Close(IPage page)
+    {
+        _closing = page;
+        _ = _pages.CloseAsync(page);
+    }
 
     /// <summary>Changes the tabs without treating it as a selection by the user.</summary>
     /// <param name="change">Change.</param>
@@ -225,7 +259,9 @@ internal sealed class PageStrip : UserControl
     private void OnPressed(object? sender, PointerPressedEventArgs e)
     {
         _dragging = false;
-        _pressed = e.GetCurrentPoint(_tabs).Properties.IsLeftButtonPressed && (e.Source as Visual)?.FindAncestorOfType<Button>(true) is null ? TabOf(e.Source) : null;
+        var properties = e.GetCurrentPoint(_tabs).Properties;
+        _pressed = properties.IsLeftButtonPressed && (e.Source as Visual)?.FindAncestorOfType<Button>(true) is null ? TabOf(e.Source) : null;
+        _middle = properties.IsMiddleButtonPressed ? TabOf(e.Source) : null;
         _origin = e.GetPosition(_tabs);
     }
 
@@ -280,12 +316,16 @@ internal sealed class PageStrip : UserControl
     /// <param name="e">Pointer details.</param>
     private void OnReleased(object? sender, PointerReleasedEventArgs e)
     {
-        var (pressed, dragged) = (_pressed, _dragging);
-        (_pressed, _dragging) = (null, false);
-        if (e.InitialPressMouseButton is MouseButton.Middle && TabOf(e.Source) is { } middle)
+        var (pressed, middle, dragged) = (_pressed, _middle, _dragging);
+        (_pressed, _middle, _dragging) = (null, null, false);
+        if (e.InitialPressMouseButton is MouseButton.Middle)
         {
-            _ = _pages.CloseAsync(middle.Page);
-            e.Handled = true;
+            // The release arrives also after a press that was ignored.
+            if (middle is not null && ReferenceEquals(middle, TabOf(e.Source)))
+            {
+                Close(middle.Page);
+                e.Handled = true;
+            }
         }
         else if (dragged)
         {

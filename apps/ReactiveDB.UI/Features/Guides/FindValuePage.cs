@@ -176,6 +176,7 @@ internal sealed class FindValuePage : IPage, IRowsOwner
         page._list.DoubleTapped += (_, _) => page._layout.Reveal(true);
         page._list.KeyDown += page.OnKey;
         page._answer.Actions.Children.Add(Build.Action("Open in editor", "Continue with the SQL in an editor", page.OpenEditor));
+        page._answer.Leave = page.Focus;
         page._answer.Wait(Name, "Enter a text or number and press Enter. Then select a table to see its rows.");
         return page;
     }

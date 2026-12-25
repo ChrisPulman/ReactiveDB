@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using Avalonia.Automation;
-using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
@@ -36,14 +35,11 @@ internal sealed class ProfileView : DockPanel, IDisposable
     /// <summary>Application that opens queries.</summary>
     private readonly AppShell _shell;
 
-    /// <summary>Finds the rows to describe.</summary>
-    private readonly Func<CancellationToken, Task<ProfileTarget>> _find;
-
-    /// <summary>Described columns.</summary>
-    private readonly AvaloniaList<ColumnSummary> _columns = [];
-
     /// <summary>Virtualized list of columns.</summary>
     private readonly ListBox _list = new() { BorderThickness = default, Background = Brushes.Transparent };
+
+    /// <summary>Described columns. The chosen one, the keyboard and the visible part stay when more rows were read.</summary>
+    private readonly EntryList<ColumnSummary> _columns;
 
     /// <summary>Place of the details.</summary>
     private readonly ContentControl _side = new() { HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
@@ -66,6 +62,12 @@ internal sealed class ProfileView : DockPanel, IDisposable
     /// <summary>Calculation and its progress.</summary>
     private readonly WorkLine _work;
 
+    /// <summary>Finds the rows to describe.</summary>
+    private Func<CancellationToken, Task<ProfileTarget>> _find;
+
+    /// <summary>Latest numbers. The list shows them a moment later while one of its rows is held down.</summary>
+    private ColumnSummary[] _latest = [];
+
     /// <summary>Rows to describe, or null before they are known.</summary>
     private ProfileTarget? _target;
 
@@ -75,6 +77,12 @@ internal sealed class ProfileView : DockPanel, IDisposable
     /// <summary>Whether a narrow window shows the details instead of the list.</summary>
     private bool _isOpen;
 
+    /// <summary>Whether the user has asked for the numbers of all rows of a query.</summary>
+    private bool _isWhole;
+
+    /// <summary>Whether the rows have changed while all of them were being read, so that they are read once more.</summary>
+    private bool _isOutdated;
+
     /// <summary>Initializes a new instance of the <see cref="ProfileView"/> class.</summary>
     /// <param name="shell">Application.</param>
     /// <param name="find">Finds the rows to describe.</param>
@@ -82,6 +90,7 @@ internal sealed class ProfileView : DockPanel, IDisposable
     {
         _shell = shell;
         _find = find;
+        _columns = EntryList<ColumnSummary>.Create(_list, static column => column.Name, ShowDetails, OnFilled);
         _work = WorkLine.Create(this, FocusContent);
         _back = Build.Action("All columns", "Return to the list (Esc)", () => Open(false));
         _all = Build.Action("Use all rows", "Calculate the numbers for every row inside the source", () => _ = CompleteAsync());
@@ -89,7 +98,7 @@ internal sealed class ProfileView : DockPanel, IDisposable
     }
 
     /// <summary>Gets the described columns.</summary>
-    internal IReadOnlyList<ColumnSummary> Columns => _columns;
+    internal IReadOnlyList<ColumnSummary> Columns => _columns.Entries;
 
     /// <summary>Gets the list of columns.</summary>
     internal ListBox List => _list;
@@ -107,8 +116,11 @@ internal sealed class ProfileView : DockPanel, IDisposable
     internal IReadOnlyList<Control> Areas => [_list, _side];
 
     /// <inheritdoc/>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public void Dispose() => _work.Dispose();
+    public void Dispose()
+    {
+        _isOutdated = false;
+        _work.Dispose();
+    }
 
     /// <summary>Creates the view.</summary>
     /// <param name="shell">Application.</param>
@@ -124,7 +136,24 @@ internal sealed class ProfileView : DockPanel, IDisposable
         return view;
     }
 
-    /// <summary>Moves the keyboard to the list.</summary>
+    /// <summary>Describes the rows of a repeated query. The chosen column and the keyboard stay, and all rows are described again when the user has asked for them.</summary>
+    /// <param name="target">Rows to describe.</param>
+    internal void Update(ProfileTarget target)
+    {
+        _find = _ => Task.FromResult(target);
+        _isWhole &= target.Query == _target?.Query;
+        _target = _isWhole ? target : _target;
+        if (_isWhole && _work.IsBusy)
+        {
+            // Reading all rows can take longer than the time until the next change, and would never end if it started again each time.
+            _isOutdated = true;
+            return;
+        }
+
+        _ = RepeatAsync();
+    }
+
+    /// <summary>Moves the keyboard to the selected or the first column.</summary>
     internal void FocusList()
     {
         if (_list.ContainerFromIndex(Math.Max(0, _list.SelectedIndex)) is not { } row || !row.Focus(NavigationMethod.Tab))
@@ -159,8 +188,11 @@ internal sealed class ProfileView : DockPanel, IDisposable
 
     /// <summary>Calculates the numbers for every row.</summary>
     /// <returns>A task that completes when the numbers are visible.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal Task CompleteAsync() => _work.RunAsync(CompleteAsync);
+    internal Task CompleteAsync()
+    {
+        _isWhole = true;
+        return RunAsync(CompleteAsync);
+    }
 
     /// <inheritdoc/>
     protected override void OnKeyDown(KeyEventArgs e)
@@ -174,16 +206,14 @@ internal sealed class ProfileView : DockPanel, IDisposable
     /// <summary>Creates the content.</summary>
     private void Arrange()
     {
-        _list.ItemsSource = _columns;
         _list.ItemTemplate = new FuncDataTemplate<ColumnSummary>(static (column, _) => column is null ? new Panel() : ProfileRow.Create(column));
-        _list.SelectionChanged += (_, _) => ShowDetails();
         _list.DoubleTapped += (_, _) => Open(true);
         _list.AddHandler(KeyDownEvent, OnListKeyDown, RoutingStrategies.Tunnel);
         _list.ContainerPrepared += (_, e) =>
         {
-            if (e.Index < _columns.Count)
+            if (e.Index < Columns.Count)
             {
-                AutomationProperties.SetName(e.Container, ProfileText.Accessible(_columns[e.Index]));
+                AutomationProperties.SetName(e.Container, ProfileText.Accessible(Columns[e.Index]));
             }
         };
         AutomationProperties.SetName(_list, "Columns");
@@ -254,21 +284,32 @@ internal sealed class ProfileView : DockPanel, IDisposable
         FocusList();
     }
 
+    /// <summary>Shows what was read about the chosen column, or about the first one when none is chosen or the chosen one does not exist any more.</summary>
+    private void OnFilled()
+    {
+        if (_columns.Chosen is null)
+        {
+            _columns.Select(Columns.Count == 0 ? -1 : 0);
+        }
+
+        ShowDetails();
+    }
+
     /// <summary>Displays the selected column.</summary>
     private void ShowDetails()
     {
-        if (_list.SelectedItem is not ColumnSummary column || _target is not { } target)
+        if (_columns.Chosen is not { } column || _target is not { } target)
         {
             return;
         }
 
         if (_details is null)
         {
-            _details = new(target, OpenQuery, ShowRows) { Complete = entry => _ = ReadAsync(entry) };
+            _details = new(target, OpenQuery, ShowRows, FocusContent) { Complete = entry => _ = ReadAsync(entry) };
             _side.Content = _details;
         }
 
-        _details.Show(column);
+        _details.Show(target, column);
     }
 
     /// <summary>Shows the rows with a value: filtered on the page of a table, otherwise with a query.</summary>
@@ -304,17 +345,38 @@ internal sealed class ProfileView : DockPanel, IDisposable
         (_shell.Pages.Current as QueryPage)?.Query.Run();
     }
 
+    /// <summary>Runs a calculation that the user has asked for. Rows that have changed meanwhile are described afterwards.</summary>
+    /// <param name="work">Calculation.</param>
+    /// <returns>A task that completes when the numbers are visible.</returns>
+    private async Task RunAsync(Func<IProgress<WorkProgress>, CancellationToken, Task> work)
+    {
+        await _work.RunAsync(work);
+        if (_isOutdated && !_work.IsBusy)
+        {
+            await RepeatAsync();
+        }
+    }
+
+    /// <summary>Describes changed rows as the present ones.</summary>
+    /// <returns>A task that completes when the numbers are visible.</returns>
+    private Task RepeatAsync()
+    {
+        _isOutdated = false;
+        return _isWhole ? CompleteAsync() : StartAsync();
+    }
+
     /// <summary>Reads a part of the rows, and all of them when there are not too many.</summary>
     /// <returns>A task that completes when the numbers are visible.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private Task StartAsync() => _work.RunAsync(async (progress, token) =>
     {
         _all.IsVisible = false;
-        _details = null;
-        var target = await Task.Run(() => _find(token), token);
+        var find = _find;
+        var target = await Task.Run(() => find(token), token);
+        var sample = await Task.Run(() => ProfileReader.ReadSampleAsync(target, token), token);
         _target = target;
-        Replace(await Task.Run(() => ProfileReader.ReadSampleAsync(target, token), token));
-        var received = _columns.Count == 0 ? 0 : _columns[0].Rows;
+        Show(sample);
+        var received = sample.Length == 0 ? 0 : sample[0].Rows;
         var isPart = target.IsPart ?? (received >= ProfileReader.SampleRows);
         _scope.Text = isPart ? $"First look at {StatusText.Rows(received)}" : ProfileText.All(received);
         _work.Text = Limit(target);
@@ -348,7 +410,7 @@ internal sealed class ProfileView : DockPanel, IDisposable
         }
 
         progress.Report(new(null));
-        ColumnSummary[] sample = [.. _columns];
+        var sample = _latest;
 
         // The same work must not start twice. The button returns after a stop or an error.
         _all.IsVisible = false;
@@ -357,56 +419,65 @@ internal sealed class ProfileView : DockPanel, IDisposable
         {
             var complete = await Task.Run(() => ProfileReader.ReadAllAsync(target, sample, progress, cancellationToken), cancellationToken);
             isComplete = true;
-            Replace(complete);
+            Show(complete);
             _scope.Text = ProfileText.All(complete.Length == 0 ? 0 : complete[0].Rows);
             _work.Text = Limit(target);
         }
         finally
         {
             _all.IsVisible = !isComplete;
+            _isWhole = isComplete;
         }
+    }
+
+    /// <summary>Finds a column by its displayed numbers. They can have been replaced while its button was held down.</summary>
+    /// <param name="column">Displayed column.</param>
+    /// <returns>Its position, or -1.</returns>
+    private int Find(ColumnSummary column)
+    {
+        // Two columns of a query can have the same name.
+        var index = Array.IndexOf(_latest, column);
+        index = index < 0 && _columns.Chosen?.Name == column.Name ? _list.SelectedIndex : index;
+        return index < _latest.Length && index >= 0 && _latest[index].Name == column.Name ? index : -1;
     }
 
     /// <summary>Reads every value of a column.</summary>
     /// <param name="column">Summary from a part of the rows.</param>
     /// <returns>A task that completes when the values are visible.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private Task ReadAsync(ColumnSummary column) => _work.RunAsync(async (progress, token) =>
+    private Task ReadAsync(ColumnSummary column) => RunAsync(async (progress, token) =>
     {
         if (_target is not { } target)
         {
             return;
         }
 
-        var index = _columns.IndexOf(column);
+        var index = Find(column);
         if (index < 0)
         {
             return;
         }
 
-        // Every other calculation stops this one, so the list stays the same. Another column can be selected in the meantime.
-        var complete = (await Task.Run(() => ProfileReader.ReadColumnAsync(target, index, progress, token), token)).Refine(column);
-        var selected = _list.SelectedIndex;
-        _columns[index] = complete;
-        _list.SelectedIndex = selected;
-
+        // Every other calculation stops this one, so the list stays the same.
+        var complete = (await Task.Run(() => ProfileReader.ReadColumnAsync(target, index, progress, token), token)).Refine(_latest[index]);
+        ColumnSummary[] columns = [.. _latest];
+        columns[index] = complete;
+        Show(columns);
         _work.Text = Limit(target);
     });
 
-    /// <summary>Replaces the columns and keeps the selected one.</summary>
+    /// <summary>Lists the columns with other numbers.</summary>
     /// <param name="columns">Summaries.</param>
-    private void Replace(ColumnSummary[] columns)
+    private void Show(ColumnSummary[] columns)
     {
-        var selected = Math.Max(0, _list.SelectedIndex);
-        _columns.Clear();
-        _columns.AddRange(columns);
-        _list.SelectedIndex = columns.Length == 0 ? -1 : Math.Min(selected, columns.Length - 1);
+        _latest = columns;
+        _columns.Fill(columns);
     }
 
     /// <summary>Tells that very wide tables are not described completely.</summary>
     /// <param name="target">Rows.</param>
     /// <returns>A sentence, or empty text.</returns>
-    private string Limit(ProfileTarget target) => target.Columns.Count > _columns.Count
-        ? $"Shows the first {_columns.Count:N0} of {StatusText.Count(target.Columns.Count, "column")}. A query that selects the others can describe them."
+    private string Limit(ProfileTarget target) => target.Columns.Count > _latest.Length
+        ? $"Shows the first {_latest.Length:N0} of {StatusText.Count(target.Columns.Count, "column")}. A query that selects the others can describe them."
         : string.Empty;
 }

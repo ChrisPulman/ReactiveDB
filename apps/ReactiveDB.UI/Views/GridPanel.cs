@@ -227,7 +227,9 @@ internal sealed class GridPanel : UserControl, IDisposable
 
         if (target.Kind is GridTargetKind.Cell && !Grid.IsEditable && OffersValue)
         {
-            items.Add(Command("View value", new(Key.Enter), () => ShowValue(target)));
+            // The selection follows its rows while the menu is open, and the pointed cell belongs to it.
+            var distance = target.Row - Grid.Range.Row;
+            items.Add(Command("View value", new(Key.Enter), () => ShowValue(target with { Row = Grid.Range.Row + distance })));
         }
 
         var other = new MenuItem { Header = "Copy as" };
@@ -281,6 +283,13 @@ internal sealed class GridPanel : UserControl, IDisposable
     /// <param name="target">Cell.</param>
     private void ShowValue(in GridTarget target)
     {
+        // Of several selected rows, the pointed one can be gone while others stay.
+        if (Grid.IsReleased || target.Row < Grid.Range.Top || target.Row > Grid.Range.Bottom)
+        {
+            _report(ResultGrid.NothingSelected);
+            return;
+        }
+
         if (Grid.Source is not { } source || target.Row >= source.Count)
         {
             return;

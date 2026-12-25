@@ -53,6 +53,11 @@ internal sealed record FormInput(
 
         Box.Tag = text;
         Box.Text = text;
+        if (Box.IsKeyboardFocusWithin)
+        {
+            // What the user types next replaces the suggestion.
+            Box.SelectAll();
+        }
     }
 
     /// <summary>Shows the sentence that suits the other values.</summary>

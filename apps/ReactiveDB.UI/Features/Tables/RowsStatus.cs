@@ -78,7 +78,7 @@ internal sealed class RowsStatus
         _slow.Stop();
         _slow.Interval = SlowDelay;
         _view.Elapsed.Text = string.Empty;
-        _view.Cancel.IsVisible = false;
+        _view.ShowCancel(false);
     }
 
     /// <summary>Explains why the table could not be opened.</summary>
@@ -87,6 +87,15 @@ internal sealed class RowsStatus
     internal void ShowFailure(Exception error, Button again)
     {
         Stop();
+        if (error is OperationCanceledException && _section.Rows is { Rows.Count: not 0 } rows)
+        {
+            // The table was already open, and its earlier rows stay.
+            _view.Status.Text = Describe(rows.Table, rows.Pages.Status.Value);
+            _view.ShowNote(null);
+            _view.Notice.Show(Canceled, again);
+            return;
+        }
+
         _view.Status.Text = NotRead;
         ShowMissing(error, again);
     }
@@ -143,7 +152,7 @@ internal sealed class RowsStatus
         }
 
         _view.ShowNote(null);
-        _view.Cancel.IsVisible = false;
+        _view.ShowCancel(false);
         Wait();
     }
 
@@ -175,7 +184,7 @@ internal sealed class RowsStatus
         }
         else if (!rows.IsSaving)
         {
-            _view.Cancel.IsVisible = true;
+            _view.ShowCancel(true);
         }
     }
 

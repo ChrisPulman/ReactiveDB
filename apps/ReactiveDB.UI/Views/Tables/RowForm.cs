@@ -54,6 +54,9 @@ internal sealed class RowForm : UserControl
     /// <summary>Links to related rows.</summary>
     private readonly WrapPanel _links = new() { ItemSpacing = Build.Gap, LineSpacing = Build.Gap };
 
+    /// <summary>Creates the links again without taking the keyboard or a click from the user.</summary>
+    private readonly Rebuilder _rebuilder;
+
     /// <summary>Related rows with their heading.</summary>
     private readonly StackPanel _related = new() { Spacing = Build.Gap, IsVisible = false, Margin = new(0, Build.Gap, 0, 0) };
 
@@ -77,7 +80,11 @@ internal sealed class RowForm : UserControl
 
     /// <summary>Initializes a new instance of the <see cref="RowForm"/> class.</summary>
     /// <param name="actions">Actions of the owner.</param>
-    private RowForm(RowFormActions actions) => _actions = actions;
+    private RowForm(RowFormActions actions)
+    {
+        _actions = actions;
+        _rebuilder = Rebuilder.Create(_links, () => FocusField());
+    }
 
     /// <summary>Gets a value indicating whether typed text has not been written into the row.</summary>
     internal bool HasInput
@@ -159,8 +166,10 @@ internal sealed class RowForm : UserControl
     /// <param name="row">Row, or -1 when there is none.</param>
     internal void Show(TableRows rows, IReadOnlyList<int> columns, int row)
     {
+        string? focused = null;
         if (!ReferenceEquals(rows, _rows) || !columns.SequenceEqual(_columns))
         {
+            focused = FocusedColumn();
             _rows = rows;
             _columns = [.. columns];
             _search.IsVisible = columns.Count > SearchedColumns;
@@ -177,6 +186,22 @@ internal sealed class RowForm : UserControl
         }
 
         Update();
+        if (focused is null || !_items.IsVisible)
+        {
+            return;
+        }
+
+        // Other fields took the place of the earlier ones. The user goes on in the one of the same column.
+        var column = _listed.IndexOf(rows.IndexOf(focused));
+        if (column >= 0)
+        {
+            FocusField(_listed[column]);
+            return;
+        }
+
+        // Text that is meant for a lost field must not reach another one, so the first button of the form receives the keyboard.
+        UpdateLayout();
+        _ = FocusFinder.Focus(this);
     }
 
     /// <summary>Goes on with the same row at another place. What the user is typing or choosing stays as it is.</summary>
@@ -275,6 +300,21 @@ internal sealed class RowForm : UserControl
         return true;
     }
 
+    /// <summary>Gets the name of the column whose field has the keyboard.</summary>
+    /// <returns>The name, or null when the keyboard is not in a field.</returns>
+    private string? FocusedColumn()
+    {
+        foreach (var field in _fields)
+        {
+            if (FocusFinder.IsWithin(field))
+            {
+                return _rows!.Table.Columns[field.Column].Name;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Creates a field that follows the row while it is visible.</summary>
     /// <param name="column">Column of the table.</param>
     /// <returns>The field.</returns>
@@ -346,12 +386,17 @@ internal sealed class RowForm : UserControl
         e.Handled = true;
     }
 
-    /// <summary>Shows the links as a list, or as a menu when the form is short.</summary>
+    /// <summary>Shows the links as a list, or as a menu when the form is short. When the button of the menu goes away, the keyboard stays in the form.</summary>
     private void PlaceLinks()
     {
         var isShort = Bounds.Height < ShortHeight;
+        var hadKeyboard = FocusFinder.IsWithin(_menu!);
         _related.IsVisible = !isShort && _linked.Count != 0;
         _menu!.IsVisible = isShort && _linked.Count != 0;
+        if (hadKeyboard && !_menu.IsVisible && _items.IsVisible)
+        {
+            FocusField();
+        }
     }
 
     /// <summary>Lists the links of the row in a menu.</summary>
@@ -371,29 +416,60 @@ internal sealed class RowForm : UserControl
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private void FollowLater(object? link) => _actions.Follow((RowLink)link!);
 
+    /// <summary>Opens related rows. While the button was held down, other links can have arrived, so the one with the same title counts.</summary>
+    /// <param name="title">Title of the link.</param>
+    /// <param name="position">Position at which the link was shown.</param>
+    private void FollowLink(string title, int position)
+    {
+        if (position < _linked.Count && _linked[position].Title == title)
+        {
+            _actions.Follow(_linked[position]);
+            return;
+        }
+
+        foreach (var link in _linked)
+        {
+            if (link.Title != title)
+            {
+                continue;
+            }
+
+            _actions.Follow(link);
+            return;
+        }
+    }
+
     /// <summary>Shows the links of the row.</summary>
     private void ShowLinks()
     {
         var links = _actions.Links(_row);
         var isSame = HaveSameTitles(_linked, links);
         _linked = links;
-        PlaceLinks();
         if (isSame)
         {
             // The buttons keep the keyboard while the user moves from row to row.
+            PlaceLinks();
             return;
         }
 
+        _rebuilder.Run(CreateLinks);
+    }
+
+    /// <summary>Creates a button for each link, and hides their list when there is none.</summary>
+    private void CreateLinks()
+    {
         _links.Children.Clear();
-        for (var index = 0; index < links.Count; index++)
+        for (var index = 0; index < _linked.Count; index++)
         {
             var position = index;
-            var title = links[index].Title;
-            var button = Build.Action(title, title, () => _actions.Follow(_linked[position]));
+            var title = _linked[index].Title;
+            var button = Build.Action(title, title, () => FollowLink(title, position));
             button.Content = Build.Label(title);
             button.MaxWidth = LinkWidth;
             AutomationProperties.SetName(button, title);
             _links.Children.Add(button);
         }
+
+        PlaceLinks();
     }
 }

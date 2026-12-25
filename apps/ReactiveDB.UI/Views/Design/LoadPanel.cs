@@ -13,7 +13,8 @@ namespace ReactiveDB.UI.Views.Design;
 /// <param name="activity">Message while the data is read.</param>
 /// <param name="read">Reads the data on a worker thread and reports its progress.</param>
 /// <param name="show">Creates or updates the content, and returns it.</param>
-internal sealed class LoadPanel<T>(string activity, Func<IProgress<WorkProgress>, CancellationToken, Task<T>> read, Func<T, Control> show) : IAsyncDisposable
+/// <param name="report">Receives the error when the data could not be read again below content that stays visible.</param>
+internal sealed class LoadPanel<T>(string activity, Func<IProgress<WorkProgress>, CancellationToken, Task<T>> read, Func<T, Control> show, Action<Exception> report) : IAsyncDisposable
     where T : class
 {
     /// <summary>Space around messages.</summary>
@@ -39,6 +40,9 @@ internal sealed class LoadPanel<T>(string activity, Func<IProgress<WorkProgress>
 
     /// <summary>Gets a value indicating whether the content is visible.</summary>
     internal bool HasContent => _content is not null && View.Children.Contains(_content);
+
+    /// <summary>Gets a value indicating whether the content stays visible while it is read again, so that the user may be working in it.</summary>
+    private bool KeepsContent => HasContent && !IsLong;
 
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
@@ -89,7 +93,7 @@ internal sealed class LoadPanel<T>(string activity, Func<IProgress<WorkProgress>
             previous.Dispose();
         }
 
-        var progress = HasContent && !IsLong ? new Progress<WorkProgress>() : ShowActivity(source);
+        var progress = KeepsContent ? new Progress<WorkProgress>() : ShowActivity(source);
         try
         {
             var data = await Task.Run(() => read(progress, token), token);
@@ -100,10 +104,18 @@ internal sealed class LoadPanel<T>(string activity, Func<IProgress<WorkProgress>
         }
         catch (Exception error)
         {
-            if (!_isClosed && ReferenceEquals(_loading, source))
+            if (_isClosed || !ReferenceEquals(_loading, source))
             {
-                ShowError(token.IsCancellationRequested ? new InputException("Reading was canceled.") : error);
+                return;
             }
+
+            if (KeepsContent)
+            {
+                report(error);
+                return;
+            }
+
+            ShowError(token.IsCancellationRequested ? new InputException("Reading was canceled.") : error);
         }
     }
 

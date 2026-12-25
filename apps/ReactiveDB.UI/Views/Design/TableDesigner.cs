@@ -60,6 +60,15 @@ internal sealed class TableDesigner : UserControl
     /// <summary>Shows the statements.</summary>
     private readonly Button _review;
 
+    /// <summary>Creates the buttons that jump to a kind of part again.</summary>
+    private readonly Rebuilder _jumpButtons;
+
+    /// <summary>Waits with a newer table while the user holds a control down.</summary>
+    private readonly PressGuard _guard;
+
+    /// <summary>The latest newer table, which can still wait.</summary>
+    private Task _renewal = Task.CompletedTask;
+
     /// <summary>Why the last review was not possible, or null.</summary>
     private string? _failure;
 
@@ -73,10 +82,12 @@ internal sealed class TableDesigner : UserControl
     {
         Design = design;
         _actions = actions;
-        _undo = Build.IconAction(DesignIcons.Undo, "Undo (Ctrl+Z)", design.Undo);
-        _redo = Build.IconAction(DesignIcons.Redo, "Redo (Ctrl+Y)", design.Redo);
+        _undo = Build.IconAction(DesignIcons.Undo, "Undo (Ctrl+Z)", Undo);
+        _redo = Build.IconAction(DesignIcons.Redo, "Redo (Ctrl+Y)", Redo);
         _discard = Build.Action("Discard", "Go back to the stored table", design.Discard);
         _review = Build.Action(actions.ReviewText, "Show the SQL before anything changes (Ctrl+S)", () => _ = actions.Review());
+        _guard = PressGuard.Create(this);
+        _jumpButtons = Rebuilder.Create(_jumps, FocusTools);
         Types = SqlList.Map(design.Dialect.Types, type => new FormChoice(type, null, TypeMeaning.Of(type, design.Dialect)));
         Visible = DesignWidths.Visible(0, HasComments);
     }
@@ -158,12 +169,38 @@ internal sealed class TableDesigner : UserControl
             return;
         }
 
-        UpdateLayout();
-        _list.ScrollIntoView(index);
-        UpdateLayout();
-        if (Row(_list.ContainerFromIndex(index)) is not { } row || !row.Focus(cell))
+        if (Reveal(index) is not IDesignRow row || !row.Focus(cell))
         {
             _ = FocusFinder.Focus(this);
+        }
+    }
+
+    /// <summary>Takes over a table that was read again, now or as soon as the user has let go of a control. The keyboard stays at the same part, whose place can change.</summary>
+    /// <param name="change">Changes the design. It reads the present design when it runs.</param>
+    /// <returns>Completion when the designer shows the table.</returns>
+    internal Task RenewAsync(Action<TableDesign> change)
+    {
+        _renewal = RenewAsync(_renewal, change);
+        return _renewal;
+    }
+
+    /// <summary>Takes over a table at once. The keyboard stays at the same part, whose place can change.</summary>
+    /// <param name="change">Changes the design.</param>
+    internal void Renew(Action change)
+    {
+        var focus = DesignFocus.Of(_list);
+        var before = focus is null ? null : Source(focus.Line);
+        change();
+        if (focus is null)
+        {
+            return;
+        }
+
+        // The controls of a line are created again when lines before and after it are new.
+        var line = PartEdits.Follow(before!, focus.Line, Source(focus.Line));
+        if (line != focus.Line || !focus.HasKeyboard)
+        {
+            Return(focus, line);
         }
     }
 
@@ -209,23 +246,39 @@ internal sealed class TableDesigner : UserControl
     /// <returns>The entries.</returns>
     internal IReadOnlyList<Control> ColumnMenu(DesignLine line)
     {
-        var (index, last) = (line.Index, Design.Current.Columns.Count - 1);
+        var (table, index) = (Design.Current, line.Index);
         var canMove = Design.CanPlaceColumns;
-        var up = Build.Command("Move up", () => Move(line, -1), index > 0 && canMove);
+        var up = Create("Move up", place => Move(place, -1), index > 0 && canMove);
         up.InputGesture = new(Key.Up, KeyModifiers.Alt);
-        var down = Build.Command("Move down", () => Move(line, 1), index < last && canMove);
+        var down = Create("Move down", place => Move(place, 1), index < table.Columns.Count - 1 && canMove);
         down.InputGesture = new(Key.Down, KeyModifiers.Alt);
-        var remove = Build.Command("Remove column", () => Remove(line));
+        var remove = Create("Remove column", Remove);
         remove.InputGesture = new(Key.Delete, KeyModifiers.Control | KeyModifiers.Shift);
         return
         [
-            Build.Command("All settings…", () => Open(line)),
-            Build.Command("Insert column above", () => AddColumn(index), canMove),
+            Create("All settings…", Open),
+            Create("Insert column above", place => AddColumn(place.Index), canMove),
             up,
             down,
             new Separator(),
             remove,
         ];
+
+        // The table can be read again while the menu is open, and then the column can be at another place.
+        MenuItem Create(string text, Action<DesignLine> run, bool isEnabled = true) => Build.Command(
+            text,
+            () =>
+            {
+                if (PartEdits.Follow(table, line, Design.Current) is { } place)
+                {
+                    run(place);
+                }
+                else
+                {
+                    Fail($"{PartText.Column(table.Columns[index].Name)} is not a column of this table any more.");
+                }
+            },
+            isEnabled);
     }
 
     /// <summary>Creates the explanation why the table cannot be changed.</summary>
@@ -242,7 +295,85 @@ internal sealed class TableDesigner : UserControl
     /// <summary>Gets the line inside a container.</summary>
     /// <param name="container">Container.</param>
     /// <returns>The line, or null.</returns>
-    private static IDesignRow? Row(Control? container) => (container as ContentPresenter)?.Child as IDesignRow;
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static Control? Row(Control? container) => (container as ContentPresenter)?.Child;
+
+    /// <summary>Takes over a table after the ones that still wait.</summary>
+    /// <param name="previous">The renewal before.</param>
+    /// <param name="change">Changes the design.</param>
+    /// <returns>Completion when the designer shows the table.</returns>
+    private async Task RenewAsync(Task previous, Action<TableDesign> change)
+    {
+        await previous;
+        var renewed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _guard.Run(() =>
+        {
+            Renew(() => change(Design));
+            renewed.SetResult();
+        });
+        await renewed.Task;
+    }
+
+    /// <summary>Returns to the previous definition.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void Undo() => Step(Design.Undo);
+
+    /// <summary>Makes the change that was undone last again.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void Redo() => Step(Design.Redo);
+
+    /// <summary>Goes a step back or forward. When the line with the keyboard disappears, its neighbor takes the keyboard.</summary>
+    /// <param name="step">Changes the design.</param>
+    private void Step(Action step)
+    {
+        var focus = DesignFocus.Of(_list);
+        step();
+        if (focus is { HasKeyboard: false })
+        {
+            Return(focus, _lines.Contains(focus.Line) ? focus.Line : null);
+        }
+    }
+
+    /// <summary>Gives the keyboard back after the lines have changed.</summary>
+    /// <param name="focus">Place of the keyboard before.</param>
+    /// <param name="line">Present line of the same part, or null when the part is gone.</param>
+    private void Return(DesignFocus focus, DesignLine? line)
+    {
+        if (line is null)
+        {
+            // The neighbor takes the keyboard at a place where a key that was meant for the other part changes nothing.
+            Focus(focus.Line with { Index = Math.Min(focus.Line.Index, DesignLine.Count(Design, focus.Line.Part) - 1) }, DesignCell.More);
+        }
+        else if (Reveal(_lines.IndexOf(line)) is not { } row || !focus.MoveTo(row))
+        {
+            Focus(line);
+        }
+
+        if (!FocusFinder.IsWithin(this))
+        {
+            FocusTools();
+        }
+    }
+
+    /// <summary>Moves the keyboard to the first button. The list stays where it is, and a key that is pressed once more changes nothing.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void FocusTools() => _ = FocusFinder.Focus(this);
+
+    /// <summary>Gets the table that a line describes.</summary>
+    /// <param name="line">Line.</param>
+    /// <returns>The requested table, or the stored one for the tables that refer to it.</returns>
+    private TableModel Source(DesignLine line) => line.Part is DesignPart.ReferencedBy ? Design.Stored! : Design.Current;
+
+    /// <summary>Scrolls to a line.</summary>
+    /// <param name="index">Position of the line.</param>
+    /// <returns>The line, or null when it has no controls.</returns>
+    private Control? Reveal(int index)
+    {
+        UpdateLayout();
+        _list.ScrollIntoView(index);
+        UpdateLayout();
+        return Row(_list.ContainerFromIndex(index));
+    }
 
     /// <summary>Creates the toolbar.</summary>
     /// <returns>The toolbar.</returns>
@@ -375,17 +506,24 @@ internal sealed class TableDesigner : UserControl
     {
         foreach (var container in _list.GetRealizedContainers())
         {
-            Row(container)?.Refresh();
+            (Row(container) as IDesignRow)?.Refresh();
         }
     }
 
     /// <summary>Shows what can be done now.</summary>
     private void RefreshTools()
     {
+        var focused = FocusFinder.Current(this);
         _undo.IsEnabled = Design.CanUndo;
         _redo.IsEnabled = Design.CanRedo;
         _discard.IsEnabled = Design.IsChanged;
         _review.IsEnabled = Design.IsChanged || _actions.IsNew;
+        if (focused is Button { IsEnabled: false })
+        {
+            // A button without a use loses the keyboard, and then no key would do anything.
+            FocusTools();
+        }
+
         var problem = _failure;
         foreach (var message in _problems.Values)
         {
@@ -396,6 +534,12 @@ internal sealed class TableDesigner : UserControl
 
         // The line is always there, so that nothing moves with the first change.
         _status.Text = problem ?? Collected;
+        _jumpButtons.Run(CreateJumps);
+    }
+
+    /// <summary>Creates the buttons that jump to a kind of part.</summary>
+    private void CreateJumps()
+    {
         _jumps.Children.Clear();
         foreach (var line in _lines)
         {
@@ -426,10 +570,9 @@ internal sealed class TableDesigner : UserControl
     /// <returns>Completion of the dialog.</returns>
     private async Task OpenAsync(DesignLine line)
     {
-        await _actions.Edit(line);
-        if (DesignLine.Count(Design, line.Part) > line.Index)
+        if (await _actions.Edit(line) is { } place && DesignLine.Count(Design, place.Part) > place.Index)
         {
-            Focus(line);
+            Focus(place);
         }
     }
 
@@ -483,13 +626,13 @@ internal sealed class TableDesigner : UserControl
         {
             case Key.Z when !shift:
             {
-                Design.Undo();
+                Undo();
                 return true;
             }
 
             case Key.Y or Key.Z:
             {
-                Design.Redo();
+                Redo();
                 return true;
             }
 

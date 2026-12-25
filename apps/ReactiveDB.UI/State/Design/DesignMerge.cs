@@ -17,9 +17,9 @@ internal static class DesignMerge
     internal static TableModel Merge(TableModel before, TableModel stored, TableModel requested) => requested with
     {
         Columns = Columns(before, stored, requested),
-        Keys = Parts(before.Keys, stored.Keys, requested.Keys, static key => $"{key.IsPrimary} {string.Join('\n', key.Columns)}"),
-        ForeignKeys = Parts(before.ForeignKeys, stored.ForeignKeys, requested.ForeignKeys, static key => $"{string.Join('\n', key.Columns)}\n\n{key.Target.Schema}\n{key.Target.Name}"),
-        Checks = Parts(before.Checks, stored.Checks, requested.Checks, static check => check.Expression),
+        Keys = Parts(before.Keys, stored.Keys, requested.Keys, Identify),
+        ForeignKeys = Parts(before.ForeignKeys, stored.ForeignKeys, requested.ForeignKeys, Identify),
+        Checks = Parts(before.Checks, stored.Checks, requested.Checks, Identify),
         Indexes = Parts(before.Indexes, stored.Indexes, requested.Indexes, static index => index.Name),
         Triggers = Parts(before.Triggers, stored.Triggers, requested.Triggers, static trigger => trigger.Name),
         Comment = requested.Comment == before.Comment ? stored.Comment : requested.Comment,
@@ -28,6 +28,22 @@ internal static class DesignMerge
         ReferencedBy = stored.ReferencedBy,
         Definition = stored.Definition,
     };
+
+    /// <summary>Identifies a key by what it does, because the source chooses a name for a key without one.</summary>
+    /// <param name="key">Primary or unique key.</param>
+    /// <returns>A text that no other key of the table has.</returns>
+    internal static string Identify(KeyModel key) => $"{key.IsPrimary} {string.Join('\n', key.Columns)}";
+
+    /// <summary>Identifies a reference by what it does, because the source chooses a name for a reference without one.</summary>
+    /// <param name="key">Reference.</param>
+    /// <returns>A text that no other reference of the table has.</returns>
+    internal static string Identify(ForeignKeyModel key) => $"{string.Join('\n', key.Columns)}\n\n{key.Target.Schema}\n{key.Target.Name}";
+
+    /// <summary>Identifies a check by its condition, because the source chooses a name for a check without one.</summary>
+    /// <param name="check">Check.</param>
+    /// <returns>A text that no other check of the table has.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static string Identify(CheckModel check) => check.Expression;
 
     /// <summary>Merges the columns.</summary>
     /// <param name="before">Stored definition that the request started from.</param>

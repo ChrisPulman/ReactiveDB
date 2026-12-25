@@ -68,15 +68,18 @@ internal sealed partial class ChartView : Panel
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static ChartView Create() => Build.Paint(new ChartView(), SurfaceProperty, Palette.Surface);
 
-    /// <summary>Shows a chart.</summary>
+    /// <summary>Shows a chart. The selected mark stays selected when the chart still has it.</summary>
     /// <param name="model">Chart, or null for an empty area.</param>
     /// <param name="range">Visible part, or null for all of it.</param>
     internal void Show(ChartModel? model, ChartRange? range = null)
     {
+        var before = SelectionText;
+        var same = Model is { } earlier && model is not null && _selected is { } hit ? ChartInfo.Find(earlier, hit, model) : null;
         Model = model;
         Range = range;
-        Select(null);
+        _selected = same is { } mark && CanSelect(model!.Series[mark.Series].Points[mark.Index]) ? mark : null;
         Refresh();
+        Announce(before);
     }
 
     /// <summary>Shows a part of the horizontal axis.</summary>
@@ -144,7 +147,18 @@ internal sealed partial class ChartView : Panel
         var before = SelectionText;
         _selected = hit;
         _selectionLayer.InvalidateVisual();
-        ControlAutomationPeer.FromElement(this)?.RaisePropertyChangedEvent(ValuePatternIdentifiers.ValueProperty, before, SelectionText);
+        Announce(before);
+    }
+
+    /// <summary>Tells assistive technology the value of the selected mark when it is another one.</summary>
+    /// <param name="before">Earlier text.</param>
+    private void Announce(string before)
+    {
+        var text = SelectionText;
+        if (text != before)
+        {
+            ControlAutomationPeer.FromElement(this)?.RaisePropertyChangedEvent(ValuePatternIdentifiers.ValueProperty, before, text);
+        }
     }
 
     /// <summary>Arranges the chart for the present size.</summary>

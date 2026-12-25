@@ -7,6 +7,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using ReactiveDB.UI.Data;
@@ -91,6 +92,9 @@ internal sealed class ResultView : UserControl, IDisposable
     /// <summary>Holds another view of a result.</summary>
     private readonly ContentControl _other = new() { IsVisible = false, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
 
+    /// <summary>Creates another view again, but never while the user presses something in it. The keyboard stays there.</summary>
+    private readonly Rebuilder _rebuilder;
+
     /// <summary>Receives short outcomes.</summary>
     private readonly Action<string> _report;
 
@@ -118,14 +122,26 @@ internal sealed class ResultView : UserControl, IDisposable
     /// <summary>Created view and the rows that it shows.</summary>
     private (ResultPane Pane, IRowSource Rows)? _created;
 
+    /// <summary>Column names of these rows.</summary>
+    private string[] _names = [];
+
     /// <summary>Selected view of the result.</summary>
     private string _pane = GridTitle;
+
+    /// <summary>Whether the user has chosen the selected cells. Otherwise the first row stays selected, whichever it is.</summary>
+    private bool _isChosen;
+
+    /// <summary>Number of selections in the grid when its rows were shown.</summary>
+    private int _selections;
 
     /// <summary>Whether the script failed and the failure is shown.</summary>
     private bool _failed;
 
     /// <summary>Whether selections are being changed by this view instead of the user.</summary>
     private bool _updating;
+
+    /// <summary>Place of the keyboard in a view that was removed until all rows have arrived, or null.</summary>
+    private NamedPlace? _place;
 
     /// <summary>Initializes a new instance of the <see cref="ResultView"/> class.</summary>
     /// <param name="session">Source of the results.</param>
@@ -136,6 +152,7 @@ internal sealed class ResultView : UserControl, IDisposable
         _session = session;
         _panes = panes;
         _report = report;
+        _rebuilder = Rebuilder.Create(_other, () => _ = FocusFinder.Focus(_other));
         Panel = GridPanel.Create(report);
     }
 
@@ -179,6 +196,7 @@ internal sealed class ResultView : UserControl, IDisposable
         view.Panel.IsVisible = false;
         view.Panel.Prepare = view.Complete;
         view.Panel.Commands = view.CreateCommands;
+        view.Grid.AddHandler(PointerPressedEvent, (_, _) => view._isChosen = true, RoutingStrategies.Bubble, true);
         AutomationProperties.SetName(view._strip, "Results");
         AutomationProperties.SetName(view._switch, "Views of the result");
         AutomationProperties.SetName(view._message, MessagesTitle);
@@ -240,7 +258,7 @@ internal sealed class ResultView : UserControl, IDisposable
         {
             _sorted = null;
             ShowRows(rows, true);
-            Grid.GoTo(0);
+            GoToFirst();
             return;
         }
 
@@ -261,7 +279,7 @@ internal sealed class ResultView : UserControl, IDisposable
             return;
         }
 
-        Grid.GoTo(0);
+        GoToFirst();
         if (outcome.Truncated)
         {
             _report($"Sorted the {StatusText.Count(rows.Count, "row")} shown here. The query has more rows; add ORDER BY to sort all of them.");
@@ -389,15 +407,48 @@ internal sealed class ResultView : UserControl, IDisposable
         ShowSelected(true);
     }
 
-    /// <summary>Shows the selected result, the messages or the failure.</summary>
+    /// <summary>Shows the selected result, the messages or the failure. The keyboard stays with the rows, also when another view of them is created again.</summary>
     /// <param name="keepView">Whether to keep the position in the grid.</param>
     private void ShowSelected(bool keepView)
     {
-        var outcome = Selected;
+        // The grid has the keyboard for the other view until all rows have arrived.
+        var hadKeyboard = FocusFinder.IsWithin(_other) || FocusFinder.IsWithin(Panel);
+        _place = NamedPlace.Of(_other) ?? (hadKeyboard ? _place : null);
+        ShowParts(Selected, keepView);
+        if (hadKeyboard)
+        {
+            KeepKeyboard();
+        }
+    }
+
+    /// <summary>Gives the keyboard to the visible view of the rows when the one that had it was removed.</summary>
+    private void KeepKeyboard()
+    {
+        if (FocusFinder.Current(this) is not (null or TopLevel))
+        {
+            return;
+        }
+
+        if (Panel.IsVisible)
+        {
+            _ = Grid.Focus();
+        }
+        else if (_other.IsVisible)
+        {
+            _other.UpdateLayout();
+            _ = _place?.Return() is true || FocusFinder.Focus(_other);
+        }
+    }
+
+    /// <summary>Shows the parts that belong to a result, to the messages or to the failure.</summary>
+    /// <param name="outcome">Selected result, or null.</param>
+    /// <param name="keepView">Whether to keep the position in the grid.</param>
+    private void ShowParts(QueryOutcome? outcome, bool keepView)
+    {
         var rows = outcome?.Rows;
         ShowStrip();
         ShowRows(rows, keepView);
-        ShowPanes(outcome);
+        ShowPanes(outcome, keepView);
         Panel.IsVisible = rows is not null && !_other.IsVisible;
 
         // The statistics belong to selected cells, which another view does not show.
@@ -426,8 +477,29 @@ internal sealed class ResultView : UserControl, IDisposable
             return;
         }
 
+        // Rows that are still on their way cannot be compared.
+        _isChosen |= Grid.Selections != _selections;
+        var place = keepView && _isChosen && Selected is { Duration: not null } repeated ? SelectedRows.Of(Grid, repeated.Sql) : null;
+        var before = Grid.Selections;
         Grid.Show(shown, keepView);
         Grid.Sorts = sorted is null ? [] : [new(sorted.Column, sorted.IsDescending)];
+        if (Grid.Selections != before)
+        {
+            _isChosen = false;
+        }
+        else
+        {
+            place?.Return(Grid);
+        }
+
+        _selections = Grid.Selections;
+    }
+
+    /// <summary>Goes to the first row of another order, which nobody has chosen.</summary>
+    private void GoToFirst()
+    {
+        Grid.GoTo(0);
+        (_isChosen, _selections) = (false, Grid.Selections);
     }
 
     /// <summary>Finds the rows of a result in the order that the user chose.</summary>
@@ -547,7 +619,8 @@ internal sealed class ResultView : UserControl, IDisposable
 
     /// <summary>Offers the other views that can show a finished result, and creates the selected one.</summary>
     /// <param name="outcome">Selected result, or null.</param>
-    private void ShowPanes(QueryOutcome? outcome)
+    /// <param name="keepView">Whether the present view can show the rows, because they come from the same query.</param>
+    private void ShowPanes(QueryOutcome? outcome, bool keepView)
     {
         var titles = new List<string> { GridTitle };
         ResultPane? selected = null;
@@ -565,7 +638,7 @@ internal sealed class ResultView : UserControl, IDisposable
                 titles.Add(pane.Title);
             }
 
-            CreatePane(selected, context);
+            ShowPane(selected, context, keepView);
         }
         else
         {
@@ -577,25 +650,50 @@ internal sealed class ResultView : UserControl, IDisposable
         Fill(_switch, titles, selected is null ? 0 : titles.IndexOf(selected.Title));
     }
 
-    /// <summary>Creates another view of the result unless it is already shown.</summary>
+    /// <summary>Shows another view of the result unless it is already shown. After a repeated query the same view goes on, so that open lists, the keyboard and the visible part stay.</summary>
     /// <param name="pane">View, or null for the grid.</param>
     /// <param name="context">Result.</param>
-    private void CreatePane(ResultPane? pane, ResultContext context)
+    /// <param name="keepView">Whether the present view can show the rows, because they come from the same query.</param>
+    private void ShowPane(ResultPane? pane, ResultContext context, bool keepView)
     {
-        if (pane is not null && _created is { } created && ReferenceEquals(created.Pane, pane) && ReferenceEquals(created.Rows, context.Rows))
-        {
-            return;
-        }
-
-        RemovePane();
         if (pane is null)
         {
+            RemovePane();
             return;
         }
 
-        _created = (pane, context.Rows);
-        _other.Content = pane.Create(context);
+        var isSame = _created is { } created && ReferenceEquals(created.Pane, pane);
+        if (isSame && ReferenceEquals(_created!.Value.Rows, context.Rows))
+        {
+            return;
+        }
+
+        var goesOn = isSame && keepView && _names.AsSpan().SequenceEqual(context.Columns.Current);
+        (_created, _names) = ((pane, context.Rows), context.Columns.Current);
+        if (goesOn && pane.Update is { } update && _other.Content is Control view)
+        {
+            update(view, context);
+            return;
+        }
+
         _other.IsVisible = true;
+        _rebuilder.Run(() => CreatePane(pane, context));
+    }
+
+    /// <summary>Creates another view of a result in place of the present one.</summary>
+    /// <param name="pane">View.</param>
+    /// <param name="context">Result.</param>
+    private void CreatePane(ResultPane pane, ResultContext context)
+    {
+        if (_created is not { } created || !ReferenceEquals(created.Pane, pane) || !ReferenceEquals(created.Rows, context.Rows))
+        {
+            // Another view was chosen before the user let go.
+            return;
+        }
+
+        var earlier = _other.Content;
+        _other.Content = pane.Create(context);
+        (earlier as IDisposable)?.Dispose();
     }
 
     /// <summary>Removes another view of a result.</summary>

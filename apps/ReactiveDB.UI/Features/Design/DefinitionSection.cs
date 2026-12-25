@@ -41,7 +41,7 @@ internal sealed class DefinitionSection : ISection
             : [];
         _definition = DefinitionView.Create(shell.Work.Report, shell.OpenEditor is { } open ? sql => open(session, sql, item.Name) : null, change);
         _definition.Margin = new(ViewMargin);
-        _panel = new("Reading the definition…", (_, token) => session.DescribeAsync(item, token).AsTask(), ShowText);
+        _panel = new("Reading the definition…", (_, token) => session.DescribeAsync(item, token).AsTask(), ShowText, shell.Work.Report);
     }
 
     /// <inheritdoc/>

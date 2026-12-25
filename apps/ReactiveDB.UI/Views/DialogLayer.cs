@@ -109,6 +109,9 @@ internal sealed class DialogLayer : Panel
     /// <summary>Whether the closing button ignores the Enter key, which can still belong to the action that it has started.</summary>
     private bool _guardsEnter;
 
+    /// <summary>Whether the user has moved to the closing button while the action runs, so that the keyboard stays there when it fails.</summary>
+    private bool _staysOnClose;
+
     /// <summary>What the running action is called, and what is lost when it stops.</summary>
     private WorkRequest _request = new(string.Empty);
 
@@ -124,6 +127,9 @@ internal sealed class DialogLayer : Panel
 
     /// <summary>Gets the running action, or null.</summary>
     internal WorkItem? Running => _running;
+
+    /// <summary>Gets a value indicating whether the user has pressed Enter while the action ran, so that the next press can come after the dialog has closed.</summary>
+    internal bool IsPressedAgain { get; private set; }
 
     /// <summary>Gets or sets the moment in which the dialog appeared, among the keys and clicks of the user.</summary>
     internal long Opened { get; set; }
@@ -226,6 +232,9 @@ internal sealed class DialogLayer : Panel
 
     /// <summary>Hides the failure of the primary action.</summary>
     internal void ClearFailure() => _failureArea.IsVisible = false;
+
+    /// <summary>Moves the keyboard to the closing button.</summary>
+    internal void FocusClose() => _ = _close?.Focus(NavigationMethod.Tab);
 
     /// <summary>Moves the keyboard into the dialog.</summary>
     internal void FocusFirst()
@@ -371,7 +380,9 @@ internal sealed class DialogLayer : Panel
         {
             // The Enter key is easily pressed twice or held too long. It must not cancel the action that it has started.
             _guardsEnter &= e.Key is Key.Enter or Key.LeftCtrl or Key.RightCtrl or Key.LWin or Key.RWin;
+            _staysOnClose |= e.Key is Key.Tab;
             e.Handled = _guardsEnter && e.Key is Key.Enter;
+            IsPressedAgain |= e.Handled;
             return true;
         }
 
@@ -486,8 +497,8 @@ internal sealed class DialogLayer : Panel
             Finish(succeeded);
         }
 
-        // Validation can move the keyboard to the field that needs attention.
-        if (ReferenceEquals(FocusFinder.Current(this), _close))
+        // Validation can move the keyboard to the field that needs attention. A button that is held down would lose its click.
+        if (ReferenceEquals(FocusFinder.Current(this), _close) && !_staysOnClose && !_close!.IsPressed)
         {
             _ = focused?.Focus();
         }
@@ -526,6 +537,7 @@ internal sealed class DialogLayer : Panel
         _guardsEnter = running;
         if (running)
         {
+            _staysOnClose = false;
             _ = _close!.Focus();
             _failureArea.IsVisible = false;
             _activity.Text = string.Empty;

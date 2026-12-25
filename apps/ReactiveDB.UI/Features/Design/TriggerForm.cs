@@ -19,6 +19,9 @@ internal static class TriggerForm
     /// <summary>Moment of the trigger.</summary>
     private const string MomentField = "moment";
 
+    /// <summary>Problem of a statement that creates no trigger.</summary>
+    private const string NoTrigger = "The statement has to start with CREATE TRIGGER.";
+
     /// <summary>Text of the title and the button for a new trigger.</summary>
     private const string Add = "Add trigger";
 
@@ -35,7 +38,11 @@ internal static class TriggerForm
         if (index < table.Triggers.Count)
         {
             var trigger = table.Triggers[index];
-            var definition = FormField.MultiLine(PartForms.TextField, "Statement", trigger.Definition ?? string.Empty) with { IsRequired = true };
+            var definition = FormField.MultiLine(PartForms.TextField, "Statement", trigger.Definition ?? string.Empty) with
+            {
+                IsRequired = true,
+                Validate = static values => StatementName.Find(values.Text(PartForms.TextField)) is null ? NoTrigger : null,
+            };
             return new($"Trigger {trigger.Name}", PartForms.Apply, [definition], (current, values) => Change(current, index, values.Text(PartForms.TextField).Trim())) { IsWide = true };
         }
 
@@ -108,7 +115,7 @@ internal static class TriggerForm
             return table;
         }
 
-        var name = StatementName.Find(statement) ?? throw new InputException("The statement has to start with CREATE TRIGGER.");
+        var name = StatementName.Find(statement) ?? throw new InputException(NoTrigger);
         return table with { Triggers = DesignEdits.With(table.Triggers, index, new(name, trigger.Detail, statement)) };
     }
 

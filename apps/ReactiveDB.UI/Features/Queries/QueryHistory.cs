@@ -64,17 +64,18 @@ internal sealed class QueryHistory(AppShell shell, QueryPages pages, StoredList<
     {
         using var view = SearchView<HistoryEntry>.Create(
             new("Search the history", "SQL, source or error", "Executed scripts", Unit, "No script was found. The history starts with the next script that you run."),
+            KeyOf,
             static (entry, text) => Matches(entry, text) ? 0 : SearchView<HistoryEntry>.NoMatch,
             CreateRow,
             Explain);
         var one = new CheckBox { Content = Build.Text(target.Session is null ? "Only the selected source" : $"Only {target.Session.Name}"), IsEnabled = target.Session is not null };
-        one.IsCheckedChanged += (_, _) => Fill();
+        one.IsCheckedChanged += (_, _) => view.Offer(Of(Source()));
         var options = new WrapPanel { ItemSpacing = Build.Gap + Build.Gap };
         options.Children.AddRange([one, CreateSwitch()]);
         var body = new StackPanel { Spacing = Build.Gap };
         body.Children.AddRange([options, view]);
         Fill();
-        var remove = Build.Action("Remove", "Remove the selected script from the history", () => _ = RemoveAsync(view.Selected));
+        var remove = Build.Action("Remove", "Remove the selected script from the history", () => _ = RemoveAsync(view.Selected, view.Leave));
         var clear = Build.Action("Clear…", "Remove every script of this list", () => _ = ClearAsync(Source()));
         using var changes = list.Changed.Subscribe(_ => Dispatcher.UIThread.Post(Fill));
         var opened = await shell.Dialogs.ShowAsync(
@@ -92,6 +93,11 @@ internal sealed class QueryHistory(AppShell shell, QueryPages pages, StoredList<
 
         IDataSession? Source() => one.IsChecked is true ? target.Session : null;
     }
+
+    /// <summary>Identifies a script. One that is run again replaces its last entry.</summary>
+    /// <param name="entry">Script.</param>
+    /// <returns>What stays the same.</returns>
+    private static object KeyOf(HistoryEntry entry) => (entry.Location, entry.Sql);
 
     /// <summary>Finds the words of a search in a script.</summary>
     /// <param name="entry">Script.</param>
@@ -235,10 +241,20 @@ internal sealed class QueryHistory(AppShell shell, QueryPages pages, StoredList<
         return keep;
     }
 
-    /// <summary>Removes a script.</summary>
+    /// <summary>Removes the selected script and goes on to the next one.</summary>
     /// <param name="entry">Script, or null.</param>
+    /// <param name="leave">Selects the next script.</param>
     /// <returns>Completion of the removal.</returns>
-    private Task RemoveAsync(HistoryEntry? entry) => entry is null ? Task.CompletedTask : list.UpdateAsync(entries => Without(entries, [entry]));
+    private Task RemoveAsync(HistoryEntry? entry, Action<HistoryEntry> leave)
+    {
+        if (entry is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        leave(entry);
+        return list.UpdateAsync(entries => Without(entries, [entry]));
+    }
 
     /// <summary>Removes scripts after asking.</summary>
     /// <param name="session">Source whose scripts are removed, or null for all.</param>

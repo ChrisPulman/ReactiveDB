@@ -14,6 +14,9 @@ namespace ReactiveDB.UI.Views.Guides;
 /// <param name="Open">Opens it.</param>
 internal sealed record GuideEntry(Geometry Icon, string Title, string Text, string Group, Action Open)
 {
+    /// <summary>Gets what identifies the entry when the entries are listed again.</summary>
+    internal object Key => (Group, Title);
+
     /// <summary>Gets other words that the search finds.</summary>
     internal string Words { get; init; } = string.Empty;
 

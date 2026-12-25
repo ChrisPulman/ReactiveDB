@@ -78,7 +78,7 @@ internal sealed class ComparePage : IPage
         Key = key;
         Title = new(new("Compare structure", target.Session.Name));
         _list.Changed = ShowChoice;
-        _panel = new("Comparing…", (progress, token) => StructureComparison.ReadAsync(_source, _target, progress, token), Show) { IsLong = true };
+        _panel = new("Comparing…", (progress, token) => StructureComparison.ReadAsync(_source, _target, progress, token), Show, shell.Work.Report) { IsLong = true };
         Layout = CreateLayout();
 
         // The application closes the pages of a source that is closed, and only knows the source that this page changes.
@@ -351,18 +351,13 @@ internal sealed class ComparePage : IPage
     /// <returns>Completion of the comparison.</returns>
     private Task LoadAsync() => _isClosed ? Task.CompletedTask : _panel.LoadAsync();
 
-    /// <summary>Saves the script as a file.</summary>
+    /// <summary>Asks for a file and saves the script in it. The window for the file comes first, because writing the script can take long and the user may go on meanwhile.</summary>
     /// <returns>Completion of the file.</returns>
     private async Task SaveAsync()
     {
-        if (await WriteAsync() is not { } script)
-        {
-            return;
-        }
-
-        var target = script.Comparison.Target;
+        var target = _target;
         var name = $"{target.Scope?.Name ?? Path.GetFileNameWithoutExtension(target.Session.Name)}-changes.sql";
-        if (await _shell.Files.SaveAsync("Save script", name, ("SQL script", ".sql")) is not { } path)
+        if (await _shell.Files.SaveAsync("Save script", name, ("SQL script", ".sql")) is not { } path || !IsTarget(target) || await WriteAsync() is not { } script)
         {
             return;
         }

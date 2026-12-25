@@ -20,6 +20,15 @@ internal sealed class CurrentRow
     /// <summary>Tells that the table was opened again.</summary>
     private const string OtherStructure = "The structure of this table changed, so nothing is selected.";
 
+    /// <summary>Tells what to do about a changed row that others deleted.</summary>
+    private const string Deleted = "Its row was deleted. Undo the change, or discard the changes.";
+
+    /// <summary>Tells what to do about a changed row that is not found.</summary>
+    private const string Moved = "Its row has another place now. Find the row to correct it, or discard the changes.";
+
+    /// <summary>Tells how to reach a changed row while the user works in another one.</summary>
+    private const string Marked = "Its row is marked. Save again to go to it.";
+
     /// <summary>Rows and their inputs.</summary>
     private readonly DataSection _section;
 
@@ -54,6 +63,9 @@ internal sealed class CurrentRow
     /// <summary>Gets a value indicating whether the keyboard is in the rows or in the form of one.</summary>
     internal bool HasKeyboard => FocusFinder.IsWithin(_view.Panel) || FocusFinder.IsWithin(_view.Form);
 
+    /// <summary>Gets a value indicating whether the user chose the current row. Otherwise the first of the rows that are on their way takes its place.</summary>
+    internal bool IsChosen => _follower.IsChosen;
+
     /// <summary>Gets the grid.</summary>
     private ResultGrid Grid => _view.Panel.Grid;
 
@@ -72,7 +84,7 @@ internal sealed class CurrentRow
         var isInForm = _view.ShowsForm && (isUsed || FocusFinder.IsWithin(form));
         _follower.Follow(rows, isUsed || _section.Editing is { IsOpen: true });
         ShowForm(rows);
-        if (isInForm && Grid.IsReleased && !FocusFinder.IsWithin(form))
+        if (isInForm && Grid.Current is null && !FocusFinder.IsWithin(form))
         {
             // The fields that had the keyboard have no row any more.
             _section.Focus();
@@ -98,33 +110,72 @@ internal sealed class CurrentRow
         _follower.Restart(rows);
     }
 
-    /// <summary>Selects nothing after the table was opened again, because the user did not choose the first of the other rows.</summary>
-    internal void Lose()
+    /// <summary>
+    /// Selects the same row and column after the table was opened with another structure, and keeps the position of the list.
+    /// When the row is not found, nothing is selected, because the user did not choose the first of the other rows.
+    /// </summary>
+    /// <param name="rows">Rows of the changed table.</param>
+    /// <param name="place">Earlier cell, or null when there was none.</param>
+    internal void Return(TableRows rows, CellPlace? place)
     {
-        Grid.Release();
-        _report(OtherStructure);
+        if (place is null)
+        {
+            return;
+        }
+
+        var row = place.Find(rows);
+        if (row < 0)
+        {
+            Grid.Offset = place.Offset;
+            Grid.Release();
+            if (place.IsSelected)
+            {
+                _report(OtherStructure);
+            }
+
+            return;
+        }
+
+        place.Select(Grid, rows, row);
+        if (place.Key is { } key)
+        {
+            _follower.Expect(rows, key);
+        }
+
+        if (place.HasSeveralRows)
+        {
+            _report(RowFollower.Reduced);
+        }
     }
 
-    /// <summary>Goes to a row with unsaved changes, wherever it is now. When its last place is not in memory, nothing can be changed there before the row was recognized.</summary>
+    /// <summary>
+    /// Goes to a row with unsaved changes, wherever it is now. When its last place is not in memory, nothing can be changed there before the row was recognized.
+    /// When the user has gone on to another row meanwhile, that one stays selected, because the next keys are meant for it.
+    /// </summary>
     /// <param name="edit">Unsaved state of the row.</param>
     /// <param name="column">Column of the table, or -1 for the first one that can be edited.</param>
-    /// <returns>Whether the row or its last place is selected. Otherwise another row is there now.</returns>
-    internal bool GoTo(RowEdit edit, int column)
+    /// <returns>Null when the row or its last place is selected, or else how the user reaches the row.</returns>
+    internal string? GoTo(RowEdit edit, int column)
     {
         if (_section is not { Rows: { } rows, Actions: { } actions })
         {
-            return false;
+            return Moved;
         }
 
         var row = rows.Find(edit);
         if (row < 0 && (edit.Index >= rows.Pages.Count || rows.KeyAt(edit.Index) is not null))
         {
-            return false;
+            return rows.IsComplete ? Deleted : Moved;
+        }
+
+        if (actions.IsLate && HasKeyboard)
+        {
+            return Marked;
         }
 
         actions.Show(row < 0 ? edit.Index : row, column);
         _follower.Expect(rows, edit.Key);
-        return true;
+        return null;
     }
 
     /// <summary>Says that a key needs a selected row, when nothing is selected although there are rows.</summary>

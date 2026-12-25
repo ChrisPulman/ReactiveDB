@@ -105,7 +105,7 @@ internal sealed class ConnectView : UserControl, IDisposable
         _progress.BringIntoView();
     }
 
-    /// <summary>Shows a result.</summary>
+    /// <summary>Shows a result, and scrolls to it unless the user works in the form.</summary>
     /// <param name="text">Result, or an empty string for none.</param>
     /// <param name="isError">Whether the test failed.</param>
     internal void ShowResult(string text, bool isError)
@@ -114,6 +114,11 @@ internal sealed class ConnectView : UserControl, IDisposable
         _result.Text = text;
         _ = Build.Paint(_result, TextBlock.ForegroundProperty, isError ? Palette.Danger : Palette.Text);
         _resultArea.IsVisible = text.Length != 0;
+        if (text.Length == 0 || _host.IsKeyboardFocusWithin)
+        {
+            return;
+        }
+
         UpdateLayout();
         _resultArea.BringIntoView();
     }

@@ -141,10 +141,11 @@ internal sealed class TileView : Border, IDisposable
         (Parent as Layoutable)?.InvalidateMeasure();
     }
 
-    /// <summary>Shows another state.</summary>
+    /// <summary>Shows another state. The tile has the keyboard when the control that had it disappears, such as the button after the source was opened.</summary>
     /// <param name="state">State.</param>
     internal void Show(TileState state)
     {
+        var hadKeyboard = FocusFinder.IsWithin(this);
         var isNew = !ReferenceEquals(state.Result, State.Result);
         State = state;
         if (isNew && state.Result is { } result)
@@ -159,6 +160,10 @@ internal sealed class TileView : Border, IDisposable
         _status.Text = TileText.Status(state, Tile.Source);
         ToolTip.SetTip(_status, _status.Text);
         AutomationProperties.SetName(this, TileText.Accessible(Tile, state));
+        if (hadKeyboard && FocusFinder.Current(this) is null or TopLevel)
+        {
+            _ = Focus(NavigationMethod.Tab);
+        }
     }
 
     /// <inheritdoc/>

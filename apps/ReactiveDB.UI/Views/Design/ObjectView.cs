@@ -28,6 +28,12 @@ internal sealed class ObjectView : UserControl, IDisposable
     /// <summary>Labels and values.</summary>
     private readonly Grid _facts = new() { ColumnDefinitions = new("Auto,*"), ColumnSpacing = PartGap };
 
+    /// <summary>Creates the buttons again after a read.</summary>
+    private readonly Rebuilder _newActions;
+
+    /// <summary>Creates the values again after a read.</summary>
+    private readonly Rebuilder _newFacts;
+
     /// <summary>Remark about the entry.</summary>
     private readonly TextBlock _note = Build.Text(string.Empty, Palette.Muted);
 
@@ -45,6 +51,8 @@ internal sealed class ObjectView : UserControl, IDisposable
         Definition = definition;
         definition.MaxHeight = DefinitionHeight;
         _report = report;
+        _newActions = Rebuilder.Create(_actions, Leave);
+        _newFacts = Rebuilder.Create(_facts, Leave);
     }
 
     /// <summary>Gets the part with the definition.</summary>
@@ -72,27 +80,8 @@ internal sealed class ObjectView : UserControl, IDisposable
     /// <param name="actions">Buttons for the entry.</param>
     internal void Show(ObjectDetails details, IReadOnlyList<Button> actions)
     {
-        const double gap = 8;
-        const double lineGap = 4;
-        _actions.Children.Clear();
-        foreach (var action in actions)
-        {
-            action.Margin = new(0, 0, gap, lineGap);
-            _actions.Children.Add(action);
-        }
-
-        _facts.Children.Clear();
-        _facts.RowDefinitions.Clear();
-        foreach (var (label, value) in details.Facts)
-        {
-            AddFact(label, value);
-        }
-
-        if (details.Users.Count != 0)
-        {
-            AddFact("Used by", Dependents.List(details.Users));
-        }
-
+        _newActions.Run(() => ShowActions(actions));
+        _newFacts.Run(() => ShowFacts(details));
         _note.Text = details.Note;
         _note.IsVisible = details.Note.Length != 0;
         Definition.IsVisible = details.Definition is not null;
@@ -111,6 +100,40 @@ internal sealed class ObjectView : UserControl, IDisposable
 
         UpdateLayout();
         _results.Children[0].BringIntoView();
+    }
+
+    /// <summary>Gives the keyboard to the first control of the page, because the one that had it is gone.</summary>
+    private void Leave() => _ = FocusFinder.Focus(this);
+
+    /// <summary>Shows the buttons.</summary>
+    /// <param name="actions">Buttons for the entry.</param>
+    private void ShowActions(IReadOnlyList<Button> actions)
+    {
+        const double gap = 8;
+        const double lineGap = 4;
+        _actions.Children.Clear();
+        foreach (var action in actions)
+        {
+            action.Margin = new(0, 0, gap, lineGap);
+            _actions.Children.Add(action);
+        }
+    }
+
+    /// <summary>Shows the labelled values.</summary>
+    /// <param name="details">Facts and users.</param>
+    private void ShowFacts(ObjectDetails details)
+    {
+        _facts.Children.Clear();
+        _facts.RowDefinitions.Clear();
+        foreach (var (label, value) in details.Facts)
+        {
+            AddFact(label, value);
+        }
+
+        if (details.Users.Count != 0)
+        {
+            AddFact("Used by", Dependents.List(details.Users));
+        }
     }
 
     /// <summary>Removes the results of an earlier run.</summary>

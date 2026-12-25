@@ -31,7 +31,7 @@ internal static class EditorCommands
     /// <param name="history">Executed scripts.</param>
     internal static void Register(AppShell shell, QueryFiles files, SavedQueries saved, QueryHistory history)
     {
-        var format = new QueryFormat(shell.Work);
+        var format = new QueryFormat(shell.Work, shell.Steps);
         shell.Commands.Register(
             Create("run-script", "Run selection or script", static page => page.Query.Run()) with { Tip = "Run the selected text, or everything in the editor (F5)" },
             Create("run-statement", "Run the statement at the cursor", static page => page.Query.RunStatementAsync()) with { Tip = "Run only the statement at the cursor (Ctrl+Enter)" },
@@ -140,11 +140,13 @@ internal static class EditorCommands
             page is null ? null : "Insert",
             page is null ? null : static (_, _) => Task.CompletedTask,
             new() { IsWide = true, Start = view.FocusSearch, Ready = view.IsSelected, Extra = [open] });
-        if (inserted && view.Selected is { } selected)
+        if (!inserted || view.Selected is not { } selected)
         {
-            page!.Insert(selected.Start);
+            // The keyboard returns to where the user was, which can be another place, because the functions of a server take a while.
+            return;
         }
 
-        page?.Focus();
+        page!.Insert(selected.Start);
+        page.Focus();
     }
 }

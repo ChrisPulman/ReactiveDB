@@ -128,6 +128,18 @@ internal sealed class SortedRows : IRowSource
         return new(rows, column, isDescending, ValueOrder.Sort(values, isDescending, cancellationToken));
     }
 
+    /// <summary>Finds the place of a row in the original order.</summary>
+    /// <param name="index">Row in the new order.</param>
+    /// <returns>Its original place.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal int PlaceOf(int index) => _order[index];
+
+    /// <summary>Finds the place of a row in the new order.</summary>
+    /// <param name="place">Row in the original order.</param>
+    /// <returns>Its new place.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal int IndexOf(int place) => Array.IndexOf(_order, place);
+
     /// <summary>Reads some rows. Those that are stored near each other are read together.</summary>
     /// <param name="from">First row.</param>
     /// <param name="to">Row after the last one.</param>

@@ -53,7 +53,7 @@ internal sealed class GuidesFeature
     internal static void Register(AppShell shell)
     {
         var feature = new GuidesFeature(shell);
-        shell.ResultPanes.Add(new(MapPane.Title, MapPane.Applies, MapPane.Create));
+        shell.ResultPanes.Add(new(MapPane.Title, MapPane.Applies, MapPane.Create) { Update = static (view, context) => ((MapPane)view).Update(context) });
         shell.Commands.Register(
             new AppCommand("ask-question", "Ask a question", CommandGroup.Query, target => feature.Ask(target.Source, target.Relation))
             {
@@ -144,10 +144,13 @@ internal sealed class GuidesFeature
         };
         foreach (var saved in _store.Items)
         {
-            if (saved.IsFor(source.Session))
+            if (!saved.IsFor(source.Session))
             {
-                entries.Add(new(Icons.Page, saved.Name, QuestionText.Describe(saved.Question), "Saved questions", () => OpenSaved(source.Session, saved)) { Delete = () => _ = DeleteAsync(saved) });
+                continue;
             }
+
+            var entry = new GuideEntry(Icons.Page, saved.Name, QuestionText.Describe(saved.Question), "Saved questions", () => OpenSaved(source.Session, saved));
+            entries.Add(entry with { Delete = () => _ = DeleteAsync(saved, entry.Key) });
         }
 
         foreach (var task in GuideCatalog.For(source))
@@ -180,17 +183,20 @@ internal sealed class GuidesFeature
 
     /// <summary>Deletes a saved question after the user has agreed.</summary>
     /// <param name="saved">Question.</param>
+    /// <param name="entry">What identifies its entry in the lists of tasks.</param>
     /// <returns>Completion of the dialog.</returns>
-    private async Task DeleteAsync(SavedQuestion saved)
+    private async Task DeleteAsync(SavedQuestion saved, object entry)
     {
         if (!await _shell.Dialogs.ConfirmAsync($"Delete the question {saved.Name}?", "The data and views made from the question stay.", "Delete question", true))
         {
             return;
         }
 
+        object? deleted = null;
         try
         {
             await _store.RemoveAsync(saved.Name);
+            deleted = entry;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
@@ -199,7 +205,7 @@ internal sealed class GuidesFeature
 
         foreach (var page in _shell.Pages.Items)
         {
-            (page as TaskListPage)?.Refresh();
+            (page as TaskListPage)?.Refresh(deleted);
         }
     }
 

@@ -23,9 +23,16 @@ internal sealed class NoticeBar : Border
     /// <summary>Moves the keyboard on when it was in the bar.</summary>
     private readonly Action _leave;
 
+    /// <summary>Replaces the buttons without taking the keyboard or a click from the user.</summary>
+    private readonly Rebuilder _rebuilder;
+
     /// <summary>Initializes a new instance of the <see cref="NoticeBar"/> class.</summary>
     /// <param name="leave">Moves the keyboard on when it was in the bar.</param>
-    private NoticeBar(Action leave) => _leave = leave;
+    private NoticeBar(Action leave)
+    {
+        _leave = leave;
+        _rebuilder = Rebuilder.Create(_actions, leave);
+    }
 
     /// <summary>Gets the displayed message, or an empty string.</summary>
     internal string Text => IsVisible ? _text.Text ?? string.Empty : string.Empty;
@@ -49,19 +56,19 @@ internal sealed class NoticeBar : Border
         return Build.Paint(bar, BorderBrushProperty, Palette.Border);
     }
 
-    /// <summary>Shows a message in place of the present one.</summary>
+    /// <summary>Shows a message in place of the present one. The same message can come again, for example when other rows arrive after a failure.</summary>
     /// <param name="text">Message.</param>
     /// <param name="actions">Buttons.</param>
     internal void Show(string text, params ReadOnlySpan<Control> actions)
     {
         _text.Text = text;
-        _actions.Children.Clear();
-        foreach (var action in actions)
-        {
-            _actions.Children.Add(action);
-        }
-
         IsVisible = true;
+        Control[] shown = [.. actions];
+        _rebuilder.Run(() =>
+        {
+            _actions.Children.Clear();
+            _actions.Children.AddRange(shown);
+        });
     }
 
     /// <summary>Removes the message.</summary>

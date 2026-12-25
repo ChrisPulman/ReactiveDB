@@ -55,7 +55,7 @@ internal sealed class ObjectPage : IPage
         Title = new(new(item.Name, session.Name));
         var definition = DefinitionView.Create(shell.Work.Report, shell.OpenEditor is { } open ? sql => open(session, sql, item.Name) : null);
         _view = ObjectView.Create(definition, shell.Work.Report);
-        _panel = new($"Reading {item.Name}…", (_, token) => ObjectDetails.ReadAsync(session, item, token), Show);
+        _panel = new($"Reading {item.Name}…", (_, token) => ObjectDetails.ReadAsync(session, item, token), Show, shell.Work.Report);
     }
 
     /// <inheritdoc/>

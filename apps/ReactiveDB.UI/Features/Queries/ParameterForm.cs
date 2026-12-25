@@ -54,11 +54,16 @@ internal sealed class ParameterForm : UserControl
         return form;
     }
 
-    /// <summary>Moves the keyboard to a value.</summary>
+    /// <summary>Moves the keyboard to a value, or to its type when that is a missing value.</summary>
     /// <param name="index">Parameter.</param>
     internal void Focus(int index)
     {
-        _ = _inputs[index].Text.Focus();
-        _inputs[index].Text.SelectAll();
+        var (text, type) = _inputs[index];
+        if (!text.Focus())
+        {
+            _ = type.Focus();
+        }
+
+        text.SelectAll();
     }
 }

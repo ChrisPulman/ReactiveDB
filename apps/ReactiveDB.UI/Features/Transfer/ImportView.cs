@@ -47,6 +47,15 @@ internal sealed class ImportView : UserControl, IDisposable
     /// <summary>Whether other files are being opened, so that the choices for the earlier ones have no effect.</summary>
     private bool _isOpening;
 
+    /// <summary>Number of the data that was chosen last.</summary>
+    private int _choice;
+
+    /// <summary>Options of the form before the user changed them for the data that was chosen last, or null.</summary>
+    private FormValues? _before;
+
+    /// <summary>Whether options that the user has changed stay in the next form, because they were meant for its rows.</summary>
+    private bool _keepsReading;
+
     /// <summary>What was read last.</summary>
     private (ImportItem? Item, ImportReading? Reading, ImportCulture? Culture) _current;
 
@@ -119,8 +128,17 @@ internal sealed class ImportView : UserControl, IDisposable
     /// <returns>Completion of the work.</returns>
     private async Task OpenAsync()
     {
-        Store.Stop();
+        var isSame = _data.Choice == _choice;
+        _choice = _data.Choice;
+        if (!isSame && !_isOpening)
+        {
+            // What the user changes from now on belongs to the other data.
+            _before = _readingForm?.Values;
+        }
+
+        Store.Stop(isSame);
         _isOpening = true;
+        _itemField.IsEnabled = false;
         if (_data.IsEmpty)
         {
             _opening.Cancel();
@@ -144,8 +162,11 @@ internal sealed class ImportView : UserControl, IDisposable
             _notice.Text = source.Notice;
             _notice.IsVisible = !string.IsNullOrEmpty(source.Notice);
             _itemField.IsVisible = source.Items.Count > 1;
+            _itemField.IsEnabled = true;
+            _keepsReading = true;
             _items.ItemsSource = source.Items;
             _items.SelectedIndex = 0;
+            _keepsReading = false;
             await CloseAsync(earlier);
         }
         catch (Exception error)
@@ -165,10 +186,12 @@ internal sealed class ImportView : UserControl, IDisposable
         _itemField.IsVisible = false;
         _items.ItemsSource = null;
         _readingHost.Content = null;
+        _readingForm?.Dispose();
+        (_readingForm, _before) = (null, null);
         Store.Clear(text, isProblem);
     }
 
-    /// <summary>Shows the options of the selected rows.</summary>
+    /// <summary>Shows the options of the selected rows. What the user has already changed for them stays, and so does the keyboard.</summary>
     private void SelectItem()
     {
         if (_items.SelectedItem is not ImportItem item)
@@ -176,10 +199,28 @@ internal sealed class ImportView : UserControl, IDisposable
             return;
         }
 
+        var place = NamedPlace.Of(_readingHost);
+        var (before, after) = _keepsReading ? (_before, _readingForm?.Values) : (null, null);
         _readingForm?.Dispose();
-        _readingForm = FormView.Create(ImportForms.Reading(item, _ => Changed()), _files, null);
-        AutomationProperties.SetName(_readingForm, "How the data is read");
-        _readingHost.Content = _readingForm;
+        _readingForm = null;
+        var spec = ImportForms.Reading(item, _ => Changed());
+        var form = FormView.Create(spec, _files, null);
+        _before = form.Values;
+        if (before is not null && after is not null)
+        {
+            form.Dispose();
+            form = FormView.Create(ImportForms.Keep(spec, before, after), _files, null);
+        }
+
+        AutomationProperties.SetName(form, "How the data is read");
+        _readingForm = form;
+        _readingHost.Content = form;
+        if (place is not null)
+        {
+            _readingHost.UpdateLayout();
+            _ = place.Return();
+        }
+
         Changed();
     }
 
@@ -191,6 +232,7 @@ internal sealed class ImportView : UserControl, IDisposable
             return;
         }
 
+        var source = (_choice, item.Name);
         try
         {
             var values = _readingForm.Values;
@@ -202,12 +244,12 @@ internal sealed class ImportView : UserControl, IDisposable
 
             var isSame = _current.Item == item && _current.Reading == wanted.Reading;
             _current = wanted;
-            Store.Load(token => item.OpenAsync(wanted.Reading, token), wanted.Culture, isSame);
+            Store.Load(token => item.OpenAsync(wanted.Reading, token), wanted.Culture, source, isSame);
         }
         catch (InputException error)
         {
             _current = default;
-            Store.Clear(error.Message, true);
+            Store.Refuse(error.Message, source);
         }
     }
 }

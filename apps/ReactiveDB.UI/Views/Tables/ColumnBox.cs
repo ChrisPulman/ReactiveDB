@@ -23,9 +23,6 @@ internal sealed class ColumnBox : UserControl
     /// <summary>Name of the text input in the template.</summary>
     private const string TextPart = "PART_TextBox";
 
-    /// <summary>Column names in the order of the table.</summary>
-    private readonly List<string> _names;
-
     /// <summary>Text with its list.</summary>
     private readonly AutoCompleteBox _box = new()
     {
@@ -39,6 +36,9 @@ internal sealed class ColumnBox : UserControl
 
     /// <summary>Called with the position of the column, or -1 while the name is incomplete.</summary>
     private readonly Action<int> _changed;
+
+    /// <summary>Column names in the order of the table.</summary>
+    private List<string> _names;
 
     /// <summary>Input inside of the box.</summary>
     private TextBox? _text;
@@ -80,6 +80,14 @@ internal sealed class ColumnBox : UserControl
         open.IsTabStop = false;
         chooser.Content = Build.Row(box, open);
         return chooser;
+    }
+
+    /// <summary>Offers other names. The typed name stays.</summary>
+    /// <param name="names">Column names in the order of the table.</param>
+    internal void Offer(List<string> names)
+    {
+        _names = names;
+        _box.ItemsSource = names;
     }
 
     /// <summary>Lists the columns after a click on the name.</summary>

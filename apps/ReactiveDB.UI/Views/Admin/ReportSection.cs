@@ -59,6 +59,9 @@ internal sealed class ReportSection : ISection
     /// <summary>Text that rows contain.</summary>
     private readonly TextBox _filter = new() { Width = FilterWidth, PlaceholderText = "Filter" };
 
+    /// <summary>Reads the list again.</summary>
+    private readonly Button _refresh;
+
     /// <summary>Turns the timer on and off.</summary>
     private readonly CheckBox _automatic = new() { VerticalAlignment = VerticalAlignment.Center };
 
@@ -107,7 +110,7 @@ internal sealed class ReportSection : ISection
     /// <summary>Stops the present read.</summary>
     private CancellationTokenSource? _loading;
 
-    /// <summary>Row that actions work on, or null.</summary>
+    /// <summary>Row that the user has selected, or null. It is remembered while a read finds no rows, because the next one can find it again.</summary>
     private AdminRow? _selected;
 
     /// <summary>Row where the selected cells begin, or null.</summary>
@@ -122,6 +125,9 @@ internal sealed class ReportSection : ISection
     /// <summary>Choice to select when the choices have been read, or null to keep the present one.</summary>
     private object? _wanted;
 
+    /// <summary>Whether rows of the visible list and subject were shown. After that, a read selects no row that the user has not selected.</summary>
+    private bool _wasRead;
+
     /// <summary>Whether controls are being changed by the section itself.</summary>
     private bool _updating;
 
@@ -135,6 +141,7 @@ internal sealed class ReportSection : ISection
     {
         _context = context;
         _reports = reports;
+        _refresh = Build.Action("Refresh", "Read the list again (F5)", Refresh);
         _panel = GridPanel.Create(context.Shell.Work.Report);
         _panel.Grid.WidensLast = true;
         _panel.Grid.Moments.Writer = _rows.Write;
@@ -160,6 +167,9 @@ internal sealed class ReportSection : ISection
     /// <summary>Gets a value indicating whether a read is running.</summary>
     internal bool IsLoading => _loading is not null;
 
+    /// <summary>Gets the row that actions work on, or null.</summary>
+    private AdminRow? Selected => _rows.Visible.Count == 0 ? null : _selected;
+
     /// <summary>Gets a value indicating whether the source has changed since the visible list was read.</summary>
     private bool IsOutdated => _watch.IsStale || (_report?.Version is { } version && version() != _version);
 
@@ -172,7 +182,7 @@ internal sealed class ReportSection : ISection
         }
         else
         {
-            _ = (_reports.Count > 1 ? _selector : _bar.Children[^1]).Focus();
+            _ = (_reports.Count > 1 ? _selector : (Control)_refresh).Focus();
         }
     }
 
@@ -346,7 +356,6 @@ internal sealed class ReportSection : ISection
     {
         var report = _reports[index];
         _report = report;
-        _selected = null;
         _updating = true;
         _selector.SelectedIndex = index;
         _choices.Select(-1);
@@ -354,7 +363,7 @@ internal sealed class ReportSection : ISection
         _filter.Text = string.Empty;
         _updating = false;
         _rows.Filter(string.Empty);
-        _rows.Replace(new([], []));
+        Forget();
         _text.Text = report.Text;
         CreateBar(report);
         _automatic.IsChecked = report.Every is not null;
@@ -363,17 +372,28 @@ internal sealed class ReportSection : ISection
         Load(report);
     }
 
+    /// <summary>Drops the rows of another list or subject. The next read selects its first row.</summary>
+    private void Forget()
+    {
+        _wasRead = false;
+        _selected = null;
+        _anchor = null;
+        _rows.Replace(new([], []));
+    }
+
     /// <summary>Fills the bar with the controls of a list.</summary>
     /// <param name="report">List.</param>
     private void CreateBar(AdminReport report)
     {
-        _bar.Children.Clear();
-        _actions.Clear();
-        if (_reports.Count > 1)
+        // The selector stays where it is, because the user may be going through the lists with the keyboard.
+        var kept = _reports.Count > 1 ? 1 : 0;
+        if (_bar.Children.Count < kept)
         {
             _bar.Children.Add(_selector);
         }
 
+        _bar.Children.RemoveRange(kept, _bar.Children.Count - kept);
+        _actions.Clear();
         if (report.Choices is not null)
         {
             AutomationProperties.SetName(_choice, report.ChoiceName);
@@ -382,7 +402,7 @@ internal sealed class ReportSection : ISection
         }
 
         _bar.Children.Add(_filter);
-        _bar.Children.Add(Build.Action("Refresh", "Read the list again (F5)", Refresh));
+        _bar.Children.Add(_refresh);
         if (report.Every is { } every)
         {
             _automatic.Content = $"Every {every.TotalSeconds:N0} s";
@@ -392,7 +412,7 @@ internal sealed class ReportSection : ISection
 
         foreach (var action in report.Actions)
         {
-            var button = Build.Action(action.Title, action.Tip, () => Start(action));
+            var button = Build.Action(action.Title, action.Tip, () => Start(action, Selected));
             _actions.Add((button, action));
             _bar.Children.Add(button);
         }
@@ -435,10 +455,21 @@ internal sealed class ReportSection : ISection
         }
         catch (Exception error)
         {
-            _rows.Replace(new([], []));
-            _selected = null;
-            _status.Text = string.Empty;
-            ShowState(error, string.Empty);
+            if (_rows.Total == 0)
+            {
+                if (_list.Count != 0)
+                {
+                    // The grid still has the rows of another list or subject.
+                    ShowGrid(report, _wasRead);
+                }
+
+                _status.Text = string.Empty;
+                ShowState(error, string.Empty);
+                return;
+            }
+
+            // The rows of the last read stay below the failure, because the user may be working with them. The status tells how old they are.
+            ShowState(error, Missing());
         }
         finally
         {
@@ -479,7 +510,13 @@ internal sealed class ReportSection : ISection
             return;
         }
 
-        _choices.Select(Math.Max(0, wanted));
+        var index = Math.Max(0, wanted);
+        if (!Equals(_choices.Entries[index].Result, _choices.Chosen?.Result))
+        {
+            Forget();
+        }
+
+        _choices.Select(index);
         OnChoice();
     }
 
@@ -488,9 +525,9 @@ internal sealed class ReportSection : ISection
     /// <param name="table">Rows.</param>
     private void ShowRows(AdminReport report, AdminTable table)
     {
-        var isReload = _rows.Titles.Length != 0 && _list.Count != 0;
         _rows.Replace(table);
-        ShowGrid(report, isReload);
+        ShowGrid(report, _wasRead);
+        _wasRead |= _rows.Visible.Count != 0;
         _status.Text = Describe();
         ShowState(null, _rows.Total == 0 ? Explain(report) : Missing());
     }
@@ -515,10 +552,10 @@ internal sealed class ReportSection : ISection
 
     /// <summary>Puts the filtered rows into the grid.</summary>
     /// <param name="report">List.</param>
-    /// <param name="isReload">Whether the same list was read again. Then a row that disappeared leaves nothing selected; a new filter selects its first match.</param>
+    /// <param name="isReload">Whether a list that has shown rows was read again. Then a row that disappeared leaves nothing selected; a new filter selects its first match.</param>
     private void ShowGrid(AdminReport report, bool isReload)
     {
-        var previous = _selected;
+        var position = FindSelected(report, isReload);
         var column = _panel.Grid.Current?.Column ?? 0;
         var names = _rows.Titles;
         var isSame = _list.Columns.Current.AsSpan().SequenceEqual(names);
@@ -530,18 +567,29 @@ internal sealed class ReportSection : ISection
         _list = list;
         _panel.Grid.Sorts = _rows.Sort is { } sort ? [new(sort.Column, sort.Descending)] : [];
 
-        // A row that disappeared must not hand its place, and the actions on it, to the row that moved up.
-        var position = previous is null ? -1 : _rows.Find(previous, report.Keys);
-        if (position < 0 && !isReload && _rows.Visible.Count != 0)
+        Select(report, position, Math.Min(column, names.Length - 1), isReload && isSame);
+        if (_rows.Visible.Count != 0)
         {
-            position = 0;
+            _selected = position >= 0 ? _rows.Visible[position] : null;
+            _anchor = RowAt(_panel.Grid.Range.AnchorRow);
         }
 
-        Select(report, position, Math.Min(column, names.Length - 1), isReload && isSame);
-        _selected = position >= 0 ? _rows.Visible[position] : null;
-        _anchor = RowAt(_panel.Grid.Range.AnchorRow);
         _updating = false;
         UpdateActions();
+    }
+
+    /// <summary>Finds the row to select before the grid shows the rows. One that disappeared must not hand its place, and the actions on it, to the row that moved up.</summary>
+    /// <param name="report">List.</param>
+    /// <param name="isReload">Whether a list that has shown rows was read again. The first rows, for example after the first backup, are not such a read.</param>
+    /// <returns>The position, or -1 for none.</returns>
+    private int FindSelected(AdminReport report, bool isReload)
+    {
+        if (_selected is not null && _rows.Find(_selected, report.Keys) is var position and >= 0)
+        {
+            return position;
+        }
+
+        return !isReload && _rows.Visible.Count != 0 ? 0 : -1;
     }
 
     /// <summary>Selects a row of the grid.</summary>
@@ -567,7 +615,7 @@ internal sealed class ReportSection : ISection
         _panel.Grid.Follow(anchor < 0 ? position : anchor, position);
     }
 
-    /// <summary>Shows the rows, an explanation or a failure.</summary>
+    /// <summary>Shows the rows or an explanation, and a failure above them.</summary>
     /// <param name="error">Failure, or null.</param>
     /// <param name="text">Explanation instead of rows, or an empty string.</param>
     private void ShowState(Exception? error, string text)
@@ -578,21 +626,37 @@ internal sealed class ReportSection : ISection
         }
 
         _error.IsVisible = error is not null;
+        ShowText(text);
+    }
+
+    /// <summary>Shows the rows or an explanation. A failure of the last read stays visible.</summary>
+    /// <param name="text">Explanation instead of rows, or an empty string.</param>
+    private void ShowText(string text)
+    {
         _empty.Text = text;
         _empty.IsVisible = text.Length != 0;
-        _panel.IsVisible = error is null && text.Length == 0;
+
+        // A grid with the keyboard stays, also without rows, because the next read can bring rows and the keys must reach them.
+        _panel.IsVisible = (text.Length == 0 && (_rows.Total != 0 || !_error.IsVisible)) || FocusFinder.IsWithin(_panel);
         UpdateActions();
     }
 
     /// <summary>Shows the long text of the selected row and enables the actions that apply to it.</summary>
     private void UpdateActions()
     {
-        var detail = _panel.IsVisible ? _selected?.Detail().Trim() ?? string.Empty : string.Empty;
+        var selected = Selected;
+        var detail = _panel.IsVisible ? selected?.Detail().Trim() ?? string.Empty : string.Empty;
         _detail.Text = detail;
         _detail.IsVisible = detail.Length != 0;
+        if (_actions.Exists(entry => entry.Button.IsFocused && !entry.Action.IsReady(selected)))
+        {
+            // A button without a use loses the keyboard, and then no key would do anything.
+            Focus();
+        }
+
         foreach (var (button, action) in _actions)
         {
-            button.IsEnabled = action.IsReady(_selected);
+            button.IsEnabled = action.IsReady(selected);
         }
     }
 
@@ -635,8 +699,8 @@ internal sealed class ReportSection : ISection
             return;
         }
 
-        _selected = null;
-        _rows.Replace(new([], []));
+        Forget();
+        UpdateActions();
         Load(report, true);
     }
 
@@ -649,14 +713,14 @@ internal sealed class ReportSection : ISection
         }
 
         _rows.Filter(_filter.Text ?? string.Empty);
-        if (_error.IsVisible || _rows.Total == 0)
+        if (_rows.Total == 0)
         {
             return;
         }
 
         ShowGrid(report, false);
         _status.Text = Describe();
-        ShowState(null, Missing());
+        ShowText(Missing());
     }
 
     /// <summary>Gets a visible row.</summary>
@@ -667,7 +731,7 @@ internal sealed class ReportSection : ISection
     /// <summary>Remembers the selected row.</summary>
     private void OnRow()
     {
-        if (_updating)
+        if (_updating || _rows.Visible.Count == 0)
         {
             return;
         }
@@ -694,14 +758,14 @@ internal sealed class ReportSection : ISection
     private void OnOpened()
     {
         OnRow();
-        if (_selected is not { } row)
+        if (Selected is not { } row)
         {
             return;
         }
 
         if (_actions.Find(static entry => entry.Action.IsDefault) is { Action: { } action } && action.IsReady(row))
         {
-            Start(action);
+            Start(action, row);
             return;
         }
 
@@ -719,13 +783,15 @@ internal sealed class ReportSection : ISection
             return items;
         }
 
+        // The menu belongs to the row where it was opened, also when the list is read again meanwhile.
         OnRow();
+        var row = Selected;
         foreach (var (_, action) in _actions)
         {
-            items.Add(Build.Command(action.Title, () => Start(action), action.IsReady(_selected)));
+            items.Add(Build.Command(action.Title, () => Start(action, row), action.IsReady(row)));
         }
 
-        if (_selected is { } row)
+        if (row is not null)
         {
             items.Add(Build.Command("Show all values", () => _ = _context.Shell.Dialogs.MessageAsync(_report?.Title ?? string.Empty, row.Describe())));
         }
@@ -733,7 +799,8 @@ internal sealed class ReportSection : ISection
         return items;
     }
 
-    /// <summary>Runs an action on the selected row.</summary>
+    /// <summary>Runs an action on a row.</summary>
     /// <param name="action">Action.</param>
-    private void Start(AdminAction action) => _ = action.RunAsync(new(_context, _selected, _watch.Invalidate));
+    /// <param name="row">Row, or null for an action that needs none.</param>
+    private void Start(AdminAction action, AdminRow? row) => _ = action.RunAsync(new(_context, row, _watch.Invalidate));
 }
