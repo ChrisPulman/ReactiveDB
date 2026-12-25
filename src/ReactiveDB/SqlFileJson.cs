@@ -17,6 +17,38 @@ internal static class SqlFileJson
     /// <summary>Maximum bytes retained for one JSON object.</summary>
     private const int MaximumObjectBytes = 1024 * 1024;
 
+    /// <summary>Discovers the schema of a chosen number of records without retaining them.</summary>
+    /// <param name="stream">Caller-owned readable input.</param>
+    /// <param name="sampleSize">Positive number of records, or minus one for the entire input.</param>
+    /// <param name="newlineDelimited">Whether each line must contain a single object.</param>
+    /// <param name="token">Discovery cancellation.</param>
+    /// <returns>The frozen schema with its conversions and without rows.</returns>
+    internal static async ValueTask<SqlFileData> DiscoverAsync(Stream stream, int sampleSize, bool newlineDelimited, CancellationToken token)
+    {
+        var columns = new Dictionary<string, JsonAutoColumn>(StringComparer.OrdinalIgnoreCase);
+        long count = 0;
+        await using var cursor = new JsonObjectStream(MaximumObjectBytes, newlineDelimited).Read(stream, token).GetAsyncEnumerator(token);
+        while (count != sampleSize && await cursor.MoveNextAsync().ConfigureAwait(false))
+        {
+            Observe(JsonRecord.Parse(cursor.Current), columns);
+            count++;
+        }
+
+        return new([.. columns.Keys], Types(columns), AsyncEnumerable.Empty<object?[]>()) { JsonColumns = columns };
+    }
+
+    /// <summary>Streams all records of an input whose schema was discovered before.</summary>
+    /// <param name="stream">Caller-owned readable input at its start.</param>
+    /// <param name="columns">Frozen conversions in column order.</param>
+    /// <param name="newlineDelimited">Whether each line must contain a single object.</param>
+    /// <param name="token">Enumeration cancellation.</param>
+    /// <returns>Materialized rows.</returns>
+    internal static IAsyncEnumerable<object?[]> Replay(Stream stream, Dictionary<string, JsonAutoColumn> columns, bool newlineDelimited, CancellationToken token)
+    {
+        var cursor = new JsonObjectStream(MaximumObjectBytes, newlineDelimited).Read(stream, token).GetAsyncEnumerator(token);
+        return Rows([], [.. columns.Values], columns, cursor, token);
+    }
+
     /// <summary>Reads array or successive object records without owning the input stream.</summary>
     /// <param name="stream">Caller-owned readable input.</param>
     /// <param name="token">Discovery and enumeration cancellation.</param>
@@ -35,26 +67,18 @@ internal static class SqlFileJson
             {
                 var row = JsonRecord.Parse(cursor.Current);
                 sample.Add(row);
-                foreach (var pair in row)
-                {
-                    ref var column = ref CollectionsMarshal.GetValueRefOrAddDefault(columns, pair.Key, out _);
-                    column ??= new(pair.Key);
-                    column.Observe(pair.Value);
-                }
+                Observe(row, columns);
             }
 
-            var names = new string[columns.Count];
-            var readers = new JsonAutoColumn[columns.Count];
-            columns.Keys.CopyTo(names, 0);
-            columns.Values.CopyTo(readers, 0);
-            var types = Types(sample, readers);
+            string[] names = [.. columns.Keys];
+            var types = Types(columns);
             if (schemaOnly)
             {
                 return new(names, types, AsyncEnumerable.Empty<object?[]>());
             }
 
             transferred = true;
-            return new(names, types, Rows(sample, readers, columns, cursor, token));
+            return new(names, types, Rows(sample, [.. columns.Values], columns, cursor, token));
         }
         finally
         {
@@ -65,34 +89,30 @@ internal static class SqlFileJson
         }
     }
 
-    /// <summary>Infers declarations after applying the frozen column conversions.</summary>
-    /// <param name="sample">Buffered prefix.</param>
-    /// <param name="columns">Frozen conversion readers.</param>
-    /// <returns>SQL types in column order.</returns>
-    private static string?[] Types(List<IReadOnlyDictionary<string, object?>> sample, JsonAutoColumn[] columns)
+    /// <summary>Merges the fields of a sampled record into their columns.</summary>
+    /// <param name="row">Sampled record.</param>
+    /// <param name="columns">Columns in order of appearance.</param>
+    private static void Observe(IReadOnlyDictionary<string, object?> row, Dictionary<string, JsonAutoColumn> columns)
     {
-        var result = new string?[columns.Length];
-        for (var index = 0; index < columns.Length; index++)
+        foreach (var pair in row)
         {
-            SqlInferredType inferred = default;
-            var observed = false;
-            var json = false;
-            foreach (var row in sample)
-            {
-                var value = columns[index].Read(row);
-                if (value is JsonElement)
-                {
-                    json = true;
-                }
-                else
-                {
-                    inferred.Observe(value, 0);
-                }
+            ref var column = ref CollectionsMarshal.GetValueRefOrAddDefault(columns, pair.Key, out _);
+            column ??= new(pair.Key);
+            column.Observe(pair.Value);
+        }
+    }
 
-                observed |= value is not null;
-            }
-
-            result[index] = observed && !json ? inferred.Declaration() : "JSON";
+    /// <summary>Formats the declarations of the sampled columns.</summary>
+    /// <param name="columns">Columns in order of appearance.</param>
+    /// <returns>SQL types in column order.</returns>
+    private static string?[] Types(Dictionary<string, JsonAutoColumn> columns)
+    {
+        var result = new string?[columns.Count];
+        var index = 0;
+        foreach (var column in columns.Values)
+        {
+            result[index] = column.Declaration();
+            index++;
         }
 
         return result;

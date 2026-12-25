@@ -29,7 +29,7 @@ public sealed class FileDialectScopeTests
             string[] options =
             [
                 "header=false", "all_varchar=false", "ignore_errors=false", "skip=0",
-                "delim=','", "quote='\"'", "sample_size=1", "rejects_limit=0",
+                "delim=','", "quote='\"'", "rejects_limit=0",
             ];
             foreach (var option in options)
             {
@@ -41,6 +41,24 @@ public sealed class FileDialectScopeTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    /// <summary>Rejects a sample size for readers with a fixed layout.</summary>
+    /// <param name="reader">File reader without schema inference.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments("read_json_objects")]
+    [Arguments("read_ndjson_objects")]
+    [Arguments("read_parquet")]
+    [Arguments("glob")]
+    [Arguments("read_text")]
+    [Arguments("read_blob")]
+    public async Task SampleSizeRequiresInference(string reader)
+    {
+        using var root = new TransferRoot();
+        await File.WriteAllTextAsync(root.Combine("input"), "[]");
+        var sql = $"SELECT * FROM {reader}('input', sample_size=1)";
+        await Assert.That(async () => await root.Database.QueryFilesSqlAsync(sql, CancellationToken.None).ToArrayAsync()).Throws<FormatException>();
     }
 
     /// <summary>Invalid CSV character collisions and duplicate dialect aliases fail deterministically.</summary>

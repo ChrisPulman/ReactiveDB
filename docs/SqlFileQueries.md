@@ -159,9 +159,19 @@ FROM read_parquet('sales/**/*.parquet', hive_partitioning=true, filename=true);
 ```
 
 Discovery is bounded and files are reopened for streaming. Inferred-column JSON
-sampling uses up to 128 records. Values after a bounded sample must fit the
-inferred schema, unless CSV recovery skips an invalid record. File contents are not snapshot isolated: the host must
-coordinate changes to files while a query is running. If the schema observed
+sampling uses up to 128 records. Set `sample_size` for another number of
+records, or to `-1` for the whole file when a field can first appear in a late
+record. The sampled records are not retained, but the file is read twice.
+Values after a bounded sample must fit the inferred schema, unless CSV recovery
+skips an invalid record.
+
+```sql
+SELECT id, city
+FROM read_ndjson_auto('events.jsonl', sample_size=-1);
+```
+
+File contents are not snapshot isolated: the host must coordinate changes to
+files while a query is running. If the schema observed
 on reopening differs from the discovered schema, the scan raises
 `InvalidDataException`.
 Enumeration observes cancellation and releases opened files when it finishes
