@@ -76,13 +76,13 @@ internal static class DatabaseFolderDialog
 
         var path = PathOf(values);
         shell.Settings.Update(settings => settings with { TransferFolder = values.Text(Folder) });
-        var (started, inputs) = (TimeProvider.System.GetTimestamp(), shell.Inputs);
+        var started = TimeProvider.System.GetTimestamp();
         var (isWritten, rows) = await shell.Work.RunAsync(
             new($"Exporting {session.Name}", session) { Loss = WorkRequest.Repeat },
             (_, token) => Task.Run(() => DatabaseFolder.ExportAsync(session, path, values.Text(Format), token), token));
         if (isWritten)
         {
-            await report.FinishAsync(new([path], rows, await Task.Run(() => SizeOf(path)), []), started, inputs);
+            await report.FinishAsync(new([path], rows, await Task.Run(() => SizeOf(path)), []), started);
         }
     }
 

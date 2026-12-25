@@ -191,7 +191,7 @@ internal sealed class QueryPages
                 continue;
             }
 
-            var page = Open(session, editor.Sql, editor.Title, _shell.Sources.MovesKeyboard);
+            var page = Open(session, editor.Sql, editor.Title);
             page.File = editor.File;
             page.Stored = editor.Query;
             page.MarkChanged();

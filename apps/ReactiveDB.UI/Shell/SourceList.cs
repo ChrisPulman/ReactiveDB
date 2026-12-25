@@ -18,8 +18,8 @@ internal sealed class SourceList(AppShell shell) : IDisposable
     /// <summary>Open sources in the order in which they were opened.</summary>
     private readonly List<IDataSession> _items = [];
 
-    /// <summary>Paths that are being opened, so that a second request does not open them twice.</summary>
-    private readonly HashSet<string> _opening = [];
+    /// <summary>Paths that are being opened with their courses of events, so that a second request does not open them twice.</summary>
+    private readonly Dictionary<string, object?> _opening = [];
 
     /// <summary>Sources whose pages are asked whether they can close.</summary>
     private readonly HashSet<IDataSession> _closing = [];
@@ -32,9 +32,6 @@ internal sealed class SourceList(AppShell shell) : IDisposable
 
     /// <summary>Gets the open sources.</summary>
     internal IReadOnlyList<IDataSession> Items => _items;
-
-    /// <summary>Gets a value indicating whether pages of the source that has appeared last can take the keyboard, because the user did not continue with something else while it was opened.</summary>
-    internal bool MovesKeyboard { get; private set; } = true;
 
     /// <summary>Gets a signal raised after a source has appeared in the explorer.</summary>
     internal Signal<IDataSession> Added { get; } = new();
@@ -108,11 +105,25 @@ internal sealed class SourceList(AppShell shell) : IDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal IDataSession? Find(string location) => _items.Find(session => session.Location.Equals(location, IsFile(session) ? StoredPath.Comparison : StringComparison.Ordinal));
 
+    /// <summary>Selects a source that the user wants to open again, and tells that it is open. Someone who has gone on meanwhile only gets the message.</summary>
+    /// <param name="open">Open source.</param>
+    /// <param name="advice">What else the user can do, or an empty text.</param>
+    internal void ShowOpen(IDataSession open, string advice = "")
+    {
+        if (!shell.Steps.IsLate)
+        {
+            shell.Explorer.Select(open, null);
+        }
+
+        shell.Work.Report($"{open.Name} is already open. {advice}".TrimEnd());
+    }
+
     /// <summary>Opens files and folders supplied by the command line, a drop or the operating system.</summary>
     /// <param name="paths">Local paths.</param>
     /// <returns>Completion of opening. Failures are published together, also with those of an earlier call that are still shown.</returns>
     internal async Task OpenPathsAsync(IReadOnlyList<string> paths)
     {
+        shell.Steps.Begin();
         if (!shell.Work.Latest.Value.IsError || shell.Work.Latest.Value.Text != _failureText)
         {
             _failures.Clear();
@@ -148,16 +159,17 @@ internal sealed class SourceList(AppShell shell) : IDisposable
     /// <returns>The source, or null when it could not be opened.</returns>
     internal async Task<IDataSession?> OpenPathAsync(string path)
     {
+        shell.Steps.Begin();
         var full = await StoredPath.FullAsync(path);
         if (Find(full) is { } open)
         {
-            shell.Explorer.Select(open, null);
-            shell.Work.Report($"{open.Name} is already open.");
+            ShowOpen(open);
             return open;
         }
 
-        if (!_opening.Add(full))
+        if (!_opening.TryAdd(full, shell.Steps.Course))
         {
+            shell.Steps.Continue(_opening[full]);
             return null;
         }
 
@@ -184,13 +196,13 @@ internal sealed class SourceList(AppShell shell) : IDisposable
     /// <returns>Completion of opening.</returns>
     internal async Task OpenRecentAsync(RecentSource recent)
     {
+        shell.Steps.Begin();
         if (recent.IsServer)
         {
             await (Reconnect?.Invoke(recent) ?? Task.CompletedTask);
             return;
         }
 
-        var inputs = shell.Inputs;
         if (Find(recent.Location) is null)
         {
             // A drive that is not connected answers late. The status bar shows that the command runs, and can end it.
@@ -202,7 +214,7 @@ internal sealed class SourceList(AppShell shell) : IDisposable
 
             if (!isFound)
             {
-                await AskMissingAsync(recent, shell.Interrupts(inputs));
+                await AskMissingAsync(recent);
                 return;
             }
         }
@@ -225,41 +237,39 @@ internal sealed class SourceList(AppShell shell) : IDisposable
     /// <returns>The source, or null when it could not be opened.</returns>
     internal async Task<IDataSession?> OpenAsync(WorkRequest request, Func<CancellationToken, Task<IDataSession>> open, RecentSource? recent)
     {
-        var inputs = shell.Inputs;
+        shell.Steps.Begin();
         var (succeeded, session) = await shell.Work.RunAsync(request, async (_, token) => await AcceptAsync(await open(token).ConfigureAwait(false), token).ConfigureAwait(false));
         if (!succeeded)
         {
             return null;
         }
 
-        await AddAsync(session!, recent, inputs);
+        await AddAsync(session!, recent);
         return session;
     }
 
-    /// <summary>Shows an opened source. The application closes it later.</summary>
+    /// <summary>Shows an opened source. The application closes it later. When the user has continued with something else meanwhile, the source appears only in the explorer.</summary>
     /// <param name="session">Open source.</param>
     /// <param name="recent">Entry for the list of recent sources, or null.</param>
-    /// <param name="inputs">Number of keys and clicks when the user asked for the source, or null when that was just now.</param>
     /// <returns>Completion of the first catalog read.</returns>
-    internal async Task AddAsync(IDataSession session, RecentSource? recent, long? inputs = null)
+    internal async Task AddAsync(IDataSession session, RecentSource? recent)
     {
+        shell.Steps.Begin();
         var page = shell.Pages.Current;
-        var before = inputs ?? shell.Inputs;
         _items.Add(session);
         if (recent is not null)
         {
             shell.Settings.Update(current => current.WithRecent(recent));
         }
 
-        await shell.Explorer.AddAsync(session, shell.Inputs != before);
+        await shell.Explorer.AddAsync(session, shell.Steps.IsLate);
         if (!_items.Contains(session))
         {
             return;
         }
 
         // Opening a slow source takes a while, and the user may already type in a page or a search box.
-        MovesKeyboard = ReferenceEquals(page, shell.Pages.Current) && shell.Inputs == before;
-        var isWaiting = MovesKeyboard;
+        var isWaiting = !shell.Steps.IsLate && ReferenceEquals(page, shell.Pages.Current);
         Added.OnNext(session);
         if (isWaiting)
         {
@@ -469,15 +479,13 @@ internal sealed class SourceList(AppShell shell) : IDisposable
 
     /// <summary>Asks whether a recent source stays in the list although it was not found.</summary>
     /// <param name="recent">Recent source.</param>
-    /// <param name="isLate">Whether the user has continued with something else while it was looked for.</param>
     /// <returns>Completion of the question.</returns>
-    private async Task AskMissingAsync(RecentSource recent, bool isLate)
+    private async Task AskMissingAsync(RecentSource recent)
     {
         var forget = await shell.Dialogs.ConfirmAsync(
             $"{recent.Name} was not found",
             $"{recent.Location} does not exist. It may have been moved, renamed or deleted, or its drive is not connected.",
-            "Remove from list",
-            isLate: isLate);
+            "Remove from list");
         if (forget)
         {
             shell.Settings.Update(current => current.WithoutRecent(recent));

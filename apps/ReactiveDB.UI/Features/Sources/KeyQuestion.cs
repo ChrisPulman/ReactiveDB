@@ -24,9 +24,6 @@ internal sealed class KeyQuestion(AppShell shell, SourceMemory memory, string pa
     /// <summary>Longest example value.</summary>
     private const int ExampleLength = 40;
 
-    /// <summary>Number of keys and clicks before the database was opened, or when the latest question was answered.</summary>
-    private long _inputs = shell.Inputs;
-
     /// <summary>Answers a question while the database opens on a worker thread.</summary>
     /// <param name="table">Table.</param>
     /// <param name="cancellationToken">Stops waiting.</param>
@@ -101,9 +98,7 @@ internal sealed class KeyQuestion(AppShell shell, SourceMemory memory, string pa
             table.Problem is null ? text : $"{table.Problem} {text}",
             "Use this field",
             choices,
-            selected,
-            shell.Interrupts(_inputs)) ?? throw new KeyQuestionCanceledException();
-        _inputs = shell.Inputs;
+            selected) ?? throw new KeyQuestionCanceledException();
         var key = answer.Value as string;
         memory.Update(path, record => record with { Keys = new Dictionary<string, string?>(record.Keys ?? new Dictionary<string, string?>()) { [table.Name] = key } });
         return key;

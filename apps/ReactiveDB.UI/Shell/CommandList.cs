@@ -26,6 +26,9 @@ internal sealed class CommandList(AppShell shell)
     /// <summary>Changing choices, such as recent sources.</summary>
     private readonly List<(CommandPlaces Places, Func<CommandPlaces, CommandTarget, IReadOnlyList<PaletteEntry>> Entries)> _entries = [];
 
+    /// <summary>Commands that run, with their targets and courses of events.</summary>
+    private readonly List<(AppCommand Command, CommandTarget Target, object? Course)> _running = [];
+
     /// <summary>Keys handled by controls.</summary>
     private readonly List<Shortcut> _shortcuts = [];
 
@@ -81,12 +84,23 @@ internal sealed class CommandList(AppShell shell)
     /// <returns>Completion of the command. Failures are published.</returns>
     internal Task RunAsync(string id, CommandTarget? target = null) => Find(id) is { } command ? RunAsync(command, target ?? shell.Target) : Task.CompletedTask;
 
-    /// <summary>Runs a command, asking for a source when it needs another one than the target offers.</summary>
+    /// <summary>Runs a command, asking for a source when it needs another one than the target offers. Whoever starts a slow command again waits for it, so its earlier start is not late.</summary>
     /// <param name="command">Command.</param>
     /// <param name="target">Target.</param>
     /// <returns>Completion of the command. Failures are published.</returns>
     internal async Task RunAsync(AppCommand command, CommandTarget target)
     {
+        shell.Steps.Begin();
+        foreach (var earlier in _running)
+        {
+            if (ReferenceEquals(earlier.Command, command) && earlier.Target == target)
+            {
+                shell.Steps.Continue(earlier.Course);
+            }
+        }
+
+        var running = (command, target, shell.Steps.Course);
+        _running.Add(running);
         try
         {
             if (await ResolveAsync(command, target) is { } resolved)
@@ -97,6 +111,10 @@ internal sealed class CommandList(AppShell shell)
         catch (Exception error)
         {
             shell.Work.Report(error);
+        }
+        finally
+        {
+            _ = _running.Remove(running);
         }
     }
 

@@ -115,39 +115,6 @@ internal sealed class FormInputs(Files files, Action changed)
             ? number
             : null;
 
-    /// <summary>Finds an offered value.</summary>
-    /// <param name="choices">Offered values.</param>
-    /// <param name="wanted">Value to select.</param>
-    /// <returns>Its position, the first position for an unknown value, or -1 when nothing is offered.</returns>
-    private static int Find(IReadOnlyList<FormChoice> choices, object? wanted)
-    {
-        for (var index = 0; index < choices.Count; index++)
-        {
-            if (Equals(choices[index].Result, wanted))
-            {
-                return index;
-            }
-        }
-
-        return choices.Count == 0 ? -1 : 0;
-    }
-
-    /// <summary>Finds the choice that is selected whenever it is offered.</summary>
-    /// <param name="choices">Offered values.</param>
-    /// <returns>Its position, or -1.</returns>
-    private static int Start(IReadOnlyList<FormChoice> choices)
-    {
-        for (var index = 0; index < choices.Count; index++)
-        {
-            if (choices[index].IsChecked)
-            {
-                return index;
-            }
-        }
-
-        return -1;
-    }
-
     /// <summary>Formats the first value of a text input.</summary>
     /// <param name="value">Value.</param>
     /// <returns>Text.</returns>
@@ -210,31 +177,8 @@ internal sealed class FormInputs(Files files, Action changed)
     /// <returns>The input.</returns>
     private FormInput CreateChoice(FormField field)
     {
-        var box = new ComboBox { HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Stretch, PlaceholderText = field.Placeholder };
-        var detail = Build.Text(string.Empty, Palette.Muted);
-        var input = Wrap(field, box, new StackPanel { Spacing = PartGap, Children = { box, detail } }, () => (box.SelectedItem as FormChoice)?.Result, null, Offer);
-        Offer(field.Choices);
-        Explain();
-        box.SelectionChanged += (_, _) =>
-        {
-            Explain();
-            changed();
-        };
-        return input;
-
-        void Explain()
-        {
-            detail.Text = (box.SelectedItem as FormChoice)?.Detail ?? string.Empty;
-            detail.IsVisible = detail.Text.Length != 0;
-            AutomationProperties.SetHelpText(box, $"{detail.Text} {field.Help}".Trim());
-        }
-
-        void Offer(IReadOnlyList<FormChoice> choices)
-        {
-            var wanted = (box.SelectedItem as FormChoice)?.Result ?? field.Default;
-            box.ItemsSource = choices;
-            box.SelectedIndex = Start(choices) is >= 0 and var start ? start : Find(choices, wanted);
-        }
+        var choice = new ChoiceInput(field, changed);
+        return Wrap(field, choice.Box, choice.View, () => choice.Value, () => choice.Problem, choice.Offer) with { Shown = () => choice.Text, Renew = choice.Renew };
     }
 
     /// <summary>Creates text with suggestions.</summary>
@@ -261,7 +205,7 @@ internal sealed class FormInputs(Files files, Action changed)
 
         void Offer(IReadOnlyList<FormChoice> choices)
         {
-            var text = string.IsNullOrWhiteSpace(box.Text) && Start(choices) is >= 0 and var start ? choices[start].Text : box.Text;
+            var text = string.IsNullOrWhiteSpace(box.Text) && ChoiceInput.Start(choices) is >= 0 and var start ? choices[start].Text : box.Text;
             box.ItemsSource = choices;
             box.Text = text;
         }

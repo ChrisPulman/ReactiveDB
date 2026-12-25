@@ -54,7 +54,6 @@ internal static class ImportDialog
     internal static async Task StoreAsync(AppShell shell, string title, string action, Control body, StorePanel store, DialogOptions options, Func<ImportPlan, ImportPlan> complete)
     {
         (ImportPlan Plan, ImportResult Result)? done = null;
-        var inputs = shell.Inputs;
         var asks = options with { Loss = "None of the rows is stored." };
         _ = await shell.Dialogs.ShowAsync(
             title,
@@ -70,7 +69,7 @@ internal static class ImportDialog
             asks);
         if (done is { } finished)
         {
-            await FinishAsync(shell, finished.Plan, finished.Result, inputs);
+            await FinishAsync(shell, finished.Plan, finished.Result);
         }
     }
 
@@ -118,33 +117,30 @@ internal static class ImportDialog
     /// <param name="shell">Application.</param>
     /// <param name="plan">Import.</param>
     /// <param name="result">Outcome.</param>
-    /// <param name="inputs">Number of keys and clicks before the dialog was shown.</param>
     /// <returns>Completion of the command.</returns>
-    private static async Task FinishAsync(AppShell shell, ImportPlan plan, ImportResult result, long inputs)
+    private static async Task FinishAsync(AppShell shell, ImportPlan plan, ImportResult result)
     {
         await OpenTables.RefreshAsync(shell, plan.Session);
         await shell.RefreshAsync(plan.Session);
         shell.Work.Report($"Stored {StatusText.Rows(result.Stored)} in {plan.Item.Name}{(result.Rejected == 0 ? string.Empty : $", {StatusText.Rows(result.Rejected)} left out")}");
 
         // Whoever types in another page already keeps it, and finds the table in the explorer.
-        var isLate = shell.Interrupts(inputs);
-        if (!isLate)
+        if (!shell.Steps.IsLate)
         {
             await shell.OpenAsync(plan.Session, shell.Explorer.FindTable(plan.Session, plan.Item.Name, plan.Item.Schema) ?? plan.Item);
         }
 
         if (result.Rejected != 0)
         {
-            await ShowProblemsAsync(shell, result, isLate);
+            await ShowProblemsAsync(shell, result);
         }
     }
 
     /// <summary>Lists the rows that were left out.</summary>
     /// <param name="shell">Application.</param>
     /// <param name="result">Outcome.</param>
-    /// <param name="isLate">Whether the user has continued with something else.</param>
     /// <returns>Completion of the dialog.</returns>
-    private static async Task ShowProblemsAsync(AppShell shell, ImportResult result, bool isLate)
+    private static async Task ShowProblemsAsync(AppShell shell, ImportResult result)
     {
         using var rows = new RowList("Row", "Column", "Value", "Reason");
         rows.Replace(Array.ConvertAll([.. result.Problems], static problem => new object?[] { problem.Row, problem.Column, problem.Value, problem.Reason }));
@@ -158,7 +154,7 @@ internal static class ImportDialog
             : $"{StatusText.Rows(result.Stored)} stored, {StatusText.Rows(result.Rejected)} left out."));
         body.Children.Add(panel);
         var copy = Build.Action("Copy list", "Copy the rows with their problems", () => CopyAsync().Watch());
-        _ = await shell.Dialogs.ShowAsync("Rows that were left out", body, null, null, new DialogOptions { IsWide = true, StartsOnClose = true, IsLate = isLate, Extra = [copy] });
+        _ = await shell.Dialogs.ShowAsync("Rows that were left out", body, null, null, new DialogOptions { IsWide = true, StartsOnClose = true, Extra = [copy] });
 
         async Task CopyAsync()
         {

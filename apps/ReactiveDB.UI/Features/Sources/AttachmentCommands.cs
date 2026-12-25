@@ -28,9 +28,6 @@ internal sealed class AttachmentCommands(AppShell shell, DatabaseOpener opener, 
     /// <summary>Position of the commands that attach databases.</summary>
     private const int AttachOrder = 4;
 
-    /// <summary>In place of a number of keys and clicks when the user was busy with something else from the start.</summary>
-    private const long Busy = -1;
-
     /// <summary>Source field.</summary>
     private const string Origin = "origin";
 
@@ -113,8 +110,6 @@ internal sealed class AttachmentCommands(AppShell shell, DatabaseOpener opener, 
             return;
         }
 
-        // The user can be typing in a page since the source was opened, or start while its attachments are opened.
-        var inputs = shell.Sources.MovesKeyboard ? shell.Inputs : Busy;
         var attached = new List<string>(saved.Count);
         var missing = new List<SavedAttachment>();
         foreach (var item in saved)
@@ -128,7 +123,7 @@ internal sealed class AttachmentCommands(AppShell shell, DatabaseOpener opener, 
             {
                 missing.Add(item);
             }
-            else if (await AttachAsync(session, item.Path, item.Alias, item.IsReadOnly, inputs))
+            else if (await AttachAsync(session, item.Path, item.Alias, item.IsReadOnly))
             {
                 attached.Add(item.Alias);
             }
@@ -141,7 +136,7 @@ internal sealed class AttachmentCommands(AppShell shell, DatabaseOpener opener, 
 
         if (missing.Count != 0)
         {
-            await AskMissingAsync(session, missing, shell.Interrupts(inputs));
+            await AskMissingAsync(session, missing);
         }
     }
 
@@ -229,16 +224,15 @@ internal sealed class AttachmentCommands(AppShell shell, DatabaseOpener opener, 
     /// <summary>Tells which databases were not attached again, and asks whether to try it the next time.</summary>
     /// <param name="session">Source that opened.</param>
     /// <param name="missing">Databases whose files do not exist.</param>
-    /// <param name="isLate">Whether the user has continued with something else.</param>
     /// <returns>Completion of the question.</returns>
-    private async Task AskMissingAsync(NativeSession session, List<SavedAttachment> missing, bool isLate)
+    private async Task AskMissingAsync(NativeSession session, List<SavedAttachment> missing)
     {
         var lines = string.Join(Environment.NewLine, missing.ConvertAll(static item => $"{item.Alias}: {item.Path}"));
         var (title, reason) = missing.Count == 1
             ? ($"{missing[0].Alias} was not attached", "the file of this database does not exist. It may have been moved, renamed or deleted, or its drive is not connected.")
             : ($"{missing.Count:N0} databases were not attached", "the files of these databases do not exist. They may have been moved, renamed or deleted, or their drive is not connected.");
         var text = $"{session.Name} is open, but {reason}{Environment.NewLine}{lines}";
-        if (!await shell.Dialogs.ConfirmAsync(title, text, "Do not attach again", isLate: isLate))
+        if (!await shell.Dialogs.ConfirmAsync(title, text, "Do not attach again"))
         {
             return;
         }
@@ -272,7 +266,7 @@ internal sealed class AttachmentCommands(AppShell shell, DatabaseOpener opener, 
         var path = (values.Choice<NativeSession>(Origin)?.Store.Path ?? values.Text(Target)) is { Length: > 0 } text ? Path.GetFullPath(text) : string.Empty;
         var attached = values.Choice<NativeSession>(Origin) is { } other
             ? await LendAsync(session, other, alias, isReadOnly)
-            : await AttachAsync(session, path, alias, isReadOnly, shell.Inputs);
+            : await AttachAsync(session, path, alias, isReadOnly);
         if (!attached)
         {
             return;
@@ -291,16 +285,15 @@ internal sealed class AttachmentCommands(AppShell shell, DatabaseOpener opener, 
     /// <param name="path">Full path.</param>
     /// <param name="alias">Name in queries.</param>
     /// <param name="isReadOnly">Whether changes are refused.</param>
-    /// <param name="inputs">Number of keys and clicks when the user asked for it.</param>
     /// <returns>Whether the database is attached.</returns>
-    private async Task<bool> AttachAsync(NativeSession session, string path, string alias, bool isReadOnly, long inputs)
+    private async Task<bool> AttachAsync(NativeSession session, string path, string alias, bool isReadOnly)
     {
         if (shell.Sources.Find(path) is NativeSession open)
         {
             return await LendAsync(session, open, alias, isReadOnly);
         }
 
-        if (await opener.ReadAsync(path, inputs) is not { } store)
+        if (await opener.ReadAsync(path) is not { } store)
         {
             return false;
         }

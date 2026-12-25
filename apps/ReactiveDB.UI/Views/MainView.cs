@@ -24,6 +24,9 @@ internal sealed class MainView : UserControl, IAsyncDisposable
     /// <summary>Window that delivers keys, also when nothing has the keyboard.</summary>
     private TopLevel? _keys;
 
+    /// <summary>Tells the steps of the user apart, or null outside a window.</summary>
+    private StepWatch? _watch;
+
     /// <summary>Initializes a new instance of the <see cref="MainView"/> class.</summary>
     /// <param name="shell">Application.</param>
     private MainView(AppShell shell) => Shell = shell;
@@ -61,9 +64,9 @@ internal sealed class MainView : UserControl, IAsyncDisposable
         root.Children.AddRange([layout, shell.Dialogs]);
         view.Content = root;
         shell.Dialogs.Behind = layout;
-        shell.Dialogs.FocusFallback = shell.Pages.FocusCurrent;
         shell.Explorer.AddHandler(GotFocusEvent, (_, _) => shell.UsesExplorer = true, handledEventsToo: true);
         shell.Pages.AddHandler(GotFocusEvent, (_, _) => shell.UsesExplorer = shell.Pages.Current is null, handledEventsToo: true);
+        ReturnKeyboard(shell);
 
         // An entry that kept the keyboard while the pages changed does not receive it again when it is pressed.
         shell.Explorer.AddHandler(PointerPressedEvent, (_, _) => shell.UsesExplorer |= shell.Explorer.IsKeyboardFocusWithin, RoutingStrategies.Tunnel, true);
@@ -81,8 +84,7 @@ internal sealed class MainView : UserControl, IAsyncDisposable
         _keys = TopLevel.GetTopLevel(this);
         _keys?.AddHandler(KeyDownEvent, OnFirstKey, RoutingStrategies.Tunnel);
         _keys?.AddHandler(KeyDownEvent, OnLastKey, RoutingStrategies.Bubble);
-        _keys?.AddHandler(TextInputEvent, OnInput, RoutingStrategies.Tunnel);
-        _keys?.AddHandler(PointerPressedEvent, OnInput, RoutingStrategies.Tunnel);
+        _watch = _keys is null ? null : StepWatch.Start(_keys, Shell.Steps);
     }
 
     /// <inheritdoc/>
@@ -91,21 +93,24 @@ internal sealed class MainView : UserControl, IAsyncDisposable
         base.OnDetachedFromVisualTree(e);
         _keys?.RemoveHandler(KeyDownEvent, OnFirstKey);
         _keys?.RemoveHandler(KeyDownEvent, OnLastKey);
-        _keys?.RemoveHandler(TextInputEvent, OnInput);
-        _keys?.RemoveHandler(PointerPressedEvent, OnInput);
-        _keys = null;
+        _watch?.Dispose();
+        (_keys, _watch) = (null, null);
     }
 
-    /// <summary>Notices that the user does something.</summary>
-    /// <param name="sender">Window.</param>
-    /// <param name="e">Text or click.</param>
-    private void OnInput(object? sender, RoutedEventArgs e)
+    /// <summary>Decides where the keyboard goes after a dialog when the control that had it is gone: to the part of the window that had it.</summary>
+    /// <param name="shell">Application.</param>
+    private static void ReturnKeyboard(AppShell shell)
     {
-        // The second click of a double click belongs to the first one, which can have opened something already.
-        if (e is not PointerPressedEventArgs { ClickCount: > 1 })
+        var isInExplorer = false;
+        shell.Explorer.AddHandler(GotFocusEvent, (_, _) => isInExplorer = true, handledEventsToo: true);
+        shell.Pages.AddHandler(GotFocusEvent, (_, _) => isInExplorer = false, handledEventsToo: true);
+        shell.Dialogs.FocusFallback = () =>
         {
-            Shell.CountInput();
-        }
+            if (!isInExplorer || !shell.Explorer.FocusList())
+            {
+                shell.Pages.FocusCurrent();
+            }
+        };
     }
 
     /// <summary>Handles keys that work everywhere, before the focused control sees them.</summary>
@@ -114,7 +119,6 @@ internal sealed class MainView : UserControl, IAsyncDisposable
     private void OnFirstKey(object? sender, KeyEventArgs e)
     {
         Tips.Close(_keys);
-        Shell.CountInput();
 
         // Shortcuts must not change the view behind a dialog.
         e.Handled = Shell.Dialogs.IsOpen ? Shell.Dialogs.Recover(e.Key) : Shell.Commands.HandleKey(e.Key, e.KeyModifiers, true);
@@ -150,7 +154,17 @@ internal sealed class MainView : UserControl, IAsyncDisposable
                 }
             }
 
-            _ = Shell.DropFiles?.Invoke(paths) ?? Shell.Sources.OpenPathsAsync(paths);
+            _ = OpenAsync(paths);
         });
+    }
+
+    /// <summary>Opens dropped files, which is a step of the user like a click.</summary>
+    /// <param name="paths">Local paths.</param>
+    /// <returns>Completion of opening.</returns>
+    private async Task OpenAsync(List<string> paths)
+    {
+        Shell.Steps.Count();
+        Shell.Steps.Enter();
+        await (Shell.DropFiles?.Invoke(paths) ?? Shell.Sources.OpenPathsAsync(paths));
     }
 }

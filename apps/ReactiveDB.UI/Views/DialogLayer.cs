@@ -125,6 +125,9 @@ internal sealed class DialogLayer : Panel
     /// <summary>Gets the running action, or null.</summary>
     internal WorkItem? Running => _running;
 
+    /// <summary>Gets or sets the moment in which the dialog appeared, among the keys and clicks of the user.</summary>
+    internal long Opened { get; set; }
+
     /// <summary>Gets or sets the action that receives the failure of an action whose dialog is closed.</summary>
     internal Action<Exception>? Report { get; set; }
 
@@ -142,16 +145,7 @@ internal sealed class DialogLayer : Panel
         Func<IProgress<WorkProgress>, CancellationToken, Task>? submit,
         DialogOptions options)
     {
-        var layer = new DialogLayer(body)
-        {
-            _startsOnClose = options.StartsOnClose,
-            _start = options.Start,
-            _isLate = options.IsLate,
-            _request = new(title) { Loss = options.Loss },
-            Focusable = options.IsLate,
-        };
-        AutomationProperties.SetName(layer, options.IsLate ? title : null);
-        KeyboardNavigation.SetIsTabStop(layer, false);
+        var layer = new DialogLayer(body) { _startsOnClose = options.StartsOnClose, _start = options.Start, _request = new(title) { Loss = options.Loss } };
         var heading = Build.Label(title);
         heading.FontSize = TitleSize;
         heading.FontWeight = FontWeight.SemiBold;
@@ -168,18 +162,22 @@ internal sealed class DialogLayer : Panel
         var card = CreateCard(content, title, options.IsWide);
         card.Padding = new(CardPadding, CardPadding, CardPadding - ScrollGap, CardPadding);
         layer.Children.Add(card);
-        layer.AddHandler(KeyDownEvent, layer.OnFirstKey, RoutingStrategies.Tunnel);
-        return Cover(layer);
+        return Cover(layer, title, options.IsLate);
     }
 
     /// <summary>Creates a panel near the top of the window that closes when the user clicks beside it.</summary>
     /// <param name="panel">Complete content.</param>
     /// <param name="name">Accessible name.</param>
+    /// <param name="isLate">Whether the user has continued with something else, so that the keyboard starts on no control.</param>
     /// <returns>The layer.</returns>
-    internal static DialogLayer CreatePanel(Control panel, string name)
+    internal static DialogLayer CreatePanel(Control panel, string name, bool isLate)
     {
         var layer = new DialogLayer(panel);
-        var card = CreateCard(panel, name, false);
+        layer._activity.IsVisible = false;
+        var content = new DockPanel();
+        content.Children.Add(Build.Docked(layer._activity, Dock.Bottom));
+        content.Children.Add(panel);
+        var card = CreateCard(content, name, false);
         card.Padding = new(Build.Gap);
         card.VerticalAlignment = VerticalAlignment.Top;
         card.Margin = new(CardMargin, CardMargin + CardPadding, CardMargin, CardMargin);
@@ -191,7 +189,7 @@ internal sealed class DialogLayer : Panel
                 layer.Finish(false);
             }
         };
-        return Cover(layer);
+        return Cover(layer, name, isLate);
     }
 
     /// <summary>Closes the layer. The result of an action that is still running follows when it has ended, so that its outcome is not lost.</summary>
@@ -223,10 +221,7 @@ internal sealed class DialogLayer : Panel
     internal void SetActive(bool active)
     {
         IsHitTestVisible = active;
-        if (_primary is not null)
-        {
-            _primary.IsDefault = active && !_isLate;
-        }
+        _primary?.IsDefault = active && !_isLate;
     }
 
     /// <summary>Hides the failure of the primary action.</summary>
@@ -288,11 +283,19 @@ internal sealed class DialogLayer : Panel
         _running?.Cancel();
     }
 
-    /// <summary>Covers the view behind a dialog and keeps the Tab key inside.</summary>
+    /// <summary>Covers the view behind a dialog, keeps the Tab key inside and decides what the first keys do.</summary>
     /// <param name="layer">Dialog.</param>
+    /// <param name="name">Accessible name.</param>
+    /// <param name="isLate">Whether the keyboard starts on no control.</param>
     /// <returns>The same dialog.</returns>
-    private static DialogLayer Cover(DialogLayer layer)
+    private static DialogLayer Cover(DialogLayer layer, string name, bool isLate)
     {
+        layer._isLate = isLate;
+        layer.Focusable = isLate;
+        AutomationProperties.SetName(layer, isLate ? name : null);
+        KeyboardNavigation.SetIsTabStop(layer, false);
+        layer.AddHandler(KeyDownEvent, layer.OnFirstKey, RoutingStrategies.Tunnel);
+        layer.AddHandler(GotFocusEvent, layer.OnEntered, handledEventsToo: true);
         KeyboardNavigation.SetTabNavigation(layer, KeyboardNavigationMode.Cycle);
         return Build.Paint(layer, BackgroundProperty, Palette.Scrim);
     }
@@ -318,6 +321,22 @@ internal sealed class DialogLayer : Panel
         AutomationProperties.SetControlTypeOverride(card, Avalonia.Automation.Peers.AutomationControlType.Window);
         _ = Build.Paint(card, Border.BackgroundProperty, Palette.Chrome);
         return Build.Paint(card, Border.BorderBrushProperty, Palette.Border);
+    }
+
+    /// <summary>Turns a late dialog into an ordinary one as soon as the user has gone to one of its controls. Enter then applies it.</summary>
+    /// <param name="sender">Dialog.</param>
+    /// <param name="e">Control with the keyboard.</param>
+    private void OnEntered(object? sender, FocusChangedEventArgs e)
+    {
+        if (!_isLate || ReferenceEquals(e.Source, this))
+        {
+            return;
+        }
+
+        _isLate = false;
+        Focusable = false;
+        _activity.IsVisible = _running is not null;
+        SetActive(IsHitTestVisible);
     }
 
     /// <summary>
@@ -371,7 +390,7 @@ internal sealed class DialogLayer : Panel
     {
         if (e.Key is Key.Tab)
         {
-            e.Handled = e.KeyModifiers is KeyModifiers.Shift ? _close!.Focus(NavigationMethod.Tab) : FocusFinder.Focus(this);
+            e.Handled = (e.KeyModifiers is KeyModifiers.Shift && _close?.Focus(NavigationMethod.Tab) is true) || FocusFinder.Focus(this);
         }
     }
 

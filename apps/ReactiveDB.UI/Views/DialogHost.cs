@@ -24,6 +24,9 @@ internal sealed class DialogHost : Panel
     /// <summary>Dialogs whose result is not final, among them closed ones with an action that still ends.</summary>
     private readonly List<DialogLayer> _pending = [];
 
+    /// <summary>Tells whether the user has continued with something else since a dialog was asked for.</summary>
+    private readonly UserSteps _steps;
+
     /// <summary>Whether the window closes, so that nobody can use what an action has opened.</summary>
     private bool _isEnding;
 
@@ -32,6 +35,10 @@ internal sealed class DialogHost : Panel
 
     /// <summary>Completes when the last dialog closes, or null while nobody waits for it.</summary>
     private TaskCompletionSource? _closing;
+
+    /// <summary>Initializes a new instance of the <see cref="DialogHost"/> class.</summary>
+    /// <param name="steps">Keys and clicks of the user.</param>
+    private DialogHost(UserSteps steps) => _steps = steps;
 
     /// <summary>Gets a value indicating whether a dialog is open.</summary>
     internal bool IsOpen => _layers.Count != 0;
@@ -66,11 +73,15 @@ internal sealed class DialogHost : Panel
     /// <summary>Gets the topmost dialog.</summary>
     private DialogLayer? Top => _layers.Count == 0 ? null : _layers[^1];
 
+    /// <summary>Gets a value indicating whether a new dialog must not take the keyboard, because the user has continued with something else or has just got another question.</summary>
+    private bool IsLate => _steps.IsLate || (Top is { } top && _steps.IsBefore(top.Opened));
+
     /// <summary>Creates a hidden host.</summary>
+    /// <param name="steps">Keys and clicks of the user.</param>
     /// <returns>The host.</returns>
-    internal static DialogHost Create()
+    internal static DialogHost Create(UserSteps steps)
     {
-        var host = new DialogHost { IsVisible = false };
+        var host = new DialogHost(steps) { IsVisible = false };
         host.AddHandler(GotFocusEvent, (_, e) => host._latest = e.Source as InputElement, handledEventsToo: true);
         return host;
     }
@@ -89,7 +100,7 @@ internal sealed class DialogHost : Panel
     internal Task<bool> ShowAsync(string title, Control body, string? action, Func<CancellationToken, Task>? submit) =>
         ShowAsync(title, body, action, submit is null ? null : (_, token) => submit(token), DialogOptions.Default);
 
-    /// <summary>Shows a dialog whose action can report progress.</summary>
+    /// <summary>Shows a dialog whose action can report progress. When the user has continued with something else, it appears without the keyboard, so that no typed key answers it.</summary>
     /// <param name="title">Title.</param>
     /// <param name="body">Content.</param>
     /// <param name="action">Primary action name, or null for information.</param>
@@ -102,7 +113,7 @@ internal sealed class DialogHost : Panel
         Control body,
         string? action,
         Func<IProgress<WorkProgress>, CancellationToken, Task>? submit,
-        DialogOptions options) => RunAsync(DialogLayer.Create(title, body, action, submit, options));
+        DialogOptions options) => RunAsync(DialogLayer.Create(title, body, action, submit, options with { IsLate = options.IsLate || IsLate }));
 
     /// <summary>Asks a question.</summary>
     /// <param name="title">Question that names the target, such as "Drop customers?".</param>
@@ -126,7 +137,7 @@ internal sealed class DialogHost : Panel
         input.TextChanged += (_, _) => ready.Value = string.Equals(input.Text?.Trim(), typeToConfirm, StringComparison.Ordinal);
         var body = new StackPanel { Spacing = FieldGap };
         body.Children.AddRange([message, Build.Field($"Type {typeToConfirm} to confirm", input)]);
-        return await ShowAsync(title, body, action, static (_, _) => Task.CompletedTask, new DialogOptions { IsDanger = danger, Ready = ready });
+        return await ShowAsync(title, body, action, static (_, _) => Task.CompletedTask, new DialogOptions { IsDanger = danger, Ready = ready, IsLate = isLate });
     }
 
     /// <summary>Shows a message until it is closed.</summary>
@@ -145,7 +156,7 @@ internal sealed class DialogHost : Panel
     /// <param name="name">Accessible name.</param>
     /// <returns>Completion when the panel is closed. Call <see cref="Dismiss"/> to close it.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal Task ShowPanelAsync(Control panel, string name) => RunAsync(DialogLayer.CreatePanel(panel, name));
+    internal Task ShowPanelAsync(Control panel, string name) => RunAsync(DialogLayer.CreatePanel(panel, name, IsLate));
 
     /// <summary>Cancels the running action of the topmost dialog, or closes the dialog without applying it.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -209,9 +220,10 @@ internal sealed class DialogHost : Panel
     /// <returns>The dialog result.</returns>
     private async Task<bool> RunAsync(DialogLayer layer)
     {
-        var previous = FocusFinder.Current(this);
+        var previous = FocusPlace.Of(this);
         Top?.SetActive(false);
         layer.Report = Report;
+        layer.Opened = _steps.Next();
         _pending.Add(layer);
         _layers.Add(layer);
         Children.Add(layer);
@@ -219,6 +231,9 @@ internal sealed class DialogHost : Panel
         layer.SetActive(true);
         layer.FocusFirst();
         await layer.Closed;
+
+        // The answer is a step of the user. What follows it can take the keyboard again.
+        _steps.Continue();
         _ = _layers.Remove(layer);
         _ = Children.Remove(layer);
         ShowLayers();
@@ -246,10 +261,10 @@ internal sealed class DialogHost : Panel
     }
 
     /// <summary>Returns the keyboard to where it was before a dialog.</summary>
-    /// <param name="previous">Control that had the keyboard.</param>
-    private void Restore(InputElement? previous)
+    /// <param name="previous">Place that had the keyboard, or null.</param>
+    private void Restore(FocusPlace? previous)
     {
-        if (previous is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true } && previous.Focus())
+        if (previous?.Return() is true)
         {
             return;
         }

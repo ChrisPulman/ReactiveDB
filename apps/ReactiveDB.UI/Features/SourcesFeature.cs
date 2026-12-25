@@ -7,6 +7,7 @@ using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Features.Sources;
 using ReactiveDB.UI.Platform;
 using ReactiveDB.UI.Shell;
+using ReactiveDB.UI.State;
 using ReactiveDB.UI.State.Sources;
 using ReactiveDB.UI.Views;
 
@@ -22,14 +23,14 @@ internal sealed class SourcesFeature
     private readonly AppShell _shell;
 
     /// <summary>Latest creation of the sample database.</summary>
-    private Task _sample = Task.CompletedTask;
+    private readonly SingleWork _sample;
 
     /// <summary>Number of in-memory databases created.</summary>
     private int _memories;
 
     /// <summary>Initializes a new instance of the <see cref="SourcesFeature"/> class.</summary>
     /// <param name="shell">Application.</param>
-    private SourcesFeature(AppShell shell) => _shell = shell;
+    private SourcesFeature(AppShell shell) => (_shell, _sample) = (shell, new(shell.Steps));
 
     /// <summary>Registers the commands.</summary>
     /// <param name="shell">Application.</param>
@@ -150,15 +151,9 @@ internal sealed class SourcesFeature
     /// <returns>The source, or null when it could not be created.</returns>
     private Task CreateSampleAsync()
     {
-        if (!_sample.IsCompleted)
-        {
-            return _sample;
-        }
-
-        _memories++;
+        _memories += _sample.IsRunning ? 0 : 1;
         var number = _memories;
-        _sample = _shell.Sources.OpenAsync("Creating sample data", token => SampleShop.CreateAsync(number, token), null);
-        return _sample;
+        return _sample.RunAsync(() => _shell.Sources.OpenAsync("Creating sample data", token => SampleShop.CreateAsync(number, token), null));
     }
 
     /// <summary>Chooses and opens a file.</summary>

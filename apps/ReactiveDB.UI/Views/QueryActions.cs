@@ -4,6 +4,7 @@
 
 using Avalonia.Controls;
 using ReactiveDB.UI.Data.Results;
+using ReactiveDB.UI.State;
 
 namespace ReactiveDB.UI.Views;
 
@@ -18,6 +19,9 @@ internal sealed record QueryActions(Action Import, Action<QueryView> Export, Act
 
     /// <summary>Gets the function that asks for values and permission before a script runs. It returns null when the script must not run.</summary>
     internal Func<QueryView, QueryScript, Task<QueryScript?>>? Prepare { get; init; }
+
+    /// <summary>Gets the steps of the user, or null when nothing opens late.</summary>
+    internal UserSteps? Steps { get; init; }
 
     /// <summary>Gets the function that creates the storage for the rows of a run.</summary>
     internal Func<ResultStorage>? Storage { get; init; }

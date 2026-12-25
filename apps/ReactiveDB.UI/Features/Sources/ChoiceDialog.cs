@@ -18,12 +18,11 @@ internal static class ChoiceDialog
     /// <param name="action">Verb on the primary button.</param>
     /// <param name="choices">Choices in display order.</param>
     /// <param name="selected">Position of the choice that is selected first.</param>
-    /// <param name="isLate">Whether the question follows work in the background, so that no key that is typed at this moment may answer it.</param>
     /// <returns>The selected choice, or null when the user canceled.</returns>
-    internal static async Task<ChoiceItem?> AskAsync(AppShell shell, string title, string text, string action, IReadOnlyList<ChoiceItem> choices, int selected = 0, bool isLate = false)
+    internal static async Task<ChoiceItem?> AskAsync(AppShell shell, string title, string text, string action, IReadOnlyList<ChoiceItem> choices, int selected = 0)
     {
         var view = ChoiceList.Create(text, title, choices, selected);
-        var options = new DialogOptions { Start = view.FocusSelected, IsLate = isLate };
+        var options = new DialogOptions { Start = view.FocusSelected };
         return await shell.Dialogs.ShowAsync(title, view, action, static (_, _) => Task.CompletedTask, options) ? view.Selected : null;
     }
 }

@@ -16,7 +16,7 @@ namespace ReactiveDB.UI.Shell;
 /// <param name="Problem">Problem shown below the control.</param>
 /// <param name="Read">Reads the value, or null when it is empty.</param>
 /// <param name="Reject">Returns the reason that the text cannot be read as a value, or null.</param>
-/// <param name="Offer">Replaces the offered values and keeps the selection when it is still offered.</param>
+/// <param name="Offer">Replaces the offered values. A choice of the user stays, or nothing is chosen when it is no longer offered.</param>
 /// <param name="Box">Text input that can show a suggestion, or null.</param>
 internal sealed record FormInput(
     FormField Field,
@@ -28,8 +28,17 @@ internal sealed record FormInput(
     Action<IReadOnlyList<FormChoice>> Offer,
     TextBox? Box)
 {
+    /// <summary>Problem of a list in which nothing is chosen.</summary>
+    internal const string NoChoice = "Choose a value.";
+
     /// <summary>Gets the sentence below the control, or null when the field has none.</summary>
     internal TextBlock? Note { get; init; }
+
+    /// <summary>Gets a function that reads the text of the chosen entry, or null for other fields. The same table can be another value after the next read, but its text is the same.</summary>
+    internal Func<string?>? Shown { get; init; }
+
+    /// <summary>Gets the action that runs before the offered values are read for something else, such as another table, or null.</summary>
+    internal Action? Renew { get; init; }
 
     /// <summary>Shows a suggestion unless the user has typed something else.</summary>
     /// <param name="text">Suggestion.</param>
@@ -106,7 +115,7 @@ internal sealed record FormInput(
     private string Missing() => Field.Kind switch
     {
         FieldKind.Columns => "Select at least one column.",
-        FieldKind.Choice or FieldKind.Date => "Choose a value.",
+        FieldKind.Choice or FieldKind.Date => NoChoice,
         FieldKind.OpenFile or FieldKind.SaveFile => "Choose a file.",
         FieldKind.Folder => "Choose a folder.",
         _ => "Enter a value.",

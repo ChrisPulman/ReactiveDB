@@ -30,8 +30,14 @@ internal sealed class DifferenceList : UserControl
     /// <summary>All rows.</summary>
     private readonly List<DifferenceRow> _rows = [];
 
+    /// <summary>Listed rows.</summary>
+    private readonly EntryList<DifferenceRow> _shown;
+
     /// <summary>Whether tables without differences are listed.</summary>
     private bool _showsSame;
+
+    /// <summary>Initializes a new instance of the <see cref="DifferenceList"/> class.</summary>
+    private DifferenceList() => _shown = EntryList<DifferenceRow>.Create(_list, static row => KeyOf(row.Difference), static () => { });
 
     /// <summary>Gets a value indicating whether anything differs.</summary>
     internal bool HasDifferences => _rows.Exists(static row => row.Difference.Kind is not DifferenceKind.Same);
@@ -112,9 +118,11 @@ internal sealed class DifferenceList : UserControl
     /// <param name="isChosen">Whether they are chosen.</param>
     internal void ChooseAll(bool isChosen)
     {
-        foreach (var row in _rows)
+        // Another row object is shown again.
+        for (var index = 0; index < _rows.Count; index++)
         {
-            row.IsChosen = isChosen && row.Difference.CanChange;
+            var row = _rows[index];
+            _rows[index] = new(row.Difference, row.Name) { IsChosen = isChosen && row.Difference.CanChange };
         }
 
         ShowRows();
@@ -202,7 +210,7 @@ internal sealed class DifferenceList : UserControl
         AutomationProperties.SetName(check, $"Change {row.Name}");
         check.IsCheckedChanged += (_, _) =>
         {
-            row.IsChosen = check.IsChecked == true;
+            Choose(row, check.IsChecked == true);
             if (check.FindAncestorOfType<ListBoxItem>() is { } item)
             {
                 AutomationProperties.SetName(item, row.Description);
@@ -211,6 +219,18 @@ internal sealed class DifferenceList : UserControl
             Changed?.Invoke();
         };
         return check;
+    }
+
+    /// <summary>Remembers the choice for a row. The list can show earlier rows while a mouse button is held down, so the choice also counts for the present row of the same difference.</summary>
+    /// <param name="row">Row that is shown.</param>
+    /// <param name="isChosen">Whether it is chosen.</param>
+    private void Choose(DifferenceRow row, bool isChosen)
+    {
+        row.IsChosen = isChosen;
+        if (_rows.Find(other => KeyOf(other.Difference) == KeyOf(row.Difference)) is { Difference.CanChange: true } present)
+        {
+            present.IsChosen = isChosen;
+        }
     }
 
     /// <summary>Chooses the selected row or takes the choice back.</summary>
@@ -231,21 +251,7 @@ internal sealed class DifferenceList : UserControl
     /// <summary>Fills the list. The selected entry and the keyboard stay when the structures are compared again.</summary>
     private void ShowRows()
     {
-        var hadFocus = _list.IsKeyboardFocusWithin;
-        var (index, selected) = (_list.SelectedIndex, _list.SelectedItem as DifferenceRow);
-        var shown = _rows.FindAll(row => _showsSame || row.Difference.Kind is not DifferenceKind.Same);
-        _list.ItemsSource = shown;
-        if (selected is not null)
-        {
-            var place = shown.FindIndex(row => KeyOf(row.Difference) == KeyOf(selected.Difference));
-            _list.SelectedIndex = place < 0 ? Math.Min(index, shown.Count - 1) : place;
-        }
-
-        if (hadFocus)
-        {
-            FocusList();
-        }
-
+        _shown.Fill(_rows.FindAll(row => _showsSame || row.Difference.Kind is not DifferenceKind.Same));
         Changed?.Invoke();
     }
 }

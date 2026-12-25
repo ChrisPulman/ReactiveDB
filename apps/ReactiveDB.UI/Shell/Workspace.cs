@@ -29,16 +29,23 @@ internal sealed class Workspace : UserControl, IDisposable
     /// <summary>Holds the content of every page. Only the active one is visible.</summary>
     private readonly Panel _content = new();
 
+    /// <summary>Shared parts of the application.</summary>
+    private readonly AppShell _shell;
+
     /// <summary>Page tabs.</summary>
     private readonly PageStrip _strip;
 
     /// <summary>Shown while no page is open.</summary>
     private readonly StartPage _start;
 
+    /// <summary>Course of events that has closed the active page, and the moment when it did. The page that is visible since then was not chosen by the user.</summary>
+    private (object? Course, long Moment) _left;
+
     /// <summary>Initializes a new instance of the <see cref="Workspace"/> class.</summary>
     /// <param name="shell">Application.</param>
     private Workspace(AppShell shell)
     {
+        _shell = shell;
         _strip = PageStrip.Create(this, page => shell.Commands.Menu(CommandPlaces.PageMenu, new(shell, page.Session, page.Item, page)));
         _start = StartPage.Create(shell);
         Notice = Views.Tables.NoticeBar.Create(FocusCurrent);
@@ -49,6 +56,9 @@ internal sealed class Workspace : UserControl, IDisposable
 
     /// <summary>Gets the active page, or null when the start page is visible.</summary>
     internal IPage? Current { get; private set; }
+
+    /// <summary>Gets a value indicating whether another page can become active. Pages that opened in the background can have tabs while the start page is still visible.</summary>
+    internal bool CanStep => _items.Count > (Current is null ? 0 : 1);
 
     /// <summary>Gets a signal raised after another page became active. Its value is null when no page is left.</summary>
     internal Signal<IPage?> Activated { get; } = new();
@@ -88,36 +98,39 @@ internal sealed class Workspace : UserControl, IDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal IPage? Find(string key, IDataSession? session) => _items.Find(item => item.Key == key && (session is null || ReferenceEquals(item.Session, session)));
 
-    /// <summary>Activates the page with a key, or creates it.</summary>
+    /// <summary>Activates the page with a key, or creates it. When the user has continued with something else, only the tab of a new page appears, and the status bar tells that it is open.</summary>
     /// <typeparam name="T">Page type.</typeparam>
     /// <param name="key">Identity of the content, such as <c>data:location:schema.table</c>.</param>
     /// <param name="create">Creates the page when it is not open. The workspace owns and disposes it.</param>
     /// <param name="session">Source of the page, or null for any.</param>
     /// <param name="activates">Whether the page becomes visible and takes the keyboard. Otherwise, only its tab appears beside the other ones.</param>
-    /// <returns>The page.</returns>
+    /// <returns>The page. Continue with it and never with <see cref="Current"/>, which can be another one.</returns>
     internal T Open<T>(string key, Func<T> create, IDataSession? session = null, bool activates = true)
         where T : class, IPage
     {
-        if (Find(key, session) is T open)
+        if (Find(key, session) is not T page)
         {
-            Activate(open);
-            return open;
+            page = create();
+            _items.Add(page);
+            page.View.IsVisible = false;
+            _content.Children.Add(page.View);
+            _strip.Add(page);
+            _strip.IsVisible = true;
         }
 
-        var page = create();
-        _items.Add(page);
-        page.View.IsVisible = false;
-        _content.Children.Add(page.View);
-        _strip.Add(page);
-        if (activates || Current is null)
+        if (activates)
         {
-            Activate(page, activates);
+            Activate(page);
+        }
+        else
+        {
+            ShowAlone(page);
         }
 
         return page;
     }
 
-    /// <summary>Makes a page visible.</summary>
+    /// <summary>Makes a page visible. When the user has continued with something else, the visible page and the keyboard stay, and the status bar tells that the page is open.</summary>
     /// <param name="page">Open page.</param>
     /// <param name="focus">Whether the keyboard moves to the page.</param>
     internal void Activate(IPage page, bool focus = true)
@@ -127,36 +140,38 @@ internal sealed class Workspace : UserControl, IDisposable
             return;
         }
 
-        var changed = !ReferenceEquals(page, Current);
-        if (changed)
+        if (!_shell.Steps.IsLate)
         {
-            Leave();
-            Current = page;
-            _start.IsVisible = false;
-            _strip.IsVisible = true;
-            page.View.IsVisible = true;
-            _strip.Select(page);
+            Show(page, focus);
+            return;
         }
 
-        if (focus)
+        if (ReferenceEquals(page, Current))
         {
-            Enter(page);
+            return;
         }
 
-        if (changed)
+        if (ReplacesClosed())
         {
-            Activated.OnNext(page);
+            Show(page, focus && HasKeyboard());
+            return;
         }
+
+        ShowAlone(page);
+        _shell.Work.Report($"{page.Title.Value.Text} is open.");
     }
 
     /// <summary>Activates the next or previous page.</summary>
     /// <param name="offset">Direction.</param>
     internal void Step(int offset)
     {
-        if (Current is { } page && _items.Count > 1)
+        if (!CanStep)
         {
-            Activate(_items[(_items.IndexOf(page) + offset + _items.Count) % _items.Count]);
+            return;
         }
+
+        var current = Current is { } page ? _items.IndexOf(page) : Math.Min(0, -offset);
+        Activate(_items[(current + offset + _items.Count) % _items.Count]);
     }
 
     /// <summary>Moves a tab.</summary>
@@ -267,6 +282,52 @@ internal sealed class Workspace : UserControl, IDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private List<IPage> Of(IDataSession? session) => _items.FindAll(page => session is null || ReferenceEquals(page.Session, session));
 
+    /// <summary>Tells whether the keyboard is in the pages or nowhere, so that it can move to another page.</summary>
+    /// <returns>Whether nothing else has it.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private bool HasKeyboard() => FocusFinder.IsWithin(this) || FocusFinder.Current(this) is null;
+
+    /// <summary>Tells whether the present work has closed the active page itself, for example because its table has a new name. The page that follows takes its place.</summary>
+    /// <returns>Whether the user has done nothing in the page that is visible instead.</returns>
+    private bool ReplacesClosed() => _left.Course is { } course && ReferenceEquals(course, _shell.Steps.Course) && !_shell.Steps.IsAfter(_left.Moment);
+
+    /// <summary>Shows a page that opened in the background when nothing else is open and nobody uses the start page or the explorer.</summary>
+    /// <param name="page">Open page.</param>
+    private void ShowAlone(IPage page)
+    {
+        if (Current is null && FocusFinder.Current(this) is null)
+        {
+            Show(page, false);
+        }
+    }
+
+    /// <summary>Makes a page visible.</summary>
+    /// <param name="page">Open page.</param>
+    /// <param name="focus">Whether the keyboard moves to the page.</param>
+    private void Show(IPage page, bool focus)
+    {
+        var changed = !ReferenceEquals(page, Current);
+        if (changed)
+        {
+            Leave();
+            Current = page;
+            _left = default;
+            _start.IsVisible = false;
+            page.View.IsVisible = true;
+            _strip.Select(page);
+        }
+
+        if (focus)
+        {
+            Enter(page);
+        }
+
+        if (changed)
+        {
+            Activated.OnNext(page);
+        }
+    }
+
     /// <summary>Asks a page whether it can close.</summary>
     /// <param name="page">Page.</param>
     /// <returns>Whether it can close.</returns>
@@ -279,9 +340,9 @@ internal sealed class Workspace : UserControl, IDisposable
 
         try
         {
-            if (page.Title.Value.IsChanged)
+            if (page.Title.Value.IsChanged && !_shell.Steps.IsLate)
             {
-                Activate(page);
+                Show(page, true);
             }
 
             return await page.CanCloseAsync();
@@ -304,9 +365,10 @@ internal sealed class Workspace : UserControl, IDisposable
         }
 
         var active = ReferenceEquals(page, Current);
-        var focused = FocusFinder.IsWithin(this) || FocusFinder.Current(this) is null;
+        var focused = HasKeyboard();
         _items.RemoveAt(index);
         _strip.Remove(page);
+        _strip.IsVisible = _items.Count != 0;
         if (active)
         {
             Current = null;
@@ -316,8 +378,10 @@ internal sealed class Workspace : UserControl, IDisposable
             }
             else
             {
-                Activate(_items[Math.Min(index, _items.Count - 1)], focused);
+                Show(_items[Math.Min(index, _items.Count - 1)], focused);
             }
+
+            _left = (_shell.Steps.Course, _shell.Steps.Now);
         }
 
         _ = _content.Children.Remove(page.View);
@@ -329,7 +393,6 @@ internal sealed class Workspace : UserControl, IDisposable
     /// <param name="focus">Whether the keyboard moves to it.</param>
     private void ShowStart(bool focus)
     {
-        _strip.IsVisible = false;
         _start.IsVisible = true;
         Activated.OnNext(null);
         if (!focus)

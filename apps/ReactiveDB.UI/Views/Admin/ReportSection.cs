@@ -53,6 +53,9 @@ internal sealed class ReportSection : ISection
     /// <summary>Selects the subject of a list, such as a table.</summary>
     private readonly ComboBox _choice = new() { MinWidth = SelectorWidth, MaxWidth = LargestSelectorWidth };
 
+    /// <summary>Offered subjects.</summary>
+    private readonly EntryList<FormChoice> _choices;
+
     /// <summary>Text that rows contain.</summary>
     private readonly TextBox _filter = new() { Width = FilterWidth, PlaceholderText = "Filter" };
 
@@ -136,6 +139,7 @@ internal sealed class ReportSection : ISection
         _panel.Grid.WidensLast = true;
         _panel.Grid.Moments.Writer = _rows.Write;
         _watch = SectionWatch.Create(context, _view, Update);
+        _choices = EntryList<FormChoice>.Create(_choice, static choice => choice.Result, OnChoice, CompleteChoices);
     }
 
     /// <inheritdoc/>
@@ -323,7 +327,6 @@ internal sealed class ReportSection : ISection
     private void Subscribe()
     {
         _selector.SelectionChanged += (_, _) => OnSelector();
-        _choice.SelectionChanged += (_, _) => OnChoice();
         _filter.TextChanged += (_, _) => OnFilter();
         _automatic.IsCheckedChanged += (_, _) => UpdateTimer();
         _timer.Tick += (_, _) => OnTick();
@@ -346,7 +349,8 @@ internal sealed class ReportSection : ISection
         _selected = null;
         _updating = true;
         _selector.SelectedIndex = index;
-        _choice.Items.Clear();
+        _choices.Select(-1);
+        _choices.Fill([]);
         _filter.Text = string.Empty;
         _updating = false;
         _rows.Filter(string.Empty);
@@ -419,7 +423,7 @@ internal sealed class ReportSection : ISection
             }
 
             token.ThrowIfCancellationRequested();
-            var choice = (_choice.SelectedItem as ComboBoxItem)?.Tag;
+            var choice = _choices.Chosen?.Result;
             var table = report.Choices is not null && choice is null ? new([], []) : await Task.Run(() => report.Load(choice, token), token);
             token.ThrowIfCancellationRequested();
             ShowRows(report, table);
@@ -456,18 +460,27 @@ internal sealed class ReportSection : ISection
         }
 
         _updating = true;
-        var wanted = _wanted ?? (_choice.SelectedItem as ComboBoxItem)?.Tag;
-        _wanted = null;
-        _choice.Items.Clear();
-        var selected = choices.Count == 0 ? -1 : 0;
-        for (var index = 0; index < choices.Count; index++)
+        _choices.Fill(choices);
+        _updating = false;
+    }
+
+    /// <summary>Selects the wanted subject, or the first one when the selected subject no longer exists. Its rows are read when the selector was filled after the read, because it was open.</summary>
+    private void CompleteChoices()
+    {
+        if (_choices.Entries.Count == 0)
         {
-            _ = _choice.Items.Add(new ComboBoxItem { Content = choices[index].Text, Tag = choices[index].Result });
-            selected = choices[index].Result.Equals(wanted) ? index : selected;
+            return;
         }
 
-        _choice.SelectedIndex = selected;
-        _updating = false;
+        var wanted = _choices.IndexOf(_wanted);
+        _wanted = null;
+        if (wanted < 0 && _choices.Chosen is not null)
+        {
+            return;
+        }
+
+        _choices.Select(Math.Max(0, wanted));
+        OnChoice();
     }
 
     /// <summary>Shows new rows and keeps the selected row.</summary>
@@ -485,7 +498,7 @@ internal sealed class ReportSection : ISection
     /// <summary>Explains why a list has no rows.</summary>
     /// <param name="report">List.</param>
     /// <returns>The explanation.</returns>
-    private string Explain(AdminReport report) => report.Choices is not null && _choice.ItemCount == 0 ? report.NoChoice : report.Empty;
+    private string Explain(AdminReport report) => report.Choices is not null && _choices.Entries.Count == 0 ? report.NoChoice : report.Empty;
 
     /// <summary>Explains that the filter hides every row.</summary>
     /// <returns>The explanation, or an empty string when rows are visible.</returns>
@@ -617,7 +630,7 @@ internal sealed class ReportSection : ISection
     /// <summary>Reads the list for another subject.</summary>
     private void OnChoice()
     {
-        if (_updating || _report is not { } report || _choice.SelectedIndex < 0)
+        if (_updating || _report is not { } report || _choices.Chosen is null)
         {
             return;
         }

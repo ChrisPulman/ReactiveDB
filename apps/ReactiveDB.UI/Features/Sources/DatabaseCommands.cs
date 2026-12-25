@@ -73,8 +73,7 @@ internal sealed class DatabaseCommands(AppShell shell, DatabaseOpener opener, So
     {
         if (shell.Sources.Find(path) is { } open)
         {
-            shell.Explorer.Select(open, null);
-            shell.Work.Report($"{open.Name} is already open. Use 'Refuse changes' in its menu to protect it.");
+            shell.Sources.ShowOpen(open, "Use 'Refuse changes' in its menu to protect it.");
             return;
         }
 

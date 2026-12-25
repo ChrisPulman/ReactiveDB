@@ -26,9 +26,8 @@ internal static class RecoveryDialog
     /// <param name="shell">Application.</param>
     /// <param name="path">Full path of the damaged database.</param>
     /// <param name="reason">Explanation of the damage.</param>
-    /// <param name="isLate">Whether the user has continued with something else while the database was opened.</param>
     /// <returns>Whether to try to open the database again.</returns>
-    internal static async Task<bool> AskAsync(AppShell shell, string path, string reason, bool isLate)
+    internal static async Task<bool> AskAsync(AppShell shell, string path, string reason)
     {
         var name = Path.GetFileName(path);
         var text = $"{reason} Your files stay as they are, whatever you choose.";
@@ -45,19 +44,18 @@ internal static class RecoveryDialog
                 choices.Insert(1, new("Restore a backup…", "Writes a backup to a new database.", RecoveryStep.Restore));
             }
 
-            var answer = await ChoiceDialog.AskAsync(shell, $"{name} is damaged", text, "Continue", choices, isLate: isLate);
+            var answer = await ChoiceDialog.AskAsync(shell, $"{name} is damaged", text, "Continue", choices);
             if (answer?.Value is RecoveryStep.Retry)
             {
                 return true;
             }
 
-            var inputs = shell.Inputs;
             if (await RunAsync(shell, path, answer?.Value as RecoveryStep?) is not { } result)
             {
                 return false;
             }
 
-            (text, isLate) = (result, shell.Interrupts(inputs));
+            text = result;
         }
     }
 

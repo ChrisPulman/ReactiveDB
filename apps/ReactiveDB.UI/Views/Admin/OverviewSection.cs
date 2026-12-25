@@ -51,6 +51,9 @@ internal sealed class OverviewSection : ISection, IOverviewActions
     /// <summary>Buttons of commands.</summary>
     private readonly WrapPanel _commands = new() { ItemSpacing = Build.Gap, LineSpacing = Build.Gap };
 
+    /// <summary>Creates the buttons again when other commands can run.</summary>
+    private readonly Rebuilder _buttons;
+
     /// <summary>Tells when the page can be out of date.</summary>
     private readonly SectionWatch _watch;
 
@@ -71,6 +74,7 @@ internal sealed class OverviewSection : ISection, IOverviewActions
         _context = context;
         _profile = profile;
         _watch = SectionWatch.Create(context, _view, Update);
+        _buttons = Rebuilder.Create(_commands);
     }
 
     /// <inheritdoc/>
@@ -205,9 +209,9 @@ internal sealed class OverviewSection : ISection, IOverviewActions
     }
 
     /// <summary>Shows the commands that can run now.</summary>
-    private void ShowCommands()
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void ShowCommands() => _buttons.Run(() =>
     {
-        var focused = _commands.IsKeyboardFocusWithin;
         _commands.Children.Clear();
         _commands.Children.Add(Build.Action("Refresh", "Read everything again (F5)", Refresh));
         foreach (var id in _profile.Commands)
@@ -217,12 +221,7 @@ internal sealed class OverviewSection : ISection, IOverviewActions
                 _commands.Children.Add(Build.Action(title, _context.Shell.Commands.Find(id)!.Tip, () => RunCommand(id)));
             }
         }
-
-        if (focused)
-        {
-            Focus();
-        }
-    }
+    });
 
     /// <summary>Places the parts in one or two columns.</summary>
     /// <param name="wide">Whether two columns fit.</param>
