@@ -729,8 +729,8 @@ internal sealed class ExplorerView : UserControl, IDisposable
     /// <param name="e">Key details.</param>
     private void OnKey(object? sender, KeyEventArgs e)
     {
-        // Avalonia knows Shift+F10 only on Windows, and macOS has no such key.
-        _opensMenu = e is { Key: Key.F10, KeyModifiers: KeyModifiers.Shift } && !OperatingSystem.IsMacOS();
+        // Avalonia knows Shift+F10 only on Windows.
+        _opensMenu = e is { Key: Key.F10, KeyModifiers: KeyModifiers.Shift };
         if (e.KeyModifiers != KeyModifiers.None || _list.SelectedItem is not ExplorerNode node)
         {
             return;

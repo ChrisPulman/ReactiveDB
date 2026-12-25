@@ -27,8 +27,8 @@ internal sealed class AimGuard
     {
     }
 
-    /// <summary>Gets the time that people usually need to notice a change.</summary>
-    internal static TimeSpan UsualReaction { get; } = TimeSpan.FromMilliseconds(Reaction);
+    /// <summary>Gets or sets the time that people usually need to notice a change. New guards start with it.</summary>
+    internal static TimeSpan UsualReaction { get; set; } = TimeSpan.FromMilliseconds(Reaction);
 
     /// <summary>Gets or sets the time that people need to notice a change.</summary>
     internal TimeSpan ReactionTime { get; set; } = UsualReaction;

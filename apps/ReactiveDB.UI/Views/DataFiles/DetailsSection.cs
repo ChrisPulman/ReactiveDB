@@ -373,7 +373,8 @@ internal sealed class DetailsSection : ISection
         var progress = new Progress<string>(text => ShowNote(_loading == loading ? text : Note));
         try
         {
-            var result = await Task.Run(() => read(progress, token), token);
+            // A small file can be read before this thread waits. The caller goes on first all the same, so a read never ends in the middle of the event that started it.
+            var result = await Task.Run(() => read(progress, token), token).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.ForceYielding);
             return token.IsCancellationRequested ? null : result;
         }
         catch (Exception) when (token.IsCancellationRequested)
