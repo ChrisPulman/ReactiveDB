@@ -2,8 +2,12 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.Views;
 
@@ -19,21 +23,36 @@ internal static class Interface
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(10);
 
     /// <summary>Headless application.</summary>
-    private static readonly Lazy<HeadlessUnitTestSession> Session = new(static () => HeadlessUnitTestSession.StartNew(typeof(App)));
+    private static readonly Lazy<HeadlessUnitTestSession> Session = new(static () => HeadlessUnitTestSession.StartNew(typeof(TestApplication)));
 
     /// <summary>Runs a check in a new window with temporary preferences.</summary>
     /// <param name="check">Interface check.</param>
     /// <returns>Completion of the check.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static Task RunAsync(Func<App, MainView, Task> check) => Session.Value.Dispatch(
+    internal static Task RunAsync(Func<App, MainView, Task> check) => RunAsync(static settings => settings, check);
+
+    /// <summary>Runs a check in a new window with temporary preferences.</summary>
+    /// <param name="check">Interface check.</param>
+    /// <returns>Completion of the check.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Task RunAsync(Func<MainView, Task> check) => RunAsync(static settings => settings, (_, view) => check(view));
+
+    /// <summary>Runs a check in a new window that starts with some preferences.</summary>
+    /// <param name="change">Changes the default preferences.</param>
+    /// <param name="check">Interface check.</param>
+    /// <returns>Completion of the check.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Task RunAsync(Func<Settings, Settings> change, Func<App, MainView, Task> check) => Session.Value.Dispatch(
         async () =>
         {
             using var settings = new SettingsStore(null);
-            var application = (App)Avalonia.Application.Current!;
+            settings.Update(change);
+            var application = (App)Application.Current!;
             application.Follow(settings);
             var view = MainView.Create(settings);
             var window = MainWindow.Create(view);
             window.Show();
+            Dispatcher.UIThread.RunJobs();
             try
             {
                 await check(application, view);
@@ -41,7 +60,9 @@ internal static class Interface
             finally
             {
                 await view.DisposeAsync();
+                window.Content = null;
                 window.Close();
+                Dispatcher.UIThread.RunJobs();
             }
 
             return true;
@@ -69,11 +90,11 @@ internal static class Interface
     /// <param name="matches">Additional condition.</param>
     /// <returns>The control.</returns>
     /// <exception cref="InvalidOperationException">No control matches.</exception>
-    internal static T Find<T>(Avalonia.Visual root, Func<T, bool>? matches = null)
+    internal static T Find<T>(Visual root, Func<T, bool>? matches = null)
         where T : class
     {
         Dispatcher.UIThread.RunJobs();
-        foreach (var visual in Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(root))
+        foreach (var visual in root.GetVisualDescendants())
         {
             if (visual is T control && (matches is null || matches(control)))
             {
@@ -82,5 +103,82 @@ internal static class Interface
         }
 
         throw new InvalidOperationException($"No {typeof(T).Name} is visible.");
+    }
+
+    /// <summary>Presses and releases a key without moving the keyboard to a control first.</summary>
+    /// <param name="view">Control in the window.</param>
+    /// <param name="key">Key.</param>
+    /// <param name="modifiers">Held keys.</param>
+    internal static void Press(Visual view, PhysicalKey key, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        var window = TopLevel.GetTopLevel(view)!;
+        window.KeyPressQwerty(key, modifiers);
+        window.KeyReleaseQwerty(key, modifiers);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    /// <summary>Types text into the control that has the keyboard.</summary>
+    /// <param name="view">Control in the window.</param>
+    /// <param name="text">Text.</param>
+    internal static void Type(Visual view, string text)
+    {
+        TopLevel.GetTopLevel(view)!.KeyTextInput(text);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    /// <summary>Clicks the center of a control.</summary>
+    /// <param name="control">Visible control.</param>
+    /// <param name="button">Mouse button.</param>
+    /// <param name="count">Number of clicks.</param>
+    internal static void Click(Control control, MouseButton button = MouseButton.Left, int count = 1)
+    {
+        var window = TopLevel.GetTopLevel(control)!;
+        var point = control.TranslatePoint(new Rect(control.Bounds.Size).Center, window)!.Value;
+        for (var click = 0; click < count; click++)
+        {
+            window.MouseDown(point, button);
+            window.MouseUp(point, button);
+        }
+
+        // The tooltip of the control would cover it, because popups are drawn inside the window here.
+        window.MouseMove(default);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    /// <summary>Clicks a button with a text or an accessible name.</summary>
+    /// <param name="root">Search root.</param>
+    /// <param name="name">Text or name.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static void Click(Visual root, string name) => Click(Find<Button>(root, button => NameOf(button) == name && button.IsEffectivelyVisible));
+
+    /// <summary>Returns the name that a screen reader announces for a button.</summary>
+    /// <param name="button">Button.</param>
+    /// <returns>The name.</returns>
+    internal static string? NameOf(Button button) => Avalonia.Automation.AutomationProperties.GetName(button) ?? button.Content as string;
+
+    /// <summary>Returns the control that has the keyboard.</summary>
+    /// <param name="view">Control in the window.</param>
+    /// <returns>The control, or null.</returns>
+    internal static Control? Focused(Visual view) => TopLevel.GetTopLevel(view)!.FocusManager!.GetFocusedElement() as Control;
+
+    /// <summary>Takes the keyboard away from every control, as after a click beside them.</summary>
+    /// <param name="view">Control in the window.</param>
+    internal static void ClearFocus(Visual view)
+    {
+        _ = TopLevel.GetTopLevel(view)!.FocusManager!.Focus(null);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    /// <summary>Changes the size of the window that contains a control.</summary>
+    /// <param name="view">Control in the window.</param>
+    /// <param name="width">Width.</param>
+    /// <param name="height">Height.</param>
+    internal static void Resize(Visual view, double width, double height)
+    {
+        var window = (Window)TopLevel.GetTopLevel(view)!;
+        (window.Width, window.Height) = (width, height);
+        Dispatcher.UIThread.RunJobs();
+        window.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
     }
 }

@@ -1,0 +1,592 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Media;
+using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Guides;
+using ReactiveDB.UI.Data.Schema;
+using ReactiveDB.UI.Shell;
+using ReactiveDB.UI.State;
+using ReactiveDB.UI.Views;
+using ReactiveDB.UI.Views.Guides;
+using ReactiveUI.Primitives;
+using ReactiveUI.Primitives.Signals;
+
+namespace ReactiveDB.UI.Features.Guides;
+
+/// <summary>Performs a task: the choices on the left, the answer or the rows before and after a change on the right.</summary>
+internal sealed class TaskPage : IPage, IRowsOwner
+{
+    /// <summary>Largest number of rows of the preview.</summary>
+    private const int PreviewRows = 100;
+
+    /// <summary>Space between the description and the fields.</summary>
+    private const double PartGap = 12;
+
+    /// <summary>Space around the choices.</summary>
+    private static readonly Avalonia.Thickness Padding = new(14, 12, 14, 16);
+
+    /// <summary>Shared parts of the application.</summary>
+    private readonly AppShell _shell;
+
+    /// <summary>Source of the tables.</summary>
+    private readonly GuideSource _source;
+
+    /// <summary>Performed task.</summary>
+    private readonly GuideTask _task;
+
+    /// <summary>Table or view to start with, or null.</summary>
+    private readonly CatalogItem? _start;
+
+    /// <summary>Stops the reads of the page.</summary>
+    private readonly CancellationTokenSource _reading = new();
+
+    /// <summary>Holds the choices. The keyboard waits here while the tables are read.</summary>
+    private readonly UserControl _choices = new() { Focusable = true, IsTabStop = false, FocusAdorner = null };
+
+    /// <summary>Answer or preview.</summary>
+    private readonly AnswerView _answer;
+
+    /// <summary>Holds the choices and the answer.</summary>
+    private readonly AskLayout _layout;
+
+    /// <summary>Makes the change.</summary>
+    private readonly Button _change;
+
+    /// <summary>Stores the query as a view.</summary>
+    private readonly Button _saveView;
+
+    /// <summary>Undoes the latest change.</summary>
+    private readonly Button _undo;
+
+    /// <summary>Makes changes.</summary>
+    private readonly ChangeRunner _runner;
+
+    /// <summary>Creates what the query needs.</summary>
+    private readonly Button _repair;
+
+    /// <summary>Offered tables and columns, or null while they are read.</summary>
+    private GuideForm? _form;
+
+    /// <summary>Fields of the task, or null while the tables are read.</summary>
+    private FormView? _fields;
+
+    /// <summary>Latest script, or null while the choices are not complete.</summary>
+    private GuideScript? _script;
+
+    /// <summary>Statement that has already prepared the source.</summary>
+    private string _prepared = string.Empty;
+
+    /// <summary>Stops counting rows when the choices change.</summary>
+    private CancellationTokenSource? _counting;
+
+    /// <summary>Ends the wait for changes of the source.</summary>
+    private IDisposable? _refreshed;
+
+    /// <summary>Whether the page asks or changes, so that a second change has to wait.</summary>
+    private bool _isBusy;
+
+    /// <summary>Whether the source has changed since the tables were read.</summary>
+    private bool _isStale;
+
+    /// <summary>Initializes a new instance of the <see cref="TaskPage"/> class.</summary>
+    /// <param name="shell">Application.</param>
+    /// <param name="source">Source.</param>
+    /// <param name="task">Task.</param>
+    /// <param name="key">Page identity.</param>
+    /// <param name="start">Table or view to start with, or null.</param>
+    private TaskPage(AppShell shell, GuideSource source, GuideTask task, string key, CatalogItem? start)
+    {
+        _shell = shell;
+        _source = source;
+        _task = task;
+        _start = start;
+        _runner = new(shell, source);
+        Key = key;
+        Title = new(new(task.Title, source.Session.Name));
+        _answer = AnswerView.Create(source.Session, shell.ResultPanes, shell.Work, PreviewRows);
+        _layout = AskLayout.Create(("Choices", _choices), (task.Changes ? "Preview" : "Answer", _answer), "task", shell.Settings);
+        _change = Build.Action(task.Title, "Show what will happen and ask before anything changes", () => _ = ChangeAsync());
+        _undo = Build.Action("Undo", "Return the changed rows to their earlier values", () => _ = UndoAsync());
+        _saveView = Build.Action("Save as view", "Keep the query in the database, where it can be used like a table", () => _ = SaveViewAsync());
+        _repair = Build.Action("Create", "Create what the task needs", () => _ = RepairAsync());
+    }
+
+    /// <inheritdoc/>
+    public Control View => _layout;
+
+    /// <inheritdoc/>
+    public StateSignal<PageTitle> Title { get; }
+
+    /// <inheritdoc/>
+    public IDataSession Session => _source.Session;
+
+    /// <inheritdoc/>
+    public string Key { get; }
+
+    /// <inheritdoc/>
+    public IReadOnlyList<Control> Areas => _layout.IsCompact ? [_layout] : [_choices, _answer];
+
+    /// <inheritdoc/>
+    public RowsOffer? Offer => _answer.Sql.Length == 0 || _task.Changes
+        ? null
+        : new(Title.Value.Text, Session, null, _answer.Sql, _answer.Results.Selected?.Rows) { IsComplete = _answer.IsAnswered && _answer.Results.Selected is { Truncated: false } };
+
+    /// <summary>Gets the answer or the preview.</summary>
+    internal AnswerView Answer => _answer;
+
+    /// <summary>Gets the latest script, or null while the choices are not complete.</summary>
+    internal GuideScript? Script => _script;
+
+    /// <summary>Gets the completion of the first read of the tables.</summary>
+    internal Task Ready { get; private set; } = Task.CompletedTask;
+
+    /// <inheritdoc/>
+    public async ValueTask DisposeAsync()
+    {
+        _refreshed?.Dispose();
+        await _reading.CancelAsync();
+        _counting?.Dispose();
+        _counting = null;
+        await Ready;
+        _fields?.Dispose();
+        await _answer.DisposeAsync();
+        _reading.Dispose();
+        Title.Dispose();
+    }
+
+    /// <inheritdoc/>
+    public void Focus()
+    {
+        if (_fields is null || !FocusFinder.Focus(_fields))
+        {
+            _ = _choices.Focus();
+        }
+    }
+
+    /// <inheritdoc/>
+    public bool HandleKey(Key key, KeyModifiers modifiers)
+    {
+        if (modifiers is not KeyModifiers.None)
+        {
+            return false;
+        }
+
+        if (key is Avalonia.Input.Key.Escape)
+        {
+            return _answer.Cancel();
+        }
+
+        if (key is not Avalonia.Input.Key.F5)
+        {
+            return false;
+        }
+
+        _layout.Reveal(true);
+        _answer.Run();
+        _isStale = true;
+        ReadAgain();
+        return true;
+    }
+
+    /// <summary>Creates a page and starts to read the tables.</summary>
+    /// <param name="shell">Application.</param>
+    /// <param name="source">Source.</param>
+    /// <param name="task">Task.</param>
+    /// <param name="key">Page identity.</param>
+    /// <param name="start">Table or view to start with, or null.</param>
+    /// <returns>The page.</returns>
+    internal static TaskPage Create(AppShell shell, GuideSource source, GuideTask task, string key, CatalogItem? start)
+    {
+        var page = new TaskPage(shell, source, task, key, start);
+        Build.Emphasize(page._change);
+
+        page._change.IsVisible = task.Changes;
+        page._repair.IsVisible = false;
+        page._undo.IsVisible = false;
+        page._saveView.IsVisible = false;
+        page._answer.Actions.Children.InsertRange(0, [page._change, page._undo, page._repair]);
+        page._answer.Actions.Children.AddRange([Build.Action("Open in editor", "Continue with the SQL in an editor", page.OpenEditor), page._saveView]);
+        page._answer.Answered = page.OnAnswered;
+        page._answer.Wait(task.Title, "Reading tables…");
+        page._refreshed = shell.Refreshed.Subscribe(page.OnRefreshed);
+        page._layout.PropertyChanged += page.OnLayoutChanged;
+        page.Ready = page.LoadAsync();
+        return page;
+    }
+
+    /// <summary>Notices a change of the source, such as a new table or key.</summary>
+    /// <param name="session">Changed source.</param>
+    private void OnRefreshed(IDataSession session)
+    {
+        if (!ReferenceEquals(session, Session))
+        {
+            return;
+        }
+
+        _isStale = true;
+        ReadAgain();
+    }
+
+    /// <summary>Catches up when the page is shown again.</summary>
+    /// <param name="sender">Content of the page.</param>
+    /// <param name="e">Changed property.</param>
+    private void OnLayoutChanged(object? sender, Avalonia.AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == Avalonia.Visual.IsVisibleProperty)
+        {
+            ReadAgain();
+        }
+    }
+
+    /// <summary>Reads the tables again after a change of the source. A hidden page waits until it is shown.</summary>
+    private void ReadAgain()
+    {
+        if (!_isStale || _isBusy || !_layout.IsVisible || _form is null || !Ready.IsCompleted)
+        {
+            return;
+        }
+
+        Ready = LoadAsync();
+    }
+
+    /// <summary>Reads the tables, and shows the fields when the tables are new or have changed.</summary>
+    /// <returns>Completion of the read.</returns>
+    private async Task LoadAsync()
+    {
+        _isStale = false;
+        try
+        {
+            var token = _reading.Token;
+            var tables = await Task.Run(() => GuideTables.ReadAsync(_source.Session, token), token);
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (_form is not null && GuideTables.AreSame(_form.Tables, tables))
+            {
+                _fields?.Reload();
+                return;
+            }
+
+            var chosen = _form is null ? null : _fields?.Values.Choice<TableModel>(GuideForm.Table)?.Item;
+            _fields?.Dispose();
+            ShowFields(new(_source, tables, chosen ?? _start));
+        }
+        catch (OperationCanceledException) when (_reading.IsCancellationRequested)
+        {
+            // The page is closing.
+        }
+        catch (Exception error)
+        {
+            _answer.Wait(_task.Title, ErrorText.For(error));
+            _shell.Work.Report(error);
+        }
+    }
+
+    /// <summary>Creates the fields of the task.</summary>
+    /// <param name="form">Offered tables and columns.</param>
+    private void ShowFields(GuideForm form)
+    {
+        var hadFocus = _choices.IsKeyboardFocusWithin;
+        var fields = FormView.Create(new(_task.Title, string.Empty, _task.Fields(form)) { Changed = _ => Show() }, _shell.Files, null);
+        var title = Build.Text(_task.Title);
+        title.FontWeight = FontWeight.SemiBold;
+        var panel = new StackPanel { Spacing = PartGap, Margin = Padding };
+        panel.Children.AddRange([title, Build.Text(_task.Description, Palette.Muted), fields]);
+        _choices.Content = new ScrollViewer { Content = panel };
+        _form = form;
+        _fields = fields;
+        if (hadFocus)
+        {
+            _choices.UpdateLayout();
+            Focus();
+        }
+
+        Show();
+    }
+
+    /// <summary>Writes the SQL of the current choices and answers it.</summary>
+    private void Show()
+    {
+        if (_form is null || _fields is null)
+        {
+            return;
+        }
+
+        _ = StopCountingAsync();
+        _repair.IsVisible = false;
+        if (Write(out var problem) is not { } script)
+        {
+            _script = null;
+            _change.IsEnabled = false;
+            _answer.Wait(_task.Title, problem);
+            return;
+        }
+
+        _script = script;
+        _saveView.IsVisible = _source.CanSaveView && script is { CanBeView: true, Change: null, Setup: "" };
+        if (script.Change is { } change)
+        {
+            _change.IsEnabled = true;
+            _change.Content = Build.Shown($"{ChangeRunner.Describe(change, null)}…");
+        }
+
+        if (script.Setup != _prepared)
+        {
+            _ = PrepareAsync(script.Setup);
+            return;
+        }
+
+        _answer.Ask(script.Meaning, script.Query, GuideTables.AreSmall(script.Reads), script.Text);
+        if (_answer.IsAnswered && script.Change is { IsDesign: false } same)
+        {
+            // The preview is the same as before, so that no new answer starts the count.
+            _ = CountAsync(same);
+        }
+    }
+
+    /// <summary>Writes the SQL of the current choices.</summary>
+    /// <param name="problem">Receives what is missing.</param>
+    /// <returns>The script, or null.</returns>
+    private GuideScript? Write(out string problem)
+    {
+        problem = string.Empty;
+        try
+        {
+            return _task.Write(_form!, _fields!.Values);
+        }
+        catch (ArgumentException error)
+        {
+            problem = error.Message;
+            return null;
+        }
+    }
+
+    /// <summary>Prepares the source, such as by loading functions, and shows the answer afterwards.</summary>
+    /// <param name="setup">Statement that changes no data.</param>
+    /// <returns>Completion of the statement.</returns>
+    private async Task PrepareAsync(string setup)
+    {
+        try
+        {
+            var token = _reading.Token;
+            if (setup.Length != 0)
+            {
+                _ = await Task.Run(() => _source.Session.ExecuteAsync(setup, token).AsTask(), token);
+            }
+
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            _prepared = setup;
+            Show();
+        }
+        catch (OperationCanceledException) when (_reading.IsCancellationRequested)
+        {
+            // The page is closing.
+        }
+        catch (Exception error)
+        {
+            _answer.Wait(_task.Title, ErrorText.For(error));
+        }
+    }
+
+    /// <summary>Counts the rows of a change after its preview is visible, and offers to create what a failed query needs.</summary>
+    /// <param name="run">Finished execution.</param>
+    private void OnAnswered(QueryRun run)
+    {
+        if (_script?.Repair is { } repair)
+        {
+            var isMissing = run.Failure?.Message.Contains(repair.Failure, StringComparison.OrdinalIgnoreCase) is true;
+            _repair.Content = isMissing ? repair.Create : repair.Update;
+            _repair.IsVisible = isMissing || run.Phase.Value is RunPhase.Completed;
+            if (isMissing)
+            {
+                _answer.Explain(repair.Text);
+            }
+
+            return;
+        }
+
+        if (run.Phase.Value is RunPhase.Completed && _script?.Change is { IsDesign: false } change)
+        {
+            _ = CountAsync(change);
+        }
+    }
+
+    /// <summary>Stops counting.</summary>
+    /// <returns>Completion of the request.</returns>
+    private async Task StopCountingAsync()
+    {
+        if (_counting is not { } counting)
+        {
+            return;
+        }
+
+        _counting = null;
+        await counting.CancelAsync();
+        counting.Dispose();
+    }
+
+    /// <summary>Shows on the button how many rows change.</summary>
+    /// <param name="change">Change of rows.</param>
+    /// <returns>Completion of the query.</returns>
+    private async Task CountAsync(GuideChange change)
+    {
+        await StopCountingAsync();
+        _counting = CancellationTokenSource.CreateLinkedTokenSource(_reading.Token);
+        var token = _counting.Token;
+        try
+        {
+            var count = await Task.Run(() => ChangeRunner.CountAsync(_source.Session, change, token), token);
+            if (!token.IsCancellationRequested)
+            {
+                _change.Content = Build.Shown($"{ChangeRunner.Describe(change, count)}…");
+                _change.IsEnabled = count != 0;
+            }
+        }
+        catch (Exception error)
+        {
+            if (!token.IsCancellationRequested)
+            {
+                _shell.Work.Report(error);
+            }
+        }
+    }
+
+    /// <summary>Asks the user and makes the change.</summary>
+    /// <returns>Completion of the change.</returns>
+    private async Task ChangeAsync()
+    {
+        if (_isBusy || _script?.Change is not { } change)
+        {
+            return;
+        }
+
+        _isBusy = true;
+        try
+        {
+            if (await _runner.RunAsync(change))
+            {
+                await ReloadAsync(change);
+            }
+        }
+        catch (Exception error)
+        {
+            if (!_reading.IsCancellationRequested)
+            {
+                _shell.Work.Report(error);
+            }
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    /// <summary>Creates what the query needs and repeats it.</summary>
+    /// <returns>Completion of the script.</returns>
+    private async Task RepairAsync()
+    {
+        if (_isBusy || _script?.Repair is not { } repair)
+        {
+            return;
+        }
+
+        _isBusy = true;
+        try
+        {
+            var request = new WorkRequest(repair.Create, Session);
+            var (succeeded, _) = await _shell.Work.RunAsync(request, (_, token) => Task.Run(() => ChangeRunner.ScriptAsync(Session, repair.Sql, token), token));
+            if (succeeded && !_reading.IsCancellationRequested)
+            {
+                await _shell.RefreshAsync(Session);
+                _repair.IsVisible = false;
+                _answer.Run();
+            }
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    /// <summary>Repeats the preview after a change. A change of the structure needs the definitions again.</summary>
+    /// <param name="change">Change that was made.</param>
+    /// <returns>Completion of the read.</returns>
+    private async Task ReloadAsync(GuideChange change)
+    {
+        if (_reading.IsCancellationRequested)
+        {
+            // The page was closed during the change.
+            return;
+        }
+
+        _undo.IsVisible = _runner.Undoable is not null;
+        if (change.IsDesign)
+        {
+            _fields?.Dispose();
+            (_fields, _form) = (null, null);
+            Ready = LoadAsync();
+            await Ready;
+            return;
+        }
+
+        if (change.Before.Length != 0)
+        {
+            // The change has created a table, which the next one uses.
+            var token = _reading.Token;
+            _form!.Tables = await Task.Run(() => GuideTables.ReadAsync(_source.Session, token), token);
+            Show();
+        }
+
+        _fields?.Reload();
+        _answer.Run();
+    }
+
+    /// <summary>Undoes the latest change and shows the rows again.</summary>
+    /// <returns>Completion of the work. A failure is reported.</returns>
+    private async Task UndoAsync()
+    {
+        if (_isBusy || _runner.Undoable is null)
+        {
+            return;
+        }
+
+        _isBusy = true;
+        try
+        {
+            if (await _runner.UndoAsync() && !_reading.IsCancellationRequested)
+            {
+                _undo.IsVisible = false;
+                _fields?.Reload();
+                _answer.Run();
+            }
+        }
+        finally
+        {
+            _isBusy = false;
+        }
+    }
+
+    /// <summary>Opens the SQL in an editor.</summary>
+    private void OpenEditor()
+    {
+        if (_script is { } script)
+        {
+            _shell.OpenEditor?.Invoke(Session, script.Text, _task.Title);
+        }
+    }
+
+    /// <summary>Stores the query as a view.</summary>
+    /// <returns>Completion of the dialog.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private Task SaveViewAsync() => _script is { } script ? ViewForm.SaveAsync(_shell, _source, script.View(_source.Flavor), _task.Id.Replace('-', '_')) : Task.CompletedTask;
+}

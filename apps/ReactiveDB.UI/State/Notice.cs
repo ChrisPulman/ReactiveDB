@@ -5,6 +5,6 @@
 namespace ReactiveDB.UI.State;
 
 /// <summary>A message about a finished operation.</summary>
-/// <param name="Text">Message.</param>
+/// <param name="Text">Message, or an empty string for none.</param>
 /// <param name="IsError">Whether the user must notice a failure.</param>
 internal readonly record struct Notice(string Text, bool IsError);

@@ -2,40 +2,37 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Text;
-using Microsoft.Data.Sqlite;
+using ReactiveDB.UI.Data.Editing;
+using ReactiveDB.UI.Data.Schema;
 
 namespace ReactiveDB.UI.Data;
 
 /// <summary>A live relational database reached through its adapter.</summary>
-/// <param name="dialect">Adapter details.</param>
+/// <param name="provider">Adapter.</param>
 /// <param name="connectionString">Provider settings, including any password.</param>
 /// <param name="name">Display name.</param>
 /// <param name="location">Location without credentials.</param>
-internal sealed class ProviderSession(ProviderDialect dialect, string connectionString, string name, string location) : IDataSession
+/// <param name="isReadOnly">Whether changes are refused.</param>
+internal sealed class ProviderSession(ProviderDialect provider, string connectionString, string name, string location, bool isReadOnly = false) : IDataSession
 {
-    /// <summary>Rows written by one INSERT.</summary>
-    private const int InsertRows = 500;
-
-    /// <summary>Values bound by one INSERT, within the limit of every supported server.</summary>
-    private const int InsertValues = 2000;
-
-    /// <summary>Opens a new connection for each operation.</summary>
-    private readonly RelationalDatabase _database = dialect.Connect(connectionString);
+    /// <summary>Catalog reader, created when it is first used.</summary>
+    private ISchemaCatalog? _catalog;
 
     /// <inheritdoc/>
     public string Name { get; } = name;
 
     /// <inheritdoc/>
-    public string Adapter => dialect.Name;
+    public string Adapter => Provider.Name;
 
     /// <inheritdoc/>
     public string Location { get; } = location;
 
     /// <inheritdoc/>
-    public bool CanImport => true;
+    public bool IsReadOnly { get; } = isReadOnly;
+
+    /// <inheritdoc/>
+    public bool CanImport => !IsReadOnly;
 
     /// <inheritdoc/>
     public IObservable<long>? Changes => null;
@@ -44,193 +41,228 @@ internal sealed class ProviderSession(ProviderDialect dialect, string connection
     public string StarterSql => string.Empty;
 
     /// <inheritdoc/>
-    public IAsyncEnumerable<CatalogItem> BrowseAsync(CatalogItem? parent, CancellationToken cancellationToken) => parent switch
-    {
-        null => SchemasAsync(cancellationToken),
-        { Kind: CatalogKind.Schema } => RelationsAsync(parent.Name, cancellationToken),
-        _ => ColumnsAsync(parent, cancellationToken),
-    };
+    public ISqlDialect Dialect => SqlDialects.For(Provider);
 
     /// <inheritdoc/>
-    public async ValueTask<ExecutionResult> ExecuteAsync(string sql, CancellationToken cancellationToken)
-    {
-        // Servers accept whole scripts, so procedures and trigger bodies are never split at their inner semicolons.
-        if (SqlScript.Classify(sql) is StatementKind.Query or StatementKind.Returning)
-        {
-            return new(ResultSet.FromRecords(project => _database.QuerySqlAsync(sql, null, project, cancellationToken)), 0, 1);
-        }
+    public ISchemaCatalog Catalog => _catalog ??= Provider.Catalog(QueryAsync);
 
-        var affected = await _database.ExecuteSqlAsync(sql, null, cancellationToken).ConfigureAwait(false);
-        return new(null, Math.Max(affected, 0), 1);
+    /// <inheritdoc/>
+    public IRowEditor? Editor => IsReadOnly ? null : new ServerRowEditor(Database, Provider, Dialect, ProviderCell.Read);
+
+    /// <summary>Gets the adapter, which can be compared with <see cref="ProviderDialect.Sqlite"/> and the other known ones.</summary>
+    internal ProviderDialect Provider { get; } = provider;
+
+    /// <summary>Gets a value indicating whether the server is MariaDB instead of MySQL. It is known after the session was opened.</summary>
+    internal bool IsMariaDb { get; private set; }
+
+    /// <summary>Gets the version reported by the source, or an empty string before the session was opened.</summary>
+    internal string Version { get; private set; } = string.Empty;
+
+    /// <summary>Gets a database that takes a pooled connection for each operation. Use <see cref="ProviderCell.Read"/> for its values.</summary>
+    internal RelationalDatabase Database { get; } = provider.Connect(connectionString);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public IQueryChannel OpenChannel() => new ProviderChannel(Provider, connectionString, true, IsReadOnly);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public IRelationReader OpenReader() => new ServerRelationReader(Database, Dialect, ProviderCell.Read);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public IAsyncEnumerable<CatalogItem> BrowseAsync(CatalogItem? parent, CancellationToken cancellationToken) => Catalog.BrowseAsync(parent, cancellationToken);
+
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<TableModel> DescribeAsync(CatalogItem relation, CancellationToken cancellationToken) => Catalog.DescribeAsync(relation, cancellationToken);
+
+    /// <inheritdoc/>
+    /// <remarks>Tools use this method, so the script gets a scope of its own that ends with it. The result is the last one with rows.</remarks>
+    public ValueTask<ExecutionResult> ExecuteAsync(string sql, CancellationToken cancellationToken)
+    {
+        // Servers reset a connection when it returns to the pool. SQLite does not, so its settings and transactions would reach the next user.
+        var channel = new ProviderChannel(Provider, connectionString, Provider == ProviderDialect.Sqlite, IsReadOnly);
+        return ProviderResult.RunAsync(Provider, channel, sql, cancellationToken);
     }
 
     /// <inheritdoc/>
-    public string SelectSql(CatalogItem relation) => relation.Schema is { } schema
-        ? $"SELECT * FROM {dialect.Quote(schema)}.{dialect.Quote(relation.Name)};"
-        : $"SELECT * FROM {dialect.Quote(relation.Name)};";
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public string SelectSql(CatalogItem relation) => $"SELECT * FROM {Provider.Relation(relation)};";
 
     /// <inheritdoc/>
-    public async ValueTask<long> ImportAsync(string table, RowShape rows, IProgress<long> progress, CancellationToken cancellationToken)
+    public ValueTask<long> StoreAsync(StoreRequest request, RowShape rows, IProgress<long> progress, CancellationToken cancellationToken)
+    {
+        RequireChanges();
+        return ProviderStore.StoreAsync(Provider, connectionString, request, rows, progress, cancellationToken);
+    }
+
+    /// <inheritdoc/>
+    public ValueTask<long> ImportAsync(string table, RowShape rows, IProgress<long> progress, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(table);
-        var target = dialect.Quote(table);
-        var names = Array.ConvertAll(rows.Names, column => dialect.Quote(column));
-        var columns = new string[names.Length];
-        for (var index = 0; index < names.Length; index++)
-        {
-            columns[index] = $"{names[index]} {dialect.Types.For(rows.Types[index])}";
-        }
+        var columns = Array.ConvertAll(rows.Names, static column => new ColumnModel(column, string.Empty));
+        return StoreAsync(new(new(CatalogKind.Table, table), StoreMode.Create, columns, []), rows, progress, cancellationToken);
+    }
 
-        _ = await _database.ExecuteSqlAsync($"CREATE TABLE {target} ({string.Join(", ", columns)})", null, cancellationToken).ConfigureAwait(false);
+    /// <inheritdoc/>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask DisposeAsync() => ProviderConnection.ClearPoolAsync(Provider, connectionString);
+
+    /// <summary>Connects once, so that failures appear before the session is shown, and learns what the server is.</summary>
+    /// <param name="sql">Inexpensive statement that proves the source usable.</param>
+    /// <param name="cancellationToken">Stops the check.</param>
+    /// <returns>Completion of the check.</returns>
+    internal async ValueTask VerifyAsync(string sql, CancellationToken cancellationToken)
+    {
         try
         {
-            return await InsertAsync($"INSERT INTO {target} ({string.Join(", ", names)}) VALUES ", rows, progress, cancellationToken).ConfigureAwait(false);
+            var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+            await using var owned = connection.ConfigureAwait(false);
+            _ = await connection.ExecuteAsync(sql, null, cancellationToken).ConfigureAwait(false);
+            Version = connection.Version;
+            IsMariaDb = connection.IsMariaDb;
         }
         catch
         {
-            // MySQL commits table creation implicitly, so every dialect removes its own unfinished table instead of relying on rollback.
-            _ = await _database.ExecuteSqlAsync($"DROP TABLE {target}", null, CancellationToken.None).ConfigureAwait(false);
+            // The pool would keep a file open that turned out not to be a database.
+            await DisposeAsync().ConfigureAwait(false);
             throw;
         }
     }
 
-    /// <inheritdoc/>
-    public ValueTask DisposeAsync()
+    /// <summary>Closes the unused connections, which a restarted server has forgotten, and connects again.</summary>
+    /// <param name="cancellationToken">Cancels the connection.</param>
+    /// <returns>Completion after the server has answered.</returns>
+    internal async Task ReconnectAsync(CancellationToken cancellationToken)
     {
-        if (dialect == ProviderDialect.Sqlite)
+        await using (var connection = Provider.Open(connectionString))
         {
-            // Pooled SQLite handles would otherwise keep the closed file locked on Windows.
-            using var connection = new SqliteConnection(connectionString);
-            SqliteConnection.ClearPool(connection);
-        }
-
-        return ValueTask.CompletedTask;
-    }
-
-    /// <summary>Finds a value whose spelling differs between adapters.</summary>
-    /// <param name="row">Catalog row with case-insensitive names.</param>
-    /// <param name="names">Candidate names.</param>
-    /// <returns>The first text value.</returns>
-    private static string? Text(IReadOnlyDictionary<string, object?> row, params ReadOnlySpan<string> names)
-    {
-        foreach (var candidate in names)
-        {
-            if (row.TryGetValue(candidate, out var value) && value is not null)
+            switch (connection)
             {
-                return CellText.Format(value);
+                case Npgsql.NpgsqlConnection postgreSql:
+                {
+                    Npgsql.NpgsqlConnection.ClearPool(postgreSql);
+                    break;
+                }
+
+                case MySqlConnector.MySqlConnection mySql:
+                {
+                    await MySqlConnector.MySqlConnection.ClearPoolAsync(mySql, cancellationToken).ConfigureAwait(false);
+                    break;
+                }
+
+                case Microsoft.Data.SqlClient.SqlConnection sqlServer:
+                {
+                    Microsoft.Data.SqlClient.SqlConnection.ClearPool(sqlServer);
+                    break;
+                }
             }
         }
 
-        return null;
+        await VerifyAsync("SELECT 1", cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Appends one row of markers and binds its values.</summary>
-    /// <param name="sql">Statement being built.</param>
-    /// <param name="parameters">Destination values.</param>
-    /// <param name="row">Typed row.</param>
-    private void Append(StringBuilder sql, Dictionary<string, object?> parameters, object?[] row)
+    /// <summary>Opens another database of the same server with the same account and options.</summary>
+    /// <param name="database">Database.</param>
+    /// <param name="cancellationToken">Stops the connection.</param>
+    /// <returns>A session of its own.</returns>
+    internal async Task<ProviderSession> OpenDatabaseAsync(string database, CancellationToken cancellationToken)
     {
-        var separator = '(';
-        foreach (var value in row)
-        {
-            _ = sql.Append(separator);
-            separator = ',';
-            if (value is null)
-            {
-                // An untyped null parameter is text on SQL Server and cannot be stored in a binary column.
-                _ = sql.Append("NULL");
-                continue;
-            }
-
-            var name = $"@p{parameters.Count.ToString(CultureInfo.InvariantCulture)}";
-            _ = sql.Append(name);
-            parameters.Add(name, dialect.Convert(value));
-        }
-
-        _ = sql.Append(')');
+        var text = ProviderText.WithDatabase(Provider, connectionString, database);
+        var session = new ProviderSession(Provider, text, database, $"{ServerLocation.Of(Location)}/{database}", IsReadOnly);
+        await session.VerifyAsync("SELECT 1", cancellationToken).ConfigureAwait(false);
+        return session;
     }
 
-    /// <summary>Writes rows in groups.</summary>
-    /// <param name="prefix">INSERT text before the values.</param>
-    /// <param name="rows">Typed rows.</param>
-    /// <param name="progress">Stored row count.</param>
-    /// <param name="cancellationToken">Stops the import.</param>
-    /// <returns>The number of stored rows.</returns>
-    private async ValueTask<long> InsertAsync(string prefix, RowShape rows, IProgress<long> progress, CancellationToken cancellationToken)
+    /// <summary>Reads named rows on a pooled connection.</summary>
+    /// <param name="sql">Query, whose markers start with @ on every adapter.</param>
+    /// <param name="parameters">Values by marker name, with or without the @, or null.</param>
+    /// <param name="cancellationToken">Stops the query.</param>
+    /// <returns>Values by column name without regard to case, read as they arrive.</returns>
+    internal async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryAsync(
+        string sql,
+        IReadOnlyDictionary<string, object?>? parameters,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var capacity = Math.Clamp(InsertValues / rows.Types.Length, 1, InsertRows);
-        var sql = new StringBuilder(prefix);
-        var parameters = new Dictionary<string, object?>(StringComparer.Ordinal);
-        var pending = 0;
-        long stored = 0;
-        await foreach (var row in rows.Rows.WithCancellation(cancellationToken).ConfigureAwait(false))
+        var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var owned = connection.ConfigureAwait(false);
+        await foreach (var row in ProviderRows.ReadNamedAsync(connection, sql, parameters, cancellationToken).ConfigureAwait(false))
         {
-            if (pending != 0)
-            {
-                _ = sql.Append(',');
-            }
-
-            Append(sql, parameters, row);
-            pending++;
-            if (pending == capacity)
-            {
-                await FlushAsync().ConfigureAwait(false);
-            }
-        }
-
-        if (pending != 0)
-        {
-            await FlushAsync().ConfigureAwait(false);
-        }
-
-        return stored;
-
-        async ValueTask FlushAsync()
-        {
-            _ = await _database.ExecuteSqlAsync(sql.ToString(), parameters, cancellationToken).ConfigureAwait(false);
-            stored += pending;
-            progress.Report(stored);
-            pending = 0;
-            sql.Length = prefix.Length;
-            parameters.Clear();
+            yield return row;
         }
     }
 
-    /// <summary>Lists schemas.</summary>
-    /// <param name="cancellationToken">Stops discovery.</param>
-    /// <returns>Schema entries.</returns>
-    private async IAsyncEnumerable<CatalogItem> SchemasAsync([EnumeratorCancellation] CancellationToken cancellationToken)
+    /// <summary>Reads positional rows on a pooled connection.</summary>
+    /// <param name="sql">Query, whose markers start with @ on every adapter.</param>
+    /// <param name="parameters">Values by marker name, with or without the @, or null.</param>
+    /// <param name="cancellationToken">Stops the query.</param>
+    /// <returns>Values in column order, read as they arrive.</returns>
+    internal async IAsyncEnumerable<object?[]> RowsAsync(string sql, IReadOnlyDictionary<string, object?>? parameters, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var names = _database.QuerySqlAsync(dialect.SchemaSql, null, static record => record.GetString(0), cancellationToken);
-        await foreach (var schema in names.ConfigureAwait(false))
+        var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var owned = connection.ConfigureAwait(false);
+        await foreach (var row in ProviderRows.ReadAsync(connection, sql, parameters, cancellationToken).ConfigureAwait(false))
         {
-            yield return new(CatalogKind.Schema, schema, schema);
+            yield return row;
         }
     }
 
-    /// <summary>Lists tables and views.</summary>
-    /// <param name="schema">Schema name.</param>
-    /// <param name="cancellationToken">Stops discovery.</param>
-    /// <returns>Relation entries.</returns>
-    private async IAsyncEnumerable<CatalogItem> RelationsAsync(string schema, [EnumeratorCancellation] CancellationToken cancellationToken)
+    /// <summary>Applies several statements together, or none of them. MySQL commits statements that change the catalog at once.</summary>
+    /// <param name="work">Runs the statements. A failure undoes them.</param>
+    /// <param name="cancellationToken">Undoes the statements.</param>
+    /// <returns>Completion of the commit.</returns>
+    /// <exception cref="InvalidOperationException">The session only reads.</exception>
+    internal async ValueTask TransactionAsync(Func<ProviderTransaction, CancellationToken, ValueTask> work, CancellationToken cancellationToken)
     {
-        await foreach (var row in dialect.Tables(_database, schema, cancellationToken).ConfigureAwait(false))
+        RequireChanges();
+        var connection = await OpenAsync(cancellationToken).ConfigureAwait(false);
+        await using var owned = connection.ConfigureAwait(false);
+        await connection.BeginAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
-            var type = Text(row, "table_type", "type") ?? string.Empty;
-            var kind = type.Contains("VIEW", StringComparison.OrdinalIgnoreCase) ? CatalogKind.View : CatalogKind.Table;
-            yield return new(kind, Text(row, "table_name", "name") ?? string.Empty, schema);
+            await work(new(connection), cancellationToken).ConfigureAwait(false);
+            await connection.CommitAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            await connection.RollbackAsync().ConfigureAwait(false);
+            throw;
         }
     }
 
-    /// <summary>Lists columns.</summary>
-    /// <param name="relation">Table or view.</param>
-    /// <param name="cancellationToken">Stops discovery.</param>
-    /// <returns>Column entries.</returns>
-    private async IAsyncEnumerable<CatalogItem> ColumnsAsync(CatalogItem relation, [EnumeratorCancellation] CancellationToken cancellationToken)
+    /// <summary>Lists the databases that this user can open on the same server.</summary>
+    /// <param name="cancellationToken">Stops the query.</param>
+    /// <returns>Names in order, or none for a file.</returns>
+    internal async ValueTask<List<string>> DatabasesAsync(CancellationToken cancellationToken)
     {
-        await foreach (var row in dialect.Columns(_database, relation.Name, relation.Schema ?? string.Empty, cancellationToken).ConfigureAwait(false))
+        var names = new List<string>();
+        if (Provider.DatabaseSql is not { } sql)
         {
-            yield return new(CatalogKind.Column, Text(row, "column_name", "name") ?? string.Empty, relation.Schema, Text(row, "column_type", "data_type", "type"));
+            return names;
+        }
+
+        await foreach (var row in RowsAsync(sql, null, cancellationToken).ConfigureAwait(false))
+        {
+            names.Add(CellText.Format(row[0]));
+        }
+
+        return names;
+    }
+
+    /// <summary>Takes a connection from the pool.</summary>
+    /// <param name="cancellationToken">Stops waiting.</param>
+    /// <returns>The open connection.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private ValueTask<ProviderConnection> OpenAsync(CancellationToken cancellationToken) => ProviderConnection.OpenAsync(Provider, connectionString, cancellationToken);
+
+    /// <summary>Refuses to change a source that was opened for reading.</summary>
+    /// <exception cref="InvalidOperationException">The session only reads.</exception>
+    private void RequireChanges()
+    {
+        if (IsReadOnly)
+        {
+            throw new InvalidOperationException("This connection is read-only, so nothing was changed. To make changes, open the source again without 'Refuse changes'.");
         }
     }
 }

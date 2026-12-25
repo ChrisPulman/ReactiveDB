@@ -44,7 +44,7 @@ public sealed class FileTests
         using var directory = new TemporaryDirectory();
         await File.WriteAllTextAsync(directory.File("a.csv"), "id,name\n1,one\n2,two\n");
         await File.WriteAllTextAsync(directory.File("b.jsonl"), "{\"id\":2,\"price\":5}\n");
-        await File.WriteAllTextAsync(directory.File("notes.txt"), "ignored");
+        await File.WriteAllTextAsync(directory.File("notes.txt"), "Prose, which is not a table.\nIt is ignored.\n");
         await using var session = await SourceFactory.OpenPathAsync(directory.Path, CancellationToken.None);
         await Assert.That(string.Join(',', (await SessionReader.ItemsAsync(session, null)).Keys)).IsEqualTo("a.csv,b.jsonl");
         const string sql = "SELECT a.name, b.price FROM read_csv_auto('a.csv') AS a JOIN read_ndjson_auto('b.jsonl') AS b ON a.id = b.id";
@@ -71,7 +71,7 @@ public sealed class FileTests
     public async Task RejectsUnknownFiles()
     {
         using var directory = new TemporaryDirectory();
-        var path = directory.File("notes.txt");
+        var path = directory.File("notes.pdf");
         await File.WriteAllTextAsync(path, "text");
         var error = await Assert.That(() => SourceFactory.OpenPathAsync(path, CancellationToken.None)).Throws<NotSupportedException>();
         await Assert.That(error!.Message).Contains(".parquet");

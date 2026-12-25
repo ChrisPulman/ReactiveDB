@@ -26,6 +26,55 @@ internal static partial class NativeMethods
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     internal static partial void NotifyShell(int eventId, uint flags, nint firstItem, nint secondItem);
 
+    /// <summary>Calls GlobalMemoryStatusEx.</summary>
+    /// <param name="status">A MEMORYSTATUSEX, which starts with its own length.</param>
+    /// <returns>Whether the memory was measured.</returns>
+    [SupportedOSPlatform("windows")]
+    [LibraryImport("kernel32.dll", EntryPoint = "GlobalMemoryStatusEx")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool ReadMemory(Span<ulong> status);
+
+    /// <summary>Calls CredWriteW.</summary>
+    /// <param name="credential">The CREDENTIALW structure as 64-bit words.</param>
+    /// <param name="flags">Zero.</param>
+    /// <returns>Whether the credential is stored.</returns>
+    [SupportedOSPlatform("windows")]
+    [LibraryImport("advapi32.dll", EntryPoint = "CredWriteW")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool WriteCredential([In] long[] credential, uint flags);
+
+    /// <summary>Calls CredReadW.</summary>
+    /// <param name="target">The name.</param>
+    /// <param name="type">The kind of credential.</param>
+    /// <param name="flags">Zero.</param>
+    /// <param name="credential">Receives an address that <see cref="FreeCredential"/> releases.</param>
+    /// <returns>Whether the credential exists.</returns>
+    [SupportedOSPlatform("windows")]
+    [LibraryImport("advapi32.dll", EntryPoint = "CredReadW", StringMarshalling = StringMarshalling.Utf16)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool ReadCredential(string target, uint type, uint flags, out nint credential);
+
+    /// <summary>Calls CredDeleteW.</summary>
+    /// <param name="target">The name.</param>
+    /// <param name="type">The kind of credential.</param>
+    /// <param name="flags">Zero.</param>
+    /// <returns>Whether the credential existed.</returns>
+    [SupportedOSPlatform("windows")]
+    [LibraryImport("advapi32.dll", EntryPoint = "CredDeleteW", StringMarshalling = StringMarshalling.Utf16)]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool DeleteCredential(string target, uint type, uint flags);
+
+    /// <summary>Calls CredFree.</summary>
+    /// <param name="credential">The address returned by <see cref="ReadCredential"/>.</param>
+    [SupportedOSPlatform("windows")]
+    [LibraryImport("advapi32.dll", EntryPoint = "CredFree")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    internal static partial void FreeCredential(nint credential);
+
     /// <summary>Calls CFStringCreateWithCString.</summary>
     /// <param name="allocator">Zero for the default allocator.</param>
     /// <param name="value">The text.</param>

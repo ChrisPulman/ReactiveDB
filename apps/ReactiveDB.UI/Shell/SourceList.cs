@@ -1,0 +1,388 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Runtime.ExceptionServices;
+using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Hub;
+using ReactiveDB.UI.State;
+using ReactiveUI.Primitives.Signals;
+
+namespace ReactiveDB.UI.Shell;
+
+/// <summary>Opens, finds and closes data sources.</summary>
+/// <param name="shell">Application.</param>
+internal sealed class SourceList(AppShell shell) : IDisposable
+{
+    /// <summary>Open sources in the order in which they were opened.</summary>
+    private readonly List<IDataSession> _items = [];
+
+    /// <summary>Paths that are being opened, so that a second request does not open them twice.</summary>
+    private readonly HashSet<string> _opening = [];
+
+    /// <summary>Gets the open sources.</summary>
+    internal IReadOnlyList<IDataSession> Items => _items;
+
+    /// <summary>Gets a signal raised after a source has appeared in the explorer.</summary>
+    internal Signal<IDataSession> Added { get; } = new();
+
+    /// <summary>Gets a signal raised after the pages of a source have closed and before the source itself closes.</summary>
+    internal Signal<IDataSession> Removed { get; } = new();
+
+    /// <summary>Gets the questions that other sources ask before a source that they use closes. A false result keeps it open.</summary>
+    internal IList<Func<IDataSession, Task<bool>>> Closing { get; } = [];
+
+    /// <summary>Gets the actions that end the use of a source by other sources before it closes.</summary>
+    internal IList<Func<IDataSession, Task>> Leaving { get; } = [];
+
+    /// <summary>Gets handlers for files that are not data sources, such as scripts. The first one that returns true has opened the file.</summary>
+    internal IList<Func<string, Task<bool>>> Openers { get; } = [];
+
+    /// <summary>Gets questions to ask before a source closes, such as whether others may lose it. Each one tells whether the source can close.</summary>
+    internal IList<Func<IDataSession, Task<bool>>> Guards { get; } = [];
+
+    /// <summary>Gets work that must end before a source closes, on a worker thread.</summary>
+    internal IList<Func<IDataSession, Task>> Endings { get; } = [];
+
+    /// <summary>Gets or sets the action that opens a recent source with its options again. For a server, it asks for the password.</summary>
+    internal Func<RecentSource, Task>? Reconnect { get; set; }
+
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        Added.Dispose();
+        Removed.Dispose();
+    }
+
+    /// <summary>Reports whether a source exists only in memory.</summary>
+    /// <param name="session">Source.</param>
+    /// <returns>Whether closing it discards its tables.</returns>
+    internal static bool IsMemory(IDataSession session) => session is HubSession or NativeSession { File: null };
+
+    /// <summary>Finds an open source.</summary>
+    /// <param name="location">Local path or location text.</param>
+    /// <returns>The source, or null.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal IDataSession? Find(string location) => _items.Find(session => session.Location == location);
+
+    /// <summary>Opens files and folders supplied by the command line, a drop or the operating system.</summary>
+    /// <param name="paths">Local paths.</param>
+    /// <returns>Completion of opening. Failures are published together.</returns>
+    internal async Task OpenPathsAsync(IReadOnlyList<string> paths)
+    {
+        var failures = new List<string>();
+        foreach (var path in paths)
+        {
+            if (shell.Work.Latest.Value.IsError)
+            {
+                // An earlier failure must not be reported again for this path.
+                shell.Work.Report(string.Empty);
+            }
+
+            await OpenPathAsync(path);
+            if (shell.Work.Latest.Value is { IsError: true } failure)
+            {
+                failures.Add($"{Path.GetFileName(path)}: {failure.Text}");
+            }
+        }
+
+        if (failures.Count > 0)
+        {
+            shell.Work.Report(new IOException(string.Join(Environment.NewLine, failures)));
+        }
+    }
+
+    /// <summary>Opens a path, or selects it when it is already open.</summary>
+    /// <param name="path">Local path.</param>
+    /// <returns>The source, or null when it could not be opened.</returns>
+    internal async Task<IDataSession?> OpenPathAsync(string path)
+    {
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        if (Find(full) is { } open)
+        {
+            shell.Explorer.Select(open, null);
+            shell.Work.Report($"{open.Name} is already open.");
+            return open;
+        }
+
+        if (!_opening.Add(full))
+        {
+            return null;
+        }
+
+        try
+        {
+            foreach (var opener in Openers)
+            {
+                if (await opener(full))
+                {
+                    return Find(full);
+                }
+            }
+
+            return await OpenAsync($"Opening {Path.GetFileName(full)}", token => SourceFactory.OpenPathAsync(full, token), new(string.Empty, full));
+        }
+        finally
+        {
+            _ = _opening.Remove(full);
+        }
+    }
+
+    /// <summary>Opens a recent source. The user can forget a file that no longer exists.</summary>
+    /// <param name="recent">Recent source.</param>
+    /// <returns>Completion of opening.</returns>
+    internal async Task OpenRecentAsync(RecentSource recent)
+    {
+        if (recent.IsServer)
+        {
+            await (Reconnect?.Invoke(recent) ?? Task.CompletedTask);
+            return;
+        }
+
+        if (Find(recent.Location) is not null || await Task.Run(() => Path.Exists(recent.Location)))
+        {
+            await (recent.IsReadOnly && Reconnect is { } reconnect ? reconnect(recent) : OpenPathAsync(recent.Location));
+            return;
+        }
+
+        var forget = await shell.Dialogs.ConfirmAsync(
+            $"{recent.Name} was not found",
+            $"{recent.Location} does not exist. It may have been moved, renamed or deleted, or its drive is not connected.",
+            "Remove from list");
+        if (forget)
+        {
+            shell.Settings.Update(current => current.WithoutRecent(recent));
+        }
+    }
+
+    /// <summary>Opens a source while the status bar shows the progress.</summary>
+    /// <param name="activity">Present-tense description.</param>
+    /// <param name="open">Opens the source on a worker thread.</param>
+    /// <param name="recent">Entry for the list of recent sources, or null.</param>
+    /// <returns>The source, or null when it could not be opened.</returns>
+    internal async Task<IDataSession?> OpenAsync(string activity, Func<CancellationToken, Task<IDataSession>> open, RecentSource? recent)
+    {
+        var (succeeded, session) = await shell.Work.RunAsync(activity, open);
+        if (!succeeded)
+        {
+            return null;
+        }
+
+        await AddAsync(session!, recent);
+        return session;
+    }
+
+    /// <summary>Shows an opened source. The application closes it later.</summary>
+    /// <param name="session">Open source.</param>
+    /// <param name="recent">Entry for the list of recent sources, or null.</param>
+    /// <returns>Completion of the first catalog read.</returns>
+    internal async Task AddAsync(IDataSession session, RecentSource? recent)
+    {
+        var page = shell.Pages.Current;
+        _items.Add(session);
+        if (recent is not null)
+        {
+            shell.Settings.Update(current => current.WithRecent(recent));
+        }
+
+        await shell.Explorer.AddAsync(session);
+        if (!_items.Contains(session))
+        {
+            return;
+        }
+
+        // Reading a slow source takes a while, and the user may already type in a page that was opened since then.
+        var isWaiting = ReferenceEquals(page, shell.Pages.Current);
+        Added.OnNext(session);
+        await ShowAsync(session, isWaiting);
+    }
+
+    /// <summary>Closes a source and its pages after asking about unsaved work.</summary>
+    /// <param name="session">Open source.</param>
+    /// <returns>Whether the source was closed.</returns>
+    internal async Task<bool> CloseAsync(IDataSession session)
+    {
+        if (!_items.Contains(session))
+        {
+            return true;
+        }
+
+        if (shell.Work.Reserved(session) is { } running)
+        {
+            shell.Work.Report(new InvalidOperationException($"{session.Name} is in use. Wait until this finishes, or cancel it: {running.Text}."));
+            return false;
+        }
+
+        if (!await shell.Pages.CanCloseAsync(session) || !await CanDiscardAsync(session) || !await CanLeaveAsync(session) || !_items.Remove(session))
+        {
+            return false;
+        }
+
+        var problem = await WorkTracker.TryAsync(() => shell.Pages.RemoveAsync(session));
+        shell.Explorer.Remove(session);
+        Removed.OnNext(session);
+        problem = await WorkTracker.TryAsync(() => LeaveAsync(session)) ?? problem;
+        _ = await shell.Work.RunAsync($"Closing {session.Name}", async _ =>
+        {
+            await EndAsync(session).ConfigureAwait(false);
+            return true;
+        });
+        if (problem is not null)
+        {
+            // Closing succeeded, which would have removed an earlier message.
+            shell.Work.Report(problem);
+        }
+
+        return true;
+    }
+
+    /// <summary>Asks before a source closes that others use, or whose tables would be lost.</summary>
+    /// <param name="session">Source.</param>
+    /// <returns>Whether it can close.</returns>
+    internal async Task<bool> CanDiscardAsync(IDataSession session)
+    {
+        foreach (var guard in Guards)
+        {
+            if (!await guard(session))
+            {
+                return false;
+            }
+        }
+
+        var isMissing = await Task.Run(() => IsMissing(session));
+        if ((!isMissing && !IsMemory(session)) || !await Task.Run(() => HasTablesAsync(session)))
+        {
+            return true;
+        }
+
+        return await shell.Dialogs.ConfirmAsync(
+            $"Discard {session.Name}?",
+            isMissing
+                ? $"The file of {session.Name} was moved, renamed or deleted, or its drive is not connected. The tables are lost when the database closes. Back it up first if you need them."
+                : $"{session.Name} exists only in memory. Its tables are lost when it closes. Export them first if you need them.",
+            $"Discard {session.Name}",
+            true);
+    }
+
+    /// <summary>Closes every source without asking, which happens when the application ends.</summary>
+    /// <returns>Completion of closing.</returns>
+    internal async Task CloseAllAsync()
+    {
+        // A source that finishes opening meanwhile is added to the list and closed as well.
+        while (_items is [var session, ..])
+        {
+            _items.RemoveAt(0);
+            Removed.OnNext(session);
+            if (await WorkTracker.TryAsync(() => Task.Run(() => EndAsync(session))) is { } problem)
+            {
+                shell.Work.Report(problem);
+            }
+        }
+    }
+
+    /// <summary>Reports whether the file of a database is gone while the database is open.</summary>
+    /// <param name="session">Source.</param>
+    /// <returns>Whether only the memory still has its tables. The original of a private copy is somewhere else.</returns>
+    private static bool IsMissing(IDataSession session) => session is NativeSession { File: not null, IsCopy: false, Store.Path: { } path } && !File.Exists(path);
+
+    /// <summary>Reports whether a database holds anything that could be lost.</summary>
+    /// <param name="session">Database whose only copy is in memory.</param>
+    /// <returns>Whether a schema has an entry.</returns>
+    private static async Task<bool> HasTablesAsync(IDataSession session)
+    {
+        if (session is HubSession hub)
+        {
+            return hub.OwnTables.Count != 0;
+        }
+
+        await foreach (var schema in session.BrowseAsync(null, CancellationToken.None).ConfigureAwait(false))
+        {
+            await foreach (var entry in session.BrowseAsync(schema, CancellationToken.None).ConfigureAwait(false))
+            {
+                if (entry.Kind is not CatalogKind.Folder || await session.BrowseAsync(entry, CancellationToken.None).AnyAsync().ConfigureAwait(false))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Asks the other sources whether a source can close.</summary>
+    /// <param name="session">Source that is about to close.</param>
+    /// <returns>Whether all of them agree.</returns>
+    private async Task<bool> CanLeaveAsync(IDataSession session)
+    {
+        foreach (var question in Closing)
+        {
+            if (!await question(session))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Ends the use of a source by other sources. An action that fails does not stop the others.</summary>
+    /// <param name="session">Source that closes.</param>
+    /// <returns>Completion of every action.</returns>
+    private async Task LeaveAsync(IDataSession session)
+    {
+        Exception? problem = null;
+        foreach (var action in Leaving)
+        {
+            problem = await WorkTracker.TryAsync(() => action(session)) ?? problem;
+        }
+
+        if (problem is not null)
+        {
+            ExceptionDispatchInfo.Throw(problem);
+        }
+    }
+
+    /// <summary>Ends the work of features, then closes a source, also when some of that work fails.</summary>
+    /// <param name="session">Source.</param>
+    /// <returns>Completion of closing.</returns>
+    private async Task EndAsync(IDataSession session)
+    {
+        Exception? problem = null;
+        foreach (var ending in Endings)
+        {
+            problem = await WorkTracker.TryAsync(() => ending(session)).ConfigureAwait(false) ?? problem;
+        }
+
+        problem = await WorkTracker.TryAsync(() => session.DisposeAsync().AsTask()).ConfigureAwait(false) ?? problem;
+        MemoryTrim.Shared.AfterClosing();
+        if (problem is not null)
+        {
+            ExceptionDispatchInfo.Throw(problem);
+        }
+    }
+
+    /// <summary>Shows what a new source contains: its only table, the page chosen by a feature, or its tables in the explorer.</summary>
+    /// <param name="session">Open source.</param>
+    /// <param name="movesKeyboard">Whether the keyboard moves to the tables, because the user did not start with something else.</param>
+    /// <returns>Completion of the page.</returns>
+    private Task ShowAsync(IDataSession session, bool movesKeyboard)
+    {
+        if (shell.Explorer.OnlyRelation(session) is { Item: { } relation })
+        {
+            return shell.OpenAsync(session, relation);
+        }
+
+        var target = new CommandTarget(shell, session, null, shell.Pages.Current);
+        if (shell.Commands.First(CommandPlaces.Opened, target) is { } command)
+        {
+            return shell.Commands.RunAsync(command, target);
+        }
+
+        if (movesKeyboard)
+        {
+            shell.ShowExplorer?.Invoke();
+        }
+
+        return Task.CompletedTask;
+    }
+}

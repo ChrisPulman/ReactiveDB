@@ -20,11 +20,22 @@ internal sealed record RowShape(string[] Names, Type[] Types, IAsyncEnumerable<o
     /// <summary>Largest unscaled magnitude that a decimal can hold.</summary>
     private static readonly BigInteger MaximumDecimal = new(decimal.MaxValue);
 
+    /// <summary>Gets a function that finds the number of a row in its file from its position in <see cref="Rows"/>, for rows that follow left out ones.</summary>
+    internal Func<long, long> NumberOf { get; init; } = static position => position;
+
     /// <summary>Samples a stream, fixes its schema and keeps the remainder lazy.</summary>
     /// <param name="source">Single-use source.</param>
     /// <param name="cancellationToken">Stops sampling and the returned stream.</param>
     /// <returns>The typed stream. Enumerate it once to release the source.</returns>
-    internal static async Task<RowShape> InferAsync(ResultSet source, CancellationToken cancellationToken)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Task<RowShape> InferAsync(ResultSet source, CancellationToken cancellationToken) => InferAsync(source, false, cancellationToken);
+
+    /// <summary>Samples a stream, fixes its schema and keeps the remainder lazy.</summary>
+    /// <param name="source">Single-use source.</param>
+    /// <param name="keepValues">Whether values stay as they are, because the destination converts them to types that were chosen by the user.</param>
+    /// <param name="cancellationToken">Stops sampling and the returned stream.</param>
+    /// <returns>The stream with its inferred types. Enumerate it once to release the source.</returns>
+    internal static async Task<RowShape> InferAsync(ResultSet source, bool keepValues, CancellationToken cancellationToken)
     {
         var cursor = source.Rows.GetAsyncEnumerator(cancellationToken);
         var sample = new List<object?[]>();
@@ -48,7 +59,7 @@ internal sealed record RowShape(string[] Names, Type[] Types, IAsyncEnumerable<o
             types[column] = Infer(sample, column);
         }
 
-        return new(names, types, ReadAsync(sample, cursor, names, types, cancellationToken));
+        return new(names, types, ReadAsync(sample, cursor, names, keepValues ? null : types, cancellationToken));
     }
 
     /// <summary>Converts file format scalars to ordinary CLR values.</summary>
@@ -64,18 +75,37 @@ internal sealed record RowShape(string[] Names, Type[] Types, IAsyncEnumerable<o
         _ => value,
     };
 
+    /// <summary>Selects and orders columns by name.</summary>
+    /// <param name="names">Column names.</param>
+    /// <returns>The stream with only these columns.</returns>
+    /// <exception cref="ArgumentException">A column does not exist.</exception>
+    internal RowShape Select(IReadOnlyList<string> names)
+    {
+        var ordinals = new int[names.Count];
+        var types = new Type[names.Count];
+        for (var index = 0; index < ordinals.Length; index++)
+        {
+            var ordinal = Array.FindIndex(Names, name => name.Equals(names[index], StringComparison.OrdinalIgnoreCase));
+            ordinals[index] = ordinal < 0 ? throw new ArgumentException($"The source has no column '{names[index]}'.", nameof(names)) : ordinal;
+            types[index] = Types[ordinal];
+        }
+
+        var rows = Rows.Select(row => Array.ConvertAll(ordinals, ordinal => ordinal < row.Length ? row[ordinal] : null));
+        return new([.. names], types, rows);
+    }
+
     /// <summary>Replays the sample, then streams the remaining rows.</summary>
     /// <param name="sample">Buffered rows.</param>
     /// <param name="cursor">Open source cursor.</param>
     /// <param name="names">Column names used in errors.</param>
-    /// <param name="types">Destination types.</param>
+    /// <param name="types">Destination types, or null to keep the values.</param>
     /// <param name="cancellationToken">Stops enumeration.</param>
     /// <returns>Converted rows.</returns>
     private static async IAsyncEnumerable<object?[]> ReadAsync(
         List<object?[]> sample,
         IAsyncEnumerator<object?[]> cursor,
         string[] names,
-        Type[] types,
+        Type[]? types,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         await using var owned = cursor.ConfigureAwait(false);
@@ -168,15 +198,20 @@ internal sealed record RowShape(string[] Names, Type[] Types, IAsyncEnumerable<o
     /// <summary>Converts one row to the fixed schema.</summary>
     /// <param name="row">Source values.</param>
     /// <param name="names">Column names.</param>
-    /// <param name="types">Destination types.</param>
+    /// <param name="types">Destination types, or null to keep the values.</param>
     /// <param name="number">One-based row number.</param>
     /// <returns>Typed values.</returns>
     /// <exception cref="FormatException">A value does not fit the inferred type, or a column appeared after sampling.</exception>
-    private static object?[] Convert(object?[] row, string[] names, Type[] types, long number)
+    private static object?[] Convert(object?[] row, string[] names, Type[]? types, long number)
     {
-        if (row.Length > types.Length)
+        if (row.Length > names.Length)
         {
             throw new FormatException($"Row {number:N0} introduces a column that was absent from the first {SampleRows:N0} rows.");
+        }
+
+        if (types is null)
+        {
+            return Array.ConvertAll(row, Normalize);
         }
 
         var result = new object?[types.Length];

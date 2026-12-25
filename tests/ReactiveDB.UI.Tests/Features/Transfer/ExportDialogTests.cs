@@ -1,0 +1,173 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using Avalonia.Input;
+using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Transfer;
+using ReactiveDB.UI.Features.Queries;
+using ReactiveDB.UI.Features.Transfer;
+using ReactiveDB.UI.Shell;
+using ReactiveDB.UI.State;
+using ReactiveDB.UI.Tests.Views;
+using ReactiveDB.UI.Views;
+
+namespace ReactiveDB.UI.Tests.Features.Transfer;
+
+/// <summary>Checks the export forms with the keyboard.</summary>
+public sealed class ExportDialogTests
+{
+    /// <summary>Table of the sample.</summary>
+    private const string Stores = "stores";
+
+    /// <summary>Accessible name of the destination.</summary>
+    private const string SaveTo = "Save to";
+
+    /// <summary>Accessible name of the format.</summary>
+    private const string Format = "Format";
+
+    /// <summary>Button that starts the export.</summary>
+    private const string Export = "Export";
+
+    /// <summary>Title of the last dialog.</summary>
+    private const string Finished = "Export finished";
+
+    /// <summary>Widths and heights that the forms support.</summary>
+    private static readonly (double Width, double Height)[] Sizes = [(640, 420), (1024, 700), (1920, 1080)];
+
+    /// <summary>Exports a table that has no page, first refusing and then replacing an existing file.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task TableIsExported() => Interface.RunAsync(static async view =>
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File("stores.csv");
+        await File.WriteAllTextAsync(path, "old");
+        var target = await OpenSampleAsync(view);
+        var command = view.Shell.Commands.RunAsync(CommandIds.Export, target);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, "Export stores"));
+        FormKeys.Choose(view, Format, "TSV");
+        FormKeys.Choose(view, Format, "CSV");
+        await Assert.That(FormKeys.Shows(view, "Character between fields")).IsTrue();
+        FormKeys.Enter(view, SaveTo, Stores);
+        Interface.Click(view.Shell.Dialogs, Export);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, "Enter the full path, such as "));
+        FormKeys.Enter(view, SaveTo, Path.Combine(directory.Path, Stores));
+        FormKeys.Enter(view, "Character between fields", ";");
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, "already exists"));
+        await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo("old");
+        FormKeys.Toggle(view, "Replace existing files");
+        Interface.Click(view.Shell.Dialogs, Export);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, Finished));
+        await Assert.That(FormKeys.Shows(view, path)).IsTrue();
+        Interface.Click(view.Shell.Dialogs, "Copy path");
+        Interface.Press(view, PhysicalKey.Escape);
+        await command;
+        await Assert.That((await File.ReadAllLinesAsync(path))[0]).StartsWith("id;");
+        await Assert.That(view.Shell.Work.Latest.Value.Text).IsEqualTo("Copied the path");
+        await Assert.That(view.Shell.Settings.State.Value.TransferFolder).IsEqualTo(directory.Path);
+    });
+
+    /// <summary>Forgets the latest folder when it was removed, because an export would create it again without a word.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RemovedFolderIsNotSuggested() => Interface.RunAsync(static async view =>
+    {
+        using var directory = new TemporaryDirectory();
+        var target = await OpenSampleAsync(view);
+        view.Shell.Settings.Update(settings => settings with { TransferFolder = directory.Path });
+        await Assert.That(ExportForm.Folder(view.Shell, target.Source!)).IsEqualTo(directory.Path);
+        view.Shell.Settings.Update(settings => settings with { TransferFolder = directory.File("removed") });
+        await Assert.That(ExportForm.Folder(view.Shell, target.Source!)).IsEqualTo(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+    });
+
+    /// <summary>Exports complete results without running the query again, which would add a second value to the sequence.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task CompleteResultIsNotRunAgain() => Interface.RunAsync(static async view =>
+    {
+        using var directory = new TemporaryDirectory();
+        var target = await OpenSampleAsync(view);
+        view.Shell.OpenEditor!(target.Source, "SELECT random() AS value", null);
+        var query = Interface.Find<QueryView>(view);
+        Interface.Press(view, PhysicalKey.F5);
+        await Interface.UntilAsync(() => query.Current is { Phase.Value: RunPhase.Completed });
+        var page = (QueryPage)view.Shell.Pages.Current!;
+        await Assert.That(page.Offer!.IsComplete).IsTrue();
+        var shown = CellText.Format(page.Offer.Rows!.Row(0)![0]);
+        Interface.Press(view, PhysicalKey.E, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, Format));
+        await Assert.That(FormKeys.Shows(view, "runs the query again")).IsFalse();
+        var path = directory.File("one.csv");
+        FormKeys.Enter(view, SaveTo, path);
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, Finished));
+        await Assert.That((await File.ReadAllLinesAsync(path))[1]).IsEqualTo(shown);
+        Interface.Press(view, PhysicalKey.Escape);
+    });
+
+    /// <summary>Recognizes that a page shows a whole table, whose declared types and changes then apply, and that other queries do not.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task WholeTablesAreRecognized() => Interface.RunAsync(static async view =>
+    {
+        var target = await OpenSampleAsync(view);
+        await view.Shell.Commands.RunAsync("query-rows", target);
+        var page = (QueryPage)view.Shell.Pages.Current!;
+        await Interface.UntilAsync(() => page.Offer!.IsComplete);
+        await Assert.That(TransferSource.IsWhole(page.Offer!)).IsTrue();
+        await Assert.That(CompareInput.From(page.Offer!).Item).IsEqualTo(target.Item);
+        await Assert.That(TransferSource.IsWhole(page.Offer! with { Sql = $"{page.Offer!.Sql} LIMIT 1" })).IsFalse();
+    });
+
+    /// <summary>Exports several tables as one workbook and as a folder of files, at every size.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task TablesAreExported() => Interface.RunAsync(static async view =>
+    {
+        using var directory = new TemporaryDirectory();
+        var target = await OpenSampleAsync(view) with { Item = null };
+        var command = view.Shell.Commands.RunAsync("export-tables", target);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, "sales_by_store"));
+        FormKeys.Choose(view, Format, "Excel");
+        foreach (var (width, height) in Sizes)
+        {
+            Interface.Resize(view, width, height);
+            await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
+        }
+
+        FormKeys.Enter(view, "Folder", directory.Path);
+        Interface.Click(view.Shell.Dialogs, Export);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, Finished));
+        Interface.Press(view, PhysicalKey.Escape);
+        await command;
+        await Assert.That(Directory.GetFiles(directory.Path, "*.xlsx").Length).IsEqualTo(1);
+        command = view.Shell.Commands.RunAsync("export-tables", target);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, "sales_by_store"));
+        FormKeys.Choose(view, Format, "Parquet");
+        FormKeys.Enter(view, "Folder", directory.File("all"));
+        Interface.Click(view.Shell.Dialogs, Export);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, Finished));
+        Interface.Press(view, PhysicalKey.Escape);
+        await command;
+        await Assert.That(File.Exists(Path.Combine(directory.File("all"), "sales_by_store.parquet"))).IsTrue();
+    });
+
+    /// <summary>Opens the sample and gets one of its tables.</summary>
+    /// <param name="view">Main view.</param>
+    /// <returns>The table with the stores.</returns>
+    private static async Task<CommandTarget> OpenSampleAsync(MainView view)
+    {
+        var shell = view.Shell;
+        await shell.Commands.RunAsync(CommandIds.Sample);
+        await Interface.UntilAsync(() => shell.Explorer.Nodes.Count > 1);
+        var session = shell.Sources.Items[0];
+        return new(shell, session, shell.Explorer.FindTable(session, Stores));
+    }
+}

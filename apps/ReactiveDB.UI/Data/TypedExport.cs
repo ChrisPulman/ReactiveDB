@@ -2,178 +2,267 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Runtime.CompilerServices;
+using System.Numerics;
 using System.Text;
 using System.Text.Json;
+using ReactiveDB.UI.Data.Editing;
+using ReactiveDB.UI.Data.Transfer;
 
 namespace ReactiveDB.UI.Data;
 
-/// <summary>Writes results to formats that require a schema, using types inferred from the first rows.</summary>
+/// <summary>Writes rows to formats that store the type of every column.</summary>
 internal static class TypedExport
 {
-    /// <summary>Avro records in each block.</summary>
+    /// <summary>Records in an Avro block.</summary>
     private const int AvroBlock = 1000;
 
-    /// <summary>Types stored by the Parquet writer.</summary>
-    private static readonly HashSet<Type> ParquetTypes =
-        [typeof(bool), typeof(int), typeof(long), typeof(double), typeof(string), typeof(byte[]), typeof(Guid), typeof(DateOnly)];
+    /// <summary>Rows in an ORC stripe.</summary>
+    private const int OrcStripe = 10_000;
 
-    /// <summary>Types stored by the Arrow writer.</summary>
-    private static readonly HashSet<Type> ArrowTypes =
-    [
-        typeof(bool), typeof(int), typeof(long), typeof(double), typeof(string), typeof(byte[]), typeof(DateOnly), typeof(TimeOnly), typeof(DateTime),
-        typeof(DateTimeOffset),
-    ];
+    /// <summary>Most columns of an ORC file.</summary>
+    private const int OrcColumns = 1024;
 
-    /// <summary>Avro primitive names.</summary>
-    private static readonly Dictionary<Type, string> AvroTypes = new()
-    {
-        [typeof(bool)] = "boolean",
-        [typeof(int)] = "int",
-        [typeof(long)] = "long",
-        [typeof(double)] = "double",
-        [typeof(string)] = "string",
-        [typeof(byte[])] = "bytes",
-    };
+    /// <summary>Nanoseconds in a tick.</summary>
+    private const int TickNanoseconds = 100;
+
+    /// <summary>Start of the ORC calendar.</summary>
+    private static readonly DateTime OrcEpoch = new(2015, 1, 1, 0, 0, 0, DateTimeKind.Unspecified);
 
     /// <summary>Writes a Parquet file.</summary>
-    /// <param name="rows">Results.</param>
+    /// <param name="tables">One table.</param>
+    /// <param name="options">Options of the file.</param>
     /// <param name="stream">Destination.</param>
-    /// <param name="cancellationToken">Stops writing.</param>
-    /// <returns>Completion of writing.</returns>
-    internal static async Task ParquetAsync(ResultSet rows, Stream stream, CancellationToken cancellationToken)
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>No remark.</returns>
+    internal static async Task<string?> ParquetAsync(IReadOnlyList<TransferRows> tables, ExportOptions options, Stream stream, CancellationToken cancellationToken)
     {
-        var shape = await ShapeAsync(rows, ParquetTypes.Contains, cancellationToken).ConfigureAwait(false);
-        _ = await Parquet.WriteAsync(NamedAsync(shape, shape.Names, cancellationToken), Schema(shape), stream, ParquetCompression.Snappy, cancellationToken)
-            .ConfigureAwait(false);
+        var rows = tables[0];
+        var formats = StoredRows.Formats(rows, options);
+        var fields = new ParquetField[formats.Length];
+        for (var index = 0; index < fields.Length; index++)
+        {
+            fields[index] = Field(rows.Columns[index].Name, formats[index]);
+        }
+
+        var settings = new ParquetWriteOptions { Compression = options.ParquetCodec, RowGroupSize = options.GroupRows, DictionaryEncoding = true };
+        _ = await Parquet.WriteFieldsAsync(StoredRows.NamedAsync(rows, formats, ParquetValue, cancellationToken), fields, stream, settings, cancellationToken).ConfigureAwait(false);
+        return null;
     }
 
-    /// <summary>Writes an Arrow IPC file.</summary>
-    /// <param name="rows">Results.</param>
+    /// <summary>Writes an Arrow IPC file. The format has no identifiers, which become text.</summary>
+    /// <param name="tables">One table.</param>
+    /// <param name="options">Options of the file.</param>
     /// <param name="stream">Destination.</param>
-    /// <param name="cancellationToken">Stops writing.</param>
-    /// <returns>Completion of writing.</returns>
-    internal static async Task ArrowAsync(ResultSet rows, Stream stream, CancellationToken cancellationToken)
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>No remark.</returns>
+    internal static async Task<string?> ArrowAsync(IReadOnlyList<TransferRows> tables, ExportOptions options, Stream stream, CancellationToken cancellationToken)
     {
-        var shape = await ShapeAsync(rows, ArrowTypes.Contains, cancellationToken).ConfigureAwait(false);
-        _ = await ArrowIpc.WriteFileAsync(NamedAsync(shape, shape.Names, cancellationToken), Schema(shape), stream, cancellationToken).ConfigureAwait(false);
+        var rows = tables[0];
+        var formats = StoredRows.Formats(rows, options, ValueKind.Identifier);
+        var schema = new OrderedDictionary<string, Type>(formats.Length, StringComparer.Ordinal);
+        var numbers = new Dictionary<string, ArrowDecimalType>(StringComparer.Ordinal);
+        for (var index = 0; index < formats.Length; index++)
+        {
+            var (name, format) = (rows.Columns[index].Name, formats[index]);
+            schema.Add(name, format.Kind is ValueKind.Number ? typeof(ArrowDecimalValue) : format.Storage);
+            if (format.Kind is ValueKind.Number)
+            {
+                numbers.Add(name, new(format.Precision, format.Scale));
+            }
+        }
+
+        var records = StoredRows.NamedAsync(rows, formats, ArrowValue, cancellationToken);
+        _ = options.ArrowCodec switch
+        {
+            ArrowIpcCompression.Lz4 => await ArrowIpc.WriteLz4FileAsync(records, schema, numbers, stream, cancellationToken).ConfigureAwait(false),
+            ArrowIpcCompression.Zstandard => await ArrowIpc.WriteZstdFileAsync(records, schema, numbers, stream, cancellationToken).ConfigureAwait(false),
+            _ => await ArrowIpc.WriteFileAsync(records, schema, numbers, stream, cancellationToken).ConfigureAwait(false),
+        };
+        return null;
     }
 
-    /// <summary>Writes an Avro container whose fields are all nullable.</summary>
-    /// <param name="rows">Results.</param>
+    /// <summary>Writes an Avro container whose fields can all be missing.</summary>
+    /// <param name="tables">One table.</param>
+    /// <param name="options">Options of the file.</param>
     /// <param name="stream">Destination.</param>
-    /// <param name="cancellationToken">Stops writing.</param>
-    /// <returns>Completion of writing.</returns>
-    internal static async Task AvroAsync(ResultSet rows, Stream stream, CancellationToken cancellationToken)
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>No remark.</returns>
+    internal static async Task<string?> AvroAsync(IReadOnlyList<TransferRows> tables, ExportOptions options, Stream stream, CancellationToken cancellationToken)
     {
-        var shape = await ShapeAsync(rows, AvroTypes.ContainsKey, cancellationToken).ConfigureAwait(false);
-        var names = SqlName.SimpleAll(shape.Names);
-        var fields = new StringBuilder("""{"type":"record","name":"Row","fields":[""");
+        var formats = StoredRows.Formats(tables[0], options);
+        var names = SqlName.SimpleAll(tables[0].Names);
+        var schema = new StringBuilder("""{"type":"record","name":"Row","fields":[""");
         for (var index = 0; index < names.Length; index++)
         {
-            _ = fields.Append(index == 0 ? string.Empty : ",")
-                .Append("""{"name":""").Append('"').Append(JsonEncodedText.Encode(names[index])).Append('"')
-                .Append(""","type":["null",""").Append('"').Append(AvroTypes[shape.Types[index]]).Append("\"]}");
+            _ = schema.Append(index == 0 ? string.Empty : ",").Append("""{"name":""").Append('"').Append(JsonEncodedText.Encode(names[index])).Append('"')
+                .Append(""","type":["null",""").Append(AvroType(formats[index])).Append("]}");
         }
 
-        var schema = fields.Append("]}").ToString();
-        await AvroFile.WriteAsync(stream, schema, NamedAsync(shape, names, cancellationToken), AvroCodec.Deflate, AvroBlock, cancellationToken).ConfigureAwait(false);
+        // The restart after a row that does not fit finds its column by position, so the names can differ from the source.
+        var columns = new TransferColumn[names.Length];
+        for (var index = 0; index < columns.Length; index++)
+        {
+            columns[index] = tables[0].Columns[index] with { Name = names[index] };
+        }
+
+        var records = StoredRows.NamedAsync(tables[0] with { Columns = columns }, formats, AvroValue, cancellationToken);
+        await AvroFile.WriteLogicalAsync(stream, schema.Append("]}").ToString(), records, options.AvroCodec, AvroBlock, cancellationToken).ConfigureAwait(false);
+        return null;
     }
 
-    /// <summary>Writes a worksheet with a header.</summary>
-    /// <param name="rows">Results.</param>
+    /// <summary>Writes an ORC file. Times and identifiers become text, because the format has no such types.</summary>
+    /// <param name="tables">One table.</param>
+    /// <param name="options">Options of the file.</param>
     /// <param name="stream">Destination.</param>
-    /// <param name="cancellationToken">Stops writing.</param>
-    /// <returns>Completion of writing.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static Task ExcelAsync(ResultSet rows, Stream stream, CancellationToken cancellationToken) =>
-        ExcelWorkbook.WriteAsync(stream, ExcelRowsAsync(rows, cancellationToken), "Results", cancellationToken);
-
-    /// <summary>Infers a schema, storing types that the format lacks as text.</summary>
-    /// <param name="rows">Results.</param>
-    /// <param name="supported">Format support test.</param>
-    /// <param name="cancellationToken">Stops sampling.</param>
-    /// <returns>Rows matching the schema.</returns>
-    /// <exception cref="InvalidOperationException">The result has no columns.</exception>
-    private static async Task<RowShape> ShapeAsync(ResultSet rows, Predicate<Type> supported, CancellationToken cancellationToken)
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>No remark.</returns>
+    /// <exception cref="InvalidOperationException">The rows have too many columns.</exception>
+    internal static async Task<string?> OrcAsync(IReadOnlyList<TransferRows> tables, ExportOptions options, Stream stream, CancellationToken cancellationToken)
     {
-        var shape = await RowShape.InferAsync(rows, cancellationToken).ConfigureAwait(false);
-        if (shape.Names.Length == 0)
+        var rows = tables[0];
+        var formats = StoredRows.Formats(rows, options, ValueKind.Time, ValueKind.Identifier);
+        if (formats.Length > OrcColumns)
         {
-            throw new InvalidOperationException("The result is empty, so its columns are unknown. Export CSV or JSON instead.");
+            throw new InvalidOperationException($"'{rows.Name}' has {formats.Length:N0} columns, but an ORC file holds at most {OrcColumns:N0}. Choose fewer columns or another format.");
         }
 
-        for (var index = 0; index < shape.Types.Length; index++)
+        var columns = new OrcColumn[formats.Length];
+        for (var index = 0; index < columns.Length; index++)
         {
-            // The array is shared with the lazy rows, so the converter also produces text for this column.
-            shape.Types[index] = supported(shape.Types[index]) ? shape.Types[index] : typeof(string);
+            var format = formats[index];
+            columns[index] = format.Kind is ValueKind.Number
+                ? new(rows.Columns[index].Name, OrcColumnKind.Decimal) { Precision = format.Precision, Scale = format.Scale }
+                : new(rows.Columns[index].Name, OrcKind(format));
         }
 
-        return shape;
+        var settings = new OrcWriteOptions { Compression = options.OrcCodec, StripeRows = OrcStripe };
+        await OrcFile.WriteAsync(stream, columns, StoredRows.ReadAsync(rows, formats, OrcValue, cancellationToken), settings, cancellationToken).ConfigureAwait(false);
+        return null;
     }
 
-    /// <summary>Creates an ordered format schema.</summary>
-    /// <param name="shape">Inferred columns.</param>
-    /// <returns>Names and types.</returns>
-    private static OrderedDictionary<string, Type> Schema(RowShape shape)
+    /// <summary>Declares a Parquet field.</summary>
+    /// <param name="name">Name.</param>
+    /// <param name="format">Form.</param>
+    /// <returns>Field that can be missing.</returns>
+    private static ParquetField Field(string name, ColumnFormat format) => format.Kind switch
     {
-        var schema = new OrderedDictionary<string, Type>(shape.Names.Length, StringComparer.Ordinal);
-        for (var index = 0; index < shape.Names.Length; index++)
-        {
-            schema.Add(shape.Names[index], shape.Types[index]);
-        }
-
-        return schema;
-    }
-
-    /// <summary>Names typed rows for a format writer.</summary>
-    /// <param name="shape">Typed rows.</param>
-    /// <param name="names">Destination names.</param>
-    /// <param name="cancellationToken">Stops enumeration.</param>
-    /// <returns>Named rows.</returns>
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> NamedAsync(
-        RowShape shape,
-        string[] names,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        await foreach (var row in shape.Rows.WithCancellation(cancellationToken).ConfigureAwait(false))
-        {
-            var values = new Dictionary<string, object?>(names.Length, StringComparer.Ordinal);
-            for (var index = 0; index < names.Length; index++)
-            {
-                values.Add(names[index], row[index]);
-            }
-
-            yield return values;
-        }
-    }
-
-    /// <summary>Prepares worksheet cells.</summary>
-    /// <param name="rows">Results.</param>
-    /// <param name="cancellationToken">Stops enumeration.</param>
-    /// <returns>A header and data rows.</returns>
-    private static async IAsyncEnumerable<object?[]> ExcelRowsAsync(ResultSet rows, [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        var started = false;
-        await foreach (var row in rows.Rows.WithCancellation(cancellationToken).ConfigureAwait(false))
-        {
-            if (!started)
-            {
-                started = true;
-                yield return Array.ConvertAll<string, object?>(rows.Columns.Current, static name => name);
-            }
-
-            yield return Array.ConvertAll(row, ExcelCell);
-        }
-    }
-
-    /// <summary>Keeps values with a native worksheet form and formats the rest.</summary>
-    /// <param name="value">Stored value.</param>
-    /// <returns>The cell value.</returns>
-    private static object? ExcelCell(object? value) => RowShape.Normalize(value) switch
-    {
-        null => null,
-        var native and (bool or int or long or double or decimal or DateTime) => native,
-        var other => CellText.Format(other),
+        ValueKind.Number => ParquetField.Decimal(name, format.Precision, format.Scale),
+        ValueKind.Time => ParquetField.Time(name, ParquetTimeUnit.Microseconds),
+        ValueKind.Timestamp => ParquetField.Timestamp(name, ParquetTimeUnit.Microseconds, false),
+        ValueKind.Instant => ParquetField.Timestamp(name, ParquetTimeUnit.Microseconds, true),
+        _ => ParquetField.Scalar(name, format.Storage),
     };
+
+    /// <summary>Shortens times to microseconds, which are the most that files store.</summary>
+    /// <param name="value">Converted value.</param>
+    /// <param name="format">Form.</param>
+    /// <returns>Value for Parquet.</returns>
+    private static object ParquetValue(object value, ColumnFormat format) => value switch
+    {
+        DateTime time => new DateTime(Microseconds(time.Ticks), DateTimeKind.Unspecified),
+        DateTimeOffset instant => new DateTimeOffset(Microseconds(instant.UtcTicks), TimeSpan.Zero),
+        TimeOnly time => new TimeOnly(Microseconds(time.Ticks)),
+        string text when format.Kind is ValueKind.Number => ExactDecimal.Parse(text),
+        _ => value,
+    };
+
+    /// <summary>Creates the values that the Arrow writer expects.</summary>
+    /// <param name="value">Converted value.</param>
+    /// <param name="format">Form.</param>
+    /// <returns>Value.</returns>
+    private static object ArrowValue(object value, ColumnFormat format) => format.Kind is ValueKind.Number
+        ? new ArrowDecimalValue(Unscaled(value, format.Scale), format.Scale)
+        : ParquetValue(value, format);
+
+    /// <summary>Removes the digits below a microsecond.</summary>
+    /// <param name="ticks">Ticks.</param>
+    /// <returns>Ticks of whole microseconds.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static long Microseconds(long ticks) => ticks - (ticks % TimeSpan.TicksPerMicrosecond);
+
+    /// <summary>Writes an Avro type.</summary>
+    /// <param name="format">Form.</param>
+    /// <returns>JSON.</returns>
+    private static string AvroType(ColumnFormat format) => format.Kind switch
+    {
+        ValueKind.Boolean => "\"boolean\"",
+        ValueKind.Integer => format.Storage == typeof(int) ? "\"int\"" : "\"long\"",
+        ValueKind.Real => "\"double\"",
+        ValueKind.Binary => "\"bytes\"",
+        ValueKind.Number => $$"""{"type":"bytes","logicalType":"decimal","precision":{{format.Precision}},"scale":{{format.Scale}}}""",
+        ValueKind.Identifier => """{"type":"string","logicalType":"uuid"}""",
+        ValueKind.Date => """{"type":"int","logicalType":"date"}""",
+        ValueKind.Time => """{"type":"long","logicalType":"time-micros"}""",
+        ValueKind.Timestamp => """{"type":"long","logicalType":"local-timestamp-micros"}""",
+        ValueKind.Instant => """{"type":"long","logicalType":"timestamp-micros"}""",
+        _ => "\"string\"",
+    };
+
+    /// <summary>Creates the values that the Avro writer expects.</summary>
+    /// <param name="value">Converted value.</param>
+    /// <param name="format">Form.</param>
+    /// <returns>Value.</returns>
+    private static object AvroValue(object value, ColumnFormat format) => value switch
+    {
+        _ when format.Kind is ValueKind.Number => new AvroDecimal(Unscaled(value, format.Scale), format.Scale),
+        DateTimeOffset instant => new DateTime(Microseconds(instant.UtcTicks), DateTimeKind.Utc),
+        _ => ParquetValue(value, format),
+    };
+
+    /// <summary>Selects the ORC type of a form.</summary>
+    /// <param name="format">Form.</param>
+    /// <returns>Type.</returns>
+    private static OrcColumnKind OrcKind(ColumnFormat format) => format.Kind switch
+    {
+        ValueKind.Boolean => OrcColumnKind.Boolean,
+        ValueKind.Integer => format.Storage == typeof(int) ? OrcColumnKind.Int : OrcColumnKind.Long,
+        ValueKind.Real => OrcColumnKind.Double,
+        ValueKind.Binary => OrcColumnKind.Binary,
+        ValueKind.Date => OrcColumnKind.Date,
+        ValueKind.Timestamp => OrcColumnKind.Timestamp,
+        ValueKind.Instant => OrcColumnKind.TimestampInstant,
+        _ => OrcColumnKind.String,
+    };
+
+    /// <summary>Creates the values that the ORC writer expects.</summary>
+    /// <param name="value">Converted value.</param>
+    /// <param name="format">Form.</param>
+    /// <returns>Value.</returns>
+    private static object OrcValue(object value, ColumnFormat format) => value switch
+    {
+        _ when format.Kind is ValueKind.Number => new OrcDecimal(Unscaled(value, format.Scale), format.Scale),
+        DateTime time => OrcTime(time.Ticks, false),
+        DateTimeOffset instant => OrcTime(instant.UtcTicks, true),
+        _ => value,
+    };
+
+    /// <summary>Creates an ORC time.</summary>
+    /// <param name="ticks">Ticks.</param>
+    /// <param name="isInstant">Whether the value is a point in time.</param>
+    /// <returns>Time.</returns>
+    private static OrcTimestamp OrcTime(long ticks, bool isInstant)
+    {
+        var (seconds, rest) = Math.DivRem(ticks - OrcEpoch.Ticks, TimeSpan.TicksPerSecond);
+        if (rest < 0)
+        {
+            seconds--;
+            rest += TimeSpan.TicksPerSecond;
+        }
+
+        return new(seconds, (int)rest * TickNanoseconds, isInstant, isInstant ? null : "UTC");
+    }
+
+    /// <summary>Gets an exact number without its decimal point.</summary>
+    /// <param name="value">Number, or its text when it has more digits than a decimal.</param>
+    /// <param name="scale">Digits after the decimal point.</param>
+    /// <returns>The number multiplied by a power of ten.</returns>
+    private static BigInteger Unscaled(object value, int scale)
+    {
+        const int ten = 10;
+        var number = value is decimal exact ? ExactDecimal.FromDecimal(exact) : ExactDecimal.Parse((string)value);
+        var coefficient = (BigInteger)number.Coefficient;
+        return number.Scale > scale
+            ? BigInteger.Divide(coefficient, BigInteger.Pow(ten, number.Scale - scale))
+            : coefficient * BigInteger.Pow(ten, scale - number.Scale);
+    }
 }

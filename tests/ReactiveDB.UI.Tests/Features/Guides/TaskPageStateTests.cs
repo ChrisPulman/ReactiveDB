@@ -1,0 +1,361 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Threading;
+using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Tests.Data;
+using ReactiveDB.UI.Tests.Views;
+using ReactiveDB.UI.Views;
+using ReactiveDB.UI.Views.Guides;
+using ReactiveUI.Primitives;
+
+namespace ReactiveDB.UI.Tests.Features.Guides;
+
+/// <summary>Changes the choices of a task, repeats failed changes and closes pages during their work.</summary>
+public sealed class TaskPageStateTests
+{
+    /// <summary>Searched words of the removal of old rows.</summary>
+    private const string OldRows = "archive old rows";
+
+    /// <summary>Name of the first choice of a task.</summary>
+    private const string Table = "Table";
+
+    /// <summary>Table with old rows.</summary>
+    private const string Orders = "orders";
+
+    /// <summary>Searched words of the task that replaces texts.</summary>
+    private const string Replacement = "find and replace";
+
+    /// <summary>Button that takes a change back.</summary>
+    private const string Undo = "Undo";
+
+    /// <summary>Button that replaces a word in the titles of products.</summary>
+    private const string ChangeEight = "Change 8 rows";
+
+    /// <summary>Message after the replaced word has returned.</summary>
+    private const string Restored = "8 rows restored";
+
+    /// <summary>Table with texts and prices.</summary>
+    private const string Products = "products";
+
+    /// <summary>Number of times that a refused change is tried.</summary>
+    private const int Attempts = 2;
+
+    /// <summary>Longest wait for another change.</summary>
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
+
+    /// <summary>The number of missing values beside a column follows a change and its undo.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task CountsMissingValuesAgain() => Interface.RunAsync(static async view =>
+    {
+        const string missing = "3 empty";
+        const string filled = "0 empty";
+        var session = await GuidePages.OpenSampleAsync(view);
+        _ = await session.ExecuteAsync("UPDATE products SET category = NULL WHERE id < 4", CancellationToken.None);
+        var page = await GuidePages.OpenTaskAsync(view, "missing values");
+        await GuidePages.ChooseAsync(view, Table, Products);
+        await Interface.UntilAsync(() => GuidePages.Texts(page.View).Contains(missing, StringComparison.Ordinal) && GuidePages.HasButton(view, "Change 3 rows…"));
+        Interface.Click(view, "Change 3 rows…");
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        await GuidePages.AcceptAsync(view, "Change 3 rows");
+        await Interface.UntilAsync(() => GuidePages.Texts(page.View).Contains(filled, StringComparison.Ordinal));
+        Interface.Click(view, Undo);
+        await Interface.UntilAsync(() => GuidePages.Texts(page.View).Contains(missing, StringComparison.Ordinal));
+    });
+
+    /// <summary>Another table can be chosen, its rows are counted again after every choice, and a refused change can be repeated.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ArchivesTheRowsOfAnotherTable() => Interface.RunAsync(static async view =>
+    {
+        const string refusal = "still refer to";
+        const string counts = "SELECT count(*) FROM orders WHERE placed < TIMESTAMP '2099-01-01 00:00:00'";
+        var session = await GuidePages.OpenSampleAsync(view);
+        var all = await SessionReader.TextAsync(session, counts);
+        var page = await GuidePages.OpenTaskAsync(view, OldRows);
+        await GuidePages.ChooseAsync(view, Table, Orders);
+        await GuidePages.ChooseAsync(view, "Unit", "days");
+        GuidePages.Enter(view, "Older than", "1");
+        await Interface.UntilAsync(() => GuidePages.HasButton(view, $"Delete {Number(all)} rows…"));
+        Interface.Click(Interface.Find<CheckBox>(page.View, static box => box.IsEffectivelyVisible));
+        await Interface.UntilAsync(() => GuidePages.HasButton(view, $"Archive {Number(all)} rows…"));
+        for (var attempt = 1; attempt <= Attempts; attempt++)
+        {
+            Interface.Click(view, $"Archive {Number(all)} rows…");
+            await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+            await GuidePages.AcceptAsync(view, $"Archive {Number(all)} rows");
+            await Interface.UntilAsync(() => view.Shell.Work.Latest.Value.IsError);
+            await Assert.That(view.Shell.Work.Latest.Value.Text).Contains(refusal);
+            view.Shell.Work.Report(string.Empty);
+        }
+
+        const string tables = "SELECT count(*) FROM information_schema.tables WHERE table_name = 'orders_archive'";
+        await Assert.That(await SessionReader.TextAsync(session, tables)).IsEqualTo("0");
+        await Assert.That(await SessionReader.TextAsync(session, counts)).IsEqualTo(all);
+    });
+
+    /// <summary>A page that was opened before knows a key that another page has added, and keeps its table.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task KnowsAKeyOfAnotherPage() => Interface.RunAsync(static async view =>
+    {
+        const string duplicates = "remove duplicates";
+        const string readings = "readings";
+        _ = await GuidePages.OpenSampleAsync(view);
+        var page = await GuidePages.OpenTaskAsync(view, duplicates);
+        await Assert.That(GuidePages.Texts(page.Answer)).DoesNotContain("needs a key column first");
+        await GuidePages.ChooseAsync(view, Table, readings);
+        await Interface.UntilAsync(() => GuidePages.Texts(page.Answer).Contains("needs a key column first", StringComparison.Ordinal));
+        _ = await GuidePages.OpenTaskAsync(view, "number the rows");
+        const string action = "Number the rows of readings";
+        await Interface.UntilAsync(() => GuidePages.HasButton(view, $"{action}…"));
+        Interface.Click(view, $"{action}…");
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        await GuidePages.AcceptAsync(view, action);
+        await Interface.UntilAsync(() => view.Shell.Work.Latest.Value.Text == "readings has the key id now");
+        _ = await GuidePages.OpenTaskAsync(view, duplicates);
+        await Interface.UntilAsync(() => page.Script?.Meaning.StartsWith("Rows of readings", StringComparison.Ordinal) == true);
+    });
+
+    /// <summary>The columns that tell where a value belongs stay at first when columns become rows.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task KeepsTheColumnsOfAValue() => Interface.RunAsync(static async view =>
+    {
+        _ = await GuidePages.OpenSampleAsync(view);
+        var page = await GuidePages.OpenTaskAsync(view, "turn columns into rows");
+        _ = await GuidePages.ReadAsync(page.Answer);
+        await Assert.That(string.Join(' ', page.Answer.Results.Selected!.Rows!.Columns.Current)).IsEqualTo("store_id at name value");
+    });
+
+    /// <summary>The second column of a comparison is another one than the first, although both lists are read at the same time.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ComparesDifferentColumns() => Interface.RunAsync(static async view =>
+    {
+        _ = await GuidePages.OpenSampleAsync(view);
+        var page = await GuidePages.OpenTaskAsync(view, "relation between two");
+        await Interface.UntilAsync(() => page.Script?.Meaning.StartsWith("How visitors changes with temperature.", StringComparison.Ordinal) == true);
+        await GuidePages.ChooseAsync(view, Table, "order_lines");
+        await Interface.UntilAsync(() => page.Script is { } script && (script.Meaning.StartsWith("How price changes with quantity.", StringComparison.Ordinal)
+            || script.Meaning.StartsWith("How quantity changes with price.", StringComparison.Ordinal)));
+        await GuidePages.ChooseAsync(view, Table, "customers");
+        await Interface.UntilAsync(() => page.Script?.Meaning.StartsWith("How id changes with id.", StringComparison.Ordinal) == true);
+        await GuidePages.ChooseAsync(view, Table, Orders);
+        await Interface.UntilAsync(() => page.Script?.Meaning.StartsWith("How customer_id changes with id.", StringComparison.Ordinal) == true);
+    });
+
+    /// <summary>A search tells that it needs an index instead of reporting a failure, and answers after the index was created.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ExplainsAMissingIndex() => Interface.RunAsync(static async view =>
+    {
+        const string create = "Create the search index";
+        _ = await GuidePages.OpenSampleAsync(view);
+        var page = await GuidePages.OpenTaskAsync(view, "search texts");
+        await GuidePages.ChooseAsync(view, Table, Products);
+        GuidePages.Enter(view, "Words to find", "honey");
+        await Interface.UntilAsync(() => GuidePages.HasButton(view, create));
+        await Assert.That(GuidePages.Texts(page.Answer)).DoesNotContain("Failed");
+        await Assert.That(GuidePages.Texts(page.Answer)).Contains("products has no search index yet.");
+        Interface.Click(view, create);
+        await Interface.UntilAsync(() => page.Answer.IsAnswered);
+        await Assert.That(await GuidePages.ReadAsync(page.Answer)).Contains("Green [honey]");
+    });
+
+    /// <summary>Spaces belong to a separator and to the text that replaces another one.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task KeepsSpaces() => Interface.RunAsync(static async view =>
+    {
+        _ = await GuidePages.OpenSampleAsync(view);
+        var page = await GuidePages.OpenTaskAsync(view, "combine rows into one");
+        await Interface.UntilAsync(() => page.Script is not null);
+        await Assert.That(page.Script!.Query).Contains("', '");
+        page = await GuidePages.OpenTaskAsync(view, Replacement);
+        GuidePages.Enter(view, "Find", "customer");
+        GuidePages.Enter(view, "Replace by", " ");
+        await Interface.UntilAsync(() => page.Script?.Query.Contains("'customer'", StringComparison.Ordinal) == true);
+        await Assert.That(page.Script!.Query).Contains("' '");
+    });
+
+    /// <summary>Two pages that change the same table undo their own changes, and never the later change of the other page.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task UndoesOnlyItsOwnChange() => Interface.RunAsync(static async view =>
+    {
+        const string addition = "change many values";
+        const string state = "SELECT count(*) FILTER (title LIKE 'Lime%'), sum(price) FROM products";
+        var session = await GuidePages.OpenSampleAsync(view);
+        var original = await SessionReader.TextAsync(session, state);
+        await EnterReplacementAsync(view);
+        await ChangeAsync(view, ChangeEight);
+        var replaced = await SessionReader.TextAsync(session, state);
+        _ = await GuidePages.OpenTaskAsync(view, addition);
+        await GuidePages.ChooseAsync(view, Table, Products);
+        await GuidePages.ChooseAsync(view, "Change", "price");
+        await GuidePages.ChooseAsync(view, "How", "add");
+        GuidePages.Enter(view, "Value", "1");
+        await ChangeAsync(view, "Change 40 rows");
+        _ = await GuidePages.OpenTaskAsync(view, Replacement);
+        Interface.Click(view, Undo);
+        await Interface.UntilAsync(() => view.Shell.Work.Latest.Value.Text.EndsWith("changed again since then, so nothing was undone", StringComparison.Ordinal));
+        _ = await GuidePages.OpenTaskAsync(view, addition);
+        Interface.Click(view, Undo);
+        await Interface.UntilAsync(() => view.Shell.Work.Latest.Value.Text == "40 rows restored");
+        await Assert.That(await SessionReader.TextAsync(session, state)).IsEqualTo(replaced);
+        _ = await GuidePages.OpenTaskAsync(view, Replacement);
+        Interface.Click(view, Undo);
+        await Interface.UntilAsync(() => view.Shell.Work.Latest.Value.Text == Restored);
+        await Assert.That(await SessionReader.TextAsync(session, state)).IsEqualTo(original);
+    });
+
+    /// <summary>A change that another page makes at the same moment stays when a page undoes its own change.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task UndoKeepsChangesOfTheSameMoment() => Interface.RunAsync(static async view =>
+    {
+        const string city = "SELECT city FROM customers WHERE id = 1";
+        var session = (NativeSession)await GuidePages.OpenSampleAsync(view);
+        await EnterReplacementAsync(view);
+        Task<long>? other = null;
+        using var first = session.Undo.Entries.Subscribe(entries =>
+        {
+            if (entries.Count != 1 || other is not null)
+            {
+                return;
+            }
+
+            // The interface waits here, so that the page hears of its own change after the other one is made.
+            other = Task.Run(() => session.Undo.WriteAsync("Other", [], MoveAsync, CancellationToken.None).AsTask());
+            Dispatcher.UIThread.Post(WaitForTwoChanges, session, DispatcherPriority.Send);
+        });
+        Interface.Click(view, $"{ChangeEight}…");
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        await GuidePages.AcceptAsync(view, ChangeEight);
+        await Interface.UntilAsync(() => GuidePages.HasButton(view, Undo));
+        Interface.Click(view, Undo);
+        await Interface.UntilAsync(() => view.Shell.Work.Latest.Value.Text == Restored);
+        await Assert.That(other is null).IsFalse();
+        _ = await other!;
+        await Assert.That(await SessionReader.TextAsync(session, city)).IsEqualTo("Rome");
+    });
+
+    /// <summary>A task that starts with a table reports no failure while its columns are read.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task StartsWithoutAFailure() => Interface.RunAsync(static async view =>
+    {
+        var session = await GuidePages.OpenSampleAsync(view);
+        await view.Shell.Commands.RunAsync(GuidePages.Tasks, new(view.Shell, session, new(CatalogKind.Table, Orders, "main")));
+        Interface.Type(view, OldRows);
+        Interface.Press(view, PhysicalKey.Enter);
+        var page = (ReactiveDB.UI.Features.Guides.TaskPage)view.Shell.Pages.Current!;
+        await page.Ready;
+        await Interface.UntilAsync(() => page.Script is not null);
+        await Assert.That(view.Shell.Work.Latest.Value.Text).IsEmpty();
+        await Assert.That(page.Script!.Change!.Table.Item.Name).IsEqualTo(Orders);
+    });
+
+    /// <summary>A page that closes while its change runs reports the change and no failure of the page.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ClosesDuringAChange() => Interface.RunAsync(static async view =>
+    {
+        var session = await GuidePages.OpenSampleAsync(view);
+        _ = await session.ExecuteAsync("CREATE TABLE loose (name VARCHAR); INSERT INTO loose SELECT name FROM customers", CancellationToken.None);
+        var page = await GuidePages.OpenTaskAsync(view, "number the rows");
+        await Interface.UntilAsync(() => page.Script is not null);
+        Interface.Click(view, Interface.NameOf(Interface.Find<Button>(page.Answer, static button => button.IsEffectivelyVisible))!);
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        var action = Interface.Find<Button>(view.Shell.Dialogs, static button => button.IsDefault);
+        Interface.Click(action);
+        await Assert.That(await view.Shell.Pages.CloseAsync(page)).IsTrue();
+        await Interface.UntilAsync(() => view.Shell.Work.Items.Value.Count == 0 && view.Shell.Work.Latest.Value.Text.Length != 0);
+        await Interface.UntilAsync(() => view.Shell.Explorer.Nodes.Count > 1);
+        await Assert.That(view.Shell.Work.Latest.Value.IsError).IsFalse().Because(view.Shell.Work.Latest.Value.Text);
+        await Assert.That(await SessionReader.TextAsync(session, "SELECT count(*) - count(DISTINCT id) FROM loose")).IsEqualTo("0");
+    });
+
+    /// <summary>F5 shows the answer of a question in a narrow window, as it does for a task.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ShowsTheAnswerInANarrowWindow() => Interface.RunAsync(static async view =>
+    {
+        const int width = 640;
+        const int height = 420;
+        _ = await GuidePages.OpenSampleAsync(view);
+        Interface.Resize(view, width, height);
+        await view.Shell.Commands.RunAsync("ask-question");
+        await Interface.UntilAsync(() => Interface.Focused(view) is TextBox);
+        Interface.Type(view, "stores");
+        Interface.Press(view, PhysicalKey.Enter);
+        var answer = Interface.Find<AskLayout>(view);
+        await Assert.That(answer.IsCompact).IsTrue();
+        Interface.Press(view, PhysicalKey.F5);
+        await Interface.UntilAsync(() => Interface.Find<AnswerView>(view) is { IsEffectivelyVisible: true, IsAnswered: true });
+    });
+
+    /// <summary>Changes the city of a customer.</summary>
+    /// <param name="transaction">Transaction.</param>
+    /// <param name="token">Undoes the change.</param>
+    /// <returns>Completion of the statement.</returns>
+    private static async ValueTask MoveAsync(DatabaseTransaction transaction, CancellationToken token) =>
+        _ = await transaction.ExecuteSqlAsync("UPDATE customers SET city = 'Rome' WHERE id = 1", token);
+
+    /// <summary>Keeps the interface busy until the undo log has two changes.</summary>
+    /// <param name="session">Open database.</param>
+    private static void WaitForTwoChanges(object? session)
+    {
+        var log = ((NativeSession)session!).Undo;
+        _ = SpinWait.SpinUntil(() => log.Entries.Value.Count > 1, Limit);
+    }
+
+    /// <summary>Opens the task that replaces texts, and enters another word for one in the titles of products.</summary>
+    /// <param name="view">Main view.</param>
+    /// <returns>Completion when the texts are entered.</returns>
+    private static async Task EnterReplacementAsync(MainView view)
+    {
+        _ = await GuidePages.OpenTaskAsync(view, Replacement);
+        await GuidePages.ChooseAsync(view, Table, Products);
+        await GuidePages.ChooseAsync(view, "In", "title");
+        GuidePages.Enter(view, "Find", "Green");
+        GuidePages.Enter(view, "Replace by", "Lime");
+        await Interface.UntilAsync(() => GuidePages.HasButton(view, $"{ChangeEight}…"));
+    }
+
+    /// <summary>Selects the button of a change, confirms the change and waits until it is made.</summary>
+    /// <param name="view">Main view.</param>
+    /// <param name="action">What the button does.</param>
+    /// <returns>Completion of the change.</returns>
+    private static async Task ChangeAsync(MainView view, string action)
+    {
+        await Interface.UntilAsync(() => GuidePages.HasButton(view, $"{action}…"));
+        Interface.Click(view, $"{action}…");
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        await GuidePages.AcceptAsync(view, action);
+        await Interface.UntilAsync(() => GuidePages.HasButton(view, Undo));
+    }
+
+    /// <summary>Writes a count as the interface does.</summary>
+    /// <param name="count">Digits.</param>
+    /// <returns>Text with separators.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string Number(string count) => long.Parse(count, System.Globalization.CultureInfo.InvariantCulture).ToString("N0", System.Globalization.CultureInfo.CurrentCulture);
+}

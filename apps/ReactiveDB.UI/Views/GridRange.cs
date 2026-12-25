@@ -35,4 +35,15 @@ internal readonly record struct GridRange(int AnchorRow, int AnchorColumn, int R
     /// <param name="extend">Whether to keep the anchor.</param>
     /// <returns>The new range.</returns>
     internal GridRange MoveTo(int row, int column, bool extend) => extend ? this with { Row = row, Column = column } : new(row, column, row, column);
+
+    /// <summary>Limits the range to existing cells.</summary>
+    /// <param name="rows">Number of rows.</param>
+    /// <param name="columns">Number of visible columns.</param>
+    /// <returns>The range, or the first cell when there is none.</returns>
+    internal GridRange Within(int rows, int columns)
+    {
+        var lastRow = Math.Max(0, rows - 1);
+        var lastColumn = Math.Max(0, columns - 1);
+        return new(Math.Min(AnchorRow, lastRow), Math.Min(AnchorColumn, lastColumn), Math.Min(Row, lastRow), Math.Min(Column, lastColumn));
+    }
 }

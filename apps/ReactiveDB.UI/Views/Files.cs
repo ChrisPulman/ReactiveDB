@@ -5,6 +5,7 @@
 using Avalonia.Controls;
 using Avalonia.Platform.Storage;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Stored;
 
 namespace ReactiveDB.UI.Views;
 
@@ -17,19 +18,55 @@ internal sealed class Files(Control owner)
 
     /// <summary>Chooses an existing database or data file.</summary>
     /// <param name="title">Dialog title.</param>
-    /// <param name="databases">Whether databases are included.</param>
+    /// <param name="databases">Whether databases and SQL scripts are included.</param>
     /// <returns>The path, or null when canceled.</returns>
     internal async Task<string?> OpenAsync(string title, bool databases)
     {
         List<string> patterns = [.. Patterns(FileFormats.Extensions)];
         if (databases)
         {
-            patterns.InsertRange(0, [$"*{SourceFactory.DatabaseExtension}", .. Patterns(SourceFactory.SqliteExtensions)]);
+            patterns.InsertRange(0, [$"*{SourceFactory.DatabaseExtension}", .. Patterns(SourceFactory.SqliteExtensions), $"*{SqlFile.Extension}"]);
         }
 
-        var filter = new FilePickerFileType(databases ? "Databases and data files" : "Data files") { Patterns = patterns };
-        var options = new FilePickerOpenOptions { Title = title, FileTypeFilter = [filter, FilePickerFileTypes.All] };
-        return Provider is { } provider && await provider.OpenFilePickerAsync(options) is [var file] ? file.TryGetLocalPath() : null;
+        return await OpenAsync(title, [new FilePickerFileType(databases ? "Databases, data files and SQL scripts" : "Data files") { Patterns = patterns }]);
+    }
+
+    /// <summary>Chooses an existing file of certain types.</summary>
+    /// <param name="title">Dialog title.</param>
+    /// <param name="types">Type names and extensions with periods. All files can always be shown.</param>
+    /// <returns>The path, or null when canceled.</returns>
+    internal Task<string?> OpenAsync(string title, IReadOnlyList<(string Name, string[] Extensions)> types)
+    {
+        var filters = new List<FilePickerFileType>(types.Count);
+        foreach (var (name, extensions) in types)
+        {
+            filters.Add(new(name) { Patterns = [.. Patterns(extensions)] });
+        }
+
+        return OpenAsync(title, filters);
+    }
+
+    /// <summary>Chooses one or more data files.</summary>
+    /// <param name="title">Dialog title.</param>
+    /// <returns>Local paths, or an empty list when canceled.</returns>
+    internal async Task<IReadOnlyList<string>> OpenSeveralAsync(string title)
+    {
+        if (Provider is not { } provider)
+        {
+            return [];
+        }
+
+        FilePickerFileType[] filters = [new("Data files") { Patterns = [.. Patterns(FileFormats.Extensions)] }, FilePickerFileTypes.All];
+        var paths = new List<string>();
+        foreach (var file in await provider.OpenFilePickerAsync(new() { Title = title, AllowMultiple = true, FileTypeFilter = filters }))
+        {
+            if (file.TryGetLocalPath() is { } path)
+            {
+                paths.Add(path);
+            }
+        }
+
+        return paths;
     }
 
     /// <summary>Chooses a directory.</summary>
@@ -37,6 +74,16 @@ internal sealed class Files(Control owner)
     /// <returns>The path, or null when canceled.</returns>
     internal async Task<string?> OpenFolderAsync(string title) =>
         Provider is { } provider && await provider.OpenFolderPickerAsync(new() { Title = title }) is [var folder] ? folder.TryGetLocalPath() : null;
+
+    /// <summary>Finds the folder in which browsers store files.</summary>
+    /// <returns>Its path, or the folder of the user when there is none.</returns>
+    internal async Task<string> DownloadsAsync()
+    {
+        var known = Provider is { } provider ? await provider.TryGetWellKnownFolderAsync(WellKnownFolder.Downloads) : null;
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var path = known?.TryGetLocalPath() ?? Path.Combine(home, "Downloads");
+        return await Task.Run(() => Directory.Exists(path)) ? path : home;
+    }
 
     /// <summary>Chooses a destination.</summary>
     /// <param name="title">Dialog title.</param>
@@ -62,5 +109,16 @@ internal sealed class Files(Control owner)
         {
             yield return $"*{extension}";
         }
+    }
+
+    /// <summary>Opens the system dialog.</summary>
+    /// <param name="title">Dialog title.</param>
+    /// <param name="filters">File types, to which all files are added.</param>
+    /// <returns>The path, or null when canceled.</returns>
+    private async Task<string?> OpenAsync(string title, List<FilePickerFileType> filters)
+    {
+        filters.Add(FilePickerFileTypes.All);
+        var options = new FilePickerOpenOptions { Title = title, FileTypeFilter = filters };
+        return Provider is { } provider && await provider.OpenFilePickerAsync(options) is [var file] ? file.TryGetLocalPath() : null;
     }
 }

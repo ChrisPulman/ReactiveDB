@@ -13,11 +13,32 @@ namespace ReactiveDB.UI.State;
 /// <param name="Extra">Additional settings without secrets.</param>
 internal sealed record RecentSource(string Adapter, string Location, int Port = 0, string Database = "", string User = "", string Extra = "")
 {
+    /// <summary>Value of <see cref="Extra"/> for a file that refuses changes.</summary>
+    internal const string ReadOnly = "read-only";
+
     /// <summary>Gets a value indicating whether this is a server.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     internal bool IsServer => Adapter.Length != 0;
 
+    /// <summary>Gets a value indicating whether this is a file that refuses changes.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal bool IsReadOnly => !IsServer && Extra == ReadOnly;
+
     /// <summary>Gets the display name.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    internal string Name => IsServer ? $"{Adapter} · {(Database.Length == 0 ? Location : Database)}" : Path.GetFileName(Location);
+    internal string Name => IsServer ? $"{Adapter} · {(Database.Length == 0 ? Location : Database)}" : $"{Path.GetFileName(Location)}{Remark}";
+
+    /// <summary>Gets the location with everything that tells two entries of the same server apart.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string Place => IsServer ? $"{Location}:{Port}{Part(User)}{Part(Extra.Replace(";", ", ", StringComparison.Ordinal))}" : Location;
+
+    /// <summary>Gets the remark behind the name of a file.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    private string Remark => IsReadOnly ? " (read-only)" : string.Empty;
+
+    /// <summary>Separates a part from the text before it.</summary>
+    /// <param name="text">Part.</param>
+    /// <returns>The part with a comma before it, or an empty string.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string Part(string text) => text.Length == 0 ? string.Empty : $", {text}";
 }

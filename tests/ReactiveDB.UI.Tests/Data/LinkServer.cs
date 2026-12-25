@@ -4,7 +4,7 @@
 
 using System.Net;
 using System.Net.Sockets;
-using System.Security.Authentication;
+
 using System.Security.Cryptography.X509Certificates;
 
 namespace ReactiveDB.UI.Tests.Data;
@@ -39,12 +39,13 @@ internal sealed class LinkServer : IAsyncDisposable
 
     /// <summary>Starts a server.</summary>
     /// <param name="queries">Registered queries.</param>
+    /// <param name="commands">Registered commands.</param>
     /// <returns>The running server.</returns>
-    internal static LinkServer Start(Dictionary<string, string> queries)
+    internal static LinkServer Start(Dictionary<string, string> queries, Dictionary<string, string>? commands = null)
     {
         var server = new LinkServer();
         server._listener.Start();
-        server._serving = server.ServeAsync(new(new Database(), queries, new Dictionary<string, string>(), static (_, _, _) => ValueTask.FromResult(true)));
+        server._serving = server.ServeAsync(new(new Database(), queries, commands ?? [], static (_, _, _) => ValueTask.FromResult(true)));
         return server;
     }
 
@@ -60,9 +61,9 @@ internal sealed class LinkServer : IAsyncDisposable
                 using var socket = await _listener.AcceptTcpClientAsync(_stopping.Token);
                 await server.ServeAsync(socket.GetStream(), Certificates.Server, [Certificates.Root], X509RevocationMode.NoCheck, _stopping.Token);
             }
-            catch (Exception error) when (error is IOException or AuthenticationException or OperationCanceledException)
+            catch (Exception error) when (error is not OutOfMemoryException)
             {
-                // Each client disconnects after its operation, and one is refused.
+                // Each client disconnects after its operation, some are refused, and operations can fail.
             }
         }
     }

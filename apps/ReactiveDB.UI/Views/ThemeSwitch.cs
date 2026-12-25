@@ -44,7 +44,13 @@ internal sealed class ThemeSwitch : UserControl, IDisposable
             var button = new ToggleButton { Content = Build.Icon(icon), Padding = new(Build.Gap) };
             AutomationProperties.SetName(button, name);
             ToolTip.SetTip(button, name);
-            button.Click += (_, _) => settings.Update(current => current with { Theme = choice });
+            button.Click += (_, _) =>
+            {
+                settings.Update(current => current with { Theme = choice });
+
+                // A click on the active choice must not clear its button.
+                view.Show(settings.State.Value);
+            };
             view._buttons.Add(choice, button);
             panel.Children.Add(button);
         }
@@ -58,8 +64,7 @@ internal sealed class ThemeSwitch : UserControl, IDisposable
         {
             var active = choice == settings.Theme;
             button.IsChecked = active;
-            ((Control)button.Content!)[!Avalonia.Controls.Shapes.Shape.FillProperty] =
-                new Avalonia.Markup.Xaml.MarkupExtensions.DynamicResourceExtension(active ? Palette.OnAccent : Palette.Text);
+            _ = Build.Paint((Glyph)button.Content!, Glyph.FillProperty, active ? Palette.OnAccent : Palette.Text);
         }
     }
 }

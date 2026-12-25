@@ -4,44 +4,50 @@
 
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using ReactiveDB.UI.State;
+using ReactiveUI.Primitives.Signals;
 
 namespace ReactiveDB.UI.Views;
 
-/// <summary>Shows one dialog over the main view, which also works on platforms without child windows.</summary>
+/// <summary>Shows dialogs over the main view, which also works on platforms without child windows. A dialog can open another one above itself.</summary>
 internal sealed class DialogHost : Panel
 {
-    /// <summary>Largest dialog width.</summary>
-    private const double DialogWidth = 520;
+    /// <summary>Space between the text and the confirmation input.</summary>
+    private const double FieldGap = 12;
 
-    /// <summary>Space inside a dialog.</summary>
-    private const double DialogPadding = 20;
+    /// <summary>Open dialogs, topmost last.</summary>
+    private readonly List<DialogLayer> _layers = [];
 
-    /// <summary>Rounded corner size.</summary>
-    private const double Corner = 8;
-
-    /// <summary>Title text size.</summary>
-    private const double TitleSize = 18;
-
-    /// <summary>Space between dialog sections.</summary>
-    private const double SectionGap = 14;
-
-    /// <summary>Closes the current dialog.</summary>
-    private Action? _dismiss;
+    /// <summary>Control of a dialog that had the keyboard last, or null.</summary>
+    private InputElement? _latest;
 
     /// <summary>Gets a value indicating whether a dialog is open.</summary>
-    internal bool IsOpen => IsVisible;
+    internal bool IsOpen => _layers.Count != 0;
+
+    /// <summary>Gets or sets the content behind the dialogs. It ignores the mouse at once, because a second click can arrive before the first picture of a dialog.</summary>
+    internal InputElement? Behind { get; set; }
+
+    /// <summary>Gets or sets the action that places the keyboard when the control that had it before the dialog is gone.</summary>
+    internal Action? FocusFallback { get; set; }
+
+    /// <summary>Gets the topmost dialog.</summary>
+    private DialogLayer? Top => _layers.Count == 0 ? null : _layers[^1];
 
     /// <summary>Creates a hidden host.</summary>
     /// <returns>The host.</returns>
     internal static DialogHost Create()
     {
-        var host = new DialogHost { IsVisible = false, Focusable = true };
-        KeyboardNavigation.SetTabNavigation(host, KeyboardNavigationMode.Cycle);
-        return Build.Paint(host, BackgroundProperty, Palette.Scrim);
+        var host = new DialogHost { IsVisible = false };
+        host.AddHandler(GotFocusEvent, (_, e) => host._latest = e.Source as InputElement, handledEventsToo: true);
+        return host;
     }
+
+    /// <summary>Hides the failure of the primary action in the topmost dialog, because the user continued with something else.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void ClearFailure() => Top?.ClearFailure();
 
     /// <summary>Shows a dialog until it is dismissed or its action succeeds.</summary>
     /// <param name="title">Title.</param>
@@ -49,132 +55,155 @@ internal sealed class DialogHost : Panel
     /// <param name="action">Primary action name, or null for information.</param>
     /// <param name="submit">Primary action. Failures are shown in the dialog so that input can be corrected.</param>
     /// <returns>Whether the action succeeded.</returns>
-    internal async Task<bool> ShowAsync(string title, Control body, string? action, Func<CancellationToken, Task>? submit)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Task<bool> ShowAsync(string title, Control body, string? action, Func<CancellationToken, Task>? submit) =>
+        ShowAsync(title, body, action, submit is null ? null : (_, token) => submit(token), DialogOptions.Default);
+
+    /// <summary>Shows a dialog whose action can report progress.</summary>
+    /// <param name="title">Title.</param>
+    /// <param name="body">Content.</param>
+    /// <param name="action">Primary action name, or null for information.</param>
+    /// <param name="submit">Primary action, started on the interface thread.</param>
+    /// <param name="options">Appearance.</param>
+    /// <returns>Whether the action succeeded.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Task<bool> ShowAsync(
+        string title,
+        Control body,
+        string? action,
+        Func<IProgress<WorkProgress>, CancellationToken, Task>? submit,
+        DialogOptions options) => RunAsync(DialogLayer.Create(title, body, action, submit, options));
+
+    /// <summary>Asks a question.</summary>
+    /// <param name="title">Question that names the target, such as "Drop customers?".</param>
+    /// <param name="text">Consequence in plain words.</param>
+    /// <param name="action">Verb on the button.</param>
+    /// <param name="danger">Whether the action destroys something. The keyboard then starts on Cancel.</param>
+    /// <param name="typeToConfirm">Text that must be typed before the button works, or null.</param>
+    /// <returns>Whether the user agreed.</returns>
+    internal async Task<bool> ConfirmAsync(string title, string text, string action, bool danger = false, string? typeToConfirm = null)
     {
-        if (IsVisible)
+        var message = Build.Text(text);
+        if (typeToConfirm is null)
+        {
+            var options = new DialogOptions { IsDanger = danger, StartsOnClose = danger };
+            return await ShowAsync(title, message, action, static (_, _) => Task.CompletedTask, options);
+        }
+
+        using var ready = new StateSignal<bool>(false);
+        var input = new TextBox();
+        input.TextChanged += (_, _) => ready.Value = string.Equals(input.Text?.Trim(), typeToConfirm, StringComparison.Ordinal);
+        var body = new StackPanel { Spacing = FieldGap };
+        body.Children.AddRange([message, Build.Field($"Type {typeToConfirm} to confirm", input)]);
+        return await ShowAsync(title, body, action, static (_, _) => Task.CompletedTask, new DialogOptions { IsDanger = danger, Ready = ready });
+    }
+
+    /// <summary>Shows a message until it is closed.</summary>
+    /// <param name="title">Title.</param>
+    /// <param name="text">Message, which can be selected and copied.</param>
+    /// <returns>Completion when the message is closed.</returns>
+    internal Task MessageAsync(string title, string text)
+    {
+        var message = Build.Paint(new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, TextBlock.ForegroundProperty, Palette.Text);
+        return ShowAsync(title, message, null, null, new DialogOptions { StartsOnClose = true });
+    }
+
+    /// <summary>Shows a panel near the top of the window until it is dismissed.</summary>
+    /// <param name="panel">Content.</param>
+    /// <param name="name">Accessible name.</param>
+    /// <returns>Completion when the panel is closed. Call <see cref="Dismiss"/> to close it.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Task ShowPanelAsync(Control panel, string name) => RunAsync(DialogLayer.CreatePanel(panel, name));
+
+    /// <summary>Cancels the running action of the topmost dialog, or closes the dialog without applying it.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Dismiss() => Top?.Dismiss();
+
+    /// <summary>Closes every dialog, which happens when the window closes.</summary>
+    internal void CloseAll()
+    {
+        foreach (var layer in _layers)
+        {
+            layer.Finish(false);
+        }
+    }
+
+    /// <summary>Takes the keyboard back from a view behind the dialog, which can ask for it when its rows arrive.</summary>
+    internal void KeepKeyboard()
+    {
+        if (Top is { } top && (_latest is not { } latest || !top.IsVisualAncestorOf(latest) || !latest.Focus()))
+        {
+            top.FocusFirst();
+        }
+    }
+
+    /// <summary>Returns a lost keyboard to the topmost dialog, so that keys never reach the view behind it.</summary>
+    /// <param name="key">Pressed key.</param>
+    /// <returns>Whether the key was used.</returns>
+    internal bool Recover(Key key)
+    {
+        // An open list has its own window, so only the logical tree shows that it belongs to the dialog.
+        if (Top is not { } top || (FocusFinder.Current(top) is { } focused && top.IsLogicalAncestorOf(focused)) || FocusFinder.IsWithin(top))
         {
             return false;
         }
 
-        using var closing = new CancellationTokenSource();
-        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _dismiss = () => completion.TrySetResult(false);
-        var card = CreateCard(title, body, action, submit is null ? null : () => submit(closing.Token), completion);
-        Children.Add(card);
-        IsVisible = true;
-        var first = body as InputElement;
-        _ = first is { Focusable: true } ? first.Focus() : card.Focus();
-        var result = await completion.Task;
-        await closing.CancelAsync();
-        _dismiss = null;
-        IsVisible = false;
-        Children.Clear();
+        if (key is Key.Escape)
+        {
+            top.Dismiss();
+        }
+        else
+        {
+            top.FocusFirst();
+        }
+
+        return true;
+    }
+
+    /// <summary>Shows a layer above the others until it finishes.</summary>
+    /// <param name="layer">Dialog.</param>
+    /// <returns>The dialog result.</returns>
+    private async Task<bool> RunAsync(DialogLayer layer)
+    {
+        var previous = FocusFinder.Current(this);
+        Top?.SetActive(false);
+        _layers.Add(layer);
+        Children.Add(layer);
+        ShowLayers();
+        layer.SetActive(true);
+        layer.FocusFirst();
+        var result = await layer.Completion;
+        _ = _layers.Remove(layer);
+        _ = Children.Remove(layer);
+        ShowLayers();
+        Top?.SetActive(true);
+        Restore(previous);
         return result;
     }
 
-    /// <summary>Closes the dialog without applying it.</summary>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal void Dismiss() => _dismiss?.Invoke();
-
-    /// <inheritdoc/>
-    protected override void OnKeyDown(KeyEventArgs e)
+    /// <summary>Shows this control and blocks the content behind it while a dialog is open.</summary>
+    private void ShowLayers()
     {
-        base.OnKeyDown(e);
-        if (e.Key is not Key.Escape)
+        IsVisible = IsOpen;
+        Behind?.IsHitTestVisible = !IsOpen;
+    }
+
+    /// <summary>Returns the keyboard to where it was before a dialog.</summary>
+    /// <param name="previous">Control that had the keyboard.</param>
+    private void Restore(InputElement? previous)
+    {
+        if (previous is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true } && previous.Focus())
         {
             return;
         }
 
-        Dismiss();
-        e.Handled = true;
-    }
-
-    /// <summary>Runs the primary action while keeping the dialog responsive.</summary>
-    /// <param name="primary">Pressed button.</param>
-    /// <param name="body">Inputs disabled while the action runs.</param>
-    /// <param name="status">Failure text.</param>
-    /// <param name="progress">Progress indicator.</param>
-    /// <param name="submit">Primary action.</param>
-    /// <param name="completion">Dialog result.</param>
-    /// <returns>Completion of the action.</returns>
-    private async Task SubmitAsync(
-        Button primary,
-        Control body,
-        TextBlock status,
-        ProgressBar progress,
-        Func<Task> submit,
-        TaskCompletionSource<bool> completion)
-    {
-        // A disabled control loses the keyboard, so the host keeps it while the action runs and Escape still cancels.
-        var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as InputElement;
-        _ = Focus();
-        primary.IsEnabled = false;
-        body.IsEnabled = false;
-        status.IsVisible = false;
-        progress.IsVisible = true;
-        try
+        if (Top is { } top)
         {
-            await submit();
-            _ = completion.TrySetResult(true);
+            top.FocusFirst();
         }
-        catch (Exception error)
+        else
         {
-            status.Text = ErrorText.For(error);
-            status.IsVisible = true;
+            FocusFallback?.Invoke();
         }
-        finally
-        {
-            primary.IsEnabled = true;
-            body.IsEnabled = true;
-            progress.IsVisible = false;
-        }
-
-        _ = focused?.Focus();
-    }
-
-    /// <summary>Creates the dialog surface.</summary>
-    /// <param name="title">Title.</param>
-    /// <param name="body">Content.</param>
-    /// <param name="action">Primary action name.</param>
-    /// <param name="submit">Primary action.</param>
-    /// <param name="completion">Dialog result.</param>
-    /// <returns>The surface.</returns>
-    private Border CreateCard(string title, Control body, string? action, Func<Task>? submit, TaskCompletionSource<bool> completion)
-    {
-        var heading = Build.Label(title);
-        heading.FontSize = TitleSize;
-        heading.FontWeight = FontWeight.SemiBold;
-        var status = Build.Label(string.Empty, Palette.Danger);
-        status.TextWrapping = TextWrapping.Wrap;
-        status.IsVisible = false;
-        var progress = new ProgressBar { IsIndeterminate = true, IsVisible = false };
-        var close = Build.Action(submit is null ? "Close" : "Cancel", "Close this dialog (Esc)", Dismiss);
-        var buttons = Build.Row(close);
-        buttons.HorizontalAlignment = HorizontalAlignment.Right;
-        var content = new StackPanel { Spacing = SectionGap };
-        content.Children.AddRange([heading, body, status, progress, buttons]);
-        if (submit is not null)
-        {
-            var primary = Build.Action(action ?? "OK", action ?? "OK", static () => { });
-            primary.Classes.Add("accent");
-            primary.IsDefault = true;
-            primary.Click += (_, _) => _ = SubmitAsync(primary, body, status, progress, submit, completion);
-            buttons.Children.Insert(0, primary);
-        }
-
-        var card = new Border
-        {
-            Child = new ScrollViewer { Content = content },
-            Width = DialogWidth,
-            Padding = new(DialogPadding),
-            Margin = new(DialogPadding),
-            CornerRadius = new(Corner),
-            BorderThickness = new(1),
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Focusable = true,
-        };
-        _ = Build.Paint(card, Border.BackgroundProperty, Palette.Chrome);
-        return Build.Paint(card, Border.BorderBrushProperty, Palette.Line);
     }
 }

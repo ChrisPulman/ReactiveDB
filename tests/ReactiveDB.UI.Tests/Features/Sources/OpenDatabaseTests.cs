@@ -1,0 +1,331 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.VisualTree;
+using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Native;
+using ReactiveDB.UI.Features.Sources;
+using ReactiveDB.UI.State;
+using ReactiveDB.UI.Tests.Data;
+using ReactiveDB.UI.Tests.Views;
+using ReactiveDB.UI.Views;
+using ReactiveDB.UI.Views.Sources;
+
+namespace ReactiveDB.UI.Tests.Features.Sources;
+
+/// <summary>Opens, creates and copies ReactiveDB files with the keyboard.</summary>
+public sealed class OpenDatabaseTests
+{
+    /// <summary>Name of the test database.</summary>
+    private const string Name = "shop.dbrx";
+
+    /// <summary>Counts the rows of the test table.</summary>
+    private const string Count = "SELECT count(*) FROM items";
+
+    /// <summary>Rows of the test table.</summary>
+    private const int Rows = 4;
+
+    /// <summary>A database that another program uses opens as a private copy, which leaves nothing behind.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task UsedDatabaseOpensAsCopy() => Interface.RunAsync(static async view =>
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File(Name);
+        await DatabaseSamples.CreateAsync(path, Rows);
+        await using var owner = await Task.Run(() => SourceFactory.OpenDatabaseAsync(path, false, CancellationToken.None));
+        var opening = view.Shell.Sources.OpenPathAsync(path);
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
+        await Assert.That(Interface.Find<ChoiceList>(view).Selected!.Title).IsEqualTo("Open a private copy");
+        Interface.Press(view, PhysicalKey.Enter);
+        _ = await opening;
+        var copy = (NativeSession)view.Shell.Sources.Items[0];
+        await Assert.That(copy.Name).IsEqualTo("shop.dbrx (copy)");
+        await Assert.That(copy.IsReadOnly).IsTrue();
+        await Assert.That(view.Shell.Settings.State.Value.Recent).IsEmpty();
+        await Assert.That(await SessionReader.TextAsync(copy, Count)).IsEqualTo("4");
+        var folder = Path.GetDirectoryName(copy.Store.Path)!;
+        await Assert.That(await view.Shell.Sources.CloseAsync(copy)).IsTrue();
+        await Assert.That(Directory.Exists(folder)).IsFalse();
+    });
+
+    /// <summary>A database whose file somebody deleted is only in memory, so that it does not close without a question.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task DeletedFileIsNoticedBeforeClosing() => Interface.RunAsync(static async view =>
+    {
+        const string discard = "Discard shop.dbrx";
+        using var directory = new TemporaryDirectory();
+        var path = directory.File(Name);
+        await DatabaseSamples.CreateAsync(path, Rows);
+        var session = (NativeSession)(await view.Shell.Sources.OpenPathAsync(path))!;
+
+        File.Delete(path);
+        var closing = view.Shell.Sources.CloseAsync(session);
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        await Assert.That(HasText(view, "was moved, renamed or deleted")).IsTrue();
+        await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
+        Interface.Press(view, PhysicalKey.Escape);
+        await Assert.That(await closing).IsFalse();
+        await Assert.That(await SessionReader.TextAsync(session, Count)).IsEqualTo("4");
+        closing = view.Shell.Sources.CloseAsync(session);
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        Interface.Click(view.Shell.Dialogs, discard);
+        await Assert.That(await closing).IsTrue();
+    });
+
+    /// <summary>A database in a folder where nothing can be written opens as a private copy, and is not said to be in use.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ProtectedDatabaseOpensAsCopy() => Interface.RunAsync(static async view =>
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File(Name);
+        await DatabaseSamples.CreateAsync(path, Rows);
+
+        // A folder in place of the lock file is refused like a file without write access, also for administrators.
+        File.Delete($"{path}.lock");
+        _ = Directory.CreateDirectory($"{path}.lock");
+        var opening = view.Shell.Sources.OpenPathAsync(path);
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        await Assert.That(HasText(view, "it is not allowed to write in")).IsTrue();
+        await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
+        Interface.Click(view.Shell.Dialogs, "Open a private copy");
+        _ = await opening;
+        await Assert.That(await SessionReader.TextAsync(view.Shell.Sources.Items[0], Count)).IsEqualTo("4");
+    });
+
+    /// <summary>A failure that was shown before is not repeated for a file that opens or is open already.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task EarlierFailureIsNotRepeated() => Interface.RunAsync(static async view =>
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File(Name);
+        await File.WriteAllTextAsync(path, "damaged");
+        view.Shell.Work.Report(new IOException("An earlier failure."));
+        var opening = view.Shell.Sources.OpenPathsAsync([path]);
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        Interface.Press(view, PhysicalKey.Escape);
+        await opening;
+        await Assert.That(view.Shell.Work.Latest.Value.Text).DoesNotContain(Name);
+    });
+
+    /// <summary>A name with a dot gets the extension without which the file could not be opened as a database.</summary>
+    /// <param name="name">Entered name.</param>
+    /// <param name="extension">Extension of the database.</param>
+    /// <param name="expected">Name of the file.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("sales.2024", ".dbrx", "sales.2024.dbrx")]
+    [Arguments("sales.db", ".dbrx", "sales.db.dbrx")]
+    [Arguments("sales.DBRX", ".dbrx", "sales.DBRX")]
+    [Arguments("sales", ".db", "sales.db")]
+    [Arguments("sales.sqlite", ".db", "sales.sqlite")]
+    [Arguments("sales.dbrx", ".db", "sales.dbrx.db")]
+    public async Task NamesGetTheirExtension(string name, string extension, string expected)
+    {
+        using var directory = new TemporaryDirectory();
+        await Assert.That(NewFile.Checked(directory.File(name), extension)).IsEqualTo(directory.File(expected));
+    }
+
+    /// <summary>The newest readable version of a damaged database is saved as a new database, and the damaged files stay.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task DamagedDatabaseIsRecovered() => Interface.RunAsync(static async view =>
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File(Name);
+        await DatabaseSamples.CreateAsync(path, Rows);
+        DatabaseSamples.Damage(path);
+        var before = await File.ReadAllBytesAsync(path);
+        var opening = view.Shell.Sources.OpenPathAsync(path);
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+
+        // The check explains what can be read and returns to the choices.
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        await Assert.That(Interface.Find<ChoiceList>(view).Selected!.Title).IsEqualTo("Restore a backup…");
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        await Assert.That(Interface.Find<ChoiceList>(view).Selected!.Title).IsEqualTo("Check the files");
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => HasText(view, "the latest one is lost"));
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => HasText(view, "New database file"));
+        await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
+        _ = Interface.Find<TextBox>(view.Shell.Dialogs, static box => AutomationProperties.GetName(box) == "New database file").Focus();
+        Interface.Press(view, PhysicalKey.Enter);
+        _ = await opening;
+        var recovered = view.Shell.Sources.Items[0];
+        await Assert.That(recovered.Location).IsEqualTo(directory.File("shop recovered.dbrx"));
+        await Assert.That(await SessionReader.TextAsync(recovered, Count)).IsEqualTo("3");
+        await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(before);
+    });
+
+    /// <summary>A database whose own file is damaged cannot be recovered, which is explained. Escape ends the attempt.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task DamagedFileIsExplained() => Interface.RunAsync(static async view =>
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File(Name);
+        await File.WriteAllTextAsync(path, "This is not a database, but its name says so.");
+        var opening = view.Shell.Sources.OpenPathAsync(path);
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => HasText(view, "the database file itself is damaged"));
+        Interface.Press(view, PhysicalKey.Escape);
+        await Assert.That(await opening).IsNull();
+        await Assert.That(view.Shell.Sources.Items).IsEmpty();
+    });
+
+    /// <summary>The field that identifies a row is asked for once, and can be chosen again.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ApplicationTableAsksOnce() => Interface.RunAsync(static async view =>
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File(Name);
+        await DatabaseSamples.CreateApplicationAsync(path);
+        var opening = view.Shell.Sources.OpenPathAsync(path);
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
+        var suggestion = Interface.Find<ChoiceList>(view).Selected;
+        await Assert.That(suggestion?.Title).IsEqualTo("Id (suggested)");
+        await Assert.That(suggestion?.Detail).Contains("  ·  ");
+        Interface.Press(view, PhysicalKey.Enter);
+        var session = (NativeSession)(await opening)!;
+        await Assert.That(session.Store.ApplicationTables[0]).IsEqualTo(new(DatabaseSamples.Orders, "Id"));
+        await Assert.That(view.Shell.Work.Latest.Value.Text).Contains("created by a .NET application");
+
+        // The answer is remembered.
+        _ = await view.Shell.Sources.CloseAsync(session);
+        session = (NativeSession)(await view.Shell.Sources.OpenPathAsync(path))!;
+        view.Shell.Explorer.Select(session, null);
+        var asking = view.Shell.Commands.RunAsync("table-fields");
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        Interface.Press(view, PhysicalKey.End);
+        Interface.Press(view, PhysicalKey.Enter);
+        await asking;
+        await Assert.That(((NativeSession)view.Shell.Sources.Items[0]).Store.ApplicationTables[0].Key).IsNull();
+    });
+
+    /// <summary>Changes are refused in a read-only database until the user allows them, and the recent list keeps the choice.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ReadOnlyDatabaseRefusesChanges() => Interface.RunAsync(static async view =>
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File(Name);
+        await DatabaseSamples.CreateAsync(path, Rows);
+        var recent = new RecentSource(string.Empty, path, Extra: RecentSource.ReadOnly);
+        await view.Shell.Sources.OpenRecentAsync(recent);
+        var session = view.Shell.Sources.Items[0];
+        await Assert.That(session.IsReadOnly).IsTrue();
+        await Assert.That(view.Shell.Settings.State.Value.Recent[0]).IsEqualTo(recent);
+        await Assert.That(() => SessionReader.TextAsync(session, "DELETE FROM items")).Throws<InvalidOperationException>();
+        await Interface.UntilAsync(() => HasProtectedRow(view));
+        view.Shell.Explorer.Select(session, null);
+        await view.Shell.Commands.RunAsync("protect-source");
+        await Interface.UntilAsync(() => !HasProtectedRow(view));
+        await Assert.That(await SessionReader.TextAsync(session, "DELETE FROM items WHERE id = 1")).IsEqualTo("affected 1");
+    });
+
+    /// <summary>The dialog for a new database creates the chosen format at the entered path.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task DatabaseIsCreated() => Interface.RunAsync(static async view =>
+    {
+        using var directory = new TemporaryDirectory();
+        var creating = view.Shell.Commands.RunAsync("new-database");
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
+        Enter(view, directory.File("missing/new"));
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => HasText(view, "does not exist"));
+        Enter(view, directory.File("new"));
+        Interface.Find<ComboBox>(view.Shell.Dialogs).SelectedIndex = 1;
+        Interface.Press(view, PhysicalKey.Enter);
+        await creating;
+        var session = (NativeSession)view.Shell.Sources.Items[0];
+        await Assert.That(session.Location).IsEqualTo(directory.File("new.dbrx"));
+        await Assert.That(await NativeMaintenance.FormatAsync(session.Store, CancellationToken.None)).IsEqualTo(CheckpointFormat.Paged);
+    });
+
+    /// <summary>A copy has the stored rows and can open at once.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task CopyIsSaved() => Interface.RunAsync(static async view =>
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File(Name);
+        await DatabaseSamples.CreateAsync(path, Rows);
+        _ = await view.Shell.Sources.OpenPathAsync(path);
+        var saving = view.Shell.Commands.RunAsync("save-copy");
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        Interface.Find<CheckBox>(view.Shell.Dialogs).IsChecked = true;
+        Interface.Press(view, PhysicalKey.Enter);
+        await saving;
+        var copy = view.Shell.Sources.Items[1];
+        await Assert.That(copy.Location).IsEqualTo(directory.File("shop copy.dbrx"));
+        await Assert.That(await SessionReader.TextAsync(copy, Count)).IsEqualTo("4");
+    });
+
+    /// <summary>Replaces the text of the first input of a dialog.</summary>
+    /// <param name="view">Application view.</param>
+    /// <param name="text">New text.</param>
+    private static void Enter(MainView view, string text)
+    {
+        var box = Interface.Find<TextBox>(view.Shell.Dialogs);
+        _ = box.Focus();
+        box.SelectAll();
+        Interface.Type(view, text);
+    }
+
+    /// <summary>Reports whether the explorer describes a source as protected.</summary>
+    /// <param name="view">Application view.</param>
+    /// <returns>Whether such a source is visible.</returns>
+    private static bool HasProtectedRow(MainView view)
+    {
+        foreach (var visual in view.GetVisualDescendants())
+        {
+            if (visual is ListBoxItem row && AutomationProperties.GetName(row)?.Contains("ReactiveDB, read-only", StringComparison.Ordinal) == true)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Reports whether a visible text contains a part.</summary>
+    /// <param name="view">Application view.</param>
+    /// <param name="text">Expected part.</param>
+    /// <returns>Whether the text is visible.</returns>
+    private static bool HasText(MainView view, string text)
+    {
+        foreach (var visual in view.GetVisualDescendants())
+        {
+            if (visual is TextBlock { IsEffectivelyVisible: true, Text: { } shown } && shown.Contains(text, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

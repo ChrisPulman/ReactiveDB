@@ -37,6 +37,16 @@ internal static class SessionReader
         return string.Join(';', rows);
     }
 
+    /// <summary>Runs a query and returns its first row.</summary>
+    /// <param name="session">Open session.</param>
+    /// <param name="sql">Query.</param>
+    /// <returns>Values in their original types.</returns>
+    internal static async Task<object?[]> FirstAsync(IDataSession session, string sql)
+    {
+        var result = await session.ExecuteAsync(sql, CancellationToken.None);
+        return await result.Rows!.Rows.FirstAsync();
+    }
+
     /// <summary>Lists explorer entries.</summary>
     /// <param name="session">Open session.</param>
     /// <param name="parent">Parent entry, or null.</param>

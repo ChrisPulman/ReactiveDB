@@ -3,9 +3,8 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
-using System.Collections;
-using System.Globalization;
-using System.Text;
+using System.Data.SqlTypes;
+using ReactiveDB.UI.Data.Results;
 
 namespace ReactiveDB.UI.Data;
 
@@ -15,174 +14,104 @@ internal static class CellText
     /// <summary>Characters shown in one grid cell.</summary>
     internal const int DisplayLength = 200;
 
-    /// <summary>Largest nesting level rendered from a collection.</summary>
-    private const int MaximumDepth = 32;
-
     /// <summary>Bytes shown before a binary value is abbreviated.</summary>
-    private const int DisplayBytes = 64;
+    private const int DisplayBytes = 16;
+
+    /// <summary>Mark that text was shortened.</summary>
+    private const char Ellipsis = '…';
+
+    /// <summary>Characters that would break a single-line cell.</summary>
+    private const string Breaks = "\r\n\t\v\f\0\u0085\u2028\u2029";
 
     /// <summary>Line break characters replaced in a single-line cell.</summary>
-    private static readonly SearchValues<char> LineBreaks = SearchValues.Create("\r\n\t");
+    private static readonly SearchValues<char> LineBreaks = SearchValues.Create(Breaks);
 
     /// <summary>Types aligned to the right.</summary>
     private static readonly HashSet<Type> Numeric =
     [
         typeof(int), typeof(long), typeof(double), typeof(decimal), typeof(float), typeof(short), typeof(byte), typeof(sbyte), typeof(ushort), typeof(uint),
         typeof(ulong), typeof(Half), typeof(Int128), typeof(UInt128), typeof(System.Numerics.BigInteger), typeof(ExactDecimal), typeof(AvroDecimal),
-        typeof(OrcDecimal),
+        typeof(OrcDecimal), typeof(SqlDecimal), typeof(SqlMoney),
     ];
 
-    /// <summary>Formats a bounded single-line preview.</summary>
+    /// <summary>Formats a bounded single-line preview. Only the visible part of a long value is formatted.</summary>
     /// <param name="value">Stored value.</param>
     /// <returns>Text for a grid cell.</returns>
     internal static string Preview(object? value)
     {
         var text = value switch
         {
-            string stored => stored,
-            byte[] bytes when bytes.Length > DisplayBytes => $"{Hex(bytes.AsSpan(0, DisplayBytes))}… ({bytes.Length:N0} bytes)",
-            Blob blob when blob.Bytes.Length > DisplayBytes => $"{Hex(blob.Bytes[..DisplayBytes])}… ({blob.Bytes.Length:N0} bytes)",
-            _ => Format(value),
+            byte[] { Length: > DisplayBytes } bytes => Abbreviate(bytes),
+            Blob { Bytes.Length: > DisplayBytes } blob => Abbreviate(blob.Bytes),
+            decimal number => CellNumber.Display(number),
+            _ => Format(value, DisplayLength),
         };
-        var shortened = text.Length > DisplayLength ? string.Concat(text.AsSpan(0, DisplayLength), "…") : text;
-        return shortened.AsSpan().ContainsAny(LineBreaks)
-            ? shortened.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ')
-            : shortened;
+        return text.AsSpan().ContainsAny(LineBreaks) ? Flatten(text) : text;
     }
 
     /// <summary>Formats a complete value using invariant culture.</summary>
     /// <param name="value">Stored value.</param>
     /// <returns>Lossless text for scalar values and JSON-like text for collections.</returns>
-    internal static string Format(object? value) => value switch
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static string Format(object? value) => Format(value, int.MaxValue);
+
+    /// <summary>Formats the beginning of a value using invariant culture.</summary>
+    /// <param name="value">Stored value.</param>
+    /// <param name="limit">Characters to format before the text ends with an ellipsis.</param>
+    /// <returns>The text, which has at most one character more than the limit.</returns>
+    internal static string Format(object? value, int limit)
     {
-        null => string.Empty,
-        string text => text,
-        bool flag => flag ? "true" : "false",
-        IFormattable formattable => formattable.ToString(Pattern(value), CultureInfo.InvariantCulture),
-        _ => FormatSequence(value),
-    };
+        if (value is null)
+        {
+            return string.Empty;
+        }
+
+        if (CellScalar.Text(value) is { } text)
+        {
+            return Shorten(text, limit);
+        }
+
+        var printer = new CellPrinter(limit);
+        printer.Append(value, 0);
+        return Shorten(printer.ToString(), limit);
+    }
 
     /// <summary>Reports whether a value reads better aligned to the right.</summary>
     /// <param name="value">Stored value.</param>
     /// <returns>Whether the value is numeric.</returns>
-    internal static bool IsNumeric(object? value) => value is not null && Numeric.Contains(value.GetType());
+    internal static bool IsNumeric(object? value) => value is StoredText stored ? stored.IsNumeric : value is not null && Numeric.Contains(value.GetType());
 
-    /// <summary>Formats binary values and collections.</summary>
-    /// <param name="value">Value without its own format.</param>
-    /// <returns>Complete text.</returns>
-    private static string FormatSequence(object value) => value switch
+    /// <summary>Cuts text without splitting a character that needs two code units.</summary>
+    /// <param name="text">Complete text.</param>
+    /// <param name="limit">Characters to keep.</param>
+    /// <returns>The text, ending with an ellipsis when it was cut.</returns>
+    private static string Shorten(string text, int limit)
     {
-        byte[] bytes => Hex(bytes),
-        Blob blob => Hex(blob.Bytes),
-        IEnumerable => Collection(value),
-        _ => value.ToString() ?? string.Empty,
-    };
+        if (text.Length <= limit)
+        {
+            return text;
+        }
 
-    /// <summary>Selects a sortable format for temporal values.</summary>
-    /// <param name="value">Formattable value.</param>
-    /// <returns>The format, or null for the default.</returns>
-    private static string? Pattern(object value) => value switch
-    {
-        DateTime time when TimeOnly.FromDateTime(time) == TimeOnly.MinValue => "yyyy-MM-dd",
-        DateTime => "yyyy-MM-dd HH:mm:ss.FFFFFFF",
-        DateTimeOffset => "yyyy-MM-dd HH:mm:ss.FFFFFFFzzz",
-        DateOnly => "yyyy-MM-dd",
-        TimeOnly => "HH:mm:ss.FFFFFFF",
-        _ => null,
-    };
+        var length = limit > 0 && char.IsHighSurrogate(text[limit - 1]) ? limit - 1 : limit;
+        return string.Create(length + 1, text, static (target, source) =>
+        {
+            source.AsSpan(0, target.Length - 1).CopyTo(target);
+            target[^1] = Ellipsis;
+        });
+    }
 
-    /// <summary>Formats bytes as SQL-style hexadecimal.</summary>
+    /// <summary>Shows the first bytes and the size of a binary value.</summary>
     /// <param name="bytes">Binary value.</param>
-    /// <returns>Prefixed hexadecimal text.</returns>
-    private static string Hex(ReadOnlySpan<byte> bytes) => $"0x{Convert.ToHexString(bytes)}";
+    /// <returns>Short text.</returns>
+    private static string Abbreviate(ReadOnlySpan<byte> bytes) => $"0x{Convert.ToHexString(bytes[..DisplayBytes])}{Ellipsis} ({bytes.Length:N0} bytes)";
 
-    /// <summary>Formats a nested value.</summary>
-    /// <param name="value">List or map.</param>
-    /// <returns>JSON-like text.</returns>
-    private static string Collection(object value)
+    /// <summary>Replaces characters that would start another line.</summary>
+    /// <param name="text">Text with line breaks.</param>
+    /// <returns>Text for one line.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string Flatten(string text) => string.Create(text.Length, text, static (target, source) =>
     {
-        var text = new StringBuilder();
-        Append(text, value, 0);
-        return text.ToString();
-    }
-
-    /// <summary>Appends a nested value, quoting text and bounding recursion.</summary>
-    /// <param name="text">Destination.</param>
-    /// <param name="value">Current value.</param>
-    /// <param name="depth">Current nesting.</param>
-    private static void Append(StringBuilder text, object? value, int depth)
-    {
-        switch (value)
-        {
-            case null:
-            {
-                _ = text.Append("null");
-                break;
-            }
-
-            case string or DateTime or DateTimeOffset or DateOnly or TimeOnly or Guid:
-            {
-                _ = text.Append('"').Append(Format(value)).Append('"');
-                break;
-            }
-
-            case IEnumerable when depth == MaximumDepth:
-            {
-                _ = text.Append('…');
-                break;
-            }
-
-            case IEnumerable<KeyValuePair<string, object?>> map:
-            {
-                AppendMap(text, map, depth);
-                break;
-            }
-
-            case IEnumerable list:
-            {
-                AppendList(text, list, depth);
-                break;
-            }
-
-            default:
-            {
-                _ = text.Append(Format(value));
-                break;
-            }
-        }
-    }
-
-    /// <summary>Appends named fields.</summary>
-    /// <param name="text">Destination.</param>
-    /// <param name="map">Fields.</param>
-    /// <param name="depth">Current nesting.</param>
-    private static void AppendMap(StringBuilder text, IEnumerable<KeyValuePair<string, object?>> map, int depth)
-    {
-        var separator = "{";
-        foreach (var (name, item) in map)
-        {
-            _ = text.Append(separator).Append('"').Append(name).Append("\": ");
-            Append(text, item, depth + 1);
-            separator = ", ";
-        }
-
-        _ = text.Append(separator is "{" ? "{}" : "}");
-    }
-
-    /// <summary>Appends list elements.</summary>
-    /// <param name="text">Destination.</param>
-    /// <param name="list">Elements.</param>
-    /// <param name="depth">Current nesting.</param>
-    private static void AppendList(StringBuilder text, IEnumerable list, int depth)
-    {
-        var separator = "[";
-        foreach (var item in list)
-        {
-            _ = text.Append(separator);
-            Append(text, item, depth + 1);
-            separator = ", ";
-        }
-
-        _ = text.Append(separator is "[" ? "[]" : "]");
-    }
+        source.CopyTo(target);
+        target.ReplaceAny(LineBreaks, ' ');
+    });
 }

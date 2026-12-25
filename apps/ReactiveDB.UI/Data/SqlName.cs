@@ -11,7 +11,7 @@ namespace ReactiveDB.UI.Data;
 internal static class SqlName
 {
     /// <summary>Longest generated identifier, which fits every supported server.</summary>
-    private const int MaximumLength = 63;
+    internal const int MaximumLength = 63;
 
     /// <summary>Common words that cannot be used as simple identifiers.</summary>
     private static readonly FrozenSet<string> Reserved = FrozenSet.Create(

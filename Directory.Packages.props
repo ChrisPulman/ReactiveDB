@@ -28,6 +28,6 @@
     <PackageVersion Include="Avalonia.Fonts.Inter" Version="12.2.2" />
     <PackageVersion Include="Avalonia.Headless" Version="12.2.2" />
     <PackageVersion Include="Avalonia.Themes.Fluent" Version="12.2.2" />
-    <PackageVersion Include="ReactiveUI.Primitives.Avalonia" Version="11.2.0" />
+    <PackageVersion Include="ReactiveUI.Primitives.Avalonia" Version="$(PrimitivesVersion)" />
   </ItemGroup>
 </Project>

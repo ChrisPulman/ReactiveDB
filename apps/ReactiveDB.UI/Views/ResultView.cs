@@ -3,171 +3,618 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Text;
+using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
-using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Media;
 using ReactiveDB.UI.Data;
-using ReactiveUI.Primitives;
-using ReactiveUI.Primitives.Disposables;
+using ReactiveDB.UI.Data.Native;
+using ReactiveDB.UI.Data.Results;
+using ReactiveDB.UI.State;
 
 namespace ReactiveDB.UI.Views;
 
-/// <summary>A result grid with scroll bars and a message for results without rows.</summary>
+/// <summary>Shows what a script returned: one grid for each result, messages, failures and other views of a result.</summary>
 internal sealed class ResultView : UserControl, IDisposable
 {
-    /// <summary>Largest selection copied at once.</summary>
-    private const long MaximumCells = 1_000_000;
-
     /// <summary>Text shown before the first query.</summary>
     private const string Introduction = "Results appear here.";
 
-    /// <summary>Vertical scroll bar.</summary>
-    private readonly ScrollBar _vertical = new() { Orientation = Orientation.Vertical, AllowAutoHide = false, SmallChange = ResultGrid.RowHeight };
+    /// <summary>Text shown below the column names of an empty result.</summary>
+    private const string NoRows = "No rows were found.";
 
-    /// <summary>Horizontal scroll bar.</summary>
-    private readonly ScrollBar _horizontal = new() { Orientation = Orientation.Horizontal, AllowAutoHide = false, SmallChange = ResultGrid.RowHeight };
+    /// <summary>Text shown instead of the rows of a query that was canceled before the first one.</summary>
+    private const string StoppedEarly = "The query was canceled before it returned a row.";
 
-    /// <summary>Message drawn over an empty grid.</summary>
-    private readonly SelectableTextBlock _message = new() { Text = Introduction, TextWrapping = TextWrapping.Wrap, Margin = new(16) };
+    /// <summary>Name of the grid beside other views.</summary>
+    private const string GridTitle = "Grid";
 
-    /// <summary>Subscriptions to the grid.</summary>
-    private readonly MultipleDisposable _subscriptions = [];
+    /// <summary>Name of the messages beside results.</summary>
+    private const string MessagesTitle = "Messages";
 
-    /// <summary>Displayed rows.</summary>
-    private ResultBuffer? _buffer;
+    /// <summary>Longest list of messages.</summary>
+    private const int MaximumMessages = 100_000;
 
-    /// <summary>Whether scroll bar values are being copied from the grid.</summary>
-    private bool _synchronizing;
+    /// <summary>Characters of a statement repeated in the messages.</summary>
+    private const int StatementLength = 120;
+
+    /// <summary>Text size of the strips.</summary>
+    private const double StripTextSize = 13;
+
+    /// <summary>Most rows sorted at once on the calling thread, which takes a few milliseconds and shows a repeated query without a flicker.</summary>
+    private const int ImmediateRows = 5000;
+
+    /// <summary>Height of the strips.</summary>
+    private const double StripHeight = 30;
+
+    /// <summary>Space above the note of an empty result, which leaves its column names visible.</summary>
+    private const double NoteTop = 44;
+
+    /// <summary>Space beside the names in the strips.</summary>
+    private static readonly Thickness StripPadding = new(10, 4);
+
+    /// <summary>Space around texts.</summary>
+    private static readonly Thickness TextMargin = new(16, 12);
+
+    /// <summary>Source of the results.</summary>
+    private readonly IDataSession _session;
+
+    /// <summary>Views offered beside the grid.</summary>
+    private readonly IReadOnlyList<ResultPane> _panes;
+
+    /// <summary>Results of a script and its messages.</summary>
+    private readonly TabStrip _strip = new();
+
+    /// <summary>Scrolls the names of the results.</summary>
+    private readonly ScrollViewer _list = new() { IsVisible = false, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
+
+    /// <summary>Grid and other views of the selected result.</summary>
+    private readonly TabStrip _switch = new() { IsVisible = false, HorizontalAlignment = HorizontalAlignment.Right };
+
+    /// <summary>Messages of the script.</summary>
+    private readonly SelectableTextBlock _message = new() { Text = Introduction, TextWrapping = TextWrapping.Wrap, Margin = TextMargin };
+
+    /// <summary>Scrolls the failure and the messages.</summary>
+    private readonly ScrollViewer _messages = new();
+
+    /// <summary>Note for an empty result.</summary>
+    private readonly TextBlock _note = Build.Label(NoRows, Palette.Muted);
+
+    /// <summary>Explains a failure.</summary>
+    private readonly ErrorPanel _error = new() { IsVisible = false };
+
+    /// <summary>Holds another view of a result.</summary>
+    private readonly ContentControl _other = new() { IsVisible = false, HorizontalContentAlignment = HorizontalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Stretch };
+
+    /// <summary>Receives short outcomes.</summary>
+    private readonly Action<string> _report;
+
+    /// <summary>Outcomes of the script.</summary>
+    private IReadOnlyList<QueryOutcome> _outcomes = [];
+
+    /// <summary>Rows in the order that the user chose, or null for the order of the query.</summary>
+    private SortedRows? _sorted;
+
+    /// <summary>Stops the present sorting, or null when nothing is being sorted.</summary>
+    private CancellationTokenSource? _sorting;
+
+    /// <summary>Outcomes with rows, in the order of the strip.</summary>
+    private QueryOutcome[] _results = [];
+
+    /// <summary>Selected result.</summary>
+    private int _selected;
+
+    /// <summary>Whether the user reads the messages although there are results.</summary>
+    private bool _reading;
+
+    /// <summary>Created view and the rows that it shows.</summary>
+    private (ResultPane Pane, IRowSource Rows)? _created;
+
+    /// <summary>Selected view of the result.</summary>
+    private string _pane = GridTitle;
+
+    /// <summary>Whether the script failed and the failure is shown.</summary>
+    private bool _failed;
+
+    /// <summary>Whether selections are being changed by this view instead of the user.</summary>
+    private bool _updating;
+
+    /// <summary>Initializes a new instance of the <see cref="ResultView"/> class.</summary>
+    /// <param name="session">Source of the results.</param>
+    /// <param name="panes">Views offered beside the grid.</param>
+    /// <param name="report">Receives short outcomes.</param>
+    private ResultView(IDataSession session, IReadOnlyList<ResultPane> panes, Action<string> report)
+    {
+        _session = session;
+        _panes = panes;
+        _report = report;
+        Panel = GridPanel.Create(report);
+    }
+
+    /// <summary>Gets the grid with its scroll bars and find bar.</summary>
+    internal GridPanel Panel { get; }
 
     /// <summary>Gets the grid.</summary>
-    internal ResultGrid Grid { get; } = ResultGrid.Create();
+    internal ResultGrid Grid => Panel.Grid;
+
+    /// <summary>Gets the selected result, or null when messages are shown.</summary>
+    internal QueryOutcome? Selected => !_reading && _selected < _results.Length ? _results[_selected] : null;
 
     /// <inheritdoc/>
     public void Dispose()
     {
-        _subscriptions.Dispose();
-        Grid.Dispose();
+        StopSorting();
+        RemovePane();
+        Panel.Dispose();
     }
 
     /// <summary>Creates the view.</summary>
-    /// <param name="report">Receives copy results.</param>
+    /// <param name="session">Source of the results.</param>
+    /// <param name="panes">Views offered beside the grid.</param>
+    /// <param name="report">Receives short outcomes, such as the number of copied values.</param>
     /// <returns>The view.</returns>
-    internal static ResultView Create(Action<string> report)
+    internal static ResultView Create(IDataSession session, IReadOnlyList<ResultPane> panes, Action<string> report)
     {
-        var view = new ResultView();
+        var view = new ResultView(session, panes, report);
         _ = Build.Paint(view._message, TextBlock.ForegroundProperty, Palette.Muted);
-        var layout = new Grid { RowDefinitions = new("*,Auto"), ColumnDefinitions = new("*,Auto") };
-        layout.Children.Add(Build.Placed(view.Grid, 0, 0));
-        layout.Children.Add(Build.Placed(view._message, 0, 0));
-        layout.Children.Add(Build.Placed(view._vertical, 0, 1));
-        layout.Children.Add(Build.Placed(view._horizontal, 1, 0));
+        var texts = new StackPanel();
+        texts.Children.AddRange([view._error, view._message]);
+        view._messages.Content = texts;
+        view._note.Margin = new(TextMargin.Left, NoteTop, TextMargin.Right, 0);
+        view._note.VerticalAlignment = VerticalAlignment.Top;
+        view._note.HorizontalAlignment = HorizontalAlignment.Center;
+        view._note.IsHitTestVisible = false;
+        view._note.IsVisible = false;
+        view.Panel.IsVisible = false;
+        view.Panel.Prepare = view.Complete;
+        view.Panel.Commands = view.CreateCommands;
+        AutomationProperties.SetName(view._strip, "Results");
+        AutomationProperties.SetName(view._switch, "Views of the result");
+        AutomationProperties.SetName(view._message, MessagesTitle);
+        AutomationProperties.SetLiveSetting(view._message, AutomationLiveSetting.Polite);
+        view._strip.SelectionChanged += (_, _) => view.Select(view._strip.SelectedIndex);
+        view._switch.SelectionChanged += (_, _) => view.SelectPane((view._switch.SelectedItem as TabStripItem)?.Content as string);
+
+        var strips = new Grid { ColumnDefinitions = new("*,Auto") };
+        view._list.Content = view._strip;
+        strips.Children.Add(view._list);
+        strips.Children.Add(Build.Placed(view._switch, 0, 1));
+        var layout = new Grid { RowDefinitions = new("Auto,*") };
+        layout.Children.Add(strips);
+        foreach (var child in (ReadOnlySpan<Control>)[view.Panel, view._note, view._messages, view._other])
+        {
+            layout.Children.Add(Build.Placed(child, 1, 0));
+        }
+
         view.Content = layout;
-        view._vertical.ValueChanged += (_, _) => view.MoveGrid();
-        view._horizontal.ValueChanged += (_, _) => view.MoveGrid();
-        _ = view.Grid.Scrolled.Subscribe(_ => view.MoveBars()).DisposeWith(view._subscriptions);
-        _ = view.Grid.Copying.Subscribe(request => _ = view.CopyAsync(request.Range, request.Headers, report)).DisposeWith(view._subscriptions);
         return view;
     }
 
-    /// <summary>Formats a selection for spreadsheets and editors.</summary>
-    /// <param name="buffer">Rows.</param>
-    /// <param name="range">Selection.</param>
-    /// <param name="headers">Whether to include column names.</param>
-    /// <returns>Tab-separated text.</returns>
-    internal static string Format(ResultBuffer buffer, GridRange range, bool headers)
+    /// <summary>Shows the outcomes of a script. A running script is shown again after each change.</summary>
+    /// <param name="outcomes">Outcomes so far.</param>
+    /// <param name="keepView">Whether the outcomes come from the same script as the displayed ones, so that the selected result, position and widths stay.</param>
+    internal void Show(IReadOnlyList<QueryOutcome> outcomes, bool keepView)
     {
-        var text = new StringBuilder();
-        if (headers)
+        _reading &= !_failed;
+        _failed = false;
+        _outcomes = outcomes;
+        _results = Array.FindAll([.. outcomes], static outcome => outcome.Rows is not null);
+        if (!keepView)
         {
-            _ = text.AppendJoin('\t', buffer.Columns.Current[range.Left..(range.Right + 1)]).AppendLine();
+            _reading = false;
+            _selected = 0;
+            _pane = GridTitle;
+            _sorted = null;
         }
 
-        for (var row = range.Top; row <= range.Bottom; row++)
+        _selected = Math.Min(_selected, Math.Max(0, _results.Length - 1));
+        var earlier = keepView ? _sorted : null;
+        ShowSelected(keepView);
+        RepeatSort(earlier);
+    }
+
+    /// <summary>Sorts the rows of the selected result, whose query is not run again.</summary>
+    /// <param name="column">Column of the result.</param>
+    /// <param name="isDescending">Whether the largest value comes first, or null for the order of the query.</param>
+    /// <returns>Completion of the sorting.</returns>
+    internal async Task SortAsync(int column, bool? isDescending)
+    {
+        StopSorting();
+        if (Selected is not { Rows: { } rows, Duration: not null } outcome)
         {
-            for (var column = range.Left; column <= range.Right; column++)
+            return;
+        }
+
+        if (isDescending is not { } descending)
+        {
+            _sorted = null;
+            ShowRows(rows, true);
+            Grid.GoTo(0);
+            return;
+        }
+
+        if (rows.Count > SortedRows.MaximumRows)
+        {
+            _report($"Up to {SortedRows.MaximumRows:N0} rows can be sorted here. Add ORDER BY to the query instead.");
+            return;
+        }
+
+        if (!await ArrangeAsync(rows, column, descending))
+        {
+            return;
+        }
+
+        Grid.GoTo(0);
+        if (outcome.Truncated)
+        {
+            _report($"Sorted the {StatusText.Count(rows.Count, "row")} shown here. The query has more rows; add ORDER BY to sort all of them.");
+        }
+    }
+
+    /// <summary>Explains a failure. The outcomes received before it stay available.</summary>
+    /// <param name="details">Explanation.</param>
+    /// <param name="locate">Selects the mistake in the editor, or null when its place is not known.</param>
+    internal void ShowError(ErrorDetails details, Action? locate)
+    {
+        _error.Show(details, locate);
+        _reading |= !_failed;
+        _failed = true;
+        ShowSelected(false);
+    }
+
+    /// <summary>Shows a text instead of results.</summary>
+    /// <param name="text">Text.</param>
+    internal void ShowMessage(string text)
+    {
+        Show([], false);
+        _message.Text = text;
+    }
+
+    /// <summary>Names a result with its number of rows.</summary>
+    /// <param name="index">Position among the results.</param>
+    /// <param name="outcome">Result.</param>
+    /// <returns>Text such as <c>Result 1 (1,000+)</c>.</returns>
+    private static string Title(int index, QueryOutcome outcome) => $"Result {index + 1} ({outcome.Rows!.Count:N0}{(outcome.Truncated ? "+" : string.Empty)})";
+
+    /// <summary>Shortens a statement to one line.</summary>
+    /// <param name="sql">Statement.</param>
+    /// <returns>Its beginning.</returns>
+    private static string Shorten(string sql)
+    {
+        var text = NativeStatement.FromFirstWord(sql);
+        return CellText.Preview(text.Length > StatementLength ? $"{text.AsSpan(0, StatementLength)}…" : text).Trim();
+    }
+
+    /// <summary>Updates the strip of results.</summary>
+    private void ShowStrip()
+    {
+        var titles = new List<string>(_results.Length + 1);
+        for (var index = 0; index < _results.Length; index++)
+        {
+            titles.Add(Title(index, _results[index]));
+        }
+
+        if (_failed || _results.Length != _outcomes.Count || HasMessages())
+        {
+            titles.Add(MessagesTitle);
+        }
+
+        // The area is hidden and not only its content, because a scroll area keeps the width of content that is no longer visible, and its bar.
+        _list.IsVisible = _outcomes.Count > 1 || (_failed && _results.Length != 0);
+        Fill(_strip, titles, Selected is null ? titles.Count - 1 : _selected);
+    }
+
+    /// <summary>Reports whether a result came with a text.</summary>
+    /// <returns>Whether there is something to read.</returns>
+    private bool HasMessages()
+    {
+        foreach (var outcome in _outcomes)
+        {
+            if (outcome.Message is not null)
             {
-                _ = text.Append(column == range.Left ? string.Empty : "\t").Append(CellText.Format(buffer.Cell(row, column)));
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Changes the entries of a strip without losing its keyboard focus.</summary>
+    /// <param name="strip">Strip.</param>
+    /// <param name="titles">Entry names.</param>
+    /// <param name="selected">Selected entry.</param>
+    private void Fill(TabStrip strip, List<string> titles, int selected)
+    {
+        _updating = true;
+        while (strip.Items.Count > titles.Count)
+        {
+            strip.Items.RemoveAt(strip.Items.Count - 1);
+        }
+
+        for (var index = 0; index < titles.Count; index++)
+        {
+            if (index == strip.Items.Count)
+            {
+                _ = strip.Items.Add(new TabStripItem { FontSize = StripTextSize, MinHeight = StripHeight, Padding = StripPadding });
             }
 
-            if (row != range.Bottom)
+            ((TabStripItem)strip.Items[index]!).Content = titles[index];
+        }
+
+        strip.SelectedIndex = Math.Min(selected, titles.Count - 1);
+        _updating = false;
+    }
+
+    /// <summary>Changes the selected result.</summary>
+    /// <param name="index">Entry in the strip.</param>
+    private void Select(int index)
+    {
+        if (_updating || index < 0)
+        {
+            return;
+        }
+
+        _reading = index >= _results.Length;
+        _selected = _reading ? _selected : index;
+        ShowSelected(false);
+    }
+
+    /// <summary>Changes the view of the selected result.</summary>
+    /// <param name="title">View name.</param>
+    private void SelectPane(string? title)
+    {
+        if (_updating || title is null || title == _pane)
+        {
+            return;
+        }
+
+        _pane = title;
+        ShowSelected(true);
+    }
+
+    /// <summary>Shows the selected result, the messages or the failure.</summary>
+    /// <param name="keepView">Whether to keep the position in the grid.</param>
+    private void ShowSelected(bool keepView)
+    {
+        var outcome = Selected;
+        var rows = outcome?.Rows;
+        ShowStrip();
+        ShowRows(rows, keepView);
+        ShowPanes(outcome);
+        Panel.IsVisible = rows is not null && !_other.IsVisible;
+        _note.IsVisible = Panel.IsVisible && rows is { Count: 0 } && outcome?.Duration is not null;
+        _note.Text = outcome is { IsStopped: true } ? StoppedEarly : NoRows;
+        _error.IsVisible = _failed;
+        _messages.IsVisible = rows is null;
+        _message.IsVisible = !_failed || _outcomes.Count != 0;
+        if (rows is null && _outcomes.Count != 0)
+        {
+            _message.Text = Messages();
+        }
+    }
+
+    /// <summary>Attaches or extends the rows of the grid, in the order that the user chose.</summary>
+    /// <param name="rows">Rows, or null.</param>
+    /// <param name="keepView">Whether to keep the position in the grid.</param>
+    private void ShowRows(ResultPages? rows, bool keepView)
+    {
+        var sorted = Ordered(rows);
+        IRowSource? shown = sorted is null ? rows : sorted;
+        if (ReferenceEquals(shown, Grid.Source))
+        {
+            Grid.Update();
+            return;
+        }
+
+        Grid.Show(shown, keepView);
+        Grid.Sorts = sorted is null ? [] : [new(sorted.Column, sorted.IsDescending)];
+    }
+
+    /// <summary>Finds the rows of a result in the order that the user chose.</summary>
+    /// <param name="rows">Rows in the order of the query, or null.</param>
+    /// <returns>The sorted rows, or null when the user did not sort this result.</returns>
+    private SortedRows? Ordered(ResultPages? rows) => ReferenceEquals(_sorted?.Rows, rows) ? _sorted : null;
+
+    /// <summary>Creates the commands that sort by a column.</summary>
+    /// <param name="target">Place in the grid.</param>
+    /// <returns>The items for a column name, or none for other places.</returns>
+    private IReadOnlyList<Control> CreateCommands(GridTarget target)
+    {
+        if (target.Kind is not GridTargetKind.Header || Selected is not { } outcome)
+        {
+            return [];
+        }
+
+        var column = target.Column;
+        var isFinished = outcome.Duration is not null;
+        var present = Grid.Source as SortedRows;
+        bool? direction = present?.Column == column ? present.IsDescending : null;
+        return
+        [
+            Build.Command("Sort ascending", () => _ = SortAsync(column, false), isFinished && direction is not false),
+            Build.Command("Sort descending", () => _ = SortAsync(column, true), isFinished && direction is not true),
+            Build.Command("Order of the query", () => _ = SortAsync(column, null), present is not null),
+        ];
+    }
+
+    /// <summary>Sorts the rows of a repeated query like the rows that they replace.</summary>
+    /// <param name="earlier">Rows in the order that the user chose for the earlier rows, or null.</param>
+    private void RepeatSort(SortedRows? earlier)
+    {
+        if (earlier is null || ReferenceEquals(earlier, Grid.Source) || Selected is not { Rows: { } rows, Duration: not null })
+        {
+            return;
+        }
+
+        if (earlier.Column >= rows.Columns.Current.Length || !earlier.Columns.Current.AsSpan().SequenceEqual(rows.Columns.Current))
+        {
+            return;
+        }
+
+        StopSorting();
+        _ = ArrangeAsync(rows, earlier.Column, earlier.IsDescending);
+    }
+
+    /// <summary>Sorts rows and shows them. A few rows are sorted at once, more on a worker thread.</summary>
+    /// <param name="rows">Rows of a finished result.</param>
+    /// <param name="column">Column that decides.</param>
+    /// <param name="descending">Whether the largest value comes first.</param>
+    /// <returns>Whether the sorted rows are shown.</returns>
+    private async Task<bool> ArrangeAsync(ResultPages rows, int column, bool descending)
+    {
+        var sorting = new CancellationTokenSource();
+        _sorting = sorting;
+        try
+        {
+            var token = sorting.Token;
+            var sorted = rows.Count <= ImmediateRows
+                ? SortedRows.Create(rows, column, descending, token)
+                : await Task.Run(() => SortedRows.Create(rows, column, descending, token), token);
+            token.ThrowIfCancellationRequested();
+            _sorted = sorted;
+        }
+        catch (Exception error) when (error is OperationCanceledException or ObjectDisposedException)
+        {
+            // Another order or result replaced this one.
+            return false;
+        }
+        catch (IOException error)
+        {
+            _report(ErrorText.For(error));
+            return false;
+        }
+        finally
+        {
+            if (ReferenceEquals(_sorting, sorting))
             {
-                _ = text.AppendLine();
+                StopSorting();
+            }
+        }
+
+        if (!ReferenceEquals(rows, Selected?.Rows))
+        {
+            // Another result was selected meanwhile. The order is applied when this one is selected again.
+            return false;
+        }
+
+        ShowRows(rows, true);
+        return true;
+    }
+
+    /// <summary>Stops the present sorting.</summary>
+    private void StopSorting()
+    {
+        _sorting?.Cancel();
+        _sorting?.Dispose();
+        _sorting = null;
+    }
+
+    /// <summary>Offers the other views that can show a finished result, and creates the selected one.</summary>
+    /// <param name="outcome">Selected result, or null.</param>
+    private void ShowPanes(QueryOutcome? outcome)
+    {
+        var titles = new List<string> { GridTitle };
+        ResultPane? selected = null;
+        if (outcome is { Rows: { } rows, Duration: not null } && _panes.Count != 0)
+        {
+            var context = new ResultContext(_session, outcome.Sql, rows, rows.Columns) { IsTruncated = outcome.Truncated };
+            foreach (var pane in _panes)
+            {
+                if (!pane.Applies(context))
+                {
+                    continue;
+                }
+
+                selected = pane.Title == _pane ? pane : selected;
+                titles.Add(pane.Title);
+            }
+
+            CreatePane(selected, context);
+        }
+        else
+        {
+            RemovePane();
+        }
+
+        // The strip keeps its place while the rows arrive, so that the grid does not move when the query ends.
+        _switch.IsVisible = titles.Count > 1 || (outcome is { Duration: null } && _panes.Count != 0);
+        Fill(_switch, titles, selected is null ? 0 : titles.IndexOf(selected.Title));
+    }
+
+    /// <summary>Creates another view of the result unless it is already shown.</summary>
+    /// <param name="pane">View, or null for the grid.</param>
+    /// <param name="context">Result.</param>
+    private void CreatePane(ResultPane? pane, ResultContext context)
+    {
+        if (pane is not null && _created is { } created && ReferenceEquals(created.Pane, pane) && ReferenceEquals(created.Rows, context.Rows))
+        {
+            return;
+        }
+
+        RemovePane();
+        if (pane is null)
+        {
+            return;
+        }
+
+        _created = (pane, context.Rows);
+        _other.Content = pane.Create(context);
+        _other.IsVisible = true;
+    }
+
+    /// <summary>Removes another view of a result.</summary>
+    private void RemovePane()
+    {
+        var content = _other.Content;
+        _other.Content = null;
+        _created = null;
+        _other.IsVisible = false;
+        (content as IDisposable)?.Dispose();
+    }
+
+    /// <summary>Lists what each statement did.</summary>
+    /// <returns>Text for the messages.</returns>
+    private string Messages()
+    {
+        if (!_failed && _outcomes is [var single])
+        {
+            return single.Message is { } message ? $"{single.Summary}{Environment.NewLine}{message}" : single.Summary;
+        }
+
+        var text = new StringBuilder();
+        for (var index = 0; index < _outcomes.Count && text.Length < MaximumMessages; index++)
+        {
+            var outcome = _outcomes[index];
+            _ = text.Append(index == 0 ? string.Empty : Environment.NewLine).AppendLine($"{index + 1:N0}. {Shorten(outcome.Sql)}").Append("    ").AppendLine(outcome.Summary);
+            if (outcome.Message is { } message)
+            {
+                _ = text.Append("    ").AppendLine(message.ReplaceLineEndings($"{Environment.NewLine}    "));
             }
         }
 
         return text.ToString();
     }
 
-    /// <summary>Shows a message instead of rows.</summary>
-    /// <param name="text">Message.</param>
-    /// <param name="error">Whether the message describes a failure.</param>
-    internal void ShowMessage(string text, bool error)
+    /// <summary>Adds the table and the dialect of the source to a copy.</summary>
+    /// <param name="request">Selected cells.</param>
+    /// <returns>The completed request.</returns>
+    private CopyRequest Complete(CopyRequest request)
     {
-        Show(null);
-        _message.Text = text;
-        _ = Build.Paint(_message, TextBlock.ForegroundProperty, error ? Palette.Danger : Palette.Muted);
-        _message.IsVisible = true;
-    }
-
-    /// <summary>Shows rows, including those received later.</summary>
-    /// <param name="buffer">Rows, or null to clear the grid.</param>
-    internal void Show(ResultBuffer? buffer)
-    {
-        _buffer = buffer;
-        _message.IsVisible = false;
-        Grid.Show(buffer);
-    }
-
-    /// <summary>Copies a selection without blocking the interface.</summary>
-    /// <param name="range">Selection.</param>
-    /// <param name="headers">Whether to include column names.</param>
-    /// <param name="report">Receives the outcome.</param>
-    /// <returns>Completion of the copy.</returns>
-    private async Task CopyAsync(GridRange range, bool headers, Action<string> report)
-    {
-        if (_buffer is not { Count: > 0 } buffer || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard)
+        if (request.Style is not CopyStyle.Insert || Selected is not { } outcome)
         {
-            return;
+            return request;
         }
 
-        var cells = (range.Bottom - range.Top + 1L) * (range.Right - range.Left + 1L);
-        if (cells > MaximumCells)
+        var table = SqlScript.SourceName(outcome.Sql) ?? request.Table;
+        try
         {
-            report($"The selection has {cells:N0} cells. Copy up to {MaximumCells:N0}, or export the result.");
-            return;
+            return request with { Table = table, Dialect = _session.Dialect };
         }
-
-        var text = await Task.Run(() => Format(buffer, range, headers));
-        await clipboard.SetTextAsync(text);
-        report(cells == 1 ? "Copied 1 value." : $"Copied {cells:N0} values.");
-    }
-
-    /// <summary>Moves the grid to the scroll bar positions.</summary>
-    private void MoveGrid()
-    {
-        if (!_synchronizing)
+        catch (NotSupportedException)
         {
-            Grid.Offset = new(_horizontal.Value, _vertical.Value);
-        }
-    }
-
-    /// <summary>Moves the scroll bars to the grid position.</summary>
-    private void MoveBars()
-    {
-        _synchronizing = true;
-        Arrange(_vertical, Grid.Extent.Height, Grid.Viewport.Height, Grid.Offset.Y);
-        Arrange(_horizontal, Grid.Extent.Width, Grid.Viewport.Width, Grid.Offset.X);
-        _synchronizing = false;
-
-        static void Arrange(ScrollBar bar, double extent, double viewport, double value)
-        {
-            bar.Maximum = Math.Max(0, extent - viewport);
-            bar.ViewportSize = viewport;
-            bar.LargeChange = viewport;
-            bar.Value = value;
-            bar.IsVisible = extent > viewport;
+            return request with { Table = table };
         }
     }
 }

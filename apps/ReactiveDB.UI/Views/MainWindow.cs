@@ -10,10 +10,10 @@ namespace ReactiveDB.UI.Views;
 /// <summary>Desktop window for the main view.</summary>
 internal sealed class MainWindow : Window
 {
-    /// <summary>Initial width.</summary>
+    /// <summary>Width of the first run.</summary>
     private const double InitialWidth = 1180;
 
-    /// <summary>Initial height.</summary>
+    /// <summary>Height of the first run.</summary>
     private const double InitialHeight = 760;
 
     /// <summary>Smallest usable width.</summary>
@@ -25,6 +25,9 @@ internal sealed class MainWindow : Window
     /// <summary>Hosted interface.</summary>
     private readonly MainView _view;
 
+    /// <summary>One while the window asks about unsaved work or closes its sources.</summary>
+    private int _closing;
+
     /// <summary>Whether sources have been closed.</summary>
     private bool _closed;
 
@@ -32,23 +35,31 @@ internal sealed class MainWindow : Window
     /// <param name="view">Hosted interface.</param>
     private MainWindow(MainView view) => _view = view;
 
-    /// <summary>Creates the window.</summary>
+    /// <summary>Creates the window with the size of the previous run.</summary>
     /// <param name="view">Hosted interface.</param>
     /// <returns>The window.</returns>
     internal static MainWindow Create(MainView view)
     {
         using var icon = AssetLoader.Open(new("avares://ReactiveDB.UI/Assets/ReactiveDB.png"));
-        return new(view)
+        var layout = view.Shell.Settings.State.Value.Window;
+        var window = new MainWindow(view)
         {
             Title = "ReactiveDB",
             Icon = new(icon),
-            Width = InitialWidth,
-            Height = InitialHeight,
             MinWidth = SmallestWidth,
             MinHeight = SmallestHeight,
             WindowStartupLocation = WindowStartupLocation.CenterScreen,
             Content = view,
         };
+
+        // The previous run may have used a larger screen.
+        var screen = window.Screens.Primary;
+        var largestWidth = screen is null ? double.MaxValue : Math.Max(SmallestWidth, screen.WorkingArea.Width / screen.Scaling);
+        var largestHeight = screen is null ? double.MaxValue : Math.Max(SmallestHeight, screen.WorkingArea.Height / screen.Scaling);
+        window.Width = Math.Clamp(layout.Width == 0 ? InitialWidth : layout.Width, SmallestWidth, largestWidth);
+        window.Height = Math.Clamp(layout.Height == 0 ? InitialHeight : layout.Height, SmallestHeight, largestHeight);
+        window.WindowState = layout.IsMaximized ? WindowState.Maximized : WindowState.Normal;
+        return window;
     }
 
     /// <inheritdoc/>
@@ -62,14 +73,25 @@ internal sealed class MainWindow : Window
 
         // Databases finish their writes before the process ends, while the window stays responsive.
         e.Cancel = true;
-        IsEnabled = false;
-        _ = CloseAsync();
+        if (Interlocked.Exchange(ref _closing, 1) == 0)
+        {
+            _ = CloseAsync(e.CloseReason is WindowCloseReason.OSShutdown);
+        }
     }
 
-    /// <summary>Closes every source, then the window.</summary>
+    /// <summary>Asks about unsaved work, closes every source, then closes the window.</summary>
+    /// <param name="forced">Whether the system is shutting down and will not wait for an answer.</param>
     /// <returns>Completion of closing.</returns>
-    private async Task CloseAsync()
+    private async Task CloseAsync(bool forced)
     {
+        if (!forced && !await CanCloseAsync())
+        {
+            _ = Interlocked.Exchange(ref _closing, 0);
+            return;
+        }
+
+        StoreLayout();
+        IsEnabled = false;
         try
         {
             await _view.DisposeAsync();
@@ -79,5 +101,33 @@ internal sealed class MainWindow : Window
             _closed = true;
             Close();
         }
+    }
+
+    /// <summary>Asks about unsaved work. When a question fails, the window stays open and can be closed again.</summary>
+    /// <returns>Whether the window can close.</returns>
+    private async Task<bool> CanCloseAsync()
+    {
+        try
+        {
+            return await _view.Shell.CanCloseAsync();
+        }
+        catch (Exception error)
+        {
+            _view.Shell.Work.Report(error);
+            return false;
+        }
+    }
+
+    /// <summary>Remembers the window size.</summary>
+    private void StoreLayout()
+    {
+        var maximized = WindowState is WindowState.Maximized or WindowState.FullScreen;
+        var size = ClientSize;
+        _view.Shell.Settings.Update(current => current with
+        {
+            Layout = maximized
+                ? current.Window with { IsMaximized = true }
+                : current.Window with { IsMaximized = false, Width = size.Width, Height = size.Height },
+        });
     }
 }
