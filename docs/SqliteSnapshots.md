@@ -63,7 +63,21 @@ CREATE TABLE readings (
 
 Raw table APIs expose the physical values, including `doubled` and excluding `label`. Named rows expose both. The stored value is read as recorded rather than recomputed. A virtual expression may refer to other columns, including generated columns. Unknown references and dependency cycles are rejected. Each requested field allows up to 16 virtual columns in a dependency chain and 256 virtual evaluations including repeated dependencies. The declared affinity is applied to a computed virtual result where supported. The same logical behavior is available through `QuerySqliteAsync`.
 
-Virtual expressions use a bounded subset of SQLite syntax. Supported forms include column references, null, numeric and quoted text literals, parentheses, unary `+` and `-`, binary `+`, `-`, `*`, `/`, `%` and `||`, and the functions `abs`, `length`, `upper`, `lower`, `ifnull` and `coalesce`. Function names are case-insensitive. `ifnull` takes two arguments and `coalesce` takes at least two. `upper` and `lower` change ASCII letters. `length` accepts text or blobs, while `abs` accepts numeric values.
+Virtual expressions use a bounded subset of SQLite syntax. Supported forms include column references, null, numeric and quoted text literals, parentheses, unary `+` and `-`, binary `+`, `-`, `*`, `/`, `%` and `||`, and functions including `abs`, `length`, `upper`, `lower`, `ifnull` and `coalesce`. Function names are case-insensitive. `ifnull` takes two arguments and `coalesce` takes at least two. `upper` and `lower` change ASCII letters. `length` accepts text or blobs, while `abs` accepts numeric values.
+
+### Text and binary keys
+
+These deterministic expressions can appear in virtual columns and expression index terms. Registered application functions take precedence for their configured names and arities.
+
+| Function | Snapshot behavior |
+| --- | --- |
+| `substr(value, start[, count])`, `substring(...)` | Positions start at one. Text counts Unicode scalars up to the first zero character. Binary positions count bytes. A negative start counts from the end. A negative count takes the preceding units. Start zero shortens a positive count by one. |
+| `trim(text[, set])`, `ltrim(...)`, `rtrim(...)` | Remove matching scalars from both ends, the left or the right. The default set is the ASCII space. A zero character terminates the supplied set. |
+| `instr(value, pattern)` | Return the first one-based position, zero for no match or one for an empty pattern. Use two text operands or two binary operands. |
+| `replace(text, pattern, replacement)` | Replace nonoverlapping, case-sensitive matches. An empty pattern or a pattern beginning with a zero character leaves the text unchanged. |
+| `hex(packet)` | Encode binary data as uppercase hexadecimal. A null input yields an empty string. |
+
+Offsets and counts require integers. Other argument types outside the table are rejected. A null argument normally produces SQL null. An empty replacement pattern leaves the source unchanged even with a null replacement. Slicing an empty binary source returns null. Slicing beyond the end of a nonempty binary source returns an empty binary value. Generated hexadecimal and expanded replacement output are limited to 1,048,576 UTF-16 code units.
 
 Arithmetic accepts integer and real storage values. Concatenation supports text and integer values. Coercions outside this subset are rejected. Null operands propagate through arithmetic and concatenation, and division or remainder by zero returns null. Expressions are limited to 16,384 characters and 64 parsed nodes, and concatenated text is limited to 1,048,576 UTF-16 characters. Unsupported syntax, functions, values and over-limit expressions fail rather than executing arbitrary SQL. Default expressions remain limited to supported literals.
 

@@ -27,12 +27,7 @@ internal static class SqliteGeneratedFunctions
             return row => FirstValue(arguments, row);
         }
 
-        if (arguments.Length != 1 || function is not ("abs" or "length" or "upper" or "lower"))
-        {
-            throw new InvalidDataException("Unsupported generated-column function or argument count.");
-        }
-
-        return row => Apply(function, arguments[0](row));
+        return BindKey(function, arguments);
     }
 
     /// <summary>Changes ASCII letter case without modifying Unicode text.</summary>
@@ -57,6 +52,42 @@ internal static class SqliteGeneratedFunctions
             destination[index] = character;
         }
     });
+
+    /// <summary>Routes text, binary and numeric key functions at bind time.</summary>
+    /// <param name="function">Normalized function name.</param>
+    /// <param name="arguments">Bound arguments.</param>
+    /// <returns>The bound key reader.</returns>
+    private static Func<SqliteLogicalRow, object?> BindKey(string function, Func<SqliteLogicalRow, object?>[] arguments)
+    {
+        if (function is "substr" or "substring")
+        {
+            return SqliteGeneratedSlice.Bind(arguments);
+        }
+
+        if (function is "trim" or "ltrim" or "rtrim")
+        {
+            return SqliteGeneratedTrim.Bind(function, arguments);
+        }
+
+        return function is "instr" or "replace" or "hex"
+            ? SqliteGeneratedSearch.Bind(function, arguments)
+            : BindUnary(function, arguments);
+    }
+
+    /// <summary>Validates and binds numeric, length and case functions.</summary>
+    /// <param name="function">Normalized function name.</param>
+    /// <param name="arguments">Bound arguments.</param>
+    /// <returns>A unary row evaluator.</returns>
+    /// <exception cref="InvalidDataException">The function or arity is unknown.</exception>
+    private static Func<SqliteLogicalRow, object?> BindUnary(string function, Func<SqliteLogicalRow, object?>[] arguments)
+    {
+        if (arguments.Length != 1 || function is not ("abs" or "length" or "upper" or "lower"))
+        {
+            throw new InvalidDataException("Unsupported generated-column function or argument count.");
+        }
+
+        return row => Apply(function, arguments[0](row));
+    }
 
     /// <summary>Validates the arity of the lazy functions.</summary>
     /// <param name="function">Function name.</param>

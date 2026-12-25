@@ -51,6 +51,7 @@ internal static class SqliteIndexChecks
             && rows[0] is [1L, second, "v2"]
             && rows[1] is [1L, 1L, "v1"]
             && rows[2] is [second, 1L, "v1"]
+            && await VerifyTextKeysAsync().ConfigureAwait(false)
             && await VerifyGeneratedColumnsAsync().ConfigureAwait(false);
     }
 
@@ -275,5 +276,27 @@ internal static class SqliteIndexChecks
         const long secondId = 2L;
         return row["id"] is secondId && row["raw"] is null && row[DoubledColumn] is null
             && row["tag"] is "xy" && row["stamp"] is "XY:2" && row[TotalColumn] is null;
+    }
+
+    /// <summary>Reads a SQLite expression index and virtual text and binary keys under Native AOT.</summary>
+    /// <returns>Whether lookup, scalar offsets and byte slicing agree with SQLite.</returns>
+    /// <remarks>Microsoft.Data.Sqlite 11.0.1, 512-byte pages. The row contains label '-A😀猫-' and packet X'00ABFF'.
+    /// The index on substr(trim(replace(label,'-',' ')),2,2),id mirrors the tag column.
+    /// Other virtual columns use instr(label,'猫') and hex(substr(packet,-2)).</remarks>
+    private static async Task<bool> VerifyTextKeysAsync()
+    {
+        const string encoded =
+            "G/8FQB4Hbkw9m3jR0OgXPF9r+v4GiDbqbgNUYVgBqmpA0rHVHV8j40RUy3mA+Z+rVcxTN4ECCkx+LWovmtoFElEkcR5LaAlAz1NjcPGFrHV4bIlxeXFm+0x7oJsRFCKMag04nMULKsAJAAAI+Qdz0Ho9BCgGiM0At19VMqmSPFdZgySGcsQ7dZhDGJtME+EGPT+n8QdbyVNl3wOUPokm5nDVsJqWX2nLmEYvgnK9vWaeE5lSSV7u2chmYdUoWtjEmpyGv732O0CZus3p9NTKKS70HFtIxKL1Mz0ymR9vrPIcPbasFyfMIPvo8NTZPgi0WzLsi2iXh/DF1vrVtIRk3Wj2TNuEAJEP0scJT2LipBpvjn2/9TTsa/K+HxD5Bz5OAWAwBZwFn08KAA==";
+        const long position = 4;
+        const string tag = "😀猫";
+        await using var image = new MemoryStream(Convert.FromBase64String(encoded));
+        await using var decoder = new BrotliStream(image, CompressionMode.Decompress);
+        await using var stream = new MemoryStream();
+        await decoder.CopyToAsync(stream, CancellationToken.None).ConfigureAwait(false);
+        stream.Position = 0;
+        await using var source = await SqliteSnapshot.OpenAsync(stream, true, CancellationToken.None).ConfigureAwait(false);
+        var row = await source.SeekNamedIndexAsync("tags", [tag, 1L], CancellationToken.None)
+            .SingleAsync(CancellationToken.None).ConfigureAwait(false);
+        return row["tag"] is tag && row["pos"] is position && row["code"] is "ABFF";
     }
 }
