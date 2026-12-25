@@ -26,6 +26,12 @@ public sealed class RowIdentityTests
     /// <summary>Finds the rows with the corrected value.</summary>
     private const string Corrected = $"SELECT id FROM items WHERE bought = DATE '{Date}'";
 
+    /// <summary>Adds a column.</summary>
+    private const string OtherStructure = $"ALTER TABLE items ADD COLUMN {Note} VARCHAR";
+
+    /// <summary>The added column.</summary>
+    private const string Note = "note";
+
     /// <summary>Name of the rows that were added for a large table.</summary>
     private const string More = "More";
 
@@ -213,21 +219,73 @@ public sealed class RowIdentityTests
         await Assert.That(page.Grid.Current).IsEqualTo((1, 1));
     });
 
-    /// <summary>After the structure of the table changed, its first row is not chosen instead of the one with which the user worked.</summary>
+    /// <summary>After the structure of the table changed, the row and the column with which the user worked are still the current ones.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public Task OtherStructureSelectsNothing() => RunAsync(static async (page, session) =>
+    public Task OtherStructureKeepsTheRow() => RunAsync(static async (page, session) =>
     {
         page.Select(1, Name);
-        _ = await session.ExecuteAsync("ALTER TABLE items ADD COLUMN note VARCHAR", CancellationToken.None);
+        _ = await session.ExecuteAsync($"{OtherStructure}; {Earlier.Replace("NULL)", "NULL, NULL)", StringComparison.Ordinal)}", CancellationToken.None);
         page.Press(PhysicalKey.F5);
-        await Interface.UntilAsync(() => page.Rows.IndexOf("note") >= 0 && page.Rows.Rows.Count == Rows);
-        await page.CountedAsync(Rows);
-        await page.SettleAsync();
+        await Interface.UntilAsync(() => page.Rows.IndexOf(Note) >= 0);
+        await ShownAsync(page, Rows + 1);
+        await Assert.That(page.Grid.Current).IsEqualTo((1 + 1, page.Rows.IndexOf(Name)));
+        page.Press(PhysicalKey.Delete, RawInputModifiers.Control);
+        await page.SaveAsync();
+        await Assert.That(await page.ReadAsync(Everything)).IsEqualTo("1New 2Apple 5Nail");
+    });
+
+    /// <summary>When the row with which the user worked is gone after the structure of the table changed, no other row is chosen instead.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task OtherStructureSelectsNoOtherRow() => RunAsync(static async (page, session) =>
+    {
+        page.Select(1, Name);
+        _ = await session.ExecuteAsync($"{OtherStructure}; DELETE FROM items WHERE id = 3", CancellationToken.None);
+        page.Press(PhysicalKey.F5);
+        await Interface.UntilAsync(() => page.Rows.IndexOf(Note) >= 0);
+        await ShownAsync(page, Rows - 1);
+        await Assert.That(page.Message).IsEqualTo("The structure of this table changed, so nothing is selected.");
         page.Press(PhysicalKey.Delete, RawInputModifiers.Control);
         await Assert.That(page.Rows.HasChanges).IsFalse();
         await Assert.That(page.Grid.Current).IsNull();
+    });
+
+    /// <summary>When the column with which the user worked has another name after the structure of the table changed, no other column receives the typed text.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task OtherStructureSelectsNoOtherColumn() => RunAsync(static async (page, session) =>
+    {
+        page.Select(1, Name);
+        _ = await session.ExecuteAsync("ALTER TABLE items RENAME COLUMN name TO title", CancellationToken.None);
+        page.Press(PhysicalKey.F5);
+        await Interface.UntilAsync(() => page.Rows.IndexOf(Name) < 0);
+        await ShownAsync(page, Rows);
+        await Assert.That(page.Grid.Current).IsNull();
+        await Assert.That(page.Message).IsEqualTo("The structure of this table changed, so nothing is selected.");
+        page.Type("9");
+        page.Press(PhysicalKey.Enter);
+        await Assert.That(page.Rows.HasChanges).IsFalse();
+    });
+
+    /// <summary>A row that the user chooses while the table is opened with another structure stays the current one, also when another order was chosen before.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task OtherStructureKeepsTheRowOfAnotherOrder() => RunAsync(static async (page, session) =>
+    {
+        var reading = await StartRefreshAsync(page, session, OtherStructure);
+        page.Section.Sort(page.Rows.IndexOf(Id), true, false);
+        page.Select(1, Name);
+        reading.Open();
+        await Interface.UntilAsync(() => page.Rows.IndexOf(Note) >= 0);
+        await ShownAsync(page, Rows);
+        await Assert.That(page.Texts(Id)).IsEqualTo("5 3 2");
+        await Assert.That(page.Grid.Current).IsEqualTo((1, page.Rows.IndexOf(Name)));
+        await Assert.That(page.Text(1, Name)).IsEqualTo("Hammer");
     });
 
     /// <summary>A search that a click has stopped does not start when the keyboard comes back to the rows, because it would take the clicked row away.</summary>

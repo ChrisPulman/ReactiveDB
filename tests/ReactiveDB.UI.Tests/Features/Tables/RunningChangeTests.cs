@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Editing;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.Tables;
@@ -111,23 +112,28 @@ public sealed class RunningChangeTests
         await Assert.That(page.Text(0, Name)).IsEqualTo(Typed);
     });
 
-    /// <summary>A list of the form cannot be used while a paste waits for its text. The keyboard returns to it afterwards.</summary>
+    /// <summary>A list of the form refuses a choice while a paste waits for its text, but it keeps the keyboard.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task ListKeepsTheKeyboard() => TablePage.RunAsync(Members, "people", static async page =>
     {
+        const string yes = "true";
+        const string no = "false";
         page.Press(PhysicalKey.Enter, RawInputModifiers.Alt);
         var text = await CopyLateAsync(page);
         page.Select(0, Name);
         var list = Interface.Find<ComboBox>(Interface.Find<RowForm>(page.Section.View));
         await Assert.That(list.Focus()).IsTrue();
         page.Press(PhysicalKey.V, RawInputModifiers.Control);
-        await Assert.That(list.IsEnabled).IsFalse();
+        await RefusesAsync(page, () => page.Type(no));
+        await RefusesAsync(page, () => list.SelectedItem = no);
+        await Assert.That(list.SelectedItem as string).IsEqualTo(yes);
         text.SetResult(Typed);
         await Interface.UntilAsync(() => !page.Rows.IsChanging);
-        await Interface.UntilAsync(() => list.IsFocused);
+        await Assert.That(list.IsFocused).IsTrue();
         await Assert.That(page.Text(0, Name)).IsEqualTo(Typed);
+        await Assert.That(page.Text(0, "member")).IsEqualTo(yes);
     });
 
     /// <summary>The button of an empty table waits for a paste as the key does.</summary>
@@ -399,6 +405,44 @@ public sealed class RunningChangeTests
         await Assert.That(page.Text(Total, "id")).IsEqualTo(key);
     });
 
+    /// <summary>A save that the source refuses leaves the keyboard in the search box to which the user has gone, and selects the row.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RefusedSaveLeavesTheKeyboard() => RunAsync(static async (page, _, editor) =>
+    {
+        var storing = await StartSaveAsync(page, editor);
+        page.Select(1 + 1, Name);
+        page.Press(PhysicalKey.F, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await Assert.That(FocusFinder.IsWithin(page.Layout.Find)).IsTrue();
+        page.Press(PhysicalKey.ArrowLeft);
+        storing.SetException(new RowChangeException(Failure) { Column = Name });
+        await Interface.UntilAsync(() => !page.Rows.IsSaving);
+        await Assert.That(page.Grid.Current).IsEqualTo((0, page.Rows.IndexOf(Name)));
+        await Assert.That(FocusFinder.IsWithin(page.Layout.Find)).IsTrue();
+        page.Type(Name);
+        await Assert.That(page.Layout.Find.Text).IsEqualTo(Name);
+        await Assert.That(page.Text(0, Name)).IsEqualTo(Typed);
+    });
+
+    /// <summary>A save that the source refuses does not take the row to which the user has gone. The message tells how to reach the refused one.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RefusedSaveLeavesTheRow() => RunAsync(static async (page, _, editor) =>
+    {
+        var storing = await StartSaveAsync(page, editor);
+        page.Press(PhysicalKey.ArrowDown);
+        page.Press(PhysicalKey.ArrowDown);
+        var chosen = page.Grid.Current;
+        storing.SetException(new RowChangeException(Failure) { Column = Name });
+        await Interface.UntilAsync(() => !page.Rows.IsSaving);
+        await Interface.ReportsAsync(page.Shell.Work, "Save again to go to it.");
+        await Assert.That(page.Grid.Current).IsEqualTo(chosen);
+        await page.SaveAsync();
+        await Assert.That(page.Grid.Current).IsEqualTo((0, page.Rows.IndexOf(Name)));
+    });
+
     /// <summary>The next row can be added as soon as the changes are saved, although the numbers of rows in the list of tables are still being read.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -436,6 +480,22 @@ public sealed class RunningChangeTests
         var session = new SlowSession(total) { Editor = editor, Describe = () => Task.FromResult(table with { Item = table.Item with { Rows = total } }) };
         await check(await TablePage.OpenAsync(view, session, new(CatalogKind.Table, SlowSession.Table, null)), session, editor);
     });
+
+    /// <summary>Changes the first row and saves it. The source answers when the test wants it.</summary>
+    /// <param name="page">Page.</param>
+    /// <param name="editor">Stores the changes.</param>
+    /// <returns>Completes the save.</returns>
+    private static async Task<TaskCompletionSource> StartSaveAsync(TablePage page, PlainEditor editor)
+    {
+        var storing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        editor.Wait = storing.Task;
+        page.Select(0, Name);
+        page.Type(Typed);
+        page.Press(PhysicalKey.Enter);
+        page.Press(PhysicalKey.S, RawInputModifiers.Control);
+        await Interface.UntilAsync(() => page.Rows.IsSaving);
+        return storing;
+    }
 
     /// <summary>Finds the input of the name in the form.</summary>
     /// <param name="page">Page.</param>

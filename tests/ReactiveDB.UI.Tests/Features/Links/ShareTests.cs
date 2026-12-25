@@ -2,12 +2,15 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using Avalonia.Controls;
+using Avalonia.Input;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Links;
 using ReactiveDB.UI.Features.Links;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.Tests.Features.Transfer;
 using ReactiveDB.UI.Tests.Views;
+using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.Links;
 
 namespace ReactiveDB.UI.Tests.Features.Links;
@@ -23,6 +26,9 @@ public sealed class ShareTests
 
     /// <summary>Part of the status after the query of the test database.</summary>
     private const string AllRows = "3 rows";
+
+    /// <summary>Command that ends the sharing of a database.</summary>
+    private const string StopSharing = "stop-sharing";
 
     /// <summary>A database is shared, used with an invitation, and withdrawn while it is used.</summary>
     /// <returns>Test completion.</returns>
@@ -69,7 +75,7 @@ public sealed class ShareTests
         var count = window.Table.Count;
 
         // The oldest request is the last one.
-        Interface.Press(view, Avalonia.Input.PhysicalKey.End, Avalonia.Input.RawInputModifiers.Control);
+        Interface.Press(view, PhysicalKey.End, RawInputModifiers.Control);
         await Assert.That(window.Table.Selected).IsEqualTo(count - 1);
         var details = await DetailsAsync();
         await window.RunAsync(remote, LinkWindow.Operation);
@@ -83,10 +89,10 @@ public sealed class ShareTests
 
         async Task<string> DetailsAsync()
         {
-            Interface.Press(view, Avalonia.Input.PhysicalKey.Enter);
+            Interface.Press(view, PhysicalKey.Enter);
             await Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen);
-            var text = Interface.Find<Avalonia.Controls.SelectableTextBlock>(window.Shell.Dialogs).Text!;
-            Interface.Press(view, Avalonia.Input.PhysicalKey.Escape);
+            var text = Interface.Find<SelectableTextBlock>(window.Shell.Dialogs).Text!;
+            Interface.Press(view, PhysicalKey.Escape);
             await Interface.UntilAsync(() => !window.Shell.Dialogs.IsOpen);
             return text;
         }
@@ -107,7 +113,7 @@ public sealed class ShareTests
         Interface.Click(window.Shell.Dialogs, action);
         await forgetting;
         await LinkWindow.UntilShownAsync("Share this database…", view);
-        await Assert.That(window.Shell.Commands.Find("stop-sharing")!.IsReady(new(window.Shell, shop))).IsFalse();
+        await Assert.That(window.Shell.Commands.Find(StopSharing)!.IsReady(new(window.Shell, shop))).IsFalse();
         });
 
     /// <summary>A shared database asks before it closes, and Cancel keeps it shared.</summary>
@@ -122,7 +128,7 @@ public sealed class ShareTests
         await window.ShareAsync(shop);
         var closing = window.Shell.Commands.RunAsync("close-source", new(window.Shell, shop));
         await window.UntilShownAsync(action);
-        Interface.Press(view, Avalonia.Input.PhysicalKey.Escape);
+        Interface.Press(view, PhysicalKey.Escape);
         await closing;
         await Assert.That(window.Shell.Sources.Items[^1]).IsSameReferenceAs(shop);
     });
@@ -152,7 +158,7 @@ public sealed class ShareTests
         await Interface.UntilAsync(() => window.Table.Count == 1);
     });
 
-    /// <summary>A query waits while the database is not shared, and runs again by itself afterwards.</summary>
+    /// <summary>A query waits while the database is not shared, and runs again by itself afterwards. The earlier rows stay until then with the chosen one and the keyboard.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -164,17 +170,105 @@ public sealed class ShareTests
         var remote = await window.ConnectAsync(directory.File(Invitation), await window.InviteAsync(directory.File(Invitation)));
         await window.RunAsync(remote, LinkWindow.Operation);
         await window.UntilStatusAsync(AllRows);
+        var page = (OperationPage)window.Shell.Pages.Current!;
+        var grid = page.Results.Grid;
+        await Assert.That(grid.Focus()).IsTrue();
+        grid.Select(1, 1);
         var target = new CommandTarget(window.Shell, shop);
-        await window.Shell.Commands.RunAsync("stop-sharing", target);
-        Interface.Press(view, Avalonia.Input.PhysicalKey.F5);
+        await window.Shell.Commands.RunAsync(StopSharing, target);
+        Interface.Press(view, PhysicalKey.F5);
         await window.UntilStatusAsync("cannot be reached");
-        var rows = window.Shell.Pages.Current;
+        await Assert.That(grid.IsEffectivelyVisible).IsTrue();
+        await Assert.That(grid.IsFocused).IsTrue();
+        await Assert.That(grid.Current).IsEqualTo((1, 1));
         _ = window.Shell.OpenSource(shop, ShareSection.Id);
         await LinkWindow.UntilShownAsync("Start sharing", view);
         Interface.Click(view, "Start sharing");
         await LinkWindow.UntilShownAsync("Stop sharing", view);
-        window.Shell.Pages.Activate(rows!);
+        window.Shell.Pages.Activate(page);
         await window.UntilStatusAsync(AllRows);
+        await Assert.That(grid.Current).IsEqualTo((1, 1));
+        await Assert.That(grid.IsFocused).IsTrue();
+        await Assert.That(grid.Source!.Count).IsEqualTo(1 + 1 + 1);
+    });
+
+    /// <summary>The buttons above the rows of a shared query keep their places and the keyboard, so that a late click on Cancel does not ask for the rows again.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ButtonsKeepTheirPlaces() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        const string stopped = "Run the query again when it is available.";
+        var window = new LinkWindow(view);
+        var shop = await window.AddShopAsync();
+        await window.ShareAsync(shop);
+        var remote = await window.ConnectAsync(directory.File(Invitation), await window.InviteAsync(directory.File(Invitation)));
+        await window.RunAsync(remote, LinkWindow.Operation);
+        await window.UntilStatusAsync(AllRows);
+        var page = (OperationPage)window.Shell.Pages.Current!;
+        var run = Interface.Find<Button>(page.View, static button => Interface.NameOf(button) == "Run again");
+        var cancel = Interface.Find<Button>(page.View, static button => Interface.NameOf(button) == "Cancel");
+        await Assert.That(cancel is { IsEffectivelyVisible: true, IsEnabled: false }).IsTrue();
+        var changes = 0;
+        cancel.PropertyChanged += (_, e) => changes += e.Property == InputElement.IsEnabledProperty ? 1 : 0;
+        await Assert.That(run.Focus()).IsTrue();
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => changes == 1 + 1);
+        await Assert.That(run is { IsFocused: true, IsEffectivelyVisible: true }).IsTrue();
+        await window.UntilStatusAsync(AllRows);
+        await window.Shell.Commands.RunAsync(StopSharing, new(window.Shell, shop));
+        Interface.Press(view, PhysicalKey.F5);
+        await window.UntilStatusAsync("cannot be reached");
+        Interface.Click(cancel);
+        await Assert.That(page.Status).EndsWith(stopped);
+        await Assert.That(page.Results.Grid.IsFocused).IsTrue();
+        Interface.Click(cancel);
+        await Assert.That(page.Status).EndsWith(stopped);
+    });
+
+    /// <summary>When the server refuses the query, the keyboard goes from the rows, which are not shown any more, to the button that runs it again.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task FailureLeavesTheKeyboardInThePage() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        var window = new LinkWindow(view);
+        var shop = await window.AddShopAsync();
+        await window.ShareAsync(shop);
+        var remote = await window.ConnectAsync(directory.File(Invitation), await window.InviteAsync(directory.File(Invitation)));
+        await window.RunAsync(remote, LinkWindow.Operation);
+        await window.UntilStatusAsync(AllRows);
+        var page = (OperationPage)window.Shell.Pages.Current!;
+        await Assert.That(page.Results.Grid.Focus()).IsTrue();
+        _ = await shop.ExecuteAsync("DROP TABLE items", CancellationToken.None);
+        Interface.Press(view, PhysicalKey.F5);
+        await Interface.UntilAsync(() => !page.Results.Grid.IsEffectivelyVisible);
+        await Assert.That(Interface.Focused(view) is Button button && Interface.NameOf(button) == "Run again").IsTrue();
+        _ = await shop.ExecuteAsync("CREATE TABLE items (id INTEGER, name VARCHAR); INSERT INTO items VALUES (4, 'Nib')", CancellationToken.None);
+        Interface.Press(view, PhysicalKey.Enter);
+        await window.UntilStatusAsync("1 row");
+    });
+
+    /// <summary>After the last shared query was removed with its button, which cannot be used any more, the keyboard stays in the list.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RemovalLeavesTheKeyboardInTheList() => Interface.RunAsync(static async view =>
+    {
+        const string remove = "Remove operation";
+        var window = new LinkWindow(view);
+        var shop = await window.AddShopAsync();
+        await window.ShareAsync(shop);
+        window.Go(ShareView.OperationsTab);
+        await Assert.That(window.Table.Count).IsEqualTo(1);
+        var button = Interface.Find<Button>(window.Table, static button => Interface.NameOf(button) == "Remove…");
+        await Assert.That(button.Focus(NavigationMethod.Tab)).IsTrue();
+        Interface.Press(view, PhysicalKey.Enter);
+        await window.UntilShownAsync(remove);
+        Interface.Click(window.Shell.Dialogs, remove);
+        await Interface.UntilAsync(() => window.Table.Count == 0);
+        await Assert.That(button.IsEffectivelyEnabled).IsFalse();
+        await Interface.UntilAsync(() => FocusFinder.IsWithin(window.Table));
     });
 
     /// <summary>A query of an editor becomes an operation with its columns, and a test shows what clients receive.</summary>
@@ -197,10 +291,10 @@ public sealed class ShareTests
         await Interface.UntilAsync(() => window.Table.Selected >= 0);
         Interface.Click(view, nameof(Test));
         await window.UntilTextAsync($"{name} works");
-        Interface.Press(view, Avalonia.Input.PhysicalKey.Escape);
+        Interface.Press(view, PhysicalKey.Escape);
         await Interface.UntilAsync(() => !window.Shell.Dialogs.IsOpen);
         window.Go(ShareView.OperationsTab);
-        Interface.Press(view, Avalonia.Input.PhysicalKey.Delete);
+        Interface.Press(view, PhysicalKey.Delete);
         await window.UntilShownAsync("Remove operation");
         Interface.Click(window.Shell.Dialogs, "Remove operation");
         await window.UntilTextAsync($"{name} was removed.");
@@ -246,7 +340,7 @@ public sealed class ShareTests
         window.Go(CertificatesTab);
         Interface.Click(view, "Export…");
         await window.UntilShownAsync(save);
-        Interface.Press(view, Avalonia.Input.PhysicalKey.ArrowDown);
+        Interface.Press(view, PhysicalKey.ArrowDown);
         window.Enter("Password of the file", password);
         window.Enter("Save as", path);
         Interface.Click(window.Shell.Dialogs, save);
@@ -256,8 +350,8 @@ public sealed class ShareTests
 
         Interface.Click(view, "Renew or replace…");
         await window.UntilShownAsync(replace);
-        Interface.Press(view, Avalonia.Input.PhysicalKey.ArrowDown);
-        Interface.Press(view, Avalonia.Input.PhysicalKey.ArrowDown);
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        Interface.Press(view, PhysicalKey.ArrowDown);
         window.Enter("Certificate authority", path);
         window.Enter("Password of the authority", password[1..]);
         Interface.Click(window.Shell.Dialogs, replace);

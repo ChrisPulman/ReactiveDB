@@ -5,10 +5,12 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
+using Microsoft.Data.Sqlite;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Guides;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Features.Guides;
+using ReactiveDB.UI.Features.Queries;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.Tests.Data;
 using ReactiveDB.UI.Tests.Features.Design;
@@ -191,6 +193,96 @@ public sealed class TaskPageStateTests
         await Assert.That(page.Script?.Change?.Table.Item.Name).IsEqualTo(second);
         await Assert.That(answer).StartsWith("The earlier change of this page has not ended.");
         await Assert.That(view.Shell.Dialogs.IsOpen).IsFalse();
+    });
+
+    /// <summary>A button that is held down while the page takes a change back keeps its place and its click, although the button for that disappears before it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task HeldActionKeepsItsClick() => Interface.RunAsync(static async view =>
+    {
+        _ = await GuidePages.OpenSampleAsync(view);
+        var page = await GuidePages.OpenTaskAsync(view, Replacement);
+        await FillReplacementAsync(view);
+        await ChangeAsync(view, ChangeEight);
+        await Interface.UntilAsync(() => page.Answer is { IsAnswered: true, Results.Selected.Rows.Count: 0 });
+        var open = Interface.Find<Button>(page.View, static button => button.Content is "Open in editor");
+        HeldMouse? mouse = null;
+
+        // The change is taken back, but the page does not show that yet.
+        using var refreshed = view.Shell.Refreshed.Subscribe(_ => mouse ??= HeldMouse.Press(open));
+        Interface.Click(view, Undo);
+        await Interface.UntilAsync(() => page.Answer is { IsAnswered: true, Results.Selected.Rows.Count: > 0 });
+        await Assert.That(mouse).IsNotNull();
+        await Assert.That(open.IsPressed).IsTrue();
+        mouse!.Release();
+        await Assert.That(view.Shell.Pages.Current).IsTypeOf<QueryPage>();
+        view.Shell.Pages.Activate(page);
+        await Assert.That(GuidePages.HasButton(view, Undo)).IsFalse();
+    });
+
+    /// <summary>The keyboard stays in the page when the button that made a change has nothing more to do.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task KeyboardStaysAfterTheChange() => Interface.RunAsync(static async view =>
+    {
+        _ = await GuidePages.OpenSampleAsync(view);
+        var page = await GuidePages.OpenTaskAsync(view, Replacement);
+        await FillReplacementAsync(view);
+        var change = Interface.Find<Button>(page.View, static button => button.Content is $"{ChangeEight}…");
+        _ = change.Focus();
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        await GuidePages.AcceptAsync(view, ChangeEight);
+        await Interface.UntilAsync(() => page.Answer.IsAnswered && GuidePages.HasButton(view, Undo) && !change.IsEnabled);
+        await Assert.That(FocusFinder.IsWithin(page.View)).IsTrue();
+    });
+
+    /// <summary>A table and a name that are entered while the tables are read again after a change stay, and the next change uses them.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task KeepsChoicesMadeDuringTheRead() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        const string first = "loose";
+        const string second = "wild";
+        const string column = "number";
+        const string action = $"Number the rows of {first}";
+        var text = $"Data Source={Path.Combine(directory.Path, "tables.db")};Default Timeout=60";
+        await using var session = new ProviderSession(ProviderDialect.Sqlite, text, "tables", directory.Path);
+        _ = await session.ExecuteAsync($"CREATE TABLE {first} (name TEXT); CREATE TABLE tame (name TEXT); CREATE TABLE {second} (name TEXT)", CancellationToken.None);
+        var usual = GuideCatalog.Find("add-key")!;
+        var task = usual with
+        {
+            Write = (form, values) =>
+            {
+                var script = usual.Write(form, values);
+                var table = script.Change!.Table.Item.Name;
+                return script with { Change = script.Change with { Statements = [$"DROP TABLE {table}", $"CREATE TABLE {table} (id INTEGER PRIMARY KEY, name TEXT)"] } };
+            },
+        };
+        var page = view.Shell.Pages.Open("task", () => TaskPage.Create(view.Shell, new(session, SqlFlavor.Native), task, "task", null));
+        await page.Ready;
+        await Interface.UntilAsync(() => GuidePages.HasButton(view, $"{action}…"));
+
+        // Another program keeps the file for itself, so that the read after the change waits.
+        await using var other = new SqliteConnection($"{text};Pooling=False");
+        await other.OpenAsync();
+        using var refreshed = view.Shell.Refreshed.Subscribe(_ => Reserve(other));
+        Interface.Click(view, $"{action}…");
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        await GuidePages.AcceptAsync(view, action);
+        await Interface.UntilAsync(() => !page.Ready.IsCompleted);
+        await GuidePages.ChooseAsync(view, Table, second);
+        GuidePages.Enter(view, "Name of the new column", column);
+        await other.CloseAsync();
+        await page.Ready;
+        await Assert.That(Tables(page).SelectedItem?.ToString()).IsEqualTo(second);
+        await Assert.That(page.Script?.Change?.Table.Item.Name).IsEqualTo(second);
+        await Assert.That(page.Script!.Query).Contains(column);
+        await Assert.That((Interface.Focused(view) as TextBox)?.Text).IsEqualTo(column);
+        _ = await view.Shell.Pages.CloseAsync(page);
     });
 
     /// <summary>F5 reads the tables again after the first read has failed.</summary>
@@ -508,6 +600,15 @@ public sealed class TaskPageStateTests
     {
         var isLater = 0;
         return new(() => Interlocked.Exchange(ref isLater, 1) == 0 ? first : Task.FromResult<IReadOnlyList<TableModel>>(later));
+    }
+
+    /// <summary>Lets nobody else read a file.</summary>
+    /// <param name="connection">Connection, which keeps the file until it is closed.</param>
+    private static void Reserve(SqliteConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "BEGIN EXCLUSIVE";
+        _ = command.ExecuteNonQuery();
     }
 
     /// <summary>Finds the choice of the table.</summary>

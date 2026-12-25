@@ -4,9 +4,12 @@
 
 using Avalonia.Controls;
 using Avalonia.Input;
+using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Features;
 using ReactiveDB.UI.Features.Sources;
 using ReactiveDB.UI.Shell;
+using ReactiveDB.UI.Tests.Data;
+using ReactiveDB.UI.Tests.Features.Design;
 using ReactiveDB.UI.Tests.Features.Tables;
 using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.Charts;
@@ -16,6 +19,9 @@ namespace ReactiveDB.UI.Tests.Views.Charts;
 /// <summary>Checks the values of a result and the profile of a table.</summary>
 public sealed class ProfileViewTests
 {
+    /// <summary>Table with numbers.</summary>
+    private const string Numbers = "numbers";
+
     /// <summary>Rows of the sample table.</summary>
     private const int Readings = 24_000;
 
@@ -83,7 +89,7 @@ public sealed class ProfileViewTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task FinishesTheFirstLook() => TablePage.RunAsync(
         "CREATE VIEW numbers AS SELECT range AS n FROM range(1100000)",
-        "numbers",
+        Numbers,
         static async page =>
         {
             _ = page.Shell.OpenTable(page.Section.Session, page.Rows.Table.Item, SectionIds.Profile);
@@ -99,7 +105,7 @@ public sealed class ProfileViewTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task KeepsTheColumnSelectedDuringTheRead() => TablePage.RunAsync(
         "CREATE VIEW numbers AS SELECT range AS n, range + 1 AS m FROM range(1100000)",
-        "numbers",
+        Numbers,
         static async page =>
         {
             _ = page.Shell.OpenTable(page.Section.Session, page.Rows.Table.Item, SectionIds.Profile);
@@ -115,6 +121,83 @@ public sealed class ProfileViewTests
             await Interface.UntilAsync(() => profile is { IsBusy: false } && !profile.Columns[0].IsSampled);
             await Assert.That(profile.List.SelectedIndex).IsEqualTo(1);
         });
+
+    /// <summary>The button that reads a column works, although the numbers of the table were replaced while it was held down.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task HeldButtonReadsItsColumn() => TablePage.RunAsync(
+        "CREATE VIEW numbers AS SELECT range AS n, range + 1 AS m FROM range(1100000)",
+        Numbers,
+        static async page =>
+        {
+            _ = page.Shell.OpenTable(page.Section.Session, page.Rows.Table.Item, SectionIds.Profile);
+            var profile = Interface.Find<ProfileView>(page.View);
+            await Interface.UntilAsync(() => profile is { IsBusy: false, Columns.Count: > 1, Details: not null });
+            var complete = Interface.Find<Button>(profile, static button => button.Content is "Read every value");
+            complete.BringIntoView();
+            var mouse = HeldMouse.Press(complete);
+            await Assert.That(complete.IsPressed).IsTrue();
+            Interface.Find<Button>(profile, static button => button.Content is "Refresh").RaiseEvent(new(Button.ClickEvent));
+            await Interface.UntilAsync(() => !profile.IsBusy);
+            mouse.Release();
+            await Interface.UntilAsync(() => profile is { IsBusy: false, Columns: [{ IsSampled: false }, ..] });
+            await Assert.That(profile.Columns[1].IsSampled).IsTrue();
+        });
+
+    /// <summary>The user is already in the list when all rows were read. The arrow keys go on from the same column.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task KeepsTheKeyboardAfterTheRead() => Interface.RunAsync(static async view =>
+    {
+        const int third = 2;
+        var (page, profile, reading) = await OpenHeldAsync(view);
+        page.Focus();
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        reading.Open();
+        await Interface.UntilAsync(() => !profile.IsBusy);
+        await Assert.That(profile.List.SelectedIndex).IsEqualTo(1);
+        await Assert.That(FocusFinder.IsWithin(profile.List)).IsTrue();
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        await Assert.That(profile.List.SelectedIndex).IsEqualTo(third);
+    });
+
+    /// <summary>A button of the details that is held down when all rows were read keeps its click.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task DetailsKeepTheClick() => Interface.RunAsync(static async view =>
+    {
+        const string start = "2, ";
+        var (_, profile, reading) = await OpenHeldAsync(view);
+        profile.List.SelectedIndex = 1;
+        var value = Interface.Find<Button>(profile, static button => Interface.NameOf(button)?.StartsWith(start, StringComparison.Ordinal) == true);
+        value.BringIntoView();
+        var mouse = HeldMouse.Press(value);
+        await Assert.That(value.IsPressed).IsTrue();
+        reading.Open();
+        await Interface.UntilAsync(() => !profile.IsBusy);
+        await Assert.That(value.IsEffectivelyVisible).IsTrue();
+        mouse.Release();
+        await Interface.UntilAsync(() => !profile.IsEffectivelyVisible);
+    });
+
+    /// <summary>The button that stops the read disappears with it and leaves the keyboard in the view.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task CancelPassesTheKeyboardOn() => Interface.RunAsync(static async view =>
+    {
+        var (_, profile, reading) = await OpenHeldAsync(view);
+        var cancel = Interface.Find<Button>(profile, static button => button.Content is "Cancel");
+        await Interface.UntilAsync(() => cancel.IsVisible);
+        _ = cancel.Focus();
+        reading.Open();
+        await Interface.UntilAsync(() => !profile.IsBusy);
+        await Assert.That(cancel.IsVisible).IsFalse();
+        await Assert.That(FocusFinder.IsWithin(profile.List)).IsTrue();
+    });
 
     /// <summary>The button for all rows is away while they are read, and returns after a stop. The keyboard stays in the view.</summary>
     /// <returns>Test completion.</returns>
@@ -166,6 +249,20 @@ public sealed class ProfileViewTests
             await Assert.That(summary.Columns[0].Rows).IsEqualTo(Many);
             await Assert.That(summary.Columns[0].Maximum).IsEqualTo("4999");
         });
+
+    /// <summary>Opens the profile of a table whose first rows are visible, while the read of all rows is stopped.</summary>
+    /// <param name="view">Main view.</param>
+    /// <returns>The page, the profile, and the gate that lets the read end.</returns>
+    private static async Task<(IPage Page, ProfileView Profile, RequestGate Reading)> OpenHeldAsync(MainView view)
+    {
+        const string script = "CREATE TABLE numbers AS SELECT range AS a, range % 3 AS b, range + 1 AS c, range % 5 AS d FROM range(20000)";
+        var session = await DesignWindow.OpenHeldAsync(view, script);
+        var reading = session.Hold("max(");
+        var page = view.Shell.OpenTable(session, new(CatalogKind.Table, Numbers, "main"), SectionIds.Profile)!;
+        var profile = Interface.Find<ProfileView>(view);
+        await Interface.UntilAsync(() => profile.Columns.Count > 1 && reading.IsReached);
+        return (page, profile, reading);
+    }
 
     /// <summary>Opens the profile of the second column and selects a button in its details.</summary>
     /// <param name="page">Table.</param>

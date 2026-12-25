@@ -37,7 +37,7 @@ internal sealed class EditorWindow : IAsyncDisposable
     private EditorWindow(Func<string, IEnumerable<StatementResult>> answer, IReadOnlyList<ResultPane> panes)
     {
         Session = new(answer);
-        Editor = QueryView.Create(Session, _settings, _work, new(static () => { }, static _ => { }, (name, text) => Inspected = (name, text)) { Panes = panes });
+        Editor = QueryView.Create(Session, _settings, _work, new(static () => { }, static _ => { }, (name, text) => Inspected = (name, text)) { Panes = panes, Prepare = PrepareAsync });
         _window = new() { Width = WindowWidth, Height = WindowHeight, Content = Editor };
         _window.Show();
         Dispatcher.UIThread.RunJobs();
@@ -54,6 +54,9 @@ internal sealed class EditorWindow : IAsyncDisposable
 
     /// <summary>Gets the latest short outcome.</summary>
     internal string Latest => _work.Latest.Value.Text;
+
+    /// <summary>Gets or sets the task that ends before a script starts, or null for a script that starts at once.</summary>
+    internal Task? Preparing { get; set; }
 
     /// <summary>Gets the latest value shown in full.</summary>
     internal (string Name, string Text) Inspected { get; private set; }
@@ -133,6 +136,16 @@ internal sealed class EditorWindow : IAsyncDisposable
         }
 
         return false;
+    }
+
+    /// <summary>Allows a script when a check wants it to start.</summary>
+    /// <param name="editor">Editor.</param>
+    /// <param name="script">Script.</param>
+    /// <returns>The same script.</returns>
+    private async Task<QueryScript?> PrepareAsync(QueryView editor, QueryScript script)
+    {
+        await (Preparing ?? Task.CompletedTask);
+        return script;
     }
 
     /// <summary>Lists the entries of a strip.</summary>

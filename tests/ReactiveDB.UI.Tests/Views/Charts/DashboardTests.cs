@@ -74,6 +74,96 @@ public sealed class DashboardTests
         await Assert.That(tile.Status).StartsWith("Updated ");
     });
 
+    /// <summary>The bar whose value the user reads stays selected at its new place when the tile has new rows, and no other one replaces it when it is gone.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task BarStaysSelected() => Interface.RunAsync(static async view =>
+    {
+        const string bar = "Rome";
+        var board = await OpenAsync(view);
+        var tile = board.Tile("b")!;
+        await Interface.UntilAsync(() => tile.Body?.Chart?.Model is not null);
+        var chart = tile.Body!.Chart!;
+        _ = chart.Focus();
+        for (var steps = chart.Model!.X.Categories.Length; steps > 0 && !chart.SelectionText.Contains(bar, StringComparison.Ordinal); steps--)
+        {
+            Interface.Press(view, PhysicalKey.ArrowRight);
+        }
+
+        await Assert.That(chart.SelectionText).Contains(bar);
+        await ChangeAsync(view, chart, "DELETE FROM sales; INSERT INTO sales VALUES ('Bern', 4), ('Oslo', 3), ('Lima', 5), ('Rome', 1234);");
+        await Assert.That(chart.SelectionText).Contains(bar);
+        await Assert.That(chart.SelectionText).Contains("1,234");
+        await ChangeAsync(view, chart, "DELETE FROM sales WHERE city = 'Rome';");
+        await Assert.That(chart.SelectionText).IsEmpty();
+    });
+
+    /// <summary>The row that the user has selected in a tile stays selected at its new place, and no other one replaces it when it is gone.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RowStaysSelected() => Interface.RunAsync(static async view =>
+    {
+        const int last = 3;
+        var board = await OpenAsync(view);
+        var session = view.Shell.Sources.Items[0];
+        var tile = board.Tile("c")!;
+        await Interface.UntilAsync(() => tile.State.Result is not null);
+        var grid = tile.Body!.Grid!;
+        _ = grid.Focus();
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        await Assert.That(grid.Range.Row).IsEqualTo(1);
+        _ = await session.ExecuteAsync("DELETE FROM sales; INSERT INTO sales VALUES ('Bern', 4), ('Oslo', 3), ('Lima', 5), ('Rome', 1234);", default);
+        await Interface.UntilAsync(() => tile.State.Result!.Rows.Length > last);
+        await Assert.That((grid.Range.Top, grid.Range.Bottom)).IsEqualTo((last, last));
+        await Assert.That(grid.IsReleased).IsFalse();
+        _ = await session.ExecuteAsync("DELETE FROM sales WHERE city = 'Rome';", default);
+        await Interface.UntilAsync(() => tile.State.Result!.Rows.Length == last);
+        await Assert.That(grid.IsReleased).IsTrue();
+    });
+
+    /// <summary>The button that opens a source disappears when the source is open, and leaves the keyboard in its tile.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task OpenedSourceKeepsTheKeyboard() => Interface.RunAsync(static async view =>
+    {
+        var board = await OpenAsync(view);
+        var tile = board.Tile("c")!;
+        await Interface.UntilAsync(() => tile.State.Result is not null);
+        var state = tile.State;
+        tile.Show(state with { IsMissing = true });
+        view.UpdateLayout();
+        await Assert.That(Interface.Find<Button>(tile, static button => button is { Content: "Open source", IsEffectivelyVisible: true }).Focus()).IsTrue();
+        tile.Show(state);
+        await Assert.That(tile.IsFocused).IsTrue();
+    });
+
+    /// <summary>Another tile has the keyboard as soon as one is removed, and not later when the file is written.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RemovedTilePassesTheKeyboardOn() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        var store = new DashboardStore(directory.Path);
+        var board = await OpenAsync(view, store);
+        _ = board.Tile("b")!.Focus(NavigationMethod.Tab);
+        Interface.Press(view, PhysicalKey.Delete);
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        List<bool> isHere = [];
+
+        // This follows the removal at once. The file is written later.
+        store.Changed += (_, _) => Dispatcher.UIThread.Post(Look, DispatcherPriority.Send);
+        Interface.Click(view.Shell.Dialogs, "Remove");
+        await Interface.UntilAsync(() => isHere.Count != 0);
+        await Assert.That(Order(board)).IsEqualTo("ac");
+        await Assert.That(isHere[0]).IsTrue();
+        await store.FlushAsync();
+
+        void Look() => isHere.Add(FocusFinder.IsWithin(board.Board));
+    });
+
     /// <summary>Keys and the pointer move, resize and remove tiles.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -243,6 +333,18 @@ public sealed class DashboardTests
                 new("c", "Rows", TileKind.Table, source, rows, null, Large, 1),
             ]));
         return DashboardPage.Open(view.Shell, store, DashboardStore.FirstName).Board;
+    }
+
+    /// <summary>Changes the table and waits until a chart shows the new rows.</summary>
+    /// <param name="view">Main view.</param>
+    /// <param name="chart">Chart of a tile.</param>
+    /// <param name="sql">Script.</param>
+    /// <returns>Completion when the chart is new.</returns>
+    private static async Task ChangeAsync(MainView view, ChartView chart, string sql)
+    {
+        var earlier = chart.Model;
+        _ = await view.Shell.Sources.Items[0].ExecuteAsync(sql, default);
+        await Interface.UntilAsync(() => !ReferenceEquals(chart.Model, earlier));
     }
 
     /// <summary>Lists the tiles in reading order.</summary>

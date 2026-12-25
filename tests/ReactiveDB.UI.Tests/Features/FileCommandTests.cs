@@ -61,7 +61,7 @@ public sealed class FileCommandTests
         });
     }
 
-    /// <summary>The page of a file starts again with new options. It keeps its place and section, and the page in front stays there.</summary>
+    /// <summary>The page of a file starts again with new options. It keeps its place and section, and the page in front stays there with the keyboard.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     public async Task NewOptionsRestartThePage()
@@ -76,15 +76,27 @@ public sealed class FileCommandTests
             var first = shell.OpenTable(session, item, FilesFeature.Details);
             var front = shell.OpenTable(session, await FileWindow.ItemAsync(session, "sales"), FilesFeature.Details);
             session.SetTextOptions(item, session.TextOptions(item)! with { HasHeader = false });
+            var hidden = 0;
+            front!.View.PropertyChanged += (_, e) => hidden += e.Property == Avalonia.Visual.IsVisibleProperty ? 1 : 0;
+            await Interface.UntilAsync(() => FocusFinder.IsWithin(front.View));
+            var keyboard = Interface.Focused(view);
             await FileEntries.RestartAsync(new(shell, session, item));
+            await Assert.That(hidden).IsEqualTo(0);
+            await Assert.That(Interface.Focused(view)).IsSameReferenceAs(keyboard);
             await Assert.That(ReferenceEquals(pages.Items[^1], front)).IsTrue();
             await Assert.That(ReferenceEquals(pages.Items[0], first)).IsFalse();
             await Assert.That(pages.Items[0].Item!.Name).IsEqualTo(FileWindow.Text);
             await Assert.That(((SectionPage)pages.Items[0]).Current is DetailsSection).IsTrue();
             await Assert.That(ReferenceEquals(pages.Current, front)).IsTrue();
             pages.Activate(pages.Items[0]);
+            await Interface.UntilAsync(() => FocusFinder.IsWithin(pages.Items[0].View));
             await FileEntries.RestartAsync(new(shell, session, item));
             await Assert.That(ReferenceEquals(pages.Current, pages.Items[0])).IsTrue();
+            await Interface.UntilAsync(() => FocusFinder.IsWithin(pages.Items[0].View));
+            await Assert.That(shell.Explorer.FocusList()).IsTrue();
+            await FileEntries.RestartAsync(new(shell, session, item));
+            await Assert.That(ReferenceEquals(pages.Current, pages.Items[0])).IsTrue();
+            await Assert.That(FocusFinder.IsWithin(shell.Explorer.List)).IsTrue();
         });
     }
 

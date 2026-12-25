@@ -46,6 +46,44 @@ public sealed class RebuilderTests
         await Assert.That(Interface.NameOf((Button)Interface.Focused(view)!)).IsEqualTo(expected);
     });
 
+    /// <summary>The user goes on typing in the middle of a text whose input was created again, also when it belongs to a list that can be typed.</summary>
+    /// <param name="isList">Whether the input is a list.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task TypingGoesOn(bool isList) => Interface.RunAsync(async view =>
+    {
+        var row = new StackPanel();
+        _ = view.Shell.Pages.Open("page", () => new FakePage("page") { Content = row });
+        var inputs = Rebuilder.Create(row);
+        inputs.Run(() => Show("ban"));
+        var before = Interface.Find<TextBox>(row, Belongs);
+        _ = before.Focus(NavigationMethod.Tab);
+        before.CaretIndex = 1;
+        before.ClearSelection();
+        Interface.Type(view, "e");
+        inputs.Run(() => Show(before.Text!));
+        var after = Interface.Find<TextBox>(row, Belongs);
+        await Assert.That(after).IsNotSameReferenceAs(before);
+        await Assert.That(after.IsFocused).IsTrue();
+        Interface.Type(view, "g");
+        await Assert.That(after.Text).IsEqualTo("began");
+
+        static bool Belongs(TextBox box) => Avalonia.Automation.AutomationProperties.GetName(box.TemplatedParent as ComboBox ?? (Control)box) == Check;
+
+        void Show(string text)
+        {
+            // Both inputs in front of it accept the keyboard, so its position alone does not lead back to it.
+            Control[] others = row.Children.Count == 0 ? [] : [new Button { Content = Refresh }, new TextBox()];
+            Control input = isList ? new ComboBox { IsEditable = true, Text = text } : new TextBox { Text = text };
+            Avalonia.Automation.AutomationProperties.SetName(input, Check);
+            row.Children.Clear();
+            row.Children.AddRange([.. others, input]);
+        }
+    });
+
     /// <summary>A button that is held down with the mouse or the space bar stays until it is released, and its action runs. The latest change follows.</summary>
     /// <param name="usesKey">Whether the space bar is held down.</param>
     /// <returns>Test completion.</returns>

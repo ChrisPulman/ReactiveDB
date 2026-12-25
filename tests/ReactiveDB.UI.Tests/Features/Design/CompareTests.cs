@@ -12,6 +12,7 @@ using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Native;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Features.Design;
+using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State.Design;
 using ReactiveDB.UI.Tests.Data;
 using ReactiveDB.UI.Tests.Features.Tables;
@@ -322,6 +323,28 @@ public sealed class CompareTests
         Dispatcher.UIThread.RunJobs();
         await Assert.That(Interface.Focused(view) is TextBox or Button).IsEqualTo(again);
         await Assert.That(DesignWindow.Texts(dialog)).Contains("people: Add column email");
+    });
+
+    /// <summary>A script that is written after the user has gone on to another page opens behind it, and one that is saved is only written for a chosen file.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateScriptsLeaveThePage() => Interface.RunAsync(static async view =>
+    {
+        var (memory, archive) = await OpenHeldAsync(view);
+        await CompareAsync(view);
+        var writing = archive.Hold(nameof(ISchemaCatalog.DescribeAsync));
+        Interface.Click(view, "Save script…");
+        await Assert.That(view.Shell.Work.Items.Value).IsEmpty();
+        Interface.Click(view, Editor);
+        await Interface.UntilAsync(() => writing.IsReached);
+        var page = view.Shell.OpenTable(memory, new(CatalogKind.Table, People, DesignWindow.Schema), SectionIds.Data);
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        var count = view.Shell.Pages.Items.Count;
+        writing.Open();
+        await Interface.UntilAsync(() => view.Shell.Pages.Items.Count > count);
+        await Assert.That(view.Shell.Pages.Current).IsSameReferenceAs(page);
+        await Assert.That(DesignWindow.Texts(view)).Contains("Changes of archive");
     });
 
     /// <summary>A choice whose click ends after the structures were compared again counts.</summary>

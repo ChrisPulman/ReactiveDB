@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Stored;
 using ReactiveDB.UI.Features.Queries;
 using ReactiveDB.UI.Tests.Views;
 
@@ -220,6 +221,60 @@ public sealed class QueryStoreTests
         await Assert.That(((QueryPage)window.Shell.Pages.Current!).Sql).IsEqualTo("SELECT * FROM items");
     });
 
+    /// <summary>A script that ends while the history is open moves the others. The selected one stays selected with the keyboard, so that the button removes this one and not its neighbor.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task HistoryKeepsTheSelectedScript() => QueryWindow.RunAsync(Items, static async window =>
+    {
+        const string later = "SELECT 4";
+        _ = await window.ExecuteAsync(Stored);
+        _ = await window.ExecuteAsync(Changed);
+        _ = await window.ExecuteAsync(Newest);
+        Interface.Press(window.View, PhysicalKey.H, RawInputModifiers.Control | RawInputModifiers.Shift);
+        await Interface.UntilAsync(() => window.Shows("3 scripts"));
+        var list = Interface.Find<ListBox>(window.Shell.Dialogs);
+        Interface.Press(window.View, PhysicalKey.ArrowDown);
+        _ = list.ContainerFromIndex(1)!.Focus();
+        await Assert.That((list.SelectedItem as HistoryEntry)?.Sql).IsEqualTo(Changed);
+
+        window.Page.Sql = later;
+        window.Query.RunAll();
+        await Interface.UntilAsync(() => window.Shows("4 scripts"));
+        await Assert.That((list.SelectedItem as HistoryEntry)?.Sql).IsEqualTo(Changed);
+        await Assert.That(Interface.Focused(window.View)).IsSameReferenceAs(list.ContainerFromIndex(1 + 1));
+
+        Interface.Click(window.Shell.Dialogs, "Remove");
+        await Interface.UntilAsync(() => window.Shows("3 scripts"));
+        await Assert.That(Scripts(list)).IsEqualTo($"{later}, {Newest}, {Stored}");
+        await Assert.That((list.SelectedItem as HistoryEntry)?.Sql).IsEqualTo(Stored);
+        Interface.Press(window.View, PhysicalKey.Escape);
+    });
+
+    /// <summary>A saved query with a new name moves in the list and stays selected, so that the button runs this one.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RenamedQueryStaysSelected() => QueryWindow.RunAsync(Items, static async window =>
+    {
+        await SaveAsync(window, "Alpha", Changed);
+        await SaveAsync(window, "Middle", Newest);
+        _ = window.Shell.Commands.RunAsync("saved-queries");
+        await Interface.UntilAsync(() => window.Shows("2 queries"));
+        var list = Interface.Find<ListBox>(window.Shell.Dialogs);
+        Interface.Click(window.Shell.Dialogs, "Rename…");
+        await Interface.UntilAsync(() => window.Shows("Rename Alpha"));
+        Interface.Find<TextBox>(window.Shell.Dialogs, static box => box.Text == "Alpha").Text = "Zeta";
+        Interface.Click(window.Shell.Dialogs, "Rename");
+        await Interface.UntilAsync(() => list.Items is [_, SavedQuery { Name: "Zeta" }]);
+        await Interface.UntilAsync(() => list.SelectedItem is not null);
+        await Assert.That((list.SelectedItem as SavedQuery)?.Name).IsEqualTo("Zeta");
+
+        Interface.Click(window.Shell.Dialogs, "Run");
+        await Interface.UntilAsync(() => !ReferenceEquals(window.Shell.Pages.Current, window.Page));
+        await Assert.That(((QueryPage)window.Shell.Pages.Current!).Sql).IsEqualTo(Changed);
+    });
+
     /// <summary>The history does not call a script failed that the user stopped.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -269,6 +324,35 @@ public sealed class QueryStoreTests
         Interface.Press(window.View, PhysicalKey.Z, RawInputModifiers.Control);
         await Assert.That(window.Page.Sql).IsEqualTo("select id,name from items where id=1");
     });
+
+    /// <summary>Saves a query with a name.</summary>
+    /// <param name="window">Application.</param>
+    /// <param name="name">Name.</param>
+    /// <param name="sql">Query.</param>
+    /// <returns>Completion of the save.</returns>
+    private static async Task SaveAsync(QueryWindow window, string name, string sql)
+    {
+        window.Page.Sql = sql;
+        var saving = window.Shell.Commands.RunAsync("save-query");
+        await Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen);
+        Interface.Find<TextBox>(window.Shell.Dialogs).Text = name;
+        await window.AnswerAsync("Save query");
+        await saving;
+    }
+
+    /// <summary>Lists the scripts of the history.</summary>
+    /// <param name="list">List.</param>
+    /// <returns>The scripts, newest first.</returns>
+    private static string Scripts(ListBox list)
+    {
+        var scripts = new List<string>();
+        foreach (var item in list.Items)
+        {
+            scripts.Add(((HistoryEntry)item!).Sql);
+        }
+
+        return string.Join(", ", scripts);
+    }
 
     /// <summary>Reports whether the palette lists a choice.</summary>
     /// <param name="window">Application.</param>

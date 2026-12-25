@@ -28,6 +28,9 @@ public sealed class RowFormTests
     /// <summary>Name that replaces the first one.</summary>
     private const string Longer = "Adele";
 
+    /// <summary>Button that opens the first customer.</summary>
+    private const string FirstLink = "Go to customers 1";
+
     /// <summary>Fourth row.</summary>
     private const int Fourth = 3;
 
@@ -45,6 +48,17 @@ public sealed class RowFormTests
         INSERT INTO orders VALUES (10, 1, 5), (11, 2, 6), (12, 2, 7), (13, NULL, 8);
         CREATE TABLE lines (order_id INTEGER REFERENCES orders(id), line INTEGER, text VARCHAR, PRIMARY KEY (order_id, line));
         INSERT INTO lines VALUES (11, 1, 'a'), (11, 2, 'b'), (12, 1, 'c');
+        """;
+
+    /// <summary>Table whose second row refers to no other one.</summary>
+    private const string Visits = "visits";
+
+    /// <summary>Customers with their visits.</summary>
+    private const string VisitsSql = """
+        CREATE TABLE customers (id INTEGER PRIMARY KEY);
+        INSERT INTO customers VALUES (1), (2);
+        CREATE TABLE visits (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers(id));
+        INSERT INTO visits VALUES (1, 1), (2, NULL), (3, 2);
         """;
 
     /// <summary>Alt+Enter shows the current row with all its values, which can be changed there, and Ctrl+Down shows the next one.</summary>
@@ -77,6 +91,56 @@ public sealed class RowFormTests
         page.Press(PhysicalKey.Enter, RawInputModifiers.Alt);
         await Assert.That(page.Section.ShowsForm).IsFalse();
         await Assert.That(Interface.Focused(page.View)).IsSameReferenceAs(page.Grid);
+    });
+
+    /// <summary>A field of the form keeps the keyboard after its list of related rows and its larger window, although the rows are beside the form.</summary>
+    /// <param name="table">Table.</param>
+    /// <param name="column">Column of the field.</param>
+    /// <param name="key">Key that opens the window.</param>
+    /// <param name="modifiers">Held keys.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(Orders, Customer, PhysicalKey.F4, RawInputModifiers.None)]
+    [Arguments(Customers, Name, PhysicalKey.F2, RawInputModifiers.Shift)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task WindowsReturnToTheField(string table, string column, PhysicalKey key, RawInputModifiers modifiers) => TablePage.RunAsync(Shop, table, async page =>
+    {
+        const string other = "3";
+        page.Select(0, column);
+        page.Press(PhysicalKey.Enter, RawInputModifiers.Alt);
+        await Assert.That(page.Layout.ShowsOnlyForm).IsFalse();
+        var field = Field(page, column);
+        await Assert.That(field.IsFocused).IsTrue();
+        page.Press(key, modifiers);
+        _ = await page.DialogAsync();
+        page.Press(PhysicalKey.Escape);
+        await page.ClosedAsync();
+        await Assert.That(field.IsFocused).IsTrue();
+        page.Press(PhysicalKey.A, RawInputModifiers.Control);
+        page.Type(other);
+        await Assert.That(field.Text).IsEqualTo(other);
+    });
+
+    /// <summary>The form keeps the keyboard when the next row has no link to other rows and the used link goes away.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LostLinkLeavesTheKeyboardInTheForm() => TablePage.RunAsync(VisitsSql, Visits, static async page =>
+    {
+        page.Select(0, Customer);
+        page.Press(PhysicalKey.Enter, RawInputModifiers.Alt);
+        var form = page.Layout.Form;
+        await Assert.That(form.IsKeyboardFocusWithin).IsTrue();
+        await Interface.UntilAsync(() => Shows(page, FirstLink));
+        var link = Interface.Find<Button>(form, static button => Interface.NameOf(button) == FirstLink);
+        await Assert.That(link.Focus(NavigationMethod.Tab)).IsTrue();
+        page.Press(PhysicalKey.ArrowDown, RawInputModifiers.Control);
+        await Assert.That(page.Grid.Current!.Value.Row).IsEqualTo(1);
+        await Assert.That(form.IsKeyboardFocusWithin).IsTrue();
+        page.Press(PhysicalKey.ArrowDown, RawInputModifiers.Control);
+        await Assert.That(page.Grid.Current!.Value.Row).IsEqualTo(1 + 1);
+        await Assert.That(form.IsKeyboardFocusWithin).IsTrue();
+        await Interface.UntilAsync(() => Shows(page, "Go to customers 2"));
     });
 
     /// <summary>Ctrl+S stores the first text that is typed in the form, while its field still has the keyboard.</summary>
@@ -182,7 +246,7 @@ public sealed class RowFormTests
         page.Select(Fourth, Customer);
         await Assert.That(page.Section.Outgoing()).IsEmpty();
         page.Select(0, Customer);
-        await Assert.That(page.Section.Outgoing()[0].Title).IsEqualTo("Go to customers 1");
+        await Assert.That(page.Section.Outgoing()[0].Title).IsEqualTo(FirstLink);
         await Interface.UntilAsync(() => page.Section.Incoming().Count != 0);
         await Assert.That(page.Section.Incoming()[0].Title).IsEqualTo("Rows of lines with this order_id");
     });

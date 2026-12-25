@@ -52,7 +52,7 @@ internal sealed class HeldSession(IDataSession inner) : IDataSession, ISchemaCat
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public IQueryChannel OpenChannel() => inner.OpenChannel();
+    public IQueryChannel OpenChannel() => new HeldChannel(inner.OpenChannel(), PassScriptAsync);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -149,7 +149,7 @@ internal sealed class HeldSession(IDataSession inner) : IDataSession, ISchemaCat
     public ValueTask DisposeAsync() => inner.DisposeAsync();
 
     /// <summary>Stops every further request of one kind.</summary>
-    /// <param name="request">Name of the method.</param>
+    /// <param name="request">Name of the method, or a part of the scripts that channels run.</param>
     /// <returns>The gate, which lets the requests pass again.</returns>
     internal RequestGate Hold(string request)
     {
@@ -163,4 +163,21 @@ internal sealed class HeldSession(IDataSession inner) : IDataSession, ISchemaCat
     /// <param name="cancellationToken">Stops the wait.</param>
     /// <returns>Completion when the request can continue.</returns>
     private Task PassAsync(string request, CancellationToken cancellationToken) => _gates.TryGetValue(request, out var gate) ? gate.PassAsync(cancellationToken) : Task.CompletedTask;
+
+    /// <summary>Waits while a script is stopped.</summary>
+    /// <param name="sql">Script.</param>
+    /// <param name="cancellationToken">Stops the wait.</param>
+    /// <returns>Completion when the script can run.</returns>
+    private Task PassScriptAsync(string sql, CancellationToken cancellationToken)
+    {
+        foreach (var (part, gate) in _gates)
+        {
+            if (sql.Contains(part, StringComparison.Ordinal))
+            {
+                return gate.PassAsync(cancellationToken);
+            }
+        }
+
+        return Task.CompletedTask;
+    }
 }

@@ -15,6 +15,9 @@ namespace ReactiveDB.UI.Tests.Shell;
 /// <param name="session">Source, if any.</param>
 internal sealed class FakePage(string name, IDataSession? session = null) : IPage
 {
+    /// <summary>Longest wait for the work that disposal waits for.</summary>
+    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
+
     /// <summary>Input of the page.</summary>
     private readonly TextBox _input = new();
 
@@ -41,6 +44,9 @@ internal sealed class FakePage(string name, IDataSession? session = null) : IPag
 
     /// <summary>Gets the number of times the page was asked before closing.</summary>
     internal int Questions { get; private set; }
+
+    /// <summary>Gets the work that disposal waits for, such as a query that has to stop, or null.</summary>
+    internal TaskCompletionSource? Closing { get; init; }
 
     /// <summary>Gets the problem that disposal ends with.</summary>
     internal Exception? Failure { get; init; }
@@ -72,10 +78,13 @@ internal sealed class FakePage(string name, IDataSession? session = null) : IPag
     }
 
     /// <inheritdoc/>
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
         IsDisposed = true;
         Title.Dispose();
-        return Failure is null ? ValueTask.CompletedTask : ValueTask.FromException(Failure);
+
+        // A check that fails before it completes this work must not wait for ever.
+        await (Closing?.Task ?? Task.CompletedTask).WaitAsync(Limit);
+        await (Failure is null ? Task.CompletedTask : Task.FromException(Failure));
     }
 }

@@ -20,6 +20,11 @@ internal sealed class RequestGate
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void Open() => _opened.TrySetResult();
 
+    /// <summary>Lets every request fail, also later ones.</summary>
+    /// <param name="error">Failure.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Fail(Exception error) => _opened.TrySetException(error);
+
     /// <summary>Waits until the gate is open.</summary>
     /// <param name="cancellationToken">Stops the wait.</param>
     /// <returns>Completion when the request can continue.</returns>

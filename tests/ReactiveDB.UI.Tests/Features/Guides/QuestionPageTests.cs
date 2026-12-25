@@ -46,6 +46,9 @@ public sealed class QuestionPageTests
     /// <summary>Input of the column of a total.</summary>
     private const string Column = "Column";
 
+    /// <summary>Input with the number of rows, and the total that counts them.</summary>
+    private const string RowCount = "Number of rows";
+
     /// <summary>Input of the kind of value of a total.</summary>
     private const string Of = "Of";
 
@@ -164,7 +167,7 @@ public sealed class QuestionPageTests
         await GuidePages.AcceptAsync(view, Add);
         const string sorted = "SELECT * FROM customers WHERE country = 'Norway' AND id <= 30 ORDER BY id DESC";
         await Assert.That(await GuidePages.ReadAsync(page.Answer)).IsEqualTo(await SessionReader.TextAsync(session, sorted));
-        await GuidePages.ChooseAsync(view, "Number of rows", "First row");
+        await GuidePages.ChooseAsync(view, RowCount, "First row");
         await Assert.That(await GuidePages.ReadAsync(page.Answer)).IsEqualTo(await SessionReader.TextAsync(session, $"{sorted} LIMIT 1"));
         await Assert.That(page.Question.Filters.Count).IsEqualTo(Both);
         while (page.Question.Filters.Count != 1)
@@ -214,7 +217,7 @@ public sealed class QuestionPageTests
         GuidePages.Check(view, Status);
         await GuidePages.AcceptAsync(view, Add);
         Interface.Click(view, Total);
-        await GuidePages.ChooseAsync(view, "Show", "Number of rows");
+        await GuidePages.ChooseAsync(view, "Show", RowCount);
         await GuidePages.AcceptAsync(view, Add);
         var rows = await GuidePages.ReadAsync(page.Answer);
         var question = page.Question;
@@ -390,23 +393,118 @@ public sealed class QuestionPageTests
         string? Selected() => (Interface.Find<SearchList>(page.View).Selected as TableModel)?.Item.Name;
     });
 
+    /// <summary>The user finishes a choice in an open list although F5 has read the tables again meanwhile.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task OpenListStaysAfterARead() => Interface.RunAsync(static async view =>
+    {
+        const int largest = 1000;
+        var reads = 0;
+        var second = new TaskCompletionSource<IReadOnlyList<TableModel>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var page = OpenSaved(view, new(() => Interlocked.Increment(ref reads) == 1 ? Task.FromResult<IReadOnlyList<TableModel>>([CatalogSession.Table(Orders, 1)]) : second.Task));
+        await page.Ready;
+        page.View.UpdateLayout();
+        await Assert.That(page.HandleKey(Key.F5, KeyModifiers.None)).IsTrue();
+        var limits = Interface.Find<ComboBox>(page.View, static box => Avalonia.Automation.AutomationProperties.GetName(box) == RowCount);
+        await Assert.That(limits.Focus()).IsTrue();
+        limits.IsDropDownOpen = true;
+        view.UpdateLayout();
+        await Assert.That(limits.ContainerFromIndex(limits.ItemCount - 1)!.Focus()).IsTrue();
+        second.SetResult([CatalogSession.Table(Orders, 1)]);
+        await page.Ready;
+        await Assert.That(limits.IsDropDownOpen).IsTrue();
+        Interface.Press(Interface.Focused(view)!, PhysicalKey.Enter);
+        await Assert.That(page.Question.Limit).IsEqualTo(largest);
+    });
+
+    /// <summary>A failed F5 is reported and leaves the question, which can be changed as before.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task QuestionStaysAfterAFailedRead() => Interface.RunAsync(static async view =>
+    {
+        const string problem = "The source is away.";
+        var reads = 0;
+        var page = OpenSaved(view, new(() => Interlocked.Increment(ref reads) == 1
+            ? Task.FromResult<IReadOnlyList<TableModel>>([CatalogSession.Table(Orders, 1)])
+            : Task.FromException<IReadOnlyList<TableModel>>(new InvalidOperationException(problem))));
+        await page.Ready;
+        page.View.UpdateLayout();
+        var total = Interface.Find<Button>(page.View, static button => button.Content is Total);
+        await Assert.That(total.Focus()).IsTrue();
+        await Assert.That(page.HandleKey(Key.F5, KeyModifiers.None)).IsTrue();
+        await page.Ready;
+        await Assert.That(view.Shell.Work.Latest.Value.Text).Contains(problem);
+        await Assert.That(total.IsFocused).IsTrue();
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        await GuidePages.EscapeAsync(view);
+    });
+
+    /// <summary>Several saved questions are deleted one after another with the keyboard, which stays in the list.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task DeletesOneQuestionAfterAnother() => Interface.RunAsync(static async view =>
+    {
+        const string first = "Zebra one";
+        const string second = "Zebra two";
+        _ = await GuidePages.OpenSampleAsync(view);
+        var page = await OpenAsync(view);
+        Interface.Type(view, Orders);
+        Interface.Press(view, PhysicalKey.Enter);
+        foreach (var name in (string[])[first, second])
+        {
+            var saving = page.SaveAsync();
+            await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+            GuidePages.Enter(view, "Name", name);
+            await GuidePages.AcceptAsync(view, "Save");
+            await saving;
+        }
+
+        await view.Shell.Commands.RunAsync(GuidePages.Tasks);
+        Interface.Type(view, "zebra");
+        Interface.Press(view, PhysicalKey.Tab);
+        var tasks = view.Shell.Pages.Current!.View;
+        var list = Interface.Find<ListBox>(tasks);
+        await Assert.That(list.ItemCount).IsEqualTo(Both);
+        await Assert.That(((GuideEntry)list.SelectedItem!).Title).IsEqualTo(first);
+        Interface.Press(view, PhysicalKey.Delete);
+        await GuidePages.AcceptAsync(view, "Delete question");
+        await Interface.UntilAsync(() => list.ItemCount == 1);
+        await Assert.That(FocusFinder.IsWithin(list)).IsTrue();
+        await Assert.That(((GuideEntry)list.SelectedItem!).Title).IsEqualTo(second);
+        Interface.Press(view, PhysicalKey.Delete);
+        await Assert.That(GuidePages.Texts(view.Shell.Dialogs)).Contains(second);
+        await GuidePages.EscapeAsync(view);
+    });
+
     /// <summary>F5 starts the answer about a large table also when it is pressed while the tables are read.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task AnswersALargeTableAfterTheRead() => Interface.RunAsync(static async view =>
     {
-        const string key = "question";
         const long large = 5_000_000;
         var tables = new TaskCompletionSource<IReadOnlyList<TableModel>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var session = new CatalogSession(() => tables.Task);
-        var question = new Question([new(Orders, Orders, "main")]) { Fields = [new("rows") { Total = TotalKind.Rows }] };
-        var saved = new SavedQuestion(key, session.Name, session.Location, question);
-        var page = view.Shell.Pages.Open(key, () => QuestionPage.Create(view.Shell, new(session, SqlFlavor.Native), new(null), key, saved));
+        var page = OpenSaved(view, new(() => tables.Task));
         await Assert.That(page.HandleKey(Key.F5, KeyModifiers.None)).IsTrue();
         tables.SetResult([CatalogSession.Table(Orders, large)]);
         await Interface.UntilAsync(() => page.Answer.Current?.Sql.Contains(Orders, StringComparison.Ordinal) == true);
     });
+
+    /// <summary>Opens a saved question about the number of orders.</summary>
+    /// <param name="view">Main view.</param>
+    /// <param name="session">Source with the table of the orders.</param>
+    /// <returns>The page, whose tables are not read yet.</returns>
+    private static QuestionPage OpenSaved(MainView view, CatalogSession session)
+    {
+        const string key = "question";
+        var question = new Question([new(Orders, Orders, "main")]) { Fields = [new("rows") { Total = TotalKind.Rows }] };
+        var saved = new SavedQuestion(key, session.Name, session.Location, question);
+        return view.Shell.Pages.Open(key, () => QuestionPage.Create(view.Shell, new(session, SqlFlavor.Native), new(null), key, saved));
+    }
 
     /// <summary>Opens a new question about the selected source.</summary>
     /// <param name="view">Main view.</param>

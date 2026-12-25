@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
@@ -10,8 +11,13 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Media.Imaging;
 using Avalonia.VisualTree;
+using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Charts;
+using ReactiveDB.UI.Data.Results;
 using ReactiveDB.UI.Features;
+using ReactiveDB.UI.Tests.Data;
+using ReactiveDB.UI.Tests.Shell;
+using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.Charts;
 
 namespace ReactiveDB.UI.Tests.Views.Charts;
@@ -90,7 +96,7 @@ public sealed class ChartPaneTests
         _ = await ChartWindow.QueryAsync(view, session, $"SELECT 'Oslo' AS city, 3 AS {name}");
         var pane = ChartWindow.Choose<ChartPane>(view, ChartsFeature.ChartTitle);
         await Interface.UntilAsync(() => pane.View.Model is not null);
-        var check = Interface.Find<CheckBox>(view, static box => box.Tag is ChartColumn { Name: name });
+        var check = Interface.Find<CheckBox>(view, static box => Interface.NameOf(box) == name);
         await Assert.That(ControlAutomationPeer.CreatePeerForElement(check).GetName()).IsEqualTo(name);
         await Assert.That(check.Content as string).IsEqualTo("total__sales");
     });
@@ -173,6 +179,85 @@ public sealed class ChartPaneTests
         var next = Interface.Find<ChartPane>(view, static control => control.IsEffectivelyVisible);
         await Interface.UntilAsync(() => next.View.Model is not null);
         await Assert.That(next.Settings!.Kind).IsEqualTo(ChartKind.Pie);
+    });
+
+    /// <summary>The same chart shows the rows of a repeated query, with the present settings and the visible part.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RepeatedQueryKeepsTheView() => Interface.RunAsync(static async view =>
+    {
+        const int half = 20;
+        var session = await ChartWindow.OpenAsync(view);
+        _ = await session.ExecuteAsync("CREATE TABLE points AS SELECT range AS position, range * 2 AS height FROM range(40)", CancellationToken.None);
+        var editor = await ChartWindow.QueryAsync(view, session, "SELECT position, height FROM points");
+        var pane = ChartWindow.Choose<ChartPane>(view, ChartsFeature.ChartTitle);
+        await Interface.UntilAsync(() => pane.View.Model is not null);
+        await pane.ApplyAsync(pane.Settings! with { Kind = ChartKind.Area });
+        pane.View.Zoom(new(half, half + half));
+        var range = pane.View.Range;
+        var list = Interface.Find<ComboBox>(pane, static box => box is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true });
+        await Assert.That(list.Focus()).IsTrue();
+        var model = pane.View.Model;
+        Interface.Find<ToggleSwitch>(editor).IsChecked = true;
+        _ = await session.ExecuteAsync("INSERT INTO points VALUES (30, 500)", CancellationToken.None);
+        await Interface.UntilAsync(() => !ReferenceEquals(pane.View.Model, model));
+        await Assert.That(Interface.Find<ChartPane>(view, static control => control.IsEffectivelyVisible)).IsSameReferenceAs(pane);
+        await Assert.That(pane.Settings!.Kind).IsEqualTo(ChartKind.Area);
+        await Assert.That(range).IsNotNull();
+        await Assert.That(pane.View.Range).IsEqualTo(range);
+        await Assert.That(list.IsFocused).IsTrue();
+    });
+
+    /// <summary>All rows are not read once more after the user has stopped the read, although the rows have changed meanwhile.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task StoppedReadIsNotRepeated() => Interface.RunAsync(static async view =>
+    {
+        var names = new ColumnNames();
+        names.Set(["number", "height"]);
+        using var received = new RowList(names.Current);
+        received.Replace([[0L, 1L]]);
+        TaskCompletionSource? gate = null;
+        var reads = 0;
+        await using var session = new ScriptSession(sql => [new(sql, new(names, ReadAsync()), 0)]);
+        var pane = ChartPane.Create(view.Shell, Changed(), new());
+        _ = view.Shell.Pages.Open("chart", () => new FakePage("chart") { Content = pane });
+        await Interface.UntilAsync(() => pane.View.Model is not null);
+        var model = pane.View.Model;
+        Interface.Click(pane, "Use all rows");
+        await Interface.UntilAsync(() => !ReferenceEquals(pane.View.Model, model));
+
+        model = pane.View.Model;
+        var earlier = Volatile.Read(ref reads);
+        gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        pane.Update(Changed());
+        await Interface.UntilAsync(() => Volatile.Read(ref reads) > earlier);
+        pane.Update(Changed());
+        await Assert.That(pane.View.Focus()).IsTrue();
+        var line = Interface.Find<WorkLine>(pane);
+        Interface.Press(view, PhysicalKey.Escape);
+        await Interface.UntilAsync(() => line.Text == "Canceled.");
+        Interface.Draw();
+        await Assert.That(line.IsBusy).IsFalse();
+        await Assert.That(pane.View.Model).IsSameReferenceAs(model);
+
+        // The chart follows the next change.
+        gate = null;
+        pane.Update(Changed());
+        await Interface.UntilAsync(() => !ReferenceEquals(pane.View.Model, model));
+        pane.Dispose();
+
+        ResultContext Changed() => new(session, "SELECT number, height FROM points", received, names) { IsTruncated = true };
+
+        async IAsyncEnumerable<object?[]> ReadAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            _ = Interlocked.Increment(ref reads);
+            await (gate?.Task ?? Task.CompletedTask).WaitAsync(cancellationToken);
+            yield return [0L, 1L];
+            yield return [1L, 0L];
+        }
     });
 
     /// <summary>The chart is saved as a picture and as a drawing with text.</summary>

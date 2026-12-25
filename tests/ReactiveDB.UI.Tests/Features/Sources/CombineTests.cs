@@ -32,6 +32,12 @@ public sealed class CombineTests
     /// <summary>Table that both the user and a source create.</summary>
     private const string Notes = "notes";
 
+    /// <summary>New name of the orders.</summary>
+    private const string Sales = "sales";
+
+    /// <summary>What the page tells about the orders after a query.</summary>
+    private const string LatestRows = "2 rows read by the latest query";
+
     /// <summary>Accessible name of the input for the name of a table.</summary>
     private const string NameInput = "Name in queries";
 
@@ -50,7 +56,7 @@ public sealed class CombineTests
         await Assert.That(await SessionReader.TextAsync(hub, Join)).IsEqualTo("2");
         await Interface.UntilAsync(() => view.Shell.Work.Latest.Value.Text.Contains("2 rows of orders", StringComparison.Ordinal));
         _ = view.Shell.OpenSource(hub);
-        await Interface.UntilAsync(() => HasText(view, "2 rows read by the latest query"));
+        await Interface.UntilAsync(() => HasText(view, LatestRows));
         await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
 
         var table = new CatalogItem(CatalogKind.Table, Orders, NativeNames.DefaultSchema);
@@ -92,6 +98,42 @@ public sealed class CombineTests
         Interface.Click(shell.Dialogs, "Cancel");
         await loading;
         await Assert.That(hub.IsLoaded(hub.Find(Orders)!)).IsFalse();
+    });
+
+    /// <summary>The selected table of the page stays selected when tables above it appear, get a name or disappear, and Enter opens it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task PageKeepsItsTable() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        var (relational, file) = await OpenAsync(view, directory);
+        var hub = await CombineAsync(view);
+        _ = view.Shell.OpenSource(hub);
+        await Interface.UntilAsync(() => HasText(view, "No rows read yet."));
+        var list = Interface.Find<ListBox>(view, static list => AutomationProperties.GetName(list) == "Combined tables");
+        await Assert.That(list.SelectedIndex).IsEqualTo(0);
+        list.SelectedItem = hub.Find(Orders);
+        _ = list.ContainerFromIndex(list.SelectedIndex)!.Focus();
+        _ = await SessionReader.TextAsync(relational, $"CREATE TABLE {Notes}(id INTEGER)");
+        HubChoice buyers = new(file, hub.Find(Buyers)!.Origin.Item, Buyers);
+        HubChoice orders = new(relational, hub.Find(Orders)!.Origin.Item, Orders);
+        HubChoice notes = new(relational, orders.Item with { Name = Notes }, Notes);
+        await hub.SelectAsync([notes, buyers, orders], CancellationToken.None);
+        await Interface.UntilAsync(() => list.ItemCount == hub.Tables.Count);
+        await Assert.That(list.SelectedItem).IsSameReferenceAs(hub.Find(Orders));
+        await Assert.That(await SessionReader.TextAsync(hub, "SELECT count(*) FROM orders")).IsEqualTo("2");
+        await Interface.UntilAsync(() => HasText(view, LatestRows));
+        await Assert.That(AutomationProperties.GetName(list.ContainerFromIndex(list.SelectedIndex)!)).Contains(LatestRows);
+
+        // A new name makes another table of it, which still has the same rows.
+        await hub.SelectAsync([notes, buyers, orders with { Name = Sales }], CancellationToken.None);
+        await Interface.UntilAsync(() => list.SelectedItem is HubTable { Name: Sales });
+        await Assert.That(await view.Shell.Sources.CloseAsync(file)).IsTrue();
+        await Interface.UntilAsync(() => list.ItemCount == hub.Tables.Count);
+        await Assert.That(list.SelectedItem).IsSameReferenceAs(hub.Find(Sales));
+        await Assert.That(list.IsKeyboardFocusWithin).IsTrue();
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => view.Shell.Pages.Current is { Item.Name: Sales });
     });
 
     /// <summary>The selection is changed in the same dialog, which explains names that cannot be used.</summary>

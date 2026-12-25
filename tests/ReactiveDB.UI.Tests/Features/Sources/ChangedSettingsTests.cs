@@ -4,10 +4,15 @@
 
 using System.Net;
 using System.Net.Sockets;
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
 using ReactiveDB.UI.Tests.Features.Links;
 using ReactiveDB.UI.Tests.Features.Transfer;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
+using ReactiveDB.UI.Views.Sources;
 
 namespace ReactiveDB.UI.Tests.Features.Sources;
 
@@ -67,6 +72,51 @@ public sealed class ChangedSettingsTests
         await window.UntilTextAsync(Changed);
         window.Enter(address, $"{Here}:2");
         await Assert.That(FormKeys.Shows(view, Changed)).IsFalse();
+        await CloseAsync(view, connecting);
+    });
+
+    /// <summary>The result does not scroll the field away in which the user types. Without that it is scrolled into view.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ResultsLeaveTheFieldInView() => Interface.RunAsync(static async view =>
+    {
+        const double width = 900;
+        const double height = 420;
+        const string server = "Server";
+        Interface.Resize(view, width, height);
+        var connecting = view.Shell.Commands.RunAsync("connect");
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        var form = Interface.Find<ConnectView>(view.Shell.Dialogs);
+        var (scroll, progress) = (form.FindAncestorOfType<ScrollViewer>()!, Interface.Find<ProgressBar>(form));
+        foreach (var isTyping in (bool[])[true, false])
+        {
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            FormKeys.Enter(view, server, Here);
+            FormKeys.Enter(view, Port, $"{((IPEndPoint)listener.LocalEndpoint).Port}");
+            var test = Interface.Find<Button>(view.Shell.Dialogs, static button => Interface.NameOf(button) == Test);
+            await Assert.That(test.Focus()).IsTrue();
+            Interface.Press(view, Avalonia.Input.PhysicalKey.Enter);
+            var offset = scroll.Offset;
+            await FailAsync(listener, () =>
+            {
+                if (isTyping)
+                {
+                    FormKeys.Enter(view, server, "localhost");
+                    view.UpdateLayout();
+                    offset = scroll.Offset;
+                }
+            });
+            await Interface.UntilAsync(() => !progress.IsVisible);
+            view.UpdateLayout();
+            var result = Interface.Find<SelectableTextBlock>(form, static text => text.IsEffectivelyVisible && AutomationProperties.GetLiveSetting(text) is AutomationLiveSetting.Polite);
+            await Assert.That(result.Text).IsNotEmpty();
+            await Assert.That(scroll.Extent.Height).IsGreaterThan(scroll.Viewport.Height);
+            await Assert.That(result.TranslatePoint(default, scroll)!.Value.Y < scroll.Viewport.Height).IsNotEqualTo(isTyping);
+            await Assert.That(scroll.Offset == offset || !isTyping).IsTrue();
+        }
+
         await CloseAsync(view, connecting);
     });
 
