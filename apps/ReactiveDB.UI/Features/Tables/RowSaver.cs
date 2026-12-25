@@ -17,9 +17,10 @@ namespace ReactiveDB.UI.Features.Tables;
 /// <summary>Stores the changes of a table in one transaction, and asks about rows that somebody else changed meanwhile.</summary>
 /// <param name="shell">Application.</param>
 /// <param name="rows">Rows with their unsaved changes.</param>
-/// <param name="actions">Moves to a row.</param>
+/// <param name="actions">Changes the rows.</param>
+/// <param name="show">Goes to a column of a changed row, and tells whether the place of the row is known.</param>
 /// <param name="reload">Reads the rows again.</param>
-internal sealed class RowSaver(AppShell shell, TableRows rows, RowActions actions, Action reload)
+internal sealed class RowSaver(AppShell shell, TableRows rows, RowActions actions, Func<RowEdit, int, bool> show, Action reload)
 {
     /// <summary>Most characters of a script that are shown. The editor receives all of it.</summary>
     private const int PreviewLength = 50_000;
@@ -35,6 +36,11 @@ internal sealed class RowSaver(AppShell shell, TableRows rows, RowActions action
 
     /// <summary>Gets the number of changed rows as text.</summary>
     internal string Changes => StatusText.Count(_edits.Summary.Value.Total, "change");
+
+    /// <summary>Gets what to do about a row that cannot be shown.</summary>
+    private string Elsewhere => rows.IsComplete
+        ? "Its row was deleted. Undo the change, or discard the changes."
+        : "Its row has another place now. Find the row to correct it, or discard the changes.";
 
     /// <summary>Stores the changes.</summary>
     /// <returns>Whether everything is stored now.</returns>
@@ -80,7 +86,11 @@ internal sealed class RowSaver(AppShell shell, TableRows rows, RowActions action
         }
 
         // The explanation of the current cell appears above the buttons.
-        actions.Show(problem.Row, problem.Column);
+        if (!show(problem.Edit, problem.Column))
+        {
+            shell.Work.Fail($"{problem.Edit.Refusal?.Message} {Elsewhere}");
+        }
+
         return true;
     }
 
@@ -243,10 +253,10 @@ internal sealed class RowSaver(AppShell shell, TableRows rows, RowActions action
             return succeeded ? outcome : null;
         }
 
-        var row = _edits.Reject(refused);
-        if (row >= 0)
+        if (_edits.Reject(refused) is { } edit && !show(edit, refused.Column is { } name ? rows.IndexOf(name) : -1))
         {
-            actions.Show(row, refused.Column is { } name ? rows.IndexOf(name) : -1);
+            shell.Work.Fail($"{refused.Message} {Elsewhere}");
+            return null;
         }
 
         shell.Work.Report(refused);
@@ -263,6 +273,7 @@ internal sealed class RowSaver(AppShell shell, TableRows rows, RowActions action
         reload();
         await rows.SettleAsync();
         _edits.Clear();
+        rows.Saves++;
         var changes = $"{StatusText.Count(applied, "change")} of {rows.Table.Item.Name}";
         shell.Work.Report(isMissing
             ? $"Kept {changes} in the open database only, because its file no longer exists. Save a copy to keep the changes."

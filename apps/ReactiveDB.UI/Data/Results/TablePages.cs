@@ -14,6 +14,9 @@ internal sealed class TablePages : IRowSource, IDisposable, IAsyncDisposable
     /// <summary>Opens a reader on the current state of the source.</summary>
     private readonly Func<IRelationReader> _open;
 
+    /// <summary>Runs whatever changes the rows on the thread that uses them.</summary>
+    private readonly Func<Action, Task> _apply;
+
     /// <summary>Guards the replacement of pages.</summary>
     private readonly Lock _gate = new();
 
@@ -38,17 +41,24 @@ internal sealed class TablePages : IRowSource, IDisposable, IAsyncDisposable
     /// <summary>Whether the number of rows waits for the exact count.</summary>
     private bool _isHeld;
 
+    /// <summary>Number of times that other pages took the place of the shown ones.</summary>
+    private int _version;
+
     /// <summary>Whether the pages are closed.</summary>
     private volatile bool _isClosed;
 
     /// <summary>Initializes a new instance of the <see cref="TablePages"/> class and starts loading the first page.</summary>
     /// <param name="open">Opens a reader on the current state of the source.</param>
     /// <param name="query">Rows to show.</param>
-    internal TablePages(Func<IRelationReader> open, TableQuery query)
+    /// <param name="apply">
+    /// Runs whatever changes the rows on the thread that uses them, so that a row keeps its place while something is done with it. Without it, any thread changes them.
+    /// </param>
+    internal TablePages(Func<IRelationReader> open, TableQuery query, Func<Action, Task>? apply = null)
     {
         _open = open;
+        _apply = apply ?? ApplyAsync;
         Status = new(new(0, false, true, null));
-        _shown = new(open(), query, default, true, Publish);
+        _shown = new(open(), query, default, true, Publish, _apply);
         UpdateStatus();
     }
 
@@ -81,6 +91,27 @@ internal sealed class TablePages : IRowSource, IDisposable, IAsyncDisposable
 
     /// <summary>Gets the number of pages in memory.</summary>
     internal int Pages => Shown.Pages;
+
+    /// <summary>Gets a value indicating whether every row is in memory.</summary>
+    internal bool IsComplete => Shown.IsComplete;
+
+    /// <summary>Gets the number of times that all rows were replaced. While it stays the same, a row keeps its position.</summary>
+    internal int Version => Volatile.Read(ref _version);
+
+    /// <summary>Gets a value indicating whether the rows of another query are on their way, while those of the earlier one are still shown.</summary>
+    internal bool IsReplacing
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _next is { } next && !ReferenceEquals(next.Query, _shown.Query);
+            }
+        }
+    }
+
+    /// <summary>Gets the query of the rows that are shown. A place has another meaning in the rows of another query.</summary>
+    internal TableQuery ShownQuery => Shown.Query;
 
     /// <summary>Gets the pages being shown.</summary>
     private PageSet Shown => Volatile.Read(ref _shown);
@@ -128,6 +159,12 @@ internal sealed class TablePages : IRowSource, IDisposable, IAsyncDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public IAsyncEnumerable<object?[]> ScanAsync(int from, int to, CancellationToken cancellationToken) => ReadAsync(from, to - from, cancellationToken);
 
+    /// <summary>Finds a row among those in memory. Nothing is read for it, however large the table is.</summary>
+    /// <param name="matches">Recognizes the row.</param>
+    /// <returns>Its zero-based position, or minus one when it is not in memory.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal int Find(Predicate<object?[]> matches) => Shown.Find(matches);
+
     /// <summary>Shows other rows, for example after the order or a filter changed. The current rows stay visible until the new ones arrive, but load nothing more.</summary>
     /// <param name="query">Rows to show.</param>
     internal void Show(TableQuery query)
@@ -139,13 +176,14 @@ internal sealed class TablePages : IRowSource, IDisposable, IAsyncDisposable
     /// <summary>Reads the current state of the source again and keeps the position.</summary>
     internal void Refresh()
     {
-        var isShowing = false;
-        lock (_gate)
+        if (IsReplacing)
         {
-            isShowing = _next is { } next && !ReferenceEquals(next.Query, _shown.Query);
+            Replace(Query, default, false);
+            return;
         }
 
-        Replace(Query, isShowing ? default : Shown.Shown, !isShowing);
+        var shown = Shown;
+        Replace(Query, shown.Shown, true, shown.Count);
     }
 
     /// <summary>Stops loading. Rows that were about to be replaced stay, and others can be requested with <see cref="Retry"/>.</summary>
@@ -164,6 +202,7 @@ internal sealed class TablePages : IRowSource, IDisposable, IAsyncDisposable
                 var latest = retired;
                 retired = _shown;
                 Volatile.Write(ref _shown, latest);
+                _ = Interlocked.Increment(ref _version);
             }
         }
 
@@ -276,14 +315,24 @@ internal sealed class TablePages : IRowSource, IDisposable, IAsyncDisposable
         }
     }
 
+    /// <summary>Runs a change on the present thread.</summary>
+    /// <param name="change">Change.</param>
+    /// <returns>Completion of the change.</returns>
+    private static Task ApplyAsync(Action change)
+    {
+        change();
+        return Task.CompletedTask;
+    }
+
     /// <summary>Starts loading other pages.</summary>
     /// <param name="query">Rows to show.</param>
     /// <param name="first">Pages to load first.</param>
     /// <param name="keeps">Whether a failure leaves the current rows in place.</param>
-    private void Replace(TableQuery query, (int Latest, int Previous) first, bool keeps)
+    /// <param name="known">Number of the same rows a moment ago, or minus one. Without it, the end of the list and the rows near it would move until they are counted.</param>
+    private void Replace(TableQuery query, (int Latest, int Previous) first, bool keeps, int known = -1)
     {
         // Rows can have been added or deleted since the table was described.
-        var next = new PageSet(_open(), query, first, false, Publish);
+        var next = new PageSet(_open(), query, first, false, Publish, _apply, known);
         PageSet? abandoned;
         lock (_gate)
         {
@@ -304,13 +353,27 @@ internal sealed class TablePages : IRowSource, IDisposable, IAsyncDisposable
     private async Task SwapAsync(PageSet next, bool keeps)
     {
         await next.Ready.ConfigureAwait(false);
+        PageSet? retired = null;
+        await _apply(() => retired = Swap(next, keeps)).ConfigureAwait(false);
+        if (retired is not null)
+        {
+            await retired.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>Shows other pages, unless they are not wanted any more.</summary>
+    /// <param name="next">New pages.</param>
+    /// <param name="keeps">Whether a failure leaves the current rows in place.</param>
+    /// <returns>The pages that are not needed any more, or null.</returns>
+    private PageSet? Swap(PageSet next, bool keeps)
+    {
         var error = next.Status.Error;
         PageSet retired;
         lock (_gate)
         {
             if (!ReferenceEquals(_next, next))
             {
-                return;
+                return null;
             }
 
             _next = null;
@@ -323,11 +386,12 @@ internal sealed class TablePages : IRowSource, IDisposable, IAsyncDisposable
             {
                 retired = _shown;
                 Volatile.Write(ref _shown, next);
+                _ = Interlocked.Increment(ref _version);
             }
         }
 
         Publish(Shown, IRowSource.Everything);
-        await retired.DisposeAsync().ConfigureAwait(false);
+        return retired;
     }
 
     /// <summary>Announces a change of the visible pages.</summary>

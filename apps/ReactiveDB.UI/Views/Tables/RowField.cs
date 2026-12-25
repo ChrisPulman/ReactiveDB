@@ -61,6 +61,12 @@ internal sealed class RowField : StackPanel
     /// <summary>Whether the field is being filled.</summary>
     private bool _isShowing;
 
+    /// <summary>Whether the row was still being read when the field was filled.</summary>
+    private bool _isWaiting;
+
+    /// <summary>Whether the user selected everything while the row was still being read.</summary>
+    private bool _selectsAll;
+
     /// <summary>Initializes a new instance of the <see cref="RowField"/> class.</summary>
     /// <param name="rows">Rows with their unsaved changes.</param>
     /// <param name="column">Column of the table.</param>
@@ -72,7 +78,7 @@ internal sealed class RowField : StackPanel
         _column = column;
         _actions = actions;
         _isEditable = rows.Edits is { } edits && edits.Refusal(column) is null && rows.Format(column).Kind is not (ValueKind.Fixed or ValueKind.Binary);
-        _input = ValueInput.Create(ValueField.For(rows, column, () => actions.LookUp(_row, _column), Expand) with
+        _input = ValueInput.Create(ValueField.For(rows, column, () => actions.LookUp(_column), Expand) with
         {
             IsReadOnly = !_isEditable,
             Changed = OnChanged,
@@ -89,6 +95,9 @@ internal sealed class RowField : StackPanel
 
     /// <summary>Gets a value indicating whether typed text has not been written into the row.</summary>
     internal bool HasInput => _isEditable && !_isShortened && _row >= 0 && _input.Text != _shown;
+
+    /// <summary>Gets a value indicating whether the user is changing the value, with typed text or with an open list or calendar.</summary>
+    internal bool IsUsed => HasInput || _input.IsOpen;
 
     /// <summary>Gets the reason why a value that can usually be changed cannot be changed now, or null.</summary>
     private string? Refusal => (_isEditable, _row) switch
@@ -125,17 +134,15 @@ internal sealed class RowField : StackPanel
     {
         var place = _isEditable && row >= 0 && row < _rows.Rows.Count ? _rows.Edits!.At(row) : null;
         var isTyped = row == _row && _input.Text != _shown;
-        if (isTyped && place?.IsSame(_place) is not false)
+        if (place?.IsSame(_place) is false)
+        {
+            LeaveRow(isTyped);
+        }
+        else if (isTyped)
         {
             Lock();
             ShowError();
             return;
-        }
-
-        if (isTyped)
-        {
-            // Another row took the place of the one for which the text was typed.
-            Write();
         }
 
         _row = row;
@@ -143,6 +150,14 @@ internal sealed class RowField : StackPanel
         Fill(row);
         ShowError();
     }
+
+    /// <summary>Goes on with the same row at another place. Typed text, the caret and an open list or calendar stay as they are.</summary>
+    /// <param name="row">Present place of the row.</param>
+    internal void Follow(int row) => _row = row;
+
+    /// <summary>Closes an open list or calendar, because no row is shown any more.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Leave() => _input.Close();
 
     /// <summary>Writes typed text into the row. A change that still reads its rows began later, so it does not matter here.</summary>
     internal void Commit()
@@ -166,6 +181,19 @@ internal sealed class RowField : StackPanel
         _ => string.Empty,
     };
 
+    /// <summary>Finishes the work on the row that was shown, because another one takes its place.</summary>
+    /// <param name="isTyped">Whether text was typed for it.</param>
+    private void LeaveRow(bool isTyped)
+    {
+        if (isTyped)
+        {
+            Write();
+        }
+
+        // A choice in an open list or calendar would go into the other row.
+        _input.Close();
+    }
+
     /// <summary>Replaces the text of the input with a value.</summary>
     /// <param name="row">Row.</param>
     private void Fill(int row)
@@ -187,6 +215,20 @@ internal sealed class RowField : StackPanel
         Lock();
         _clear.IsVisible = _isEditable && value is not null && !_rows.Table.Columns[_column].Required;
         _isShowing = false;
+        SelectArrived(isLoaded);
+    }
+
+    /// <summary>Selects a value that arrived after the keyboard. The next letters replace it, as they do when the keyboard comes later.</summary>
+    /// <param name="isLoaded">Whether the value is known.</param>
+    private void SelectArrived(bool isLoaded)
+    {
+        if (_isWaiting && isLoaded && _input.IsKeyboardFocusWithin && (_selectsAll || !_input.IsMultiLine))
+        {
+            _input.Select(true);
+        }
+
+        _isWaiting = !isLoaded;
+        _selectsAll &= _isWaiting;
     }
 
     /// <summary>Gets the text of a value.</summary>
@@ -252,7 +294,7 @@ internal sealed class RowField : StackPanel
     private void Expand()
     {
         Commit();
-        _actions.Expand(_row, _column);
+        _actions.Expand(_column);
     }
 
     /// <summary>Hands the typed text over to the changes.</summary>
@@ -290,6 +332,7 @@ internal sealed class RowField : StackPanel
     /// <param name="e">Key details.</param>
     private void OnFirstKey(object? sender, KeyEventArgs e)
     {
+        _selectsAll |= _isWaiting && e.Key is Key.A && Gestures.IsCommand(e.KeyModifiers);
         var isChange = e.Key is Key.Back or Key.Delete || (e.Key is Key.V or Key.X && Gestures.IsCommand(e.KeyModifiers));
         e.Handled |= isChange && !_isShortened && Refuses();
     }

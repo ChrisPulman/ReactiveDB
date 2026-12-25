@@ -8,16 +8,16 @@ namespace ReactiveDB.UI.Views.Tables;
 
 /// <summary>What the form of a row delegates to its owner.</summary>
 /// <param name="Move">Shows another row, by its distance from the present one.</param>
-/// <param name="Expand">Opens the value of a row and column in a larger window.</param>
-/// <param name="LookUp">Chooses the row to which a row and column refer.</param>
+/// <param name="Expand">Opens the value of a column in a larger window.</param>
+/// <param name="LookUp">Chooses the row of another table to which a column refers.</param>
 /// <param name="Links">Lists the rows that are related to a row.</param>
 /// <param name="Follow">Opens related rows.</param>
 /// <param name="Close">Closes the form.</param>
 /// <param name="Report">Shows a message.</param>
 internal sealed record RowFormActions(
     Action<int> Move,
-    Action<int, int> Expand,
-    Action<int, int> LookUp,
+    Action<int> Expand,
+    Action<int> LookUp,
     Func<int, IReadOnlyList<RowLink>> Links,
     Action<RowLink> Follow,
     Action Close,

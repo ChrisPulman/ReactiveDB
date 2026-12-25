@@ -191,9 +191,8 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
     {
         // The program that has the text can answer late, and the user goes on meanwhile.
         var token = Token;
-        var query = rows.Pages.Query;
         var (first, count) = Selected;
-        var place = _edits.At(first);
+        var start = (rows.Pages.Query, rows.Pages.Version, Row: first, Chosen: _edits.At(first));
         var (columns, following) = (grid.SelectedColumns, ColumnsFrom(grid.Range.Left));
         if (TopLevel.GetTopLevel(grid)?.Clipboard is not { } clipboard || await clipboard.TryGetTextAsync().WaitAsync(token) is not { Length: > 0 } text)
         {
@@ -201,8 +200,8 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
             return;
         }
 
-        first = place is { Added: >= 0 } ? rows.Pages.Count + place.Added : first;
-        if (IsAnother(query, first, place))
+        first = Find(start, count == 1 && !text.AsSpan().TrimEnd("\r\n").Contains('\n'));
+        if (first < 0)
         {
             shell.Work.Report("Other rows are shown now. Select the cell and paste again.");
             return;
@@ -276,14 +275,8 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
             return false;
         }
 
-        // The exact number of rows can still arrive at any moment, and moves the new row.
-        do
-        {
-            row = _edits.Count - 1;
-            grid.Update();
-            grid.Select(row, FirstEditable());
-        }
-        while (row != _edits.Count - 1);
+        grid.Update();
+        grid.Select(_edits.Count - 1, FirstEditable());
         focus(grid.Current?.Column ?? -1);
         return true;
     }
@@ -318,6 +311,21 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
     /// <returns>True when another row is there. A row that is still loading can be the same one.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private bool IsAnother(TableQuery query, int row, EditRow? chosen) => !ReferenceEquals(query, rows.Pages.Query) || (chosen is not null && _edits.At(row) is { } now && !now.IsSame(chosen));
+
+    /// <summary>Finds the row that was the first selected one before the user or another program was busy with something else.</summary>
+    /// <param name="start">Rows and the selected one at that time.</param>
+    /// <param name="isAlone">Whether only this row is concerned. The rows below it are only known as long as all of them stay.</param>
+    /// <returns>Its place, or minus one when other rows are shown now.</returns>
+    private int Find((TableQuery Query, int Version, int Row, EditRow? Chosen) start, bool isAlone)
+    {
+        if (!isAlone && start.Version != rows.Pages.Version)
+        {
+            return -1;
+        }
+
+        var row = start.Chosen is { Values: null } added ? _edits.Find(added.Key, start.Row) : start.Row;
+        return row < 0 || IsAnother(start.Query, row, start.Chosen) ? -1 : row;
+    }
 
     /// <summary>Finds the first visible column that a person fills in.</summary>
     /// <returns>Column of the table.</returns>

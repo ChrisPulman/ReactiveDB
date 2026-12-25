@@ -53,6 +53,7 @@ internal sealed partial class ResultGrid
         if (current is { } cell)
         {
             var position = _columns.PositionOf(cell.Column);
+            Selections++;
             _range = new(cell.Row, position, cell.Row, position);
         }
 

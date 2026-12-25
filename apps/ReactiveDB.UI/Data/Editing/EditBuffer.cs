@@ -22,6 +22,9 @@ internal sealed class EditBuffer : IRowSource, IDisposable
     /// <summary>Message for a row that has not arrived.</summary>
     internal const string Loading = "This row is still loading. Try again in a moment.";
 
+    /// <summary>Message for a change of a new row that was taken back or saved meanwhile.</summary>
+    private const string Gone = "The new row does not exist any more, so the value was not changed.";
+
     /// <summary>Guards the history.</summary>
     private readonly Lock _gate = new();
 
@@ -184,6 +187,29 @@ internal sealed class EditBuffer : IRowSource, IDisposable
         return !state.Stored.IsEmpty && _rows.Loaded(index) is { } row ? state.Stored.GetValueOrDefault(_columns.KeyOf(row)) : null;
     }
 
+    /// <summary>Gets the unsaved state of a stored row, wherever it is.</summary>
+    /// <param name="key">Key of the row.</param>
+    /// <returns>The state, or null when the row has no unsaved change.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal RowEdit? Edit(RowKey key) => State.Stored.GetValueOrDefault(key);
+
+    /// <summary>Gets the identity of a new row.</summary>
+    /// <param name="index">Row.</param>
+    /// <returns>The identity, or null when there is no new row.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal RowKey? KeyAt(int index) => Added(index)?.Key;
+
+    /// <summary>Finds a new row, whose place changes with the number of stored rows and with the new ones above it.</summary>
+    /// <param name="key">Identity of the row.</param>
+    /// <param name="expected">Where it probably is.</param>
+    /// <returns>Its position, or minus one when it does not exist any more.</returns>
+    internal int Find(RowKey key, int expected)
+    {
+        var end = _rows.Count;
+        var position = PositionOf(State, key, expected - end);
+        return position < 0 ? -1 : end + position;
+    }
+
     /// <summary>Explains what is wrong with a cell.</summary>
     /// <param name="index">Row.</param>
     /// <param name="column">Column position.</param>
@@ -212,7 +238,7 @@ internal sealed class EditBuffer : IRowSource, IDisposable
         var end = _rows.Count;
         if (index >= end)
         {
-            return Added(index) is null ? null : new(index, new([]), null, index - end);
+            return Added(index) is { } added ? new(index, added.Key, null, index - end) : null;
         }
 
         return _rows.Row(index) is { } row ? new(index, _columns.KeyOf(row), row, -1) : null;
@@ -411,10 +437,10 @@ internal sealed class EditBuffer : IRowSource, IDisposable
         FindProblem() is { } problem ? (Position(problem.Edit), problem.Column, problem.Message) : null;
 
     /// <summary>Finds the first value that cannot be saved and shows the reason in its cell. A new row has no messages before, because its values are entered one after the other.</summary>
-    /// <returns>Its row and column, or null when everything can be saved.</returns>
-    internal (int Row, int Column)? ExplainProblem()
+    /// <returns>The row and its column, or null when everything can be saved.</returns>
+    internal (RowEdit Edit, int Column)? ExplainProblem()
     {
-        int row;
+        RowEdit edit;
         int column;
         lock (_gate)
         {
@@ -424,11 +450,11 @@ internal sealed class EditBuffer : IRowSource, IDisposable
             }
 
             column = problem.Column;
-            row = Position(Mark(problem.Edit, Table.Columns[column].Name, problem.Message));
+            edit = Mark(problem.Edit, Table.Columns[column].Name, problem.Message);
         }
 
         Announce(IRowSource.Everything);
-        return (row, column);
+        return (edit, column);
     }
 
     /// <summary>Lists the changes for an editor.</summary>
@@ -450,24 +476,23 @@ internal sealed class EditBuffer : IRowSource, IDisposable
 
     /// <summary>Marks the change that an editor refused.</summary>
     /// <param name="error">Refusal.</param>
-    /// <returns>The row, or minus one when the source did not name it.</returns>
-    internal int Reject(RowChangeException error)
+    /// <returns>The row, or null when the source did not name it.</returns>
+    internal RowEdit? Reject(RowChangeException error)
     {
-        int position;
+        RowEdit marked;
         lock (_gate)
         {
             if (error.Index < 0 || error.Index >= _submitted.Length)
             {
-                return -1;
+                return null;
             }
 
-            var marked = Mark(_submitted[error.Index], error.Column, error.Message);
+            marked = Mark(_submitted[error.Index], error.Column, error.Message);
             _submitted[error.Index] = marked;
-            position = Position(marked);
         }
 
         Announce(IRowSource.Everything);
-        return position;
+        return marked;
     }
 
     /// <summary>Decides what happens to a change whose row is different in the source.</summary>
@@ -484,7 +509,7 @@ internal sealed class EditBuffer : IRowSource, IDisposable
                 (false, _) => state,
 
                 // A removed row that keeps its change is added again.
-                (true, null) => edit.IsDeleted ? state : state.Put(new(Count, new([]), null, edit.Current), state.Added.Count),
+                (true, null) => edit.IsDeleted ? state : state.Put(new(Count, RowKey.Create(), null, edit.Current), state.Added.Count),
                 (true, { } current) => state.Put(Rebase(edit, current), -1),
             });
             Show();
@@ -508,6 +533,23 @@ internal sealed class EditBuffer : IRowSource, IDisposable
         return edit with { Original = current, Current = values, Refusal = null };
     }
 
+    /// <summary>Gets the position of a new row among the new rows.</summary>
+    /// <param name="state">State of all rows.</param>
+    /// <param name="key">Identity of the row.</param>
+    /// <param name="expected">Where it probably is.</param>
+    /// <returns>The position, or minus one when the row does not exist any more.</returns>
+    private static int PositionOf(EditState state, RowKey key, int expected)
+    {
+        var added = state.Added;
+        return expected >= 0 && expected < added.Count && added[expected].Key.Equals(key) ? expected : added.FindIndex(edit => edit.Key.Equals(key));
+    }
+
+    /// <summary>Explains why a row has no state.</summary>
+    /// <param name="row">Row, or null while it is loading.</param>
+    /// <returns>The message.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string Explain(EditRow? row) => row is { Values: null } ? Gone : Loading;
+
     /// <summary>Changes one cell in one step.</summary>
     /// <param name="row">Row, or null while it is loading.</param>
     /// <param name="column">Column position.</param>
@@ -526,7 +568,7 @@ internal sealed class EditBuffer : IRowSource, IDisposable
             var (edit, position) = Open(row);
             if (row is null || edit is null or { IsDeleted: true })
             {
-                return edit is null ? Loading : "This row will be deleted. Undo the deletion to change it.";
+                return edit is null ? Explain(row) : "This row will be deleted. Undo the deletion to change it.";
             }
 
             changed = change(edit);
@@ -680,13 +722,19 @@ internal sealed class EditBuffer : IRowSource, IDisposable
     /// <returns>The state, or null when the row is missing, and the position among the new rows or a negative number.</returns>
     private (RowEdit? Edit, int Position) Open(EditRow? row)
     {
-        var state = State;
-        return row switch
+        if (row is null)
         {
-            null => (null, -1),
-            { Values: { } values } => (Stored(state, row.Index, values), row.Added),
-            _ => (row.Added < state.Added.Count ? state.Added[row.Added] : null, row.Added),
-        };
+            return (null, -1);
+        }
+
+        var state = State;
+        if (row.Values is { } values)
+        {
+            return (Stored(state, row.Index, values), -1);
+        }
+
+        var position = PositionOf(state, row.Key, row.Added);
+        return (position < 0 ? null : state.Added[position], position);
     }
 
     /// <summary>Gets a new row.</summary>

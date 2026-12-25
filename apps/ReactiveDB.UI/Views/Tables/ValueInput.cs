@@ -40,8 +40,8 @@ internal sealed class ValueInput : DockPanel
     /// <summary>Whether the text is being replaced by the owner.</summary>
     private bool _isShowing;
 
-    /// <summary>Whether a calendar is open.</summary>
-    private bool _isPicking;
+    /// <summary>Open calendar, or null.</summary>
+    private Flyout? _calendar;
 
     /// <summary>Initializes a new instance of the <see cref="ValueInput"/> class.</summary>
     /// <param name="field">What the input accepts and offers.</param>
@@ -61,8 +61,11 @@ internal sealed class ValueInput : DockPanel
     /// <summary>Gets the control that takes the keyboard.</summary>
     internal Control Editor => _box is { } box ? box : _list!;
 
+    /// <summary>Gets a value indicating whether the text can have several lines. The Tab key does not select such a text.</summary>
+    internal bool IsMultiLine => _field.IsMultiLine;
+
     /// <summary>Gets a value indicating whether a list or calendar of this input is open.</summary>
-    internal bool IsOpen => _isPicking || _list is { IsDropDownOpen: true };
+    internal bool IsOpen => _calendar is not null || _list is { IsDropDownOpen: true };
 
     /// <summary>Gets or sets the text of the value.</summary>
     internal string Text
@@ -181,6 +184,16 @@ internal sealed class ValueInput : DockPanel
 
         OpenCalendar();
         return true;
+    }
+
+    /// <summary>Closes the list or calendar without a choice, because the row for which it was opened is not shown any more.</summary>
+    internal void Close()
+    {
+        _calendar?.Hide();
+        if (_list is { IsDropDownOpen: true } list)
+        {
+            list.IsDropDownOpen = false;
+        }
     }
 
     /// <summary>Selects the entry of an open list that the arrow keys marked.</summary>
@@ -359,10 +372,10 @@ internal sealed class ValueInput : DockPanel
         flyout.Opened += (_, _) => _ = calendar.Focus();
         flyout.Closed += (_, _) =>
         {
-            _isPicking = false;
+            _calendar = null;
             _ = Editor.Focus();
         };
-        _isPicking = true;
+        _calendar = flyout;
         flyout.ShowAt(this);
 
         static void CloseAfterDay(Flyout flyout, PointerReleasedEventArgs e)

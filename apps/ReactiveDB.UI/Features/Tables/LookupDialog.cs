@@ -5,8 +5,9 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Threading;
+using Avalonia.Interactivity;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Editing;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
@@ -21,9 +22,6 @@ internal sealed class LookupDialog
 {
     /// <summary>Height of the rows.</summary>
     private const double GridHeight = 280;
-
-    /// <summary>Time without typing before the search starts.</summary>
-    private static readonly TimeSpan SearchDelay = TimeSpan.FromMilliseconds(250);
 
     /// <summary>Application that shows the dialog.</summary>
     private readonly AppShell _shell;
@@ -40,8 +38,11 @@ internal sealed class LookupDialog
     /// <summary>Search text.</summary>
     private readonly TextBox _search = new() { PlaceholderText = "Find in all columns" };
 
+    /// <summary>Keeps the row that the user chose while other rows arrive.</summary>
+    private readonly RowFollower _follower;
+
     /// <summary>Waits until the user stops typing.</summary>
-    private readonly DispatcherTimer _typing;
+    private readonly TypedSearch _typing;
 
     /// <summary>Text of the latest search.</summary>
     private string _found;
@@ -63,8 +64,8 @@ internal sealed class LookupDialog
         _panel = panel;
         _found = find;
         _search.Text = find;
-        _typing = new(SearchDelay, DispatcherPriority.Background, (_, _) => Search());
-        _typing.Stop();
+        _follower = new(panel.Grid, static (_, _) => { }, static () => { }, shell.Work.Report) { KeepsPlace = false };
+        _typing = new(panel.Grid, _ => Search());
     }
 
     /// <summary>Gets the values of the current row, or null while there is none or it is still being read.</summary>
@@ -79,7 +80,7 @@ internal sealed class LookupDialog
     internal static async Task<IReadOnlyList<object?>?> ShowAsync(AppShell shell, IDataSession session, ForeignKeyModel key, string find)
     {
         var text = find.Trim();
-        var (succeeded, rows) = await shell.Work.RunAsync($"Open {key.Target.Name}", token => TableRows.OpenAsync(session, key.Target, new() { Find = text }, token));
+        var (succeeded, rows) = await shell.Work.RunAsync($"Open {key.Target.Name}", token => TableRows.OpenAsync(session, key.Target, new() { Find = text }, token, RowFollower.ApplyAsync));
         if (!succeeded || rows is null)
         {
             return null;
@@ -100,40 +101,103 @@ internal sealed class LookupDialog
         AutomationProperties.SetName(_panel.Grid, $"Rows of {_key.Target.Name}");
         _panel.Height = GridHeight;
         _panel.Grid.Show(_rows.Pages);
-        _search.TextChanged += (_, _) =>
-        {
-            _typing.Stop();
-            _typing.Start();
-        };
+        _search.TextChanged += (_, _) => _typing.Restart();
         _search.KeyDown += (_, e) => e.Handled |= e.Key is Key.Down && _panel.Grid.Focus(NavigationMethod.Tab);
-        using var opened = _panel.Grid.Opened.Subscribe(_ =>
-        {
-            _chosen = KeyOf(Row);
-            _shell.Dialogs.Dismiss();
-        });
+
+        using var selected = _panel.Grid.Selected.Subscribe(_ => Follow());
+        _panel.Grid.AddHandler(InputElement.PointerPressedEvent, OnPressed, RoutingStrategies.Bubble, true);
+        using var closing = new CancellationTokenSource();
+        var token = closing.Token;
+        using var opened = _panel.Grid.Opened.Subscribe(_ => OpenAsync(token).Watch());
         var body = new StackPanel { Spacing = Build.Gap };
         body.Children.AddRange([_search, _panel]);
         _ = await _shell.Dialogs.ShowAsync($"Choose from {_key.Target.Name}", body, "Choose", (_, token) => AcceptAsync(token), new() { IsWide = true, Start = () => _ = _search.Focus() });
         _typing.Stop();
+        await closing.CancelAsync();
         return _chosen;
     }
 
-    /// <summary>Takes the current row. Enter can follow the last typed letter before the search has started, and the current row can still be on its way.</summary>
+    /// <summary>Keeps the selection at its row when other rows arrived.</summary>
+    private void Follow()
+    {
+        if (_follower.IsMoving)
+        {
+            return;
+        }
+
+        _follower.Follow(_rows, false);
+    }
+
+    /// <summary>
+    /// Remembers that the user chose the row below the pointer. The grid does not tell it when the row was selected before.
+    /// A search for text that was typed just before does not start any more, because it would take the row away.
+    /// </summary>
+    /// <param name="sender">Grid.</param>
+    /// <param name="e">Pointer details.</param>
+    private void OnPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (!_panel.Grid.HasRowAt(e.GetPosition(_panel.Grid)))
+        {
+            return;
+        }
+
+        _typing.Stop();
+        _follower.Choose();
+    }
+
+    /// <summary>Takes the row that was opened with a double click or the Enter key, and closes the dialog.</summary>
+    /// <param name="cancellationToken">Ends with the dialog.</param>
+    /// <returns>Completion of the choice.</returns>
+    private async Task OpenAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await AcceptAsync(cancellationToken);
+            _shell.Dialogs.Dismiss();
+        }
+        catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+        {
+            _shell.Work.Report(error);
+        }
+        catch (Exception) when (cancellationToken.IsCancellationRequested)
+        {
+            // The dialog was closed meanwhile, so nobody waits for the row.
+            return;
+        }
+    }
+
+    /// <summary>
+    /// Takes the row that the user chose after the latest search, or the first one that the search finds. Enter can follow the last typed letter before the search has started,
+    /// and the current row can still be on its way.
+    /// </summary>
     /// <param name="cancellationToken">Stops waiting for the row.</param>
     /// <returns>Completion of the search.</returns>
     /// <exception cref="InputException">There is no current row.</exception>
     private async Task AcceptAsync(CancellationToken cancellationToken)
     {
-        Search();
-        await _rows.Pages.ArriveAsync();
-        _panel.Grid.Update();
+        if (_typing.IsWaiting)
+        {
+            Search();
+        }
+
+        Follow();
+        if (!_follower.IsChosen || Row is null)
+        {
+            await _rows.Pages.ArriveAsync();
+            cancellationToken.ThrowIfCancellationRequested();
+            _panel.Grid.Update();
+            Follow();
+        }
+
         var row = Row;
         if (row is null && _panel.Grid.Current is { } cell)
         {
+            // A server can have another row at this place by now.
             row = await _rows.Pages.RowAsync(cell.Row, cancellationToken);
+            row = row is null || !_follower.IsOther(_rows.KeyOf(row)) ? row : throw new InputException(EditBuffer.Loading);
         }
 
-        _chosen = KeyOf(row) ?? throw new InputException(_rows.Pages.Count == 0 ? "No row contains this text." : "Select a row first.");
+        _chosen = KeyOf(row) ?? throw new InputException(_rows.Pages.Count == 0 ? "No row contains this text." : ResultGrid.NothingSelected);
     }
 
     /// <summary>Shows the rows that contain the typed text.</summary>
@@ -149,6 +213,7 @@ internal sealed class LookupDialog
         _found = text;
         _rows.Pages.Show(new TableArrangement { Find = text }.Query(_rows.Table));
         _panel.Grid.GoTo(0);
+        _follower.Restart(_rows);
     }
 
     /// <summary>Reads the values of the key from a row.</summary>

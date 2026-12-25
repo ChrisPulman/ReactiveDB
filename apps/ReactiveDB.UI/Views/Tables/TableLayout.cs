@@ -109,7 +109,7 @@ internal sealed class TableLayout : UserControl
     /// <summary>Gets the text searched in every column.</summary>
     internal TextBox Find { get; } = new() { PlaceholderText = "Find in all columns", Width = FindWidth, VerticalContentAlignment = VerticalAlignment.Center };
 
-    /// <summary>Gets the notice above the rows.</summary>
+    /// <summary>Gets the notice below the rows. It appears while the user is working, and must not move the row below the pointer.</summary>
     internal NoticeBar Notice { get; }
 
     /// <summary>Gets the number of rows and what is shown of them.</summary>
@@ -173,12 +173,13 @@ internal sealed class TableLayout : UserControl
         layout.Children.Add(Build.Docked(view.Tools, Dock.Top));
         view._conditions.Child = filters;
         layout.Children.Add(Build.Docked(view._conditions, Dock.Top));
-        layout.Children.Add(Build.Docked(view.Notice, Dock.Top));
         layout.Children.Add(Build.Docked(status, Dock.Bottom));
         layout.Children.Add(Build.Docked(edits, Dock.Bottom));
+        layout.Children.Add(Build.Docked(view.Notice, Dock.Bottom));
         layout.Children.Add(view._split);
         view.Content = layout;
         view.SizeChanged += (_, _) => view.Divide();
+        view.Notice.PropertyChanged += (_, e) => view.OnNotice(e);
         view.Divide();
         return view;
     }
@@ -227,6 +228,20 @@ internal sealed class TableLayout : UserControl
         }
 
         Divide();
+    }
+
+    /// <summary>Arranges the rows above a notice that appears. The row below the pointer stays there, although rows at the end go out of view.</summary>
+    /// <param name="change">Changed property of the notice.</param>
+    private void OnNotice(AvaloniaPropertyChangedEventArgs change)
+    {
+        if (change.Property != IsVisibleProperty || !Notice.IsVisible)
+        {
+            return;
+        }
+
+        Panel.Grid.StaysStill = true;
+        UpdateLayout();
+        Panel.Grid.StaysStill = false;
     }
 
     /// <summary>Divides the space between the grid and the form. A narrow window shows only one of them.</summary>

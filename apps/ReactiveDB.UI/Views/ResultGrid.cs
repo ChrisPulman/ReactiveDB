@@ -4,6 +4,7 @@
 
 using System.Globalization;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Media;
@@ -18,6 +19,9 @@ namespace ReactiveDB.UI.Views;
 /// <remarks>Members take columns of the result. Only <see cref="GridRange"/> counts the positions of visible columns.</remarks>
 internal sealed partial class ResultGrid : Control, IDisposable
 {
+    /// <summary>Answer to a key that needs a selected row.</summary>
+    internal const string NothingSelected = "Select a row first.";
+
     /// <summary>Text size before the user changes it.</summary>
     internal const double DefaultTextSize = 12.5;
 
@@ -211,6 +215,9 @@ internal sealed partial class ResultGrid : Control, IDisposable
     /// <summary>Gets the selected columns of the result in display order.</summary>
     internal int[] SelectedColumns => ModelColumns(_range.Left, Math.Min(_range.Right, _columns.Count - 1));
 
+    /// <summary>Gets the number of times that other cells were selected. It stays the same when the grid only shortens the selection because rows at the end are gone.</summary>
+    internal int Selections { get; private set; }
+
     /// <summary>Gets a value indicating whether nothing is selected until the user selects a cell.</summary>
     internal bool IsReleased { get; private set; }
 
@@ -266,6 +273,12 @@ internal sealed partial class ResultGrid : Control, IDisposable
 
     /// <summary>Gets or sets a value indicating whether the last column can use the free space beside it, for lists that end with a long text.</summary>
     internal bool WidensLast { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the rows stay where they are when the grid becomes lower, although the current one can go out of view.
+    /// An open input always stays in view.
+    /// </summary>
+    internal bool StaysStill { get; set; }
 
     /// <summary>Gets the column layout.</summary>
     internal GridColumns Columns => _columns;
@@ -351,6 +364,7 @@ internal sealed partial class ResultGrid : Control, IDisposable
         if (!keepView || source is null || !_names.AsSpan().SequenceEqual(source.Columns.Current))
         {
             ResetLayout();
+            Selections++;
             _range = default;
             _offset = default;
             _restoring = null;
@@ -424,8 +438,20 @@ internal sealed partial class ResultGrid : Control, IDisposable
     /// <summary>Selects nothing, because the row that was selected does not exist any more. The next arrow key selects a cell at the same place.</summary>
     internal void Release()
     {
+        if (IsReleased)
+        {
+            return;
+        }
+
+        var peer = ControlAutomationPeer.FromElement(this) as ResultGridPeer;
+        var before = peer?.Value;
         IsReleased = true;
+
+        // A key or a click with Shift must not select the cells between the lost row and the new one.
+        _range = _range.MoveTo(_range.Row, _range.Column, false);
         InvalidateVisual();
+        Selected.OnNext(_range);
+        peer?.RaisePropertyChangedEvent(ValuePatternIdentifiers.ValueProperty, before, peer.Value);
     }
 
     /// <summary>Selects every cell.</summary>
@@ -482,9 +508,9 @@ internal sealed partial class ResultGrid : Control, IDisposable
 
     /// <summary>Describes the selected cells for the clipboard.</summary>
     /// <param name="style">Text format.</param>
-    /// <returns>The request, or null in an empty grid.</returns>
+    /// <returns>The request, or null in an empty grid and while nothing is selected.</returns>
     internal CopyRequest? CreateCopy(CopyStyle style) =>
-        _source is { } source && _rows != 0 ? new(source, _range.Top, _range.Bottom, SelectedColumns, style) : null;
+        _source is { } source && Current is not null ? new(source, _range.Top, _range.Bottom, SelectedColumns, style) : null;
 
     /// <summary>Gets the top edge of a row.</summary>
     /// <param name="row">Row.</param>
@@ -522,7 +548,8 @@ internal sealed partial class ResultGrid : Control, IDisposable
     {
         var top = _range.Row * RowHeight;
         var wasVisible = top < _offset.Y + height && top + RowHeight > _offset.Y;
-        return wasVisible && Viewport.Height < height ? _offset.WithY(Reveal(_offset.Y, top, RowHeight, Viewport.Height)) : _offset;
+        var follows = wasVisible && (!StaysStill || _editor is not null);
+        return follows && Viewport.Height < height ? _offset.WithY(Reveal(_offset.Y, top, RowHeight, Viewport.Height)) : _offset;
     }
 
     /// <summary>Schedules one refresh for any number of changes.</summary>

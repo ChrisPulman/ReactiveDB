@@ -37,6 +37,9 @@ internal sealed class PageSet : IAsyncDisposable
     /// <summary>Announces the first row of a page that arrived, or minus one when anything else changed.</summary>
     private readonly Action<PageSet, int> _changed;
 
+    /// <summary>Runs whatever changes the rows on the thread that uses them.</summary>
+    private readonly Func<Action, Task> _apply;
+
     /// <summary>Stops every read.</summary>
     private readonly CancellationTokenSource _closing = new();
 
@@ -94,10 +97,13 @@ internal sealed class PageSet : IAsyncDisposable
     /// <param name="first">Pages to load first.</param>
     /// <param name="isDescribed">Whether the description of the table was just read, so that its exact number of rows still applies. Otherwise the rows are counted again.</param>
     /// <param name="changed">Receives the first row of a page that arrived, or minus one when anything else changed.</param>
-    internal PageSet(IRelationReader reader, TableQuery query, (int Latest, int Previous) first, bool isDescribed, Action<PageSet, int> changed)
+    /// <param name="apply">Runs whatever changes the rows on the thread that uses them.</param>
+    /// <param name="known">Number of the same rows a moment ago, which is better than the estimate of the source, or minus one.</param>
+    internal PageSet(IRelationReader reader, TableQuery query, (int Latest, int Previous) first, bool isDescribed, Action<PageSet, int> changed, Func<Action, Task> apply, int known = -1)
     {
         _reader = reader;
         _changed = changed;
+        _apply = apply;
         _shown = first;
         _wanted.Add(first.Latest);
         if (first.Previous != first.Latest)
@@ -110,7 +116,11 @@ internal sealed class PageSet : IAsyncDisposable
 
         // Readers return the row number of a table without a key as the last value, but it is not a column to show.
         Columns.Set(RowProjector.Names(query.Table.Columns)[..RowIdentity.VisibleColumns(query.Table)]);
-        if (query is { Filters.Count: 0, Find: null or "" })
+        if (known >= 0)
+        {
+            _rows = known;
+        }
+        else if (query is { Filters.Count: 0, Find: null or "" })
         {
             _rows = Math.Max(query.Table.Rows ?? 0, 0);
             _isExact = isDescribed && query.Table is { IsExactCount: true, Rows: not null };
@@ -160,6 +170,24 @@ internal sealed class PageSet : IAsyncDisposable
             lock (_gate)
             {
                 return _pages.Count;
+            }
+        }
+    }
+
+    /// <summary>Gets a value indicating whether every row is in memory.</summary>
+    internal bool IsComplete
+    {
+        get
+        {
+            lock (_gate)
+            {
+                long loaded = 0;
+                foreach (var page in _pages.Values)
+                {
+                    loaded += page.Rows.Length;
+                }
+
+                return _isExact && loaded == _rows;
             }
         }
     }
@@ -221,6 +249,29 @@ internal sealed class PageSet : IAsyncDisposable
         {
             return _pages.TryGetValue(number, out var page) && position < page.Rows.Length ? page.Rows[position] : null;
         }
+    }
+
+    /// <summary>Finds a row among those in memory. Nothing is read for it.</summary>
+    /// <param name="matches">Recognizes the row.</param>
+    /// <returns>Its zero-based position, or minus one when it is not in memory.</returns>
+    internal int Find(Predicate<object?[]> matches)
+    {
+        KeyValuePair<int, RowPage>[] pages;
+        lock (_gate)
+        {
+            pages = [.. _pages];
+        }
+
+        foreach (var (number, page) in pages)
+        {
+            var position = Array.FindIndex(page.Rows, matches);
+            if (position >= 0)
+            {
+                return (number * PageRows) + position;
+            }
+        }
+
+        return -1;
     }
 
     /// <summary>Stops loading. Pages in memory stay available.</summary>
@@ -461,17 +512,28 @@ internal sealed class PageSet : IAsyncDisposable
     /// <returns>The read.</returns>
     private async Task LoadAsync(int page, CancellationTokenSource load)
     {
-        object?[][]? rows = null;
+        RowPage? rows = null;
         Exception? error = null;
         try
         {
-            rows = await Task.Run(() => _reader.ReadAsync(Query, (long)page * PageRows, PageRows, load.Token).AsTask(), load.Token).ConfigureAwait(false);
+            // The values are measured on the same thread.
+            rows = new(await Task.Run(() => _reader.ReadAsync(Query, (long)page * PageRows, PageRows, load.Token).AsTask(), load.Token).ConfigureAwait(false));
         }
         catch (Exception exception)
         {
             error = exception;
         }
 
+        await _apply(() => Finish(page, load, rows, error)).ConfigureAwait(false);
+    }
+
+    /// <summary>Shows the end of a read, and starts the next one.</summary>
+    /// <param name="page">Page.</param>
+    /// <param name="load">Token source of the read.</param>
+    /// <param name="rows">Rows, or null after a failure.</param>
+    /// <param name="error">Failure, or null.</param>
+    private void Finish(int page, CancellationTokenSource load, RowPage? rows, Exception? error)
+    {
         var isCurrent = Complete(page, load, rows, error);
         Start();
         if (!isCurrent)
@@ -489,7 +551,7 @@ internal sealed class PageSet : IAsyncDisposable
     /// <param name="rows">Rows, or null after a failure.</param>
     /// <param name="error">Failure, or null.</param>
     /// <returns>Whether the page was still wanted.</returns>
-    private bool Complete(int page, CancellationTokenSource load, object?[][]? rows, Exception? error)
+    private bool Complete(int page, CancellationTokenSource load, RowPage? rows, Exception? error)
     {
         lock (_gate)
         {
@@ -504,8 +566,8 @@ internal sealed class PageSet : IAsyncDisposable
             if (rows is not null)
             {
                 _ = _wanted.Remove(page);
-                Keep(page, new(rows));
-                Extend(page, rows.Length);
+                Keep(page, rows);
+                Extend(page, rows.Rows.Length);
             }
             else
             {
@@ -601,13 +663,7 @@ internal sealed class PageSet : IAsyncDisposable
         {
             var token = _closing.Token;
             var count = await Task.Run(() => _reader.CountAsync(Query, token).AsTask(), token).ConfigureAwait(false);
-            lock (_gate)
-            {
-                // The last page is newer than the count when it arrived in the meantime.
-                (_rows, _isExact) = (_isExact ? _rows : count, true);
-            }
-
-            _changed(this, IRowSource.Everything);
+            await _apply(() => Learn(count)).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OutOfMemoryException)
         {
@@ -617,5 +673,18 @@ internal sealed class PageSet : IAsyncDisposable
         {
             await ReleaseAsync().ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Shows the exact number of rows.</summary>
+    /// <param name="count">Number that the source counted.</param>
+    private void Learn(long count)
+    {
+        lock (_gate)
+        {
+            // The last page is newer than the count when it arrived in the meantime.
+            (_rows, _isExact) = (_isExact ? _rows : count, true);
+        }
+
+        _changed(this, IRowSource.Everything);
     }
 }

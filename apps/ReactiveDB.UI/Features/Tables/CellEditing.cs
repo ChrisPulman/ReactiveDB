@@ -112,18 +112,21 @@ internal sealed class CellEditing(AppShell shell, TableRows rows, RowActions act
         return true;
     }
 
-    /// <summary>Moves the input with a new row, whose position depends on the number of stored rows.</summary>
-    /// <param name="added">Position among the new rows.</param>
-    /// <param name="row">Present row.</param>
-    internal void Follow(int added, int row)
+    /// <summary>Moves the input with its row, which has another place now.</summary>
+    /// <param name="before">Earlier place of the row.</param>
+    /// <param name="row">Present place of the row.</param>
+    internal void Follow(int before, int row)
     {
-        if (!IsOpen || _place?.Added != added)
+        if (_row != before)
         {
             return;
         }
 
         _row = row;
-        grid.MoveEditor(row);
+        if (IsOpen)
+        {
+            grid.MoveEditor(row);
+        }
     }
 
     /// <summary>Stores the present input, if there is one.</summary>
@@ -178,7 +181,7 @@ internal sealed class CellEditing(AppShell shell, TableRows rows, RowActions act
         }
 
         var typed = IsOpen ? _input!.Text : string.Empty;
-        var target = _edits.At(row);
+        var target = IsOpen ? _place : _edits.At(row);
         var asked = _input;
         _asking++;
         try
@@ -391,8 +394,16 @@ internal sealed class CellEditing(AppShell shell, TableRows rows, RowActions act
     /// <param name="right">Columns to move. The next row starts after the last one.</param>
     private void Move(int down, int right)
     {
-        var (row, column) = (_row, _column);
+        var column = _column;
         Commit();
+        if (grid.IsReleased)
+        {
+            // The row was deleted meanwhile. The one beside it was not chosen by the user.
+            return;
+        }
+
+        // Storing the value can have shown that the row has another place now.
+        var row = _row;
         var columns = grid.Columns;
         var position = columns.PositionOf(column) + right;
         if (position >= columns.Count)
@@ -427,6 +438,9 @@ internal sealed class CellEditing(AppShell shell, TableRows rows, RowActions act
 
         var isShown = IsOpen;
         _input = null;
+
+        // A choice in a list or calendar that stays open would be lost.
+        input.Close();
         var text = input.Text;
         if (isShown)
         {

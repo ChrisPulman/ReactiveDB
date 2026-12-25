@@ -26,9 +26,6 @@ internal sealed class DataSection : ISection, IRowsOwner
     /// <summary>Tells that the rows cannot be read again because of unsaved changes.</summary>
     private const string NewStructure = "The structure of this table changed. Save or discard your changes, and then refresh again.";
 
-    /// <summary>Time without typing before the search starts.</summary>
-    private static readonly TimeSpan FindDelay = TimeSpan.FromMilliseconds(300);
-
     /// <summary>Shortest time between two reactions to changes of the database.</summary>
     private static readonly TimeSpan ChangeInterval = TimeSpan.FromMilliseconds(500);
 
@@ -53,11 +50,8 @@ internal sealed class DataSection : ISection, IRowsOwner
     /// <summary>Everything visible.</summary>
     private readonly TableLayout _view;
 
-    /// <summary>Keeps the selection at a new row.</summary>
-    private readonly RowFollower _follower;
-
     /// <summary>Waits until the user stops typing.</summary>
-    private readonly DispatcherTimer _typing;
+    private readonly TypedSearch _typing;
 
     /// <summary>Subscriptions of the section.</summary>
     private readonly MultipleDisposable _subscriptions = [];
@@ -111,16 +105,15 @@ internal sealed class DataSection : ISection, IRowsOwner
             () => Saver?.ShowProblem());
         var form = RowForm.Create(new(
             Move,
-            (row, column) => _ = Editing?.ExpandAsync(row, column) ?? InspectAsync(row, column),
-            (row, column) => _ = Editing?.LookUpAsync(row, column),
+            Expand,
+            LookUp,
             Links,
             Follow,
             () => ToggleForm(false),
             context.Shell.Work.Report));
         _view = TableLayout.Create(GridPanel.Create(context.Shell.Work.Report), form, _filters, _edits, context.Shell.Settings);
-        _follower = new(Grid);
-        _typing = new(FindDelay, DispatcherPriority.Background, (_, _) => ApplyFind());
-        _typing.Stop();
+
+        _typing = new(Grid, isEntered => ApplyFind(!isEntered && Current.HasKeyboard));
     }
 
     /// <inheritdoc/>
@@ -211,7 +204,7 @@ internal sealed class DataSection : ISection, IRowsOwner
     private string TypedFind => _view.Find.Text?.Trim() ?? string.Empty;
 
     /// <summary>Gets how the rows are shown together with a search text whose search has not started. A change of the conditions or the order must not remove it.</summary>
-    private TableArrangement Wanted => _typing.IsEnabled ? _arrangement with { Find = TypedFind } : _arrangement;
+    private TableArrangement Wanted => _typing.IsWaiting ? _arrangement with { Find = TypedFind } : _arrangement;
 
     /// <summary>Gets a value indicating whether other rows must not replace the present ones, because the user has changed a value or is about to.</summary>
     private bool KeepsRows => IsChanged || (Rows is not null && (_context.Shell.Dialogs.IsOpen || Editing is { IsAsking: true }));
@@ -221,6 +214,9 @@ internal sealed class DataSection : ISection, IRowsOwner
 
     /// <summary>Gets the progress and the failures of the rows.</summary>
     private RowsStatus Status => field ??= new(this, _view, CancelLoading);
+
+    /// <summary>Gets the row that the user works with.</summary>
+    private CurrentRow Current => field ??= new(this, _view, _edits, Commit, _context.Shell.Work.Report);
 
     /// <summary>Gets the grid with its scroll bars.</summary>
     private GridPanel Panel => _view.Panel;
@@ -232,7 +228,7 @@ internal sealed class DataSection : ISection, IRowsOwner
     private IPage? Page => _context.Shell.Pages.Find(_key, Session);
 
     /// <summary>Gets a value indicating whether replacing the rows would disturb the user.</summary>
-    private bool IsBusy => IsChanged || Rows is { IsSaving: true } || _context.Shell.Dialogs.IsOpen;
+    private bool IsBusy => IsChanged || Rows is { IsSaving: true } || _context.Shell.Dialogs.IsOpen || Current.HasManyRows;
 
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
@@ -298,8 +294,7 @@ internal sealed class DataSection : ISection, IRowsOwner
             return false;
         }
 
-        // While the changes are being stored, the commands do not apply, and the key would be ignored without a word.
-        if (Rows is { IsSaving: true } && TableKeys.Changes(id) && Actions!.Refuses())
+        if (Refuses(id))
         {
             return true;
         }
@@ -479,6 +474,11 @@ internal sealed class DataSection : ISection, IRowsOwner
     {
         // Text that was typed before belongs to the state that is changed.
         Commit();
+        if (!Current.IsReady())
+        {
+            return;
+        }
+
         var before = FocusFinder.Current(_view);
         var running = Actions!.RunAsync(change);
         await (running.IsCompleted ? running : LockAsync(running, before));
@@ -572,6 +572,8 @@ internal sealed class DataSection : ISection, IRowsOwner
             return false;
         }
 
+        // Saving can change the key by which the current row is found afterwards.
+        ShowRow();
         var before = FocusFinder.Current(_view);
         var saving = saver.SaveAsync();
         try
@@ -592,7 +594,11 @@ internal sealed class DataSection : ISection, IRowsOwner
 
     /// <summary>Opens the current value in a larger window.</summary>
     /// <returns>Completion of the dialog.</returns>
-    internal Task OpenValueAsync() => Grid.Current is not { } cell ? Task.CompletedTask : Editing?.ExpandAsync(cell.Row, cell.Column) ?? InspectAsync(cell.Row, cell.Column);
+    internal Task OpenValueAsync()
+    {
+        ShowRow();
+        return Grid.Current is not { } cell ? Task.CompletedTask : Editing?.ExpandAsync(cell.Row, cell.Column) ?? InspectAsync(cell.Row, cell.Column);
+    }
 
     /// <summary>Lists the rows to which the current row refers. The key of the current column comes first.</summary>
     /// <returns>The links.</returns>
@@ -673,11 +679,13 @@ internal sealed class DataSection : ISection, IRowsOwner
         ]);
         _view.Find.TextChanging += (_, _) =>
         {
-            _typing.Stop();
-            if (!_isUpdating)
+            if (_isUpdating)
             {
-                _typing.Start();
+                _typing.Stop();
+                return;
             }
+
+            _typing.Restart();
         };
         _view.Find.KeyDown += (_, e) => OnFindKey(e);
     }
@@ -688,12 +696,13 @@ internal sealed class DataSection : ISection, IRowsOwner
         var menus = new TableMenus(this, _buttons);
         Panel.Commands = menus.Create;
         Panel.OffersValue = false;
-        Panel.Prepare = request => request with { Table = Names.Of(Session, Item), Dialect = Session.Dialect };
+        Panel.Prepare = request => Current.IsReady(false) ? request with { Table = Names.Of(Session, Item), Dialect = Session.Dialect } : null;
         _ = Grid.HeaderPressed.Subscribe(OnHeaderPressed).DisposeWith(_subscriptions);
-        _ = Grid.EditRequested.Subscribe(request => Editing?.Open(request)).DisposeWith(_subscriptions);
+        _ = Grid.EditRequested.Subscribe(Current.Edit).DisposeWith(_subscriptions);
         _ = Grid.Opened.Subscribe(_ => _context.Shell.Commands.RunAsync(TableCommandIds.OpenValue, Target)).DisposeWith(_subscriptions);
         _ = Grid.Selected.Subscribe(_ => OnSelected()).DisposeWith(_subscriptions);
         Grid.AddHandler(InputElement.KeyDownEvent, OnGridKey, RoutingStrategies.Tunnel);
+
         Grid.PointerMoved += (_, e) => ShowErrorTip(e);
         if (Session.Changes is { } changes)
         {
@@ -717,14 +726,14 @@ internal sealed class DataSection : ISection, IRowsOwner
         {
             Seen();
             var arrangement = _arrangement;
-            var rows = await TableRows.OpenAsync(Session, Item, arrangement, opening.Token);
+            var rows = await TableRows.OpenAsync(Session, Item, arrangement, opening.Token, RowFollower.ApplyAsync);
             if (opening.IsCancellationRequested)
             {
                 await rows.DisposeAsync();
                 return;
             }
 
-            if (_typing.IsEnabled)
+            if (_typing.IsWaiting)
             {
                 // The rows would replace a search text that is still being typed.
                 ApplyFind();
@@ -774,9 +783,10 @@ internal sealed class DataSection : ISection, IRowsOwner
         Rows = rows;
         Actions = rows.Edits is null ? null : new(_context.Shell, rows, Grid, FocusValue, _closing.Token);
         Editing = Actions is { } actions ? new(_context.Shell, rows, actions, Grid) : null;
-        Saver = Actions is { } saved ? new(_context.Shell, rows, saved, Reload) : null;
+        Saver = Actions is { } saved ? new(_context.Shell, rows, saved, Current.GoTo, Reload) : null;
         Grid.IsEditable = Editing is not null;
         Grid.Marks = rows.Edits is { } marked ? new EditMarks(marked) : null;
+        var isLost = previous is not null && Grid.Current is not null;
         Grid.Show(rows.Rows);
         Arrange(rows);
         ShowRestriction(rows.Table);
@@ -784,6 +794,11 @@ internal sealed class DataSection : ISection, IRowsOwner
         if (_arrangement.ShowsForm != _view.ShowsForm)
         {
             _view.ShowForm(_arrangement.ShowsForm);
+        }
+
+        if (isLost)
+        {
+            Current.Lose();
         }
 
         ShowRow();
@@ -962,7 +977,8 @@ internal sealed class DataSection : ISection, IRowsOwner
 
     /// <summary>Shows other rows of the table.</summary>
     /// <param name="arrangement">Conditions and order.</param>
-    private void Apply(TableArrangement arrangement)
+    /// <param name="keepsRow">Whether the user works with a row already, which stays the current one as long as it is shown. Otherwise the first row becomes it.</param>
+    private void Apply(TableArrangement arrangement, bool keepsRow = false)
     {
         Commit();
         _arrangement = arrangement;
@@ -973,8 +989,7 @@ internal sealed class DataSection : ISection, IRowsOwner
 
         Seen();
         ShowArrangement();
-        rows.Pages.Show(arrangement.Query(rows.Table));
-        Grid.GoTo(0);
+        Current.Replace(rows, arrangement.Query(rows.Table), keepsRow);
         UpdateButtons();
         Remember();
     }
@@ -1021,12 +1036,13 @@ internal sealed class DataSection : ISection, IRowsOwner
     }
 
     /// <summary>Searches for the typed text.</summary>
-    private void ApplyFind()
+    /// <param name="keepsRow">Whether the user went on to a row before the search started.</param>
+    private void ApplyFind(bool keepsRow = false)
     {
         _typing.Stop();
         if (TypedFind != _arrangement.Find)
         {
-            Apply(_arrangement with { Find = TypedFind });
+            Apply(_arrangement with { Find = TypedFind }, keepsRow);
         }
     }
 
@@ -1085,11 +1101,18 @@ internal sealed class DataSection : ISection, IRowsOwner
             CancelLoading();
             e.Handled = true;
         }
-        else if (Rows is { Edits: not null } && HasCell)
+        else if (Rows is { Edits: not null })
         {
-            e.Handled = EditByKey(e);
+            e.Handled = HasCell ? EditByKey(e) : (Gestures.IsDelete(e.Key) || ValueInput.IsOpening(e)) && Current.AsksForRow();
         }
     }
+
+    /// <summary>
+    /// Says why the key of a command does nothing now, because it would be ignored without a word: while the changes are being stored, and while no row is selected.
+    /// </summary>
+    /// <param name="id">Command identifier.</param>
+    /// <returns>Whether there is a reason.</returns>
+    private bool Refuses(string id) => (Rows is { IsSaving: true } && TableKeys.Changes(id) && Actions!.Refuses()) || (TableKeys.NeedsRow(id) && Current.AsksForRow());
 
     /// <summary>Handles the keys that change the current cell without a command of their own.</summary>
     /// <param name="e">Key details.</param>
@@ -1111,12 +1134,12 @@ internal sealed class DataSection : ISection, IRowsOwner
             return Editing!.Skip(e.KeyModifiers is KeyModifiers.None ? 1 : -1);
         }
 
-        if (!ValueInput.IsOpening(e) || Grid.Current is not { } cell)
+        if (!ValueInput.IsOpening(e))
         {
             return false;
         }
 
-        Editing!.OpenChoices(cell.Row, cell.Column);
+        Current.OpenChoices();
         return true;
     }
 
@@ -1186,7 +1209,7 @@ internal sealed class DataSection : ISection, IRowsOwner
     /// <summary>Shows in the form and in the buttons whether the rows can be changed now.</summary>
     private void ShowState()
     {
-        _view.Form.Update();
+        ShowRow();
         UpdateButtons();
     }
 
@@ -1207,7 +1230,6 @@ internal sealed class DataSection : ISection, IRowsOwner
             if (!_closing.IsCancellationRequested)
             {
                 // The rows can have been counted meanwhile. A new row that is not stored stays selected.
-                ShowRow();
                 ShowState();
                 if (!ReferenceEquals(before, during) && ReferenceEquals(FocusFinder.Current(_view), during) && before?.Focus() is not true)
                 {
@@ -1228,13 +1250,17 @@ internal sealed class DataSection : ISection, IRowsOwner
     private void OnSelected()
     {
         ShowRow();
-        if (_hasCell == HasCell)
+        if (_hasCell != HasCell)
         {
-            return;
+            UpdateButtons();
+            _context.Update();
         }
 
-        UpdateButtons();
-        _context.Update();
+        if (_isStale && !IsBusy)
+        {
+            // Many selected rows kept the present ones in their places.
+            OnDatabaseChanged();
+        }
     }
 
     /// <summary>Shows the numbers of changes.</summary>
@@ -1285,37 +1311,38 @@ internal sealed class DataSection : ISection, IRowsOwner
     /// <summary>Shows the current row in the form, and its mistake.</summary>
     private void ShowRow()
     {
-        if (Rows is not { } rows || _closing.IsCancellationRequested || _follower.IsMoving)
+        if (Rows is { } rows && !_closing.IsCancellationRequested)
         {
-            return;
-        }
-
-        _follower.Follow(rows, Editing);
-        var cell = Grid.Current;
-
-        // The form shows the mistake below its value.
-        _edits.ShowError(cell is { } current && !_view.ShowsForm ? rows.Edits?.Error(current.Row, current.Column) : null);
-        if (_view.ShowsForm)
-        {
-            _view.Form.Show(rows, Grid.Columns.Order, cell?.Row ?? -1);
+            Current.Show(rows);
         }
     }
+
+    /// <summary>Opens a value of the row in the form in a larger window.</summary>
+    /// <param name="column">Column of the table.</param>
+    private void Expand(int column)
+    {
+        ShowRow();
+        if (Grid.Current is { } cell)
+        {
+            _ = Editing?.ExpandAsync(cell.Row, column) ?? InspectAsync(cell.Row, column);
+        }
+    }
+
+    /// <summary>Chooses the row of another table for a value of the row in the form.</summary>
+    /// <param name="column">Column of the table.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void LookUp(int column) => Current.LookUp(column);
+
+    /// <summary>Shows another row in the form.</summary>
+    /// <param name="distance">Number of rows from the present one.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void Move(int distance) => Current.Move(distance);
 
     /// <summary>Lists what is related to a row.</summary>
     /// <param name="row">Row.</param>
     /// <returns>The links.</returns>
     private IReadOnlyList<RowLink> Links(int row) =>
         Rows is { } rows && rows.Rows.Loaded(row) is { } values ? [.. RelatedRows.Outgoing(rows.Table, values), .. RelatedRows.Incoming(rows.Table, rows.Referring, values)] : [];
-
-    /// <summary>Moves the current row.</summary>
-    /// <param name="distance">Number of rows.</param>
-    private void Move(int distance)
-    {
-        if (Grid.Current is { } cell)
-        {
-            Grid.GoTo(cell.Row + distance);
-        }
-    }
 
     /// <summary>Shows a value that cannot be edited.</summary>
     /// <param name="row">Row.</param>
