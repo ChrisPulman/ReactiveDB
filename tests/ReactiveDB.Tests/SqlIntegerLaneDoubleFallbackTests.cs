@@ -22,7 +22,7 @@ public sealed class SqlIntegerLaneDoubleFallbackTests
         const string sql = "SELECT DISTINCT ON (k) payload AS winner FROM double_fallback ORDER BY score DESC";
         const string expected = "winner=Double:40.25;\nwinner=Double:30.25;\nwinner=Double:2.25;\n";
         var database = await CreateDatabaseAsync();
-        var actual = await SqlVectorizedFixture.AssertEquivalentAsync(database, sql, SqlVectorizedFixture.None);
+        var actual = await SqlVectorizedFixture.AssertEquivalentAsync(database, sql, "scan, distinct, sort, projection");
         await Assert.That(actual).IsEqualTo(expected);
     }
 

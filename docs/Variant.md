@@ -104,3 +104,19 @@ string text = value.ToString();
 ```
 
 Supported leaves are null, Boolean, signed and unsigned integers through 128 bits, `BigInteger` (up to 100,000 decimal digits), `decimal`, `ExactDecimal`, `float`, `double`, `string`, `Blob`, `BitString`, `DateOnly`, `TimeOnly`, `DateTime`, `DateTimeOffset`, `NanosecondTimestamp`, `TimeSpan` and `Guid`. SQL dates and timestamps retain their extended units, including infinity markers. Objects and arrays can contain supported leaves and nested containers. Unsupported values and nesting beyond 32 levels are rejected. Variants in table columns are persisted with their underlying types; use a compatible reader when reopening a database containing them.
+
+## Geometry in a variant
+
+A SQL `GEOMETRY` retains its domain inside a variant, including inside arrays
+and objects. The following query returns `GEOMETRY` and `POINT (-1 2)`.
+
+```sql
+SELECT VARIANT_TYPE(v), CAST(CAST(v AS GEOMETRY) AS VARCHAR)
+FROM (SELECT CAST(CAST('POINT (-1 2)' AS GEOMETRY) AS VARIANT) AS v) t;
+```
+
+Journal and checkpoint records use the same versioned spatial envelope as
+geometry columns. Reading and casting the value works without loading spatial
+functions. Readers must support the geometry variant tag and its codec version.
+Use `CAST` to recover the geometry for spatial queries. Text extraction returns
+WKT and loses the type tag.

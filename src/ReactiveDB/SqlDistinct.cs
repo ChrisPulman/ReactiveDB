@@ -219,7 +219,7 @@ internal sealed partial class SqlDistinct<T>(
     /// <param name="key">Reusable distinct tuple.</param>
     /// <param name="candidate">New row.</param>
     /// <returns>Scratch space for the next row.</returns>
-    private object?[] Retain(List<Winner> winners, (SqlIntegerSetSlots? Index, WinnerPage? Page) state, ref object?[] key, Winner candidate)
+    private object?[] Retain(List<Winner> winners, (SqlIntegerSetSlots? Index, SqlWinnerPage<object?, Winner>? Page) state, ref object?[] key, Winner candidate)
     {
         for (var i = 0; i < order.Length; i++)
         {
@@ -229,7 +229,7 @@ internal sealed partial class SqlDistinct<T>(
 
         if (state.Page is not null)
         {
-            return state.Page.Offer(ref key, candidate);
+            return state.Page.Offer(ref key, candidate)?.Sort ?? new object?[candidate.Sort.Length];
         }
 
         var slot = state.Index!.Locate(ref key, out _);

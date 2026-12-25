@@ -47,9 +47,9 @@ FROM source_lists;
 These result columns keep their declarations, while their values are SQL
 NULL. A null collection, an empty collection and a collection containing null
 elements remain distinct values. List extrema keep their element type and a list of sort positions
-uses BIGINT elements. Numeric list sums and averages retain value-based
-inference because their runtime numeric types can differ from those of
-grouped aggregates. Dynamic aggregate names also require runtime inference.
+uses BIGINT elements. For typed numeric lists and fixed arrays, [sums and averages](ListAggregates.md)
+use the same widened SQL declarations as grouped reductions. Dynamic
+aggregate names still require runtime inference.
 
 The result type is retained only when it can be established from the bound
 inputs and operation. Unknown or dynamic types and incompatible inputs fall

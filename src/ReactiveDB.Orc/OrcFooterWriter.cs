@@ -48,7 +48,7 @@ internal static class OrcFooterWriter
     /// <param name="contentLength">Bytes after the header and before the footer.</param>
     /// <param name="rows">Total written rows.</param>
     /// <returns>Uncompressed protobuf footer.</returns>
-    internal static ReadOnlyMemory<byte> Footer(OrcColumn[] columns, IReadOnlyList<OrcStripe> stripes, ulong contentLength, ulong rows)
+    internal static ReadOnlyMemory<byte> Footer(OrcWriterColumn[] columns, IReadOnlyList<OrcStripe> stripes, ulong contentLength, ulong rows)
     {
         var footer = new ArrayBufferWriter<byte>();
         OrcWire.Integer(footer, 1, HeaderLength);
@@ -110,30 +110,40 @@ internal static class OrcFooterWriter
     /// <summary>Appends the root struct with ordered child identifiers and field names.</summary>
     /// <param name="footer">File footer destination.</param>
     /// <param name="columns">Declared columns in order.</param>
-    private static void WriteRoot(ArrayBufferWriter<byte> footer, OrcColumn[] columns)
+    private static void WriteRoot(ArrayBufferWriter<byte> footer, OrcWriterColumn[] columns)
     {
         var root = new ArrayBufferWriter<byte>();
         OrcWire.Integer(root, 1, StructKind);
         for (var index = 0; index < columns.Length; index++)
         {
-            OrcWire.Integer(root, Second, (ulong)(index + 1));
+            OrcWire.Integer(root, Second, (ulong)columns[index].Id);
         }
 
         foreach (var column in columns)
         {
-            OrcWire.Text(root, Third, column.Name);
+            OrcWire.Text(root, Third, column.Column.Name);
         }
 
         OrcWire.Blob(footer, Fourth, root.WrittenSpan);
     }
 
-    /// <summary>Appends one primitive type, including decimal precision and scale.</summary>
+    /// <summary>Appends one type and its descendants, including decimal precision and scale.</summary>
     /// <param name="footer">File footer destination.</param>
-    /// <param name="column">Column declaration.</param>
-    private static void WriteColumn(ArrayBufferWriter<byte> footer, OrcColumn column)
+    /// <param name="writer">Captured column tree.</param>
+    private static void WriteColumn(ArrayBufferWriter<byte> footer, OrcWriterColumn writer)
     {
+        var column = writer.Column;
         var type = new ArrayBufferWriter<byte>();
         OrcWire.Integer(type, 1, (ulong)column.Kind);
+        foreach (var child in writer.Children)
+        {
+            OrcWire.Integer(type, Second, (ulong)child.Id);
+            if (column.Kind == OrcColumnKind.Struct)
+            {
+                OrcWire.Text(type, Third, child.Column.Name);
+            }
+        }
+
         if (column.Kind == OrcColumnKind.Decimal)
         {
             OrcWire.Integer(type, Fifth, (ulong)column.Precision);
@@ -141,5 +151,9 @@ internal static class OrcFooterWriter
         }
 
         OrcWire.Blob(footer, Fourth, type.WrittenSpan);
+        foreach (var child in writer.Children)
+        {
+            WriteColumn(footer, child);
+        }
     }
 }

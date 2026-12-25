@@ -74,6 +74,10 @@ internal static class SqlVariantKey
         {
             Floating(writer, SqlVariantOrder.Widen(value));
         }
+        else if (value is ManagedGeometry geometry)
+        {
+            WriteGeometry(writer, geometry);
+        }
         else if (SqlExtendedTemporal.IsCalendar(value) || value is TimeOnly or TimeSpan)
         {
             SqlVariantTimeKey.Write(writer, value);
@@ -82,6 +86,32 @@ internal static class SqlVariantKey
         {
             SqlVariantBinaryKey.Write(writer, value);
         }
+    }
+
+    /// <summary>Mirrors the geometry comparison of kind, dimension, positions and components.</summary>
+    /// <param name="writer">Key destination.</param>
+    /// <param name="geometry">Immutable shape.</param>
+    private static void WriteGeometry(ArrayBufferWriter<byte> writer, ManagedGeometry geometry)
+    {
+        Marker(writer, (byte)geometry.Kind);
+        Marker(writer, (byte)geometry.Dimension);
+        foreach (var coordinate in geometry.Coordinates)
+        {
+            Marker(writer, 1);
+            Floating(writer, coordinate.X);
+            Floating(writer, coordinate.Y);
+            Floating(writer, coordinate.Z);
+            Floating(writer, coordinate.M);
+        }
+
+        Marker(writer, 0);
+        foreach (var child in geometry.Children)
+        {
+            Marker(writer, 1);
+            WriteGeometry(writer, child);
+        }
+
+        Marker(writer, 0);
     }
 
     /// <summary>Sorts NaN before negative infinity and collapses signed zero.</summary>

@@ -72,7 +72,7 @@ public sealed class SqlIntegerPercentTests
     [Arguments("SELECT DISTINCT k FROM t LIMIT 50% OFFSET 1", "scan, distinct, projection", "k=Int32:2;\nk=:;\n")]
     [Arguments("SELECT DISTINCT ON (k) v FROM t WHERE v > 0 LIMIT 50% OFFSET 1", "scan, filter, distinct, projection", "v=Int32:5;\nv=Int32:6;\n")]
     [Arguments("SELECT DISTINCT k + 1 AS x FROM t LIMIT 49.999999999999999999999999999999%", "scan, distinct, computed projection", "x=Int32:2;\n")]
-    [Arguments("SELECT DISTINCT ON (k) v FROM t ORDER BY v DESC LIMIT 50% OFFSET 1", SqlVectorizedFixture.None, "v=Int32:6;\nv=Int32:5;\n")]
+    [Arguments("SELECT DISTINCT ON (k) v FROM t ORDER BY v DESC LIMIT 50% OFFSET 1", "scan, distinct, sort, projection", "v=Int32:6;\nv=Int32:5;\n")]
     [Arguments("SELECT v + 1 AS x FROM t WHERE v > 1 LIMIT 50% OFFSET 4", "scan, filter, computed projection", "x=Int32:7;\nx=Int32:8;\n")]
     public async Task PercentageAfterDistinct(string sql, string plan, string expected)
     {

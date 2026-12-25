@@ -67,7 +67,40 @@ internal static class OrcExportChecks
             }
         }
 
-        return true;
+        return await VerifyNestedAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Round-trips nested collection and union values in a structure.</summary>
+    /// <returns>Whether nested values retain their shapes and contents.</returns>
+    private static async Task<bool> VerifyNestedAsync()
+    {
+        const string items = "items";
+        const string lookup = "lookup";
+        const string choice = "choice";
+        OrcColumn[] columns =
+        [
+            new("nested", OrcColumnKind.Struct)
+            {
+                Children =
+                [
+                    new(items, OrcColumnKind.List) { Children = [new("item", OrcColumnKind.Int)] },
+                    new(lookup, OrcColumnKind.Map) { Children = [new("key", OrcColumnKind.String), new("value", OrcColumnKind.Int)] },
+                    new(choice, OrcColumnKind.Union) { Children = [new("number", OrcColumnKind.Int), new("text", OrcColumnKind.String)] },
+                ],
+            },
+        ];
+        object?[][] expected =
+        [
+            [new Dictionary<string, object?>
+            {
+                [items] = new object?[] { 1, null, FinalId },
+                [lookup] = new Dictionary<object, object?> { ["one"] = 1, ["missing"] = null },
+                [choice] = new OrcUnion(1, "nested"),
+            }],
+            [null],
+            [new Dictionary<string, object?> { [items] = Array.Empty<object?>(), [lookup] = new Dictionary<object, object?>(), [choice] = new OrcUnion(0, FinalId) }],
+        ];
+        return await VerifyCodecAsync(columns, expected, OrcCompression.None).ConfigureAwait(false);
     }
 
     /// <summary>Checks one compression mode through writer metadata and full typed readback.</summary>
@@ -121,10 +154,67 @@ internal static class OrcExportChecks
                 return false;
             }
 
-            var equal = expected[index] is byte[] bytes
-                ? actual is byte[] decoded && decoded.AsSpan().SequenceEqual(bytes)
-                : Equals(actual, expected[index]);
-            if (!equal)
+            if (!MatchesValue(actual, expected[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Compares scalar and nested reader values, including their exact carrier types.</summary>
+    /// <param name="actual">Decoded value.</param>
+    /// <param name="expected">Expected value.</param>
+    /// <returns>Whether the values match recursively.</returns>
+    private static bool MatchesValue(object? actual, object? expected) => expected switch
+    {
+        byte[] bytes => actual is byte[] decoded && decoded.AsSpan().SequenceEqual(bytes),
+        object?[] items => actual is object?[] decoded && MatchesItems(decoded, items),
+        Dictionary<string, object?> fields => actual is Dictionary<string, object?> decoded && MatchesEntries(decoded, fields),
+        Dictionary<object, object?> map => actual is Dictionary<object, object?> decoded && MatchesEntries(decoded, map),
+        OrcUnion union => actual is OrcUnion decoded && decoded.Tag == union.Tag && MatchesValue(decoded.Value, union.Value),
+        _ => Equals(actual, expected),
+    };
+
+    /// <summary>Compares a decoded list element by element.</summary>
+    /// <param name="actual">Decoded items.</param>
+    /// <param name="expected">Expected items.</param>
+    /// <returns>Whether all elements match.</returns>
+    private static bool MatchesItems(object?[] actual, object?[] expected)
+    {
+        if (actual.Length != expected.Length)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < expected.Length; index++)
+        {
+            if (!MatchesValue(actual[index], expected[index]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Compares structure fields or map entries by key.</summary>
+    /// <typeparam name="TKey">Dictionary key type.</typeparam>
+    /// <param name="actual">Decoded entries.</param>
+    /// <param name="expected">Expected entries.</param>
+    /// <returns>Whether all entries match.</returns>
+    private static bool MatchesEntries<TKey>(Dictionary<TKey, object?> actual, Dictionary<TKey, object?> expected)
+        where TKey : notnull
+    {
+        if (actual.Count != expected.Count)
+        {
+            return false;
+        }
+
+        foreach (var entry in expected)
+        {
+            if (!actual.TryGetValue(entry.Key, out var value) || !MatchesValue(value, entry.Value))
             {
                 return false;
             }

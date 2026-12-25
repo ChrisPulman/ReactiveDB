@@ -136,7 +136,7 @@ arity errors still identify the first missing or extra slot.
 
 ## Collection projections
 
-[Collection result declarations](CollectionDeclarations.md) describe element and shape propagation through ordering, selection, concatenation, map lookup, lambdas and list reductions. `CollectionPipelineTests` checks the combined projection against empty and null rows. `CollectionDeclarationRecoveryTests` checks stored declarations and values after both journal replay and checkpoint recovery. Dynamic result types and numeric list sum and average declarations remain open.
+[Collection result declarations](CollectionDeclarations.md) describe element and shape propagation through ordering, selection, concatenation, map lookup, lambdas and list reductions. `CollectionPipelineTests` checks the combined projection against empty and null rows. `CollectionDeclarationRecoveryTests` checks stored declarations and values after both journal replay and checkpoint recovery. `CollectionNumericReductionTests` covers typed numeric list totals and means, empty inputs, null elements, journal replay and checkpoint recovery. Dynamic operation names still use value inference.
 
 ## Empty reduction schemas
 

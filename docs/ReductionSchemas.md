@@ -49,6 +49,16 @@ The CTAS declaration describes the destination column. It is separate from the C
 
 These rules require a known supported input declaration. An expression whose declaration cannot be resolved continues to use the normal observed-value inference rules. An empty or all-null expression with no known declaration falls back to `INTEGER`; an observed empty list without a known element type falls back to `INTEGER[]`. An explicit cast can supply a declaration when appropriate. See [SQL queries](Queries.md) and [window expressions](WindowExpressions.md) for query and frame behavior.
 
+## Additional statistical projections
+
+With a known numeric argument, product, compensated totals (`fsum`,
+`sumkahan`, `kahan_sum`), compensated mean (`favg`), geometric mean,
+skewness and kurtosis declare `DOUBLE`. Entropy declares `DOUBLE` and
+approximate distinct count declares `BIGINT`, including for text input.
+These rules also apply to the corresponding window functions and typed
+list reductions when creating a table without any input rows. The declaration
+does not change the aggregate's definition of an empty result.
+
 ## Pivoted reductions
 
 A fixed or discovered PIVOT repeats each bound measure declaration for every

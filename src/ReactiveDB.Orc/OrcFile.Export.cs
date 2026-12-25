@@ -13,7 +13,7 @@ public static partial class OrcFile
     /// <summary>Default number of input rows per stripe.</summary>
     private const int DefaultStripeRows = 256;
 
-    /// <summary>Writes an uncompressed ORC container with direct scalar columns.</summary>
+    /// <summary>Writes an uncompressed ORC container with direct scalar and nested columns.</summary>
     /// <param name="destination">Writable output at the beginning of a new file, left open.</param>
     /// <param name="columns">Ordered fields.</param>
     /// <param name="rows">Rows in schema order.</param>
@@ -45,7 +45,7 @@ public static partial class OrcFile
     public static Task WriteAsync(Stream destination, IReadOnlyList<OrcColumn> columns, IAsyncEnumerable<object?[]> rows, int stripeRows, CancellationToken cancellationToken) =>
         WriteAsync(destination, columns, rows, new OrcWriteOptions { StripeRows = stripeRows }, cancellationToken);
 
-    /// <summary>Writes scalar stripes with optional independent block compression.</summary>
+    /// <summary>Writes stripes with optional independent block compression.</summary>
     /// <param name="destination">Caller-owned output.</param>
     /// <param name="columns">Ordered schema.</param>
     /// <param name="rows">Input records.</param>
@@ -79,66 +79,21 @@ public static partial class OrcFile
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        var schema = ExportSchema(columns);
-        return ExportAsync(destination, schema, rows, options, Math.Min(stripeRows, cellLimit / schema.Length), cancellationToken);
-    }
-
-    /// <summary>Validates field declarations before emitting the magic header.</summary>
-    /// <param name="columns">Requested schema.</param>
-    /// <returns>Immutable column descriptors in original order.</returns>
-    /// <exception cref="ArgumentException">Column names or types are invalid.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">The kind is unsupported.</exception>
-    private static OrcColumn[] ExportSchema(IReadOnlyList<OrcColumn> columns)
-    {
-        const int maximumColumns = 1024;
-        const int maximumNameBytes = 4096;
-        const int maximumPrecision = 38;
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(columns.Count);
-        ArgumentOutOfRangeException.ThrowIfGreaterThan(columns.Count, maximumColumns);
-        var names = new HashSet<string>(StringComparer.Ordinal);
-        var result = new OrcColumn[columns.Count];
-        for (var i = 0; i < result.Length; i++)
-        {
-            var field = columns[i];
-            ArgumentNullException.ThrowIfNull(field);
-            ArgumentException.ThrowIfNullOrWhiteSpace(field.Name);
-            ArgumentOutOfRangeException.ThrowIfGreaterThan(OrcWriteBudget.Utf8.GetByteCount(field.Name), maximumNameBytes);
-            if (field.Name.Contains('\0') || !names.Add(field.Name))
-            {
-                throw new ArgumentException("Invalid or duplicate ORC field name.", nameof(columns));
-            }
-
-            if (!Enum.IsDefined(field.Kind))
-            {
-                throw new ArgumentOutOfRangeException(nameof(columns));
-            }
-
-            if (field.Kind == OrcColumnKind.Decimal)
-            {
-                ArgumentOutOfRangeException.ThrowIfNegativeOrZero(field.Precision);
-                ArgumentOutOfRangeException.ThrowIfGreaterThan(field.Precision, maximumPrecision);
-                ArgumentOutOfRangeException.ThrowIfNegative(field.Scale);
-                ArgumentOutOfRangeException.ThrowIfGreaterThan(field.Scale, field.Precision);
-            }
-
-            result[i] = field;
-        }
-
-        return result;
+        var stripe = new OutputStripe(columns, cancellationToken);
+        return ExportAsync(destination, stripe, rows, options, Math.Min(stripeRows, cellLimit / stripe.Writers.Length), cancellationToken);
     }
 
     /// <summary>Streams stripes sequentially, followed by the directory and postscript.</summary>
     /// <param name="destination">Output stream.</param>
-    /// <param name="schema">Captured fields.</param>
+    /// <param name="stripe">Captured fields.</param>
     /// <param name="rows">Input records.</param>
     /// <param name="options">Block encoding.</param>
     /// <param name="stripeRows">Effective row limit.</param>
     /// <param name="token">Write cancellation.</param>
     /// <returns>File completion.</returns>
-    private static async Task ExportAsync(Stream destination, OrcColumn[] schema, IAsyncEnumerable<object?[]> rows, OrcWriteOptions options, int stripeRows, CancellationToken token)
+    private static async Task ExportAsync(Stream destination, OutputStripe stripe, IAsyncEnumerable<object?[]> rows, OrcWriteOptions options, int stripeRows, CancellationToken token)
     {
         using var blocks = new OrcBlockWriter(options);
-        var stripe = new OutputStripe(schema);
         var entries = new List<OrcStripe>();
         ulong total = 0;
         await destination.WriteAsync("ORC"u8.ToArray(), token).ConfigureAwait(false);
@@ -160,7 +115,7 @@ public static partial class OrcFile
             await stripe.WriteAsync(destination, blocks, entries, token).ConfigureAwait(false);
         }
 
-        var footer = OrcFooterWriter.Footer(schema, entries, stripe.Offset - ThirdField, total);
+        var footer = OrcFooterWriter.Footer(stripe.Writers, entries, stripe.Offset - ThirdField, total);
         var length = await blocks.WriteAsync(destination, footer, token).ConfigureAwait(false);
         await destination.WriteAsync(OrcFooterWriter.Postscript(length, options.Compression, options.BlockSize), token).ConfigureAwait(false);
     }
@@ -169,10 +124,7 @@ public static partial class OrcFile
     private sealed class OutputStripe
     {
         /// <summary>Stream byte guard.</summary>
-        private readonly OrcWriteBudget _budget = new();
-
-        /// <summary>Ordered field encoders.</summary>
-        private readonly OrcWriterColumn[] _writers;
+        private readonly OrcWriteBudget _budget;
 
         /// <summary>Reused stripe footer.</summary>
         private readonly ArrayBufferWriter<byte> _footer = new();
@@ -181,15 +133,16 @@ public static partial class OrcFile
         private readonly List<(int Column, int Kind, ReadOnlyMemory<byte> Data)> _streams = [];
 
         /// <summary>Initializes a new instance of the <see cref="OutputStripe"/> class.</summary>
-        /// <param name="schema">Captured fields.</param>
-        internal OutputStripe(OrcColumn[] schema)
+        /// <param name="columns">Caller schema.</param>
+        /// <param name="token">Write cancellation.</param>
+        internal OutputStripe(IReadOnlyList<OrcColumn> columns, CancellationToken token)
         {
-            _writers = new OrcWriterColumn[schema.Length];
-            for (var i = 0; i < schema.Length; i++)
-            {
-                _writers[i] = new(schema[i], _budget);
-            }
+            _budget = new(token);
+            Writers = ExportSchema(columns, _budget);
         }
+
+        /// <summary>Gets the captured top-level encoders.</summary>
+        internal OrcWriterColumn[] Writers { get; }
 
         /// <summary>Gets the next physical stripe position.</summary>
         internal ulong Offset { get; private set; } = ThirdField;
@@ -202,14 +155,14 @@ public static partial class OrcFile
         /// <exception cref="InvalidDataException">The row does not match the schema.</exception>
         internal void Add(object?[] row)
         {
-            if (row is null || row.Length != _writers.Length)
+            if (row is null || row.Length != Writers.Length)
             {
                 throw new InvalidDataException("ORC row width does not match the schema.");
             }
 
             for (var i = 0; i < row.Length; i++)
             {
-                _writers[i].Add(row[i]);
+                Writers[i].Add(row[i]);
             }
 
             Count++;
@@ -224,9 +177,9 @@ public static partial class OrcFile
         internal async ValueTask WriteAsync(Stream destination, OrcBlockWriter blocks, List<OrcStripe> entries, CancellationToken token)
         {
             ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(entries.Count, MaxValues);
-            for (var i = 0; i < _writers.Length; i++)
+            for (var i = 0; i < Writers.Length; i++)
             {
-                _writers[i].Finish(i + 1, _streams);
+                Writers[i].Finish(_streams);
             }
 
             var start = Offset;
@@ -237,14 +190,14 @@ public static partial class OrcFile
                 Offset += (ulong)length;
             }
 
-            OrcStripeWriter.Complete(_footer, _writers.Length);
+            OrcStripeWriter.Complete(_footer, _budget.ColumnCount);
             _budget.Consume(_footer.WrittenCount);
             var size = (ulong)await blocks.WriteAsync(destination, _footer.WrittenMemory, token).ConfigureAwait(false);
             entries.Add(new(start, 0, Offset - start, size, (ulong)Count));
             Offset += size;
             _streams.Clear();
             _footer.ResetWrittenCount();
-            foreach (var writer in _writers)
+            foreach (var writer in Writers)
             {
                 writer.Reset();
             }

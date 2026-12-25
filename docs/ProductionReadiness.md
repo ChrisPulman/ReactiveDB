@@ -11,6 +11,13 @@ work. R25 is deferred. The other 20 requirements have closed tracking issues,
 but the integrated release candidate still needs a fresh review of R01–R24.
 Issue counts measure tracking status, not the percentage of product functionality delivered.
 
+**R18 ordered duplicate elimination.** Typed scans now select ordered
+`DISTINCT` and `DISTINCT ON` representatives across batches. A finite
+page retains at most the requested limit plus offset when that sum fits
+below the signed 32-bit maximum. Ties and nontrivial percentages require
+the complete set of winners. Explicit key collations still use the row
+engine. See [ordered winner pages](IntegerBatchSets.md#ordered-winner-pages).
+
 **R14 parser verification on Windows x64.** Table creation and projection
 aggregate detection now scan the input directly. On each of .NET 10 and
 .NET 11, three rounds of six simultaneous cold starts passed. Each round
@@ -227,7 +234,7 @@ value recovery.
 
 ### Collection result types (R15)
 
-[Collection declarations](CollectionDeclarations.md) carry typed list, array, map and lambda results through empty and all-null projections. The fixtures check CTAS schemas and stored values after journal replay and checkpoint recovery. Dynamic expressions and list sums and averages still depend on value inference. R15 remains open.
+[Collection declarations](CollectionDeclarations.md) carry typed list, array, map and lambda results through empty and all-null projections. The fixtures check CTAS schemas and stored values after journal replay and checkpoint recovery. Typed list sums and averages retain their widened result types for direct calls and literal aggregate names. Dynamic operation names still depend on value inference. R15 remains open.
 
 ### JSON projection types
 
@@ -549,7 +556,7 @@ The [Iceberg adapter](IcebergHistory.md) now selects a branch, a tag or the reco
 
 ### ORC export (R19)
 
-The optional [ORC writer](OrcExport.md) streams nullable scalar rows to non-seekable destinations using DIRECT stripes with optional zlib, Snappy, LZO, LZ4 or Zstandard blocks. The writer bounds encoded bytes and cell counts independently. Apache ORC Java 2.3.1 read the historical-date fixture in all six output modes. The reverse test reads an Apache-generated zlib file with nullable lists. Nested export, index generation and broader cross-reader validation remain open. R19 stays open pending broader interchange verification.
+The optional [ORC writer](OrcExport.md) streams nullable scalars, lists, maps, structs and tagged unions to non-seekable destinations using DIRECT stripes with optional zlib, Snappy, LZO, LZ4 or Zstandard blocks. The writer bounds encoded bytes and cell counts independently. Apache ORC Java 2.3.1 read the historical-date fixture and a two-stripe list, struct, map and union fixture in all six output modes. The reverse test reads an Apache-generated zlib file with nullable lists. Nested round trips exercise empty and null containers and nullable union payloads across stripes. Index generation and broader cross-reader validation remain open. R19 stays open pending broader interchange verification.
 
 ### Arrow decimal, interval and Null interchange
 

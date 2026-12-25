@@ -250,3 +250,47 @@ public static class CompressedOrcExample
     }
 }
 ```
+
+## Export nested telemetry
+
+This example uses the `ReactiveDB.Orc` package. It writes a nullable list
+and a tagged union, rewinds the stream and reads each device identifier.
+See [nested schemas and limits](OrcExport.md#nested-telemetry).
+
+```csharp
+using ReactiveDB;
+
+public static class NestedOrcExample
+{
+    public static async Task RoundTripAsync(CancellationToken token)
+    {
+        OrcColumn[] columns =
+        [
+            new("device", OrcColumnKind.String),
+            new("samples", OrcColumnKind.List)
+            {
+                Children = [new("reading", OrcColumnKind.Double)],
+            },
+            new("status", OrcColumnKind.Union)
+            {
+                Children = [new("code", OrcColumnKind.Int), new("message", OrcColumnKind.String)],
+            },
+        ];
+
+        object?[][] rows =
+        [
+            ["A", new object?[] { 21.5, null, 22.0 }, new OrcUnion(0, 200)],
+            ["B", Array.Empty<object?>(), new OrcUnion(1, "offline")],
+            ["C", null, new OrcUnion(1, null)],
+        ];
+
+        await using var output = new MemoryStream();
+        await OrcFile.WriteAsync(output, columns, rows.ToAsyncEnumerable(), token);
+        output.Position = 0;
+        await foreach (var row in OrcFile.ReadAsync(output, token))
+        {
+            Console.WriteLine(row["device"]);
+        }
+    }
+}
+```

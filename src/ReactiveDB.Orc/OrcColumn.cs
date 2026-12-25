@@ -4,12 +4,15 @@
 
 namespace ReactiveDB;
 
-/// <summary>Declares one nullable scalar column in an ORC output schema.</summary>
+/// <summary>Declares one nullable column in an ORC output schema.</summary>
 /// <param name="Name">Nonblank column name without null characters.</param>
-/// <param name="Kind">Exact physical and logical scalar kind.</param>
+/// <param name="Kind">Exact physical and logical kind.</param>
 [System.Diagnostics.DebuggerDisplay("{Name}: {Kind}")]
 public sealed record OrcColumn(string Name, OrcColumnKind Kind)
 {
+    /// <summary>Gets or initializes child declarations in physical order. Lists have one element, maps have a key and value, structures have named fields and unions have one child per tag.</summary>
+    public IReadOnlyList<OrcColumn> Children { get; init; } = [];
+
     /// <summary>Gets or initializes decimal precision from one through thirty-eight.</summary>
     public int Precision { get; init; } = 38;
 

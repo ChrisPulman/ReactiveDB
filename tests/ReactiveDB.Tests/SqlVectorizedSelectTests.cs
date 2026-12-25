@@ -161,9 +161,10 @@ public sealed class SqlVectorizedSelectTests
         ];
         foreach (var sql in queries)
         {
-            _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, "none");
+            _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, "scan, distinct, sort, projection");
         }
 
+        _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT DISTINCT a FROM t ORDER BY s COLLATE NOCASE", SqlVectorizedFixture.None);
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT DISTINCT a + 1 AS n FROM t", "scan, distinct, computed projection");
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT DISTINCT d FROM t", DistinctProjection);
         _ = await SqlVectorizedFixture.AssertEquivalentAsync(db, "SELECT DISTINCT s FROM t", DistinctProjection);

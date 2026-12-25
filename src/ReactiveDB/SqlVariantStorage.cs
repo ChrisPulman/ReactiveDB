@@ -79,6 +79,10 @@ internal static class SqlVariantStorage
                 WriteNode(writer, item);
             }
         }
+        else if (value is ManagedGeometry geometry)
+        {
+            SqlExtensionStorage.Write(writer, SqlExtensionStorage.Geometry, geometry);
+        }
         else if (value is null)
         {
             writer.WriteNullValue();
@@ -111,6 +115,7 @@ internal static class SqlVariantStorage
             "ARRAY" => ReadArray(node, depth),
             _ when node.GetArrayLength() != FieldCount => throw new InvalidDataException("Invalid scalar node."),
             "VARIANT_NULL" => node[1].ValueKind == JsonValueKind.Null ? null : throw new InvalidDataException("Invalid null payload."),
+            "GEOMETRY" => SqlExtensionStorage.Read(node[1]),
             _ => ReadLeaf(category, node[1]),
         };
     }
