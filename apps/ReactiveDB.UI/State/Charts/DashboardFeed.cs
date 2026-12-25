@@ -170,7 +170,13 @@ internal sealed class DashboardFeed(Func<TileSource, IDataSession?> find, Action
             cancellationToken.ThrowIfCancellationRequested();
             if (find(tile.Tile.Source) is not { } session)
             {
-                if (tile.Miss())
+                bool isNew;
+                lock (_gate)
+                {
+                    isNew = tile.Miss();
+                }
+
+                if (isNew)
                 {
                     show(tile.State);
                 }
@@ -192,7 +198,11 @@ internal sealed class DashboardFeed(Func<TileSource, IDataSession?> find, Action
                     continue;
                 }
 
-                tile.Fail(problem, TimeSpan.Zero, time.GetUtcNow(), true);
+                lock (_gate)
+                {
+                    tile.Fail(problem, TimeSpan.Zero, time.GetUtcNow(), true);
+                }
+
                 show(tile.State);
             }
         }
@@ -242,35 +252,55 @@ internal sealed class DashboardFeed(Func<TileSource, IDataSession?> find, Action
     private async Task RunTileAsync(TileSchedule tile, IDataSession session, long? version, DatabaseSnapshot? snapshot, CancellationToken cancellationToken)
     {
         var started = time.GetTimestamp();
-        var settings = tile.Tile;
-        tile.Start(session, version);
+        DashboardTile settings;
+        lock (_gate)
+        {
+            // A change at this moment would bring the rows of the earlier query back.
+            settings = tile.Tile;
+            tile.Start(session, version);
+        }
+
         show(tile.State);
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         limit.CancelAfter(Limit);
         try
         {
             var result = await TileQuery.RunAsync(settings, session, snapshot, limit.Token).ConfigureAwait(false);
-            tile.Finish(result, time.GetUtcNow(), version is not null);
+            Record(() => tile.Finish(result, time.GetUtcNow(), version is not null));
         }
         catch (Exception) when (cancellationToken.IsCancellationRequested)
         {
-            tile.Stop();
+            lock (_gate)
+            {
+                tile.Stop();
+            }
+
             show(tile.State);
             return;
         }
         catch (Exception exception)
         {
             var problem = limit.IsCancellationRequested ? $"The query was stopped after {StatusText.Duration(Limit)}, so that the other tiles can run." : ErrorText.For(exception);
-            tile.Fail(problem, time.GetElapsedTime(started), time.GetUtcNow(), version is not null);
-        }
-
-        // Settings that changed during the run need another one.
-        if (!ReferenceEquals(settings, tile.Tile))
-        {
-            tile.Force();
+            Record(() => tile.Fail(problem, time.GetElapsedTime(started), time.GetUtcNow(), version is not null));
         }
 
         show(tile.State);
+
+        // An answer to settings that changed during the run is of no use for the present ones, which need another run.
+        void Record(Action note)
+        {
+            lock (_gate)
+            {
+                if (tile.Asks(settings))
+                {
+                    note();
+                }
+                else
+                {
+                    tile.Stop();
+                }
+            }
+        }
     }
 
     /// <summary>Counts the changes of a source.</summary>

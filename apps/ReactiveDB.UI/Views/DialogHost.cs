@@ -21,6 +21,12 @@ internal sealed class DialogHost : Panel
     /// <summary>Open dialogs, topmost last.</summary>
     private readonly List<DialogLayer> _layers = [];
 
+    /// <summary>Dialogs whose result is not final, among them closed ones with an action that still ends.</summary>
+    private readonly List<DialogLayer> _pending = [];
+
+    /// <summary>Whether the window closes, so that nobody can use what an action has opened.</summary>
+    private bool _isEnding;
+
     /// <summary>Control of a dialog that had the keyboard last, or null.</summary>
     private InputElement? _latest;
 
@@ -35,6 +41,27 @@ internal sealed class DialogHost : Panel
 
     /// <summary>Gets or sets the action that places the keyboard when the control that had it before the dialog is gone.</summary>
     internal Action? FocusFallback { get; set; }
+
+    /// <summary>Gets or sets the action that receives the failure of an action whose dialog is closed.</summary>
+    internal Action<Exception>? Report { get; set; }
+
+    /// <summary>Gets the running actions of the dialogs.</summary>
+    internal IReadOnlyList<WorkItem> Running
+    {
+        get
+        {
+            var items = new List<WorkItem>();
+            foreach (var layer in _pending)
+            {
+                if (layer.Running is { } item)
+                {
+                    items.Add(item);
+                }
+            }
+
+            return items;
+        }
+    }
 
     /// <summary>Gets the topmost dialog.</summary>
     private DialogLayer? Top => _layers.Count == 0 ? null : _layers[^1];
@@ -83,13 +110,14 @@ internal sealed class DialogHost : Panel
     /// <param name="action">Verb on the button.</param>
     /// <param name="danger">Whether the action destroys something. The keyboard then starts on Cancel.</param>
     /// <param name="typeToConfirm">Text that must be typed before the button works, or null.</param>
+    /// <param name="isLate">Whether the question follows work in the background, so that no key that is typed at this moment may answer it.</param>
     /// <returns>Whether the user agreed.</returns>
-    internal async Task<bool> ConfirmAsync(string title, string text, string action, bool danger = false, string? typeToConfirm = null)
+    internal async Task<bool> ConfirmAsync(string title, string text, string action, bool danger = false, string? typeToConfirm = null, bool isLate = false)
     {
         var message = Build.Text(text);
         if (typeToConfirm is null)
         {
-            var options = new DialogOptions { IsDanger = danger, StartsOnClose = danger };
+            var options = new DialogOptions { IsDanger = danger, StartsOnClose = danger, IsLate = isLate };
             return await ShowAsync(title, message, action, static (_, _) => Task.CompletedTask, options);
         }
 
@@ -104,11 +132,12 @@ internal sealed class DialogHost : Panel
     /// <summary>Shows a message until it is closed.</summary>
     /// <param name="title">Title.</param>
     /// <param name="text">Message, which can be selected and copied.</param>
+    /// <param name="isLate">Whether the message follows work in the background, so that no key that is typed at this moment may close it.</param>
     /// <returns>Completion when the message is closed.</returns>
-    internal Task MessageAsync(string title, string text)
+    internal Task MessageAsync(string title, string text, bool isLate = false)
     {
         var message = Build.Paint(new SelectableTextBlock { Text = text, TextWrapping = TextWrapping.Wrap }, TextBlock.ForegroundProperty, Palette.Text);
-        return ShowAsync(title, message, null, null, new DialogOptions { StartsOnClose = true });
+        return ShowAsync(title, message, null, null, new DialogOptions { StartsOnClose = true, IsLate = isLate });
     }
 
     /// <summary>Shows a panel near the top of the window until it is dismissed.</summary>
@@ -136,6 +165,7 @@ internal sealed class DialogHost : Panel
     /// <summary>Closes every dialog, which happens when the window closes.</summary>
     internal void CloseAll()
     {
+        _isEnding = true;
         foreach (var layer in _layers)
         {
             layer.Finish(false);
@@ -181,18 +211,24 @@ internal sealed class DialogHost : Panel
     {
         var previous = FocusFinder.Current(this);
         Top?.SetActive(false);
+        layer.Report = Report;
+        _pending.Add(layer);
         _layers.Add(layer);
         Children.Add(layer);
         ShowLayers();
         layer.SetActive(true);
         layer.FocusFirst();
-        var result = await layer.Completion;
+        await layer.Closed;
         _ = _layers.Remove(layer);
         _ = Children.Remove(layer);
         ShowLayers();
         Top?.SetActive(true);
         Restore(previous);
-        return result;
+
+        // What an action has done is known only when it has ended, also when its dialog was closed before.
+        var result = await layer.Completion;
+        _ = _pending.Remove(layer);
+        return result && !_isEnding;
     }
 
     /// <summary>Shows this control and blocks the content behind it while a dialog is open.</summary>

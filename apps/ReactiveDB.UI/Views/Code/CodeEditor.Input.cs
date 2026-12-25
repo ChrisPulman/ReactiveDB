@@ -50,9 +50,19 @@ internal sealed partial class CodeEditor
 
     /// <summary>Moves the selection, or the line of the caret, to the clipboard.</summary>
     /// <returns>Completion of the copy.</returns>
-    internal async Task CutAsync()
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Task CutAsync() => CutAsync(CopyAsync());
+
+    /// <summary>Removes the selection, or the line of the caret, at once, because the user can type before the clipboard has answered.</summary>
+    /// <param name="copying">Copy of the text, which stays when the copy has failed already.</param>
+    /// <returns>Completion of the copy.</returns>
+    internal Task CutAsync(Task copying)
     {
-        await CopyAsync();
+        if (copying.IsFaulted)
+        {
+            return copying;
+        }
+
         if (Buffer.Selection.IsEmpty)
         {
             CodeCommands.DeleteLines(Buffer);
@@ -63,17 +73,26 @@ internal sealed partial class CodeEditor
         }
 
         Reveal();
+        return copying;
     }
 
     /// <summary>Replaces the selection with the text of the clipboard.</summary>
     /// <returns>Completion of the change.</returns>
-    internal async Task PasteAsync()
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Task PasteAsync() => TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard ? PasteAsync(clipboard.TryGetTextAsync()) : Task.CompletedTask;
+
+    /// <summary>Replaces the present selection as soon as the clipboard has answered. Text that was typed in the meantime stays, and the new text follows it.</summary>
+    /// <param name="reading">Text of the clipboard.</param>
+    /// <returns>Completion of the change.</returns>
+    internal async Task PasteAsync(Task<string?> reading)
     {
-        if (TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard || await clipboard.TryGetTextAsync() is not { Length: > 0 } text)
+        var (selection, version) = (Buffer.Selection, Buffer.Text.Version);
+        if (await reading is not { Length: > 0 } text)
         {
             return;
         }
 
+        Buffer.Selection = Buffer.Text.Version == version ? selection : new(Buffer.Caret);
         Buffer.Insert(text);
         Reveal();
     }

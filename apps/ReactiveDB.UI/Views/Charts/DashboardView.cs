@@ -320,6 +320,12 @@ internal sealed partial class DashboardView : DockPanel, IAsyncDisposable
         _empty.IsVisible = Dashboard.Tiles.Count == 0;
         _scroll.IsVisible = Dashboard.Tiles.Count != 0;
         _feed.Replace(Dashboard.Tiles);
+        foreach (var (id, view) in _tiles)
+        {
+            // A changed query does not keep the rows of the earlier one.
+            view.Show(_feed.State(id));
+        }
+
         _board.InvalidateMeasure();
     }
 
@@ -399,7 +405,7 @@ internal sealed partial class DashboardView : DockPanel, IAsyncDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private IDataSession? FindSource(TileSource source) => Array.Find(_sources, source.Fits);
 
-    /// <summary>Shows a state that arrived on a worker thread.</summary>
+    /// <summary>Shows a state that arrived on a worker thread, or a newer one, because the settings can change before it is shown.</summary>
     /// <param name="state">State.</param>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private void Receive(TileState state) => Dispatcher.UIThread.Post(
@@ -408,7 +414,7 @@ internal sealed partial class DashboardView : DockPanel, IAsyncDisposable
             var (view, state) = ((DashboardView, TileState))argument!;
             if (!view._isClosed)
             {
-                view.Tile(state.Id)?.Show(state);
+                view.Tile(state.Id)?.Show(view._feed.State(state.Id));
             }
         },
         (this, state));

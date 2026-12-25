@@ -76,13 +76,13 @@ internal static class DatabaseFolderDialog
 
         var path = PathOf(values);
         shell.Settings.Update(settings => settings with { TransferFolder = values.Text(Folder) });
-        var started = TimeProvider.System.GetTimestamp();
+        var (started, inputs) = (TimeProvider.System.GetTimestamp(), shell.Inputs);
         var (isWritten, rows) = await shell.Work.RunAsync(
-            new($"Exporting {session.Name}", session),
+            new($"Exporting {session.Name}", session) { Loss = WorkRequest.Repeat },
             (_, token) => Task.Run(() => DatabaseFolder.ExportAsync(session, path, values.Text(Format), token), token));
         if (isWritten)
         {
-            await report.FinishAsync(new([path], rows, await Task.Run(() => SizeOf(path)), []), started);
+            await report.FinishAsync(new([path], rows, await Task.Run(() => SizeOf(path)), []), started, inputs);
         }
     }
 
@@ -131,7 +131,7 @@ internal static class DatabaseFolderDialog
         if (values.Choice<NativeSession>(Into) is { } existing)
         {
             var (succeeded, rows) = await shell.Work.RunAsync(
-                new($"Importing {Path.GetFileName(folder)}", existing),
+                new($"Importing {Path.GetFileName(folder)}", existing) { Loss = "Nothing is imported." },
                 (_, token) => Task.Run(() => DatabaseFolder.ImportAsync(existing, folder, token), token));
             if (succeeded)
             {
@@ -143,7 +143,7 @@ internal static class DatabaseFolderDialog
         }
 
         _ = await shell.Sources.OpenAsync(
-            $"Importing {Path.GetFileName(folder)}",
+            new WorkRequest($"Importing {Path.GetFileName(folder)}") { Loss = "The new database is not created." },
             token => Task.Run(() => DatabaseFolder.CreateAsync(path, folder, token), token),
             new(string.Empty, path));
     }

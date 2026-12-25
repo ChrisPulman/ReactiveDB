@@ -157,7 +157,7 @@ internal static class UndoHistory
         await shell.RefreshAsync(session);
 
         async Task<UndoOutcome?> RunAsync(UndoConflictPolicy policy) =>
-            (await shell.Work.RunAsync(new(entry.Title, session), async (_, token) => await log.UndoAsync(entry, policy, token).ConfigureAwait(false))).Result;
+            (await shell.Work.RunAsync(new(entry.Title, session) { Loss = WorkRequest.Repeat }, async (_, token) => await log.UndoAsync(entry, policy, token).ConfigureAwait(false))).Result;
     }
 
     /// <summary>Asks what happens to rows that were changed again.</summary>

@@ -39,6 +39,9 @@ internal sealed class CombineView : UserControl
     /// <summary>Names that no selected table can have.</summary>
     private readonly IReadOnlyCollection<string> _taken;
 
+    /// <summary>Whether the list is being filled again.</summary>
+    private bool _isFiltering;
+
     /// <summary>Initializes a new instance of the <see cref="CombineView"/> class.</summary>
     /// <param name="taken">Names that no selected table can have.</param>
     private CombineView(IReadOnlyCollection<string> taken) => _taken = taken;
@@ -206,7 +209,28 @@ internal sealed class CombineView : UserControl
     {
         var text = _search.Text?.Trim() ?? string.Empty;
         var current = _list.SelectedItem;
-        var hadFocus = _list.IsKeyboardFocusWithin;
+        var focused = FocusedEntry();
+
+        // The name that is being typed may no longer contain the text by which its table was found.
+        var shown = text.Length == 0 ? _entries : Matching(text, _name.IsKeyboardFocusWithin ? current : null);
+        _isFiltering = true;
+        _shown.Clear();
+        _shown.AddRange(shown);
+        _list.SelectedItem = current;
+        _isFiltering = false;
+        OnSelected();
+        if (focused is not null)
+        {
+            FocusRow(focused);
+        }
+    }
+
+    /// <summary>Lists the tables that contain a text. Their source is listed once above its first match.</summary>
+    /// <param name="text">Text.</param>
+    /// <param name="kept">Entry that is listed in any case, or null.</param>
+    /// <returns>Sources and tables.</returns>
+    private List<CombineEntry> Matching(string text, object? kept)
+    {
         var shown = new List<CombineEntry>(_entries.Count);
         CombineEntry? source = null;
         foreach (var entry in _entries)
@@ -214,22 +238,16 @@ internal sealed class CombineView : UserControl
             if (entry.Item is null)
             {
                 source = entry;
-            }
-
-            if (text.Length == 0)
-            {
-                shown.Add(entry);
                 continue;
             }
 
-            if (entry.Item is null || !entry.Matches(text))
+            if (!entry.Matches(text) && !ReferenceEquals(entry, kept))
             {
                 continue;
             }
 
             if (source is not null)
             {
-                // The source is listed once above its first match.
                 shown.Add(source);
                 source = null;
             }
@@ -237,20 +255,21 @@ internal sealed class CombineView : UserControl
             shown.Add(entry);
         }
 
-        _shown.Clear();
-        _shown.AddRange(shown);
-        _list.SelectedItem = current;
-        if (hadFocus)
-        {
-            FocusSelected();
-        }
+        return shown;
     }
 
-    /// <summary>Moves the keyboard to the selected row, which was created again.</summary>
-    private void FocusSelected()
+    /// <summary>Gets the entry whose row has the keyboard. It is not always selected, because the Tab key only moves into the list.</summary>
+    /// <returns>The entry, or null when the keyboard is somewhere else.</returns>
+    private CombineEntry? FocusedEntry() =>
+        FocusFinder.Current(_list)?.FindAncestorOfType<ListBoxItem>(true) is { } row && _list.IsVisualAncestorOf(row) ? _list.ItemFromContainer(row) as CombineEntry : null;
+
+    /// <summary>Moves the keyboard to a row, which was created again.</summary>
+    /// <param name="entry">Entry of the row. When it is no longer listed, the search box gets the keyboard.</param>
+    private void FocusRow(CombineEntry entry)
     {
+        _list.ScrollIntoView(entry);
         UpdateLayout();
-        _ = (_list.SelectedItem is { } item && _list.ContainerFromItem(item) is { } row ? row : _list).Focus(NavigationMethod.Tab);
+        _ = (_list.ContainerFromItem(entry) ?? _search).Focus(NavigationMethod.Tab);
     }
 
     /// <summary>Selects or releases the current table.</summary>
@@ -294,6 +313,12 @@ internal sealed class CombineView : UserControl
     /// <summary>Offers the name of the current table.</summary>
     private void OnSelected()
     {
+        // The list is empty for a moment while it is filled again. The input would lose the keyboard if it were disabled then.
+        if (_isFiltering)
+        {
+            return;
+        }
+
         var entry = _list.SelectedItem as CombineEntry;
         _name.Text = entry is { IsSelected: true } ? entry.Name : string.Empty;
         _name.IsEnabled = entry is { IsSelected: true };

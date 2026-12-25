@@ -127,7 +127,7 @@ internal static class DesignChange
         }
     }
 
-    /// <summary>Brings the open pages of an entry up to date. Every page of a changed entry starts again before anything is awaited.</summary>
+    /// <summary>Brings the open pages of an entry up to date. Every page starts again or closes before anything is awaited.</summary>
     /// <param name="shell">Application.</param>
     /// <param name="session">Source.</param>
     /// <param name="before">Entry before the change.</param>
@@ -148,38 +148,40 @@ internal static class DesignChange
             return;
         }
 
-        foreach (var page in pages)
-        {
-            await ReplaceAsync(shell, page, after switch
-            {
-                { Kind: CatalogKind.Schema } => page.Item! with { Schema = after.Name },
-                { } table when page.Item is { Owner: not null } part && table.IsRelation => part with { Owner = table.Name },
-                _ => after,
-            });
-        }
+        await ReplaceAsync(shell, session, pages, after);
     }
 
-    /// <summary>Closes the page of an entry that was renamed or removed. The active page of a renamed entry opens again with its new name.</summary>
+    /// <summary>Closes the pages of an entry that was renamed or removed. The active page of a renamed entry opens again with its new name.</summary>
     /// <param name="shell">Application.</param>
-    /// <param name="page">Page.</param>
+    /// <param name="session">Source.</param>
+    /// <param name="pages">Pages of the entry and of everything inside it.</param>
     /// <param name="after">Entry with its new name, or null when it was removed.</param>
     /// <returns>Completion of the change.</returns>
-    private static async Task ReplaceAsync(AppShell shell, IPage page, CatalogItem? after)
+    private static async Task ReplaceAsync(AppShell shell, IDataSession session, List<IPage> pages, CatalogItem? after)
     {
-        var section = (page as SectionPage)?.CurrentId;
-        var isActive = ReferenceEquals(shell.Pages.Current, page);
-        if (!await shell.Pages.CloseAsync(page) || !isActive || after is null || page.Session is not { } session)
+        var active = pages.Find(page => ReferenceEquals(page, shell.Pages.Current));
+        var section = (active as SectionPage)?.CurrentId;
+
+        // The question about unsaved work came before the change. Now this work could not be stored any more.
+        await shell.Pages.RemoveAllAsync(pages);
+        if (active is null || after is null)
         {
             return;
         }
 
-        if (after.IsRelation)
+        var shown = after switch
         {
-            _ = shell.OpenTable(session, after, section);
+            { Kind: CatalogKind.Schema } => active.Subject! with { Schema = after.Name },
+            { IsRelation: true } when active.Subject is { Owner: not null } part => part with { Owner = after.Name },
+            _ => after,
+        };
+        if (shown.IsRelation)
+        {
+            _ = shell.OpenTable(session, shown, section);
         }
         else
         {
-            await shell.OpenAsync(session, after);
+            await shell.OpenAsync(session, shown);
         }
     }
 
@@ -230,7 +232,7 @@ internal static class DesignChange
         var found = new List<IPage>();
         foreach (var page in shell.Pages.Items)
         {
-            if (ReferenceEquals(page.Session, session) && page.Item is { } shown && (IsInside(shown, item) || DesignCatalog.IsSame(shown, item)))
+            if (ReferenceEquals(page.Session, session) && page.Subject is { } shown && (IsInside(shown, item) || DesignCatalog.IsSame(shown, item)))
             {
                 found.Add(page);
             }

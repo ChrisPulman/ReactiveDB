@@ -182,6 +182,7 @@ internal sealed class BucketDialog(AppShell shell, WebTransfers transfers)
 
                 var values = place.Values;
                 folder = await Task.Run(() => Prepare(values, files), token);
+                token.ThrowIfCancellationRequested();
             },
             new() { IsWide = true, Start = view.Start, Extra = [back] });
         if (accepted)
@@ -231,12 +232,13 @@ internal sealed class BucketDialog(AppShell shell, WebTransfers transfers)
     private async Task<IReadOnlyList<string>> DownloadAsync(BucketAddress place, IReadOnlyList<BucketFile> files, string folder)
     {
         await using var download = new BucketDownload(place, files, folder);
+        var inputs = shell.Inputs;
         var (succeeded, _) = await shell.Work.RunAsync(new($"Downloading {StatusText.Count(files.Count, FileNoun)} to {Path.GetFileName(folder)}"), async (progress, token) =>
         {
             await download.RunAsync(progress, token).ConfigureAwait(false);
             return true;
         });
-        if (!succeeded || !await transfers.StaysOpenAsync() || !await AcceptAsync(download, files.Count))
+        if (!succeeded || !await shell.StaysOpenAsync() || !await AcceptAsync(download, files.Count, shell.Interrupts(inputs)))
         {
             return [];
         }
@@ -248,8 +250,9 @@ internal sealed class BucketDialog(AppShell shell, WebTransfers transfers)
     /// <summary>Asks whether an incomplete selection is opened.</summary>
     /// <param name="download">Finished download.</param>
     /// <param name="count">Number of chosen files.</param>
+    /// <param name="isLate">Whether the user has continued with something else since the download started.</param>
     /// <returns>Whether the complete files are kept.</returns>
-    private async Task<bool> AcceptAsync(BucketDownload download, int count)
+    private async Task<bool> AcceptAsync(BucketDownload download, int count, bool isLate)
     {
         var failures = download.Failures;
         if (failures.Count == 0)
@@ -260,7 +263,8 @@ internal sealed class BucketDialog(AppShell shell, WebTransfers transfers)
         var keeps = await shell.Dialogs.ConfirmAsync(
             $"{failures.Count:N0} of {StatusText.Count(count, FileNoun)} could not be downloaded",
             $"{Describe(failures)}\n\nCancel removes the files that have arrived.",
-            download.Count == 1 ? "Open the other file" : $"Open the other {download.Count:N0} files");
+            download.Count == 1 ? "Open the other file" : $"Open the other {download.Count:N0} files",
+            isLate: isLate);
         if (!keeps)
         {
             shell.Work.Report("The download was not kept");

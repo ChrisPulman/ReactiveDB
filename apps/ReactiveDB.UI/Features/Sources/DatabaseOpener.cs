@@ -43,7 +43,8 @@ internal sealed class DatabaseOpener(AppShell shell, SourceMemory memory)
     /// <returns>The source, or null when it was not opened.</returns>
     internal async Task<IDataSession?> OpenAsync(string path, bool isReadOnly, bool asksAgain = false)
     {
-        if (await ReadAsync(path, OptionsFor(path, isReadOnly, asksAgain)) is not { } session)
+        var inputs = shell.Inputs;
+        if (await ReadAsync(path, OptionsFor(path, isReadOnly, asksAgain), inputs) is not { } session)
         {
             return null;
         }
@@ -53,7 +54,7 @@ internal sealed class DatabaseOpener(AppShell shell, SourceMemory memory)
             session.WorkingFolder = folder.Length == 0 ? null : folder;
         }
 
-        await shell.Sources.AddAsync(session, session.IsCopy ? null : new(string.Empty, path, Extra: session.IsReadOnly ? RecentSource.ReadOnly : string.Empty));
+        await shell.Sources.AddAsync(session, session.IsCopy ? null : new(string.Empty, path, Extra: session.IsReadOnly ? RecentSource.ReadOnly : string.Empty), inputs);
         if (Remarks(session) is { Length: > 0 } remarks)
         {
             shell.Work.Report(remarks);
@@ -64,18 +65,20 @@ internal sealed class DatabaseOpener(AppShell shell, SourceMemory memory)
 
     /// <summary>Opens a database that another source attaches.</summary>
     /// <param name="path">Full path.</param>
+    /// <param name="inputs">Number of keys and clicks when the user asked for it.</param>
     /// <returns>The open database, or null.</returns>
-    internal async Task<NativeStore?> ReadAsync(string path) => (await ReadAsync(path, OptionsFor(path, false, false)))?.Store;
+    internal async Task<NativeStore?> ReadAsync(string path, long inputs) => (await ReadAsync(path, OptionsFor(path, false, false), inputs))?.Store;
 
     /// <summary>Opens a database and recognizes problems that the user can solve.</summary>
     /// <param name="open">Opens the database.</param>
     /// <param name="path">Full path.</param>
+    /// <param name="cancellationToken">Whether the user has given up.</param>
     /// <returns>The outcome.</returns>
-    private static async Task<OpenAttempt> AttemptAsync(Func<Task<NativeSession>> open, string path)
+    private static async Task<OpenAttempt> AttemptAsync(Func<Task<NativeSession>> open, string path, CancellationToken cancellationToken)
     {
         try
         {
-            return new(await open().ConfigureAwait(false));
+            return new(await SourceList.AcceptAsync(await open().ConfigureAwait(false), cancellationToken).ConfigureAwait(false));
         }
         catch (IOException) when (DatabaseFiles.IsLocked(path))
         {
@@ -121,12 +124,13 @@ internal sealed class DatabaseOpener(AppShell shell, SourceMemory memory)
     /// <summary>Opens a database after asking about its size, and offers ways to continue when that fails.</summary>
     /// <param name="path">Full path.</param>
     /// <param name="options">How to open it.</param>
+    /// <param name="inputs">Number of keys and clicks when the user asked for it. A question that comes while the user types must not take the next key.</param>
     /// <returns>The open database, which is not shown yet, or null.</returns>
-    private async Task<NativeSession?> ReadAsync(string path, NativeOpenOptions options)
+    private async Task<NativeSession?> ReadAsync(string path, NativeOpenOptions options, long inputs)
     {
         var name = Path.GetFileName(path);
         var estimate = await Task.Run(() => OpenEstimate.For(path));
-        if (estimate.IsRisky && !await AcceptsMemoryAsync(name, estimate))
+        if (estimate.IsRisky && !await AcceptsMemoryAsync(name, estimate, shell.Interrupts(inputs)))
         {
             return null;
         }
@@ -137,16 +141,17 @@ internal sealed class DatabaseOpener(AppShell shell, SourceMemory memory)
             var (succeeded, attempt) = await shell.Work.RunAsync(new($"Opening {name}"), (progress, token) =>
             {
                 progress.Report(new($"Reading {size}"));
-                return AttemptAsync(() => SourceFactory.OpenDatabaseAsync(path, options, token), path);
+                return AttemptAsync(() => SourceFactory.OpenDatabaseAsync(path, options, token), path, token);
             });
             if (!succeeded || attempt is not { Session: null })
             {
                 return attempt?.Session;
             }
 
+            var isLate = shell.Interrupts(inputs);
             switch (attempt.Problem)
             {
-                case OpenProblem.InUse when await AskInUseAsync(path, name) is { } copies:
+                case OpenProblem.InUse when await AskInUseAsync(path, name, isLate) is { } copies:
                 {
                     if (copies)
                     {
@@ -156,12 +161,12 @@ internal sealed class DatabaseOpener(AppShell shell, SourceMemory memory)
                     break;
                 }
 
-                case OpenProblem.Protected when await AskProtectedAsync(path, name):
+                case OpenProblem.Protected when await AskProtectedAsync(path, name, isLate):
                 {
                     return await OpenCopyAsync(path, name, options);
                 }
 
-                case OpenProblem.Damaged when await RecoveryDialog.AskAsync(shell, path, attempt.Reason):
+                case OpenProblem.Damaged when await RecoveryDialog.AskAsync(shell, path, attempt.Reason, isLate):
                 {
                     break;
                 }
@@ -171,6 +176,9 @@ internal sealed class DatabaseOpener(AppShell shell, SourceMemory memory)
                     return null;
                 }
             }
+
+            // The user has just answered.
+            inputs = shell.Inputs;
         }
     }
 
@@ -185,13 +193,14 @@ internal sealed class DatabaseOpener(AppShell shell, SourceMemory memory)
     /// <summary>Asks before a database could exhaust the memory.</summary>
     /// <param name="name">File name.</param>
     /// <param name="estimate">Needed memory.</param>
+    /// <param name="isLate">Whether the user has continued with something else.</param>
     /// <returns>Whether to open it.</returns>
-    private Task<bool> AcceptsMemoryAsync(string name, OpenEstimate estimate)
+    private Task<bool> AcceptsMemoryAsync(string name, OpenEstimate estimate, bool isLate)
     {
         var text = $"A ReactiveDB database is read into memory completely. {name} has {StatusText.Size(estimate.FileBytes + estimate.LogBytes)} on the disk. "
             + $"It needs about {StatusText.Size(estimate.PeakBytes)} while it opens and about {StatusText.Size(estimate.SteadyBytes)} afterwards. "
             + $"This computer has {StatusText.Size(estimate.AvailableBytes)} of free memory. Other programs can become slow, or opening can fail.";
-        return shell.Dialogs.ConfirmAsync($"{name} needs a lot of memory", text, "Open anyway");
+        return shell.Dialogs.ConfirmAsync($"{name} needs a lot of memory", text, "Open anyway", isLate: isLate);
     }
 
     /// <summary>Finds the source that opened a database by attaching it.</summary>
@@ -221,8 +230,9 @@ internal sealed class DatabaseOpener(AppShell shell, SourceMemory memory)
     /// <summary>Asks how to continue when another program has the database open.</summary>
     /// <param name="path">Full path.</param>
     /// <param name="name">File name.</param>
+    /// <param name="isLate">Whether the user has continued with something else.</param>
     /// <returns>Whether to open a copy, false to try again, or null to stop.</returns>
-    private async Task<bool?> AskInUseAsync(string path, string name)
+    private async Task<bool?> AskInUseAsync(string path, string name, bool isLate)
     {
         var owner = "Another program has it open, and only one program can use a ReactiveDB database at a time.";
         if (AttachmentOf(path) is ({ } session, { } attachment))
@@ -238,20 +248,23 @@ internal sealed class DatabaseOpener(AppShell shell, SourceMemory memory)
             [
                 new("Open a private copy", "Shows the database as it is now. The copy is read-only and is removed when you close it.", true),
                 new("Try again", "Choose this after you closed the database in the other program.", false),
-            ]);
+            ],
+            isLate: isLate);
         return answer?.Value as bool?;
     }
 
     /// <summary>Offers a copy of a database in a place where this program may not write.</summary>
     /// <param name="path">Full path.</param>
     /// <param name="name">File name.</param>
+    /// <param name="isLate">Whether the user has continued with something else.</param>
     /// <returns>Whether the user wants the copy.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private Task<bool> AskProtectedAsync(string path, string name) => shell.Dialogs.ConfirmAsync(
+    private Task<bool> AskProtectedAsync(string path, string name, bool isLate) => shell.Dialogs.ConfirmAsync(
         $"{name} cannot be opened in its folder",
         $"ReactiveDB has to write beside a database while it is open, and it is not allowed to write in {Path.GetDirectoryName(path)}."
             + " A private copy shows the same data. The copy is read-only and is removed when you close it.",
-        "Open a private copy");
+        "Open a private copy",
+        isLate: isLate);
 
     /// <summary>Opens a private copy of a database that cannot be opened itself.</summary>
     /// <param name="path">Full path.</param>
@@ -260,12 +273,13 @@ internal sealed class DatabaseOpener(AppShell shell, SourceMemory memory)
     /// <returns>The open copy, or null.</returns>
     private async Task<NativeSession?> OpenCopyAsync(string path, string name, NativeOpenOptions options)
     {
+        var inputs = shell.Inputs;
         var (_, attempt) = await shell.Work.RunAsync(
             new($"Copying and opening {name}"),
-            (_, token) => AttemptAsync(() => DatabaseRecovery.OpenCopyAsync(path, options.AskKey, token), string.Empty));
+            (_, token) => AttemptAsync(() => DatabaseRecovery.OpenCopyAsync(path, options.AskKey, token), string.Empty, token));
         if (attempt is { Session: null, Problem: OpenProblem.Damaged })
         {
-            _ = await RecoveryDialog.AskAsync(shell, path, attempt.Reason);
+            _ = await RecoveryDialog.AskAsync(shell, path, attempt.Reason, shell.Interrupts(inputs));
         }
 
         return attempt?.Session;

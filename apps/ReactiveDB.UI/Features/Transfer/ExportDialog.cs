@@ -29,6 +29,9 @@ internal static class ExportDialog
     /// <summary>Value of the scope that keeps only received rows.</summary>
     private const string Received = "received";
 
+    /// <summary>What is lost when an export stops.</summary>
+    private const string Loss = "No file is written.";
+
     /// <summary>Exports the rows of the active page, or a table or view.</summary>
     /// <param name="target">Rows to export.</param>
     /// <param name="report">Tells what was written.</param>
@@ -80,7 +83,7 @@ internal static class ExportDialog
             var rows = await OpenAsync(offer, isReceived, token).ConfigureAwait(false);
             return columns.Count == 0 || Matches(rows.Names, columns) ? rows : rows.Select(columns);
         },]);
-        await SaveAsync(report, shell, offer.Name, [file], values);
+        await SaveAsync(report, shell, new($"Exporting {offer.Name}") { Uses = offer.Session, Loss = Loss }, [file], values);
     }
 
     /// <summary>Exports several tables, either to one file or to a folder.</summary>
@@ -131,7 +134,7 @@ internal static class ExportDialog
         var files = paths.Length == 1 && names.Count != 1
             ? [new ExportFile(paths[0], tables)]
             : Array.ConvertAll([.. Enumerable.Range(0, paths.Length)], index => new ExportFile(paths[index], [tables[index]]));
-        await SaveAsync(report, shell, StatusText.Count(names.Count, "table"), files, values);
+        await SaveAsync(report, shell, new($"Exporting {StatusText.Count(names.Count, "table")}") { Uses = session, Loss = Loss }, files, values);
 
         string[] FilesOf(FormValues current)
         {
@@ -339,22 +342,22 @@ internal static class ExportDialog
     /// <summary>Writes the files in the background and tells where they are.</summary>
     /// <param name="report">Tells what was written.</param>
     /// <param name="shell">Application.</param>
-    /// <param name="name">Name of the rows.</param>
+    /// <param name="request">Description and source of the rows.</param>
     /// <param name="files">Files.</param>
     /// <param name="values">Values of the form.</param>
     /// <returns>Completion of the export.</returns>
-    private static async Task SaveAsync(FilesReport report, AppShell shell, string name, ExportFile[] files, FormValues values)
+    private static async Task SaveAsync(FilesReport report, AppShell shell, WorkRequest request, ExportFile[] files, FormValues values)
     {
         var folder = Path.GetDirectoryName(files[0].Path) ?? string.Empty;
         shell.Settings.Update(settings => settings with { TransferFolder = folder });
-        var started = TimeProvider.System.GetTimestamp();
+        var (started, inputs) = (TimeProvider.System.GetTimestamp(), shell.Inputs);
         var (format, options, replaces) = (ExportForm.FormatOf(values), ExportForm.OptionsOf(values), values.Flag(ExportForm.Replace));
         var (succeeded, result) = await shell.Work.RunAsync(
-            new($"Exporting {name}"),
+            request,
             (progress, token) => Task.Run(() => ExportRun.SaveAsync(format, options, files, replaces, progress, token), token));
         if (succeeded && result is not null)
         {
-            await report.FinishAsync(result, started);
+            await report.FinishAsync(result, started, inputs);
         }
     }
 }

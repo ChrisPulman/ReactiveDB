@@ -27,7 +27,7 @@ internal static class FormDialog
         view = form;
         form.Corrected = shell.Dialogs.ClearFailure;
         FormValues? values = null;
-        var options = new DialogOptions { IsWide = spec.IsWide, IsDanger = spec.IsDanger, Start = spec.Start.Length == 0 ? null : () => form.Focus(spec.Start) };
+        var options = new DialogOptions { IsWide = spec.IsWide, IsDanger = spec.IsDanger, Loss = spec.Loss, Start = spec.Start.Length == 0 ? null : () => form.Focus(spec.Start) };
         var done = await shell.Dialogs.ShowAsync(
             spec.Title,
             form,

@@ -62,7 +62,7 @@ internal sealed class WebDialog(AppShell shell, WebTransfers transfers)
             return succeeded;
         });
         _latest = isComplete ? null : values;
-        if (isComplete && await transfers.StaysOpenAsync())
+        if (isComplete && await shell.StaysOpenAsync())
         {
             _ = await shell.Sources.OpenPathAsync(path);
         }

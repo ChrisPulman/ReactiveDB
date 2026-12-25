@@ -384,9 +384,11 @@ internal sealed class ProfileView : DockPanel, IDisposable
             return;
         }
 
-        // Every other calculation stops this one, so the list stays the same.
-        _columns[index] = (await Task.Run(() => ProfileReader.ReadColumnAsync(target, index, progress, token), token)).Refine(column);
-        _list.SelectedIndex = index;
+        // Every other calculation stops this one, so the list stays the same. Another column can be selected in the meantime.
+        var complete = (await Task.Run(() => ProfileReader.ReadColumnAsync(target, index, progress, token), token)).Refine(column);
+        var selected = _list.SelectedIndex;
+        _columns[index] = complete;
+        _list.SelectedIndex = selected;
 
         _work.Text = Limit(target);
     });

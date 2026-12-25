@@ -31,6 +31,9 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
     /// <summary>Opacity of earlier results while a script runs that has returned nothing yet.</summary>
     private const double EarlierOpacity = 0.45;
 
+    /// <summary>Status after a script was stopped before it started.</summary>
+    private const string NotStarted = "Not started";
+
     /// <summary>Space around the status.</summary>
     private static readonly Thickness StatusMargin = new(12, 5);
 
@@ -76,8 +79,11 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
     /// <summary>End of other work in the execution scope, which runs one thing at a time.</summary>
     private Task _using = Task.CompletedTask;
 
-    /// <summary>Whether the user is asked about a script that did not start yet.</summary>
-    private bool _isPreparing;
+    /// <summary>Stops a script that did not start yet, or null while none is prepared.</summary>
+    private CancellationTokenSource? _stopping;
+
+    /// <summary>Repetition that makes room for a script of the user. Its outcome is not shown.</summary>
+    private QueryRun? _replaced;
 
     /// <summary>Whether the database changed while a query was running.</summary>
     private bool _changed;
@@ -161,6 +167,12 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
     /// <summary>Gets a value indicating whether the application uses the execution scope for something else than a script.</summary>
     internal bool IsBusy => !_using.IsCompleted;
 
+    /// <summary>Gets a value indicating whether a script runs or is prepared, so that it can be canceled.</summary>
+    internal bool CanCancel => _stopping is not null || Current is { Phase.Value: RunPhase.Running };
+
+    /// <summary>Gets a value indicating whether the script that is prepared will not start any more, so that no question about it is of use.</summary>
+    internal bool IsStopping => IsClosed || _stopping is { IsCancellationRequested: true };
+
     /// <summary>Gets a value indicating whether the latest script is a text of the editor and not a statement of the application.</summary>
     internal bool IsWritten => _script.Origin >= 0;
 
@@ -193,6 +205,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
         await _ending.CancelAsync().ConfigureAwait(false);
         await _using.ConfigureAwait(false);
+        _stopping?.Dispose();
         if (_shown is not null && !ReferenceEquals(_shown, Current))
         {
             await _shown.DisposeAsync().ConfigureAwait(false);
@@ -236,7 +249,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
     /// <summary>Runs the whole script, whatever is selected.</summary>
     internal void RunAll() => _ = RunAsync(new(Sql, 0), null);
 
-    /// <summary>Runs the selection, or the whole script. A running query is left to finish or be canceled first.</summary>
+    /// <summary>Runs the selection, or the whole script. A running query is left to finish or be canceled first, but a repetition makes room.</summary>
     internal void Run()
     {
         var (buffer, selection) = (Editor.Buffer, Editor.Buffer.Selection);
@@ -263,12 +276,13 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
 
     /// <summary>Runs one statement of the application in the scope of this editor without changing the displayed results.</summary>
     /// <param name="sql">Statement, such as the selection of a schema.</param>
+    /// <param name="waits">Whether a running script is awaited instead of refusing the statement.</param>
     /// <returns>The first value of the first row, or the reason why there is none.</returns>
-    internal async Task<QueryAnswer> AskAsync(string sql)
+    internal async Task<QueryAnswer> AskAsync(string sql, bool waits = false)
     {
         try
         {
-            return await UseAsync((channel, token) => QueryAnswer.ReadAsync(channel, sql, token));
+            return await UseAsync((channel, token) => QueryAnswer.ReadAsync(channel, sql, token), waits);
         }
         catch (InputException error)
         {
@@ -279,19 +293,22 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
     /// <summary>Uses the execution scope of this editor on a worker thread. Scripts wait for the end of the work.</summary>
     /// <typeparam name="T">Result of the work.</typeparam>
     /// <param name="work">Work, which stops when the editor closes.</param>
+    /// <param name="waits">Whether the work follows a running script. The scope is reserved at once, so that no later script or repetition comes first.</param>
     /// <returns>The result.</returns>
     /// <exception cref="InputException">The editor runs a script or was closed.</exception>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal Task<T> UseAsync<T>(Func<IQueryChannel, CancellationToken, Task<T>> work) => Dispatcher.UIThread.InvokeAsync(async () =>
+    internal Task<T> UseAsync<T>(Func<IQueryChannel, CancellationToken, Task<T>> work, bool waits = false) => Dispatcher.UIThread.InvokeAsync(async () =>
     {
+        const string closed = "The editor was closed.";
         while (IsBusy)
         {
             await _using;
         }
 
-        if (IsClosed || Current is { Phase.Value: RunPhase.Running })
+        var running = !IsClosed && Current is { Phase.Value: RunPhase.Running } run ? run.Completion : Task.CompletedTask;
+        if (IsClosed || (!waits && !running.IsCompleted))
         {
-            throw new InputException(IsClosed ? "The editor was closed." : "Wait until the running query is finished.");
+            throw new InputException(IsClosed ? closed : "Wait until the running query is finished.");
         }
 
         var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -309,6 +326,13 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         {
             try
             {
+                // Closing waits for this work before it cancels the script.
+                await running.WaitAsync(_ending.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                if (IsClosed)
+                {
+                    throw new InputException(closed);
+                }
+
                 return await work(Channel, _ending.Token).ConfigureAwait(false);
             }
             finally
@@ -327,17 +351,23 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void ShowFind(bool replace) => _code.ShowFind(replace);
 
-    /// <summary>Requests cancellation and says so at once.</summary>
+    /// <summary>Requests cancellation and says so at once. A script that did not start yet is not started any more.</summary>
     internal void Cancel()
     {
-        if (Current is not { Phase.Value: RunPhase.Running } run)
+        if (!CanCancel)
         {
             return;
         }
 
-        _changed = false;
-        run.Cancel();
         _status.Text = "Canceling…";
+        if (_stopping is not null)
+        {
+            _ = _stopping.CancelAsync();
+            return;
+        }
+
+        _changed = false;
+        Current!.Cancel();
     }
 
     /// <summary>Shows a first text, which counts as saved.</summary>
@@ -375,7 +405,24 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
     /// <returns>Completion of the start.</returns>
     private async Task RunAsync(QueryScript script, string? part)
     {
-        if (IsClosed || _isPreparing || string.IsNullOrWhiteSpace(script.Sql) || Current is { Phase.Value: RunPhase.Running })
+        if (IsClosed || string.IsNullOrWhiteSpace(script.Sql))
+        {
+            return;
+        }
+
+        if (_stopping is not null)
+        {
+            _status.Text = IsStopping ? "The earlier script is still being stopped. Try again in a moment." : "Another script is about to start. Press Esc to stop it, then try again.";
+            return;
+        }
+
+        if (Current is { Completion.IsCompleted: true } ended)
+        {
+            // The key can come before the outcome of a script that has just ended is shown, and both must not get lost.
+            _ = EndAsync(ended);
+        }
+
+        if (Bar.IsRunning && !_repeating)
         {
             return;
         }
@@ -402,8 +449,10 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
     /// <returns>The script to run, or null when it must not run.</returns>
     private async Task<QueryScript?> PrepareAsync(QueryScript script)
     {
-        const string stopped = "Not started";
-        _isPreparing = true;
+        using var stopping = new CancellationTokenSource();
+        var token = stopping.Token;
+        _stopping = stopping;
+        Bar.SetPreparing(true);
         try
         {
             var preparing = _actions.Prepare?.Invoke(this, script) ?? Task.FromResult<QueryScript?>(script);
@@ -413,22 +462,50 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
             }
 
             var ready = await preparing;
-            while (IsBusy)
+            if (ready is not null && !stopping.IsCancellationRequested)
             {
-                await _using;
+                await MakeRoomAsync(token);
             }
 
-            _status.Text = ready is null ? stopped : _status.Text;
+            ready = stopping.IsCancellationRequested ? null : ready;
+            _status.Text = ready is null ? NotStarted : _status.Text;
             return ready;
         }
         catch (Exception error)
         {
-            _status.Text = $"{stopped}. {ErrorText.For(error)}";
+            _status.Text = $"{NotStarted}. {ErrorText.For(error)}";
             return null;
         }
         finally
         {
-            _isPreparing = false;
+            _stopping = null;
+            Bar.SetPreparing(false);
+            if (stopping.IsCancellationRequested)
+            {
+                KeepKeyboard();
+            }
+        }
+    }
+
+    /// <summary>Stops a repetition and waits for other work, so that a script of the user can start.</summary>
+    /// <param name="token">Ends the wait.</param>
+    /// <returns>Completion when the execution scope is free, or the wait was canceled.</returns>
+    private async Task MakeRoomAsync(CancellationToken token)
+    {
+        const ConfigureAwaitOptions quiet = ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing;
+        if (!IsClosed && Current is { Phase.Value: RunPhase.Running } repetition)
+        {
+            // The query repeats later when the script does not start after all.
+            _changed = true;
+            _replaced = repetition;
+            repetition.Cancel();
+            await repetition.Completion.WaitAsync(token).ConfigureAwait(quiet);
+        }
+
+        while (IsBusy && !token.IsCancellationRequested)
+        {
+            _status.Text = "Waiting for other work of this editor…";
+            await _using.WaitAsync(token).ConfigureAwait(quiet);
         }
     }
 
@@ -446,12 +523,13 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         var limit = repeating && RowLimit is 0 or > MaximumLiveRows ? MaximumLiveRows : RowLimit;
         var run = new QueryRun(Channel, script.Sent, new(limit, script.Parameters), _actions.Storage?.Invoke(), script.Track);
         Current = run;
+        _replaced = null;
         _script = script;
         _repeating = repeating;
         _changed = false;
         Mark(script);
-        Bar.SetRunning(true);
-        Transaction.View.IsEnabled = false;
+        Bar.SetRunning(true, repeating);
+        Transaction.View.IsEnabled = repeating && Transaction.View.IsEnabled;
         KeepKeyboard();
         ShowProgress();
         _timer.Start();
@@ -490,7 +568,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
             return;
         }
 
-        if (_isPreparing || IsBusy || Bar.IsRunning)
+        if (_stopping is not null || IsBusy || Bar.IsRunning)
         {
             _changed = true;
             return;
@@ -514,13 +592,39 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
     private async Task FinishAsync(QueryRun run)
     {
         await run.Completion;
-        if (IsClosed || !ReferenceEquals(run, Current))
+        await EndAsync(run);
+    }
+
+    /// <summary>Shows the outcome of an execution once.</summary>
+    /// <param name="run">Execution that has ended.</param>
+    /// <returns>Completion of the update.</returns>
+    private async Task EndAsync(QueryRun run)
+    {
+        if (IsClosed || !Bar.IsRunning || !ReferenceEquals(run, Current))
         {
             return;
         }
 
         _timer.Stop();
         Bar.SetRunning(false);
+        if (ReferenceEquals(run, _replaced))
+        {
+            _replaced = null;
+            _status.Text = _stopping is null ? NotStarted : _status.Text;
+        }
+        else
+        {
+            await ShowFinishedAsync(run);
+        }
+
+        RepeatChanged();
+    }
+
+    /// <summary>Shows the outcome of a script.</summary>
+    /// <param name="run">Finished execution.</param>
+    /// <returns>Completion of the update.</returns>
+    private async Task ShowFinishedAsync(QueryRun run)
+    {
         ShowTransaction(run);
         KeepKeyboard();
         ShowOutcomes(run);
@@ -540,8 +644,6 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         {
             CatalogChanged?.Invoke();
         }
-
-        RepeatChanged();
     }
 
     /// <summary>Shows whether changes wait for a commit.</summary>
@@ -667,7 +769,8 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
             Results.Opacity = EarlierOpacity;
         }
 
-        _status.Text = RunText.Progress(run, _part);
+        // While the next script is prepared, the status belongs to it and not to a repetition.
+        _status.Text = _stopping is null ? RunText.Progress(run, _part) : _status.Text;
     }
 
     /// <summary>Attaches or extends the displayed results, and releases the ones they replace.</summary>

@@ -39,8 +39,12 @@ internal sealed class SearchList : UserControl
         _choose = choose;
     }
 
-    /// <summary>Gets the selected item, or null.</summary>
-    internal object? Selected => _list.SelectedItem;
+    /// <summary>Gets or sets the selected item, or null.</summary>
+    internal object? Selected
+    {
+        get => _list.SelectedItem;
+        set => _list.SelectedItem = value;
+    }
 
     /// <summary>Creates the list.</summary>
     /// <param name="hint">Text of the empty search.</param>

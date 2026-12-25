@@ -45,6 +45,9 @@ internal sealed class CompletionPopup
     /// <summary>Uses a proposal.</summary>
     private readonly Action<CompletionItem> _accept;
 
+    /// <summary>Whether the user has moved the selection.</summary>
+    private bool _isMoved;
+
     /// <summary>Initializes a new instance of the <see cref="CompletionPopup"/> class.</summary>
     /// <param name="owner">Editor.</param>
     /// <param name="accept">Uses a proposal.</param>
@@ -95,8 +98,11 @@ internal sealed class CompletionPopup
     /// <summary>Shows proposals.</summary>
     /// <param name="proposals">Proposals.</param>
     /// <param name="area">Place of the replaced letters in the editor.</param>
-    internal void Show(CompletionList proposals, in Rect area)
+    /// <param name="keepsChoice">Whether a proposal that the user has moved to stays selected.</param>
+    internal void Show(CompletionList proposals, in Rect area, bool keepsChoice = false)
     {
+        var chosen = keepsChoice && _isMoved && IsOpen ? Find(proposals.Items, Selected) : -1;
+        _isMoved = chosen >= 0;
         Proposals = proposals;
         if (proposals.Items.Count == 0)
         {
@@ -105,10 +111,10 @@ internal sealed class CompletionPopup
         }
 
         _list.ItemsSource = proposals.Items;
-        _list.SelectedIndex = proposals.IsOptional ? -1 : 0;
+        _list.SelectedIndex = Math.Max(chosen, proposals.IsOptional ? -1 : 0);
         _popup.PlacementRect = area;
         _popup.IsOpen = true;
-        _list.ScrollIntoView(0);
+        _list.ScrollIntoView(Math.Max(chosen, 0));
     }
 
     /// <summary>Hides the proposals.</summary>
@@ -153,6 +159,23 @@ internal sealed class CompletionPopup
         return key is Key.Tab or Key.Enter && Accept();
     }
 
+    /// <summary>Finds a proposal of an earlier list.</summary>
+    /// <param name="items">Proposals.</param>
+    /// <param name="wanted">Earlier proposal, or null.</param>
+    /// <returns>Its position, or -1.</returns>
+    private static int Find(IReadOnlyList<CompletionItem> items, CompletionItem? wanted)
+    {
+        for (var index = 0; index < items.Count; index++)
+        {
+            if (items[index].Kind == wanted?.Kind && items[index].Text == wanted.Text)
+            {
+                return index;
+            }
+        }
+
+        return -1;
+    }
+
     /// <summary>Selects the icon of a kind.</summary>
     /// <param name="kind">Kind.</param>
     /// <returns>Shape and color.</returns>
@@ -191,6 +214,8 @@ internal sealed class CompletionPopup
     {
         var count = Proposals.Items.Count;
         var next = _list.SelectedIndex + (_list.SelectedIndex < 0 && rows < 0 ? rows + 1 : rows);
+
+        _isMoved = true;
 
         // Only a single step passes the end, so that Page down stops at the last proposal.
         _list.SelectedIndex = Math.Abs(rows) == 1 ? (next + count) % count : Math.Clamp(next, 0, count - 1);

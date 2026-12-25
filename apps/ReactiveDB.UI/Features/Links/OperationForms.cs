@@ -95,7 +95,7 @@ internal static class OperationForms
     /// <returns>Completion of the dialog.</returns>
     internal static async Task TestAsync(ShareScope scope, SharedOperation operation)
     {
-        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var (started, inputs) = (System.Diagnostics.Stopwatch.GetTimestamp(), scope.Shell.Inputs);
         var session = scope.Database.Session;
         if (operation.IsCommand)
         {
@@ -104,7 +104,8 @@ internal static class OperationForms
             {
                 await scope.Shell.Dialogs.MessageAsync(
                     $"{operation.Name} works",
-                    $"It would change {StatusText.Rows(affected)}. The test took {StatusText.Duration(System.Diagnostics.Stopwatch.GetElapsedTime(started))} and was undone, so nothing has changed.");
+                    $"It would change {StatusText.Rows(affected)}. The test took {StatusText.Duration(System.Diagnostics.Stopwatch.GetElapsedTime(started))} and was undone, so nothing has changed.",
+                    scope.Shell.Interrupts(inputs));
             }
 
             return;

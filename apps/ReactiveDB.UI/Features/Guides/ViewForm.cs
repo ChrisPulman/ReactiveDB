@@ -33,6 +33,7 @@ internal static class ViewForm
         {
             Session = source.Session,
             Sql = Write,
+            Loss = State.WorkRequest.Repeat,
             Submit = (values, _, token) => source.Session.ExecuteAsync(Write(values), token).AsTask(),
         };
         if (await FormDialog.ShowAsync(shell, spec) is not { } result)

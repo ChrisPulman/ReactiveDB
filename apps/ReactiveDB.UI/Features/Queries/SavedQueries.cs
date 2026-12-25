@@ -50,10 +50,14 @@ internal sealed class SavedQueries(AppShell shell, QueryPages pages, StoredList<
             return;
         }
 
-        page.Stored = named;
-        page.File = null;
-        page.Title.Value = page.Title.Value with { Text = named.Name };
-        page.MarkSaved(version);
+        if (!page.IsClosed)
+        {
+            page.Stored = named;
+            page.File = null;
+            page.Title.Value = page.Title.Value with { Text = named.Name };
+            page.MarkSaved(version);
+        }
+
         shell.Work.Report($"Saved the query {named.Path}.");
     }
 
@@ -86,7 +90,7 @@ internal sealed class SavedQueries(AppShell shell, QueryPages pages, StoredList<
     /// <returns>Completion of the start.</returns>
     internal async Task RunAsync(SavedQuery query, IDataSession? session)
     {
-        if (await OpenAsync(query, session) is { } page && page.Query.Current is not { Phase.Value: State.RunPhase.Running })
+        if (await OpenAsync(query, session) is { } page)
         {
             page.Query.RunAll();
         }

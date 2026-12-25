@@ -138,6 +138,12 @@ internal sealed class FormView : UserControl, IDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void Refresh() => Schedule();
 
+    /// <summary>Offers other values in a field. All other fields stay as they are.</summary>
+    /// <param name="id">Field.</param>
+    /// <param name="choices">Offered values.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Offer(string id, IReadOnlyList<FormChoice> choices) => _inputs.Find(input => input.Field.Id == id)?.Offer(choices);
+
     /// <summary>Reads the offered values again after the data has changed. The chosen values stay.</summary>
     internal void Reload()
     {

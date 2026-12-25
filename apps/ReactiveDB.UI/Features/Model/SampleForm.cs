@@ -102,7 +102,7 @@ internal sealed class SampleForm : IDisposable
 
         using var form = new SampleForm(table, GridPanel.Create(shell.Work.Report));
         long stored = 0;
-        var options = new DialogOptions { IsWide = true, Ready = form._ready, Start = form.Start };
+        var options = new DialogOptions { IsWide = true, Ready = form._ready, Start = form.Start, Loss = WorkRequest.Repeat };
         var isDone = await shell.Dialogs.ShowAsync(
             $"Fill {item.Name} with sample data",
             form.CreateBody(),

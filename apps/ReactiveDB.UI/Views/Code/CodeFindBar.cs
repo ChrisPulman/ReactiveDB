@@ -76,6 +76,9 @@ internal sealed class CodeFindBar : UserControl, IDisposable
     /// <summary>Stops the present search.</summary>
     private CancellationTokenSource? _searching;
 
+    /// <summary>Present or latest search with what it looks for, so that keys that are pressed during it share it.</summary>
+    private (CodeSearch? Search, int Version, Task<bool> Found) _latest = (null, -1, Task.FromResult(false));
+
     /// <summary>Initializes a new instance of the <see cref="CodeFindBar"/> class.</summary>
     /// <param name="editor">Editor to search.</param>
     private CodeFindBar(CodeEditor editor)
@@ -285,30 +288,43 @@ internal sealed class CodeFindBar : UserControl, IDisposable
         }
     }
 
-    /// <summary>Finds every place on a worker thread, unless the last search is still right.</summary>
+    /// <summary>Finds every place, unless the last search is still right or the present one is for the same places.</summary>
     /// <returns>Whether the places are known.</returns>
-    private async Task<bool> UpdateAsync()
+    private Task<bool> UpdateAsync()
     {
         var (search, version) = (Search, _editor.Buffer.Text.Version);
         if (search is null)
         {
             Stop();
             Forget(string.Empty);
-            return false;
+            return Task.FromResult(false);
         }
 
         if (search == _searched && version == _version)
         {
-            return true;
+            return Task.FromResult(true);
         }
 
-        Stop();
-        var searching = new CancellationTokenSource();
-        _searching = searching;
+        if (_searching is null || (search, version) != (_latest.Search, _latest.Version))
+        {
+            Stop();
+            _searching = new();
+            _latest = (search, version, SearchAsync(search, version, _searching.Token));
+        }
+
+        return _latest.Found;
+    }
+
+    /// <summary>Finds every place on a worker thread.</summary>
+    /// <param name="search">What is searched.</param>
+    /// <param name="version">Version of the text.</param>
+    /// <param name="token">Stops the search.</param>
+    /// <returns>Whether the places are known.</returns>
+    private async Task<bool> SearchAsync(CodeSearch search, int version, CancellationToken token)
+    {
         try
         {
             var text = _editor.Buffer.Text.ToString();
-            var token = searching.Token;
             var found = await Task.Run(() => search.Find(text, token), token);
             if (version != _editor.Buffer.Text.Version || token.IsCancellationRequested)
             {
@@ -408,20 +424,46 @@ internal sealed class CodeFindBar : UserControl, IDisposable
         await FindAsync(true);
     }
 
-    /// <summary>Replaces every place as one step.</summary>
+    /// <summary>Replaces every place, or shows why the text to find cannot be used.</summary>
     /// <returns>Completion of the change.</returns>
     private async Task ReplaceAllAsync()
     {
-        if (Search is not { } search || !await UpdateAsync())
+        if (Search is not { } search)
         {
             return;
         }
 
-        var buffer = _editor.Buffer;
-        var (version, text, replacement) = (buffer.Text.Version, buffer.Text.ToString(), _replacement.Text ?? string.Empty);
-        var (changed, count) = await Task.Run(() => search.ReplaceAll(text, replacement, CancellationToken.None));
-        if (version != buffer.Text.Version || count == 0)
+        try
         {
+            await ReplaceAllAsync(search, _replacement.Text ?? string.Empty);
+        }
+        catch (FormatException error)
+        {
+            Forget(error.Message);
+        }
+    }
+
+    /// <summary>Replaces every place as one step. Text that is typed during the work is part of it.</summary>
+    /// <param name="search">What is replaced.</param>
+    /// <param name="replacement">New text.</param>
+    /// <returns>Completion of the change.</returns>
+    private async Task ReplaceAllAsync(CodeSearch search, string replacement)
+    {
+        var buffer = _editor.Buffer;
+        int version;
+        int count;
+        string changed;
+        do
+        {
+            version = buffer.Text.Version;
+            var text = buffer.Text.ToString();
+            (changed, count) = await Task.Run(() => search.ReplaceAll(text, replacement, CancellationToken.None));
+        }
+        while (version != buffer.Text.Version);
+
+        if (count == 0)
+        {
+            _ = await UpdateAsync();
             return;
         }
 

@@ -28,6 +28,12 @@ internal sealed class WorkItem(WorkRequest request) : IProgress<WorkProgress>, I
     /// <summary>Gets the source reserved by the operation, or null.</summary>
     internal object? Exclusive { get; } = request.Exclusive;
 
+    /// <summary>Gets the source that is read until the operation ends, or null.</summary>
+    internal object? Uses { get; } = request.Uses;
+
+    /// <summary>Gets what is lost when the operation stops, or null when nothing is.</summary>
+    internal string? Loss { get; } = request.Loss;
+
     /// <summary>Gets the latest progress, or null before the first report.</summary>
     internal WorkProgress? Progress => Volatile.Read(ref _progress);
 

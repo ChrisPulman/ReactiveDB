@@ -19,6 +19,9 @@ internal sealed class EditHistory
     /// <summary>Gets the present state.</summary>
     internal EditState Current { get; private set; } = EditState.Empty;
 
+    /// <summary>Gets the number of steps that were made, whether they were undone or not.</summary>
+    internal int Steps { get; private set; }
+
     /// <summary>Gets a value indicating whether a step can be undone.</summary>
     internal bool CanUndo => _past.Count != 0;
 
@@ -37,6 +40,7 @@ internal sealed class EditHistory
 
         _future.Clear();
         Current = state;
+        Steps++;
     }
 
     /// <summary>Replaces the present state without a step, for example to show a message.</summary>

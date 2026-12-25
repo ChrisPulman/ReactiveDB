@@ -26,6 +26,7 @@ internal static class RunForm
             Text = inputs.Count == 0 ? $"This {DesignText.Kind(routine.Item)} has no parameters." : "Leave a field empty to use the default value, or no value when there is none.",
             Session = session,
             Sql = Write,
+            Loss = State.WorkRequest.Repeat,
             Submit = async (values, _, token) => result = await Task.Run(() => ScriptRows.RunAsync(session, Write(values), token), token).ConfigureAwait(false),
         });
         return values is null ? null : result;

@@ -64,10 +64,11 @@ internal static class EqualizeDialog
         }
 
         var changesRight = values.Flag(Side);
+        var inputs = shell.Inputs;
         var (succeeded, changes) = await shell.Work.RunAsync(
             new($"Reading {StatusText.Count(range.To - range.From, "difference")}"),
             (_, token) => Task.Run(() => ReadAsync(store, rows, range, changesRight, token), token));
-        return succeeded && await FinishAsync(shell, store.Plan.SideOf(changesRight), changes!, values.Flag(Script));
+        return succeeded && await FinishAsync(shell, store.Plan.SideOf(changesRight), changes!, values.Flag(Script), inputs);
     }
 
     /// <summary>Lists the sides that can be changed.</summary>
@@ -94,12 +95,13 @@ internal static class EqualizeDialog
     /// <param name="side">Changed side.</param>
     /// <param name="changes">Changes.</param>
     /// <param name="isScript">Whether nothing is changed.</param>
+    /// <param name="inputs">Number of keys and clicks before the differences were read.</param>
     /// <returns>Whether the table was changed.</returns>
-    private static async Task<bool> FinishAsync(AppShell shell, CompareTable side, List<RowChange> changes, bool isScript)
+    private static async Task<bool> FinishAsync(AppShell shell, CompareTable side, List<RowChange> changes, bool isScript, long inputs)
     {
         if (!isScript)
         {
-            return await ApplyAsync(shell, side, changes);
+            return await ApplyAsync(shell, side, changes, shell.Interrupts(inputs));
         }
 
         var session = side.Input.Session;
@@ -125,8 +127,9 @@ internal static class EqualizeDialog
     /// <param name="shell">Application.</param>
     /// <param name="side">Changed side.</param>
     /// <param name="changes">Changes.</param>
+    /// <param name="isLate">Whether the user has continued with something else while the differences were read.</param>
     /// <returns>Whether the table was changed.</returns>
-    private static async Task<bool> ApplyAsync(AppShell shell, CompareTable side, List<RowChange> changes)
+    private static async Task<bool> ApplyAsync(AppShell shell, CompareTable side, List<RowChange> changes, bool isLate)
     {
         var deleted = changes.FindAll(static change => change.Kind is RowChangeKind.Delete).Count;
         var added = changes.FindAll(static change => change.Kind is RowChangeKind.Insert).Count;
@@ -140,14 +143,15 @@ internal static class EqualizeDialog
         }
 
         var end = side.Input.Session is NativeSession ? string.Empty : " It cannot be undone here.";
-        if (!await shell.Dialogs.ConfirmAsync($"Change {side.Input.Label}?", $"This {string.Join(", ", parts)}. Either all of it is stored or nothing.{end}", "Change", deleted != 0))
+        if (!await shell.Dialogs.ConfirmAsync($"Change {side.Input.Label}?", $"This {string.Join(", ", parts)}. Either all of it is stored or nothing.{end}", "Change", deleted != 0, isLate: isLate))
         {
             return false;
         }
 
+        var inputs = shell.Inputs;
         var session = side.Input.Session;
         var (succeeded, outcome) = await shell.Work.RunAsync(
-            new($"Changing {side.Input.Label}", session),
+            new($"Changing {side.Input.Label}", session) { Loss = "Nothing is changed." },
             (_, token) => Task.Run(() => session.Editor!.ApplyAsync(side.Side.Table, changes, token).AsTask(), token));
         if (!succeeded || outcome is null)
         {
@@ -156,7 +160,8 @@ internal static class EqualizeDialog
 
         if (outcome.Conflicts.Count != 0)
         {
-            await shell.Dialogs.MessageAsync("Nothing was changed", $"{StatusText.Rows(outcome.Conflicts.Count)} changed after the comparison. Compare again and repeat the change.");
+            var text = $"{StatusText.Rows(outcome.Conflicts.Count)} changed after the comparison. Compare again and repeat the change.";
+            await shell.Dialogs.MessageAsync("Nothing was changed", text, shell.Interrupts(inputs));
             return false;
         }
 

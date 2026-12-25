@@ -219,10 +219,13 @@ internal sealed class ShareSection : ISection
                     return;
                 }
 
+                // New requests come first, so the chosen one moves down. The list keeps the same objects.
+                var chosen = _view.ChosenCall;
+                var place = chosen < 0 || chosen >= _calls.Length ? -1 : Array.FindIndex(calls, call => ReferenceEquals(call, _calls[chosen]));
                 _shown = total;
                 _isRunning = facts.IsRunning;
                 _calls = calls;
-                _view.Show(facts, scope.Name, calls);
+                _view.Show(facts, scope.Name, calls, place < 0 ? 0 : place - chosen);
             }
             while (answered != _requests);
         }

@@ -92,14 +92,16 @@ internal static class CommandPalette
     private static async Task<IReadOnlyList<PaletteEntry>> FindAsync(AppShell shell, string text, CancellationToken cancellationToken)
     {
         var entries = new List<PaletteEntry>();
-        foreach (var session in shell.Sources.Items)
+
+        // Sources can open and close while a slow one is searched.
+        foreach (var session in (IDataSession[])[.. shell.Sources.Items])
         {
             if (shell.Search?.Invoke(session) is not { } search)
             {
                 continue;
             }
 
-            foreach (var item in await Task.Run(() => search(text, SearchLimit, cancellationToken).Take(SearchLimit).ToListAsync(cancellationToken).AsTask(), cancellationToken))
+            foreach (var item in await FindAsync(search, text, cancellationToken))
             {
                 if (item.IsRelation)
                 {
@@ -109,5 +111,22 @@ internal static class CommandPalette
         }
 
         return entries;
+    }
+
+    /// <summary>Searches the catalog of a source.</summary>
+    /// <param name="search">Search of the source.</param>
+    /// <param name="text">Typed text.</param>
+    /// <param name="cancellationToken">Stops the search.</param>
+    /// <returns>Matching entries. A source that was closed or does not answer has none, and must not hide those of the others.</returns>
+    private static async Task<List<CatalogItem>> FindAsync(CatalogSearch search, string text, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await Task.Run(() => search(text, SearchLimit, cancellationToken).Take(SearchLimit).ToListAsync(cancellationToken).AsTask(), cancellationToken);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return [];
+        }
     }
 }

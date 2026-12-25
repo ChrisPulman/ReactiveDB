@@ -204,7 +204,7 @@ internal sealed partial class DiagramCanvas
     protected override void OnGotFocus(FocusChangedEventArgs e)
     {
         base.OnGotFocus(e);
-        if (e.NavigationMethod is NavigationMethod.Tab or NavigationMethod.Directional && Selected is null)
+        if (e.NavigationMethod is NavigationMethod.Tab or NavigationMethod.Directional && Selected is null && SelectsFirst())
         {
             SelectFirst();
         }

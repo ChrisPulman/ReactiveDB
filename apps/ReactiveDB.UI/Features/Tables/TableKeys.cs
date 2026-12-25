@@ -49,6 +49,20 @@ internal static class TableKeys
         return null;
     }
 
+    /// <summary>Checks whether a command changes rows or stores the changes.</summary>
+    /// <param name="id">Command identifier.</param>
+    /// <returns>Whether it has to wait while the changes are being stored.</returns>
+    internal static bool Changes(string id) => id
+        is TableCommandIds.Add
+        or TableCommandIds.Duplicate
+        or TableCommandIds.Delete
+        or TableCommandIds.SetNull
+        or TableCommandIds.FillDown
+        or TableCommandIds.Paste
+        or TableCommandIds.Undo
+        or TableCommandIds.Redo
+        or TableCommandIds.Save;
+
     /// <summary>Gets the shortcut to show beside a command.</summary>
     /// <param name="id">Command identifier.</param>
     /// <returns>The shortcut, or null.</returns>

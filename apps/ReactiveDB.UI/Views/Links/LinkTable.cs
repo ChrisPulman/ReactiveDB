@@ -116,10 +116,12 @@ internal sealed class LinkTable : UserControl, IDisposable
     /// <summary>Replaces the rows. The selection stays, and the column widths too unless a longer text arrives.</summary>
     /// <param name="rows">Rows in column order.</param>
     /// <param name="selectsNew">Whether one more row at the end is selected, so that the next action applies to what was just added.</param>
-    internal void Show(object?[][] rows, bool selectsNew = false)
+    /// <param name="added">Number of new rows before the selected one, which the selection follows.</param>
+    internal void Show(object?[][] rows, bool selectsNew = false, int added = 0)
     {
         var previous = _rows.Count;
         _rows.Replace(rows);
+        Grid.Shift(added);
         if (previous == 0 && rows.Length > 0)
         {
             Grid.Show(_rows);

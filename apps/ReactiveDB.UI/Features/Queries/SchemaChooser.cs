@@ -115,7 +115,7 @@ internal sealed class SchemaChooser(QueryView view)
             return view.Schema;
         }
 
-        var answer = await view.AskAsync(sql);
+        var answer = await view.AskAsync(sql, true);
         return answer.Problem is null ? answer.Value as string : view.Schema;
     }
 
@@ -157,7 +157,7 @@ internal sealed class SchemaChooser(QueryView view)
         }
 
         var schema = _schemas[_input.SelectedIndex];
-        var answer = await view.AskAsync(EditorScope.Use(view.Session, view.Editor.Syntax.Language, schema));
+        var answer = await view.AskAsync(EditorScope.Use(view.Session, view.Editor.Syntax.Language, schema), true);
         if (answer.Problem is { } problem)
         {
             view.Report(problem);

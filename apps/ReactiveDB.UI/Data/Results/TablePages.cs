@@ -35,6 +35,9 @@ internal sealed class TablePages : IRowSource, IDisposable, IAsyncDisposable
     /// <summary>Latest replacement of the rows.</summary>
     private Task _replacing = Task.CompletedTask;
 
+    /// <summary>Whether the number of rows waits for the exact count.</summary>
+    private bool _isHeld;
+
     /// <summary>Whether the pages are closed.</summary>
     private volatile bool _isClosed;
 
@@ -204,6 +207,30 @@ internal sealed class TablePages : IRowSource, IDisposable, IAsyncDisposable
         Shown.Retry();
     }
 
+    /// <summary>
+    /// Chooses whether the number of rows stays as it is until the source has counted them. New rows come after the last known one,
+    /// and would move away with every page that is read below them.
+    /// </summary>
+    /// <param name="isHeld">Whether it stays. Otherwise it grows with the pages.</param>
+    internal void Hold(bool isHeld)
+    {
+        PageSet shown;
+        PageSet? next;
+        lock (_gate)
+        {
+            if (_isHeld == isHeld || _isClosed)
+            {
+                return;
+            }
+
+            _isHeld = isHeld;
+            (shown, next) = (_shown, _next);
+        }
+
+        shown.Hold(isHeld);
+        next?.Hold(isHeld);
+    }
+
     /// <summary>Gets a row, waiting for it when it is not in memory.</summary>
     /// <param name="index">Zero-based row.</param>
     /// <param name="cancellationToken">Stops the read.</param>
@@ -218,19 +245,34 @@ internal sealed class TablePages : IRowSource, IDisposable, IAsyncDisposable
     /// <returns>The rows in order.</returns>
     internal async IAsyncEnumerable<object?[]> ReadAsync(long offset, long count, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        // The set stays the same while the view moves on, so that every row belongs to one state of the source.
-        var set = Shown;
-        var end = offset + count;
-        while (offset < end)
+        // The set stays the same and open while the view moves on, so that every row belongs to one state of the source.
+        PageSet set;
+        lock (_gate)
         {
-            var size = (int)Math.Min(PageSet.PageRows - (offset % PageSet.PageRows), end - offset);
-            var rows = await set.ReadAsync(offset, size, cancellationToken).ConfigureAwait(false);
-            foreach (var row in rows)
-            {
-                yield return row;
-            }
+            ObjectDisposedException.ThrowIf(_isClosed, this);
+            set = _shown;
+            set.Acquire();
+        }
 
-            offset = rows.Length < size ? end : offset + size;
+        try
+        {
+            var end = offset + count;
+            while (offset < end)
+            {
+                ObjectDisposedException.ThrowIf(_isClosed, this);
+                var size = (int)Math.Min(PageSet.PageRows - (offset % PageSet.PageRows), end - offset);
+                var rows = await set.ReadAsync(offset, size, cancellationToken).ConfigureAwait(false);
+                foreach (var row in rows)
+                {
+                    yield return row;
+                }
+
+                offset = rows.Length < size ? end : offset + size;
+            }
+        }
+        finally
+        {
+            await set.ReleaseAsync().ConfigureAwait(false);
         }
     }
 
@@ -250,6 +292,7 @@ internal sealed class TablePages : IRowSource, IDisposable, IAsyncDisposable
         }
 
         _ = abandoned?.DisposeAsync().AsTask();
+        next.Hold(_isHeld);
         UpdateStatus();
         _replacing = SwapAsync(next, keeps);
     }

@@ -34,6 +34,9 @@ internal sealed class QueryBar : WrapPanel
     /// <summary>Lists further commands, or null when there are none.</summary>
     private readonly Button? _more;
 
+    /// <summary>Whether a script is prepared that did not start yet.</summary>
+    private bool _isPreparing;
+
     /// <summary>Initializes a new instance of the <see cref="QueryBar"/> class.</summary>
     /// <param name="view">Editor.</param>
     /// <param name="actions">Delegated actions.</param>
@@ -73,7 +76,7 @@ internal sealed class QueryBar : WrapPanel
     internal bool IsLive => _live is { IsChecked: true };
 
     /// <summary>Gets a value indicating whether a query is running, or its outcome is not shown yet.</summary>
-    internal bool IsRunning => _cancel.IsEnabled;
+    internal bool IsRunning { get; private set; }
 
     /// <summary>Adds an input before the button with further commands, which stays the last one.</summary>
     /// <param name="input">Input.</param>
@@ -82,11 +85,21 @@ internal sealed class QueryBar : WrapPanel
 
     /// <summary>Changes which actions are available.</summary>
     /// <param name="running">Whether a query is running.</param>
-    internal void SetRunning(bool running)
+    /// <param name="repeating">Whether it repeats the latest one, which makes room for another script.</param>
+    internal void SetRunning(bool running, bool repeating = false)
     {
-        _run.IsEnabled = !running;
-        _statement.IsEnabled = !running;
-        _cancel.IsEnabled = running;
+        IsRunning = running;
+        _run.IsEnabled = !running || repeating;
+        _statement.IsEnabled = !running || repeating;
+        _cancel.IsEnabled = running || _isPreparing;
+    }
+
+    /// <summary>Offers to cancel a script before it starts.</summary>
+    /// <param name="preparing">Whether a script is prepared.</param>
+    internal void SetPreparing(bool preparing)
+    {
+        _isPreparing = preparing;
+        _cancel.IsEnabled = preparing || IsRunning;
     }
 
     /// <summary>Describes a row limit.</summary>

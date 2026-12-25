@@ -231,25 +231,40 @@ internal sealed class ComparePage : IPage
         _ = _panel.LoadAsync();
     }
 
-    /// <summary>Writes the steps for the chosen differences.</summary>
-    /// <returns>The steps and the comparison that they belong to, or null when they could not be written.</returns>
-    private async Task<(StructureComparison Comparison, IReadOnlyList<DesignStep> Steps)?> WriteAsync()
+    /// <summary>Writes the steps for the chosen differences. Choices that change while the source is asked are part of them too.</summary>
+    /// <returns>The steps with the differences and the comparison that they belong to, or null when there is nothing to use.</returns>
+    private async Task<(StructureComparison Comparison, IReadOnlyList<StructureDifference> Chosen, IReadOnlyList<DesignStep> Steps)?> WriteAsync()
     {
-        var (comparison, chosen, target) = (_comparison!, _list.Chosen, _target);
-        var (_, steps) = await _shell.Work.RunAsync("Writing the script", token => comparison.WriteAsync(chosen, token));
-        if (steps is null || !IsTarget(target))
+        var target = _target;
+        while (true)
         {
+            var (comparison, chosen) = (_comparison!, _list.Chosen);
+            var (_, steps) = await _shell.Work.RunAsync("Writing the script", token => comparison.WriteAsync(chosen, token));
+            if (steps is null || !IsTarget(target))
+            {
+                return null;
+            }
+
+            if (!IsChosen(chosen))
+            {
+                continue;
+            }
+
+            if (steps.Count != 0)
+            {
+                return (comparison, chosen, steps);
+            }
+
+            _shell.Work.Report("There is nothing left to change.");
             return null;
         }
-
-        if (steps.Count != 0)
-        {
-            return (comparison, steps);
-        }
-
-        _shell.Work.Report("There is nothing left to change.");
-        return null;
     }
+
+    /// <summary>Reports whether the page still shows the choices that steps were written for.</summary>
+    /// <param name="chosen">Differences of the steps.</param>
+    /// <returns>Whether the same differences of the same comparison are chosen.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private bool IsChosen(IReadOnlyList<StructureDifference> chosen) => chosen.SequenceEqual(_list.Chosen);
 
     /// <summary>Checks that the direction is still the same, and says so when it is not.</summary>
     /// <param name="target">Structure that steps were written for.</param>
@@ -287,27 +302,51 @@ internal sealed class ComparePage : IPage
         await comparing;
     }
 
-    /// <summary>Shows the steps and runs them.</summary>
+    /// <summary>Shows the steps and runs them. Steps for choices that changed before the window opened are written again.</summary>
     /// <returns>The structure that was changed, or null when nothing ran.</returns>
     private async Task<CompareSide?> TryReviewAsync()
     {
-        var expected = _target;
-        if (await WriteAsync() is not { } script || _isClosed)
+        while (true)
         {
-            return null;
-        }
+            var expected = _target;
+            if (await WriteAsync() is not { } script || _isClosed)
+            {
+                return null;
+            }
 
-        var (source, target) = (script.Comparison.Source, script.Comparison.Target);
-        var losesData = DesignReview.LosesData(script.Steps);
-        var isDone = await DesignReview.ShowAsync(_shell, new(target.Session, $"Change {target.Title}?", "Run all steps", script.Steps)
+            var isOutdated = false;
+            var target = script.Comparison.Target;
+            var isDone = await DesignReview.ShowAsync(_shell, Request(script.Comparison, script.Steps) with
+            {
+                Question = async () =>
+                {
+                    var canChange = await DesignChange.CanChangeAllAsync(_shell, target.Session) && !_isClosed && IsTarget(expected);
+                    isOutdated = canChange && !IsChosen(script.Chosen);
+                    return canChange && !isOutdated;
+                },
+            });
+            if (!isOutdated)
+            {
+                return isDone ? target : null;
+            }
+        }
+    }
+
+    /// <summary>Describes the review.</summary>
+    /// <param name="comparison">Comparison that the steps were written for.</param>
+    /// <param name="steps">Steps.</param>
+    /// <returns>The description.</returns>
+    private ReviewRequest Request(StructureComparison comparison, IReadOnlyList<DesignStep> steps)
+    {
+        var (source, target) = (comparison.Source, comparison.Target);
+        var losesData = DesignReview.LosesData(steps);
+        return new(target.Session, $"Change {target.Title}?", "Run all steps", steps)
         {
             Text = $"Afterwards the chosen tables match {source.Title}.",
             IsDanger = losesData,
             TypeToConfirm = losesData ? target.Scope?.Name ?? target.Session.Name : null,
-            Question = async () => await DesignChange.CanChangeAllAsync(_shell, target.Session) && !_isClosed && IsTarget(expected),
             Reload = LoadAsync,
-        });
-        return isDone ? target : null;
+        };
     }
 
     /// <summary>Compares again, unless the page was closed in the meantime.</summary>

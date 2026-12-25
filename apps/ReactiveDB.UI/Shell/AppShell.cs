@@ -29,6 +29,9 @@ internal sealed class AppShell : IAsyncDisposable
     /// <summary>One after features have stored their state for closing.</summary>
     private int _stored;
 
+    /// <summary>Decision about closing that the user still makes, or null.</summary>
+    private Task<bool>? _decision;
+
     /// <summary>Initializes a new instance of the <see cref="AppShell"/> class.</summary>
     /// <param name="settings">Preferences.</param>
     private AppShell(SettingsStore settings) => Settings = settings;
@@ -69,8 +72,8 @@ internal sealed class AppShell : IAsyncDisposable
     /// <summary>Gets a value indicating whether the application is closing. Pages that can restore their content then close without asking.</summary>
     internal bool IsClosing { get; private set; }
 
-    /// <summary>Gets the questions that features ask before the application closes, for example about running downloads. A false answer keeps it open.</summary>
-    internal List<Func<Task<bool>>> ClosingQuestions { get; } = [];
+    /// <summary>Gets functions that name what features would lose when the application closes, besides the running operations and dialogs.</summary>
+    internal List<Func<IReadOnlyList<WorkRequest>>> Unfinished { get; } = [];
 
     /// <summary>Gets the sections that features add to the page of a table or view.</summary>
     internal List<PageSection> TableSections { get; } = [];
@@ -109,6 +112,9 @@ internal sealed class AppShell : IAsyncDisposable
     /// <summary>Gets or sets a value indicating whether the explorer had the keyboard more recently than the pages.</summary>
     internal bool UsesExplorer { get; set; }
 
+    /// <summary>Gets the number of keys and clicks outside dialogs. A difference tells that the user continued with something else while work was running.</summary>
+    internal long Inputs { get; private set; }
+
     /// <summary>Gets what commands without a menu act on: the explorer entry or the page that was used last.</summary>
     internal CommandTarget Target => (Pages.Current, Explorer.Selected) switch
     {
@@ -127,6 +133,7 @@ internal sealed class AppShell : IAsyncDisposable
         }
 
         IsClosing = true;
+        var actions = Dialogs.Running;
         Work.Cancel();
         Dialogs.CloseAll();
         await EndAsync(() =>
@@ -134,7 +141,7 @@ internal sealed class AppShell : IAsyncDisposable
             Store();
             return Task.CompletedTask;
         });
-        await Work.EndAsync(_cleaningTime);
+        await Work.EndAsync(_cleaningTime, actions);
         await EndAsync(() => Pages.RemoveAsync(null));
         await EndAsync(Sources.CloseAllAsync);
         await EndAsync(Settings.FlushAsync);
@@ -160,6 +167,7 @@ internal sealed class AppShell : IAsyncDisposable
         var shell = new AppShell(settings);
         shell.Search = SourceSearch.For;
         FeatureList.Register(shell);
+        shell.Dialogs.Report = shell.Work.Report;
         var explorer = shell.Explorer;
         explorer.Commands = node => shell.Commands.ContextMenu(shell.TargetOf(node));
         explorer.KeyCommand = shell.RunKey;
@@ -169,6 +177,14 @@ internal sealed class AppShell : IAsyncDisposable
         _ = shell.MissingFiles.DisposeWith(shell._owned);
         return shell;
     }
+
+    /// <summary>Counts a key or a click. An answer to a dialog does not tell that the user is busy.</summary>
+    internal void CountInput() => Inputs += Dialogs.IsOpen ? 0 : 1;
+
+    /// <summary>Reports whether a dialog that follows work in the background would interrupt the user.</summary>
+    /// <param name="inputs">Number of keys and clicks when the work started.</param>
+    /// <returns>Whether the user has continued with something else since then, or uses another dialog.</returns>
+    internal bool Interrupts(long inputs) => Inputs != inputs || Dialogs.IsOpen;
 
     /// <summary>Opens a catalog entry with the first command that accepts it, as a double-click does.</summary>
     /// <param name="session">Source.</param>
@@ -224,6 +240,8 @@ internal sealed class AppShell : IAsyncDisposable
     {
         IsClosing = true;
         var closes = false;
+        var decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _decision = decision.Task;
         try
         {
             closes = await CanCloseAllAsync();
@@ -231,6 +249,8 @@ internal sealed class AppShell : IAsyncDisposable
         finally
         {
             IsClosing = closes;
+            _decision = null;
+            decision.SetResult(closes);
         }
 
         if (closes)
@@ -240,6 +260,10 @@ internal sealed class AppShell : IAsyncDisposable
 
         return closes;
     }
+
+    /// <summary>Reports whether the result of an operation is still wanted. While the user is asked about closing, it waits for the answer.</summary>
+    /// <returns>Whether the application stays open.</returns>
+    internal async Task<bool> StaysOpenAsync() => _decision is { } decision ? !await decision : !IsClosing;
 
     /// <summary>Runs one step of closing. A failure is shown while the window is still open, and it does not keep the other parts open.</summary>
     /// <param name="step">Step.</param>
@@ -252,19 +276,50 @@ internal sealed class AppShell : IAsyncDisposable
         }
     }
 
-    /// <summary>Asks about every page and source in turn.</summary>
-    /// <returns>Whether all of them can close.</returns>
-    private async Task<bool> CanCloseAllAsync()
+    /// <summary>Asks once about everything that is running and would be lost. Work that only reads for the display is stopped without a question.</summary>
+    /// <returns>Whether it can be stopped.</returns>
+    private async Task<bool> CanStopAsync()
     {
-        foreach (var question in ClosingQuestions)
+        var lost = new List<(string Text, string Loss)>();
+        foreach (var item in (WorkItem[])[.. Work.Items.Value, .. Dialogs.Running])
         {
-            if (!await question())
+            // The user has given up what is being canceled already.
+            Add(item.Text, item.IsCanceling ? null : item.Loss);
+        }
+
+        foreach (var unfinished in Unfinished)
+        {
+            foreach (var request in unfinished())
             {
-                return false;
+                Add(request.Text, request.Loss);
             }
         }
 
-        if (!await Pages.CanCloseAsync(null))
+        if (lost.Count == 0)
+        {
+            return true;
+        }
+
+        var lines = string.Join('\n', lost.ConvertAll(static item => $"{item.Text}: {item.Loss}"));
+        var (title, text) = lost is [var only]
+            ? ($"Stop \"{only.Text}\"?", $"It is not complete yet. Closing the window stops it. {only.Loss}")
+            : ($"Stop {lost.Count:N0} running operations?", $"They are not complete yet. Closing the window stops them.\n\n{lines}");
+        return await Dialogs.ConfirmAsync(title, text, "Stop and close", true);
+
+        void Add(string name, string? loss)
+        {
+            if (loss is not null)
+            {
+                lost.Add((name, loss));
+            }
+        }
+    }
+
+    /// <summary>Asks about the running work, and then about every page and source in turn.</summary>
+    /// <returns>Whether all of them can close.</returns>
+    private async Task<bool> CanCloseAllAsync()
+    {
+        if (!await CanStopAsync() || !await Pages.CanCloseAsync(null))
         {
             return false;
         }

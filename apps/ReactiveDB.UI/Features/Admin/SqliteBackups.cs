@@ -50,7 +50,7 @@ internal static class SqliteBackups
 
         var path = Backups.PathOf(values, extension);
         var isChecked = values.Flag(CheckField);
-        var request = new WorkRequest($"Backing up {session.Name}", session);
+        var request = new WorkRequest($"Backing up {session.Name}", session) { Loss = WorkRequest.Repeat };
         var (succeeded, references) = await shell.Work.RunAsync(request, (progress, token) => SqliteReports.BackUpAsync(session, path, isChecked, new TextProgress(progress), token));
         if (!succeeded)
         {

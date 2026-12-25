@@ -44,6 +44,14 @@ internal sealed partial class ResultGrid
         _ = editor.Focus();
     }
 
+    /// <summary>Moves the control to the same column of another row.</summary>
+    /// <param name="row">Row.</param>
+    internal void MoveEditor(int row)
+    {
+        _edited.Row = row;
+        InvalidateMeasure();
+    }
+
     /// <summary>Removes the control over a cell and returns the keyboard to the grid when the control had it.</summary>
     internal void CloseEditor()
     {

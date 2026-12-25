@@ -58,7 +58,10 @@ internal sealed class DialogLayer : Panel
     /// <summary>Time between progress updates.</summary>
     private static readonly TimeSpan RefreshInterval = TimeSpan.FromMilliseconds(100);
 
-    /// <summary>Dialog result.</summary>
+    /// <summary>Completes when the dialog disappears.</summary>
+    private readonly TaskCompletionSource _closing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Dialog result, which follows the end of a running action.</summary>
     private readonly TaskCompletionSource<bool> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Content disabled while the action runs.</summary>
@@ -97,12 +100,33 @@ internal sealed class DialogLayer : Panel
     /// <summary>Whether the keyboard starts on the closing button.</summary>
     private bool _startsOnClose;
 
+    /// <summary>Whether the keyboard starts on no button, because the user can be typing elsewhere.</summary>
+    private bool _isLate;
+
+    /// <summary>Whether the Escape key was pressed before the user had chosen a control of this dialog.</summary>
+    private bool _isWarned;
+
+    /// <summary>Whether the closing button ignores the Enter key, which can still belong to the action that it has started.</summary>
+    private bool _guardsEnter;
+
+    /// <summary>What the running action is called, and what is lost when it stops.</summary>
+    private WorkRequest _request = new(string.Empty);
+
     /// <summary>Initializes a new instance of the <see cref="DialogLayer"/> class.</summary>
     /// <param name="body">Content.</param>
     private DialogLayer(Control body) => _body = body;
 
-    /// <summary>Gets the result: whether the action succeeded.</summary>
+    /// <summary>Gets the moment when the dialog disappears. A canceled action can still be running then.</summary>
+    internal Task Closed => _closing.Task;
+
+    /// <summary>Gets the result: whether the action succeeded. It is final only after the action has ended.</summary>
     internal Task<bool> Completion => _completion.Task;
+
+    /// <summary>Gets the running action, or null.</summary>
+    internal WorkItem? Running => _running;
+
+    /// <summary>Gets or sets the action that receives the failure of an action whose dialog is closed.</summary>
+    internal Action<Exception>? Report { get; set; }
 
     /// <summary>Creates a dialog with a title and buttons.</summary>
     /// <param name="title">Title.</param>
@@ -118,7 +142,16 @@ internal sealed class DialogLayer : Panel
         Func<IProgress<WorkProgress>, CancellationToken, Task>? submit,
         DialogOptions options)
     {
-        var layer = new DialogLayer(body) { _startsOnClose = options.StartsOnClose, _start = options.Start };
+        var layer = new DialogLayer(body)
+        {
+            _startsOnClose = options.StartsOnClose,
+            _start = options.Start,
+            _isLate = options.IsLate,
+            _request = new(title) { Loss = options.Loss },
+            Focusable = options.IsLate,
+        };
+        AutomationProperties.SetName(layer, options.IsLate ? title : null);
+        KeyboardNavigation.SetIsTabStop(layer, false);
         var heading = Build.Label(title);
         heading.FontSize = TitleSize;
         heading.FontWeight = FontWeight.SemiBold;
@@ -161,9 +194,16 @@ internal sealed class DialogLayer : Panel
         return Cover(layer);
     }
 
-    /// <summary>Closes the layer.</summary>
+    /// <summary>Closes the layer. The result of an action that is still running follows when it has ended, so that its outcome is not lost.</summary>
     /// <param name="result">Whether the action succeeded.</param>
-    internal void Finish(bool result) => _ = _completion.TrySetResult(result);
+    internal void Finish(bool result)
+    {
+        _ = _closing.TrySetResult();
+        if (_running is null)
+        {
+            _ = _completion.TrySetResult(result);
+        }
+    }
 
     /// <summary>Cancels a running action, or closes the dialog without applying it. A second request closes a dialog whose action does not stop.</summary>
     internal void Dismiss()
@@ -185,7 +225,7 @@ internal sealed class DialogLayer : Panel
         IsHitTestVisible = active;
         if (_primary is not null)
         {
-            _primary.IsDefault = active;
+            _primary.IsDefault = active && !_isLate;
         }
     }
 
@@ -197,6 +237,12 @@ internal sealed class DialogLayer : Panel
     {
         // Controls inside the scroll viewer join the visual tree during layout, and only then can they take the keyboard.
         UpdateLayout();
+        if (_isLate)
+        {
+            _ = Focus();
+            return;
+        }
+
         if (_start is not null)
         {
             _start();
@@ -221,8 +267,17 @@ internal sealed class DialogLayer : Panel
             return;
         }
 
-        Dismiss();
         e.Handled = true;
+        if (_isLate && !_isWarned && ReferenceEquals(e.Source, this))
+        {
+            // The key can have been meant for the list of suggestions of an editor.
+            _isWarned = true;
+            _activity.Text = $"Press Esc again to {(_primary is null ? "close this" : "cancel")}.";
+            _activity.IsVisible = true;
+            return;
+        }
+
+        Dismiss();
     }
 
     /// <inheritdoc/>
@@ -272,6 +327,11 @@ internal sealed class DialogLayer : Panel
     /// <param name="e">Key details.</param>
     private void OnFirstKey(object? sender, KeyEventArgs e)
     {
+        if (IsKept(e))
+        {
+            return;
+        }
+
         // Enter alone starts a new line in a long text.
         var applies = e.KeyModifiers is KeyModifiers.Control or KeyModifiers.Meta || (e is { KeyModifiers: KeyModifiers.None, Source: CheckBox or RadioButton } && _primary is { IsDefault: true });
         if (e.Key is not Key.Enter || !applies || ReferenceEquals(e.Source, _close) || _primary is not { IsEffectivelyEnabled: true } primary)
@@ -281,6 +341,38 @@ internal sealed class DialogLayer : Panel
 
         primary.RaiseEvent(new(Button.ClickEvent));
         e.Handled = true;
+    }
+
+    /// <summary>Handles keys that must not apply or cancel anything, because they were meant for something else.</summary>
+    /// <param name="e">Key details.</param>
+    /// <returns>Whether the key cannot apply the dialog.</returns>
+    private bool IsKept(KeyEventArgs e)
+    {
+        if (_running is not null && ReferenceEquals(e.Source, _close))
+        {
+            // The Enter key is easily pressed twice or held too long. It must not cancel the action that it has started.
+            _guardsEnter &= e.Key is Key.Enter or Key.LeftCtrl or Key.RightCtrl or Key.LWin or Key.RWin;
+            e.Handled = _guardsEnter && e.Key is Key.Enter;
+            return true;
+        }
+
+        if (!_isLate || !ReferenceEquals(e.Source, this))
+        {
+            return false;
+        }
+
+        LeaveLayer(e);
+        return true;
+    }
+
+    /// <summary>Moves the keyboard from the dialog itself to its first or last control. The dialog is not one of its own tab stops, so they have to be found here.</summary>
+    /// <param name="e">Key details.</param>
+    private void LeaveLayer(KeyEventArgs e)
+    {
+        if (e.Key is Key.Tab)
+        {
+            e.Handled = e.KeyModifiers is KeyModifiers.Shift ? _close!.Focus(NavigationMethod.Tab) : FocusFinder.Focus(this);
+        }
     }
 
     /// <summary>Creates the failure and progress area.</summary>
@@ -350,20 +442,19 @@ internal sealed class DialogLayer : Panel
 
         // A disabled control loses the keyboard, so the closing button keeps it while the action runs.
         var focused = FocusFinder.Current(this);
-        using var item = new WorkItem(new(string.Empty));
+        using var item = new WorkItem(_request);
         var timer = new DispatcherTimer(RefreshInterval, DispatcherPriority.Background, (_, _) => ShowProgress(item));
+        var succeeded = false;
         SetRunning(item);
         timer.Start();
         try
         {
             await submit(item, item.Token);
-            Finish(true);
+            succeeded = true;
         }
         catch (Exception error)
         {
-            // A canceled action can say what it left behind.
-            _failure.Text = item.IsCanceling && error is not InputException ? "Canceled." : ErrorText.For(error);
-            _failureArea.IsVisible = true;
+            ShowFailure(error, item.IsCanceling);
         }
         finally
         {
@@ -371,10 +462,29 @@ internal sealed class DialogLayer : Panel
             SetRunning(null);
         }
 
+        if (succeeded || Closed.IsCompleted)
+        {
+            Finish(succeeded);
+        }
+
         // Validation can move the keyboard to the field that needs attention.
         if (ReferenceEquals(FocusFinder.Current(this), _close))
         {
             _ = focused?.Focus();
+        }
+    }
+
+    /// <summary>Shows why the action has ended, in the status bar when the dialog was closed before. A canceled action can say what it left behind.</summary>
+    /// <param name="error">Failure.</param>
+    /// <param name="isCanceled">Whether the user has canceled the action.</param>
+    private void ShowFailure(Exception error, bool isCanceled)
+    {
+        var isSilent = isCanceled && error is not InputException;
+        _failure.Text = isSilent ? "Canceled." : ErrorText.For(error);
+        _failureArea.IsVisible = true;
+        if (Closed.IsCompleted && !isSilent)
+        {
+            Report?.Invoke(error);
         }
     }
 
@@ -394,6 +504,7 @@ internal sealed class DialogLayer : Panel
     {
         var running = item is not null;
         _running = item;
+        _guardsEnter = running;
         if (running)
         {
             _ = _close!.Focus();

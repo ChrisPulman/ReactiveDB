@@ -148,7 +148,7 @@ internal static class TableDataFeature
     /// <param name="tip">Explanation.</param>
     /// <param name="run">Action.</param>
     /// <returns>The command, which needs a current cell.</returns>
-    private static AppCommand CreateEdit(string id, string title, string tip, Func<RowActions, Task> run) => Create(id, title, tip, section => section.Actions!.RunAsync(run)) with
+    private static AppCommand CreateEdit(string id, string title, string tip, Func<RowActions, Task> run) => Create(id, title, tip, section => section.ChangeAsync(run)) with
     {
         Order = EditOrder,
         Requirement = NeedsEditing,
@@ -196,13 +196,13 @@ internal static class TableDataFeature
         },
         CreateChange(TableCommandIds.Discard, "Discard changes", "Drop every change that is not saved", static section => section.Saver!.DiscardAsync()),
         CreateChange(TableCommandIds.Preview, "Preview SQL of changes", "Show the statements that store the changes", static section => section.Saver!.PreviewAsync()),
-        Create(TableCommandIds.Undo, "Undo edit", "Take the last edit back", static section => section.Rows!.Edits!.Undo()) with
+        Create(TableCommandIds.Undo, "Undo edit", "Take the last edit back", static section => section.Undo()) with
         {
             Order = SaveOrder,
             Requirement = NeedsChanges,
-            Applies = static target => SectionOf(target) is { CanEdit: true, Rows.Edits.CanUndo: true },
+            Applies = static target => SectionOf(target) is { CanEdit: true, Rows: { IsChanging: true } or { Edits.CanUndo: true } },
         },
-        Create(TableCommandIds.Redo, "Redo edit", "Repeat the edit that was taken back", static section => section.Rows!.Edits!.Redo()) with
+        Create(TableCommandIds.Redo, "Redo edit", "Repeat the edit that was taken back", static section => section.Actions!.Redo()) with
         {
             Order = SaveOrder,
             Requirement = NeedsChanges,

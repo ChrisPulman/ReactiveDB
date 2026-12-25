@@ -14,6 +14,9 @@ namespace ReactiveDB.UI.Views;
 /// <param name="owner">Control inside the active window.</param>
 internal sealed class Files(Control owner)
 {
+    /// <summary>Gets or sets the function that asks for one existing file and returns its path, or null when it is canceled. The platform has a dialog for it.</summary>
+    internal Func<FilePickerOpenOptions, Task<string?>>? Chooser { get; set; }
+
     /// <summary>Gets the platform dialogs.</summary>
     private IStorageProvider? Provider => TopLevel.GetTopLevel(owner)?.StorageProvider;
 
@@ -121,6 +124,11 @@ internal sealed class Files(Control owner)
     {
         filters.Add(FilePickerFileTypes.All);
         var options = new FilePickerOpenOptions { Title = title, FileTypeFilter = filters };
+        if (Chooser is { } choose)
+        {
+            return await choose(options);
+        }
+
         return Provider is { } provider && await provider.OpenFilePickerAsync(options) is [var file] ? file.TryGetLocalPath() : null;
     }
 }

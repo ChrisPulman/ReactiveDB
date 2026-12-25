@@ -4,12 +4,14 @@
 
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Links;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.State.Links;
 using ReactiveDB.UI.Views;
+using ReactiveDB.UI.Views.Sources;
 
 namespace ReactiveDB.UI.Features.Links;
 
@@ -40,6 +42,9 @@ internal sealed class LinkDialog : IDisposable
     /// <summary>Connected database, or null.</summary>
     private LinkOpening? _opening;
 
+    /// <summary>Number of changes by the user.</summary>
+    private int _changes;
+
     /// <summary>Initializes a new instance of the <see cref="LinkDialog"/> class.</summary>
     /// <param name="files">File dialogs.</param>
     /// <param name="center">Saved connections.</param>
@@ -51,6 +56,9 @@ internal sealed class LinkDialog : IDisposable
         _test = Build.Action("Test connection", "Check the address, both identities and your access without opening the database", () => _ = TestAsync());
         _outcome.IsVisible = false;
         AutomationProperties.SetLiveSetting(_outcome, AutomationLiveSetting.Polite);
+        _form.AddHandler(TextBox.TextChangedEvent, (_, change) => HideOutcome(change.Source));
+        _form.AddHandler(SelectingItemsControl.SelectionChangedEvent, (_, change) => HideOutcome(change.Source));
+        _form.AddHandler(ToggleButton.IsCheckedChangedEvent, (_, change) => HideOutcome(change.Source));
     }
 
     /// <inheritdoc/>
@@ -107,7 +115,8 @@ internal sealed class LinkDialog : IDisposable
             async () =>
             {
                 var invitation = LinkForm.Open(values);
-                var session = await LinkSession.OpenAsync(invitation.Target, invitation.Identity(), cancellationToken).ConfigureAwait(false);
+                var opened = await LinkSession.OpenAsync(invitation.Target, invitation.Identity(), cancellationToken).ConfigureAwait(false);
+                var session = await SourceList.AcceptAsync(opened, cancellationToken).ConfigureAwait(false);
                 var isRemembered = LinkForm.IsRemembered(values);
                 if (isRemembered)
                 {
@@ -128,24 +137,50 @@ internal sealed class LinkDialog : IDisposable
             return;
         }
 
-        var values = _form.Values;
+        var (values, changes) = (_form.Values, _changes);
         var token = _closing.Token;
         _test.IsEnabled = false;
         Show("Connecting…", Palette.Muted);
+        var (text, color) = (string.Empty, Palette.Added);
         try
         {
-            Show(await Task.Run(() => LinkForm.TryAsync(LinkForm.Open(values), token), token), Palette.Added);
+            text = await Task.Run(() => LinkForm.TryAsync(LinkForm.Open(values), token), token);
         }
         catch (Exception error)
         {
-            Show(ErrorText.For(error), Palette.Danger);
+            (text, color) = (ErrorText.For(error), Palette.Danger);
         }
 
         _test.IsEnabled = true;
+        if (changes == _changes)
+        {
+            Show(text, color);
+        }
+        else
+        {
+            Show(ConnectView.ChangedText, Palette.Muted);
+        }
+
         if (FocusFinder.Current(_test) is null)
         {
             // The button lost the keyboard while it was not enabled.
             _ = _test.Focus();
+        }
+    }
+
+    /// <summary>Hides the result when the user changes the settings that it belongs to.</summary>
+    /// <param name="input">Changed input.</param>
+    private void HideOutcome(object? input)
+    {
+        if (!ConnectView.IsUsed(input))
+        {
+            return;
+        }
+
+        _changes++;
+        if (_test.IsEnabled)
+        {
+            _outcome.IsVisible = false;
         }
     }
 

@@ -42,6 +42,9 @@ internal sealed class SectionPage : IPage, IRowsOwner
     /// <summary>Position of the visible section, or -1 before the first is shown.</summary>
     private int _current = -1;
 
+    /// <summary>Cleanup of the sections that were closed so that they open again.</summary>
+    private Task _closing = Task.CompletedTask;
+
     /// <summary>Whether the page was closed.</summary>
     private bool _closed;
 
@@ -100,6 +103,8 @@ internal sealed class SectionPage : IPage, IRowsOwner
             }
         }
 
+        // The source can close after this. A failure belongs to the change that closed these sections.
+        await _closing.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
         Title.Dispose();
     }
 
@@ -230,7 +235,9 @@ internal sealed class SectionPage : IPage, IRowsOwner
         }
 
         // The first part of each cleanup remembers how a section was arranged, before the next one opens.
-        await Task.WhenAll(closing.ConvertAll(static section => section.DisposeAsync().AsTask()));
+        var closed = Task.WhenAll(closing.ConvertAll(static section => section.DisposeAsync().AsTask()));
+        _closing = Task.WhenAll(_closing, closed);
+        await closed;
 
         if (_current < 0)
         {

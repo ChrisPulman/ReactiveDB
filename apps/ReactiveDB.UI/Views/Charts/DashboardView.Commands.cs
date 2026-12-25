@@ -24,6 +24,8 @@ internal sealed partial class DashboardView
             return;
         }
 
+        // The page belongs to the earlier name, also when only the case is different. It goes at once, because a tile that changes while the file is written would be lost.
+        var closing = CloseAsync();
         try
         {
             await _store.RenameAsync(earlier, name);
@@ -33,8 +35,7 @@ internal sealed partial class DashboardView
             _shell.Work.Report(exception);
         }
 
-        // The page belongs to the earlier name, also when only the case is different.
-        await CloseAsync();
+        await closing;
         _open(name);
     }
 
@@ -215,6 +216,8 @@ internal sealed partial class DashboardView
             return;
         }
 
+        // The page goes at once, because a tile that changes while the file is removed would bring the dashboard back.
+        var closing = CloseAsync();
         try
         {
             await _store.DeleteAsync(Dashboard.Name);
@@ -224,7 +227,7 @@ internal sealed partial class DashboardView
             _shell.Work.Report(exception);
         }
 
-        await CloseAsync();
+        await closing;
     }
 
     /// <summary>Stores a dashboard and opens its page.</summary>

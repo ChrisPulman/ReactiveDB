@@ -54,7 +54,36 @@ internal sealed class QueryFiles(AppShell shell, QueryPages pages, SavedQueries 
     /// <summary>Saves an editor to its file or its named query, and asks for a file when it has neither.</summary>
     /// <param name="page">Editor.</param>
     /// <returns>Whether it was saved.</returns>
-    internal async Task<bool> SaveAsync(QueryPage page)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Task<bool> SaveAsync(QueryPage page) => Queue(page, StoreAsync);
+
+    /// <summary>Saves an editor to a chosen file.</summary>
+    /// <param name="page">Editor.</param>
+    /// <returns>Whether it was saved.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Task<bool> SaveAsAsync(QueryPage page) => Queue(page, ChooseTargetAsync);
+
+    /// <summary>Saves an editor after its earlier saves, so that an older text never replaces a newer one.</summary>
+    /// <param name="page">Editor.</param>
+    /// <param name="save">Saves the text that the editor has then.</param>
+    /// <returns>Whether it was saved.</returns>
+    private static Task<bool> Queue(QueryPage page, Func<QueryPage, Task<bool>> save)
+    {
+        var saving = SaveAfterAsync(page.Saving);
+        page.Saving = saving;
+        return saving;
+
+        async Task<bool> SaveAfterAsync(Task earlier)
+        {
+            await earlier.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+            return !page.IsClosed && await save(page);
+        }
+    }
+
+    /// <summary>Saves an editor to its file or its named query, and asks for a file when it has neither.</summary>
+    /// <param name="page">Editor.</param>
+    /// <returns>Whether it was saved.</returns>
+    private async Task<bool> StoreAsync(QueryPage page)
     {
         if (page.Stored is { } query)
         {
@@ -67,7 +96,7 @@ internal sealed class QueryFiles(AppShell shell, QueryPages pages, SavedQueries 
 
         if (page.File is not { } file)
         {
-            return await SaveAsAsync(page);
+            return await ChooseTargetAsync(page);
         }
 
         var name = Path.GetFileName(file.Path);
@@ -79,10 +108,10 @@ internal sealed class QueryFiles(AppShell shell, QueryPages pages, SavedQueries 
         return isReplaced && await WriteAsync(page, file);
     }
 
-    /// <summary>Saves an editor to a chosen file.</summary>
+    /// <summary>Asks for a file and saves an editor to it.</summary>
     /// <param name="page">Editor.</param>
     /// <returns>Whether it was saved.</returns>
-    internal async Task<bool> SaveAsAsync(QueryPage page)
+    private async Task<bool> ChooseTargetAsync(QueryPage page)
     {
         var name = Path.GetFileNameWithoutExtension(page.File?.Path ?? page.Title.Value.Text);
         return await shell.Files.SaveAsync("Save SQL", name, (TypeName, SqlFile.Extension)) is { } path && await WriteAsync(page, new(path, default));
@@ -104,10 +133,14 @@ internal sealed class QueryFiles(AppShell shell, QueryPages pages, SavedQueries 
             return false;
         }
 
-        page.File = written;
-        page.Stored = null;
-        page.Title.Value = page.Title.Value with { Text = name };
-        page.MarkSaved(version);
+        if (!page.IsClosed)
+        {
+            page.File = written;
+            page.Stored = null;
+            page.Title.Value = page.Title.Value with { Text = name };
+            page.MarkSaved(version);
+        }
+
         shell.Work.Report($"Saved {file.Path}.");
         return true;
     }

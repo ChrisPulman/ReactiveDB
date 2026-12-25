@@ -52,6 +52,12 @@ internal sealed class ExplorerNode(IDataSession session, CatalogItem? item, int 
     /// <summary>Gets or sets the reason that children are missing.</summary>
     internal string? Error { get; set; }
 
+    /// <summary>Gets or sets the latest read of the children, which can still run.</summary>
+    internal Task Reading { get; set; } = Task.CompletedTask;
+
+    /// <summary>Gets or sets the number of the refresh whose rows are shown.</summary>
+    internal int Refresh { get; set; }
+
     /// <summary>Gets the entry kind.</summary>
     internal CatalogKind Kind => Item?.Kind ?? CatalogKind.Source;
 

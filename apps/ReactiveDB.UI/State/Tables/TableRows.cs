@@ -60,6 +60,20 @@ internal sealed class TableRows : IAsyncDisposable
     /// <summary>Gets or sets a value indicating whether changes are being stored, so that no further one can be made.</summary>
     internal bool IsSaving { get; set; }
 
+    /// <summary>Gets or sets the completion of the latest change of many rows, which has to read those that are not in memory. It never fails.</summary>
+    internal Task Changing { get; set; } = Task.CompletedTask;
+
+    /// <summary>Gets a value indicating whether a change is still reading its rows.</summary>
+    internal bool IsChanging => !Changing.IsCompleted;
+
+    /// <summary>Gets the reason why nothing can be changed now, or null.</summary>
+    internal string? Busy => (IsSaving, IsChanging) switch
+    {
+        (true, _) => "The changes are being saved. Try again in a moment.",
+        (_, true) => "The last change is still reading its rows. Try again in a moment, or undo it.",
+        _ => null,
+    };
+
     /// <summary>Gets the other tables with foreign keys to this one, which are known a moment after the rows.</summary>
     internal IReadOnlyList<TableModel> Referring { get; private set; } = [];
 

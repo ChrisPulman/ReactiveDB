@@ -23,6 +23,9 @@ internal sealed class TaskPage : IPage, IRowsOwner
     /// <summary>Largest number of rows of the preview.</summary>
     private const int PreviewRows = 100;
 
+    /// <summary>Text while the first tables are read.</summary>
+    private const string Reading = "Reading tables…";
+
     /// <summary>Space between the description and the fields.</summary>
     private const double PartGap = 12;
 
@@ -86,8 +89,8 @@ internal sealed class TaskPage : IPage, IRowsOwner
     /// <summary>Ends the wait for changes of the source.</summary>
     private IDisposable? _refreshed;
 
-    /// <summary>Whether the page asks or changes, so that a second change has to wait.</summary>
-    private bool _isBusy;
+    /// <summary>Change or repair that the page asks for or makes, so that another one has to wait, or null.</summary>
+    private string? _running;
 
     /// <summary>Whether the source has changed since the tables were read.</summary>
     private bool _isStale;
@@ -218,11 +221,48 @@ internal sealed class TaskPage : IPage, IRowsOwner
         page._answer.Actions.Children.InsertRange(0, [page._change, page._undo, page._repair]);
         page._answer.Actions.Children.AddRange([Build.Action("Open in editor", "Continue with the SQL in an editor", page.OpenEditor), page._saveView]);
         page._answer.Answered = page.OnAnswered;
-        page._answer.Wait(task.Title, "Reading tables…");
+        page._answer.Wait(task.Title, Reading);
         page._refreshed = shell.Refreshed.Subscribe(page.OnRefreshed);
         page._layout.PropertyChanged += page.OnLayoutChanged;
         page.Ready = page.LoadAsync();
         return page;
+    }
+
+    /// <summary>Offers the changed tables in the present fields, so that everything that the user has typed and chosen there stays.</summary>
+    /// <param name="fields">Present fields.</param>
+    /// <param name="changed">Description of the fields with the changed tables.</param>
+    /// <returns>Whether the present fields can stay. They cannot when no table suits, or when the first one does.</returns>
+    private static bool OfferTables(FormView fields, IReadOnlyList<FormField> changed)
+    {
+        var values = fields.Values;
+        var offers = new List<(string Id, FormChoice[] Choices)>();
+        foreach (var field in changed)
+        {
+            var chosen = values.Choice<TableModel>(field.Id)?.Item;
+            var isOffered = field.Choices is [{ Result: TableModel }, ..];
+            if (isOffered != (chosen is not null))
+            {
+                return false;
+            }
+
+            if (chosen is null)
+            {
+                continue;
+            }
+
+            FormChoice[] choices = [.. field.Choices];
+            var index = Array.FindIndex(choices, choice => choice.Result is TableModel { Item: var item } && (item.Name, item.Schema, item.Database) == (chosen.Name, chosen.Schema, chosen.Database));
+            index = index < 0 ? Math.Max(0, Array.FindIndex(choices, choice => ReferenceEquals(choice.Result, field.Default))) : index;
+            choices[index] = choices[index] with { IsChecked = true };
+            offers.Add((field.Id, choices));
+        }
+
+        foreach (var (id, choices) in offers)
+        {
+            fields.Offer(id, choices);
+        }
+
+        return true;
     }
 
     /// <summary>Notices a change of the source, such as a new table or key.</summary>
@@ -252,37 +292,39 @@ internal sealed class TaskPage : IPage, IRowsOwner
     /// <summary>Reads the tables again after a change of the source. A hidden page waits until it is shown.</summary>
     private void ReadAgain()
     {
-        if (!_isStale || _isBusy || !_layout.IsVisible || _form is null || !Ready.IsCompleted)
+        // A read that runs already starts again by itself.
+        if (!_isStale || _running is not null || !_layout.IsVisible || !Ready.IsCompleted)
         {
             return;
+        }
+
+        if (_form is null)
+        {
+            _answer.Wait(_task.Title, Reading);
         }
 
         Ready = LoadAsync();
     }
 
-    /// <summary>Reads the tables, and shows the fields when the tables are new or have changed.</summary>
+    /// <summary>Reads the tables, and shows the fields when the tables are new or have changed. A change that comes during the read can be missing in it, so that they are read again.</summary>
     /// <returns>Completion of the read.</returns>
     private async Task LoadAsync()
     {
-        _isStale = false;
         try
         {
             var token = _reading.Token;
-            var tables = await Task.Run(() => GuideTables.ReadAsync(_source.Session, token), token);
-            if (token.IsCancellationRequested)
+            do
             {
-                return;
-            }
+                _isStale = false;
+                var tables = await Task.Run(() => GuideTables.ReadAsync(_source.Session, token), token);
+                if (token.IsCancellationRequested)
+                {
+                    return;
+                }
 
-            if (_form is not null && GuideTables.AreSame(_form.Tables, tables))
-            {
-                _fields?.Reload();
-                return;
+                ShowTables(tables);
             }
-
-            var chosen = _form is null ? null : _fields?.Values.Choice<TableModel>(GuideForm.Table)?.Item;
-            _fields?.Dispose();
-            ShowFields(new(_source, tables, chosen ?? _start));
+            while (_isStale);
         }
         catch (OperationCanceledException) when (_reading.IsCancellationRequested)
         {
@@ -293,6 +335,32 @@ internal sealed class TaskPage : IPage, IRowsOwner
             _answer.Wait(_task.Title, ErrorText.For(error));
             _shell.Work.Report(error);
         }
+    }
+
+    /// <summary>Shows tables that were read, in the present fields when these can stay.</summary>
+    /// <param name="tables">Every table and view.</param>
+    private void ShowTables(IReadOnlyList<TableModel> tables)
+    {
+        if (_form is null || _fields is null)
+        {
+            ShowFields(new(_source, tables, _start));
+            return;
+        }
+
+        if (!GuideTables.AreSame(_form.Tables, tables))
+        {
+            var form = new GuideForm(_source, tables, _fields.Values.Choice<TableModel>(GuideForm.Table)?.Item ?? _start);
+            if (!OfferTables(_fields, _task.Fields(form)))
+            {
+                _fields.Dispose();
+                ShowFields(form);
+                return;
+            }
+
+            _form.Tables = tables;
+        }
+
+        _fields.Reload();
     }
 
     /// <summary>Creates the fields of the task.</summary>
@@ -447,11 +515,12 @@ internal sealed class TaskPage : IPage, IRowsOwner
     /// <returns>Completion of the query.</returns>
     private async Task CountAsync(GuideChange change)
     {
-        await StopCountingAsync();
+        var stopping = StopCountingAsync();
         _counting = CancellationTokenSource.CreateLinkedTokenSource(_reading.Token);
         var token = _counting.Token;
         try
         {
+            await stopping;
             var count = await Task.Run(() => ChangeRunner.CountAsync(_source.Session, change, token), token);
             if (!token.IsCancellationRequested)
             {
@@ -468,16 +537,34 @@ internal sealed class TaskPage : IPage, IRowsOwner
         }
     }
 
+    /// <summary>Reserves the page for a change, or tells the user that an earlier one has not ended. A second press for the same change needs no answer.</summary>
+    /// <param name="work">Identifies the change.</param>
+    /// <returns>Whether the change can start.</returns>
+    private bool TryBegin(string work)
+    {
+        if (_running is null)
+        {
+            _running = work;
+            return true;
+        }
+
+        if (_running != work)
+        {
+            _shell.Work.Report("The earlier change of this page has not ended. Try again when it has.");
+        }
+
+        return false;
+    }
+
     /// <summary>Asks the user and makes the change.</summary>
     /// <returns>Completion of the change.</returns>
     private async Task ChangeAsync()
     {
-        if (_isBusy || _script?.Change is not { } change)
+        if (_script?.Change is not { } change || !TryBegin(change.Sql))
         {
             return;
         }
 
-        _isBusy = true;
         try
         {
             if (await _runner.RunAsync(change))
@@ -494,7 +581,7 @@ internal sealed class TaskPage : IPage, IRowsOwner
         }
         finally
         {
-            _isBusy = false;
+            _running = null;
         }
     }
 
@@ -502,15 +589,14 @@ internal sealed class TaskPage : IPage, IRowsOwner
     /// <returns>Completion of the script.</returns>
     private async Task RepairAsync()
     {
-        if (_isBusy || _script?.Repair is not { } repair)
+        if (_script?.Repair is not { } repair || !TryBegin(repair.Sql))
         {
             return;
         }
 
-        _isBusy = true;
         try
         {
-            var request = new WorkRequest(repair.Title, Session);
+            var request = new WorkRequest(repair.Title, Session) { Loss = WorkRequest.Repeat };
             var (succeeded, _) = await _shell.Work.RunAsync(request, (_, token) => Task.Run(() => ChangeRunner.ScriptAsync(Session, repair.Sql, token), token));
             if (succeeded && !_reading.IsCancellationRequested)
             {
@@ -521,7 +607,7 @@ internal sealed class TaskPage : IPage, IRowsOwner
         }
         finally
         {
-            _isBusy = false;
+            _running = null;
         }
     }
 
@@ -539,8 +625,13 @@ internal sealed class TaskPage : IPage, IRowsOwner
         _undo.IsVisible = _runner.Undoable is not null;
         if (change.IsDesign)
         {
-            _fields?.Dispose();
-            (_fields, _form) = (null, null);
+            if (_form is null || Write(out _)?.Change?.Sql == change.Sql)
+            {
+                // The same change is not possible again. Other choices were made during the change and stay.
+                _fields?.Dispose();
+                (_fields, _form) = (null, null);
+            }
+
             Ready = LoadAsync();
             await Ready;
             return;
@@ -562,12 +653,11 @@ internal sealed class TaskPage : IPage, IRowsOwner
     /// <returns>Completion of the work. A failure is reported.</returns>
     private async Task UndoAsync()
     {
-        if (_isBusy || _runner.Undoable is null)
+        if (_runner.Undoable is null || !TryBegin(string.Empty))
         {
             return;
         }
 
-        _isBusy = true;
         try
         {
             if (await _runner.UndoAsync() && !_reading.IsCancellationRequested)
@@ -579,7 +669,7 @@ internal sealed class TaskPage : IPage, IRowsOwner
         }
         finally
         {
-            _isBusy = false;
+            _running = null;
         }
     }
 

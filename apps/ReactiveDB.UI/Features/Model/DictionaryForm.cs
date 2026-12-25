@@ -50,6 +50,7 @@ internal static class DictionaryForm
             FormField.Check(DiagramField, "Add a diagram", true) with { Help = "Web pages show the tables and their relations as an image.", IsVisible = static values => !IsMarkdown(values) },
             ])
         {
+            Loss = WorkRequest.Repeat,
             Text = "Writes a data dictionary: the tables with their columns, types, keys, relations, comments and row counts.",
             Submit = async (values, progress, token) =>
             {

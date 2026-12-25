@@ -24,6 +24,12 @@ internal sealed record DialogOptions
     /// <summary>Gets a value indicating whether the keyboard starts on the button that changes nothing.</summary>
     internal bool StartsOnClose { get; init; }
 
+    /// <summary>Gets a value indicating whether the dialog follows work in the background. A key that was meant for something else then answers nothing.</summary>
+    internal bool IsLate { get; init; }
+
+    /// <summary>Gets a sentence that tells what is lost when the running action stops, or null when it only reads. The application asks before it closes during the others.</summary>
+    internal string? Loss { get; init; }
+
     /// <summary>Gets a signal that tells when the primary action is available, or null when it always is.</summary>
     internal IObservable<bool>? Ready { get; init; }
 

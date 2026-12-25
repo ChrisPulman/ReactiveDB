@@ -73,6 +73,9 @@ internal sealed class PageSet : IAsyncDisposable
     /// <summary>Whether <see cref="_rows"/> is exact.</summary>
     private bool _isExact;
 
+    /// <summary>Whether a full page at the end leaves <see cref="_rows"/> as it is.</summary>
+    private bool _isHeld;
+
     /// <summary>Whether the count was started.</summary>
     private bool _isCounted;
 
@@ -272,6 +275,59 @@ internal sealed class PageSet : IAsyncDisposable
 
         _changed(this, IRowSource.Everything);
         Start();
+    }
+
+    /// <summary>Chooses whether the number of rows waits for the exact count. Otherwise it grows with every full page at the end.</summary>
+    /// <param name="isHeld">Whether it waits.</param>
+    internal void Hold(bool isHeld)
+    {
+        lock (_gate)
+        {
+            var before = _rows;
+            _isHeld = isHeld;
+            foreach (var (number, page) in _pages)
+            {
+                if (!_isExact)
+                {
+                    Extend(number, page.Rows.Length);
+                }
+            }
+
+            if (_rows == before)
+            {
+                return;
+            }
+        }
+
+        _changed(this, IRowSource.Everything);
+    }
+
+    /// <summary>Keeps the reader open for a read of several pages, also when other rows are shown meanwhile. <see cref="ReleaseAsync"/> has to follow.</summary>
+    /// <exception cref="ObjectDisposedException">The reader is closed.</exception>
+    internal void Acquire()
+    {
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_users == 0, this);
+            _users++;
+        }
+    }
+
+    /// <summary>Closes the reader after its last user.</summary>
+    /// <returns>Completion of the change.</returns>
+    internal async ValueTask ReleaseAsync()
+    {
+        lock (_gate)
+        {
+            _users--;
+            if (_users != 0)
+            {
+                return;
+            }
+        }
+
+        _closing.Dispose();
+        await _reader.DisposeAsync().ConfigureAwait(false);
     }
 
     /// <summary>Reads rows without keeping them or disturbing the visible pages.</summary>
@@ -508,7 +564,7 @@ internal sealed class PageSet : IAsyncDisposable
         if (length == PageRows)
         {
             // One more row lets the view move on to the next page while the end is unknown.
-            _rows = Math.Max(_rows, start + length + (_isExact ? 0 : 1));
+            _rows = _isHeld && !_isExact && start < _rows ? _rows : Math.Max(_rows, start + length + (_isExact ? 0 : 1));
         }
         else if (length != 0 || page == 0)
         {
@@ -561,22 +617,5 @@ internal sealed class PageSet : IAsyncDisposable
         {
             await ReleaseAsync().ConfigureAwait(false);
         }
-    }
-
-    /// <summary>Closes the reader after its last user.</summary>
-    /// <returns>Completion of the change.</returns>
-    private async ValueTask ReleaseAsync()
-    {
-        lock (_gate)
-        {
-            _users--;
-            if (_users != 0)
-            {
-                return;
-            }
-        }
-
-        _closing.Dispose();
-        await _reader.DisposeAsync().ConfigureAwait(false);
     }
 }

@@ -335,6 +335,7 @@ internal sealed class CompareSetup : IAsyncDisposable
             throw new InputException("Both sides are the same. Choose another table or version for one of them.");
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         _plan = plan with { Key = values.Columns(Key), Columns = values.Columns(Columns) };
     }
 

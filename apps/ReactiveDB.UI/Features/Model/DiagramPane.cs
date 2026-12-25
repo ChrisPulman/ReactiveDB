@@ -73,6 +73,7 @@ internal sealed class DiagramPane : UserControl, IDisposable
         _all = Build.TipAbove(Build.Action(string.Empty, "Add every other table to the diagram", ShowAll));
         _zoom = Build.TipAbove(Build.Action(string.Empty, "Show the original size (0)", () => Canvas.SetZoom(1)));
         _zoom.Width = ZoomWidth;
+        _all.IsVisible = false;
         _keys = new() { Content = "Keys only", IsChecked = subject.Memory.KeysOnly };
         ToolTip.SetTip(_keys, "Hide columns that do not belong to a key or relation");
         _keys.IsCheckedChanged += (_, _) => SetKeysOnly(_keys.IsChecked is true);
@@ -158,6 +159,7 @@ internal sealed class DiagramPane : UserControl, IDisposable
         {
             Canvas.Select(box);
             Canvas.Reveal(box);
+            KeepSelection();
         }
         else if (Graph?.Find(item) is >= 0 and var table)
         {
@@ -198,7 +200,11 @@ internal sealed class DiagramPane : UserControl, IDisposable
     /// <returns>Completion of the dialog.</returns>
     internal async Task ChooseAsync()
     {
-        if (Graph is { } graph && await TablePicker.ChooseAsync(Subject.Shell, graph, _shown) is { } chosen)
+        if (Graph is not { } graph)
+        {
+            Refuse();
+        }
+        else if (await TablePicker.ChooseAsync(Subject.Shell, graph, _shown) is { } chosen)
         {
             // The tables can have been read again behind the dialog, and then have other positions.
             await ShowAsync(Find(Graph, Items(graph, chosen)), null);
@@ -208,21 +214,36 @@ internal sealed class DiagramPane : UserControl, IDisposable
     /// <summary>Forgets the places chosen by the user and arranges the displayed tables again.</summary>
     internal void Arrange()
     {
+        if (Graph is not { } graph)
+        {
+            Refuse();
+            return;
+        }
+
         foreach (var table in _shown)
         {
-            Subject.Memory.Forget(Subject.Key, Graph!.Tables[table].Item);
+            Subject.Memory.Forget(Subject.Key, graph.Tables[table].Item);
         }
 
         _ = ArrangeAsync(null);
     }
 
-    /// <summary>Reads the tables and shows them.</summary>
+    /// <summary>Says why a command that needs the tables does nothing yet.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Refuse() => Subject.Shell.Work.Report("The diagram is not shown yet. Try again when its tables were read.");
+
+    /// <summary>Reads the tables and shows them. Nothing happens after the diagram was closed, for example while a relation was created.</summary>
     /// <returns>Completion of the work.</returns>
     internal async Task LoadAsync()
     {
+        if (_owned.IsDisposed)
+        {
+            return;
+        }
+
         var token = Start(ref _reading);
         Volatile.Write(ref _stale, 0);
-        if (Graph is null)
+        if (Canvas.Scene is null)
         {
             _message.ShowLoading("Reading the tables…", Cancel);
         }
@@ -382,7 +403,7 @@ internal sealed class DiagramPane : UserControl, IDisposable
         _ = ArrangeAsync(null);
     }
 
-    /// <summary>Arranges the displayed tables on a worker thread. A table that an earlier arrangement was about to select is still selected.</summary>
+    /// <summary>Arranges the displayed tables on a worker thread. A table that an earlier arrangement was about to select is still selected, unless the user selects another one before.</summary>
     /// <param name="selected">Table to select, or null.</param>
     /// <param name="keepView">Whether to keep the place and scale.</param>
     /// <returns>Completion of the work.</returns>
@@ -394,8 +415,7 @@ internal sealed class DiagramPane : UserControl, IDisposable
         }
 
         var token = Start(ref _arranging);
-        selected ??= _pending?.Selected;
-        _pending = (selected, keepView);
+        _pending = (selected ?? _pending?.Selected, keepView);
         var (tables, keysOnly, fonts) = (_shown, Subject.Memory.KeysOnly, Canvas.Fonts);
         var places = new Dictionary<int, Point>();
         foreach (var table in tables)
@@ -416,7 +436,7 @@ internal sealed class DiagramPane : UserControl, IDisposable
             }
 
             token.ThrowIfCancellationRequested();
-            Show(scene, selected, keepView, keepView || (places.Count != 0 && Canvas.Scene is not null));
+            Show(scene, keepView, keepView || (places.Count != 0 && Canvas.Scene is not null));
             Describe(graph, scene);
         }
         catch (OperationCanceledException)
@@ -432,13 +452,13 @@ internal sealed class DiagramPane : UserControl, IDisposable
         }
     }
 
-    /// <summary>Shows arranged tables.</summary>
+    /// <summary>Shows arranged tables and selects the one that was asked for.</summary>
     /// <param name="scene">Tables.</param>
-    /// <param name="selected">Table to select, or null.</param>
     /// <param name="isRefresh">Whether the same diagram is shown again.</param>
     /// <param name="keepView">Whether to keep the place and scale.</param>
-    private void Show(DiagramScene scene, CatalogItem? selected, bool isRefresh, bool keepView)
+    private void Show(DiagramScene scene, bool isRefresh, bool keepView)
     {
+        var selected = _pending?.Selected;
         var wasInView = isRefresh && IsInView(Canvas.Selected);
         Canvas.Show(scene, keepView);
         if (Find(scene, selected) is { } box)
@@ -507,11 +527,21 @@ internal sealed class DiagramPane : UserControl, IDisposable
         }
     }
 
-    /// <summary>Stops reading at the request of the user.</summary>
+    /// <summary>Stops reading and arranging at the request of the user.</summary>
     private void Cancel()
     {
         Stop(ref _reading);
+        Stop(ref _arranging);
         _message.ShowText("The tables were not read.", "Read again", "Read the tables of this source", () => _ = LoadAsync());
+    }
+
+    /// <summary>Keeps the selection of the user, which is newer than the one that the present arrangement was asked for.</summary>
+    private void KeepSelection()
+    {
+        if (_pending is { } pending)
+        {
+            _pending = pending with { Selected = null };
+        }
     }
 
     /// <summary>Follows the drawing and the source.</summary>
@@ -521,9 +551,11 @@ internal sealed class DiagramPane : UserControl, IDisposable
         var actions = new DiagramActions(this);
         Canvas.CanRelate = actions.CanRelate;
         Canvas.Menu = actions.Menu;
+        Canvas.SelectsFirst = () => _pending?.Selected is null;
         AutomationProperties.SetName(Canvas, Subject.Item is null ? $"Diagram of {session.Name}" : $"Diagram of {Subject.Item.Name}");
         _ = Canvas.Opened.Subscribe(box => _ = shell.OpenAsync(session, box.Model.Item)).DisposeWith(_owned);
         _ = Canvas.Moved.Subscribe(Remember).DisposeWith(_owned);
+        _ = Canvas.SelectionChanged.Subscribe(_ => KeepSelection()).DisposeWith(_owned);
         _ = Canvas.Zoomed.Subscribe(zoom => _zoom.Content = zoom.ToString("P0", CultureInfo.CurrentCulture)).DisposeWith(_owned);
         _ = Canvas.RelationDrawn.Subscribe(drop => _ = RelationForm.ShowAsync(this, drop)).DisposeWith(_owned);
         _ = session.Changes?.Subscribe(_ => Volatile.Write(ref _stale, 1)).DisposeWith(_owned);

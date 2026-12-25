@@ -96,6 +96,16 @@ internal sealed class ServerCommands(AppShell shell, SourceMemory memory, IPassw
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal Task ConnectAsync(RecentSource recent) => ConnectAsync(new ConnectStart { Address = ServerAddress.From(recent) });
 
+    /// <summary>Connects to a server while the user waits for it.</summary>
+    /// <param name="address">Server.</param>
+    /// <param name="cancellationToken">Whether the user has given up.</param>
+    /// <returns>The connection.</returns>
+    private static async Task<IDataSession> OpenAsync(ServerAddress address, CancellationToken cancellationToken)
+    {
+        var session = await SourceFactory.OpenServerAsync(address.Dialect, address.Details, cancellationToken).ConfigureAwait(false);
+        return await SourceList.AcceptAsync(session, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Asks for details and connects.</summary>
     /// <param name="start">First values.</param>
     /// <returns>Completion of the dialog.</returns>
@@ -117,11 +127,12 @@ internal sealed class ServerCommands(AppShell shell, SourceMemory memory, IPassw
             address = await ConnectFields.ReadServerAsync(values, start, vault, token).ConfigureAwait(false);
             if (address is null)
             {
-                (session, recent) = await ConnectFields.OpenAsync(values, token).ConfigureAwait(false);
+                (var file, recent) = await ConnectFields.OpenAsync(values, token).ConfigureAwait(false);
+                session = await SourceList.AcceptAsync(file, token).ConfigureAwait(false);
                 return;
             }
 
-            session = await SourceFactory.OpenServerAsync(address.Dialect, address.Details, token).ConfigureAwait(false);
+            session = await OpenAsync(address, token).ConfigureAwait(false);
         });
         if (session is null)
         {
@@ -160,19 +171,20 @@ internal sealed class ServerCommands(AppShell shell, SourceMemory memory, IPassw
         }
 
         ServerAddress? address = null;
+        var inputs = shell.Inputs;
         var (succeeded, session) = await shell.Work.RunAsync($"Connecting to {saved.Name}", async token =>
         {
             var password = await vault.ReadAsync(saved.Name, token).ConfigureAwait(false);
             address = known with { Details = known.Details with { Password = password ?? string.Empty } };
-            return await SourceFactory.OpenServerAsync(address.Dialect, address.Details, token).ConfigureAwait(false);
+            return await OpenAsync(address, token).ConfigureAwait(false);
         });
         if (succeeded)
         {
-            await AddAsync(session!, address, null);
+            await AddAsync(session!, address, null, inputs);
         }
         else if (shell.Work.Latest.Value is { IsError: true, Text: var failure })
         {
-            await ConnectAsync(start with { Failure = failure });
+            await ConnectAsync(start with { Failure = failure, IsLate = shell.Interrupts(inputs) });
         }
     }
 
@@ -193,15 +205,16 @@ internal sealed class ServerCommands(AppShell shell, SourceMemory memory, IPassw
     /// <param name="session">Connection.</param>
     /// <param name="address">Server, or null for a file or link.</param>
     /// <param name="recent">Entry for the recent list, or null to create it from the server.</param>
+    /// <param name="inputs">Number of keys and clicks before the connection was opened in the background, or null.</param>
     /// <returns>Completion after the source is shown.</returns>
-    private Task AddAsync(IDataSession session, ServerAddress? address, RecentSource? recent)
+    private Task AddAsync(IDataSession session, ServerAddress? address, RecentSource? recent, long? inputs = null)
     {
         if (address is not null)
         {
             _addresses[session] = address;
         }
 
-        return shell.Sources.AddAsync(session, recent ?? address?.ToRecent());
+        return shell.Sources.AddAsync(session, recent ?? address?.ToRecent(), inputs);
     }
 
     /// <summary>Lists the saved connections for the Open menu and the palette.</summary>
@@ -394,10 +407,11 @@ internal sealed class ServerCommands(AppShell shell, SourceMemory memory, IPassw
             return;
         }
 
-        var (opened, database) = await shell.Work.RunAsync($"Opening {chosen}", token => SourceFactory.OpenServerAsync(address.Dialect, address.Details, token));
+        var inputs = shell.Inputs;
+        var (opened, database) = await shell.Work.RunAsync($"Opening {chosen}", token => OpenAsync(address, token));
         if (opened)
         {
-            await AddAsync(database!, address, null);
+            await AddAsync(database!, address, null, inputs);
         }
     }
 }

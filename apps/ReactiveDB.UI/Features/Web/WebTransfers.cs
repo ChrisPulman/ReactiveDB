@@ -21,9 +21,6 @@ internal sealed class WebTransfers(AppShell shell) : IAsyncDisposable
     /// <summary>Running downloads with their final paths.</summary>
     private readonly Dictionary<string, Task> _running = NativeWords.Map<Task>();
 
-    /// <summary>Open question about closing the window, or null.</summary>
-    private Task<bool>? _question;
-
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
@@ -88,30 +85,9 @@ internal sealed class WebTransfers(AppShell shell) : IAsyncDisposable
         }
     }
 
-    /// <summary>Reports whether the result of a download is still wanted. While the user is asked about closing, it waits for the answer.</summary>
-    /// <returns>Whether the application stays open.</returns>
-    internal async Task<bool> StaysOpenAsync() => _question is { } question ? !await question : !shell.IsClosing;
-
-    /// <summary>Asks before the window closes during a download.</summary>
-    /// <returns>Whether it can close.</returns>
-    internal async Task<bool> CanCloseAsync()
-    {
-        if (_running.Count == 0)
-        {
-            return true;
-        }
-
-        var (title, text) = _running.Count == 1
-            ? ("Stop the download?", $"{Path.GetFileName(new List<string>(_running.Keys)[0])} is not complete yet. Closing the window stops the download and removes what has arrived.")
-            : ($"Stop {_running.Count:N0} downloads?", "They are not complete yet. Closing the window stops them and removes what has arrived.");
-        _question = shell.Dialogs.ConfirmAsync(title, text, "Stop and close");
-        try
-        {
-            return await _question;
-        }
-        finally
-        {
-            _question = null;
-        }
-    }
+    /// <summary>Lists the downloads that are not complete yet, also those whose files wait for an answer of the user.</summary>
+    /// <returns>Downloads with what closing the window loses.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal IReadOnlyList<WorkRequest> Unfinished() =>
+        Array.ConvertAll([.. _running.Keys], static path => new WorkRequest($"Downloading {Path.GetFileName(path)}") { Loss = "What has arrived is removed." });
 }

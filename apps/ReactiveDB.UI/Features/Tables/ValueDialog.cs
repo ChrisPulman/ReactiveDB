@@ -78,6 +78,9 @@ internal sealed class ValueDialog
     /// <summary>Whether the value was missing and nothing was entered yet.</summary>
     private bool _isMissing;
 
+    /// <summary>Action of the latest button. Its result is what went wrong, or null.</summary>
+    private Task<string?> _working = Task.FromResult<string?>(null);
+
     /// <summary>Initializes a new instance of the <see cref="ValueDialog"/> class.</summary>
     /// <param name="shell">Application.</param>
     /// <param name="place">Cell of the value.</param>
@@ -217,16 +220,22 @@ internal sealed class ValueDialog
             return;
         }
 
-        _ = await _shell.Dialogs.ShowAsync(_place.Name, parts, "Use this value", (_, _) => AcceptAsync(accept, text), options);
+        _ = await _shell.Dialogs.ShowAsync(_place.Name, parts, "Use this value", (_, token) => AcceptAsync(accept, text, token), options);
     }
 
-    /// <summary>Checks the value and hands it over.</summary>
+    /// <summary>Checks the value and hands it over. A file that is still being chosen or read becomes the value first.</summary>
     /// <param name="accept">Receives the changed value.</param>
     /// <param name="before">Text before it was edited.</param>
+    /// <param name="cancellationToken">Stops waiting for the file.</param>
     /// <returns>Completion.</returns>
-    /// <exception cref="InputException">The text is not a value of the column.</exception>
-    private async Task AcceptAsync(Action<object?> accept, string before)
+    /// <exception cref="InputException">The text is not a value of the column, or the file could not be read.</exception>
+    private async Task AcceptAsync(Action<object?> accept, string before, CancellationToken cancellationToken)
     {
+        if (!_working.IsCompleted && await _working.WaitAsync(cancellationToken) is { } problem)
+        {
+            throw new InputException(problem);
+        }
+
         if (IsBinary)
         {
             if (_isLoaded)
@@ -270,39 +279,67 @@ internal sealed class ValueDialog
         var buttons = new WrapPanel { ItemSpacing = Build.Gap, LineSpacing = Build.Gap };
         if (editable)
         {
-            buttons.Children.Add(Build.Action("Load from file…", "Replace the value with the content of a file", () => _ = TryAsync(LoadAsync)));
+            buttons.Children.Add(Build.Action("Load from file…", "Replace the value with the content of a file", () => Start(LoadAsync)));
         }
 
-        buttons.Children.Add(Build.Action("Save to file…", "Write the value to a file", () => _ = TryAsync(SaveAsync)));
+        buttons.Children.Add(Build.Action("Save to file…", "Write the value to a file", () => Start(SaveAsync)));
         if (_place.Format.Kind is ValueKind.Json or ValueKind.Nested)
         {
-            buttons.Children.Add(Build.Action("Indent", "Write the document on several lines", () => _ = TryAsync(IndentAsync)));
+            buttons.Children.Add(Build.Action("Indent", "Write the document on several lines", () => Start(IndentAsync)));
         }
 
         return buttons;
     }
 
-    /// <summary>Runs an action and explains its failure below the value.</summary>
+    /// <summary>Starts an action of a button as soon as the one before has ended.</summary>
     /// <param name="action">Action.</param>
-    /// <returns>Completion of the action.</returns>
-    private async Task TryAsync(Func<Task> action)
+    private void Start(Func<Task> action) => _working = TryAsync(_working, action);
+
+    /// <summary>Runs an action and explains its failure below the value.</summary>
+    /// <param name="earlier">Action to wait for.</param>
+    /// <param name="action">Action.</param>
+    /// <returns>What went wrong, or null.</returns>
+    private async Task<string?> TryAsync(Task<string?> earlier, Func<Task> action)
     {
+        _ = await Task.WhenAny(earlier);
         try
         {
             await action();
+            return null;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or InputException)
         {
             _size.Text = error is JsonException ? "This is not a JSON document." : ErrorText.For(error);
+            return _size.Text;
         }
     }
 
     /// <summary>Indents the document in the input.</summary>
     /// <returns>Completion.</returns>
+    /// <exception cref="InputException">The document was changed meanwhile.</exception>
     private async Task IndentAsync()
     {
         var text = Text;
-        ShowText(await Task.Run(() => Indent(text)));
+        var indented = await Task.Run(() => Indent(text));
+        ShowText(Text == text ? indented : throw new InputException("The text was changed meanwhile. Indent it again."));
+    }
+
+    /// <summary>Locks the text while a file is read, because the file replaces everything that is typed meanwhile.</summary>
+    /// <typeparam name="T">Kind of content.</typeparam>
+    /// <param name="reading">Content of the file.</param>
+    /// <returns>The content.</returns>
+    private async Task<T> LockAsync<T>(Task<T> reading)
+    {
+        var isLocked = _text.IsReadOnly;
+        (_text.IsReadOnly, _size.Text) = (true, "Reading the file. The value can be changed again when it is here.");
+        try
+        {
+            return await reading;
+        }
+        finally
+        {
+            _text.IsReadOnly = isLocked;
+        }
     }
 
     /// <summary>Replaces the value with the content of a file.</summary>
@@ -322,11 +359,11 @@ internal sealed class ValueDialog
 
         if (!IsBinary)
         {
-            ShowText(await ReadTextAsync(path));
+            ShowText(await LockAsync(ReadTextAsync(path)));
             return;
         }
 
-        _bytes = await Task.Run(() => File.ReadAllBytesAsync(path));
+        _bytes = await LockAsync(Task.Run(() => File.ReadAllBytesAsync(path)));
         _isLoaded = true;
         await ShowBytesAsync();
     }

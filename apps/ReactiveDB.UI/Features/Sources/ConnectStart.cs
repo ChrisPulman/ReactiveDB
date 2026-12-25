@@ -23,4 +23,7 @@ internal sealed record ConnectStart
 
     /// <summary>Gets the reason that an earlier attempt failed, or an empty string.</summary>
     internal string Failure { get; init; } = string.Empty;
+
+    /// <summary>Gets a value indicating whether the user has continued with something else since the earlier attempt started. The form then takes no key that is typed at this moment.</summary>
+    internal bool IsLate { get; init; }
 }

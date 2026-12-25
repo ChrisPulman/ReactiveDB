@@ -20,7 +20,7 @@ internal sealed class EditBuffer : IRowSource, IDisposable
     internal const int MaximumRows = 10_000;
 
     /// <summary>Message for a row that has not arrived.</summary>
-    private const string Loading = "This row is still loading. Try again in a moment.";
+    internal const string Loading = "This row is still loading. Try again in a moment.";
 
     /// <summary>Guards the history.</summary>
     private readonly Lock _gate = new();
@@ -78,6 +78,9 @@ internal sealed class EditBuffer : IRowSource, IDisposable
     public bool IsLocal => _rows.IsLocal;
 
     /// <inheritdoc/>
+    public bool HasMore => _rows.HasMore;
+
+    /// <inheritdoc/>
     public IObservable<int>? Changed => _changed;
 
     /// <summary>Gets the numbers of unsaved rows.</summary>
@@ -97,6 +100,18 @@ internal sealed class EditBuffer : IRowSource, IDisposable
             lock (_gate)
             {
                 return _history.CanUndo;
+            }
+        }
+    }
+
+    /// <summary>Gets the number of steps that were made, whether they were undone or not.</summary>
+    internal int Steps
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _history.Steps;
             }
         }
     }
@@ -542,6 +557,8 @@ internal sealed class EditBuffer : IRowSource, IDisposable
         var written = 0;
         lock (_gate)
         {
+            // Nothing lands after a cancellation, also when the rows have just arrived.
+            cancellationToken.ThrowIfCancellationRequested();
             var state = State;
             var removed = new HashSet<RowEdit>(ReferenceEqualityComparer.Instance);
             for (var index = 0; index < count; index++)

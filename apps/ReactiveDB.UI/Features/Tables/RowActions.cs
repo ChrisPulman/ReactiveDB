@@ -24,11 +24,11 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
     /// <summary>Unsaved changes.</summary>
     private readonly EditBuffer _edits = rows.Edits ?? throw new InvalidOperationException(rows.Table.ReadOnlyReason);
 
-    /// <summary>Gets the completion of the latest change, which has to read the rows that are not in memory. It never fails.</summary>
-    internal Task Changing { get; private set; } = Task.CompletedTask;
+    /// <summary>Stops the running change, or null.</summary>
+    private CancellationTokenSource? _stopping;
 
-    /// <summary>Gets a value indicating whether the latest change is still reading its rows.</summary>
-    internal bool IsChanging => !Changing.IsCompleted;
+    /// <summary>Number of steps before the running change.</summary>
+    private int _steps;
 
     /// <summary>Gets a value indicating whether complete rows are selected.</summary>
     internal bool SelectsRows => grid.Current is not null && grid.Columns.Count > 1 && grid.Range is { Left: 0 } range && range.Right == grid.Columns.Count - 1;
@@ -36,14 +36,74 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
     /// <summary>Gets the first selected row and the number of rows.</summary>
     private (int First, int Count) Selected => (grid.Range.Top, grid.Range.Bottom - grid.Range.Top + 1);
 
-    /// <summary>Runs a change, and remembers it until it ends, so that saving waits for it.</summary>
+    /// <summary>Gets the token of the running change. An action reads it when it starts.</summary>
+    private CancellationToken Token => _stopping?.Token ?? cancellationToken;
+
+    /// <summary>Runs a change, and remembers it until it ends, so that saving waits for it. Only one runs at a time.</summary>
     /// <param name="change">Change.</param>
     /// <returns>Completion of the change.</returns>
     internal Task RunAsync(Func<RowActions, Task> change)
     {
-        var running = change(this);
-        Changing = Task.WhenAny(running);
+        if (Refuses())
+        {
+            return Task.CompletedTask;
+        }
+
+        var running = ChangeAsync(change);
+        rows.Changing = Task.WhenAny(running);
         return running;
+    }
+
+    /// <summary>Explains why the rows cannot be changed now.</summary>
+    /// <returns>Whether they are being changed or saved.</returns>
+    internal bool Refuses()
+    {
+        if (rows.Busy is not { } busy)
+        {
+            return false;
+        }
+
+        shell.Work.Report(busy);
+        return true;
+    }
+
+    /// <summary>Takes the last edit back. A change that still reads its rows is the last one, and is given up.</summary>
+    internal void Undo()
+    {
+        if (!rows.IsChanging)
+        {
+            _edits.Undo();
+            return;
+        }
+
+        Stop();
+        shell.Work.Report("Canceled the change.");
+    }
+
+    /// <summary>Repeats the edit that was taken back.</summary>
+    internal void Redo()
+    {
+        if (!Refuses())
+        {
+            _edits.Redo();
+        }
+    }
+
+    /// <summary>Gives the running change up. Nothing of it remains, and the rows can be changed at once.</summary>
+    internal void Stop()
+    {
+        if (!rows.IsChanging)
+        {
+            return;
+        }
+
+        _ = _stopping?.CancelAsync();
+        rows.Changing = Task.CompletedTask;
+        if (_edits.Steps != _steps)
+        {
+            // The rows arrived just before.
+            _edits.Undo();
+        }
     }
 
     /// <summary>Adds an empty row and moves to its first value.</summary>
@@ -74,8 +134,10 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
     /// <returns>Completion of the change.</returns>
     internal async Task DeleteAsync()
     {
+        var token = Token;
         var (first, count) = Selected;
-        var deleted = await _edits.DeleteAsync(first, count, cancellationToken);
+        var deleted = await _edits.DeleteAsync(first, count, token);
+        token.ThrowIfCancellationRequested();
         shell.Work.Report($"{StatusText.Rows(deleted)} will be deleted when you save.");
     }
 
@@ -84,7 +146,7 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
     internal async Task RevertAsync()
     {
         var (first, count) = Selected;
-        _ = await _edits.RevertAsync(first, count, cancellationToken);
+        _ = await _edits.RevertAsync(first, count, Token);
     }
 
     /// <summary>Writes one value into the selected cells.</summary>
@@ -104,7 +166,7 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
             return;
         }
 
-        _ = await _edits.FillAsync(first, count, columns, value, cancellationToken);
+        _ = await _edits.FillAsync(first, count, columns, value, Token);
     }
 
     /// <summary>Copies the first selected row into the others, or the row above into the only selected one.</summary>
@@ -119,7 +181,9 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
             return;
         }
 
-        var filled = await _edits.FillDownAsync(start, first + count - start, grid.SelectedColumns, cancellationToken);
+        var token = Token;
+        var filled = await _edits.FillDownAsync(start, first + count - start, grid.SelectedColumns, token);
+        token.ThrowIfCancellationRequested();
         shell.Work.Report($"Filled {StatusText.Rows(filled - 1)}.");
     }
 
@@ -127,14 +191,25 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
     /// <returns>Completion of the change.</returns>
     internal async Task PasteAsync()
     {
-        if (TopLevel.GetTopLevel(grid)?.Clipboard is not { } clipboard || await clipboard.TryGetTextAsync() is not { Length: > 0 } text)
+        // The program that has the text can answer late, and the user goes on meanwhile.
+        var token = Token;
+        var query = rows.Pages.Query;
+        var (first, count) = Selected;
+        var place = _edits.At(first);
+        var (columns, following) = (grid.SelectedColumns, ColumnsFrom(grid.Range.Left));
+        if (TopLevel.GetTopLevel(grid)?.Clipboard is not { } clipboard || await clipboard.TryGetTextAsync().WaitAsync(token) is not { Length: > 0 } text)
         {
             shell.Work.Report("The clipboard has no text.");
             return;
         }
 
-        var (first, count) = Selected;
-        var columns = grid.SelectedColumns;
+        first = place is { Added: >= 0 } ? rows.Pages.Count + place.Added : first;
+        if (IsAnother(query, first, place))
+        {
+            shell.Work.Report("Other rows are shown now. Select the cell and paste again.");
+            return;
+        }
+
         var isSingle = !text.AsSpan().TrimEnd("\r\n").ContainsAny('\t', '\n') && text[0] != '"';
         if (isSingle && (count > 1 || columns.Length > 1))
         {
@@ -142,10 +217,11 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
         }
         else
         {
-            columns = ColumnsFrom(grid.Range.Left);
+            columns = following;
         }
 
-        var outcome = await _edits.PasteAsync(grid.Current is null ? 0 : first, columns, text, cancellationToken);
+        var outcome = await _edits.PasteAsync(first, columns, text, token);
+        token.ThrowIfCancellationRequested();
         grid.Update();
         shell.Work.Report(Describe(outcome));
     }
@@ -187,6 +263,37 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
         var skipped = outcome.Skipped == 0 ? string.Empty : $" {StatusText.Count(outcome.Skipped, "value")} did not fit.";
         return $"Pasted {StatusText.Rows(outcome.Rows)}{added}.{invalid}{skipped}";
     }
+
+    /// <summary>Runs a change until it ends or is given up.</summary>
+    /// <param name="change">Change.</param>
+    /// <returns>Completion of the change.</returns>
+    private async Task ChangeAsync(Func<RowActions, Task> change)
+    {
+        using var stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        (_stopping, _steps) = (stopping, _edits.Steps);
+        var running = change(this);
+        try
+        {
+            await running.WaitAsync(stopping.Token);
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        {
+            // Whoever stopped the change says so, and its errors do not matter any more.
+            _ = running.ContinueWith(static ended => ended.Exception, TaskScheduler.Default);
+        }
+        finally
+        {
+            _stopping = ReferenceEquals(_stopping, stopping) ? null : _stopping;
+        }
+    }
+
+    /// <summary>Determines whether a row took the place of the one that was chosen. The order can be another one, or the rows were read again and somebody else had added or deleted some.</summary>
+    /// <param name="query">Rows that were shown.</param>
+    /// <param name="row">Row.</param>
+    /// <param name="chosen">The chosen row, or null when it was not known.</param>
+    /// <returns>True when another row is there. A row that is still loading can be the same one.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private bool IsAnother(TableQuery query, int row, EditRow? chosen) => !ReferenceEquals(query, rows.Pages.Query) || (chosen is not null && _edits.At(row) is { } now && !now.IsSame(chosen));
 
     /// <summary>Finds the first visible column that a person fills in.</summary>
     /// <returns>Column of the table.</returns>

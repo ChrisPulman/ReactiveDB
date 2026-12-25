@@ -19,6 +19,9 @@ internal sealed class PaletteView : UserControl, IDisposable
     /// <summary>Largest height of the list.</summary>
     private const double ListHeight = 340;
 
+    /// <summary>Shown when no choice matches.</summary>
+    private const string NoMatch = "Nothing matches. Try fewer letters.";
+
     /// <summary>Largest number of listed choices.</summary>
     private const int Limit = 200;
 
@@ -50,13 +53,16 @@ internal sealed class PaletteView : UserControl, IDisposable
     private readonly ListBox _list = new() { MaxHeight = ListHeight, Focusable = false, BorderThickness = default, Background = Avalonia.Media.Brushes.Transparent };
 
     /// <summary>Shown when nothing matches.</summary>
-    private readonly TextBlock _empty = Build.Text("Nothing matches. Try fewer letters.", Palette.Muted);
+    private readonly TextBlock _empty = Build.Text(NoMatch, Palette.Muted);
 
     /// <summary>Waits until typing pauses.</summary>
     private readonly DispatcherTimer _timer = new() { Interval = SearchDelay };
 
     /// <summary>Stops a search for more choices.</summary>
     private CancellationTokenSource? _searching;
+
+    /// <summary>Whether the user has asked for the best match before anything was found.</summary>
+    private bool _isWanted;
 
     /// <summary>Initializes a new instance of the <see cref="PaletteView"/> class.</summary>
     /// <param name="placeholder">What can be found.</param>
@@ -143,13 +149,13 @@ internal sealed class PaletteView : UserControl, IDisposable
     /// <summary>Filters at once and searches slower sources after a pause.</summary>
     private void OnTextChanged()
     {
+        _isWanted = false;
         _searching?.Cancel();
         Show([]);
         _timer.Stop();
-        if (_more is not null && !string.IsNullOrWhiteSpace(_search.Text))
-        {
-            _timer.Start();
-        }
+        var searches = _more is not null && !string.IsNullOrWhiteSpace(_search.Text);
+        _timer.IsEnabled = searches;
+        _empty.Text = searches ? "Searching…" : NoMatch;
     }
 
     /// <summary>Lists the best matches.</summary>
@@ -200,29 +206,65 @@ internal sealed class PaletteView : UserControl, IDisposable
     /// <returns>Completion of the search.</returns>
     private async Task SearchAsync(string text, CancellationToken cancellationToken)
     {
-        IReadOnlyList<PaletteEntry> found;
-        try
+        var found = await FindAsync(text, cancellationToken);
+        if (cancellationToken.IsCancellationRequested)
         {
-            found = await _more!(text, cancellationToken);
-        }
-        catch (Exception)
-        {
-            // A source that cannot be searched must not hide the choices that are already listed.
             return;
         }
 
-        if (!cancellationToken.IsCancellationRequested && found.Count != 0)
+        _empty.Text = NoMatch;
+        if (found.Count == 0)
         {
-            Show(found);
+            return;
+        }
+
+        // The user can have moved to another choice than the best match already.
+        var chosen = _list.SelectedIndex > 0 ? _list.SelectedItem as PaletteEntry : null;
+        Show(found);
+        if (_isWanted)
+        {
+            Choose();
+            return;
+        }
+
+        if (chosen is null || _shown.IndexOf(chosen) is not (var index and >= 0))
+        {
+            return;
+        }
+
+        _list.SelectedIndex = index;
+        _list.ScrollIntoView(index);
+    }
+
+    /// <summary>Runs a search.</summary>
+    /// <param name="text">Typed text.</param>
+    /// <param name="cancellationToken">Stops the search.</param>
+    /// <returns>The results. A source that cannot be searched has none, and must not hide the choices that are already listed.</returns>
+    private async Task<IReadOnlyList<PaletteEntry>> FindAsync(string text, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await _more!(text, cancellationToken);
+        }
+        catch (Exception)
+        {
+            return [];
         }
     }
 
-    /// <summary>Reports the selected choice.</summary>
+    /// <summary>Reports the selected choice. While nothing is listed, the best match is chosen as soon as the search has found it.</summary>
     private void Choose()
     {
         if (_list.SelectedItem is PaletteEntry entry)
         {
             _choose(entry);
+            return;
+        }
+
+        _isWanted = true;
+        if (_timer.IsEnabled)
+        {
+            SearchMore();
         }
     }
 

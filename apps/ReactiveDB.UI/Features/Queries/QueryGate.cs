@@ -47,7 +47,7 @@ internal sealed class QueryGate(AppShell shell, IDataSession session, ParameterM
         var isConfirmed = !shell.Settings.State.Value.ConfirmDestructive;
         var (markers, risks) = script.Sql.Length <= DirectLength ? Examine() : await Task.Run(Examine);
         var ready = script with { Markers = markers.Items.Count == 0 ? null : markers, Track = _undo?.Track(view, script.Sql) };
-        if (risks.Count > 0 && !await ConfirmAsync(view, risks))
+        if (view.IsStopping || (risks.Count > 0 && !await ConfirmAsync(view, risks)))
         {
             return null;
         }
@@ -123,6 +123,12 @@ internal sealed class QueryGate(AppShell shell, IDataSession session, ParameterM
     private async Task<bool> ConfirmAsync(QueryView view, List<CodeRisk> risks)
     {
         var counts = await CountAsync(view.Schema, risks);
+        if (view.IsStopping)
+        {
+            // Nobody has to answer for a script that was stopped while its rows were counted.
+            return false;
+        }
+
         var note = Note(view, risks);
         if (risks.Count == 1)
         {

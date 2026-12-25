@@ -72,7 +72,8 @@ internal sealed class ConnectForm : IDisposable
     {
         // Only the password of a known server is missing.
         var isKnown = _start is { Address: not null, OnlySaves: false };
-        var options = new DialogOptions { Extra = [_test], Start = isKnown ? () => _view.Form.Focus(ConnectFields.Password) : () => _ = FocusFinder.Focus(_view.Form) };
+        Action start = isKnown ? () => _view.Form.Focus(ConnectFields.Password) : () => _ = FocusFinder.Focus(_view.Form);
+        var options = new DialogOptions { Extra = [_test], Start = start, IsLate = _start.IsLate };
         return _shell.Dialogs.ShowAsync(
             title,
             _view,
@@ -126,11 +127,11 @@ internal sealed class ConnectForm : IDisposable
         _test.Content = "Cancel the test";
         _shell.Dialogs.ClearFailure();
         _view.ShowRunning();
-        var values = _view.Form.Values;
+        var (values, changes) = (_view.Form.Values, _view.Changes);
         try
         {
             var text = await Task.Run(() => DescribeAsync(values, source.Token), source.Token);
-            _view.ShowResult(text, false);
+            ShowResult(text, false, changes);
         }
         catch (Exception) when (source.IsCancellationRequested)
         {
@@ -138,13 +139,23 @@ internal sealed class ConnectForm : IDisposable
         }
         catch (Exception error)
         {
-            _view.ShowResult(ErrorText.For(error), true);
+            ShowResult(ErrorText.For(error), true, changes);
         }
         finally
         {
             _testing = null;
             _test.Content = TestText;
         }
+    }
+
+    /// <summary>Shows the result of a test, unless it belongs to earlier settings.</summary>
+    /// <param name="text">Result.</param>
+    /// <param name="isError">Whether the test failed.</param>
+    /// <param name="changes">Number of changes when the test started.</param>
+    private void ShowResult(string text, bool isError, int changes)
+    {
+        var isCurrent = changes == _view.Changes;
+        _view.ShowResult(isCurrent ? text : ConnectView.ChangedText, isError && isCurrent);
     }
 
     /// <summary>Connects and describes the result.</summary>

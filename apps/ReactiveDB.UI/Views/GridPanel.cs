@@ -9,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Layout;
 using Avalonia.Threading;
+using ReactiveDB.UI.Data.Editing;
 using ReactiveDB.UI.State;
 using ReactiveUI.Primitives;
 using ReactiveUI.Primitives.Concurrency;
@@ -43,6 +44,9 @@ internal sealed class GridPanel : UserControl, IDisposable
     /// <summary>Stops work when the panel is closed.</summary>
     private readonly CancellationTokenSource _closing = new();
 
+    /// <summary>Stops the present copy.</summary>
+    private CancellationTokenSource? _copying;
+
     /// <summary>Stops the present summary.</summary>
     private CancellationTokenSource? _summarizing;
 
@@ -76,6 +80,8 @@ internal sealed class GridPanel : UserControl, IDisposable
     public void Dispose()
     {
         _closing.Cancel();
+        _copying?.Dispose();
+        _copying = null;
         _summarizing?.Dispose();
         _summarizing = null;
         _subscriptions.Dispose();
@@ -104,6 +110,7 @@ internal sealed class GridPanel : UserControl, IDisposable
         panel.Grid.Menu = panel.CreateMenu;
         _ = panel.Grid.Scrolled.Subscribe(_ => panel.MoveBars()).DisposeWith(panel._subscriptions);
         _ = panel.Grid.Copying.Subscribe(style => _ = panel.CopyAsync(style)).DisposeWith(panel._subscriptions);
+        _ = panel.Grid.Refused.Subscribe(report).DisposeWith(panel._subscriptions);
         _ = panel.Grid.Selected.Throttle(SummaryDelay).ObserveOn(AvaloniaScheduler.For(Dispatcher.UIThread)).Subscribe(_ => panel.Summarize()).DisposeWith(panel._subscriptions);
         AutomationProperties.SetLiveSetting(panel.Summary, AutomationLiveSetting.Polite);
         return panel;
@@ -117,7 +124,7 @@ internal sealed class GridPanel : UserControl, IDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void ShowGoTo() => _find.OpenRow();
 
-    /// <summary>Copies the selection without blocking the interface.</summary>
+    /// <summary>Copies the selection without blocking the interface. A copy that is still running is given up, because it would replace this one.</summary>
     /// <param name="style">Text format.</param>
     /// <returns>Completion of the copy.</returns>
     internal async Task CopyAsync(CopyStyle style)
@@ -133,21 +140,22 @@ internal sealed class GridPanel : UserControl, IDisposable
             return;
         }
 
+        var token = StartCopy();
         try
         {
             var complete = Prepare?.Invoke(request) ?? request;
-            var token = _closing.Token;
             var text = await Task.Run(() => GridCopy.FormatAsync(complete, token), token);
+            token.ThrowIfCancellationRequested();
             await clipboard.SetTextAsync(text);
             _report($"Copied {StatusText.Count(request.Cells, "value")}.");
         }
-        catch (Exception error) when (!_closing.IsCancellationRequested)
+        catch (Exception error) when (!token.IsCancellationRequested)
         {
             _report(ErrorText.For(error));
         }
         catch (OperationCanceledException)
         {
-            // The panel was closed, so nobody waits for the text.
+            // The panel was closed or something else was copied, so nobody waits for the text.
             return;
         }
     }
@@ -269,10 +277,28 @@ internal sealed class GridPanel : UserControl, IDisposable
     /// <param name="target">Cell.</param>
     private void ShowValue(in GridTarget target)
     {
-        if (Grid.Source is { } source && target.Row < source.Count && source.Row(target.Row) is { } values)
+        if (Grid.Source is not { } source || target.Row >= source.Count)
         {
-            Grid.Opened.OnNext((source.Columns.Current[target.Column], target.Column < values.Length ? values[target.Column] : null));
+            return;
         }
+
+        if (source.Row(target.Row) is not { } values)
+        {
+            _report(EditBuffer.Loading);
+            return;
+        }
+
+        Grid.Opened.OnNext((source.Columns.Current[target.Column], target.Column < values.Length ? values[target.Column] : null));
+    }
+
+    /// <summary>Gives up the present copy for a new one.</summary>
+    /// <returns>Stops the new copy.</returns>
+    private CancellationToken StartCopy()
+    {
+        _copying?.Cancel();
+        _copying?.Dispose();
+        _copying = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token);
+        return _copying.Token;
     }
 
     /// <summary>Calculates the statistics of a selection of several cells. A new selection replaces the present calculation.</summary>

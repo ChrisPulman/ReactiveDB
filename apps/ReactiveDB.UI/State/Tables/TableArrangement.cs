@@ -41,6 +41,36 @@ internal sealed record TableArrangement
     /// <summary>Gets a value indicating whether anything hides rows.</summary>
     internal bool IsFiltered => Filters.Count != 0 || Find.Length != 0;
 
+    /// <summary>Orders the rows by one more column, or no longer by it.</summary>
+    /// <param name="name">Column name.</param>
+    /// <param name="descending">Whether the largest value comes first, or null to leave the column out.</param>
+    /// <param name="adds">Whether the present sort keys stay.</param>
+    /// <returns>The arrangement with the other order. A column that was a sort key keeps its place.</returns>
+    internal TableArrangement SortedBy(string name, bool? descending, bool adds)
+    {
+        var sort = new List<SortColumn>();
+        var isPlaced = false;
+        foreach (var key in Sort)
+        {
+            if (key.Column != name && adds)
+            {
+                sort.Add(key);
+            }
+            else if (key.Column == name && descending is { } order)
+            {
+                sort.Add(new(name, order));
+                isPlaced = true;
+            }
+        }
+
+        if (!isPlaced && descending is { } last)
+        {
+            sort.Add(new(name, last));
+        }
+
+        return this with { Sort = sort };
+    }
+
     /// <summary>Lists the positions of the columns of a table in display order.</summary>
     /// <param name="table">Prepared table.</param>
     /// <returns>Every column that the interface shows exactly once, and the hidden ones among them. At least one is not hidden.</returns>

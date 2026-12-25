@@ -28,7 +28,7 @@ internal static class DiagramExport
     private const double Margin = 72;
 
     /// <summary>Description of the work.</summary>
-    private static readonly WorkRequest Request = new("Saving the diagram");
+    private static readonly WorkRequest Request = new("Saving the diagram") { Loss = WorkRequest.Repeat };
 
     /// <summary>Saves a scalable image.</summary>
     /// <param name="pane">Diagram.</param>
@@ -127,6 +127,14 @@ internal static class DiagramExport
     /// <param name="pane">Diagram.</param>
     /// <param name="type">Kind of the file.</param>
     /// <returns>The file, or null when there is nothing to save or the user canceled.</returns>
-    private static async Task<string?> ChooseAsync(DiagramPane pane, (string Name, string Extension) type) =>
-        pane.Canvas.Scene is { Boxes.Count: > 0 } ? await pane.Subject.Shell.Files.SaveAsync("Save the diagram", pane.Subject.FileName, type) : null;
+    private static async Task<string?> ChooseAsync(DiagramPane pane, (string Name, string Extension) type)
+    {
+        if (pane.Canvas.Scene is not { } scene)
+        {
+            pane.Refuse();
+            return null;
+        }
+
+        return scene.Boxes.Count == 0 ? null : await pane.Subject.Shell.Files.SaveAsync("Save the diagram", pane.Subject.FileName, type);
+    }
 }

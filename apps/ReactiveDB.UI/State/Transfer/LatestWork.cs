@@ -17,6 +17,12 @@ internal sealed class LatestWork : IDisposable
     public void Dispose()
     {
         _isClosed = true;
+        Cancel();
+    }
+
+    /// <summary>Stops the current work, whose answer is no longer wanted.</summary>
+    internal void Cancel()
+    {
         _current?.Cancel();
         _current?.Dispose();
         _current = null;

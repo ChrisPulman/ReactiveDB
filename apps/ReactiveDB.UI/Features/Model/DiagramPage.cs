@@ -40,6 +40,9 @@ internal sealed class DiagramPage : IPage
     public CatalogItem? Item => _pane.Canvas.Selected?.Model.Item ?? _pane.Subject.Item;
 
     /// <inheritdoc/>
+    public CatalogItem? Subject => _pane.Subject.Item;
+
+    /// <inheritdoc/>
     public IReadOnlyList<Control> Areas => _pane.Areas;
 
     /// <summary>Gets the diagram.</summary>

@@ -81,6 +81,8 @@ internal sealed class MainView : UserControl, IAsyncDisposable
         _keys = TopLevel.GetTopLevel(this);
         _keys?.AddHandler(KeyDownEvent, OnFirstKey, RoutingStrategies.Tunnel);
         _keys?.AddHandler(KeyDownEvent, OnLastKey, RoutingStrategies.Bubble);
+        _keys?.AddHandler(TextInputEvent, OnInput, RoutingStrategies.Tunnel);
+        _keys?.AddHandler(PointerPressedEvent, OnInput, RoutingStrategies.Tunnel);
     }
 
     /// <inheritdoc/>
@@ -89,7 +91,21 @@ internal sealed class MainView : UserControl, IAsyncDisposable
         base.OnDetachedFromVisualTree(e);
         _keys?.RemoveHandler(KeyDownEvent, OnFirstKey);
         _keys?.RemoveHandler(KeyDownEvent, OnLastKey);
+        _keys?.RemoveHandler(TextInputEvent, OnInput);
+        _keys?.RemoveHandler(PointerPressedEvent, OnInput);
         _keys = null;
+    }
+
+    /// <summary>Notices that the user does something.</summary>
+    /// <param name="sender">Window.</param>
+    /// <param name="e">Text or click.</param>
+    private void OnInput(object? sender, RoutedEventArgs e)
+    {
+        // The second click of a double click belongs to the first one, which can have opened something already.
+        if (e is not PointerPressedEventArgs { ClickCount: > 1 })
+        {
+            Shell.CountInput();
+        }
     }
 
     /// <summary>Handles keys that work everywhere, before the focused control sees them.</summary>
@@ -98,6 +114,7 @@ internal sealed class MainView : UserControl, IAsyncDisposable
     private void OnFirstKey(object? sender, KeyEventArgs e)
     {
         Tips.Close(_keys);
+        Shell.CountInput();
 
         // Shortcuts must not change the view behind a dialog.
         e.Handled = Shell.Dialogs.IsOpen ? Shell.Dialogs.Recover(e.Key) : Shell.Commands.HandleKey(e.Key, e.KeyModifiers, true);

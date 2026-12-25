@@ -22,6 +22,9 @@ internal sealed record FormSpec(string Title, string Action, IReadOnlyList<FormF
     /// <summary>Gets a value indicating whether the action destroys something.</summary>
     internal bool IsDanger { get; init; }
 
+    /// <summary>Gets a sentence that tells what is lost when the running action stops, or null when it only reads.</summary>
+    internal string? Loss { get; init; }
+
     /// <summary>Gets the field that has the keyboard first, or an empty string for the first field.</summary>
     internal string Start { get; init; } = string.Empty;
 

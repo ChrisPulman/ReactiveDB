@@ -110,6 +110,12 @@ internal sealed class CodeAssistant : IDisposable
     internal bool HandleKey(Key key, KeyModifiers modifiers)
     {
         _hover.Close();
+        if (key is Key.Escape)
+        {
+            // Names that arrive later must not open the list again.
+            _isAsked = false;
+        }
+
         if (_proposals.HandleKey(key, modifiers))
         {
             return true;
@@ -161,7 +167,7 @@ internal sealed class CodeAssistant : IDisposable
             return;
         }
 
-        ShowProposals(Read());
+        ShowProposals(Read(), true);
     }
 
     /// <summary>Hides everything, also what is still looked up.</summary>
@@ -230,7 +236,8 @@ internal sealed class CodeAssistant : IDisposable
 
     /// <summary>Shows proposals for the caret.</summary>
     /// <param name="excerpt">Statement at the caret.</param>
-    private void ShowProposals(CodeExcerpt excerpt)
+    /// <param name="keepsChoice">Whether a proposal that the user has moved to stays selected.</param>
+    private void ShowProposals(CodeExcerpt excerpt, bool keepsChoice = false)
     {
         if (_editor.Syntax.Language is CodeLanguage.Plain || _editor.Buffer.Selection.IsEmpty is false)
         {
@@ -240,7 +247,7 @@ internal sealed class CodeAssistant : IDisposable
 
         var completion = new CodeCompletion(_editor.Syntax, _session.Dialect, Names.Latest, _schema());
         var found = completion.Find(excerpt, _isAsked);
-        _proposals.Show(found, _editor.CaretArea.Translate(new(-(excerpt.Offset - found.Start) * _editor.Font.Cell, 0)));
+        _proposals.Show(found, _editor.CaretArea.Translate(new(-(excerpt.Offset - found.Start) * _editor.Font.Cell, 0)), keepsChoice);
     }
 
     /// <summary>Shows the arguments of the function at the caret.</summary>

@@ -432,7 +432,9 @@ internal sealed class ComparePage : IPage, IRowsOwner
             return;
         }
 
-        var (succeeded, outcome) = await _shell.Work.RunAsync(new(entry.Title, session), (_, token) => Task.Run(() => session.Undo.UndoAsync(entry, token).AsTask(), token));
+        var inputs = _shell.Inputs;
+        var request = new WorkRequest(entry.Title, session) { Loss = WorkRequest.Repeat };
+        var (succeeded, outcome) = await _shell.Work.RunAsync(request, (_, token) => Task.Run(() => session.Undo.UndoAsync(entry, token).AsTask(), token));
         if (!succeeded || outcome is null)
         {
             return;
@@ -440,7 +442,7 @@ internal sealed class ComparePage : IPage, IRowsOwner
 
         if (outcome.Conflicts.Count != 0)
         {
-            await _shell.Dialogs.MessageAsync("Nothing was undone", $"{StatusText.Rows(outcome.Conflicts.Count)} changed again after the change.");
+            await _shell.Dialogs.MessageAsync("Nothing was undone", $"{StatusText.Rows(outcome.Conflicts.Count)} changed again after the change.", _shell.Interrupts(inputs));
             return;
         }
 

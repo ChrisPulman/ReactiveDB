@@ -187,9 +187,9 @@ internal sealed class RowsStatus
         {
             _view.ShowNote("No row meets the conditions.", CreateAll());
         }
-        else if (_section.Actions is { } actions)
+        else if (_section.Actions is not null)
         {
-            _view.ShowNote(text, Build.Action("Add row", "Add the first row (Insert)", actions.Add));
+            _view.ShowNote(text, Build.Action("Add row", "Add the first row (Insert)", _section.AddRow));
         }
         else
         {

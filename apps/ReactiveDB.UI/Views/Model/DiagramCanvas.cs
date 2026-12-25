@@ -122,6 +122,9 @@ internal sealed partial class DiagramCanvas : Control, IDisposable
     /// <summary>Gets or sets a function that tells whether a relation can start at a table.</summary>
     internal Func<DiagramBox, bool> CanRelate { get; set; } = static _ => false;
 
+    /// <summary>Gets or sets a function that tells whether the first table is selected when the keyboard reaches the diagram. It is not when another one is about to be selected.</summary>
+    internal Func<bool> SelectsFirst { get; set; } = static () => true;
+
     /// <summary>Gets the displayed tables, or null.</summary>
     internal DiagramScene? Scene { get; private set; }
 

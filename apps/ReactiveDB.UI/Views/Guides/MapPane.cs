@@ -160,7 +160,10 @@ internal sealed class MapPane : UserControl, IDisposable
         }
         catch (Exception error)
         {
-            _summary.Text = State.ErrorText.For(error);
+            if (ReferenceEquals(columns, _columns.SelectedItem))
+            {
+                _summary.Text = State.ErrorText.For(error);
+            }
         }
     }
 

@@ -71,11 +71,12 @@ internal sealed class QueryPages
     /// <param name="session">Source.</param>
     /// <param name="sql">First text.</param>
     /// <param name="title">Tab text, or null for a numbered editor.</param>
+    /// <param name="activates">Whether the editor takes the keyboard.</param>
     /// <returns>The page.</returns>
-    internal QueryPage Open(IDataSession session, string sql, string? title)
+    internal QueryPage Open(IDataSession session, string sql, string? title, bool activates = true)
     {
         _opened++;
-        return Open(session, null, $"query|{_opened}", title ?? NextTitle(), sql);
+        return Open(session, null, $"query|{_opened}", title ?? NextTitle(), sql, activates);
     }
 
     /// <summary>Activates or creates a page.</summary>
@@ -84,9 +85,10 @@ internal sealed class QueryPages
     /// <param name="key">Page identity.</param>
     /// <param name="title">Tab text.</param>
     /// <param name="sql">First text.</param>
+    /// <param name="activates">Whether the page takes the keyboard.</param>
     /// <returns>The page.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal QueryPage Open(IDataSession session, CatalogItem? item, string key, string title, string sql) => _shell.Pages.Open(
+    internal QueryPage Open(IDataSession session, CatalogItem? item, string key, string title, string sql, bool activates = true) => _shell.Pages.Open(
         key,
         () =>
         {
@@ -100,7 +102,8 @@ internal sealed class QueryPages
             });
             return page;
         },
-        session);
+        session,
+        activates);
 
     /// <summary>Activates the editor that shows a stored text, or opens one.</summary>
     /// <param name="session">Source.</param>
@@ -188,7 +191,7 @@ internal sealed class QueryPages
                 continue;
             }
 
-            var page = Open(session, editor.Sql, editor.Title);
+            var page = Open(session, editor.Sql, editor.Title, _shell.Sources.MovesKeyboard);
             page.File = editor.File;
             page.Stored = editor.Query;
             page.MarkChanged();

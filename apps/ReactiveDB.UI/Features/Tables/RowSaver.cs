@@ -40,8 +40,6 @@ internal sealed class RowSaver(AppShell shell, TableRows rows, RowActions action
     /// <returns>Whether everything is stored now.</returns>
     internal async Task<bool> SaveAsync()
     {
-        // Pasted rows that are still being read belong to the changes.
-        await actions.Changing;
         if (IsSaving || !rows.HasChanges)
         {
             return !IsSaving;
@@ -86,14 +84,24 @@ internal sealed class RowSaver(AppShell shell, TableRows rows, RowActions action
         return true;
     }
 
-    /// <summary>Discards every change after a question.</summary>
+    /// <summary>Discards every change after a question, also the one that still reads its rows.</summary>
     /// <returns>Completion of the change.</returns>
     internal async Task DiscardAsync()
     {
-        if (await shell.Dialogs.ConfirmAsync("Discard changes?", $"{Changes} of {rows.Table.Item.Name} will be lost.", "Discard", true))
+        if (!await shell.Dialogs.ConfirmAsync("Discard changes?", $"{Changes} of {rows.Table.Item.Name} will be lost.", "Discard", true))
         {
-            _edits.Clear();
+            return;
         }
+
+        if (IsSaving)
+        {
+            // A save that waited for a change began while the question was open.
+            _ = actions.Refuses();
+            return;
+        }
+
+        actions.Stop();
+        _edits.Clear();
     }
 
     /// <summary>Shows the statements that store the changes.</summary>
@@ -125,18 +133,26 @@ internal sealed class RowSaver(AppShell shell, TableRows rows, RowActions action
     }
 
     /// <summary>Asks what happens to the changes before the page closes.</summary>
+    /// <param name="save">Stores the changes, and locks the inputs meanwhile. The result tells whether everything is stored.</param>
     /// <returns>Whether the page can close.</returns>
-    internal async ValueTask<bool> CanCloseAsync()
+    internal async ValueTask<bool> CanCloseAsync(Func<Task<bool>> save)
     {
+        if (rows.IsChanging)
+        {
+            if (!await shell.Dialogs.ConfirmAsync("Close without the latest change?", $"The rows of {rows.Table.Item.Name} that it changes are still being read.", "Close", true))
+            {
+                return false;
+            }
+
+            // A save that waited for the change goes on with the other ones.
+            var changing = rows.Changing;
+            actions.Stop();
+            await changing;
+        }
+
         if (IsSaving)
         {
             shell.Work.Report("The changes are being saved. Close this page when that is done.");
-            return false;
-        }
-
-        if (actions.IsChanging
-            && !await shell.Dialogs.ConfirmAsync("Close without the latest change?", $"The rows of {rows.Table.Item.Name} that it changes are still being read.", "Close", true))
-        {
             return false;
         }
 
@@ -158,7 +174,7 @@ internal sealed class RowSaver(AppShell shell, TableRows rows, RowActions action
         }
 
         var saves = await shell.Dialogs.ShowAsync("Save the changes?", text, "Save", static (_, _) => Task.CompletedTask, new() { Extra = [discard] });
-        return discards || (saves && await SaveAsync());
+        return discards || (saves && await save());
     }
 
     /// <summary>Names the choices for a row that one side deleted, where no values compete.</summary>
@@ -253,8 +269,8 @@ internal sealed class RowSaver(AppShell shell, TableRows rows, RowActions action
             : $"Saved {changes}.");
         if (rows.Table.Item.Rows is not null && summary.Added != summary.Deleted)
         {
-            // The list of tables shows how many rows there are.
-            await shell.RefreshAsync(rows.Session);
+            // The list of tables shows how many rows there are. The rows can be changed again without waiting for it.
+            shell.RefreshAsync(rows.Session).Watch();
         }
     }
 

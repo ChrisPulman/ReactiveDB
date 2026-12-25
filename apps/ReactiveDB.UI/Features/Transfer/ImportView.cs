@@ -41,6 +41,9 @@ internal sealed class ImportView : UserControl, IDisposable
     /// <summary>Form that tells how rows are read, or null.</summary>
     private FormView? _readingForm;
 
+    /// <summary>Whether other files are being opened, so that the choices for the earlier ones have no effect.</summary>
+    private bool _isOpening;
+
     /// <summary>What was read last.</summary>
     private (ImportItem? Item, ImportReading? Reading, ImportCulture? Culture) _current;
 
@@ -112,9 +115,11 @@ internal sealed class ImportView : UserControl, IDisposable
     /// <returns>Completion of the work.</returns>
     private async Task OpenAsync()
     {
-        Store.Ready.Value = false;
+        Store.Stop();
+        _isOpening = true;
         if (_data.IsEmpty)
         {
+            _opening.Cancel();
             Clear("Choose a file, a folder, or paste text.", false);
             return;
         }
@@ -130,13 +135,14 @@ internal sealed class ImportView : UserControl, IDisposable
                 return;
             }
 
-            await CloseAsync(_source);
-            _source = source;
+            var earlier = _source;
+            (_source, _isOpening) = (source, false);
             _notice.Text = source.Notice;
             _notice.IsVisible = !string.IsNullOrEmpty(source.Notice);
             _itemField.IsVisible = source.Items.Count > 1;
             _items.ItemsSource = source.Items;
             _items.SelectedIndex = 0;
+            await CloseAsync(earlier);
         }
         catch (Exception error)
         {
@@ -149,6 +155,7 @@ internal sealed class ImportView : UserControl, IDisposable
     /// <param name="isProblem">Whether something is wrong.</param>
     private void Clear(string text, bool isProblem)
     {
+        _isOpening = false;
         _current = default;
         _notice.IsVisible = false;
         _itemField.IsVisible = false;
@@ -175,7 +182,7 @@ internal sealed class ImportView : UserControl, IDisposable
     /// <summary>Reads the rows again when an option has changed.</summary>
     private void Changed()
     {
-        if (_readingForm is null || _items.SelectedItem is not ImportItem item)
+        if (_isOpening || _readingForm is null || _items.SelectedItem is not ImportItem item)
         {
             return;
         }

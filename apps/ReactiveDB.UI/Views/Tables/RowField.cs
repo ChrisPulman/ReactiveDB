@@ -5,6 +5,7 @@
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Editing;
 using ReactiveDB.UI.Shell;
@@ -89,6 +90,13 @@ internal sealed class RowField : StackPanel
     /// <summary>Gets a value indicating whether typed text has not been written into the row.</summary>
     internal bool HasInput => _isEditable && !_isShortened && _row >= 0 && _input.Text != _shown;
 
+    /// <summary>Gets the reason why a value that can usually be changed cannot be changed now, or null.</summary>
+    private string? Refusal => (_isEditable, _row) switch
+    {
+        (false, _) or (_, < 0) => null,
+        _ => _rows.Busy ?? (_place is null || !Read(_row).IsLoaded ? EditBuffer.Loading : null),
+    };
+
     /// <summary>Creates a field.</summary>
     /// <param name="rows">Rows with their unsaved changes.</param>
     /// <param name="column">Column of the table.</param>
@@ -106,6 +114,8 @@ internal sealed class RowField : StackPanel
         field.Children.AddRange([heading, field._input, field._error]);
         field.LostFocus += (_, _) => field.OnLeft();
         field.KeyDown += (_, e) => field.OnKey(e);
+        field.AddHandler(TextInputEvent, field.OnTextInput, RoutingStrategies.Tunnel);
+        field.AddHandler(KeyDownEvent, field.OnFirstKey, RoutingStrategies.Tunnel);
         return field;
     }
 
@@ -134,7 +144,7 @@ internal sealed class RowField : StackPanel
         ShowError();
     }
 
-    /// <summary>Writes typed text into the row.</summary>
+    /// <summary>Writes typed text into the row. A change that still reads its rows began later, so it does not matter here.</summary>
     internal void Commit()
     {
         if (!HasInput || _rows.IsSaving)
@@ -199,21 +209,43 @@ internal sealed class RowField : StackPanel
         return (values is not null && _column < values.Length ? values[_column] : null, values is not null);
     }
 
-    /// <summary>Allows changes only of a complete, loaded value that is not being saved.</summary>
+    /// <summary>Allows changes only of a complete, loaded value while nothing else changes or saves the rows.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private void Lock() => _input.SetReadOnly(!_isEditable || _isShortened || _rows.IsSaving || !Read(_row).IsLoaded);
+    private void Lock() => _input.SetReadOnly(!_isEditable || _isShortened || _row < 0 || Refusal is not null);
 
     /// <summary>Removes the value.</summary>
     private void Clear()
     {
-        if (!_isEditable || _row < 0 || _rows.IsSaving)
+        if (!_isEditable || _row < 0)
+        {
+            return;
+        }
+
+        if (Refuses())
         {
             return;
         }
 
         _shown = _input.Text;
-        _ = _rows.Edits!.Set(_place, _column, null);
+        if (_rows.Edits!.Set(_place, _column, null) is { } error)
+        {
+            _actions.Report(error);
+        }
+
         Show(_row);
+    }
+
+    /// <summary>Explains why the value cannot be changed now.</summary>
+    /// <returns>Whether there is a reason.</returns>
+    private bool Refuses()
+    {
+        if (Refusal is not { } refusal)
+        {
+            return false;
+        }
+
+        _actions.Report(refusal);
+        return true;
     }
 
     /// <summary>Stores the typed text and opens it in a larger window.</summary>
@@ -246,6 +278,20 @@ internal sealed class RowField : StackPanel
         {
             Commit();
         }
+    }
+
+    /// <summary>Explains why text cannot be typed now, because a locked input ignores it.</summary>
+    /// <param name="sender">Field.</param>
+    /// <param name="e">Text details.</param>
+    private void OnTextInput(object? sender, TextInputEventArgs e) => e.Handled |= !_isShortened && Refuses();
+
+    /// <summary>Explains why the keys that remove, cut and insert text do nothing now, because a locked input ignores them.</summary>
+    /// <param name="sender">Field.</param>
+    /// <param name="e">Key details.</param>
+    private void OnFirstKey(object? sender, KeyEventArgs e)
+    {
+        var isChange = e.Key is Key.Back or Key.Delete || (e.Key is Key.V or Key.X && Gestures.IsCommand(e.KeyModifiers));
+        e.Handled |= isChange && !_isShortened && Refuses();
     }
 
     /// <summary>Stores the text with Enter and moves on, and opens the help of the input.</summary>

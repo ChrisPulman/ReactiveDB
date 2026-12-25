@@ -177,6 +177,7 @@ internal sealed class RowsKeeper(AppShell shell)
         ])
         {
             Start = Name,
+            Loss = WorkRequest.Repeat,
             Text = "All rows are stored, also those that the row limit does not show. A failure leaves no table.",
             Sql = values => ScriptFor(values) ?? throw new InputException($"The rows are copied to {TargetOf(values).Name}, and their types become its columns."),
             Submit = async (values, progress, token) => stored = ScriptFor(values) is { } script
@@ -217,6 +218,7 @@ internal sealed class RowsKeeper(AppShell shell)
             Sql = values => Read(session, values).ViewScript(query),
             Start = Name,
             Session = session,
+            Loss = WorkRequest.Repeat,
             Submit = (values, _, token) => RunAsync(command, Read(session, values).ViewScript(query), token),
         };
         if (await FormDialog.ShowAsync(shell, form) is not { } submitted)

@@ -31,7 +31,7 @@ internal static class WebFeature
     {
         var transfers = new WebTransfers(shell);
         shell.Owned.Add(transfers);
-        shell.ClosingQuestions.Add(transfers.CanCloseAsync);
+        shell.Unfinished.Add(transfers.Unfinished);
         var web = new WebDialog(shell, transfers);
         var bucket = new BucketDialog(shell, transfers);
         shell.Commands.Register(

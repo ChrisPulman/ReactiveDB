@@ -60,6 +60,9 @@ internal sealed class QuestionPage : IPage, IRowsOwner, IQuestionEditor
     /// <summary>Whether a form of this page is open.</summary>
     private bool _isAsking;
 
+    /// <summary>One while the question is repeated after the present read of the tables.</summary>
+    private int _refreshing;
+
     /// <summary>Initializes a new instance of the <see cref="QuestionPage"/> class.</summary>
     /// <param name="shell">Application.</param>
     /// <param name="source">Source.</param>
@@ -352,18 +355,26 @@ internal sealed class QuestionPage : IPage, IRowsOwner, IQuestionEditor
         }
     }
 
-    /// <summary>Reads the tables again and repeats the question.</summary>
+    /// <summary>Reads the tables again and repeats the question. A read that runs already is enough.</summary>
     /// <returns>Completion of the read.</returns>
     private async Task RefreshAsync()
     {
-        if (!Ready.IsCompleted)
+        if (Interlocked.Exchange(ref _refreshing, 1) != 0)
         {
             return;
         }
 
-        Ready = LoadAsync();
+        if (Ready.IsCompleted)
+        {
+            Ready = LoadAsync();
+        }
+
         await Ready;
-        _answer.Run();
+        _ = Interlocked.Exchange(ref _refreshing, 0);
+        if (!_reading.IsCancellationRequested)
+        {
+            _answer.Run();
+        }
     }
 
     /// <summary>Marks a question whose loss the user would notice.</summary>

@@ -231,11 +231,11 @@ internal sealed class DependentsView : UserControl
         _follow.IsEnabled = Selected is { Item.Kind: CatalogKind.Table or CatalogKind.View or CatalogKind.Column or CatalogKind.Routine or CatalogKind.Sequence };
     }
 
-    /// <summary>Lists what uses the selected entry.</summary>
+    /// <summary>Lists what uses the selected entry, unless the user has selected another one or gone back by the time that is known.</summary>
     /// <returns>Completion of the read.</returns>
     private async Task FollowAsync()
     {
-        if (!_follow.IsEnabled || Selected is not { } selected || await ReadAsync(_shell, _session, selected.Item) is not { } uses)
+        if (!_follow.IsEnabled || Selected is not { } selected || await ReadAsync(_shell, _session, selected.Item) is not { } uses || !ReferenceEquals(Selected, selected))
         {
             return;
         }

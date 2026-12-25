@@ -67,6 +67,9 @@ internal sealed class LookupDialog
         _typing.Stop();
     }
 
+    /// <summary>Gets the values of the current row, or null while there is none or it is still being read.</summary>
+    private object?[]? Row => _panel.Grid.Current is { } cell ? _rows.Pages.Row(cell.Row) : null;
+
     /// <summary>Shows the rows of the other table.</summary>
     /// <param name="shell">Application.</param>
     /// <param name="session">Source.</param>
@@ -105,25 +108,32 @@ internal sealed class LookupDialog
         _search.KeyDown += (_, e) => e.Handled |= e.Key is Key.Down && _panel.Grid.Focus(NavigationMethod.Tab);
         using var opened = _panel.Grid.Opened.Subscribe(_ =>
         {
-            _chosen = Read();
+            _chosen = KeyOf(Row);
             _shell.Dialogs.Dismiss();
         });
         var body = new StackPanel { Spacing = Build.Gap };
         body.Children.AddRange([_search, _panel]);
-        _ = await _shell.Dialogs.ShowAsync($"Choose from {_key.Target.Name}", body, "Choose", (_, _) => AcceptAsync(), new() { IsWide = true, Start = () => _ = _search.Focus() });
+        _ = await _shell.Dialogs.ShowAsync($"Choose from {_key.Target.Name}", body, "Choose", (_, token) => AcceptAsync(token), new() { IsWide = true, Start = () => _ = _search.Focus() });
         _typing.Stop();
         return _chosen;
     }
 
-    /// <summary>Takes the current row. Enter can follow the last typed letter before the search has started or found anything.</summary>
+    /// <summary>Takes the current row. Enter can follow the last typed letter before the search has started, and the current row can still be on its way.</summary>
+    /// <param name="cancellationToken">Stops waiting for the row.</param>
     /// <returns>Completion of the search.</returns>
     /// <exception cref="InputException">There is no current row.</exception>
-    private async Task AcceptAsync()
+    private async Task AcceptAsync(CancellationToken cancellationToken)
     {
         Search();
         await _rows.Pages.ArriveAsync();
         _panel.Grid.Update();
-        _chosen = Read() ?? throw new InputException(_rows.Pages.Count == 0 ? "No row contains this text." : "Select a row first.");
+        var row = Row;
+        if (row is null && _panel.Grid.Current is { } cell)
+        {
+            row = await _rows.Pages.RowAsync(cell.Row, cancellationToken);
+        }
+
+        _chosen = KeyOf(row) ?? throw new InputException(_rows.Pages.Count == 0 ? "No row contains this text." : "Select a row first.");
     }
 
     /// <summary>Shows the rows that contain the typed text.</summary>
@@ -141,11 +151,12 @@ internal sealed class LookupDialog
         _panel.Grid.GoTo(0);
     }
 
-    /// <summary>Reads the values of the key from the current row.</summary>
+    /// <summary>Reads the values of the key from a row.</summary>
+    /// <param name="values">Values of the row, or null without one.</param>
     /// <returns>The values in the order of the key, or null without a row.</returns>
-    private object?[]? Read()
+    private object?[]? KeyOf(object?[]? values)
     {
-        if (_panel.Grid.Current is not { } cell || _rows.Pages.Row(cell.Row) is not { } values)
+        if (values is null)
         {
             return null;
         }

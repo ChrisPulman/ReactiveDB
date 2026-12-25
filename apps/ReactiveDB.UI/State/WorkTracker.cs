@@ -41,11 +41,12 @@ internal sealed class WorkTracker : IDisposable
 
     /// <summary>Requests cancellation of every operation, and gives them time to remove what they left, such as incomplete files.</summary>
     /// <param name="limit">Longest wait.</param>
+    /// <param name="others">Operations of dialogs, which are not in the list.</param>
     /// <returns>Completion of the operations, or of the wait.</returns>
-    internal async Task EndAsync(TimeSpan limit)
+    internal async Task EndAsync(TimeSpan limit, IReadOnlyList<WorkItem> others)
     {
         List<Task> ended = [];
-        foreach (var item in Items.Value)
+        foreach (var item in (WorkItem[])[.. Items.Value, .. others])
         {
             item.Cancel();
             ended.Add(item.Ended);
@@ -85,6 +86,22 @@ internal sealed class WorkTracker : IDisposable
         foreach (var item in Items.Value)
         {
             if (ReferenceEquals(item.Exclusive, source))
+            {
+                return item;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Finds an operation that needs a source until it ends, because it changes or reads the source.</summary>
+    /// <param name="source">Source.</param>
+    /// <returns>The operation, or null.</returns>
+    internal WorkItem? Using(object source)
+    {
+        foreach (var item in Items.Value)
+        {
+            if (ReferenceEquals(item.Exclusive, source) || ReferenceEquals(item.Uses, source))
             {
                 return item;
             }

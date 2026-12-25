@@ -5,6 +5,7 @@
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Shell;
+using ReactiveDB.UI.State;
 
 namespace ReactiveDB.UI.Features.Design;
 
@@ -46,6 +47,7 @@ internal sealed record ObjectForm(IDataSession Session, string Title, string Act
             Text = Text,
             IsWide = IsWide,
             Session = Session,
+            Loss = WorkRequest.Repeat,
             Sql = values => Session.Dialect.Script(Steps(values)),
             Validate = Check,
             Submit = (values, progress, token) => DesignChange.RunAsync(shell, Session, Steps(values), null, progress, token),

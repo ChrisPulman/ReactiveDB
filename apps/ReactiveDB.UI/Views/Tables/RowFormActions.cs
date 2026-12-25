@@ -13,10 +13,12 @@ namespace ReactiveDB.UI.Views.Tables;
 /// <param name="Links">Lists the rows that are related to a row.</param>
 /// <param name="Follow">Opens related rows.</param>
 /// <param name="Close">Closes the form.</param>
+/// <param name="Report">Shows a message.</param>
 internal sealed record RowFormActions(
     Action<int> Move,
     Action<int, int> Expand,
     Action<int, int> LookUp,
     Func<int, IReadOnlyList<RowLink>> Links,
     Action<RowLink> Follow,
-    Action Close);
+    Action Close,
+    Action<string> Report);

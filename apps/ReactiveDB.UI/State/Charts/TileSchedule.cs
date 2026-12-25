@@ -40,21 +40,31 @@ internal sealed class TileSchedule(DashboardTile tile)
     /// <summary>Gets what the tile shows.</summary>
     internal TileState State { get; private set; } = new(tile.Id);
 
-    /// <summary>Uses changed settings. Only another query or view needs a new run.</summary>
+    /// <summary>Uses changed settings. Only another query or view needs a new run, and only another query hides the present rows until then.</summary>
     /// <param name="tile">Tile with the same identity.</param>
     internal void Change(DashboardTile tile)
     {
-        var isSame = tile with { Title = Tile.Title, Width = Tile.Width, Height = Tile.Height } == Tile;
+        var isSame = Asks(tile);
+        var hasSameRows = (tile.Source, tile.Sql, tile.Kind) == (Tile.Source, Tile.Sql, Tile.Kind);
         Tile = tile;
         if (isSame)
         {
             return;
         }
 
-        _history.Clear();
-        State = new(tile.Id);
+        if (!hasSameRows)
+        {
+            _history.Clear();
+            State = new(tile.Id);
+        }
+
         Force();
     }
+
+    /// <summary>Reports whether settings ask for the same rows and the same view as the present ones.</summary>
+    /// <param name="settings">Settings of this tile.</param>
+    /// <returns>Whether only the title or the size can be different.</returns>
+    internal bool Asks(DashboardTile settings) => settings with { Title = Tile.Title, Width = Tile.Width, Height = Tile.Height } == Tile;
 
     /// <summary>Runs the tile at the next opportunity.</summary>
     internal void Force() => _isForced = true;

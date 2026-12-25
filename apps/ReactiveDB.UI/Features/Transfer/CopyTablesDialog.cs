@@ -61,7 +61,13 @@ internal static class CopyTablesDialog
         var relations = new Dictionary<string, CatalogItem>(StringComparer.Ordinal);
         var form = new FormSpec($"Copy tables of {target.Name}", "Copy", Fields(sessions, source, target.Item, relations))
         {
-            Submit = (values, _, token) => CopyRun.CheckAsync(Describe(values, source, relations), token),
+            Submit = async (values, _, token) =>
+            {
+                await CopyRun.CheckAsync(Describe(values, source, relations), token).ConfigureAwait(false);
+
+                // A source that ends a canceled read as usual must not start the copy.
+                token.ThrowIfCancellationRequested();
+            },
         };
         if (await FormDialog.ShowAsync(shell, form) is not { } values)
         {
@@ -81,6 +87,7 @@ internal static class CopyTablesDialog
     /// <returns>Whether to continue.</returns>
     private static async Task<bool> ConfirmAsync(AppShell shell, CopyPlan plan)
     {
+        var inputs = shell.Inputs;
         var existing = await shell.Work.RunAsync(new($"Reading {plan.Target.Name}", plan.Target), (_, token) => Task.Run(() => CopyRun.FindExistingAsync(plan, token), token));
         if (!existing.Succeeded || existing.Result is not { Count: > 0 } names)
         {
@@ -92,7 +99,8 @@ internal static class CopyTablesDialog
             $"Replace the rows of {StatusText.Count(names.Count, Table)}?",
             $"All rows of {shown} in {plan.Target.Name} are removed before the new rows are stored.",
             "Replace",
-            true);
+            true,
+            isLate: shell.Interrupts(inputs));
     }
 
     /// <summary>Copies the tables while the user continues to work.</summary>
@@ -101,7 +109,17 @@ internal static class CopyTablesDialog
     /// <returns>Completion of the copy and its report.</returns>
     private static async Task CopyAsync(AppShell shell, CopyPlan plan)
     {
-        var request = new WorkRequest($"Copying {StatusText.Count(plan.Items.Count, Table)} to {plan.Target.Name}", plan.Target);
+        var request = new WorkRequest($"Copying {StatusText.Count(plan.Items.Count, Table)} to {plan.Target.Name}", plan.Target)
+        {
+            Uses = plan.Source,
+            Loss = plan.Existing switch
+            {
+                ExistingTables.Replace => "The new tables are removed again. Tables whose earlier rows were already removed stay empty.",
+                ExistingTables.Add => "The new tables are removed again. Rows that were already added to other tables stay.",
+                _ => "The new tables are removed again.",
+            },
+        };
+        var inputs = shell.Inputs;
         var (succeeded, result) = await shell.Work.RunAsync(request, (progress, token) => Task.Run(() => CopyRun.RunAsync(plan, progress, token), token));
         await OpenTables.RefreshAsync(shell, plan.Target);
         await shell.RefreshAsync(plan.Target);
@@ -113,7 +131,7 @@ internal static class CopyTablesDialog
         var left = result.Rejected == 0 ? string.Empty : $", {StatusText.Rows(result.Rejected)} left out";
         var text = $"Copied {StatusText.Count(result.Tables, Table)} with {StatusText.Rows(result.Rows)} to {plan.Target.Name}{left}";
         shell.Work.Report(text);
-        await CopyDialog.ReportAsync(shell, $"{text}.", [.. result.Notes, .. result.Problems]);
+        await CopyDialog.ReportAsync(shell, $"{text}.", [.. result.Notes, .. result.Problems], shell.Interrupts(inputs));
     }
 
     /// <summary>Reports whether a source has schemas.</summary>

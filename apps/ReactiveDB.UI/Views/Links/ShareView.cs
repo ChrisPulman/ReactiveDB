@@ -74,6 +74,16 @@ internal sealed class ShareView : UserControl, IDisposable
     /// <summary>Gets the visible list.</summary>
     internal LinkTable Current => _tables[Math.Max(0, _switch.SelectedIndex)];
 
+    /// <summary>Gets the row of the request that the user has chosen, or -1. The first row is selected in every list, so it counts only while the list has the keyboard.</summary>
+    internal int ChosenCall
+    {
+        get
+        {
+            var activity = _tables[ActivityTab];
+            return activity.Selected > 0 || FocusFinder.IsWithin(activity) ? activity.Selected : -1;
+        }
+    }
+
     /// <inheritdoc/>
     public void Dispose()
     {
@@ -142,7 +152,8 @@ internal sealed class ShareView : UserControl, IDisposable
     /// <param name="facts">Facts.</param>
     /// <param name="name">Database name.</param>
     /// <param name="calls">Latest requests, newest first.</param>
-    internal void Show(ShareFacts facts, string name, LinkCall[] calls)
+    /// <param name="added">Number of new requests before the selected one.</param>
+    internal void Show(ShareFacts facts, string name, LinkCall[] calls, int added)
     {
         var now = TimeProvider.System.GetLocalNow();
         _header.Show(facts, name);
@@ -152,15 +163,18 @@ internal sealed class ShareView : UserControl, IDisposable
         Add(certificates, "Certificate authority", facts.Authority, now);
         Add(certificates, "This computer", facts.Server, now);
         _tables[^1].Show([.. certificates]);
-        Show(calls);
+        Show(calls, added);
     }
 
     /// <summary>Shows the latest requests.</summary>
     /// <param name="calls">Requests, newest first.</param>
+    /// <param name="added">Number of new requests before the selected one.</param>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal void Show(LinkCall[] calls) => _tables[ActivityTab].Show(Array.ConvertAll<LinkCall, object?[]>(
-        calls,
-        static call => [Time(call.Time), call.Client, call.Operation, call.Rows is { } rows ? rows : string.Empty, StatusText.Duration(call.Duration), call.Result, call.Address]));
+    internal void Show(LinkCall[] calls, int added) => _tables[ActivityTab].Show(
+        Array.ConvertAll<LinkCall, object?[]>(
+            calls,
+            static call => [Time(call.Time), call.Client, call.Operation, call.Rows is { } rows ? rows : string.Empty, StatusText.Duration(call.Duration), call.Result, call.Address]),
+        added: added);
 
     /// <summary>Creates rows for a list.</summary>
     /// <typeparam name="T">Entry type.</typeparam>

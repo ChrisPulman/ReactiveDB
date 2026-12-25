@@ -145,6 +145,7 @@ internal sealed class RelationForm(IDataSession session, TableModel child, Table
                 : rule,
             Session = session,
             Sql = values => session.Dialect.Script(Steps(values)),
+            Loss = State.WorkRequest.Repeat,
             Submit = (values, progress, token) =>
             {
                 progress.Report(new("Creating the relation"));

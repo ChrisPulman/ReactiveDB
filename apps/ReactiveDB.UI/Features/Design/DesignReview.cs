@@ -146,6 +146,7 @@ internal sealed class DesignReview
             Ready = ready,
             Extra = extra,
             Start = start,
+            Loss = WorkRequest.Repeat,
 
             // The Enter key runs steps that keep everything, and otherwise takes a decision.
             StartsOnClose = NeedsDecision(),

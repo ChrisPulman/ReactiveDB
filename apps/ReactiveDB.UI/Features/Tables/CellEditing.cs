@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using ReactiveDB.UI.Data.Editing;
+using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State.Tables;
 using ReactiveDB.UI.Views;
@@ -42,11 +43,14 @@ internal sealed class CellEditing(AppShell shell, TableRows rows, RowActions act
     /// <summary>Whether typing started the input, so that the arrow keys store the value and move on.</summary>
     private bool _isTyping;
 
-    /// <summary>Whether a dialog that belongs to the input is open.</summary>
-    private bool _isAsking;
+    /// <summary>Number of windows for values that are open or about to open.</summary>
+    private int _asking;
 
     /// <summary>Gets a value indicating whether a cell is being edited.</summary>
     internal bool IsOpen => _input is not null && ReferenceEquals(grid.Editor, _input);
+
+    /// <summary>Gets a value indicating whether a window for a value is open or about to open. Its outcome is written into these rows.</summary>
+    internal bool IsAsking => _asking != 0;
 
     /// <summary>Edits a cell.</summary>
     /// <param name="request">Cell and the first typed characters.</param>
@@ -108,6 +112,20 @@ internal sealed class CellEditing(AppShell shell, TableRows rows, RowActions act
         return true;
     }
 
+    /// <summary>Moves the input with a new row, whose position depends on the number of stored rows.</summary>
+    /// <param name="added">Position among the new rows.</param>
+    /// <param name="row">Present row.</param>
+    internal void Follow(int added, int row)
+    {
+        if (!IsOpen || _place?.Added != added)
+        {
+            return;
+        }
+
+        _row = row;
+        grid.MoveEditor(row);
+    }
+
     /// <summary>Stores the present input, if there is one.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void Commit() => Close(true);
@@ -119,21 +137,32 @@ internal sealed class CellEditing(AppShell shell, TableRows rows, RowActions act
     internal async Task ExpandAsync(int row, int column)
     {
         var typed = IsOpen && _row == row && _column == column ? _input!.Text : null;
-        Close(false);
-        if (rows.Rows.Row(row) is not { } values || _edits.At(row) is not { } target)
+        if (rows.Rows.Row(row) is not { } values || (typed is null ? _edits.At(row) : _place) is not { } target)
         {
+            // A text that is being typed stays in its cell.
+            shell.Work.Report(EditBuffer.Loading);
             return;
         }
 
+        Close(typed is null);
         var refusal = Refusal(row, column);
         var value = typed is null ? values[column] : typed;
         var place = new ValuePlace(rows.Table.Columns[column].Name, rows.Format(column), refusal);
-        await ValueDialog.ShowAsync(
-            shell,
-            place,
-            value,
-            typed ?? _edits.Text(row, column),
-            changed => _ = changed is string text ? _edits.Type(target, column, text) : _edits.Set(target, column, changed));
+        _asking++;
+        try
+        {
+            await ValueDialog.ShowAsync(
+                shell,
+                place,
+                value,
+                typed ?? _edits.Text(row, column),
+                changed => _ = changed is string text ? _edits.Type(target, column, text) : _edits.Set(target, column, changed));
+        }
+        finally
+        {
+            _asking--;
+        }
+
         _ = grid.Focus();
     }
 
@@ -150,7 +179,8 @@ internal sealed class CellEditing(AppShell shell, TableRows rows, RowActions act
 
         var typed = IsOpen ? _input!.Text : string.Empty;
         var target = _edits.At(row);
-        _isAsking = true;
+        var asked = _input;
+        _asking++;
         try
         {
             if (Refusal(row, column) is { } refusal)
@@ -159,19 +189,36 @@ internal sealed class CellEditing(AppShell shell, TableRows rows, RowActions act
             }
             else if (await LookupDialog.ShowAsync(shell, rows.Session, key, typed == _edits.Text(row, column) ? string.Empty : typed) is { } chosen)
             {
-                Close(false);
-                for (var index = 0; index < chosen.Count; index++)
-                {
-                    _ = _edits.Set(target, rows.IndexOf(key.Columns[index]), chosen[index]);
-                }
+                // The user can have gone on to another cell while the list was being read.
+                Close(!ReferenceEquals(_input, asked));
+                await rows.Changing;
+                Choose(target, key, chosen);
             }
         }
         finally
         {
-            _isAsking = false;
+            _asking--;
         }
 
         _ = IsOpen ? _input!.Editor.Focus() : grid.Focus();
+    }
+
+    /// <summary>Writes the chosen row of another table.</summary>
+    /// <param name="target">Row that refers to it.</param>
+    /// <param name="key">Foreign key.</param>
+    /// <param name="chosen">Values for the columns of the key.</param>
+    private void Choose(EditRow? target, ForeignKeyModel key, IReadOnlyList<object?> chosen)
+    {
+        var problem = rows.Busy;
+        for (var index = 0; index < chosen.Count && problem is null; index++)
+        {
+            problem = _edits.Set(target, rows.IndexOf(key.Columns[index]), chosen[index]);
+        }
+
+        if (problem is not null)
+        {
+            shell.Work.Report(problem);
+        }
     }
 
     /// <summary>Explains why a cell cannot be edited now.</summary>
@@ -180,9 +227,9 @@ internal sealed class CellEditing(AppShell shell, TableRows rows, RowActions act
     /// <returns>The reason, or null.</returns>
     private string? Refusal(int row, int column)
     {
-        if (rows.IsSaving)
+        if (rows.Busy is { } busy)
         {
-            return "The changes are being saved. Try again in a moment.";
+            return busy;
         }
 
         if (_edits.Refusal(column) is { } refusal)
@@ -197,7 +244,7 @@ internal sealed class CellEditing(AppShell shell, TableRows rows, RowActions act
 
         if (rows.Rows.Loaded(row) is null)
         {
-            return "This row is still loading. Try again in a moment.";
+            return EditBuffer.Loading;
         }
 
         return _edits.Edit(row) is { IsDeleted: true } ? "This row will be deleted. Undo the deletion to change it." : null;
@@ -209,7 +256,7 @@ internal sealed class CellEditing(AppShell shell, TableRows rows, RowActions act
     private void ShowInput(GridEdit request, string text)
     {
         var (row, column) = (request.Row, request.Column);
-        var input = ValueInput.Create(ValueField.For(rows, column, () => _ = LookUpAsync(row, column), () => _ = ExpandAsync(row, column)) with { IsCompact = true, IsMultiLine = false });
+        var input = ValueInput.Create(ValueField.For(rows, column, () => _ = LookUpAsync(_row, column), () => _ = ExpandAsync(_row, column)) with { IsCompact = true, IsMultiLine = false });
         var isList = input.Editor is ComboBox;
         (_input, _row, _place, _column, _isTyping) = (input, row, _edits.At(row), column, request.Text is not null && !isList);
         input.Text = isList ? text : request.Text ?? text;
@@ -333,7 +380,7 @@ internal sealed class CellEditing(AppShell shell, TableRows rows, RowActions act
     /// <summary>Stores the value unless the keyboard is still in the input or in something that belongs to it.</summary>
     private void CommitLeft()
     {
-        if (!_isAsking && _input is { IsOpen: false, IsKeyboardFocusWithin: false })
+        if (!IsAsking && _input is { IsOpen: false, IsKeyboardFocusWithin: false })
         {
             Commit();
         }

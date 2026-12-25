@@ -8,6 +8,7 @@ using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
+using ReactiveDB.UI.Data.Editing;
 using ReactiveDB.UI.Shell;
 
 namespace ReactiveDB.UI.Views;
@@ -431,6 +432,10 @@ internal sealed partial class ResultGrid
         else if (cell.Row < source.Count && source.Row(cell.Row) is { } values)
         {
             Opened.OnNext((_names[cell.Column], cell.Column < values.Length ? values[cell.Column] : null));
+        }
+        else
+        {
+            Refused.OnNext(EditBuffer.Loading);
         }
     }
 

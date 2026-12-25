@@ -54,13 +54,14 @@ internal sealed class CodeStatementMarker : IDisposable
         return marker;
     }
 
-    /// <summary>Finds the statement at the caret in the present text.</summary>
+    /// <summary>Finds the statement at the caret. Later typing and moves of the caret do not count, because a long text takes time.</summary>
     /// <returns>Its start and text, or null when the text contains none.</returns>
     internal async Task<(int Start, string Sql)?> FindAsync()
     {
-        await UpdateAsync();
-        return CodeStatements.At(_statements, _editor.Buffer.Text.Offset(_editor.Buffer.Caret), _text) is { } statement
-            ? (statement.Start, _text[statement.Start..statement.End])
+        var caret = _editor.Buffer.Text.Offset(_editor.Buffer.Caret);
+        var (text, statements) = await DivideAsync();
+        return CodeStatements.At(statements, caret, text) is { } statement
+            ? (statement.Start, text[statement.Start..statement.End])
             : null;
     }
 
@@ -87,15 +88,33 @@ internal sealed class CodeStatementMarker : IDisposable
         _editor.Active = found is { } statement ? new(text.Position(statement.Start), text.Position(statement.End)) : null;
     }
 
-    /// <summary>Divides the text unless that happened already.</summary>
+    /// <summary>Divides the text until the present one is known.</summary>
     /// <returns>Completion of the division.</returns>
     private async Task UpdateAsync()
     {
         while (_version != _editor.Buffer.Text.Version)
         {
-            var (version, text, syntax) = (_editor.Buffer.Text.Version, _editor.Buffer.Text.ToString(), _editor.Syntax);
-            var statements = text.Length <= DirectLength ? CodeStatements.Split(syntax, text) : await Task.Run(() => CodeStatements.Split(syntax, text));
+            _ = await DivideAsync();
+        }
+    }
+
+    /// <summary>Divides the present text unless that happened already.</summary>
+    /// <returns>The text of this moment and its statements.</returns>
+    private async Task<(string Text, List<CodeStatement> Statements)> DivideAsync()
+    {
+        var version = _editor.Buffer.Text.Version;
+        if (_version == version)
+        {
+            return (_text, _statements);
+        }
+
+        var (text, syntax) = (_editor.Buffer.Text.ToString(), _editor.Syntax);
+        var statements = text.Length <= DirectLength ? CodeStatements.Split(syntax, text) : await Task.Run(() => CodeStatements.Split(syntax, text));
+        if (version > _version)
+        {
             (_version, _text, _statements) = (version, text, statements);
         }
+
+        return (text, statements);
     }
 }

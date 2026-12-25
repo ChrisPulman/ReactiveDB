@@ -37,6 +37,9 @@ internal sealed class DiagramSearch : UserControl
     /// <summary>Position of the latest result, or -1.</summary>
     private int _current = -1;
 
+    /// <summary>Whether the first result is shown as soon as the tables were read.</summary>
+    private bool _isRequested;
+
     /// <summary>Initializes a new instance of the <see cref="DiagramSearch"/> class.</summary>
     /// <param name="pane">Diagram.</param>
     internal DiagramSearch(DiagramPane pane)
@@ -45,7 +48,11 @@ internal sealed class DiagramSearch : UserControl
         AutomationProperties.SetName(_input, "Find a table");
         AutomationProperties.SetLiveSetting(_status, AutomationLiveSetting.Polite);
         ToolTip.SetTip(_input, Gestures.Local("Enter shows the next table, Shift+Enter the previous one (Ctrl+F)"));
-        _input.TextChanged += (_, _) => Search();
+        _input.TextChanged += (_, _) =>
+        {
+            _isRequested = false;
+            Search();
+        };
         _input.KeyDown += OnInputKey;
         _status.IsVisible = false;
         Content = Build.Row(_input, _status);
@@ -66,6 +73,17 @@ internal sealed class DiagramSearch : UserControl
         if (position >= 0 && position < _found.Count)
         {
             Describe(position);
+        }
+
+        if (!_isRequested)
+        {
+            return;
+        }
+
+        _isRequested = false;
+        if (_found.Count != 0)
+        {
+            Go(1);
         }
     }
 
@@ -132,6 +150,14 @@ internal sealed class DiagramSearch : UserControl
         _status.Text = $"{_graph!.Tables[_found[position]].Item.Name}, {(position + 1).ToString("N0", CultureInfo.CurrentCulture)} of {StatusText.Count(_found.Count, "table")}";
     }
 
+    /// <summary>Shows another result.</summary>
+    /// <param name="step">Distance from the latest one.</param>
+    private void Go(int step)
+    {
+        Describe(_current < 0 ? 0 : (_current + step) % _found.Count);
+        _pane.Reveal(_graph!.Tables[_found[_current]].Item);
+    }
+
     /// <summary>Shows the next result or leaves the search.</summary>
     /// <param name="sender">Input.</param>
     /// <param name="e">Key details.</param>
@@ -141,9 +167,13 @@ internal sealed class DiagramSearch : UserControl
         {
             case Key.Enter when _found.Count != 0:
             {
-                var step = (e.KeyModifiers & KeyModifiers.Shift) == 0 ? 1 : _found.Count - 1;
-                Describe(_current < 0 ? 0 : (_current + step) % _found.Count);
-                _pane.Reveal(_graph!.Tables[_found[_current]].Item);
+                Go((e.KeyModifiers & KeyModifiers.Shift) == 0 ? 1 : _found.Count - 1);
+                break;
+            }
+
+            case Key.Enter when _graph is null && !string.IsNullOrWhiteSpace(_input.Text):
+            {
+                _isRequested = true;
                 break;
             }
 

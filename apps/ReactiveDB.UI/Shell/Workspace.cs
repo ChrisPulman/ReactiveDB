@@ -93,8 +93,9 @@ internal sealed class Workspace : UserControl, IDisposable
     /// <param name="key">Identity of the content, such as <c>data:location:schema.table</c>.</param>
     /// <param name="create">Creates the page when it is not open. The workspace owns and disposes it.</param>
     /// <param name="session">Source of the page, or null for any.</param>
+    /// <param name="activates">Whether the page becomes visible and takes the keyboard. Otherwise, only its tab appears beside the other ones.</param>
     /// <returns>The page.</returns>
-    internal T Open<T>(string key, Func<T> create, IDataSession? session = null)
+    internal T Open<T>(string key, Func<T> create, IDataSession? session = null, bool activates = true)
         where T : class, IPage
     {
         if (Find(key, session) is T open)
@@ -108,7 +109,11 @@ internal sealed class Workspace : UserControl, IDisposable
         page.View.IsVisible = false;
         _content.Children.Add(page.View);
         _strip.Add(page);
-        Activate(page);
+        if (activates || Current is null)
+        {
+            Activate(page, activates);
+        }
+
         return page;
     }
 
@@ -249,6 +254,12 @@ internal sealed class Workspace : UserControl, IDisposable
             ExceptionDispatchInfo.Throw(problem);
         }
     }
+
+    /// <summary>Closes pages without asking. All of them leave at once, so that nobody works in one that is about to close.</summary>
+    /// <param name="pages">Pages.</param>
+    /// <returns>Completion of their work.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Task RemoveAllAsync(List<IPage> pages) => Task.WhenAll(pages.ConvertAll(RemoveAsync));
 
     /// <summary>Lists the pages of a source.</summary>
     /// <param name="session">Source, or null for every page.</param>

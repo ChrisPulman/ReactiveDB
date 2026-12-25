@@ -24,6 +24,9 @@ internal sealed class ExplorerTree : IDisposable
     /// <summary>Stops catalog reads when the application closes.</summary>
     private readonly CancellationTokenSource _closing = new();
 
+    /// <summary>Number of the latest refresh.</summary>
+    private int _refreshes;
+
     /// <summary>Gets the visible entries in depth-first order.</summary>
     internal AvaloniaList<ExplorerNode> Nodes { get; } = [];
 
@@ -151,46 +154,15 @@ internal sealed class ExplorerTree : IDisposable
 
     /// <summary>Shows the children of an entry. The usual schema and the list of tables open with it.</summary>
     /// <param name="node">Entry.</param>
-    /// <returns>Completion of the read.</returns>
-    internal async Task ExpandAsync(ExplorerNode node)
+    /// <returns>Completion of the read, also of one that runs already.</returns>
+    internal Task ExpandAsync(ExplorerNode node)
     {
-        if (!node.HasChildren || node.State.Value is NodeState.Loading or NodeState.Expanded)
+        if (node.HasChildren && node.State.Value is NodeState.Collapsed or NodeState.Failed)
         {
-            return;
+            node.Reading = ShowChildrenAsync(node);
         }
 
-        RemoveChildren(node);
-        node.Error = null;
-        node.State.Value = NodeState.Loading;
-        var reading = Task.Run(() => ReadAsync(node, null, _closing.Token));
-        _ = await Task.WhenAny(reading, Task.Delay(LoadingDelay));
-        if (!reading.IsCompleted && node.State.Value is NodeState.Loading && Nodes.IndexOf(node) is var position and >= 0)
-        {
-            Nodes.Insert(position + 1, new(node, NodeRole.Loading, LoadingText));
-        }
-
-        List<ExplorerNode> children;
-        var state = NodeState.Expanded;
-        try
-        {
-            children = await reading;
-        }
-        catch (Exception error)
-        {
-            node.Error = ErrorText.For(error);
-            state = NodeState.Failed;
-            children = [new(node, NodeRole.Failure, node.Error)];
-        }
-
-        if (!Nodes.Contains(node) || node.State.Value is not NodeState.Loading)
-        {
-            // The entry was collapsed, refreshed or closed while its children were being read.
-            return;
-        }
-
-        RemoveChildren(node);
-        Nodes.InsertRange(Nodes.IndexOf(node) + 1, children);
-        node.State.Value = state;
+        return node.Reading;
     }
 
     /// <summary>Hides the descendants of an entry.</summary>
@@ -203,45 +175,37 @@ internal sealed class ExplorerTree : IDisposable
 
     /// <summary>Reads a changed catalog again. Only rows that differ are replaced, so expansion, selection and scroll position stay.</summary>
     /// <param name="session">Changed source.</param>
+    /// <param name="replacing">Called after the read, directly before entries are replaced.</param>
     /// <returns>Completion of the read.</returns>
-    internal async Task RefreshAsync(IDataSession session)
+    internal async Task RefreshAsync(IDataSession session, Action replacing)
     {
         if (Root(session) is not { } root)
         {
             return;
         }
 
-        if (root.State.Value is not NodeState.Expanded)
+        if (root.State.Value is NodeState.Loading)
+        {
+            // This read can have passed the place of the change already.
+            await root.Reading;
+        }
+        else if (root.State.Value is not NodeState.Expanded)
         {
             await ExpandAsync(root);
             return;
         }
 
-        var expanded = new HashSet<string>(StringComparer.Ordinal);
-        var start = Nodes.IndexOf(root) + 1;
-        for (var index = start; index < End(start, root.Depth); index++)
-        {
-            if (Nodes[index].State.Value is NodeState.Expanded or NodeState.Loading)
-            {
-                _ = expanded.Add(Nodes[index].Path);
-            }
-        }
+        _refreshes++;
+        var refresh = _refreshes;
 
-        List<ExplorerNode> children;
-        try
-        {
-            children = await Task.Run(() => ReadAsync(root, expanded, _closing.Token));
-        }
-        catch (Exception error)
-        {
-            children = [new(root, NodeRole.Failure, ErrorText.For(error))];
-        }
-
-        if (!Nodes.Contains(root) || root.State.Value is not NodeState.Expanded)
+        // A read that started later can have ended earlier. It knows more changes.
+        if (await ReadAgainAsync(root) is not { } children || refresh < root.Refresh)
         {
             return;
         }
 
+        root.Refresh = refresh;
+        replacing();
         Replace(root, children);
 
         // The row of the source stays. A new state makes it show changed facts, such as a protection from changes.
@@ -323,6 +287,93 @@ internal sealed class ExplorerTree : IDisposable
         CatalogKind.Table or CatalogKind.View => "No columns",
         _ => "Nothing here",
     };
+
+    /// <summary>Reads the children of an entry and shows them.</summary>
+    /// <param name="node">Entry.</param>
+    /// <returns>Completion of the read.</returns>
+    private async Task ShowChildrenAsync(ExplorerNode node)
+    {
+        RemoveChildren(node);
+        node.Error = null;
+        node.State.Value = NodeState.Loading;
+        var reading = Task.Run(() => ReadAsync(node, null, _closing.Token));
+        _ = await Task.WhenAny(reading, Task.Delay(LoadingDelay));
+        if (!reading.IsCompleted && node.State.Value is NodeState.Loading && Nodes.IndexOf(node) is var position and >= 0)
+        {
+            Nodes.Insert(position + 1, new(node, NodeRole.Loading, LoadingText));
+        }
+
+        List<ExplorerNode> children;
+        var state = NodeState.Expanded;
+        try
+        {
+            children = await reading;
+        }
+        catch (Exception error)
+        {
+            node.Error = ErrorText.For(error);
+            state = NodeState.Failed;
+            children = [new(node, NodeRole.Failure, node.Error)];
+        }
+
+        if (!Nodes.Contains(node) || node.State.Value is not NodeState.Loading)
+        {
+            // The entry was collapsed, refreshed or closed while its children were being read.
+            return;
+        }
+
+        RemoveChildren(node);
+        Nodes.InsertRange(Nodes.IndexOf(node) + 1, children);
+        node.State.Value = state;
+    }
+
+    /// <summary>Reads the visible descendants of a source again.</summary>
+    /// <param name="root">Source.</param>
+    /// <returns>Descendants or the failure, or null when the source does not show them any more.</returns>
+    private async Task<List<ExplorerNode>?> ReadAgainAsync(ExplorerNode root)
+    {
+        List<ExplorerNode>? children = null;
+        while (Nodes.Contains(root) && root.State.Value is NodeState.Expanded)
+        {
+            if (children is not null)
+            {
+                return children;
+            }
+
+            var expanded = Expanded(root);
+            try
+            {
+                var read = await Task.Run(() => ReadAsync(root, expanded, _closing.Token));
+
+                // The user can expand and collapse entries while a slow catalog is read. They are read again then.
+                children = expanded.SetEquals(Expanded(root)) ? read : null;
+            }
+            catch (Exception error)
+            {
+                children = [new(root, NodeRole.Failure, ErrorText.For(error))];
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Lists the expanded entries below a source.</summary>
+    /// <param name="root">Source.</param>
+    /// <returns>Their paths.</returns>
+    private HashSet<string> Expanded(ExplorerNode root)
+    {
+        var expanded = new HashSet<string>(StringComparer.Ordinal);
+        var start = Nodes.IndexOf(root) + 1;
+        for (var index = start; index < End(start, root.Depth); index++)
+        {
+            if (Nodes[index].State.Value is NodeState.Expanded or NodeState.Loading)
+            {
+                _ = expanded.Add(Nodes[index].Path);
+            }
+        }
+
+        return expanded;
+    }
 
     /// <summary>Replaces the rows below a source that differ from the rows just read.</summary>
     /// <param name="root">Source.</param>

@@ -55,6 +55,9 @@ internal sealed class QuestionView : UserControl
     /// <summary>List of tables while none was chosen.</summary>
     private SearchList? _chooser;
 
+    /// <summary>Tables that the list offers.</summary>
+    private IReadOnlyList<TableModel> _offered = [];
+
     /// <summary>Initializes a new instance of the <see cref="QuestionView"/> class.</summary>
     /// <param name="editor">Changes the question.</param>
     private QuestionView(IQuestionEditor editor) => _editor = editor;
@@ -200,19 +203,27 @@ internal sealed class QuestionView : UserControl
         _ => $"First {limit:N0} rows",
     };
 
-    /// <summary>Shows the list of tables instead of the parts.</summary>
+    /// <summary>Shows the list of tables instead of the parts. A list that is visible keeps the searched text and the selected table.</summary>
     /// <param name="database">Every table of the source.</param>
     private void ShowChooser(IReadOnlyList<TableModel> database)
     {
+        _offered = database;
         Padding = Margins;
         if (database.Count == 0)
         {
+            _chooser = null;
             Content = Build.Text("This source has no tables yet. Import a file or create a table first.", Palette.Muted);
             return;
         }
 
+        if (_chooser is { } visible)
+        {
+            Renew(visible);
+            return;
+        }
+
         var focused = FocusFinder.IsWithin(this);
-        _chooser = TableChooser.Create(database, _editor.Choose);
+        _chooser = TableChooser.Create(() => _offered, _editor.Choose);
         var heading = Build.Text("What is your question about?");
         heading.FontWeight = FontWeight.SemiBold;
         AutomationProperties.SetHeadingLevel(heading, Build.SectionLevel);
@@ -227,6 +238,22 @@ internal sealed class QuestionView : UserControl
 
         UpdateLayout();
         _chooser.FocusSearch();
+    }
+
+    /// <summary>Offers changed tables in the visible list. The searched text, the selected table and the keyboard stay.</summary>
+    /// <param name="chooser">Visible list.</param>
+    private void Renew(SearchList chooser)
+    {
+        var focused = FocusFinder.IsWithin(chooser);
+        var selected = chooser.Selected is TableModel { Item: var item } ? RelationHints.Model(new(string.Empty, item.Name, item.Schema, item.Database), _offered) : null;
+        chooser.Refresh();
+        chooser.Selected = selected ?? chooser.Selected;
+        UpdateLayout();
+        if (focused && !FocusFinder.IsWithin(chooser))
+        {
+            // The row that had the keyboard was replaced.
+            chooser.FocusSearch();
+        }
     }
 
     /// <summary>Finds a marked control, or the button that adds a part to its section when it is gone.</summary>

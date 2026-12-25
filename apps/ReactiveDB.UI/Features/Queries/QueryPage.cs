@@ -35,9 +35,6 @@ internal sealed class QueryPage : IPage, IRowsOwner
     /// <summary>Follows changes of the catalog, or null.</summary>
     private IDisposable? _refreshing;
 
-    /// <summary>Whether the page has been closed.</summary>
-    private bool _closed;
-
     /// <summary>Whether the text is work that exists nowhere else, although it was not typed in this page.</summary>
     private bool _isUnsaved;
 
@@ -110,6 +107,12 @@ internal sealed class QueryPage : IPage, IRowsOwner
     /// <summary>Gets or sets the function that saves the page.</summary>
     internal Func<QueryPage, Task<bool>>? Save { get; set; }
 
+    /// <summary>Gets or sets the last save of the page, which the next one waits for.</summary>
+    internal Task Saving { get; set; } = Task.CompletedTask;
+
+    /// <summary>Gets a value indicating whether the page has been closed.</summary>
+    internal bool IsClosed { get; private set; }
+
     /// <summary>Gets the number of the present text, which grows with each change.</summary>
     internal long Version => _view.Editor.Buffer.Text.Version;
 
@@ -117,7 +120,7 @@ internal sealed class QueryPage : IPage, IRowsOwner
     public async ValueTask DisposeAsync()
     {
         // Changes of the text arrive later, when the page may have gone already.
-        _closed = true;
+        IsClosed = true;
         _refreshing?.Dispose();
         await _view.DisposeAsync();
         Edited.Dispose();
@@ -139,7 +142,7 @@ internal sealed class QueryPage : IPage, IRowsOwner
                 return true;
             }
 
-            case Avalonia.Input.Key.Escape when _view.Current is { Phase.Value: RunPhase.Running }:
+            case Avalonia.Input.Key.Escape when _view.CanCancel:
             {
                 _view.Cancel();
                 return true;
@@ -155,11 +158,7 @@ internal sealed class QueryPage : IPage, IRowsOwner
     /// <inheritdoc/>
     public async ValueTask<bool> CanCloseAsync()
     {
-        if (_view.InTransaction && !await _shell.Dialogs.ConfirmAsync(
-            $"Close {Title.Value.Text} and undo its transaction?",
-            $"A transaction of this editor on {Session.Name} is still open. Closing undoes its changes. Cancel and select Commit to keep them.",
-            "Close and undo",
-            true))
+        if (!await CanStopAsync())
         {
             return false;
         }
@@ -249,6 +248,28 @@ internal sealed class QueryPage : IPage, IRowsOwner
     private static TextBox CreateInspector(string text) =>
         new() { Text = text, IsReadOnly = true, AcceptsReturn = true, TextWrapping = Avalonia.Media.TextWrapping.Wrap, FontFamily = Build.Monospace, MinHeight = InspectorHeight };
 
+    /// <summary>Asks before closing undoes an open transaction, or stops a script that changes data.</summary>
+    /// <returns>Whether the page can close.</returns>
+    private Task<bool> CanStopAsync()
+    {
+        if (_view.InTransaction)
+        {
+            return _shell.Dialogs.ConfirmAsync(
+                $"Close {Title.Value.Text} and undo its transaction?",
+                $"A transaction of this editor on {Session.Name} is still open. Closing undoes its changes. Cancel and select Commit to keep them.",
+                "Close and undo",
+                true);
+        }
+
+        return !_view.Bar.IsRunning || SqlScript.IsReadOnly(_view.Current!.Sql)
+            ? Task.FromResult(true)
+            : _shell.Dialogs.ConfirmAsync(
+                $"Stop the script of {Title.Value.Text} and close it?",
+                $"The script is still running on {Session.Name}. Closing stops it and undoes what it has not saved yet. Cancel to wait for its end.",
+                "Stop and close",
+                true);
+    }
+
     /// <summary>Asks whether changed text is saved, discarded or kept open.</summary>
     /// <returns>Whether the page can close.</returns>
     private async Task<bool> CanDiscardAsync()
@@ -271,7 +292,19 @@ internal sealed class QueryPage : IPage, IRowsOwner
             "Discard changes",
             static (_, _) => Task.CompletedTask,
             new() { IsDanger = true, StartsOnClose = true, Extra = Save is null ? [] : [save] });
-        return isDiscarded || (isSaving && await Save!(this));
+        if (isDiscarded || !isSaving || !await Save!(this))
+        {
+            return isDiscarded;
+        }
+
+        if (!Title.Value.IsChanged)
+        {
+            return true;
+        }
+
+        // The editor accepts text again as soon as the question has gone.
+        _shell.Work.Report($"{Title.Value.Text} was changed while it was saved, so it stays open.");
+        return false;
     }
 
     /// <summary>Follows the text and accepts dropped names.</summary>
@@ -303,7 +336,7 @@ internal sealed class QueryPage : IPage, IRowsOwner
     /// <summary>Reports whether the text contains work that is not saved.</summary>
     private void OnChanged()
     {
-        if (_closed)
+        if (IsClosed)
         {
             return;
         }

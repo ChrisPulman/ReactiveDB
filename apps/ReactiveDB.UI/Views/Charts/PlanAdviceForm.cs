@@ -29,6 +29,7 @@ internal static class PlanAdviceForm
             Text = $"The index contains {string.Join(", ", advice.Columns)}. It can make this search faster, needs space and slows down changes of the table a little.",
             Session = session,
             Sql = values => session.Dialect.Script(Steps(session, advice, values.Text(NameField))),
+            Loss = State.WorkRequest.Repeat,
             Submit = async (values, _, token) => await RunAsync(session, session.Dialect.Script(Steps(session, advice, values.Text(NameField))), token).ConfigureAwait(false),
         };
 
@@ -65,6 +66,7 @@ internal static class PlanAdviceForm
             Text = "The source reads the table and counts its values. It uses the numbers to choose the fastest plan. No rows change.",
             Session = session,
             Sql = _ => sql,
+            Loss = State.WorkRequest.Repeat,
             Submit = async (_, _, token) => await RunAsync(session, sql, token).ConfigureAwait(false),
         };
     }

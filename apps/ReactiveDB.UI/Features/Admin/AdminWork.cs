@@ -21,7 +21,7 @@ internal static class AdminWork
     /// <returns>Whether it succeeded.</returns>
     internal static async Task<bool> RunAsync(AppShell shell, WorkRequest request, string outcome, Func<IProgress<string>, CancellationToken, Task> action)
     {
-        var (succeeded, _) = await shell.Work.RunAsync(request, async (progress, token) =>
+        var (succeeded, _) = await shell.Work.RunAsync(request with { Loss = WorkRequest.Repeat }, async (progress, token) =>
         {
             await action(new TextProgress(progress), token).ConfigureAwait(false);
             return true;
@@ -44,7 +44,7 @@ internal static class AdminWork
     /// <returns>Whether the statements ran.</returns>
     internal static async Task<bool> ExecuteAsync(AppShell shell, IDataSession session, string activity, IReadOnlyList<string> statements, string outcome, bool shows = true)
     {
-        var request = new WorkRequest(activity, session);
+        var request = new WorkRequest(activity, session) { Loss = WorkRequest.Repeat };
         var (succeeded, answer) = await shell.Work.RunAsync(request, (progress, token) => AnswerAsync(session, statements, progress, token));
         if (!succeeded)
         {

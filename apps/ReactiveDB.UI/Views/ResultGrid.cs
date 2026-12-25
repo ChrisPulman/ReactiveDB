@@ -144,6 +144,9 @@ internal sealed partial class ResultGrid : Control, IDisposable
     /// <summary>Gets cells that should be shown in full.</summary>
     internal Signal<(string Name, object? Value)> Opened { get; } = new();
 
+    /// <summary>Gets the reasons why a cell cannot be shown in full now.</summary>
+    internal Signal<string> Refused { get; } = new();
+
     /// <summary>Gets requests to copy the selection.</summary>
     internal Signal<CopyStyle> Copying { get; } = new();
 
@@ -303,6 +306,7 @@ internal sealed partial class ResultGrid : Control, IDisposable
         Scrolled.Dispose();
         Selected.Dispose();
         Opened.Dispose();
+        Refused.Dispose();
         Copying.Dispose();
         HeaderPressed.Dispose();
         EditRequested.Dispose();
@@ -380,17 +384,42 @@ internal sealed partial class ResultGrid : Control, IDisposable
         Refresh();
     }
 
-    /// <summary>Selects one cell and scrolls it into view.</summary>
-    /// <param name="row">Row.</param>
-    /// <param name="column">Column of the result.</param>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal void Select(int row, int column) => Select(row, _columns.PositionOf(column), false);
+    /// <summary>Displays received rows and selects the same cells in the rows to which they moved. A current cell in view stays in view.</summary>
+    /// <param name="range">Cells.</param>
+    internal void Follow(GridRange range)
+    {
+        var (first, last) = VisibleRows;
+        var isVisible = _range.Row >= first && _range.Row <= last;
+        Update();
+        SetRange(range.Within(_rows, _columns.Count));
+        if (isVisible)
+        {
+            Reveal();
+        }
+    }
 
     /// <summary>Keeps the selected cells when their rows have other places. Nothing scrolls.</summary>
     /// <param name="anchor">New place of the row where the selection began.</param>
     /// <param name="row">New place of the current row.</param>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void Follow(int anchor, int row) => SetRange((_range with { AnchorRow = anchor, Row = row }).Within(_rows, _columns.Count));
+
+    /// <summary>Follows rows that others have moved, before <see cref="Update"/>. A grid at its top stays there, so that new rows are visible.</summary>
+    /// <param name="rows">Number of rows that arrived before the present ones.</param>
+    internal void Shift(int rows)
+    {
+        _range = new(Math.Max(0, _range.AnchorRow + rows), _range.AnchorColumn, Math.Max(0, _range.Row + rows), _range.Column);
+        if (_offset.Y > 0)
+        {
+            _offset = _offset.WithY(Math.Max(0, _offset.Y + (rows * RowHeight)));
+        }
+    }
+
+    /// <summary>Selects one cell and scrolls it into view.</summary>
+    /// <param name="row">Row.</param>
+    /// <param name="column">Column of the result.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Select(int row, int column) => Select(row, _columns.PositionOf(column), false);
 
     /// <summary>Selects nothing, because the row that was selected does not exist any more. The next arrow key selects a cell at the same place.</summary>
     internal void Release()
@@ -408,28 +437,32 @@ internal sealed partial class ResultGrid : Control, IDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void GoTo(int row) => Select(row, _range.Column, false);
 
-    /// <summary>Selects the next loaded cell that contains a text.</summary>
+    /// <summary>Selects the next loaded cell that contains a text, unless the user went on to another cell or started to type while it was searched.</summary>
     /// <param name="text">Text to find, ignoring case.</param>
     /// <param name="forward">Whether to search towards the end. Both directions continue at the other end.</param>
     /// <param name="cancellationToken">Stops the search.</param>
-    /// <returns>Whether a cell was found.</returns>
-    internal async Task<bool> FindAsync(string text, bool forward, CancellationToken cancellationToken)
+    /// <returns>Row of the cell, or a negative number when there is none.</returns>
+    internal async Task<int> FindAsync(string text, bool forward, CancellationToken cancellationToken)
     {
         if (_source is not { } source || text.Length == 0 || _rows == 0)
         {
-            return false;
+            return -1;
         }
 
-        var (row, column) = (_range.Row, _range.Column);
+        var (before, editor) = (_range, _editor);
         var search = new GridSearch(source, ModelColumns(0, _columns.Count - 1), text, forward);
-        var found = await Task.Run(() => search.FindAsync(row, column, cancellationToken), cancellationToken);
+        var found = await Task.Run(() => search.FindAsync(before.Row, before.Column, cancellationToken), cancellationToken);
         if (found is not { } cell || !ReferenceEquals(source, _source))
         {
-            return false;
+            return -1;
         }
 
-        Select(cell.Row, cell.Column, false);
-        return true;
+        if (_range == before && ReferenceEquals(_editor, editor))
+        {
+            Select(cell.Row, cell.Column, false);
+        }
+
+        return cell.Row;
     }
 
     /// <summary>Calculates statistics of the selected cells on a worker thread.</summary>

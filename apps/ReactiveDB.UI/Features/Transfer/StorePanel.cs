@@ -142,14 +142,22 @@ internal sealed class StorePanel : UserControl, IDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void Tell(string text, bool isProblem = false) => _preview.Tell(text, isProblem);
 
+    /// <summary>Forgets the rows and stops reading them, because others are being chosen.</summary>
+    internal void Stop()
+    {
+        _reading.Cancel();
+        _converting.Cancel();
+        Ready.Value = false;
+        _open = null;
+        _rows = null;
+    }
+
     /// <summary>Removes the rows.</summary>
     /// <param name="text">Message.</param>
     /// <param name="isProblem">Whether something is wrong.</param>
     internal void Clear(string text, bool isProblem)
     {
-        Ready.Value = false;
-        _open = null;
-        _rows = null;
+        Stop();
         _mapping.Clear();
         _preview.Show(null, null);
         _preview.Tell(text, isProblem);

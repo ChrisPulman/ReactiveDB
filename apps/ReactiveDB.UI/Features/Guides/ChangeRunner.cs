@@ -113,7 +113,7 @@ internal sealed class ChangeRunner(AppShell shell, GuideSource source)
             return false;
         }
 
-        var request = new WorkRequest($"Changing {change.Table.Item.Name}", source.Session);
+        var request = new WorkRequest($"Changing {change.Table.Item.Name}", source.Session) { Loss = WorkRequest.Repeat };
         var (succeeded, version) = await shell.Work.RunAsync(request, (_, token) => Task.Run(() => ApplyAsync(source.Session, change, action, token), token));
         if (!succeeded)
         {

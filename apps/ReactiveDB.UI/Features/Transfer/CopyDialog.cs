@@ -32,7 +32,7 @@ internal static class CopyDialog
         var notes = new List<string>();
         var options = new Views.DialogOptions { IsWide = true, Ready = view.Store.Ready, Start = view.Start };
         await ImportDialog.StoreAsync(shell, $"Copy {offer.Name}", "Copy", view, view.Store, options, plan => Complete(plan, notes));
-        await ReportAsync(shell, string.Empty, notes);
+        await ReportAsync(shell, string.Empty, notes, false);
     }
 
     /// <summary>Lists the sources that accept rows. Combined sources, which are discarded when they are closed, come after the others, and the copied source comes last.</summary>
@@ -64,8 +64,9 @@ internal static class CopyDialog
     /// <param name="shell">Application.</param>
     /// <param name="summary">Outcome, or an empty string.</param>
     /// <param name="notes">Differences, which can be empty.</param>
+    /// <param name="isLate">Whether the user has continued with something else since the copy started.</param>
     /// <returns>Completion of the message.</returns>
-    internal static Task ReportAsync(AppShell shell, string summary, List<string> notes)
+    internal static Task ReportAsync(AppShell shell, string summary, List<string> notes, bool isLate)
     {
         if (notes.Count == 0)
         {
@@ -78,7 +79,7 @@ internal static class CopyDialog
             text = $"{text}\nAnd {notes.Count - ShownNotes:N0} more.";
         }
 
-        return shell.Dialogs.MessageAsync("What differs from the source", summary.Length == 0 ? text : $"{summary}\n{text}");
+        return shell.Dialogs.MessageAsync("What differs from the source", summary.Length == 0 ? text : $"{summary}\n{text}", isLate);
     }
 
     /// <summary>Adds the keys and indexes of the source. A reference is kept when the copy stays in the same source.</summary>

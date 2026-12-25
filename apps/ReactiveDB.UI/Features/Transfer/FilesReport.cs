@@ -31,17 +31,19 @@ internal sealed class FilesReport(AppShell shell)
     /// <summary>Keeps the outcome of an export, reports it in the status bar, and shows the files when the user is still waiting for them.</summary>
     /// <param name="result">Written files.</param>
     /// <param name="started">Timestamp of the start.</param>
+    /// <param name="inputs">Number of keys and clicks at the start.</param>
     /// <returns>Completion, after the user closed the dialog.</returns>
-    internal Task FinishAsync(ExportResult result, long started)
+    internal Task FinishAsync(ExportResult result, long started, long inputs)
     {
         Latest = result;
         shell.Work.Report(Summarize(result));
-        return TimeProvider.System.GetElapsedTime(started) < Patience || result.Notes.Count != 0 ? ShowAsync() : Task.CompletedTask;
+        return TimeProvider.System.GetElapsedTime(started) < Patience || result.Notes.Count != 0 ? ShowAsync(shell.Interrupts(inputs)) : Task.CompletedTask;
     }
 
     /// <summary>Shows the files of the latest export.</summary>
+    /// <param name="isLate">Whether the user has continued with something else since the export started.</param>
     /// <returns>Completion of the dialog.</returns>
-    internal Task ShowAsync()
+    internal Task ShowAsync(bool isLate = false)
     {
         if (Latest is not { } result)
         {
@@ -71,7 +73,7 @@ internal sealed class FilesReport(AppShell shell)
             actions.Add(Build.Action("Publish to the web…", "Upload the file to a web server or S3 storage", () => _ = PublishDialog.ShowAsync(shell, result.Files[0])));
         }
 
-        return shell.Dialogs.ShowAsync("Export finished", body, null, null, new DialogOptions { StartsOnClose = true, Extra = actions });
+        return shell.Dialogs.ShowAsync("Export finished", body, null, null, new DialogOptions { StartsOnClose = true, Extra = actions, IsLate = isLate });
     }
 
     /// <summary>Writes one sentence about an export.</summary>

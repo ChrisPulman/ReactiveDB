@@ -58,8 +58,9 @@ internal static class DatabaseForms
                 }
             },
         };
+        var inputs = shell.Inputs;
         var created = await FormDialog.ShowAsync(shell, form) is not null;
-        await FinishAsync(shell, session, created);
+        await FinishAsync(shell, session, created, inputs);
     }
 
     /// <summary>Creates a SQLite database at a chosen place and opens it.</summary>
@@ -82,8 +83,9 @@ internal static class DatabaseForms
                 session = await SourceFactory.OpenSqliteAsync(path, true, token).ConfigureAwait(false);
             },
         };
+        var inputs = shell.Inputs;
         var created = await FormDialog.ShowAsync(shell, form) is not null;
-        await FinishAsync(shell, session, created);
+        await FinishAsync(shell, session, created, inputs);
     }
 
     /// <summary>Writes a copy of an open database to a new file.</summary>
@@ -104,6 +106,7 @@ internal static class DatabaseForms
             FormField.Check(Opens, "Open the copy afterwards"),
         ])
         {
+            Loss = WorkRequest.Repeat,
             Text = "The copy has everything that is stored now. You can continue to work while it is written.",
             Submit = async (values, progress, token) =>
             {
@@ -111,6 +114,7 @@ internal static class DatabaseForms
                 await NativeMaintenance.BackUpAsync(session.Store, destination, new TextProgress(progress), token).ConfigureAwait(false);
             },
         };
+        var inputs = shell.Inputs;
         if (await FormDialog.ShowAsync(shell, form) is not { } answer)
         {
             return;
@@ -118,7 +122,9 @@ internal static class DatabaseForms
 
         shell.Settings.Update(current => current.WithoutEditors(destination));
         shell.Work.Report($"Saved a copy as {destination}.");
-        if (answer.Flag(Opens))
+
+        // Whoever has closed the dialog before the copy was complete is doing something else now.
+        if (answer.Flag(Opens) && !shell.Interrupts(inputs))
         {
             _ = await shell.Sources.OpenPathAsync(destination);
         }
@@ -128,8 +134,9 @@ internal static class DatabaseForms
     /// <param name="shell">Application.</param>
     /// <param name="session">Created database, or null.</param>
     /// <param name="created">Whether the dialog succeeded.</param>
+    /// <param name="inputs">Number of keys and clicks before the dialog was shown. The user can close it before the database is complete.</param>
     /// <returns>Completion after the database is shown or closed.</returns>
-    private static async Task FinishAsync(AppShell shell, IDataSession? session, bool created)
+    private static async Task FinishAsync(AppShell shell, IDataSession? session, bool created, long inputs)
     {
         if (session is null)
         {
@@ -144,6 +151,6 @@ internal static class DatabaseForms
 
         // Unsaved editors of an earlier file at this place do not belong to the new one.
         shell.Settings.Update(current => current.WithoutEditors(session.Location));
-        await shell.Sources.AddAsync(session, new(string.Empty, session.Location));
+        await shell.Sources.AddAsync(session, new(string.Empty, session.Location), inputs);
     }
 }

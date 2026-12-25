@@ -228,11 +228,24 @@ internal sealed class DifferenceList : UserControl
         check.IsChecked = check.IsChecked != true;
     }
 
-    /// <summary>Fills the list.</summary>
+    /// <summary>Fills the list. The selected entry and the keyboard stay when the structures are compared again.</summary>
     private void ShowRows()
     {
+        var hadFocus = _list.IsKeyboardFocusWithin;
+        var (index, selected) = (_list.SelectedIndex, _list.SelectedItem as DifferenceRow);
         var shown = _rows.FindAll(row => _showsSame || row.Difference.Kind is not DifferenceKind.Same);
         _list.ItemsSource = shown;
+        if (selected is not null)
+        {
+            var place = shown.FindIndex(row => KeyOf(row.Difference) == KeyOf(selected.Difference));
+            _list.SelectedIndex = place < 0 ? Math.Min(index, shown.Count - 1) : place;
+        }
+
+        if (hadFocus)
+        {
+            FocusList();
+        }
+
         Changed?.Invoke();
     }
 }

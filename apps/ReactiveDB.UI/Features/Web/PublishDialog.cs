@@ -43,6 +43,7 @@ internal static class PublishDialog
         var form = new FormSpec("Publish a file to the web", "Publish", Fields(path ?? string.Empty))
         {
             IsWide = true,
+            Loss = WorkRequest.Repeat,
             Start = path is null ? Source : Data,
             Text = "The file is uploaded first. A small second file, the manifest, follows when the upload is complete. Readers who use the manifest never see a part of the file.",
             Submit = async (values, progress, token) =>

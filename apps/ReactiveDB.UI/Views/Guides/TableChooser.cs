@@ -15,12 +15,12 @@ namespace ReactiveDB.UI.Views.Guides;
 internal static class TableChooser
 {
     /// <summary>Creates the list.</summary>
-    /// <param name="tables">Every table and view.</param>
+    /// <param name="tables">Gets every table and view.</param>
     /// <param name="choose">Called with the chosen table.</param>
     /// <returns>The control.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static SearchList Create(IReadOnlyList<TableModel> tables, Action<TableModel> choose) =>
-        SearchList.Create("Find a table", "Tables", static item => CreateRow((TableModel)item), pattern => Find(tables, pattern), item => choose((TableModel)item));
+    internal static SearchList Create(Func<IReadOnlyList<TableModel>> tables, Action<TableModel> choose) =>
+        SearchList.Create("Find a table", "Tables", static item => CreateRow((TableModel)item), pattern => Find(tables(), pattern), item => choose((TableModel)item));
 
     /// <summary>Creates the row of a table.</summary>
     /// <param name="table">Table or view.</param>

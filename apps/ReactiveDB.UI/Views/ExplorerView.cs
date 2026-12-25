@@ -61,6 +61,15 @@ internal sealed class ExplorerView : UserControl, IDisposable
     /// <summary>Stops the current search.</summary>
     private CancellationTokenSource? _searching;
 
+    /// <summary>Latest search, which can still be running.</summary>
+    private Task _finding = Task.CompletedTask;
+
+    /// <summary>Text whose matches are listed.</summary>
+    private string _foundText = string.Empty;
+
+    /// <summary>Number of times that the Enter key has asked for the best match. Only the latest one opens it.</summary>
+    private int _openings;
+
     /// <summary>Letters typed in the list.</summary>
     private string _typed = string.Empty;
 
@@ -133,9 +142,22 @@ internal sealed class ExplorerView : UserControl, IDisposable
 
     /// <summary>Adds an open source, reads its first level and scrolls to it, because other sources can fill the list.</summary>
     /// <param name="session">Open source.</param>
+    /// <param name="isBusy">Whether the user has continued with something else while the source was opened. What is typed or selected here then stays.</param>
     /// <returns>Completion of the first read.</returns>
-    internal async Task AddAsync(IDataSession session)
+    internal async Task AddAsync(IDataSession session, bool isBusy = false)
     {
+        if (isBusy && FocusFinder.IsWithin(this))
+        {
+            var added = _tree.Add(session);
+            if (!IsSearching)
+            {
+                Arrange();
+            }
+
+            await _tree.ExpandAsync(added);
+            return;
+        }
+
         ClearSearch();
         var node = _tree.Add(session);
         _list.SelectedItem = node;
@@ -217,10 +239,14 @@ internal sealed class ExplorerView : UserControl, IDisposable
     /// <returns>Completion of the read.</returns>
     internal async Task RefreshAsync(IDataSession session)
     {
-        var selected = IsSearching ? null : Selected;
-        var index = _list.SelectedIndex;
-        var focused = FocusFinder.IsWithin(_list);
-        await _tree.RefreshAsync(session);
+        ExplorerNode? selected = null;
+        var (index, focused) = (-1, false);
+        await _tree.RefreshAsync(session, () =>
+        {
+            // The user can select another entry or start to type while a slow catalog is read.
+            selected = IsSearching ? null : Selected;
+            (index, focused) = (_list.SelectedIndex, FocusFinder.IsWithin(_list));
+        });
         if (selected is null || IsSearching || _tree.Nodes.Contains(selected))
         {
             return;
@@ -325,7 +351,7 @@ internal sealed class ExplorerView : UserControl, IDisposable
         _timer.Tick += (_, _) =>
         {
             _timer.Stop();
-            _ = FindAsync();
+            _finding = FindAsync();
         };
     }
 
@@ -365,6 +391,7 @@ internal sealed class ExplorerView : UserControl, IDisposable
             }
 
             _found.Clear();
+            _foundText = string.Empty;
             if (found is not null)
             {
                 Select(found.Session, found.Item);
@@ -372,6 +399,34 @@ internal sealed class ExplorerView : UserControl, IDisposable
         }
 
         Arrange();
+    }
+
+    /// <summary>Shows matches in place of the earlier ones or of the tree.</summary>
+    /// <param name="text">Text that the names contain.</param>
+    /// <param name="found">Matching entries.</param>
+    private void ShowFound(string text, List<ExplorerNode> found)
+    {
+        // The user can have moved to the matches of an earlier text, or to the tree, while a slow source is searched.
+        var focused = FocusFinder.IsWithin(_list);
+        var chosen = focused ? Selected : null;
+        _list.ItemsSource = null;
+        _found.Clear();
+        _found.AddRange(found);
+        _foundText = text;
+        _list.ItemsSource = _found;
+        _list.SelectedIndex = found.Count == 0 ? -1 : Math.Max(0, found.FindIndex(node => node.Path == chosen?.Path && ReferenceEquals(node.Session, chosen.Session)));
+        Arrange();
+        _message.Text = found.Count switch
+        {
+            0 => $"No table or column contains \"{text}\".",
+            1 => "1 match",
+            >= SearchLimit => $"First {found.Count:N0} matches. Type more letters to find others.",
+            _ => $"{found.Count:N0} matches",
+        };
+        if (focused)
+        {
+            _ = FocusList();
+        }
     }
 
     /// <summary>Lists the entries whose names contain the typed text.</summary>
@@ -398,24 +453,10 @@ internal sealed class ExplorerView : UserControl, IDisposable
             return;
         }
 
-        if (token.IsCancellationRequested || text.Length == 0)
+        if (!token.IsCancellationRequested && text.Length != 0)
         {
-            return;
+            ShowFound(text, found);
         }
-
-        _list.ItemsSource = null;
-        _found.Clear();
-        _found.AddRange(found);
-        _list.ItemsSource = _found;
-        _list.SelectedIndex = found.Count == 0 ? -1 : 0;
-        Arrange();
-        _message.Text = found.Count switch
-        {
-            0 => $"No table or column contains \"{text}\".",
-            1 => "1 match",
-            >= SearchLimit => $"First {found.Count:N0} matches. Type more letters to find others.",
-            _ => $"{found.Count:N0} matches",
-        };
     }
 
     /// <summary>Searches every open source.</summary>
@@ -506,17 +547,20 @@ internal sealed class ExplorerView : UserControl, IDisposable
         e.Handled = true;
     }
 
-    /// <summary>Opens the best match, searching first when the typed text is newer than the results.</summary>
+    /// <summary>Opens the best match when the matches of the typed text are listed, which can take a while. Text that is typed after the key takes it back.</summary>
     /// <returns>Completion of the search.</returns>
     private async Task OpenFirstAsync()
     {
+        _openings++;
+        var (request, text) = (_openings, _search.Text?.Trim());
         if (_timer.IsEnabled)
         {
             _timer.Stop();
-            await FindAsync();
+            _finding = FindAsync();
         }
 
-        if (IsSearching)
+        await _finding;
+        if (request == _openings && IsSearching && _foundText == text && text == _search.Text?.Trim())
         {
             Activate();
         }

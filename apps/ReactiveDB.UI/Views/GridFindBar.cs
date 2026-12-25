@@ -160,8 +160,9 @@ internal sealed class GridFindBar : UserControl, IDisposable
         _status.Text = "Searching…";
         try
         {
-            var found = await _grid.FindAsync(text, forward, searching.Token);
-            _status.Text = found ? $"Row {_grid.Range.Row + 1:N0}" : NotFound();
+            var row = await _grid.FindAsync(text, forward, searching.Token);
+            var place = row == _grid.Range.Row ? $"Row {row + 1:N0}" : $"Found in row {row + 1:N0}";
+            _status.Text = row < 0 ? NotFound() : place;
         }
         catch (Exception error) when (error is OperationCanceledException or ObjectDisposedException)
         {
@@ -194,8 +195,9 @@ internal sealed class GridFindBar : UserControl, IDisposable
         }
 
         var last = _grid.Source?.Count ?? 0;
+        var limit = _grid.Source is { HasMore: true } ? $"Only {last:N0} rows are known so far. Try again in a moment." : $"The last row is {last:N0}.";
         _grid.GoTo((int)Math.Min(row, last) - 1);
-        _status.Text = row > last ? $"The last row is {last:N0}." : string.Empty;
+        _status.Text = row > last ? limit : string.Empty;
         _ = _grid.Focus();
     }
 }

@@ -27,6 +27,9 @@ internal interface IPage : IAsyncDisposable
     /// <summary>Gets the catalog entry that the page shows, so that commands can act on it, or null.</summary>
     CatalogItem? Item => null;
 
+    /// <summary>Gets the catalog entry that the page is about, or null. The page follows its new name and closes together with it.</summary>
+    CatalogItem? Subject => Item;
+
     /// <summary>Gets the areas visited by F6, such as the editor and its results.</summary>
     IReadOnlyList<Control> Areas => [View];
 
