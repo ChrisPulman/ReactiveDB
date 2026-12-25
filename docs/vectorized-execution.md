@@ -258,13 +258,30 @@ in process. Allocation includes query binding and returned rows. Rented
 buffers can be reused between iterations. The figures apply to this fixture
 and do not measure peak memory or disk I/O.
 
+### Calendar and timestamp batches
+
+Direct `DATE` and unzoned `TIMESTAMP` columns use signed 64-bit lanes for SQL comparison, ordering and grouping. The two types keep separate domains. Dates use days from 1970-01-01 and timestamps use microseconds from the same epoch. Validity masks distinguish missing readings from zero. The two infinity markers sort outside all finite counts, including dates and timestamps beyond the CLR calendar range.
+
+```sql
+SELECT COUNT(*) AS readings, MIN(observed) AS first_seen, MAX(observed) AS last_seen
+FROM telemetry
+WHERE observed >= TIMESTAMP '2026-01-01 01:00:00'
+  AND observed <  TIMESTAMP '2026-01-01 03:00:00';
+```
+
+Use `EXPLAIN` to check for `scan, filter, aggregate`. Typed constants on either side of a comparison and same-type column pairs can be evaluated in batches. Supported predicates include `BETWEEN`, constant `IN` lists, SQL null checks, `IS DISTINCT FROM` and their negations. Comparisons mixing a date and a timestamp use the row engine, which handles type promotion.
+
+The same encodings support nullable grouping keys, aggregate-local filters, `COUNT`, `COUNT(DISTINCT ...)`, `MIN`, `MAX`, output `DISTINCT`, full sorts and bounded top-N. Selected and grouped values retain their temporal representation. Numeric arithmetic and statistical reducers cannot treat temporal storage counts as ordinary numbers. Time-zone-aware timestamps and other timestamp precisions remain outside this path.
+
+`SqlTemporalFilterTests`, `SqlTemporalReductionTests` and `SqlTemporalOrderingTests` compare the row engine, scalar batches and vector batches. The fixtures include one microsecond before the epoch, nulls, infinities, tied secondary sort keys and a partial final batch. `SqlTemporalLaneTests` exercises conversion boundaries and extended finite counts.
+
 ## Not lowered
 
 These are outside the lowered shapes. They run on the row engine, which remains the reference path:
 
 1. Unsupported computed projections, joins, unsupported SQL sort and top-N terms, ordered or unsupported distinct, windows, set operations and recursion.
-2. Dynamic LIKE-family patterns, linguistic comparisons, compound regular expressions, predicates on decimal, temporal and nested types, unsupported expressions in arguments or predicates, and aggregates other than `COUNT/SUM/AVG/MIN/MAX`.
-3. Unsupported expression grouping keys, grouping sets, and aggregates with unsupported `FILTER` predicates, ordering or `DISTINCT` outside integral, DOUBLE and text `COUNT`.
+2. Dynamic LIKE-family patterns, linguistic comparisons, compound regular expressions, predicates on decimal, unsupported temporal and nested types, unsupported expressions in arguments or predicates, and aggregates other than `COUNT/SUM/AVG/MIN/MAX`.
+3. Unsupported expression grouping keys, grouping sets, and aggregates with unsupported `FILTER` predicates, ordering or `DISTINCT` outside integral, DOUBLE, DATE, TIMESTAMP and text `COUNT`.
 4. CSV, JSON, Parquet, view, CTE and derived-table sources.
 
 ### Measurement limits

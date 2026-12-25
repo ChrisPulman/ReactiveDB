@@ -22,7 +22,8 @@ internal sealed partial class SqlVectorizedPlan
             out var buffers,
             slot => _columns[slot].Kind == SqlVectorizedKind.Double,
             slot => _columns[slot].Kind == SqlVectorizedKind.Text,
-            slot => _columns[slot].Kind == SqlVectorizedKind.Boolean);
+            slot => _columns[slot].Kind == SqlVectorizedKind.Boolean,
+            slot => _columns[slot].Kind);
         _buffers = Math.Max(_buffers, buffers);
         return predicate;
     }

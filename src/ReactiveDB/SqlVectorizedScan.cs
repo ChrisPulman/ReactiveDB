@@ -310,71 +310,31 @@ internal sealed class SqlVectorizedScan : IDisposable
     /// <exception cref="InvalidOperationException">The plan supplied an unknown storage kind.</exception>
     private void Store(int slot, int row, SqlVectorizedKind kind, object value)
     {
-        switch (kind)
+        if (kind == SqlVectorizedKind.Double)
         {
-            case SqlVectorizedKind.Boolean:
-            {
-                _integers[slot][row] = (bool)value ? 1L : 0L;
-                break;
-            }
-
-            case SqlVectorizedKind.Int32:
-            {
-                _integers[slot][row] = (int)value;
-                break;
-            }
-
-            case SqlVectorizedKind.Int64:
-            {
-                _integers[slot][row] = (long)value;
-                break;
-            }
-
-            case SqlVectorizedKind.Double:
-            {
-                _doubles[slot][row] = (double)value;
-                break;
-            }
-
-            case SqlVectorizedKind.Text:
-            {
-                _texts[slot][row] = (string)value;
-                break;
-            }
-
-            case SqlVectorizedKind.Int8:
-            {
-                _integers[slot][row] = (sbyte)value;
-                break;
-            }
-
-            case SqlVectorizedKind.Int16:
-            {
-                _integers[slot][row] = (short)value;
-                break;
-            }
-
-            case SqlVectorizedKind.UInt8:
-            {
-                _integers[slot][row] = (byte)value;
-                break;
-            }
-
-            case SqlVectorizedKind.UInt16:
-            {
-                _integers[slot][row] = (ushort)value;
-                break;
-            }
-
-            case SqlVectorizedKind.UInt32:
-            {
-                _integers[slot][row] = (uint)value;
-                break;
-            }
-
-            default:
-                throw new InvalidOperationException("Unsupported vectorized scan type.");
+            _doubles[slot][row] = (double)value;
+            return;
         }
+
+        if (kind == SqlVectorizedKind.Text)
+        {
+            _texts[slot][row] = (string)value;
+            return;
+        }
+
+        _integers[slot][row] = kind switch
+        {
+            SqlVectorizedKind.Int32 => (int)value,
+            SqlVectorizedKind.Int64 => (long)value,
+            SqlVectorizedKind.Boolean => (bool)value ? 1L : 0L,
+            SqlVectorizedKind.Int8 => (sbyte)value,
+            SqlVectorizedKind.Int16 => (short)value,
+            SqlVectorizedKind.UInt8 => (byte)value,
+            SqlVectorizedKind.UInt16 => (ushort)value,
+            SqlVectorizedKind.UInt32 => (uint)value,
+            SqlVectorizedKind.Date or SqlVectorizedKind.Timestamp => SqlTemporalLane.Encode(value),
+            _ => throw new InvalidOperationException("Unsupported vectorized scan type."),
+        };
     }
 
     /// <summary>Clears validity and retained text before loading another batch.</summary>

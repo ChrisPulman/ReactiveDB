@@ -103,6 +103,7 @@ internal sealed partial class SqlVectorizedPredicate
     /// <param name="real">Whether a resolved slot stores DOUBLE values.</param>
     /// <param name="textColumn">Whether a resolved slot stores ordinal text.</param>
     /// <param name="boolean">Whether a resolved slot stores Boolean values.</param>
+    /// <param name="storage">Stored type used for temporal comparisons.</param>
     /// <returns>The predicate, or null when any part is unsupported.</returns>
     internal static SqlVectorizedPredicate? Parse(
         string text,
@@ -110,9 +111,10 @@ internal sealed partial class SqlVectorizedPredicate
         out int buffers,
         Func<int, bool>? real = null,
         Func<int, bool>? textColumn = null,
-        Func<int, bool>? boolean = null)
+        Func<int, bool>? boolean = null,
+        Func<int, SqlVectorizedKind>? storage = null)
     {
-        var parser = new Parser(Tokenize(text), resolve, real, textColumn, boolean ?? (static _ => false));
+        var parser = new Parser(Tokenize(text), resolve, real, textColumn, boolean ?? (static _ => false), storage);
         var result = parser.Any();
         buffers = parser.Buffers;
         return parser.Complete ? result : null;
@@ -392,7 +394,14 @@ internal sealed partial class SqlVectorizedPredicate
     /// <param name="real">Whether a resolved slot stores DOUBLE values.</param>
     /// <param name="textColumn">Whether a resolved slot stores ordinal text.</param>
     /// <param name="boolean">Whether a resolved slot stores Boolean values.</param>
-    private sealed partial class Parser(List<string>? tokens, Func<string, int> resolve, Func<int, bool>? real, Func<int, bool>? textColumn, Func<int, bool> boolean)
+    /// <param name="storage">Stored type used for temporal comparisons.</param>
+    private sealed partial class Parser(
+        List<string>? tokens,
+        Func<string, int> resolve,
+        Func<int, bool>? real,
+        Func<int, bool>? textColumn,
+        Func<int, bool> boolean,
+        Func<int, SqlVectorizedKind>? storage)
     {
         /// <summary>Deepest supported parenthesis nesting.</summary>
         private const int MaximumDepth = 64;
@@ -526,7 +535,7 @@ internal sealed partial class SqlVectorizedPredicate
         /// <param name="first">First operand.</param>
         /// <returns>Whether a reversed comparison is required.</returns>
         private static bool IsConstant(string first) =>
-            Number(first) is not null || first.StartsWith('\'') || first.Equals("NULL", StringComparison.OrdinalIgnoreCase) || BooleanLiteral(first, out _);
+            first.StartsWith('@') || Number(first) is not null || first.StartsWith('\'') || first.Equals("NULL", StringComparison.OrdinalIgnoreCase) || BooleanLiteral(first, out _);
 
         /// <summary>Parses conjunctions.</summary>
         /// <param name="negated">Whether to push logical negation through this expression.</param>
@@ -719,6 +728,11 @@ internal sealed partial class SqlVectorizedPredicate
                 return pair;
             }
 
+            if (TemporalKind(slot) is { } temporal)
+            {
+                return new(slot, comparison, TemporalValue(temporal, literal));
+            }
+
             if (BooleanLeaf(slot, comparison, literal) is { } booleanLeaf)
             {
                 return booleanLeaf;
@@ -780,6 +794,7 @@ internal sealed partial class SqlVectorizedPredicate
             var text = textColumn?.Invoke(slot) == true;
             _failed |= text != (textColumn?.Invoke(other) == true);
             _failed |= boolean(slot) != boolean(other);
+            _failed |= TemporalKind(slot) != TemporalKind(other);
             return new(new SqlPairSelection(slot, other, comparison, identity, text, real?.Invoke(slot) == true, real?.Invoke(other) == true));
         }
 
@@ -788,6 +803,11 @@ internal sealed partial class SqlVectorizedPredicate
         private string Literal()
         {
             var text = Next();
+            if (TypedLiteral(text))
+            {
+                return $"@{text}{Next()}";
+            }
+
             if (!text.Equals("CAST", StringComparison.OrdinalIgnoreCase))
             {
                 return text;
