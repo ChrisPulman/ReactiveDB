@@ -170,6 +170,10 @@ public sealed class TableEditingTests
             await page.SaveAsync();
             await Assert.That(page.Section.IsChanged).IsFalse().Because(page.Edits.Error);
             await Assert.That(await page.ReadAsync("SELECT id || name FROM items WHERE sold IS NOT NULL ORDER BY id")).IsEqualTo("1Apple 2Pear");
+
+            // The empty row that was offered is gone, and the one beside it was not chosen.
+            await Assert.That(page.Grid.Current).IsNull();
+            page.Select(1, Name);
             await page.Shell.Commands.RunAsync("rows-duplicate");
             await Assert.That(page.Message).IsEqualTo("Copied the row to the end.");
         });

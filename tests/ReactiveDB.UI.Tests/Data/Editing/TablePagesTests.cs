@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Concurrent;
 using ReactiveDB.UI.Data.Results;
 using ReactiveDB.UI.Data.Schema;
 
@@ -223,6 +224,107 @@ public sealed class TablePagesTests
         await Eventually.HoldsAsync(() => pages.Count == Large);
         await Assert.That(pages.Row(Position)![0]).IsEqualTo(Position);
         await Assert.That(pages.Status.Value.Error).IsNull();
+    }
+
+    /// <summary>A refresh reads only the visible page. The number of rows stays until they are counted again, so that nothing below the page moves.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task RefreshReadsOnlyTheVisiblePage()
+    {
+        var counting = new Gate();
+        var readers = new List<GeneratedReader>();
+        await using var pages = new TablePages(Open, TestTable.Query(Table));
+        await Eventually.HoldsAsync(() => pages.Row(0) is not null && pages.Count == Large);
+        var version = pages.Version;
+        pages.Refresh();
+        await Assert.That(pages.IsReplacing).IsFalse();
+        await Eventually.HoldsAsync(() => pages.Version != version);
+        await Assert.That(pages.Count).IsEqualTo(Large);
+        await Assert.That(pages.HasMore).IsTrue();
+        await Assert.That(pages.Find(static row => row[0] is 1)).IsEqualTo(1);
+        await Assert.That(readers[1].Finished).IsEquivalentTo([0L]);
+        await Assert.That(pages.IsComplete).IsFalse();
+        counting.Open();
+        await Eventually.HoldsAsync(() => pages.Count == Small && !pages.HasMore);
+
+        GeneratedReader Open()
+        {
+            readers.Add(readers.Count == 0 ? new(Large) : new(Small) { WaitCount = counting.Opened });
+            return readers[^1];
+        }
+    }
+
+    /// <summary>Rows, their number and their replacement only change where the owner lets them, so that a row keeps its place while something is done with it.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task RowsChangeWhereTheyAreUsed()
+    {
+        const int known = Page + 1;
+        var changes = new ConcurrentQueue<(Action Change, TaskCompletionSource Completion)>();
+        await using var pages = new TablePages(static () => new GeneratedReader(Small), TestTable.Query(Table), Apply);
+        await Eventually.HoldsAsync(() => changes.Count == 1);
+        await Assert.That($"{pages.Count} {pages.Loaded(0) is null}").IsEqualTo("0 True");
+        Run();
+        await Assert.That($"{pages.Count} {pages.Loaded(0) is null}").IsEqualTo($"{known} False");
+        await Eventually.HoldsAsync(() => changes.Count == 1);
+        await Assert.That(pages.Count).IsEqualTo(known);
+        Run();
+        await Assert.That($"{pages.Count} {pages.HasMore}").IsEqualTo($"{Small} False");
+
+        var version = pages.Version;
+        pages.Refresh();
+        await Eventually.HoldsAsync(() => changes.Count == 1);
+        Run();
+        await Eventually.HoldsAsync(() => !changes.IsEmpty);
+        await Assert.That(pages.Version).IsEqualTo(version);
+        while (pages.Version == version)
+        {
+            await Eventually.HoldsAsync(() => !changes.IsEmpty);
+            Run();
+        }
+
+        await Assert.That(pages.Loaded(0)).IsNotNull();
+
+        Task Apply(Action change)
+        {
+            var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            changes.Enqueue((change, completion));
+            return completion.Task;
+        }
+
+        void Run()
+        {
+            if (!changes.TryDequeue(out var next))
+            {
+                return;
+            }
+
+            next.Change();
+            next.Completion.SetResult();
+        }
+    }
+
+    /// <summary>The rows of another query are announced until they are shown.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task OtherRowsAreOnTheirWay()
+    {
+        var gate = new Gate();
+        var isFirst = true;
+        await using var pages = new TablePages(Open, TestTable.Query(Table));
+        await Eventually.HoldsAsync(() => pages.IsComplete);
+        pages.Show(TestTable.Query(Table, "-id"));
+        await Assert.That(pages.IsReplacing).IsTrue();
+        gate.Open();
+        await Eventually.HoldsAsync(() => !pages.IsReplacing);
+        await Assert.That(pages.Find(static row => row[0] is 0)).IsEqualTo(Page - 1);
+
+        GeneratedReader Open()
+        {
+            var wait = isFirst ? Task.CompletedTask : gate.Opened;
+            isFirst = false;
+            return new(Page) { Wait = _ => wait };
+        }
     }
 
     /// <summary>The end of a relation that is still being counted stays while it is held, also after a refresh, and grows again afterwards.</summary>

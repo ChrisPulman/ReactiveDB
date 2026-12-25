@@ -44,6 +44,9 @@ internal sealed class SlowSession(int total) : IDataSession
     /// <summary>Gets or sets the function that describes the table.</summary>
     internal Func<Task<TableModel>> Describe { get; set; } = static () => Task.FromResult(Definition());
 
+    /// <summary>Gets or sets the key of the first row. It grows when others delete rows at the start, and every read shows the present rows.</summary>
+    internal int First { get; set; }
+
     /// <summary>Gets or sets the task that every page waits for.</summary>
     internal Task Wait { get; set; } = Task.CompletedTask;
 
@@ -59,7 +62,7 @@ internal sealed class SlowSession(int total) : IDataSession
 
     /// <inheritdoc/>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public IRelationReader OpenReader() => new GeneratedReader(total) { Wait = _ => Wait, WaitCount = WaitCount };
+    public IRelationReader OpenReader() => new GeneratedReader(total) { Wait = _ => Wait, WaitCount = WaitCount, First = () => First };
 
     /// <inheritdoc/>
     public async IAsyncEnumerable<CatalogItem> BrowseAsync(CatalogItem? parent, [EnumeratorCancellation] CancellationToken cancellationToken)

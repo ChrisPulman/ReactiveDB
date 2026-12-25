@@ -89,6 +89,30 @@ public sealed class EditBufferTests
         await Assert.That(buffer.Steps).IsEqualTo(0);
     }
 
+    /// <summary>A new row is the same one after others above it were removed, and also after its removal was undone. No other one receives its values.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task NewRowsKeepTheirIdentity()
+    {
+        using var rows = Rows(TwoRows);
+        using var buffer = new EditBuffer(Table, rows, null);
+        var (first, second) = (buffer.Add(), buffer.Add());
+        var (removed, chosen) = (buffer.At(first)!, buffer.At(second)!);
+        await Assert.That(removed.IsSame(chosen)).IsFalse();
+        _ = await buffer.DeleteAsync(first, 1, CancellationToken.None);
+        await Assert.That(buffer.Type(chosen, Name, "c")).IsNull();
+        await Assert.That(buffer.Type(removed, Name, "x")).IsEqualTo("The new row does not exist any more, so the value was not changed.");
+        await Assert.That(Text(buffer)).IsEqualTo($"{TwoRows};NULL|c|DEFAULT|NULL|DEFAULT");
+        await Assert.That($"{buffer.Find(chosen.Key, second)} {buffer.Find(removed.Key, first)}").IsEqualTo($"{first} -1");
+        rows.Replace([rows.Rows[0]]);
+        await Assert.That(buffer.Find(chosen.Key, second)).IsEqualTo(1);
+        buffer.Undo();
+        buffer.Undo();
+        await Assert.That(buffer.Type(removed, Name, "b")).IsNull();
+        await Assert.That(buffer.At(1)!.IsSame(removed)).IsTrue();
+        await Assert.That(buffer.Row(1)![Name]).IsEqualTo("b");
+    }
+
     /// <summary>New rows follow the stored ones, also when more stored rows arrive, and deleted rows stay visible.</summary>
     /// <returns>Completion of the test.</returns>
     [Test]
@@ -187,13 +211,13 @@ public sealed class EditBufferTests
 
         _ = await buffer.DeleteAsync(rows.Count - 1, 1, CancellationToken.None);
         _ = buffer.Changes();
-        await Assert.That(buffer.Reject(new(Message) { Index = 1, Column = "name" })).IsEqualTo(1);
+        await Assert.That(buffer.Reject(new(Message) { Index = 1, Column = "name" })!.Index).IsEqualTo(1);
         await Assert.That(buffer.Error(1, Name)).IsEqualTo(Message);
         await Assert.That(buffer.Error(1, Note)).IsNull();
         await Assert.That(buffer.Problem()).IsNull();
         _ = buffer.Type(1, Name, "other");
         await Assert.That(buffer.Error(1, Name)).IsNull();
-        await Assert.That(buffer.Reject(new(Message) { Index = -1 })).IsEqualTo(-1);
+        await Assert.That(buffer.Reject(new(Message) { Index = -1 })).IsNull();
 
         _ = buffer.Changes();
         buffer.Resolve(new(0, SessionReader.Row("1|changed|9|x|18")), true);

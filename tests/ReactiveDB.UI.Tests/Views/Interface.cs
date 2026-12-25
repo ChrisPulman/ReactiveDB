@@ -192,6 +192,14 @@ internal static class Interface
         Dispatcher.UIThread.RunJobs();
     }
 
+    /// <summary>Finishes everything that waits for the interface, and draws the windows.</summary>
+    internal static void Draw()
+    {
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        Dispatcher.UIThread.RunJobs();
+    }
+
     /// <summary>Clicks the center of a control.</summary>
     /// <param name="control">Visible control.</param>
     /// <param name="button">Mouse button.</param>
@@ -247,14 +255,6 @@ internal static class Interface
         (window.Width, window.Height) = (width, height);
         Dispatcher.UIThread.RunJobs();
         window.UpdateLayout();
-        Dispatcher.UIThread.RunJobs();
-    }
-
-    /// <summary>Finishes everything that waits for the interface, and draws the windows.</summary>
-    private static void Draw()
-    {
-        Dispatcher.UIThread.RunJobs();
-        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
         Dispatcher.UIThread.RunJobs();
     }
 

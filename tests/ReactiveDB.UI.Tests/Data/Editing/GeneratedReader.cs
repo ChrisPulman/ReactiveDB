@@ -25,6 +25,9 @@ internal sealed class GeneratedReader(int total) : IRelationReader
     /// <summary>Gets or sets a task that the count waits for.</summary>
     internal Task WaitCount { get; set; } = Task.CompletedTask;
 
+    /// <summary>Gets or sets the function that tells the key of the first row. It grows when others delete rows at the start.</summary>
+    internal Func<int> First { get; set; } = static () => 0;
+
     /// <summary>Gets or sets the failure of the next read.</summary>
     internal Exception? Failure { get; set; }
 
@@ -92,7 +95,7 @@ internal sealed class GeneratedReader(int total) : IRelationReader
         var rows = new object?[(int)Math.Clamp(total - offset, 0, count)][];
         for (var index = 0; index < rows.Length; index++)
         {
-            var id = descending ? total - 1 - (int)offset - index : (int)offset + index;
+            var id = First() + (descending ? total - 1 - (int)offset - index : (int)offset + index);
             rows[index] = [id, $"name {id}"];
         }
 

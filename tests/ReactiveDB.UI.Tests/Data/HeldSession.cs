@@ -56,7 +56,7 @@ internal sealed class HeldSession(IDataSession inner) : IDataSession, ISchemaCat
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public IRelationReader OpenReader() => inner.OpenReader();
+    public IRelationReader OpenReader() => new HeldReader(inner.OpenReader(), token => PassAsync(nameof(OpenReader), token));
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

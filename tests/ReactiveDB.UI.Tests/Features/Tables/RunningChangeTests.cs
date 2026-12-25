@@ -271,6 +271,22 @@ public sealed class RunningChangeTests
         await Assert.That(page.Rows.HasChanges).IsFalse();
     });
 
+    /// <summary>A paste of several rows does not go on when the rows were read again before the text arrived, because others can have come between them.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task PasteOfSeveralRowsNeedsTheSameRows() => RunAsync(static async (page, _, _) =>
+    {
+        var text = await PasteLateAsync(page);
+        var version = page.Rows.Pages.Version;
+        page.Press(PhysicalKey.F5);
+        await Interface.UntilAsync(() => page.Rows.Pages.Version != version);
+        text.SetResult(Copied);
+        await Interface.UntilAsync(() => !page.Rows.IsChanging);
+        await Assert.That(page.Message).IsEqualTo("Other rows are shown now. Select the cell and paste again.");
+        await Assert.That(page.Rows.HasChanges).IsFalse();
+    });
+
     /// <summary>A paste whose text does not arrive can be given up.</summary>
     /// <returns>Test completion.</returns>
     [Test]

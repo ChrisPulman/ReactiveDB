@@ -104,6 +104,20 @@ internal sealed class TablePage(MainView view, DataSection section)
         return string.Join(' ', texts);
     }
 
+    /// <summary>Clicks a row of a grid.</summary>
+    /// <param name="grid">Grid.</param>
+    /// <param name="row">Visible row.</param>
+    internal static void ClickRow(ResultGrid grid, int row)
+    {
+        // A press draws the window before anything else. The rows would then move away from the place that was measured.
+        Interface.Draw();
+        var window = TopLevel.GetTopLevel(grid)!;
+        var place = grid.TranslatePoint(new(grid.Gutter + (grid.Columns.Width(0) * Half), grid.Top(row) + (grid.RowHeight * Half)), window)!.Value;
+        Avalonia.Headless.HeadlessWindowExtensions.MouseDown(window, place, MouseButton.Left);
+        Avalonia.Headless.HeadlessWindowExtensions.MouseUp(window, place, MouseButton.Left);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+    }
+
     /// <summary>Waits until the rows arrived and are displayed.</summary>
     /// <returns>Completion when nothing loads.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
