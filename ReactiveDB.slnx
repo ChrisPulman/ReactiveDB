@@ -22,4 +22,6 @@
   <Project Path="src/ReactiveDB.PostgreSql/ReactiveDB.PostgreSql.csproj" />
   <Project Path="src/ReactiveDB.MySql/ReactiveDB.MySql.csproj" />
   <Project Path="src/ReactiveDB.SqlServer/ReactiveDB.SqlServer.csproj" />
+  <Project Path="apps/ReactiveDB.UI/ReactiveDB.UI.csproj" />
+  <Project Path="tests/ReactiveDB.UI.Tests/ReactiveDB.UI.Tests.csproj" />
 </Solution>

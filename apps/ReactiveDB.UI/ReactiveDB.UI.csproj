@@ -1,0 +1,48 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <IsPackable>false</IsPackable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <PublishAot>true</PublishAot>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <TrimmerSingleWarn>false</TrimmerSingleWarn>
+    <Description>Cross-platform Native AOT workbench for ReactiveDB databases and data source adapters.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- Returns unused heap memory sooner, which matters more here than collection throughput. -->
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ReactiveDB.UI.Tests" />
+    <AvaloniaResource Include="../../branding/ReactiveDB.png" Link="Assets/ReactiveDB.png" />
+    <EmbeddedResource Include="../../branding/ReactiveDB.svg" LogicalName="reactivedb.svg" />
+    <EmbeddedResource Include="../../branding/ReactiveDB-file.svg" LogicalName="reactivedb-file.svg" />
+    <EmbeddedResource Include="../../branding/ReactiveDB-file.ico" LogicalName="reactivedb-file.ico" />
+    <EmbeddedResource Include="../../branding/reactivedb.xml" LogicalName="reactivedb.xml" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Avalonia.Desktop" />
+    <PackageReference Include="Avalonia.Fonts.Inter" />
+    <PackageReference Include="Avalonia.Themes.Fluent" />
+    <PackageReference Include="ReactiveUI.Primitives" />
+    <PackageReference Include="ReactiveUI.Primitives.Avalonia" />
+    <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="Microsoft.Data.SqlClient" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" />
+    <PackageReference Include="MySqlConnector" />
+    <PackageReference Include="Npgsql" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/ReactiveDB/ReactiveDB.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.Avro/ReactiveDB.Avro.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.DeltaLake/ReactiveDB.DeltaLake.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.Excel/ReactiveDB.Excel.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.Iceberg/ReactiveDB.Iceberg.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.MySql/ReactiveDB.MySql.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.Orc/ReactiveDB.Orc.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.PostgreSql/ReactiveDB.PostgreSql.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.Sqlite/ReactiveDB.Sqlite.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.SqlServer/ReactiveDB.SqlServer.csproj" />
+  </ItemGroup>
+</Project>
