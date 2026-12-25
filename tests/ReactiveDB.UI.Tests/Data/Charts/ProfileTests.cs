@@ -407,34 +407,20 @@ public sealed class ProfileTests
     /// <summary>One million different values need little memory and give a good estimate.</summary>
     /// <returns>Test completion.</returns>
     [Test]
-    [NotInParallel]
     public async Task KeepsMemoryBounded()
     {
         const int count = 1_000_000;
         const int fewest = 950_000;
         const int fewestBars = 10;
-        const long largestGrowth = 2_000_000;
-        const int attempts = 5;
-        const int middle = attempts / 2;
-        var statistics = new ColumnStatistics[attempts];
-        var used = new long[attempts];
-        for (var attempt = 0; attempt < attempts; attempt++)
+        const long largestSize = 1_000_000;
+        var statistics = new ColumnStatistics("id", string.Empty);
+        for (var index = 0; index < count; index++)
         {
-            // Every attempt keeps its values, so none of them is released during the next one.
-            var before = GC.GetTotalMemory(true);
-            statistics[attempt] = new("id", string.Empty);
-            for (var index = 0; index < count; index++)
-            {
-                statistics[attempt].Add((long)index);
-            }
-
-            used[attempt] = GC.GetTotalMemory(true) - before;
+            statistics.Add((long)index);
         }
 
-        // The memory belongs to the whole process, and work that another test left behind can change one attempt. The middle one counts.
-        Array.Sort(used);
-        var summary = statistics[^1].Finish(ProfileReader.SmallBars);
-        await Assert.That(used[middle]).IsLessThan(largestGrowth);
+        await Assert.That(ObjectSize.Of(statistics)).IsLessThan(largestSize);
+        var summary = statistics.Finish(ProfileReader.SmallBars);
         await Assert.That(summary.Distinct!.Value).IsBetween(fewest, count);
         await Assert.That(summary.IsDistinctEstimate).IsTrue();
         var bars = summary.Histogram!.Series[0].Points;
