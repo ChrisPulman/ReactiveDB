@@ -8,7 +8,7 @@ You find the commands of a source in three places:
 
 - Select the source in the explorer, and open the **Database** menu.
 - Right-click the source in the explorer.
-- Press Ctrl+Shift+P, type a part of the name, and press Enter.
+- Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, type a part of the name, and press <kbd>Enter</kbd>.
 
 Long menus have submenus. Most commands of this chapter are in the submenu **Maintenance**.
 
@@ -35,7 +35,7 @@ Each part is read separately. When one of them cannot be read, for example becau
 
 ### Open the other sections
 
-The page of a source has more sections beside **Overview**. Select one at the top, or press Alt+2, Alt+3, and so on. Alt+1 returns to the overview.
+The page of a source has more sections beside **Overview**. Select one at the top, or press <kbd>Alt</kbd>+<kbd>2</kbd>, <kbd>Alt</kbd>+<kbd>3</kbd>, and so on. <kbd>Alt</kbd>+<kbd>1</kbd> returns to the overview.
 
 | Section | Command in the search | Contents | Available for |
 | --- | --- | --- | --- |
@@ -45,6 +45,7 @@ The page of a source has more sections beside **Overview**. Select one at the to
 | **Versions** | **Show earlier versions** | Earlier versions and snapshots | ReactiveDB |
 | **Settings** | **Show database settings** | Settings with their meaning | ReactiveDB, SQLite, and servers |
 | **Users** | **Show users and rights** | Accounts and their rights | Servers |
+| **Share** | **Share this database…** | [Who can use the database](sharing.md) from other programs and computers | ReactiveDB |
 
 Data files, such as CSV or Parquet, have only the overview, with the size, format, and time of the last change. A ReactiveDB database link has none of these sections.
 
@@ -52,9 +53,9 @@ Data files, such as CSV or Parquet, have only the overview, with the size, forma
 
 - Choose a list in the drop-down at the left, such as **Tables** or **Indexes**.
 - Type in **Filter** to keep only the rows that contain the text.
-- Select a row, and then an action above the list. You can also right-click the row, or press the Menu key.
-- Press Enter on a row to run its main action, such as **Open table**.
-- Press F6 to move between the explorer, the actions, and the list.
+- Select a row, and then an action above the list. You can also right-click the row, or press <kbd>Shift</kbd>+<kbd>F10</kbd>.
+- Press <kbd>Enter</kbd> on a row to run its main action, such as **Open table**.
+- Press <kbd>F6</kbd> to move between the explorer, the actions, and the list.
 
 Lists that change all the time have a check box such as **Every 5 s**. The list is read again at that interval while you can see it. Clear the check box to stop this.
 
@@ -105,7 +106,7 @@ Do not copy a `.dbrx` file yourself while it is open. The copy can miss the late
 
 ### Manage the backups of a database
 
-1. Select the database, press Ctrl+Shift+P, and run **Show backups**.
+1. Select the database, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, and run **Show backups**.
 
 The list shows the backups in the folder of the database and in the folder of your last backup.
 
@@ -154,7 +155,7 @@ On SQL Server, the server writes the backup to its own disk. The statement opens
 A ReactiveDB file keeps every commit since the last [merge of the change log](#merge-the-change-log). You can look at the database as it was then, compare it with the present one, and restore it.
 
 1. Select the database file in the explorer.
-2. Press Ctrl+Shift+P, and run **Show earlier versions**.
+2. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, and run **Show earlier versions**.
 3. Select a version in the list **Versions**. The newest one is at the top.
 4. Select one of these actions:
 
@@ -203,14 +204,10 @@ When you move a database to another folder or computer, close it first, and move
 A ReactiveDB file has one of three formats. Maintenance keeps the format until you convert it.
 
 1. Select the database file in the explorer.
-2. Press Ctrl+Shift+P, and run **Convert the file format…**.
+2. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, and run **Convert the file format…**.
 3. Choose the **Format**, and select **Convert**.
 
-| Format | Choose it when |
-| --- | --- |
-| **Compact** | You want the smallest file, or older versions of ReactiveDB must read it. |
-| **Paged (4 KiB)** | You want a checksum for every page of the file. |
-| **Incremental (16 KiB)** | The database is large. A merge writes only the pages that changed. Older versions of ReactiveDB cannot read it. |
+[Create a database](opening-sources.md#create-a-database) explains the formats. Choose **Compact** when older versions of ReactiveDB must read the file. They cannot read **Incremental (16 KiB)**.
 
 Converting also merges the change log, so earlier versions can no longer be restored. To undo the conversion, convert the file back.
 
@@ -227,7 +224,7 @@ The check changes nothing. When a file is damaged, keep it, and [restore a backu
 
 ## Find out what uses the space
 
-1. Select the source, press Ctrl+Shift+P, and run **Show tables, indexes and space**.
+1. Select the source, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, and run **Show tables, indexes and space**.
 2. Choose a list:
 
 | List | What it shows | Available for |
@@ -250,7 +247,7 @@ In the list **Tables** of a ReactiveDB database, **Inspect storage** opens the c
 2. Read the columns **Covered by** and **Reason**.
 3. Select **Remove index…**, and then **Remove index**.
 
-The rows stay, and changes to the table become faster. To undo this, [create an index](design.md) with the same columns again. The list shows them in **Columns**, so note them first.
+The rows stay, and changes to the table become faster. To undo this, [create an index](design.md#add-keys-references-checks-and-indexes) with the same columns again. The list shows them in **Columns**, so note them first.
 
 Keep an index in **Unused indexes** when you need it only at certain times, such as at the end of a year.
 
@@ -296,9 +293,19 @@ The progress shows how many statements are finished. Select **Cancel** beside it
 
 ReactiveDB needs none of this. [Merge its change log](#merge-the-change-log) and [update its statistics](#update-statistics) instead.
 
+### Refresh a materialized view
+
+A materialized view of PostgreSQL keeps the rows of its latest refresh. To bring them up to date:
+
+1. Right-click the view, and select **Refresh materialized view…**.
+2. Keep **Others can read the view meanwhile** selected if it is offered. The refresh then takes longer when many rows changed. It is offered when the view has rows and a unique index. Create the index in an editor, for example with `CREATE UNIQUE INDEX ON totals (id);`.
+3. Select **Refresh**.
+
+The page of the view shows the new rows. You must own the view. In PostgreSQL 17 and later, the right `MAINTAIN` is enough.
+
 ## See what is going on
 
-1. Select the source, press Ctrl+Shift+P, and run **Show activity**.
+1. Select the source, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, and run **Show activity**.
 2. Choose a list:
 
 | List | What it shows | Available for |
@@ -325,7 +332,7 @@ Changes that were not committed are undone.
 
 ## Change settings
 
-1. Select the source, press Ctrl+Shift+P, and run **Show database settings**.
+1. Select the source, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, and run **Show database settings**.
 2. Type a part of the name or the description in **Filter**.
 3. Select a setting to see its complete description below the list.
 
@@ -359,7 +366,7 @@ The list **Engine** shows the version of ReactiveDB. The list **Features** shows
 
 This is for PostgreSQL, MySQL, and MariaDB. On SQL Server, you can only look at the lists.
 
-Select the server, press Ctrl+Shift+P, and run **Show users and rights**. The list **Users and roles** shows the accounts. The list **Rights** shows what each of them may do.
+Select the server, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, and run **Show users and rights**. The list **Users and roles** shows the accounts. The list **Rights** shows what each of them may do.
 
 ### Create a user
 

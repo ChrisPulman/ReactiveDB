@@ -99,7 +99,7 @@ Select the gear at the top right, or press <kbd>Ctrl</kbd>+<kbd>,</kbd>.
 | **Temporary disk space for results (MB)** | How large these files may become. They are deleted when you close the result. |
 | **Open .dbrx files with this application** | See the next section. |
 
-The settings are in `ReactiveDB/settings.json` in your user profile: under `%APPDATA%` on Windows, `~/Library/Application Support` on macOS and `~/.config` on Linux. Passwords are not in it. To start with the original settings, close the application and delete the file.
+The settings are in `ReactiveDB/settings.json` in your user profile: under `%APPDATA%` on Windows, `~/Library/Application Support` on macOS and `~/.config` on Linux. The passwords of your connections are not in it. The text of unsaved editors is, so that they come back at the next start. On Linux and macOS, only your own user account can read the files in this folder. Several windows can use the same settings at the same time, and a window shows the changes of another one after its next start. To start with the original settings, close the application and delete the file.
 
 ## Open `.dbrx` files with a double-click
 
@@ -113,8 +113,13 @@ Start the program itself to use this, not `dotnet run`.
 
 ## How much memory the application uses
 
+The application itself uses about 200 MB, and 300 MB after some use. Open sources and results add to this:
+
 - A ReactiveDB database is held in memory while it is open, and needs about four to five times the size of its file. The memory is given back when you close the source.
-- SQLite databases, servers and data files are read as you scroll. A file of several gigabytes needs a few hundred megabytes.
+- An import into a ReactiveDB database needs memory for all of its rows: about six times the size of a CSV file, and up to nine times while they are saved. To look at a large file without this, open it as a source.
+- SQLite databases, servers and data files are read as you scroll. Even a file of 650 MB with ten million rows adds almost nothing.
 - Results stay below the limit in the settings, however many rows they have.
 
-After a large database has opened, the application needs much more for a short time. It gives back what it no longer needs when you leave the window alone for a while: after 30 seconds, or after five minutes if the database is very large.
+While a large database opens, and for a while afterwards, the application needs about eight times the size of the file. It gives back what it no longer needs when you leave the window alone: after 30 seconds, or after five minutes if it uses more than 1 GB. If it uses more than 4 GB, it keeps this memory until you close the source.
+
+If the computer has almost no free memory left, the window can stop for some seconds while a database of several hundred megabytes opens.

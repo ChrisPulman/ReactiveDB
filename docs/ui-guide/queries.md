@@ -4,16 +4,11 @@ An editor tab lets you ask a source questions in SQL, change its data and keep b
 
 You do not need SQL to look at a table. For everything else, the editor proposes names, explains functions and marks mistakes while you write.
 
-## Look at a table
+## Start with a query of a table
 
-Use this to see the rows of a table or view.
+Right-click a table or view in the explorer, and select **Query rows**. An editor opens with a query that reads every column, and runs it. You can change the query and run it again.
 
-1. Select the arrow beside the source in the explorer to see its tables.
-2. Double-click a table, or select it and press <kbd>Enter</kbd>.
-
-A tab opens and shows the rows under **Data**. [Tables](tables.md) explains this page.
-
-To continue in SQL, right-click the table instead and select **Query rows**. An editor opens with a query that reads every column, and runs it. You can change the query and run it again.
+To see the rows without SQL, [open the table](tables.md#look-at-the-rows-of-a-table).
 
 ## Open an editor
 
@@ -23,7 +18,7 @@ The editor belongs to the source that you used last, in the explorer or in a tab
 
 You can open as many editors as you like. Each one has its own connection, and they can run at the same time.
 
-If you close the application, changed editors return when you open their source again. Editors of databases in memory do not return. To start without earlier editors, turn off **Show unsaved editors again when their source is opened** in **Settings…**. A single tab that you close with <kbd>Ctrl</kbd>+<kbd>W</kbd> asks first when its text is not saved.
+If you close the application or a source, changed editors return when you open the source again. Editors of databases in memory do not return. To start without earlier editors, turn off **Show unsaved editors again when their source is opened** in **Settings…**. A single tab that you close with <kbd>Ctrl</kbd>+<kbd>W</kbd> asks first when its text is not saved.
 
 ## Write a query with help
 
@@ -38,7 +33,7 @@ The editor knows the tables, columns, relations and functions of its source.
 | Open the list yourself | <kbd>Ctrl</kbd>+<kbd>Space</kbd> |
 | Accept a proposal | <kbd>Enter</kbd> or <kbd>Tab</kbd> |
 | Close the list | <kbd>Esc</kbd> |
-| See the arguments of the function at the caret | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> |
+| See the arguments of the function at the cursor | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> |
 
 After a dot, the list contains only what belongs to the name before the dot, for example the columns of `o` after `o.`. Names that need quotes get them.
 
@@ -48,11 +43,11 @@ Rest the pointer on a table, column or function to see its type or description.
 
 ### Put names into the text
 
-Drag a table or column from the explorer into the editor. Or place the caret, right-click the entry in the explorer and select **Names** > **Insert name into the editor**. **Copy name** in the same menu puts the name on the clipboard instead.
+Drag a table or column from the explorer into the editor. Or place the cursor in the text, right-click the entry in the explorer and select **Names** > **Insert name into the editor**. **Copy name** in the same menu puts the name on the clipboard instead.
 
 ### Look up a function
 
-1. Press <kbd>Shift</kbd>+<kbd>F1</kbd>, or select **Tools** > **Function reference…**. The function at the caret is selected.
+1. Press <kbd>Shift</kbd>+<kbd>F1</kbd>, or select **Tools** > **Function reference…**. The function at the cursor is selected.
 2. Enter a part of the name or description.
 3. Select **Insert** to put the function into the text, or **Open example** to open its example in a new editor.
 
@@ -79,7 +74,7 @@ A colored line beside the line numbers marks the part that ran.
 
 ### Run only a part
 
-- To run one statement, place the caret in it and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, or select **Run statement**. A thin line beside the line numbers shows which lines belong to the statement at the caret.
+- To run one statement, place the cursor in it and press <kbd>Ctrl</kbd>+<kbd>Enter</kbd>, or select **Run statement**. A thin line beside the line numbers shows which lines belong to the statement at the cursor.
 - To run any other part, select it and press <kbd>F5</kbd> or <kbd>Ctrl</kbd>+<kbd>Enter</kbd>.
 
 ### Read the outcome
@@ -136,7 +131,7 @@ The choice belongs to this editor. To change it for new editors, open **Settings
 
 Large results move to a temporary file, and the line below the results says how much space they use. The settings **Memory for results (MB)** and **Temporary disk space for results (MB)** limit both. When the space is used up, the rows that fit stay visible.
 
-**Export…** above the editor saves every row of the query to a file, whatever is shown. See [Import and export data](moving-data.md), which also explains **Import…**.
+**Export…** above the editor saves every row of the query to a file, whatever is shown. See [Move data](moving-data.md), which also explains **Import…**.
 
 ## Read the results
 
@@ -249,7 +244,7 @@ One press of <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes **Replace all** completely.
 
 ### Arrange SQL
 
-Press <kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>, or select **⋯** above the editor and then **Format SQL**. The selection or the whole text gets one line for each clause. Only spaces and line breaks change. Press <kbd>Ctrl</kbd>+<kbd>Z</kbd> to undo it.
+Press <kbd>Shift</kbd>+<kbd>Alt</kbd>+<kbd>F</kbd>, or select **…** above the editor and then **Format SQL**. The selection or the whole text gets one line for each clause. Only spaces and line breaks change. Press <kbd>Ctrl</kbd>+<kbd>Z</kbd> to undo it.
 
 ## Keep a script in a file
 
@@ -264,7 +259,7 @@ If another program changed the file in the meantime, the application asks before
 Named queries run with one click. Use them for questions that you ask again and again.
 
 1. Write the query. Parameters make it useful for several cases.
-2. Select **⋯** above the editor and then **Save as a named query…**.
+2. Select **…** above the editor and then **Save as a named query…**.
 3. Enter a name and, if you like, a folder. Select **Save query**.
 
 Run it again in one of these ways:
@@ -295,22 +290,22 @@ Select a script and then **Open in editor**. It opens in a new tab and does not 
 Use this to keep the rows of a query, also in another database.
 
 1. Run the query.
-2. Select **⋯** above the editor and then **Save rows as a table…**.
+2. Select **…** above the editor and then **Save rows as a table…**.
 3. Choose the database, enter the name of the table and select **Create table**.
 
 All rows are stored, also those that the row limit does not show, and the new table opens. A failure leaves no table. Every open source that can be changed is offered, so that you can bring rows from a server or a data file into a ReactiveDB database.
 
-Inside one database, the new columns have the types of the query. In another database, the values decide the types, and exact numbers keep all their decimals. Keys and indexes are not copied. To remove the table again, run `DROP TABLE` with its name.
+Inside one database, the new columns have the types of the query. In another database, the values decide the types, and exact numbers keep all their decimals. Keys and indexes are not copied. To remove the table again, select it in the explorer and press <kbd>Delete</kbd>.
 
 ## Save a query as a view
 
 A view shows the present rows whenever it is read. Use it for a question that others should see like a table.
 
 1. Write one `SELECT` statement without parameters.
-2. Select **⋯** above the editor and then **Save as a view…**.
+2. Select **…** above the editor and then **Save as a view…**.
 3. Enter a name and select **Create view**.
 
-The view opens and appears in the explorer. To remove it, run `DROP VIEW` with its name. Data files and sources that you opened only for reading cannot store views.
+The view opens and appears in the explorer. To remove it, select it in the explorer and press <kbd>Delete</kbd>. Data files and sources that you opened only for reading cannot store views.
 
 ## Design a database
 

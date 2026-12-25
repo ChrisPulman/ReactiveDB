@@ -42,6 +42,7 @@ An error stays at the bottom of the window until you close it. Select **Details*
 | "The database was changed at the same time, so nothing was saved" | Run the statement again. |
 | A query is slow | [Find out why](charts-and-dashboards.md#find-out-why-a-query-is-slow). |
 | **Live** is missing | Only ReactiveDB databases have it. |
+| The saved queries, questions or settings are gone | Their file was damaged. The application keeps it with the ending `.unreadable` in the [folder of the settings](window-and-keyboard.md#settings). |
 
 ## Import and export
 

@@ -83,7 +83,7 @@ The new table is open.
 1. Select **Add row**.
 2. Type `Kettle`, press <kbd>Tab</kbd>, type `39.90`, and press <kbd>Tab</kbd> again to start the next row.
 3. Type more rows in the same way.
-4. Press <kbd>Ctrl</kbd>+<kbd>S</kbd>, or select **Save**.
+4. Press <kbd>Ctrl</kbd>+<kbd>S</kbd>, or select the **Save** button below the rows. It also shows the number of changes.
 
 Nothing is stored before you save. Until then, <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back one step at a time, and **Database** > **Undo: …** takes back a change that you have already saved.
 

@@ -16,7 +16,7 @@ You can share ReactiveDB databases, also those in memory. SQLite files, servers 
 6. For a database file, select **Share it again whenever it is opened on this computer** if you want sharing to start by itself.
 7. Select **Share**.
 
-With the keyboard, press Ctrl+Shift+P, type `share`, and press Enter. In the list of tables, move with the arrow keys and press Space to select. Press Enter to share.
+With the keyboard, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, type `share`, and press <kbd>Enter</kbd>. In the list of tables, move with the arrow keys and press <kbd>Space</kbd> to select. Press <kbd>Enter</kbd> to share.
 
 The section **Share** opens and says **sample shop 1 is shared**. It shows the **Address** and the **Fingerprint** of your computer, and **Copy** beside them copies the complete text. Now [invite someone](#invite-someone).
 
@@ -56,7 +56,7 @@ The new client is in the list, and **Latest request** shows when it asked for so
 
 You need the invitation file, which ends in `.rdblink`, and its password.
 
-1. Select **Open** > **Connect to a shared database…**, and choose the file in **Invitation file**. You can also drop the file on the window. With the keyboard, press Ctrl+Shift+P, type `shared`, and press Enter.
+1. Select **Open** > **Connect to a shared database…**, and choose the file in **Invitation file**. You can also drop the file on the window. With the keyboard, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, type `shared`, and press <kbd>Enter</kbd>.
 2. Enter the **Password of the file**.
 3. Select **Test connection** to check the address, both identities and your access. The answer appears below the fields.
 4. Select **Connect**.
@@ -65,7 +65,7 @@ The shared database appears in the explorer with the words **Shared database**. 
 
 - Clear **Remember this connection on this computer** if other people use your user account. When it is selected, you find the database below **Recent** and need no password the next time. Your certificate is stored where only your user account can read it.
 - Enter **Other address** if the owner moved the database to another computer or port, for example `server.example.com:5480`.
-- If the owner sends you a new invitation, connect with it in the same way. It replaces the connection that is open. Tabs with unsaved text ask before they close.
+- If the owner sends you a new invitation, connect with it in the same way. It replaces the connection that is open. The text of your editors returns in the new one.
 
 ![Dialog with an invitation file and its password](images/shared-connect.png)
 
@@ -90,12 +90,12 @@ The certificate is deleted from this computer. To connect again, you need the in
 
 ## Run a shared query or command
 
-Double-click an operation in the explorer. With the keyboard, select it and press Enter. You can also right-click it and select **Run** with its name.
+Double-click an operation in the explorer. With the keyboard, select it and press <kbd>Enter</kbd>. You can also right-click it and select **Run** with its name.
 
 A query opens a page with its rows. You can sort, copy and export them like any other result.
 
-- Press F5 or select **Run again** to ask for the rows again.
-- Press Esc or select **Cancel** to stop waiting. The query then also stops on the computer of the owner.
+- Press <kbd>F5</kbd> or select **Run again** to ask for the rows again.
+- Press <kbd>Esc</kbd> or select **Cancel** to stop waiting. The query then also stops on the computer of the owner.
 - If the text above the rows says that the owner limits them, there may be more rows. Ask the owner for a higher limit or for a query with a narrower choice.
 
 A command changes the shared database for everybody. Read the description in the question, and select **Run command** only if you want this. The message at the bottom shows how many rows changed. There is no undo.
@@ -106,11 +106,11 @@ When the connection is lost, the page says that the database cannot be reached. 
 
 ### Keep the rows in your own database
 
-Select **Save in a source…** above the rows, and choose one of your open databases and a table. To [save the rows as a file](moving-data.md), right-click the page tab and select **Export rows…**.
+Select **Save in a source…** above the rows, and choose one of your open databases and a table. To [save the rows as a file](moving-data.md#export-rows), right-click the page tab and select **Export rows…**.
 
 ### Use operations in a script
 
-Select the shared database and open an editor. Instead of SQL, write the names of the operations, with a semicolon between them, and press F5.
+Select the shared database and open an editor. Instead of SQL, write the names of the operations, with a semicolon between them, and press <kbd>F5</kbd>.
 
 ## Add a query or command for clients
 
@@ -147,30 +147,30 @@ One answer can hold at most 1 MiB. If a query returns more, choose fewer columns
 
 ### Test, change, turn off or remove an operation
 
-Select the operation in the list **Operations**, and select one of these buttons. They are also in the context menu.
+Select the operation in the list **Operations**, and select one of these buttons. They are also in the menu that a right-click opens.
 
 - **Test** runs it as a client would and shows the rows, their size and the time. It stops at the time limit. A command is undone after the test, so nothing changes. A command that cannot be undone, for example one that writes a file, is not tested.
-- **Change…** opens the form again. You can also press Enter.
+- **Change…** opens the form again. You can also press <kbd>Enter</kbd>.
 - **Turn off** stops clients from using it. **Turn on** allows it again.
-- **Remove…** deletes it after a question. You can also press Delete. Your tables do not change.
+- **Remove…** deletes it after a question. You can also press <kbd>Delete</kbd>. Your tables do not change.
 
-Clients see new and changed operations after they select the source and press F5.
+Clients see new and changed operations after they select the source and press <kbd>F5</kbd>.
 
 ## See what clients do
 
 In the section **Share**, select **Activity**. The list shows the latest 500 requests since the application was started, the newest first: **Time**, **Client**, **Operation**, **Rows**, **Duration**, **Result** and **Address**. **Result** contains the reason when a request failed. Clients receive only a short message without details of your database.
 
-- Select a request, and then **Show details** to read the complete result. You can also press Enter or double-click the request.
-- Press Ctrl+C to copy selected rows.
+- Select a request, and then **Show details** to read the complete result. You can also press <kbd>Enter</kbd> or double-click the request.
+- Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to copy selected rows.
 - Select **Clear the list** to start with an empty list.
 
 ## Change or withdraw the access of a client
 
 Select the client in the list **Clients**.
 
-- **Change access…** changes its name and the operations that it can use. You can also press Enter. The change applies to its next request.
+- **Change access…** changes its name and the operations that it can use. You can also press <kbd>Enter</kbd>. The change applies to its next request.
 - **Withdraw access…** closes its connection at once and refuses it from then on. To undo this, select **Restore access**.
-- **Remove…** deletes the client. You can also press Delete. Its invitation does not work any more. To undo this, invite it again.
+- **Remove…** deletes the client. You can also press <kbd>Delete</kbd>. Its invitation does not work any more. To undo this, invite it again.
 
 ## Change who can connect
 

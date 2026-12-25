@@ -4,7 +4,7 @@ Open CSV, JSON, Parquet, Excel, Avro, ORC and Arrow files, and Delta Lake and Ic
 
 Nothing in this chapter changes a file. Every file is read where it is.
 
-To follow the steps with your own copy of the sample data, open the sample database, [export](moving-data.md) its table `orders` as CSV and as Parquet into an empty folder, and open that folder.
+To follow the steps with your own copy of the sample data, open the sample database, [export](moving-data.md#export-rows) its table `orders` as CSV and as Parquet into an empty folder, and open that folder.
 
 ## What works with which files
 
@@ -50,11 +50,11 @@ With the keyboard, press <kbd>F6</kbd> to move between the list selector and the
 
 A list that needs a pass over the whole file is read when you choose it. The line below the list shows the progress. Select **Stop** to end it. A list shows at most 100,000 rows and says so when there are more.
 
-Buttons beside the list selector offer what suits the file, such as **Text options…** or **Open at a version…**. **Save as another format…** writes the rows to a new file, as described in [Export](moving-data.md).
+Buttons beside the list selector offer what suits the file, such as **Text options…** or **Open at a version…**. **Save as another format…** writes the rows to a new file, as described in [Export rows](moving-data.md#export-rows).
 
 ## Change how a text file is read
 
-ReactiveDB finds the delimiter, the header, the types and the encoding by itself. Change them when columns are in one piece, when numbers look like text, or when a query stops with an error about a line.
+ReactiveDB finds the character between the fields, the column names, the types and the encoding by itself. Change them when columns are in one piece, when numbers look like text, or when a query stops with an error about a line.
 
 1. Right-click the file, and select **Text options…**. In the **Details** section, there is a button with the same name.
 2. Change an option. **First rows** shows the result at once, and the line below it tells how many rows and columns there are, or why the options do not fit the file.
@@ -62,16 +62,16 @@ ReactiveDB finds the delimiter, the header, the types and the encoding by itself
 
 The explorer, an open page of the file and new queries use the new options until you close the source. The open page starts again, so its filters are gone. A query that you already wrote keeps its text. To go back, open the dialog again and select **Use detected options**, then **Apply**.
 
-![The text options of orders.csv with the first rows, the delimiter and the quote](images/text-options.png)
+![The text options of orders.csv with the first rows, the character between fields and the quote](images/text-options.png)
 
 | Option | Meaning |
 | --- | --- |
-| **Delimiter** | The character between fields. Choose one from the list, or type any other single character |
-| **Quote** | The character around fields that contain delimiters or line breaks |
+| **Character between fields** | Choose one from the list, or type any other single character |
+| **Quote** | The character around fields that contain a line break or the character between fields |
 | **A quote inside a quoted field is** | **Written twice**, or **Written after a backslash** |
-| **The first line holds column names** | Clear it when the first line already holds values. The columns then get the names `column0`, `column1` and so on |
-| **Lines to ignore at the start** | For titles or remarks above the table |
-| **Text for a missing value** | For example `NULL` or `n/a` |
+| **Column names in the first row** | Clear it when the first line already holds values. The columns then get the names `column0`, `column1` and so on |
+| **Lines to skip at the start** | For titles or remarks above the table |
+| **Text for missing values** | For example `NULL` or `n/a` |
 | **Column types** | **From the first rows** is fast. **From the whole file** is slower, but right when later rows hold other kinds of values. **Every column is text** keeps leading zeros. **Written below** uses the names and types that you write |
 | **Names and types** | One line for each column, such as `price: DECIMAL(10,2)`. It starts with the names and types from the preview |
 | **Lines that do not fit the columns** | **Stop with an error**, **Fill missing fields at the end**, or **Leave them out** |
@@ -111,11 +111,11 @@ The table appears in the explorer and opens. Columns with the same name are put 
 
 ![The dialog that reads all files that match the pattern *.csv as one table](images/files-as-one-table.png)
 
-- All files must have the same format. Text files must also have the same delimiter and be UTF-8.
+- All files must have the same format. Text files must also have the same character between fields and be UTF-8.
 - Compressed files can be combined when they end with `.gz` or `.zst`.
-- Excel workbooks cannot be combined. [Import](moving-data.md) them into a database instead.
+- Excel workbooks cannot be combined. [Import](moving-data.md#import-a-file-into-a-new-table) them into a database instead.
 - Files that belong to a Delta Lake or Iceberg table are left out, because the table decides which of them are valid.
-- Hidden files, and files behind links to other folders, are left out.
+- Hidden files, files and folders whose name starts with a dot, and files behind links to other folders are left out.
 
 ### Folders with very many files
 
@@ -148,7 +148,7 @@ Iceberg rows that were deleted by position or by value are left out, as they sho
 
 1. Right-click a Delta Lake or Iceberg table, and select **Compare versions…**.
 2. Choose the **First version** and the **Second version**, and select **Continue**.
-3. The next dialog shows the older version on the left and the newer one on the right. If the table has no key, choose the columns that identify a row, and start the comparison. See [Compare data](moving-data.md).
+3. The next dialog shows the older version on the left and the newer one on the right. If the table has no key, choose the columns that identify a row, and start the comparison. See [Compare two tables](moving-data.md#compare-two-tables).
 
 Both versions become entries in the explorer.
 
@@ -175,7 +175,7 @@ When the schema does not fit the file, the dialog explains why and stays open.
 
 ## Ask whether a Parquet file contains a value
 
-Some Parquet files have Bloom filters. They tell very quickly which parts of a file certainly do not contain a value.
+Some Parquet files have Bloom filters. They tell very quickly which parts of a file certainly do not contain a value. To write such a file, select **Filters that find single values faster** when you [export rows](moving-data.md#change-what-is-written).
 
 1. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, and run **Test a value…**. When the file has filters, the button is also in **Details** under **Bloom filters**.
 2. Choose the **Column**, write the **Value**, and select **Test**.
@@ -203,8 +203,8 @@ Damaged or hostile files can hold far more data than their size suggests. When a
 
 | Message or problem | What to do |
 | --- | --- |
-| A line has more or fewer fields than the first one | Open **Text options…**, and choose what happens to **Lines that do not fit the columns**. When several files are read as one table, one of them can have another delimiter: open the files alone |
-| Every line is in one column | Open **Text options…**, and choose another **Delimiter** |
+| A line has more or fewer fields than the first one | Open **Text options…**, and choose what happens to **Lines that do not fit the columns**. When several files are read as one table, one of them can have another character between fields: open the files alone |
+| Every line is in one column | Open **Text options…**, and choose another **Character between fields** |
 | Names look like `Ã©` | Open **Text options…**, and choose another **Encoding** |
 | A text in quotes does not end | Open **Text options…**, and choose another **Quote**, or leave out the lines that do not fit |
 | A file "can only be read by a SELECT of its own" | Join it with **Combine sources…** in the **Open** menu |

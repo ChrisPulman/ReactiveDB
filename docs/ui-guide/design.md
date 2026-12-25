@@ -52,7 +52,7 @@ The new table has the same columns, keys, references, checks, and indexes.
 Use this to keep the result of a query as a table.
 
 1. Right-click **main** in the explorer, and select **New table from a query…**.
-2. Enter `big_orders` in **Name**.
+2. Enter `order_totals` in **Name**.
 3. Enter `SELECT order_id, sum(quantity * price) AS total FROM order_lines GROUP BY order_id` in **Query**.
 4. To get only the columns and no rows, clear **Copy the rows too**.
 5. Select **Create table**.
@@ -175,7 +175,7 @@ The page of the view opens.
 
 When you already see the rows of a query, you can also [save the query as a view](queries.md#save-a-query-as-a-view).
 
-PostgreSQL also has **Store the rows, and refresh them on request**. Such a view answers quickly, but shows the rows of its latest refresh. To refresh it, run `REFRESH MATERIALIZED VIEW` with its name in a query.
+PostgreSQL also has **Store the rows, and refresh them on request**. Such a view answers quickly, but shows the rows of its latest refresh. See [Refresh a materialized view](administration.md#refresh-a-materialized-view).
 
 To change the query later, right-click the view and select **Change…**, or select **Change query…** in the section **Definition**.
 

@@ -80,6 +80,7 @@ New to the application? [Get started](getting-started.md) takes about ten minute
 | --- | --- |
 | Learn the parts of the window | [Window and keyboard](window-and-keyboard.md) |
 | Switch between light and dark | [Change the theme](window-and-keyboard.md#change-the-theme) |
+| Find out whether something is possible, and where | [What you can do, and where](capabilities.md) |
 | Look up a command or shortcut | [All commands](commands.md) |
 | Understand a message | [Troubleshooting](troubleshooting.md) |
 
@@ -98,7 +99,8 @@ New to the application? [Get started](getting-started.md) takes about ten minute
 11. [See and describe the data model](data-model.md)
 12. [Look after a database](administration.md)
 13. [Share databases and use shared ones](sharing.md)
-14. [All commands](commands.md)
-15. [Troubleshooting](troubleshooting.md)
+14. [What you can do, and where](capabilities.md)
+15. [All commands](commands.md)
+16. [Troubleshooting](troubleshooting.md)
 
 For building, packaging and platform notes, see [ReactiveDB.UI](../ReactiveDBUI.md).

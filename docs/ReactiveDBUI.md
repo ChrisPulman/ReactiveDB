@@ -48,12 +48,15 @@ Files on a web server or in S3 storage are downloaded with version checks and th
 
 ## Memory and speed
 
-- A ReactiveDB database is in memory while it is open. Expect four to five times the size of the file for tables with many short rows.
-- Tables of every source load page by page while you scroll. A table with millions of rows needs no more memory than a small one.
+- The application itself uses about 200 MB. After some use, this becomes 300 MB.
+- A ReactiveDB database is in memory while it is open. Expect four to five times the size of the file for tables with many short rows, and about eight times while it opens and for a few minutes afterwards.
+- An import into a ReactiveDB database adds its rows to this memory. A CSV file of 260 MB with three million rows needed 1.5 GB, and 2.4 GB for a moment while the rows were saved.
+- Tables of every source load page by page while you scroll. A SQLite database of 650 MB with ten million rows needed almost no memory of its own.
 - Results of queries stay in memory up to a limit and then move to temporary files. The [settings](ui-guide/window-and-keyboard.md#settings) have both limits.
 - Imports, exports, copies and comparisons stream their rows.
 - Every operation runs beside the window, shows its progress at the bottom and can be canceled.
-- After large operations and when a source closes, the application returns unused memory to the system.
+- After large operations and when a source closes, the application returns unused memory to the system. A database that uses more than 1 GB is only made smaller after five minutes without input, because the window stops for a few seconds then.
+- The window keeps answering during all of this work, usually within a tenth of a second. It can stop for some seconds when the computer has almost no free memory while a database of several hundred megabytes opens.
 
 ## Data on this computer
 
@@ -80,4 +83,4 @@ At startup, the application registers itself as the default for `.dbrx` files. R
 - The desktop systems have the full feature set. There are no mobile or browser builds.
 - SQL Server's client library reports trimming and dynamic-code warnings when it is compiled with Native AOT. They concern CLR types, Microsoft Entra authentication extensions and configurable retry logic. Other SQL Server features work in the native application.
 - Convert `geography`, `geometry` and `hierarchyid` columns of SQL Server in the query, for example `SELECT place.ToString() AS place FROM shops`.
-- Microsoft Entra sign-in is not included. Use a SQL Server login. For a server with a self-signed certificate, enter `TrustServerCertificate=True` in **Additional connection settings** only if you trust the network.
+- Microsoft Entra sign-in is not included. Use a SQL Server login. For a server with a self-signed certificate, choose **Encrypted, but the certificate is not checked** in **Encryption** only if you trust the network.

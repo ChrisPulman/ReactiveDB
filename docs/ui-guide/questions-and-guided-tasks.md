@@ -38,7 +38,7 @@ To add any other table:
 
 1. Select **Other table…**.
 2. Choose the **Table**.
-3. Choose the columns whose values must be equal in **Rows belong together when this column** and **is equal to this column of the new table**.
+3. Check the columns whose values must be equal in **Rows belong together when this column** and **is equal to this column of the new table**. They are filled in when a foreign key or the names of the columns connect the tables. Otherwise, choose them yourself.
 4. Select **Add**.
 
 A row without a partner in the other table is left out. To keep it, check **Also show rows without …** below the added table. The missing values are then empty.
@@ -150,7 +150,7 @@ When a result has several columns with positions, choose one in **Columns with t
 
 The map shows a grid of degrees and no streets, because it works without the internet. It draws at most 50,000 shapes. A larger result shows an even selection of its rows, and the text above the map says so.
 
-![Stores within 1000 kilometers of Amsterdam on the map, with the values of the selected one](images/places-on-a-map.png)
+![The eight stores on the map, with the values of the selected one](images/places-on-a-map.png)
 
 ## Find a value anywhere
 

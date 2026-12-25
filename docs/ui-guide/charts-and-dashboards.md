@@ -15,9 +15,11 @@ Turn a result into a chart, see at a glance what a table contains, find out why 
 
 A line shows the orders of each month. The application chooses the first chart from the columns: dates become a line, names become columns or bars, and two columns of numbers become dots.
 
+To see the revenue instead, clear **orders** and check **revenue** under **Values** beside the chart.
+
 The other views of the same result are **Grid** for the rows, **Summary** for [the contents of each column](#summarize-the-columns-of-a-result), and **Plan** for [the way to the rows](#find-out-why-a-query-is-slow). The **Chart** and **Summary** views need a result with at least one row.
 
-![The revenue of each month as a line, with the value of January 2025 at the pointer](images/chart-of-a-result.png)
+![The revenue of each month as a line, with the value of January 2025](images/chart-of-a-result.png)
 
 ## Change a chart
 
@@ -169,7 +171,7 @@ An index is a sorted list of values that lets the source go straight to the matc
 
 The plan is read again. The warning is gone, and the step names the index. **Copy** and **Open in editor** let you run the statement later or somewhere else.
 
-An index needs space and makes changes of the table a little slower. To remove it, run `DROP INDEX order_lines_product_id_index`. MySQL and SQL Server also need `ON` and the name of the table.
+An index needs space and makes changes of the table a little slower. To remove it, run `DROP INDEX order_lines_product_id_idx`. MySQL and SQL Server also need `ON` and the name of the table.
 
 If the source expects a very different number of rows than it finds, the plan offers **Update statistics…** instead. The source then counts its values again. No rows change.
 
@@ -206,7 +208,7 @@ To watch the number of rows of a table, right-click the table and select **Analy
 
 Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd>, or select **Tools** > **Dashboard**. The dashboard that you used last opens, or the first one after you start the application.
 
-To try it, add the row count of `readings`, and run `DELETE FROM readings WHERE store_id = 1`. The tile changes from 24,000 to 21,000 and shows **Down 3,000 from 24,000**. The sample database keeps this change until you close it.
+To try it, add the row count of `readings`, and open the dashboard. Then run `DELETE FROM readings WHERE store_id = 1` in an editor, and return to the dashboard. The tile changes from 24,000 to 21,000 and shows **Down 3,000 from 24,000**. The sample database keeps this change until you close it.
 
 ### Add a tile on the dashboard
 

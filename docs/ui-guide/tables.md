@@ -255,7 +255,7 @@ In the menu of the selection:
 ## Use the rows elsewhere
 
 - **Show SQL of these rows** in the **…** menu opens the query with your conditions, order and columns in an editor. Continue there as described in [Queries and results](queries.md).
-- **Export rows…** in the same menu writes exactly the rows that you filtered, with the visible columns, to a file. Changes that are not saved are not part of it. See [Import and export data](moving-data.md#export-rows).
+- **Export rows…** in the same menu writes exactly the rows that you filtered, with the visible columns, to a file. Changes that are not saved are not part of it. See [Move data](moving-data.md#export-rows).
 
 ## Which tables can be changed
 

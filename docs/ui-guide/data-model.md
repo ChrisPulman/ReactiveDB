@@ -95,7 +95,7 @@ A relation makes sure that a value always names an existing row. In the sample d
 
 The new line appears in the diagram. If the table has values that do not exist in the other table, the source refuses the relation, and nothing changes.
 
-This changes the database. To undo it, remove the foreign key as described in [Design tables](design.md).
+This changes the database. To undo it, remove the foreign key as described in [Add keys, references, checks, and indexes](design.md#add-keys-references-checks-and-indexes).
 
 The diagram of a SQLite file cannot create relations. [Add a reference](design.md#add-keys-references-checks-and-indexes) in the structure of the table instead. Sources that are open read-only do not offer it either.
 

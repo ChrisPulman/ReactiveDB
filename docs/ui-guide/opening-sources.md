@@ -2,7 +2,7 @@
 
 Open databases, data files, and servers side by side in one window. You can also use tables from several of them in the same query.
 
-Everything that you open is a source. Its tables appear in the explorer on the left. The commands of a source are in its context menu, and in the **Database** menu while it is selected. Long menus have submenus: most commands of this chapter are in the submenu **Data sources**. You can also press Ctrl+Shift+P, and type the name of a command.
+Everything that you open is a source. Its tables appear in the explorer on the left. Right-click a source to see its commands. They are also in the **Database** menu while it is selected. Long menus have submenus: most commands of this chapter are in the submenu **Data sources**. You can also press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, and type the name of a command.
 
 | Source | Open it with | Read-only | Attach | Combine | Working folder |
 | --- | --- | --- | --- | --- | --- |
@@ -26,7 +26,7 @@ To remove it, right-click **sample shop 1** and select **Close sample shop 1**. 
 
 ## Open a database or data file
 
-1. Press Ctrl+O, or select **Open** > **Open database or data file…**.
+1. Press <kbd>Ctrl</kbd>+<kbd>O</kbd>, or select **Open** > **Open database or data file…**.
 2. Choose the file, and select **Open**.
 
 You can also drop files anywhere in the window. The source appears in the explorer. When it has only one table, the rows appear at once.
@@ -35,19 +35,19 @@ While a large file opens, the bar at the bottom shows its size and the elapsed t
 
 A ReactiveDB database is read into memory completely. When it needs more memory than your computer has to spare, a question shows the expected amounts. Select **Open anyway** to continue, or **Cancel** to leave the file closed.
 
-To close a source, right-click it and select **Close** with its name.
+To close a source, right-click it and select **Close** with its name. The text of its editors is kept, and returns when you open the source again.
 
 ## Open a source that you used before
 
 - Select it below **Recent** on the start page.
 - Or select **Open**, and choose it from the lower part of the menu.
-- Or press Ctrl+Shift+P, type a part of its name, and press Enter.
+- Or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, type a part of its name, and press <kbd>Enter</kbd>.
 
 For a server, the list also shows the port, the user, and the settings that you changed.
 
 A source that you opened read-only opens read-only again. A server asks for the password again, unless you saved it.
 
-To remove one entry, select **✕** beside it on the start page. To remove all entries, press Ctrl+Shift+P and run **Clear the list of recent sources**. The files stay.
+To remove one entry, select **✕** beside it on the start page. To remove all entries, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> and run **Clear the list of recent sources**. The files stay.
 
 ## Open a folder of data files
 
@@ -58,19 +58,19 @@ Every data file in the folder appears as a table. A Delta Lake or Iceberg folder
 
 ## Open a file from the web
 
-1. Select **Open** > **Open from the web…**. You can also press Ctrl+Shift+P, type `open from the web`, and press Enter.
+1. Select **Open** > **Open from the web…**. You can also press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, type `open from the web`, and press <kbd>Enter</kbd>.
 2. Enter the **Address of the file**, such as `https://example.com/data/sales.parquet`.
 3. Check the folder in **Store in**. The first suggestion is your folder for downloads. Later, it is the folder that you used last.
 4. Check the **File name**. It must end with the format, such as `.csv`, `.csv.gz`, `.json`, `.parquet`, `.orc`, `.avro`, `.arrow`, `.xlsx`, or `.dbrx`.
-5. Select **Download and open**, or press Enter.
+5. Select **Download and open**, or press <kbd>Enter</kbd>.
 
 The bar at the bottom shows how much has arrived. You can continue to work, and start more downloads. When the file is complete, it opens like any other file. It stays in the folder, and it is listed below **Recent**.
 
-To stop a download, select **Cancel** in the bar at the bottom. Nothing remains in the folder. The form then shows the same address again when you open it.
+To stop a download, select **Cancel** in the bar at the bottom. Nothing remains in the folder. The form then shows the same address again when you open it. Only when the computer or the application ends unexpectedly, a file that ends in `.partial` can stay. You can delete it.
 
 A file that exists is not replaced, unless you select **Replace an existing file with this name**. A database is never replaced.
 
-<!-- screenshot: open-from-the-web.png | 1280x800 | light | Select Open > Open from the web…, and enter https://example.com/data/sales.parquet -->
+![The form with the address of a file on the web, the folder for downloads and the name that the file gets](images/open-from-the-web.png)
 
 The address must start with `https`. With `http`, others can read and change a file on its way, so `http` only works for a server on your own computer. Addresses with a user name or password are refused.
 
@@ -99,14 +99,14 @@ You can choose files of a bucket and open them together. Amazon S3 and other ser
 3. Enter a **Folder**, such as `sales/2026`, or leave the field empty for the whole bucket. Folders inside it are included.
 4. Enter a **Name pattern**, such as `*.parquet`. The character `*` stands for any text, and `?` for a single character. Upper and lower case letters are different.
 5. Select **List files**.
-6. Check the files that you want. Press the arrow keys and Space, or click them. All files are checked at the start when there are at most 100. **Check all** and **Uncheck all** change the files that **Find a file** shows.
+6. Check the files that you want. Press the arrow keys and <kbd>Space</kbd>, or click them. All files are checked at the start when there are at most 100. **Check all** and **Uncheck all** change the files that **Find a file** shows.
 7. Check **Store in** and **Name of the new folder**, and select **Download and open**.
 
 The line below the list shows how many files are checked, and their total size. Select **Back** to change the address, folder, or pattern.
 
 The new folder keeps the folders of the bucket. It opens as one source with a table for each file. Files of the same kind can also be read together as one table. Databases among the files open as sources of their own.
 
-<!-- screenshot: open-from-s3.png | 1280x800 | light | Select Open > Open from S3 storage…, enter s3://noaa-ghcn-pds, the folder csv/by_year and the pattern 176*.csv, and select List files -->
+![The files of a public bucket with their sizes, all of them checked, and the folder that they are stored in](images/open-from-s3.png)
 
 Characters that a file name cannot have, such as `:`, become `_`. When two names are the same afterward, one of them gets a number.
 
@@ -137,7 +137,7 @@ To protect a ReactiveDB database that is already open, right-click it and select
    | **Paged (4 KiB)** | You want a checksum for every page of the file. |
    | **Incremental (16 KiB)** | The database is large and changes often. Only changed parts are written. |
 
-4. Select **Create**, or press Enter.
+4. Select **Create**, or press <kbd>Enter</kbd>.
 
 The empty database appears in the explorer. An existing file is never replaced. Choose another name when the dialog says that the file already exists.
 
@@ -156,6 +156,12 @@ This works for ReactiveDB databases, also for the sample database and for databa
 4. Select **Save copy**.
 
 A message at the bottom shows the path of the copy. The original stays open and unchanged. You can continue to work while the copy is written.
+
+### When the file of an open database is gone
+
+If somebody deletes, moves or renames the file while the database is open, or its drive is disconnected, a notice above the page says that the file no longer exists. What you see is then lost when the database closes. Select **Save a copy…** in the notice to write it to a new file. The notice disappears when the file is back.
+
+When you save a change before that, a question says the same and offers **Save, then save a copy…**. SQLite stores no changes without the file. There, the question offers a backup of the stored rows, and your changes stay on the page until you enter them in the copy.
 
 ## Open a database that another program uses
 
@@ -218,7 +224,7 @@ To change the automatic attachment later, right-click the attached database. Sel
 ## Copy tables from another source
 
 1. Open both sources.
-2. Right-click the source that receives the tables, and select **Copy tables from another source…**.
+2. Right-click the source that receives the tables, and select **Import and export** > **Copy tables from another source…**.
 3. Choose the source that has the tables. When only one other source is open, it is used at once.
 4. Continue in the copy dialog.
 
@@ -229,7 +235,7 @@ Combine tables when they are in different kinds of sources, for example a databa
 1. Open the sources that you need.
 2. Select **Open** > **Combine sources…**.
 3. Type a part of a name in **Find a table** to shorten the list.
-4. Select the tables. With the keyboard, press Tab to go to the list, move with the arrow keys, and press Space.
+4. Select the tables. With the keyboard, press <kbd>Tab</kbd> to go to the list, move with the arrow keys, and press <kbd>Space</kbd>.
 5. Change the **Name in queries** of the highlighted table if you want another name.
 6. Select **Combine**.
 
@@ -284,12 +290,12 @@ The copy stays in the combined source when you close the file or server that it 
 
 ## Connect to a server
 
-1. Press Ctrl+Shift+O, or select **Connect…**.
+1. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd>, or select **Connect…**.
 2. Choose the **Database type**.
 3. Enter the **Server**, **Port**, **User**, and **Password**. The usual port of the database type is filled in.
 4. Open the list of **Database** to see the databases of the server, or type a name. PostgreSQL uses the database with the name of the user when it is empty.
 5. Select **Test connection** to try the settings. The result shows the version of the server and the time of its answer.
-6. Select **Connect**, or press Enter in a text field.
+6. Select **Connect**, or press <kbd>Enter</kbd> in a text field.
 
 The server appears in the explorer with its schemas and tables. When the connection fails, the reason appears in the dialog, and you can correct the settings.
 
@@ -328,7 +334,7 @@ Select **Show encryption, time limits and other settings** to change these optio
 
 ## Open a SQLite file with options
 
-1. Press Ctrl+Shift+O, and choose the **Database type** **SQLite file**.
+1. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd>, and choose the **Database type** **SQLite file**.
 2. Enter the path in **Database file**, or select **Browse…**.
 3. Select **Create the file** to create an empty one, or **Refuse changes** to open it read-only.
 4. Select **Connect**.
@@ -339,7 +345,7 @@ Select **Show encryption, time limits and other settings** to change these optio
 
 A ReactiveDB database link offers operations of a .NET server. It uses a certificate instead of a password.
 
-1. Press Ctrl+Shift+O, and choose the **Database type** **ReactiveDB database link**.
+1. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd>, and choose the **Database type** **ReactiveDB database link**.
 2. Enter the **Server** and **Port**.
 3. Choose your **Client certificate** (`.pfx` or `.p12`), and enter its **Password**.
 4. Choose a **Certificate authority** when the server uses a private one.
@@ -385,7 +391,7 @@ Right-click the server in the explorer:
 
 Queries of a ReactiveDB database can read files such as `read_csv('sales.csv')`. For safety, they can use only one folder and the folders in it. This is the folder of the database file at first. A database in memory has none.
 
-1. Right-click the database or combined source, and select **Data sources** > **Working folder…**.
+1. Right-click the database, and select **Data sources** > **Working folder…**. In the menu of a combined source, **Working folder…** is not in a submenu.
 2. Enter the **Folder**, or select **Browse…**. Leave it empty to stop queries from using files.
 3. Keep **Use it again when … opens** selected to keep the choice for a database file.
 4. Select **Apply**.

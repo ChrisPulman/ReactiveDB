@@ -1,3 +1,5 @@
+| **Filters that find single values faster** | Parquet only. Adds Bloom filters, with which many programs skip the parts of the file that do not contain a value. They help most when you look up numbers or codes that are not sorted. The file becomes larger. [Ask whether a file contains a value](data-files.md#ask-whether-a-parquet-file-contains-a-value) uses them too. |
+| **Checksums that reveal damage** | Parquet only. Programs that read the file can notice when a part of it was changed or damaged. |
 # Move data
 
 Bring rows in from files or the clipboard, save them as files, and copy them between databases. You can also compare two tables and remove their differences.
@@ -173,6 +175,14 @@ The form shows only the options that the chosen format has. Some of them appear 
 | **SQL for** | The database that will run the script. |
 | **Create the table first** | Adds the statement that creates the table. |
 
+### Texts that look like formulas
+
+An export writes every value as it is in the table. In a CSV or tab-separated file, Excel and other spreadsheet programs take a text that starts with `=`, `+`, `-` or `@` for a formula, and calculate it when you open the file. If other people can write into the table, such a formula can do harm.
+
+Use **Excel workbook** when you want to open the rows in a spreadsheet. There these values are texts and never formulas. To read a CSV file safely in Excel, choose **Data** > **From Text/CSV** there and give the column the type **Text**.
+
+In a **Markdown table** and a **Web page**, all values are texts too. Tags, links and scripts in a value are shown and have no effect.
+
 ## Export several tables
 
 1. Select the database, open the **Database** menu, and choose **Import and export**, then **Export several tables…**.
@@ -237,6 +247,8 @@ To read it again:
 
 The new database opens at the end. The import stops when a file is missing, or when the open database already has a table of the same name.
 
+The application reads only the files of this folder. When somebody has changed `manifest.json` so that it names a file in another place, or when a file in the folder is a link, a message says so and nothing is imported. The name of the folder cannot contain `*`, `?`, `[` or `{`, and the folder cannot be directly on a drive, such as `C:\shop`.
+
 ## Publish a file to the web
 
 You can upload a finished export, or any other file, to a web server or S3 storage that accepts uploads.
@@ -245,13 +257,13 @@ You can upload a finished export, or any other file, to a web server or S3 stora
 2. Choose the **File to publish**.
 3. Enter the **New address of the file**, such as `https://example.com/data/sales-2026-01.parquet`. For private storage, enter a presigned address for uploading.
 4. Check the **New address of the manifest**. The application suggests the address of the file with `.manifest` at its end. For a presigned address, you need a second one for the manifest.
-5. Select **Publish**, or press Enter.
+5. Select **Publish**, or press <kbd>Enter</kbd>.
 
 The window **The file is published** shows both addresses. Select **Copy addresses** to send them to your readers. They enter the first one in [Open from the web](opening-sources.md#open-a-file-from-the-web), and the second one there under **More options**.
 
 The manifest is a small file that is uploaded last. Readers who use it never open a file that is incomplete or was changed later.
 
-<!-- screenshot: publish-a-file.png | 1280x800 | light | Select Tools > Publish a file to the web…, enter a file and the address https://example.com/data/sales-2026-01.parquet -->
+![The form with the file to publish, its new address on the web and the address of its manifest](images/publish-a-file.png)
 
 An existing file is never replaced. When there is a file at one of the addresses, nothing is uploaded. Use a new name for every version. You cannot undo a publication here. Remove the two files with the tools of your storage.
 

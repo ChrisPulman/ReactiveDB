@@ -16,7 +16,7 @@ Long menus keep the commands you need most on the first level and put the others
 | Show in structure | Show the structure of the table |  | right-click a column, right-click a key, index or other object |
 | Query rows | Open an editor that selects the rows of this table |  | right-click a table or view |
 | Run this operation | Run a query or command of the shared database |  | right-click a key, index or other object |
-| Text options… | Change the delimiter, header, types, encoding and other ways to read this text file |  | right-click a table or view |
+| Text options… | Change the character between fields, the column names, the types, the encoding and other ways to read this text file |  | right-click a table or view |
 | Read only some columns… | Read only some columns, or fields inside a structure, as another entry |  | right-click a table or view |
 | Read with another schema… | Rename, leave out or convert the fields of this Avro file, as another entry |  | right-click a table or view |
 | Read without a limit | Read this file although it holds more than its size suggests |  | right-click a table or view |
@@ -79,7 +79,7 @@ Long menus keep the commands you need most on the first level and put the others
 | Open saved question… | Continue with a question that you saved |  | Database |
 | New query | Open an editor for the selected source | Ctrl+N | Database |
 | Run selection or script | Run the selected text, or everything in the editor (F5) |  | query page: Run |
-| Run the statement at the caret | Run only the statement that holds the caret (Ctrl+Enter) |  | query page: Run |
+| Run the statement at the cursor | Run only the statement at the cursor (Ctrl+Enter) |  | query page: Run |
 | Search words… | Find the rows that match words best |  | right-click a table or view |
 | Find in the editor | Find text or a pattern in the editor | Ctrl+F | menu above the editor |
 | Replace in the editor | Find and change text in the editor | Ctrl+H | menu above the editor |
@@ -87,7 +87,7 @@ Long menus keep the commands you need most on the first level and put the others
 | Query files as one table… | Read all files that match a pattern, or files that you choose, like one table |  | Database |
 | Save SQL | Save the text to its file or its named query | Ctrl+S | menu above the editor |
 | Save SQL as… | Save the text to another file | Ctrl+Shift+S | menu above the editor |
-| Save as a named query… | Named queries run with one click from the start page, the palette and the menu of their source |  | menu above the editor |
+| Save as a named query… | Named queries run with one click from the start page, the command search and the menu of their source |  | menu above the editor |
 | Save rows as a table… | Store every row of the query in a new table of this or another database |  | menu above the editor, right-click a tab |
 | Save as a view… | Store the query, so that the view always shows the present rows |  | menu above the editor, right-click a tab |
 | Saved queries… | Search, run, rename and delete queries with a name |  | Open, Database, menu above the editor |
@@ -186,6 +186,7 @@ Long menus keep the commands you need most on the first level and put the others
 | Check for damage… | Read every part of this database and report what was found |  | Database |
 | Update statistics | Count the values of every table, so that query plans are based on the present data |  | Database |
 | Maintain… | Compact, check or rebuild tables and update statistics |  | Database, right-click a table or view |
+| Refresh materialized view… | Run the query of the view again and store its present rows |  | right-click a table or view |
 | Merge the change log into the file | A merged database opens faster and needs less space. Earlier versions can no longer be restored |  | Database |
 | Copy a report as Markdown | Copy a description of this source with its size, health, tables and indexes |  | Database |
 | Convert the file format… | Rewrite the database file in another format |  | command search |
@@ -205,7 +206,7 @@ Long menus keep the commands you need most on the first level and put the others
 | Command | What it does | Shortcut | Where |
 | --- | --- | --- | --- |
 | Rename… | Change the name and see what uses it |  | right-click a schema, right-click a table or view, right-click a column, right-click a function, right-click a key, index or other object |
-| Insert name into the editor | Write the name where the caret is. You can also drag the entry into the editor |  | right-click a table or view, right-click a column, right-click a function |
+| Insert name into the editor | Write the name where the cursor is. You can also drag the entry into the editor |  | right-click a table or view, right-click a column, right-click a function |
 | Copy as C# | Copy a record with a typed query, an insert and a subscription to changes |  | right-click a tab, right-click a table or view |
 | Copy name | Copy the name as SQL writes it |  | right-click any entry |
 | Delete… | See what is lost and what uses it, then delete it |  | right-click a schema, right-click a table or view, right-click a column, right-click a function, right-click a key, index or other object |
@@ -228,13 +229,13 @@ Long menus keep the commands you need most on the first level and put the others
 
 | Command | What it does | Shortcut | Where |
 | --- | --- | --- | --- |
-| Show or hide the data sources | Give the page the whole width, or show the list on the left again | Ctrl+B | Tools |
+| Show or hide the explorer | Give the page the whole width, or show the explorer on the left again | Ctrl+B | Tools |
 | Use the theme of the system | Change between light and dark together with the system |  | buttons at the top right |
-| Search tables and columns | Go to the search box above the list of sources | Ctrl+P | Tools |
+| Search tables and columns | Go to the search box of the explorer | Ctrl+P | Tools |
 | Use the light theme | Always use dark text on a light background |  | buttons at the top right |
 | Use the dark theme | Always use light text on a dark background |  | buttons at the top right |
-| Move to the next area | Move between the data sources, the page and its results | F6 | command search |
-| Move to the previous area | Move between the results, the page and the data sources | Shift+F6 | command search |
+| Move to the next area | Move between the explorer, the page and its results | F6 | command search |
+| Move to the previous area | Move between the results, the page and the explorer | Shift+F6 | command search |
 
 ## Settings and help
 
@@ -251,7 +252,7 @@ Long menus keep the commands you need most on the first level and put the others
 | --- | --- | --- | --- |
 | Detach a database… | Remove an attached database from this source. Its file stays |  | right-click an attached database |
 | Close source | Close the source and its pages |  | Database |
-| Remove from list | Take this entry out of the list. The files stay as they are |  | right-click a table or view |
+| Remove from list | Take this entry out of the explorer. The files stay as they are |  | right-click a table or view |
 
 ## Keys inside lists, tables and editors
 
@@ -261,9 +262,9 @@ Long menus keep the commands you need most on the first level and put the others
 | Left or Right | Collapse or expand an entry |
 | Letters | Go to the entry that starts with them |
 | F5 | Run the selection or the whole script |
-| Ctrl+Enter | Run the selection or the statement at the caret |
+| Ctrl+Enter | Run the selection or the statement at the cursor |
 | Ctrl+Space | Propose names and words |
-| Ctrl+Shift+Space | Show the arguments of the function at the caret |
+| Ctrl+Shift+Space | Show the arguments of the function at the cursor |
 | Esc | Cancel the running query |
 | Ctrl+F or Ctrl+H | Find or replace text, also with regular expressions |
 | F3 or Shift+F3 | Find the next or previous place |
@@ -283,7 +284,7 @@ Long menus keep the commands you need most on the first level and put the others
 | Ctrl+Arrow keys | In a diagram: move the view |
 | +, -, 0, Home | In a diagram: larger, smaller, original size, whole diagram |
 | F2 | Rename the selected entry, where the source allows it |
-| Delete | Drop the selected entry, where the source allows it |
+| Delete | Delete the selected entry, where the source allows it |
 | Enter | Move from a tab into its page |
 | Delete | Close the selected tab |
 | Esc | Close a dialog, or cancel what is running in the page |
