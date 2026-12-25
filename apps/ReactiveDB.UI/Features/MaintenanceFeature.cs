@@ -190,6 +190,7 @@ internal static class MaintenanceFeature
         var (shell, session) = (target.Shell, (NativeSession)target.Source);
         var spec = Backups.NewFile($"Save {session.Name} to a file", "Save", BackupFiles.SuggestNew(session.Name)) with
         {
+            Reserves = session,
             Text = "All tables are written to a new database file. The database in memory stays open until you close it. Later changes to it are not written to the file.",
         };
         if (await FormDialog.ShowAsync(shell, spec) is not { } values)
@@ -262,6 +263,7 @@ internal static class MaintenanceFeature
             "Convert",
             [FormField.Choice(FormatField, "Format", formats) with { Default = present }])
         {
+            Reserves = session,
             Text = $"The present format is {NativeHealth.FormatName(present)}. Converting also merges the change log, so earlier versions can no longer be restored.",
             Validate = values => values.Choice<CheckpointFormat>(FormatField) == present ? "The database already has this format." : null,
         };

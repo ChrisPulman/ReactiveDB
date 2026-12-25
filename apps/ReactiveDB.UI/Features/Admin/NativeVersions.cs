@@ -276,6 +276,7 @@ internal static class NativeVersions
         var (title, action) = earlier.Snapshot is { } pin ? ($"Save snapshot {pin.Name}", "Save") : ($"Restore {session.Name} to version {earlier.Version:N0}", "Restore");
         var spec = Backups.NewFile(title, action, Path.Combine(folder, name)) with
         {
+            Reserves = session,
             Text = $"The earlier state is written to a new file. {session.Name} stays as it is, so that you can compare both and decide which one to keep.",
         };
         if (await FormDialog.ShowAsync(target.Shell, spec) is not { } values || (earlier.Snapshot is null && !await MemoryQuestion.AcceptsAsync(target.Shell, session.Store.Path)))

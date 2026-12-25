@@ -132,6 +132,10 @@ internal sealed class LinkHost : IAsyncDisposable
         _ => $"Port {port} cannot be opened. {error.Message}",
     };
 
+    /// <summary>Counts the requests that the database works on now.</summary>
+    /// <returns>The number, which never exceeds the number that is allowed at the same time.</returns>
+    internal int Running() => MaximumRunning - _context.Running.CurrentCount;
+
     /// <summary>Lists the clients that are connected now.</summary>
     /// <returns>The clients, each once.</returns>
     internal IReadOnlyList<SharedClient> Connected()

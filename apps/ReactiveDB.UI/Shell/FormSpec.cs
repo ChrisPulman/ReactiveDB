@@ -34,6 +34,9 @@ internal sealed record FormSpec(string Title, string Action, IReadOnlyList<FormF
     /// <summary>Gets the source whose editor can take over the previewed SQL, or null.</summary>
     internal IDataSession? Session { get; init; }
 
+    /// <summary>Gets the source that the action needs for itself, or null. The form stays open while other work has reserved it, so that nobody enters the values again.</summary>
+    internal IDataSession? Reserves { get; init; }
+
     /// <summary>Gets an action that receives the values when the form opens and after every change, or null.</summary>
     internal Action<FormValues>? Changed { get; init; }
 

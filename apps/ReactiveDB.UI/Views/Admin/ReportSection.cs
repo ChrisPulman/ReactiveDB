@@ -107,6 +107,9 @@ internal sealed class ReportSection : ISection
     /// <summary>Row that actions work on, or null.</summary>
     private AdminRow? _selected;
 
+    /// <summary>Row where the selected cells begin, or null.</summary>
+    private AdminRow? _anchor;
+
     /// <summary>Visible list, or null before the first one is shown.</summary>
     private AdminReport? _report;
 
@@ -521,18 +524,34 @@ internal sealed class ReportSection : ISection
             position = 0;
         }
 
-        if (position >= 0)
-        {
-            _panel.Grid.Select(position, Math.Min(column, names.Length - 1));
-        }
-        else
-        {
-            _panel.Grid.Release();
-        }
-
+        Select(report, position, Math.Min(column, names.Length - 1), isReload && isSame);
         _selected = position >= 0 ? _rows.Visible[position] : null;
+        _anchor = RowAt(_panel.Grid.Range.AnchorRow);
         _updating = false;
         UpdateActions();
+    }
+
+    /// <summary>Selects a row of the grid.</summary>
+    /// <param name="report">List.</param>
+    /// <param name="position">Row, or -1 for none.</param>
+    /// <param name="column">Column.</param>
+    /// <param name="keepView">Whether selected cells and the visible part of the list stay, because someone may be copying or reading them.</param>
+    private void Select(AdminReport report, int position, int column, bool keepView)
+    {
+        if (position < 0)
+        {
+            _panel.Grid.Release();
+            return;
+        }
+
+        if (!keepView)
+        {
+            _panel.Grid.Select(position, column);
+            return;
+        }
+
+        var anchor = _anchor is null ? -1 : _rows.Find(_anchor, report.Keys);
+        _panel.Grid.Follow(anchor < 0 ? position : anchor, position);
     }
 
     /// <summary>Shows the rows, an explanation or a failure.</summary>
@@ -627,6 +646,11 @@ internal sealed class ReportSection : ISection
         ShowState(null, Missing());
     }
 
+    /// <summary>Gets a visible row.</summary>
+    /// <param name="row">Its place.</param>
+    /// <returns>The row, or null when there is none.</returns>
+    private AdminRow? RowAt(int row) => row < _rows.Visible.Count ? _rows.Visible[row] : null;
+
     /// <summary>Remembers the selected row.</summary>
     private void OnRow()
     {
@@ -635,7 +659,8 @@ internal sealed class ReportSection : ISection
             return;
         }
 
-        _selected = _panel.Grid.Current is { } cell && cell.Row < _rows.Visible.Count ? _rows.Visible[cell.Row] : null;
+        _selected = _panel.Grid.Current is { } cell ? RowAt(cell.Row) : null;
+        _anchor = RowAt(_panel.Grid.Range.AnchorRow);
         UpdateActions();
     }
 

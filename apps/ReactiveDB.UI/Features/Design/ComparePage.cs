@@ -58,8 +58,8 @@ internal sealed class ComparePage : IPage
     /// <summary>The latest comparison, or null.</summary>
     private StructureComparison? _comparison;
 
-    /// <summary>The latest review.</summary>
-    private Task _review = Task.CompletedTask;
+    /// <summary>The latest review, which ends with the structure that it changed, or null.</summary>
+    private Task<CompareSide?> _review = Task.FromResult<CompareSide?>(null);
 
     /// <summary>Whether the page was closed.</summary>
     private bool _isClosed;
@@ -144,6 +144,13 @@ internal sealed class ComparePage : IPage
         _ = page._panel.LoadAsync();
     }
 
+    /// <summary>Joins the steps.</summary>
+    /// <param name="comparison">Comparison that the steps were written for.</param>
+    /// <param name="steps">Steps.</param>
+    /// <returns>The script.</returns>
+    private static string Script(StructureComparison comparison, IReadOnlyList<DesignStep> steps) =>
+        $"-- Changes {comparison.Target.Title} to match {comparison.Source.Title}\n{comparison.Target.Session.Dialect.Script(steps)}";
+
     /// <summary>Creates the content.</summary>
     /// <returns>The content.</returns>
     private DockPanel CreateLayout()
@@ -225,49 +232,82 @@ internal sealed class ComparePage : IPage
     }
 
     /// <summary>Writes the steps for the chosen differences.</summary>
-    /// <returns>The steps, or null when they could not be written.</returns>
-    private async Task<IReadOnlyList<DesignStep>?> WriteAsync()
+    /// <returns>The steps and the comparison that they belong to, or null when they could not be written.</returns>
+    private async Task<(StructureComparison Comparison, IReadOnlyList<DesignStep> Steps)?> WriteAsync()
     {
-        var (comparison, chosen) = (_comparison!, _list.Chosen);
+        var (comparison, chosen, target) = (_comparison!, _list.Chosen, _target);
         var (_, steps) = await _shell.Work.RunAsync("Writing the script", token => comparison.WriteAsync(chosen, token));
-        if (steps is not { Count: 0 })
+        if (steps is null || !IsTarget(target))
         {
-            return steps;
+            return null;
+        }
+
+        if (steps.Count != 0)
+        {
+            return (comparison, steps);
         }
 
         _shell.Work.Report("There is nothing left to change.");
         return null;
     }
 
+    /// <summary>Checks that the direction is still the same, and says so when it is not.</summary>
+    /// <param name="target">Structure that steps were written for.</param>
+    /// <returns>Whether the page still changes this structure.</returns>
+    private bool IsTarget(CompareSide target)
+    {
+        if (ReferenceEquals(_target, target))
+        {
+            return true;
+        }
+
+        _shell.Work.Report("The direction was swapped in the meantime. Check the chosen differences, and try again.");
+        return false;
+    }
+
     /// <summary>Shows the steps and runs them. One review is open at a time.</summary>
     /// <returns>Completion of the review.</returns>
-    private Task ReviewAsync() => _review.IsCompleted ? _review = TryReviewAsync() : _review;
+    private async Task ReviewAsync()
+    {
+        if (!_review.IsCompleted)
+        {
+            return;
+        }
+
+        _review = TryReviewAsync();
+        if (await _review is not { } changed)
+        {
+            return;
+        }
+
+        // The differences are out of date now, so they disappear before the other pages follow.
+        var comparing = LoadAsync();
+        await DesignChange.ShowAllAsync(_shell, changed.Session);
+        _shell.Work.Report($"Changed {changed.Title}.");
+        await comparing;
+    }
 
     /// <summary>Shows the steps and runs them.</summary>
-    /// <returns>Completion of the review.</returns>
-    private async Task TryReviewAsync()
+    /// <returns>The structure that was changed, or null when nothing ran.</returns>
+    private async Task<CompareSide?> TryReviewAsync()
     {
-        if (await WriteAsync() is not { } steps || _isClosed)
+        var expected = _target;
+        if (await WriteAsync() is not { } script || _isClosed)
         {
-            return;
+            return null;
         }
 
-        var target = _target;
-        var isDone = await DesignReview.ShowAsync(_shell, new(target.Session, $"Change {target.Title}?", "Run all steps", steps)
+        var (source, target) = (script.Comparison.Source, script.Comparison.Target);
+        var losesData = DesignReview.LosesData(script.Steps);
+        var isDone = await DesignReview.ShowAsync(_shell, new(target.Session, $"Change {target.Title}?", "Run all steps", script.Steps)
         {
-            Text = $"Afterwards the chosen tables match {_source.Title}.",
-            IsDanger = DesignReview.LosesData(steps),
-            TypeToConfirm = DesignReview.LosesData(steps) ? target.Scope?.Name ?? target.Session.Name : null,
+            Text = $"Afterwards the chosen tables match {source.Title}.",
+            IsDanger = losesData,
+            TypeToConfirm = losesData ? target.Scope?.Name ?? target.Session.Name : null,
+            Question = async () => await DesignChange.CanChangeAllAsync(_shell, target.Session) && !_isClosed && IsTarget(expected),
             Reload = LoadAsync,
         });
-        if (!isDone)
-        {
-            return;
-        }
-
-        await DesignChange.ShowAllAsync(_shell, target.Session);
-        _shell.Work.Report($"Changed {target.Title}.");
-        await LoadAsync();
+        return isDone ? target : null;
     }
 
     /// <summary>Compares again, unless the page was closed in the meantime.</summary>
@@ -278,18 +318,19 @@ internal sealed class ComparePage : IPage
     /// <returns>Completion of the file.</returns>
     private async Task SaveAsync()
     {
-        if (await WriteAsync() is not { } steps)
+        if (await WriteAsync() is not { } script)
         {
             return;
         }
 
-        var name = $"{_target.Scope?.Name ?? Path.GetFileNameWithoutExtension(_target.Session.Name)}-changes.sql";
+        var target = script.Comparison.Target;
+        var name = $"{target.Scope?.Name ?? Path.GetFileNameWithoutExtension(target.Session.Name)}-changes.sql";
         if (await _shell.Files.SaveAsync("Save script", name, ("SQL script", ".sql")) is not { } path)
         {
             return;
         }
 
-        var text = Script(steps);
+        var text = Script(script.Comparison, script.Steps);
         var (succeeded, _) = await _shell.Work.RunAsync($"Saving {Path.GetFileName(path)}", async token =>
         {
             await TextFile.WriteAsync(path, writer => writer.WriteAsync(text), token).ConfigureAwait(false);
@@ -306,14 +347,12 @@ internal sealed class ComparePage : IPage
     /// <returns>Completion of the script.</returns>
     private async Task OpenAsync(Action<IDataSession, string, string?> open)
     {
-        if (await WriteAsync() is { } steps && !_isClosed)
+        if (await WriteAsync() is not { } script || _isClosed)
         {
-            open(_target.Session, Script(steps), $"Changes of {_target.Title}");
+            return;
         }
-    }
 
-    /// <summary>Joins the steps.</summary>
-    /// <param name="steps">Steps.</param>
-    /// <returns>The script.</returns>
-    private string Script(IReadOnlyList<DesignStep> steps) => $"-- Changes {_target.Title} to match {_source.Title}\n{_target.Session.Dialect.Script(steps)}";
+        var target = script.Comparison.Target;
+        open(target.Session, Script(script.Comparison, script.Steps), $"Changes of {target.Title}");
+    }
 }

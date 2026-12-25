@@ -23,12 +23,12 @@ internal static class RemovalDialogs
         var (shell, session, item) = (target.Shell, target.Source, target.Item!);
         var (_, plan) = await shell.Work.RunAsync($"Checking {item.Name}", token => DropPlan.CreateAsync(session, item, token));
         var owner = item.Owner is { } name ? new CatalogItem(CatalogKind.Table, name, item.Schema, null, item.Database) : null;
-        if (plan is null || !await DesignChange.CanChangeAsync(shell, session, owner ?? item))
+        if (plan is null)
         {
             return;
         }
 
-        if (!await DesignReview.ShowAsync(shell, Describe(session, item, plan)))
+        if (!await DesignReview.ShowAsync(shell, Describe(session, item, plan) with { Question = () => DesignChange.CanChangeAsync(shell, session, owner ?? item) }))
         {
             return;
         }
@@ -52,13 +52,13 @@ internal static class RemovalDialogs
         (
             await RowTotal.ReadAsync(session, await session.DescribeAsync(item, token).ConfigureAwait(false), token).ConfigureAwait(false),
             await Dependents.FindAsync(session, item, token).ConfigureAwait(false)));
-        if (!succeeded || !await DesignChange.CanChangeAsync(shell, session, item))
+        if (!succeeded)
         {
             return;
         }
 
         var canUndo = RowRemoval.CanUndo(session, table);
-        if (!await DesignReview.ShowAsync(shell, Describe(session, table, users ?? [], canUndo)))
+        if (!await DesignReview.ShowAsync(shell, Describe(session, table, users ?? [], canUndo) with { Question = () => DesignChange.CanChangeAsync(shell, session, item) }))
         {
             return;
         }

@@ -52,8 +52,14 @@ internal sealed class DiagramPane : UserControl, IDisposable
     /// <summary>Displayed tables by position in the graph.</summary>
     private SortedSet<int> _shown = [];
 
-    /// <summary>Stops the present work.</summary>
-    private CancellationTokenSource? _working;
+    /// <summary>Stops the present read.</summary>
+    private CancellationTokenSource? _reading;
+
+    /// <summary>Stops the present arrangement.</summary>
+    private CancellationTokenSource? _arranging;
+
+    /// <summary>What the arrangement that runs does at its end, or null when none runs.</summary>
+    private (CatalogItem? Selected, bool KeepView)? _pending;
 
     /// <summary>One when the source changed since the tables were read.</summary>
     private int _stale;
@@ -84,13 +90,17 @@ internal sealed class DiagramPane : UserControl, IDisposable
     /// <summary>Gets the areas visited by F6.</summary>
     internal IReadOnlyList<Control> Areas => [Search, Canvas];
 
+    /// <summary>Gets the table that a new diagram is about, or null.</summary>
+    private CatalogItem? Center => Subject.Item is { IsRelation: true } table ? table : null;
+
     /// <summary>Gets the search input.</summary>
     private DiagramSearch Search => field ??= new(this);
 
     /// <inheritdoc/>
     public void Dispose()
     {
-        Stop();
+        Stop(ref _reading);
+        Stop(ref _arranging);
         _owned.Dispose();
         Canvas.Dispose();
     }
@@ -141,36 +151,44 @@ internal sealed class DiagramPane : UserControl, IDisposable
     }
 
     /// <summary>Shows a table and adds it to the diagram when necessary.</summary>
-    /// <param name="table">Position in the graph.</param>
-    internal void Reveal(int table)
+    /// <param name="item">Table. Nothing happens when it does not exist any more.</param>
+    internal void Reveal(CatalogItem item)
     {
-        if (Canvas.Scene?.Find(table) is not { } box)
+        if (Find(Canvas.Scene, item) is { } box)
+        {
+            Canvas.Select(box);
+            Canvas.Reveal(box);
+        }
+        else if (Graph?.Find(item) is >= 0 and var table)
         {
             Add([table], table);
-            return;
         }
-
-        Canvas.Select(box);
-        Canvas.Reveal(box);
     }
 
     /// <summary>Adds tables to the diagram.</summary>
     /// <param name="tables">Positions in the graph.</param>
     /// <param name="selected">Table to select afterwards.</param>
-    internal void Add(IEnumerable<int> tables, int selected) => _ = ShowAsync([.. _shown, .. tables], selected);
+    internal void Add(IEnumerable<int> tables, int selected) => _ = ShowAsync([.. _shown, .. tables], Graph?.Tables[selected].Item);
 
     /// <summary>Adds the tables that are related to one.</summary>
-    /// <param name="table">Position in the graph.</param>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal void AddRelated(int table) => Add(Graph!.Neighbors(table), table);
+    /// <param name="item">Table. Nothing happens when it does not exist any more.</param>
+    internal void AddRelated(CatalogItem item)
+    {
+        if (Graph is { } graph && graph.Find(item) is >= 0 and var table)
+        {
+            Add(graph.Neighbors(table), table);
+        }
+    }
 
     /// <summary>Removes a table from the diagram, but not from the source.</summary>
-    /// <param name="table">Position in the graph.</param>
-    internal void Hide(int table)
+    /// <param name="item">Table.</param>
+    internal void Hide(CatalogItem item)
     {
         SortedSet<int> rest = [.. _shown];
-        _ = rest.Remove(table);
-        _ = ShowAsync(rest, null);
+        if (Graph?.Find(item) is >= 0 and var table && rest.Remove(table))
+        {
+            _ = ShowAsync(rest, null);
+        }
     }
 
     /// <summary>Adds every table to the diagram.</summary>
@@ -182,7 +200,8 @@ internal sealed class DiagramPane : UserControl, IDisposable
     {
         if (Graph is { } graph && await TablePicker.ChooseAsync(Subject.Shell, graph, _shown) is { } chosen)
         {
-            await ShowAsync(chosen, null);
+            // The tables can have been read again behind the dialog, and then have other positions.
+            await ShowAsync(Find(Graph, Items(graph, chosen)), null);
         }
     }
 
@@ -201,7 +220,7 @@ internal sealed class DiagramPane : UserControl, IDisposable
     /// <returns>Completion of the work.</returns>
     internal async Task LoadAsync()
     {
-        var token = Start();
+        var token = Start(ref _reading);
         Volatile.Write(ref _stale, 0);
         if (Graph is null)
         {
@@ -212,15 +231,17 @@ internal sealed class DiagramPane : UserControl, IDisposable
         {
             var progress = new Progress<long>(count => _message.Report($"Reading the tables: {count.ToString("N0", CultureInfo.CurrentCulture)} definitions"));
             var (catalog, database) = (Subject.Session.Catalog!, Subject.Database);
-            var (known, limit) = (Displayed(), ShowsAll() ? Math.Max(FirstTables, _shown.Count) : 0);
             var graph = await Task.Run(async () => ModelGraph.Create(await catalog.DatabaseModelAsync(database, progress, token).ConfigureAwait(false)), token);
             token.ThrowIfCancellationRequested();
+
+            // The user can have chosen other tables while these were read.
+            var (known, limit) = (Displayed(), ShowsAll() ? Math.Max(FirstTables, _shown.Count) : 0);
             Graph = graph;
             _shown = Restore(graph, known ?? Subject.Memory.TablesOf(Subject.Key));
 
             // A diagram of all tables also shows the ones that are new or have another name.
             _shown.UnionWith(All(graph, limit));
-            await ArrangeAsync(known is null ? CenterOf(graph) : Canvas.Selected?.Table, known is not null);
+            await (known is null ? ArrangeAsync(Center) : ArrangeAsync(null, _pending?.KeepView ?? true));
         }
         catch (Exception error)
         {
@@ -237,24 +258,34 @@ internal sealed class DiagramPane : UserControl, IDisposable
     {
         base.OnGotFocus(e);
 
-        // A page that is shown again gives the keyboard back to its last control. A click may start to move a table, which new tables would stop.
+        // A page that is shown again gives the keyboard back to its last control. A click may start to move a table, and then the others stay where they are.
         if (e.NavigationMethod is not NavigationMethod.Pointer)
         {
             Refresh();
         }
     }
 
-    /// <summary>Finds the tables of an earlier diagram.</summary>
-    /// <param name="graph">Present tables.</param>
-    /// <param name="items">Earlier tables, or null for the first ones.</param>
-    /// <returns>Positions in the graph.</returns>
-    private SortedSet<int> Restore(ModelGraph graph, IReadOnlyList<CatalogItem>? items)
+    /// <summary>Lists tables of a graph.</summary>
+    /// <param name="graph">Tables.</param>
+    /// <param name="tables">Positions in the graph.</param>
+    /// <returns>Their entries.</returns>
+    private static List<CatalogItem> Items(ModelGraph graph, SortedSet<int> tables)
     {
-        if (items is null)
+        var items = new List<CatalogItem>(tables.Count);
+        foreach (var table in tables)
         {
-            return First(graph);
+            items.Add(graph.Tables[table].Item);
         }
 
+        return items;
+    }
+
+    /// <summary>Finds tables that still exist.</summary>
+    /// <param name="graph">Present tables.</param>
+    /// <param name="items">Earlier tables.</param>
+    /// <returns>Positions in the graph.</returns>
+    private static SortedSet<int> Find(ModelGraph graph, IReadOnlyList<CatalogItem> items)
+    {
         var tables = new SortedSet<int>();
         foreach (var item in items)
         {
@@ -264,8 +295,39 @@ internal sealed class DiagramPane : UserControl, IDisposable
             }
         }
 
-        return tables.Count == 0 ? First(graph) : tables;
+        return tables;
     }
+
+    /// <summary>Finds a displayed table.</summary>
+    /// <param name="scene">Displayed tables, or null.</param>
+    /// <param name="item">Table, or null.</param>
+    /// <returns>The table, or null when it is not displayed.</returns>
+    private static DiagramBox? Find(DiagramScene? scene, CatalogItem? item) => item is not null && scene?.Graph.Find(item) is >= 0 and var table ? scene.Find(table) : null;
+
+    /// <summary>Replaces work of one kind.</summary>
+    /// <param name="working">Present work of this kind.</param>
+    /// <returns>Token of the new work.</returns>
+    private static CancellationToken Start(ref CancellationTokenSource? working)
+    {
+        Stop(ref working);
+        working = new();
+        return working.Token;
+    }
+
+    /// <summary>Stops work of one kind.</summary>
+    /// <param name="working">Present work of this kind.</param>
+    private static void Stop(ref CancellationTokenSource? working)
+    {
+        working?.Cancel();
+        working?.Dispose();
+        working = null;
+    }
+
+    /// <summary>Finds the tables of an earlier diagram.</summary>
+    /// <param name="graph">Present tables.</param>
+    /// <param name="items">Earlier tables, or null for the first ones.</param>
+    /// <returns>Positions in the graph.</returns>
+    private SortedSet<int> Restore(ModelGraph graph, IReadOnlyList<CatalogItem>? items) => items is not null && Find(graph, items) is { Count: > 0 } tables ? tables : First(graph);
 
     /// <summary>Reports whether the diagram shows every table that it is about.</summary>
     /// <returns>Whether it does.</returns>
@@ -292,42 +354,23 @@ internal sealed class DiagramPane : UserControl, IDisposable
         _ => graph.Choose(FirstTables),
     };
 
-    /// <summary>Finds the table that a new diagram is about.</summary>
-    /// <param name="graph">Tables.</param>
-    /// <returns>Position in the graph, or null.</returns>
-    private int? CenterOf(ModelGraph graph) => Subject.Item is { IsRelation: true } table && graph.Find(table) is >= 0 and var center ? center : null;
-
     /// <summary>Lists the displayed tables.</summary>
     /// <returns>Tables, or null before the first ones are shown.</returns>
-    private List<CatalogItem>? Displayed()
-    {
-        if (Graph is not { } graph)
-        {
-            return null;
-        }
-
-        var items = new List<CatalogItem>(_shown.Count);
-        foreach (var table in _shown)
-        {
-            items.Add(graph.Tables[table].Item);
-        }
-
-        return items;
-    }
+    private List<CatalogItem>? Displayed() => Graph is { } graph ? Items(graph, _shown) : null;
 
     /// <summary>Shows other tables and remembers them.</summary>
     /// <param name="tables">Positions in the graph.</param>
     /// <param name="selected">Table to select, or null.</param>
     /// <returns>Completion of the work.</returns>
-    private Task ShowAsync(SortedSet<int> tables, int? selected)
+    private Task ShowAsync(SortedSet<int> tables, CatalogItem? selected)
     {
-        if (Graph is null)
+        if (Graph is not { } graph)
         {
             return Task.CompletedTask;
         }
 
+        Subject.Memory.Choose(Subject.Key, Items(graph, tables));
         _shown = tables;
-        Subject.Memory.Choose(Subject.Key, Displayed()!);
         return ArrangeAsync(selected);
     }
 
@@ -339,18 +382,20 @@ internal sealed class DiagramPane : UserControl, IDisposable
         _ = ArrangeAsync(null);
     }
 
-    /// <summary>Arranges the displayed tables on a worker thread.</summary>
+    /// <summary>Arranges the displayed tables on a worker thread. A table that an earlier arrangement was about to select is still selected.</summary>
     /// <param name="selected">Table to select, or null.</param>
     /// <param name="keepView">Whether to keep the place and scale.</param>
     /// <returns>Completion of the work.</returns>
-    private async Task ArrangeAsync(int? selected, bool keepView = false)
+    private async Task ArrangeAsync(CatalogItem? selected, bool keepView = false)
     {
         if (Graph is not { } graph)
         {
             return;
         }
 
-        var token = Start();
+        var token = Start(ref _arranging);
+        selected ??= _pending?.Selected;
+        _pending = (selected, keepView);
         var (tables, keysOnly, fonts) = (_shown, Subject.Memory.KeysOnly, Canvas.Fonts);
         var places = new Dictionary<int, Point>();
         foreach (var table in tables)
@@ -364,29 +409,70 @@ internal sealed class DiagramPane : UserControl, IDisposable
         try
         {
             var scene = await Task.Run(() => DiagramScene.Create(graph, tables, keysOnly, fonts, places, token), token);
-            token.ThrowIfCancellationRequested();
-            var keepsView = keepView || (places.Count != 0 && Canvas.Scene is not null);
-            Canvas.Show(scene, keepsView);
-            if (selected is { } table && scene.Find(table) is { } box)
+            while (Canvas.Gesture is { } gesture)
             {
-                Canvas.Select(box);
-                if (keepsView || Canvas.Zoom < DiagramPainter.DetailZoom)
-                {
-                    Canvas.Reveal(box);
-                }
+                // A table that is being dragged stays under the pointer.
+                await gesture.WaitAsync(token);
             }
 
+            token.ThrowIfCancellationRequested();
+            Show(scene, selected, keepView, keepView || (places.Count != 0 && Canvas.Scene is not null));
             Describe(graph, scene);
         }
         catch (OperationCanceledException)
         {
             // Another arrangement replaced this one, or the diagram was closed.
         }
+        finally
+        {
+            if (!token.IsCancellationRequested)
+            {
+                _pending = null;
+            }
+        }
     }
 
-    /// <summary>Remembers where every table is, so that nothing else moves after the user arranged a part of the diagram.</summary>
-    private void Remember()
+    /// <summary>Shows arranged tables.</summary>
+    /// <param name="scene">Tables.</param>
+    /// <param name="selected">Table to select, or null.</param>
+    /// <param name="isRefresh">Whether the same diagram is shown again.</param>
+    /// <param name="keepView">Whether to keep the place and scale.</param>
+    private void Show(DiagramScene scene, CatalogItem? selected, bool isRefresh, bool keepView)
     {
+        var wasInView = isRefresh && IsInView(Canvas.Selected);
+        Canvas.Show(scene, keepView);
+        if (Find(scene, selected) is { } box)
+        {
+            Canvas.Select(box);
+            if (keepView || Canvas.Zoom < DiagramPainter.DetailZoom)
+            {
+                Canvas.Reveal(box);
+            }
+        }
+        else if (wasInView && Canvas.Selected is { } current && !IsInView(current))
+        {
+            // The selected table has another place now.
+            Canvas.Reveal(current);
+        }
+    }
+
+    /// <summary>Reports whether a part of a table is visible.</summary>
+    /// <param name="box">Table, or null.</param>
+    /// <returns>Whether it is.</returns>
+    private bool IsInView(DiagramBox? box) => box is not null && Canvas.VisibleArea.Intersects(box.Bounds);
+
+    /// <summary>Remembers where every table is, so that nothing else moves after the user arranged a part of the diagram.</summary>
+    /// <param name="moved">Table that the user moved.</param>
+    private void Remember(DiagramBox moved)
+    {
+        if (_pending is { } pending)
+        {
+            // The tables are being arranged with their earlier places. Only the moved one has its final place.
+            Subject.Memory.Move(Subject.Key, moved.Model.Item, moved.Position.X, moved.Position.Y);
+            _ = ArrangeAsync(pending.Selected, pending.KeepView);
+            return;
+        }
+
         foreach (var box in Canvas.Scene!.Boxes)
         {
             Subject.Memory.Move(Subject.Key, box.Model.Item, box.Position.X, box.Position.Y);
@@ -421,27 +507,10 @@ internal sealed class DiagramPane : UserControl, IDisposable
         }
     }
 
-    /// <summary>Replaces the present work.</summary>
-    /// <returns>Token of the new work.</returns>
-    private CancellationToken Start()
-    {
-        Stop();
-        _working = new();
-        return _working.Token;
-    }
-
-    /// <summary>Stops the present work.</summary>
-    private void Stop()
-    {
-        _working?.Cancel();
-        _working?.Dispose();
-        _working = null;
-    }
-
     /// <summary>Stops reading at the request of the user.</summary>
     private void Cancel()
     {
-        Stop();
+        Stop(ref _reading);
         _message.ShowText("The tables were not read.", "Read again", "Read the tables of this source", () => _ = LoadAsync());
     }
 
@@ -454,7 +523,7 @@ internal sealed class DiagramPane : UserControl, IDisposable
         Canvas.Menu = actions.Menu;
         AutomationProperties.SetName(Canvas, Subject.Item is null ? $"Diagram of {session.Name}" : $"Diagram of {Subject.Item.Name}");
         _ = Canvas.Opened.Subscribe(box => _ = shell.OpenAsync(session, box.Model.Item)).DisposeWith(_owned);
-        _ = Canvas.Moved.Subscribe(_ => Remember()).DisposeWith(_owned);
+        _ = Canvas.Moved.Subscribe(Remember).DisposeWith(_owned);
         _ = Canvas.Zoomed.Subscribe(zoom => _zoom.Content = zoom.ToString("P0", CultureInfo.CurrentCulture)).DisposeWith(_owned);
         _ = Canvas.RelationDrawn.Subscribe(drop => _ = RelationForm.ShowAsync(this, drop)).DisposeWith(_owned);
         _ = session.Changes?.Subscribe(_ => Volatile.Write(ref _stale, 1)).DisposeWith(_owned);

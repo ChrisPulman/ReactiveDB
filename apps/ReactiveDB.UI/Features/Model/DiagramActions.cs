@@ -42,8 +42,8 @@ internal sealed class DiagramActions(DiagramPane pane)
 
         List<Control> items =
         [
-            Build.Command("Add related tables", () => pane.AddRelated(box.Table), hasMore),
-            Build.Command("Hide from this diagram", () => pane.Hide(box.Table)),
+            Build.Command("Add related tables", () => pane.AddRelated(box.Model.Item), hasMore),
+            Build.Command("Hide from this diagram", () => pane.Hide(box.Model.Item)),
         ];
         if (CanRelate(box))
         {

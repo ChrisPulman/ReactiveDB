@@ -45,6 +45,7 @@ internal static class MaintainForm
             ])
         {
             Session = session,
+            Reserves = session,
             Sql = values => $"{string.Join($";{Environment.NewLine}", Write(values, names))};",
             Validate = values => values.Choice<MaintenanceTask>(TaskField) is { Database: null } && values.Text(TableField).Length == 0 && names.Count == 0 ? "This database has no tables." : null,
         };

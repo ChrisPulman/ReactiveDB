@@ -111,7 +111,7 @@ internal static class Backups
                     Validate = static values => ProblemOf(Complete(PathOf(values), values.Text(PackField))),
                 },
                 check,
-            ]) { Text = "The copy contains everything that is committed now. The database can be used while it is written." };
+            ]) { Text = "The copy contains everything that is committed now. The database can be used while it is written.", Reserves = session };
         if (await FormDialog.ShowAsync(shell, spec) is not { } values)
         {
             return false;

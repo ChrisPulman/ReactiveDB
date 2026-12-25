@@ -214,6 +214,7 @@ internal sealed class SectionPage : IPage, IRowsOwner
     internal async Task ReopenAsync(ISection? keep)
     {
         var current = _current;
+        var closing = new List<ISection>();
         for (var index = 0; index < _created.Length; index++)
         {
             if (_created[index] is not { } section || ReferenceEquals(section, keep))
@@ -221,11 +222,15 @@ internal sealed class SectionPage : IPage, IRowsOwner
                 continue;
             }
 
+            // Every section leaves the page at once, so that nobody works in one that is about to close.
             _created[index] = null;
             _ = _content.Children.Remove(section.View);
             _current = index == _current ? -1 : _current;
-            await section.DisposeAsync();
+            closing.Add(section);
         }
+
+        // The first part of each cleanup remembers how a section was arranged, before the next one opens.
+        await Task.WhenAll(closing.ConvertAll(static section => section.DisposeAsync().AsTask()));
 
         if (_current < 0)
         {

@@ -34,6 +34,7 @@ internal static class RefreshViewForm
         {
             Text = "The query of the view runs again, and its result replaces the stored rows.",
             Session = session,
+            Reserves = session,
             Sql = values => $"{Write(values)};",
         };
         if (await FormDialog.ShowAsync(shell, spec) is not { } answer

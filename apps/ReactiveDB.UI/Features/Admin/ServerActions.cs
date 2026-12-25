@@ -174,6 +174,7 @@ internal static class ServerActions
         {
             Text = target.Row.Text(AdminNames.Description),
             Session = session,
+            Reserves = session,
             Sql = values => $"PRAGMA {name} = {WantedOf(values, field)};{(IsLayout(name) ? $"{Environment.NewLine}VACUUM;" : string.Empty)}",
         };
         if (await Shell.FormDialog.ShowAsync(target.Shell, spec) is not { } values)

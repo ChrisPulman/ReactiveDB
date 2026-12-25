@@ -114,7 +114,7 @@ internal sealed class DesignReview
     /// <returns>Whether every step succeeded.</returns>
     private async Task<bool> ShowAsync(AppShell shell)
     {
-        if (!await FindLostAsync(shell))
+        if (!await CanShowAsync(shell))
         {
             return false;
         }
@@ -168,6 +168,11 @@ internal sealed class DesignReview
     /// <summary>Reports whether the steps lose something or have a warning.</summary>
     /// <returns>Whether the person has to decide about them.</returns>
     private bool NeedsDecision() => _request.IsDanger || _request.Warning.Length != 0 || _lost.Steps.Length != 0 || LosesData(_steps);
+
+    /// <summary>Reads what the dialog shows, and asks the question that comes before it.</summary>
+    /// <param name="shell">Application.</param>
+    /// <returns>Whether the dialog can open.</returns>
+    private async Task<bool> CanShowAsync(AppShell shell) => await FindLostAsync(shell) && (_request.Question is not { } ask || await ask());
 
     /// <summary>Finds the word search indexes that the steps delete.</summary>
     /// <param name="shell">Application.</param>

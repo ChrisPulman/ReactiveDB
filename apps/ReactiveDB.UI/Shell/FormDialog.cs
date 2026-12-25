@@ -36,6 +36,11 @@ internal static class FormDialog
             {
                 await view.WhenLoadedAsync(token);
                 values = Read(view, spec);
+                if (spec.Reserves is { } source && shell.Work.Reserved(source) is { } running)
+                {
+                    throw new InputException($"Wait until this finishes, or cancel it: {running.Text}.");
+                }
+
                 if (spec.Submit is { } submit)
                 {
                     await Task.Run(() => submit(values, progress, token), token);

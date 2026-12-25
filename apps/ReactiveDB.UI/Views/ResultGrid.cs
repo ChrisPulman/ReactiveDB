@@ -386,6 +386,12 @@ internal sealed partial class ResultGrid : Control, IDisposable
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void Select(int row, int column) => Select(row, _columns.PositionOf(column), false);
 
+    /// <summary>Keeps the selected cells when their rows have other places. Nothing scrolls.</summary>
+    /// <param name="anchor">New place of the row where the selection began.</param>
+    /// <param name="row">New place of the current row.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Follow(int anchor, int row) => SetRange((_range with { AnchorRow = anchor, Row = row }).Within(_rows, _columns.Count));
+
     /// <summary>Selects nothing, because the row that was selected does not exist any more. The next arrow key selects a cell at the same place.</summary>
     internal void Release()
     {

@@ -75,7 +75,24 @@ internal static class DesignChange
         return true;
     }
 
-    /// <summary>Brings the explorer and the open pages up to date after a change.</summary>
+    /// <summary>Asks about unsaved changes on every page of a table before many tables change.</summary>
+    /// <param name="shell">Application.</param>
+    /// <param name="session">Source.</param>
+    /// <returns>Whether the change can continue.</returns>
+    internal static async Task<bool> CanChangeAllAsync(AppShell shell, IDataSession session)
+    {
+        foreach (var page in TablePages(shell, session))
+        {
+            if (page.Title.Value.IsChanged && !await page.CanReopenAsync(null))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Brings the explorer and the open pages up to date after a change. The pages start again at once, so that nothing is lost that is entered while the explorer is read.</summary>
     /// <param name="shell">Application.</param>
     /// <param name="session">Source.</param>
     /// <param name="before">Changed entry, or null for a new one.</param>
@@ -84,40 +101,33 @@ internal static class DesignChange
     /// <returns>Completion of the refresh.</returns>
     internal static async Task ShowAsync(AppShell shell, IDataSession session, CatalogItem? before, CatalogItem? after, ISection? keep = null)
     {
+        var following = before is null ? Task.CompletedTask : FollowAsync(shell, session, before, after, keep);
         await shell.RefreshAsync(session);
-        if (before is not null)
-        {
-            await FollowAsync(shell, session, before, after, keep);
-        }
+        await following;
     }
 
-    /// <summary>Shows a change that affected many entries. Pages of tables that no longer exist close.</summary>
+    /// <summary>Shows a change that affected many entries. The pages start again at once, and those of tables that no longer exist close.</summary>
     /// <param name="shell">Application.</param>
     /// <param name="session">Source.</param>
     /// <returns>Completion of the refresh.</returns>
     internal static async Task ShowAllAsync(AppShell shell, IDataSession session)
     {
+        var pages = TablePages(shell, session);
+        var following = Task.WhenAll(pages.ConvertAll(static page => page.ReopenAsync(null)));
         await shell.RefreshAsync(session);
-        foreach (var page in (IPage[])[.. shell.Pages.Items])
+        await following;
+        foreach (var page in pages)
         {
-            if (page is not SectionPage { Item: { } item } sections || !ReferenceEquals(page.Session, session))
-            {
-                continue;
-            }
-
-            var (_, exists) = await shell.Work.RunAsync($"Checking {item.Name}", token => ExistsAsync(session, item, token));
-            if (exists)
-            {
-                await sections.ReopenAsync(null);
-            }
-            else
+            var item = page.Item!;
+            var (succeeded, exists) = await shell.Work.RunAsync($"Checking {item.Name}", token => ExistsAsync(session, item, token));
+            if (succeeded && !exists)
             {
                 _ = await shell.Pages.CloseAsync(page);
             }
         }
     }
 
-    /// <summary>Brings the open pages of an entry up to date.</summary>
+    /// <summary>Brings the open pages of an entry up to date. Every page of a changed entry starts again before anything is awaited.</summary>
     /// <param name="shell">Application.</param>
     /// <param name="session">Source.</param>
     /// <param name="before">Entry before the change.</param>
@@ -126,25 +136,26 @@ internal static class DesignChange
     /// <returns>Completion of the change.</returns>
     internal static async Task FollowAsync(AppShell shell, IDataSession session, CatalogItem before, CatalogItem? after, ISection? keep = null)
     {
-        foreach (var page in Pages(shell, session, before))
+        var pages = Pages(shell, session, before);
+        if (after is not null && DesignCatalog.IsSame(before, after))
         {
-            if (after is null || !DesignCatalog.IsSame(before, after))
+            await Task.WhenAll(pages.ConvertAll(page => page switch
             {
-                await ReplaceAsync(shell, page, after switch
-                {
-                    { Kind: CatalogKind.Schema } => page.Item! with { Schema = after.Name },
-                    { } table when page.Item is { Owner: not null } part && table.IsRelation => part with { Owner = table.Name },
-                    _ => after,
-                });
-            }
-            else if (page is SectionPage sections)
+                SectionPage sections => sections.ReopenAsync(keep),
+                ObjectPage details => details.LoadAsync(),
+                _ => Task.CompletedTask,
+            }));
+            return;
+        }
+
+        foreach (var page in pages)
+        {
+            await ReplaceAsync(shell, page, after switch
             {
-                await sections.ReopenAsync(keep);
-            }
-            else if (page is ObjectPage details)
-            {
-                await details.LoadAsync();
-            }
+                { Kind: CatalogKind.Schema } => page.Item! with { Schema = after.Name },
+                { } table when page.Item is { Owner: not null } part && table.IsRelation => part with { Owner = table.Name },
+                _ => after,
+            });
         }
     }
 
@@ -189,6 +200,24 @@ internal static class DesignChange
         }
 
         return false;
+    }
+
+    /// <summary>Finds the pages of tables and views.</summary>
+    /// <param name="shell">Application.</param>
+    /// <param name="session">Source.</param>
+    /// <returns>The pages.</returns>
+    private static List<SectionPage> TablePages(AppShell shell, IDataSession session)
+    {
+        var found = new List<SectionPage>();
+        foreach (var page in shell.Pages.Items)
+        {
+            if (page is SectionPage { Item: not null } sections && ReferenceEquals(page.Session, session))
+            {
+                found.Add(sections);
+            }
+        }
+
+        return found;
     }
 
     /// <summary>Finds the pages of an entry and of everything inside it.</summary>

@@ -36,6 +36,9 @@ internal sealed record ReviewRequest(IDataSession Session, string Title, string 
     /// <summary>Gets the function that runs the steps, or null for the usual way.</summary>
     internal Func<IReadOnlyList<DesignStep>, IProgress<WorkProgress>, CancellationToken, Task>? Run { get; init; }
 
+    /// <summary>Gets the last question before the dialog opens, such as what happens to unsaved work, or null. Nothing can be entered between its answer and the dialog.</summary>
+    internal Func<Task<bool>>? Question { get; init; }
+
     /// <summary>Gets the function that shows the source again after a failed script left some of its steps, or null when the explorer is enough.</summary>
     internal Func<Task>? Reload { get; init; }
 }

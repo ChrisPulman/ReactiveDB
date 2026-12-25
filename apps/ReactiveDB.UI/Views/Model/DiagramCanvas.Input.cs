@@ -59,11 +59,17 @@ internal sealed partial class DiagramCanvas
     /// <summary>Row under a relation that is being drawn.</summary>
     private (DiagramBox Box, int Row)? _target;
 
+    /// <summary>Ends together with the present gesture, or null when nobody waits for that.</summary>
+    private TaskCompletionSource? _ended;
+
     /// <summary>Open context menu.</summary>
     private ContextMenu? _menu;
 
     /// <summary>Whether Shift+F10 is held. Its menu opens when F10 is released, even when Shift was released before.</summary>
     private bool _opensMenu;
+
+    /// <summary>Gets a task that ends when the pressed pointer is released, or null while none is pressed.</summary>
+    internal Task? Gesture => _gesture is DiagramGesture.None ? null : (_ended ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
 
     /// <inheritdoc/>
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
@@ -410,6 +416,8 @@ internal sealed partial class DiagramCanvas
         _box = null;
         _target = null;
         InvalidateVisual();
+        _ended?.SetResult();
+        _ended = null;
     }
 
     /// <summary>Returns everything to where it was when the pointer was pressed.</summary>

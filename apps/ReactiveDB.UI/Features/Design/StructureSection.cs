@@ -31,6 +31,12 @@ internal sealed class StructureSection : ISection
     /// <summary>The latest review.</summary>
     private Task _review = Task.CompletedTask;
 
+    /// <summary>Whether another review was requested while the previous one still brings the pages up to date.</summary>
+    private bool _isRequested;
+
+    /// <summary>Whether the window with the steps was shown in the present review.</summary>
+    private bool _wasShown;
+
     /// <summary>Whether the section was closed.</summary>
     private bool _isClosed;
 
@@ -111,6 +117,21 @@ internal sealed class StructureSection : ISection
     /// <returns>Whether nothing important differs.</returns>
     private static bool IsSame(TableModel left, TableModel right) => left.Definition is not null && left.Definition == right.Definition && left.Columns.Count == right.Columns.Count;
 
+    /// <summary>Takes over a newer reading of the stored table. Changes that are not stored stay.</summary>
+    /// <param name="design">Design.</param>
+    /// <param name="table">Definition in the source.</param>
+    private static void Take(TableDesign design, TableModel table)
+    {
+        if (design.IsChanged)
+        {
+            design.Rebase(table);
+        }
+        else
+        {
+            design.Load(table);
+        }
+    }
+
     /// <summary>Shows a stored definition. Changes that were made in the meantime stay.</summary>
     /// <param name="table">Definition.</param>
     /// <returns>The designer.</returns>
@@ -144,23 +165,41 @@ internal sealed class StructureSection : ISection
     /// <returns>Completion of the dialog.</returns>
     private Task EditAsync(DesignLine line) => _designer is { } designer ? DesignDialogs.EditAsync(Shell, Session, designer.Design, line) : Task.CompletedTask;
 
-    /// <summary>Shows the statements of the changes and runs them. One review is open at a time.</summary>
+    /// <summary>
+    /// Shows the statements of the changes and runs them. One review is open at a time.
+    /// A request that comes after the window with the steps closed is about later changes, so it waits until the pages are up to date.
+    /// </summary>
     /// <returns>Completion of the review.</returns>
-    private Task ReviewAsync() => _review.IsCompleted && _designer is { } designer ? _review = TryReviewAsync(designer) : _review;
+    private Task ReviewAsync()
+    {
+        if (_review.IsCompleted && _designer is { } designer)
+        {
+            return _review = TryReviewAsync(designer);
+        }
+
+        _isRequested |= _wasShown;
+        return _review;
+    }
 
     /// <summary>Shows the statements of the changes and runs them, or shows why that failed.</summary>
     /// <param name="designer">Designer.</param>
     /// <returns>Completion of the review.</returns>
     private async Task TryReviewAsync(TableDesigner designer)
     {
-        try
+        do
         {
-            await CheckAndRunAsync(designer);
+            _isRequested = false;
+            _wasShown = false;
+            try
+            {
+                await CheckAndRunAsync(designer);
+            }
+            catch (Exception error)
+            {
+                designer.Fail(ErrorText.For(error));
+            }
         }
-        catch (Exception error)
-        {
-            designer.Fail(ErrorText.For(error));
-        }
+        while (_isRequested && designer.Design.IsChanged && !_isClosed);
     }
 
     /// <summary>Shows the statements of the changes and runs them.</summary>
@@ -182,32 +221,67 @@ internal sealed class StructureSection : ISection
         }
         else
         {
-            design.Rebase(stored);
+            Take(design, stored);
         }
 
-        var requested = design.Current;
-        var (_, plan) = await Shell.Work.RunAsync($"Checking {_item.Name}", token => DesignPlan.CreateAsync(Session, stored, requested, token));
-        if (plan is null || _isClosed)
+        var isOutdated = true;
+        while (isOutdated && await PlanAsync(designer, stored) is var (requested, plan))
         {
-            return;
-        }
+            var canChange = true;
+            var isDone = await DesignReview.ShowAsync(Shell, Request(plan, plan.Stored ?? stored, isKnown) with
+            {
+                Question = async () =>
+                {
+                    canChange = !ReferenceEquals(design.Current, requested) || (await DesignChange.CanChangeAsync(Shell, Session, _item, this) && !_isClosed);
+                    return _wasShown = canChange && ReferenceEquals(design.Current, requested);
+                },
+            });
+            if (_wasShown)
+            {
+                await FinishAsync(design, requested, isDone);
+                return;
+            }
 
-        if (plan.Problem is not null)
-        {
-            designer.Fail(plan.Problem);
-            return;
+            // The steps of a design that changed before the window opened are written again.
+            isOutdated = canChange && !ReferenceEquals(design.Current, requested);
         }
+    }
 
-        if (plan.Steps.Count == 0)
+    /// <summary>Writes the steps of the changes. Changes that are made while the source is asked are part of them too.</summary>
+    /// <param name="designer">Designer.</param>
+    /// <param name="stored">Stored table.</param>
+    /// <returns>The requested table and its steps, or null when there is nothing to show.</returns>
+    private async Task<(TableModel Requested, DesignPlan Plan)?> PlanAsync(TableDesigner designer, TableModel stored)
+    {
+        var design = designer.Design;
+        while (true)
         {
+            var requested = design.Current;
+            var (_, plan) = await Shell.Work.RunAsync($"Checking {_item.Name}", token => DesignPlan.CreateAsync(Session, stored, requested, token));
+            if (plan is null || _isClosed || !design.IsChanged)
+            {
+                return null;
+            }
+
+            if (!ReferenceEquals(design.Current, requested))
+            {
+                continue;
+            }
+
+            if (plan.Problem is not null)
+            {
+                designer.Fail(plan.Problem);
+                return null;
+            }
+
+            if (plan.Steps.Count != 0)
+            {
+                return (requested, plan);
+            }
+
             design.Load(stored);
             Shell.Work.Report($"{_item.Name} already has this structure.");
-            return;
-        }
-
-        if (await DesignChange.CanChangeAsync(Shell, Session, _item, this))
-        {
-            await FinishAsync(design, await DesignReview.ShowAsync(Shell, Request(plan, plan.Stored ?? stored, isKnown)));
+            return null;
         }
     }
 
@@ -225,21 +299,25 @@ internal sealed class StructureSection : ISection
             { Text = $"{changed}{rows}".TrimEnd(), Warning = plan.Warning, TypeToConfirm = losesData ? _item.Name : null };
     }
 
-    /// <summary>Reads the structure again after a review. Changes that did not succeed stay in the design.</summary>
+    /// <summary>Reads the structure again after a review. Changes that did not succeed or that are made in the meantime stay in the design.</summary>
     /// <param name="design">Design.</param>
+    /// <param name="requested">Table that the steps create.</param>
     /// <param name="done">Whether every step succeeded.</param>
     /// <returns>Completion of the work.</returns>
-    private async Task FinishAsync(TableDesign design, bool done)
+    private async Task FinishAsync(TableDesign design, TableModel requested, bool done)
     {
-        var table = await ReadAsync();
-        if (done && !_isClosed)
+        var following = Task.CompletedTask;
+        if (done)
         {
             // The steps succeeded, even when the structure cannot be read at the moment, for example after a lost connection.
-            design.Load(table ?? design.Current with { Columns = SqlList.Map(design.Current.Columns, static column => column with { Original = column.Name }) });
+            var ran = DesignEdits.WithoutBlanks(requested);
+            design.Load(ran with { Columns = SqlList.Map(ran.Columns, static column => column with { Original = column.Name }) });
+            following = DesignChange.FollowAsync(Shell, Session, _item, _item, this);
         }
-        else if (table is not null && !IsSame(design.Stored!, table))
+
+        if (await ReadAsync() is { } table && (done || !IsSame(design.Stored!, table)))
         {
-            design.Rebase(table);
+            Take(design, table);
         }
 
         if (!done)
@@ -247,7 +325,8 @@ internal sealed class StructureSection : ISection
             return;
         }
 
-        await DesignChange.ShowAsync(Shell, Session, _item, _item, this);
+        await following;
+        await Shell.RefreshAsync(Session);
         Shell.Work.Report($"Changed {_item.Name}.");
     }
 

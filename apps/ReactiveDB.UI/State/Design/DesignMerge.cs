@@ -39,12 +39,9 @@ internal static class DesignMerge
         var columns = new List<ColumnModel>(requested.Columns.Count);
         foreach (var column in requested.Columns)
         {
-            var original = Original(stored, column);
-
-            // Someone else removed a column that this request does not change.
-            if (original is not null || column.Original is null || before.Column(column.Original) != column)
+            if (Column(before, stored, column) is { } merged)
             {
-                columns.Add(column with { Original = original });
+                columns.Add(merged);
             }
         }
 
@@ -59,6 +56,38 @@ internal static class DesignMerge
 
         return columns;
     }
+
+    /// <summary>Merges one column.</summary>
+    /// <param name="before">Stored definition that the request started from.</param>
+    /// <param name="stored">Stored definition now.</param>
+    /// <param name="requested">Requested column.</param>
+    /// <returns>The column, or null when someone else removed it and this request does not change it.</returns>
+    private static ColumnModel? Column(TableModel before, TableModel stored, ColumnModel requested)
+    {
+        var known = requested.Original is { } name ? before.Column(name) : null;
+        if (Original(stored, requested) is not { } original)
+        {
+            return known == requested ? null : requested with { Original = null };
+        }
+
+        return (known is null ? requested : Combine(known, stored.Column(original)!, requested)) with { Original = original };
+    }
+
+    /// <summary>Takes everything that the request did not change from the newer stored column.</summary>
+    /// <param name="before">Stored column that the request started from.</param>
+    /// <param name="stored">Stored column now.</param>
+    /// <param name="requested">Requested column.</param>
+    /// <returns>The column.</returns>
+    private static ColumnModel Combine(ColumnModel before, ColumnModel stored, ColumnModel requested) => requested with
+    {
+        Type = requested.Type == before.Type ? stored.Type : requested.Type,
+        Storage = requested.Type == before.Type ? stored.Storage : requested.Storage,
+        Required = requested.Required == before.Required ? stored.Required : requested.Required,
+        Default = requested.Default == before.Default ? stored.Default : requested.Default,
+        IsIdentity = requested.IsIdentity == before.IsIdentity ? stored.IsIdentity : requested.IsIdentity,
+        Computed = requested.Computed == before.Computed ? stored.Computed : requested.Computed,
+        Comment = requested.Comment == before.Comment ? stored.Comment : requested.Comment,
+    };
 
     /// <summary>Finds the stored name of a requested column.</summary>
     /// <param name="stored">Definition in the source.</param>

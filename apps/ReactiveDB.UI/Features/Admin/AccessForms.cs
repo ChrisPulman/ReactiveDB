@@ -82,6 +82,7 @@ internal static class AccessForms
         var spec = new FormSpec($"New user on {ServerLocation.Of(session.Location)}", "Create user", fields)
         {
             Text = "A new user can sign in but sees no tables yet. Give rights afterwards.",
+            Reserves = session,
             Sql = values => AccessSql.Create(session, Read(values), true),
         };
         if (await FormDialog.ShowAsync(target.Shell, spec) is not { } values)
@@ -130,6 +131,7 @@ internal static class AccessForms
         {
             Text = isMySql ? string.Empty : "Rights on a database cover connecting to it. Choose a schema or a table for its rows.",
             Session = session,
+            Reserves = session,
             Sql = values => values.Choice<CatalogItem>(TargetField) is null ? string.Empty : AccessSql.Grant(session, ReadGrant(values)),
             IsWide = true,
         };
@@ -241,6 +243,7 @@ internal static class AccessForms
             Text = $"{user} can then no longer use them on {row.Text(AdminNames.Kind).ToLowerInvariant()} {row.Text(AdminNames.Name)}, unless a role gives them again.",
             IsDanger = true,
             Session = session,
+            Reserves = session,
             Sql = values => AccessSql.Revoke(session, row, values.Text(RightsField)),
         };
         if (await FormDialog.ShowAsync(target.Shell, spec) is { } values

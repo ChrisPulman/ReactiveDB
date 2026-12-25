@@ -51,6 +51,9 @@ internal sealed class NewTablePage : IPage
     /// <summary>Whether the table was created.</summary>
     private bool _isDone;
 
+    /// <summary>Whether the page was closed.</summary>
+    private bool _isClosed;
+
     /// <summary>Initializes a new instance of the <see cref="NewTablePage"/> class.</summary>
     /// <param name="shell">Application.</param>
     /// <param name="session">Source.</param>
@@ -82,6 +85,7 @@ internal sealed class NewTablePage : IPage
     /// <inheritdoc/>
     public ValueTask DisposeAsync()
     {
+        _isClosed = true;
         _designer.Design.Changed = null;
         Title.Dispose();
         return ValueTask.CompletedTask;
@@ -206,19 +210,28 @@ internal sealed class NewTablePage : IPage
     /// <returns>Completion of the review.</returns>
     private Task ReviewAsync() => _review.IsCompleted ? _review = CheckAndCreateAsync() : _review;
 
-    /// <summary>Shows what is missing, or the statements.</summary>
+    /// <summary>Shows what is missing, or the statements. Changes that are made while the source is asked are part of them too.</summary>
     /// <returns>Completion of the review.</returns>
     private async Task CheckAndCreateAsync()
     {
         try
         {
-            if (Check() is { } problem)
+            var isOutdated = true;
+            while (isOutdated && !_isClosed)
             {
-                _designer.Fail(problem);
-            }
-            else
-            {
-                await CreateAsync(_designer.Design.Current);
+                if (Check() is { } problem)
+                {
+                    _designer.Fail(problem);
+                    return;
+                }
+
+                var requested = _designer.Design.Current;
+                var plan = await PlanAsync(requested);
+                isOutdated = plan is not null && !ReferenceEquals(_designer.Design.Current, requested);
+                if (plan is not null && !isOutdated && !_isClosed)
+                {
+                    await CreateAsync(requested, plan);
+                }
             }
         }
         catch (Exception error)
@@ -241,25 +254,29 @@ internal sealed class NewTablePage : IPage
         return DesignEdits.WithoutBlanks(table).Columns.Count == 0 ? "Add at least one column." : null;
     }
 
-    /// <summary>Shows the statements and creates the table.</summary>
+    /// <summary>Writes the statements.</summary>
     /// <param name="requested">Requested table.</param>
-    /// <returns>Completion of the work.</returns>
-    private async Task CreateAsync(TableModel requested)
+    /// <returns>The statements, or null when they could not be written.</returns>
+    private async Task<DesignPlan?> PlanAsync(TableModel requested)
     {
         _designer.Fail(null);
-        var name = requested.Item.Name;
-        var (_, plan) = await _shell.Work.RunAsync($"Checking {name}", token => DesignPlan.CreateAsync(Session, null, requested, token));
-        if (plan is null)
-        {
-            return;
-        }
+        var (_, plan) = await _shell.Work.RunAsync($"Checking {requested.Item.Name}", token => DesignPlan.CreateAsync(Session, null, requested, token));
+        return plan;
+    }
 
+    /// <summary>Shows the statements and creates the table.</summary>
+    /// <param name="requested">Requested table.</param>
+    /// <param name="plan">Its statements.</param>
+    /// <returns>Completion of the work.</returns>
+    private async Task CreateAsync(TableModel requested, DesignPlan plan)
+    {
         if (plan.Problem is { } problem)
         {
             _designer.Fail(problem);
             return;
         }
 
+        var name = requested.Item.Name;
         var copy = _template is not null && _copy.IsChecked == true ? RowCopy.Write(Session.Dialect, _template, requested) : null;
         List<DesignStep> steps = copy is null ? [.. plan.Steps] : [.. plan.Steps, copy];
         if (!await DesignReview.ShowAsync(_shell, new(Session, $"Create table {name}?", "Create table", steps)))

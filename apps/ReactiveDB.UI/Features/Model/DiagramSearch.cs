@@ -6,6 +6,7 @@ using System.Globalization;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
+using ReactiveDB.UI.Data.Model;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.Views;
@@ -29,6 +30,9 @@ internal sealed class DiagramSearch : UserControl
 
     /// <summary>Found tables, best matches first.</summary>
     private readonly List<int> _found = [];
+
+    /// <summary>Tables that were searched. The results are positions in them.</summary>
+    private ModelGraph? _graph;
 
     /// <summary>Position of the latest result, or -1.</summary>
     private int _current = -1;
@@ -71,7 +75,8 @@ internal sealed class DiagramSearch : UserControl
         _found.Clear();
         _current = -1;
         var text = _input.Text?.Trim() ?? string.Empty;
-        if (_pane.Graph is not { } graph || text.Length == 0)
+        _graph = _pane.Graph;
+        if (_graph is not { } graph || text.Length == 0)
         {
             Publish(0);
             return;
@@ -124,7 +129,7 @@ internal sealed class DiagramSearch : UserControl
     private void Describe(int position)
     {
         _current = position;
-        _status.Text = $"{_pane.Graph!.Tables[_found[position]].Item.Name}, {(position + 1).ToString("N0", CultureInfo.CurrentCulture)} of {StatusText.Count(_found.Count, "table")}";
+        _status.Text = $"{_graph!.Tables[_found[position]].Item.Name}, {(position + 1).ToString("N0", CultureInfo.CurrentCulture)} of {StatusText.Count(_found.Count, "table")}";
     }
 
     /// <summary>Shows the next result or leaves the search.</summary>
@@ -138,7 +143,7 @@ internal sealed class DiagramSearch : UserControl
             {
                 var step = (e.KeyModifiers & KeyModifiers.Shift) == 0 ? 1 : _found.Count - 1;
                 Describe(_current < 0 ? 0 : (_current + step) % _found.Count);
-                _pane.Reveal(_found[_current]);
+                _pane.Reveal(_graph!.Tables[_found[_current]].Item);
                 break;
             }
 

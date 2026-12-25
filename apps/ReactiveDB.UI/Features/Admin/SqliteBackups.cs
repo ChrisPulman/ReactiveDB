@@ -35,6 +35,7 @@ internal static class SqliteBackups
         var form = Backups.NewFile($"Back up {session.Name}", "Back up", Path.Combine(Backups.FolderFor(shell, session.Location), name), extension);
         var spec = form with
         {
+            Reserves = session,
             Text = "The copy contains everything that is committed now and no unused space. The file can be used while it is written.",
             Fields =
             [
