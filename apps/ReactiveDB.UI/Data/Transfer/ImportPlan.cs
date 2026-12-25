@@ -92,7 +92,7 @@ internal sealed record ImportPlan(
     {
         foreach (var column in Table?.Columns ?? [])
         {
-            var isFilled = !column.Required || column.IsIdentity || column.Default is not null || !string.IsNullOrEmpty(column.Computed);
+            var isFilled = !column.Required || column.IsIdentity || column.Default is not null || column.IsWritten;
             if (!isFilled && !used.Contains(column.Name))
             {
                 return $"The column '{column.Name}' needs a value. Choose the source column for it.";

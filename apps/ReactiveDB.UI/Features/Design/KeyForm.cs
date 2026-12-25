@@ -49,7 +49,11 @@ internal static class KeyForm
     private static TableModel Write(TableModel table, int index, KeyModel key, FormValues values)
     {
         var isSame = values[PartForms.NameField] is null;
-        var changed = new KeyModel(isSame ? key.Name : PartForms.Optional(values.Text(PartForms.NameField)), values.Flag(PrimaryField), values.Columns(PartForms.ColumnsField));
+        var isPrimary = values.Flag(PrimaryField);
+        var changed = new KeyModel(isSame ? key.Name : PartForms.Optional(values.Text(PartForms.NameField)), isPrimary, values.Columns(PartForms.ColumnsField))
+        {
+            Method = isPrimary == key.IsPrimary ? key.Method : null,
+        };
         var result = table with { Keys = DesignEdits.With(table.Keys, index, changed) };
         return changed.IsPrimary
             ? result with { Columns = SqlList.Map(result.Columns, column => SqlList.Contains(changed.Columns, column.Name) ? column with { Required = true } : column) }

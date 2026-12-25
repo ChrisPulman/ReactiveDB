@@ -62,13 +62,16 @@ internal sealed record CatalogQueries
     /// <summary>Gets the query for the parameters of one routine.</summary>
     internal required string Parameters { get; init; }
 
+    /// <summary>Gets the function that finds the default values of parameters in the text of a routine, or null when the query returns them.</summary>
+    internal Func<List<ParameterModel>, string, List<ParameterModel>>? Defaults { get; init; }
+
     /// <summary>Gets the query that finds tables and views.</summary>
     internal required string FindRelations { get; init; }
 
     /// <summary>Gets the query that finds columns.</summary>
     internal required string FindColumns { get; init; }
 
-    /// <summary>Gets the query for entries that refer to a table, view, sequence or column.</summary>
+    /// <summary>Gets the query for entries that refer to a table, view, sequence or column. It returns the text of entries whose columns are not known.</summary>
     internal required string Dependents { get; init; }
 
     /// <summary>Gets the statement that returns the original definition of an entry, or null when the queries have it.</summary>

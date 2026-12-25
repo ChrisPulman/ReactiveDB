@@ -75,8 +75,7 @@ internal static class ObjectCommands
     /// <summary>Reports whether an entry can be deleted.</summary>
     /// <param name="target">Selected entry.</param>
     /// <returns>Whether statements for it exist.</returns>
-    internal static bool CanDrop(CommandTarget target) =>
-        CanChange(target) || (IsOwn(target) && target is { Item: { Kind: CatalogKind.Schema } schema } && !(target.Session is NativeSession && schema.Name == NativeReader.MainSchema));
+    internal static bool CanDrop(CommandTarget target) => CanChange(target) || (IsOwn(target) && target.Item is { Kind: CatalogKind.Schema } schema && !IsFixed(target.Source, schema));
 
     /// <summary>Reports whether an entry can get another name.</summary>
     /// <param name="target">Selected entry.</param>
@@ -244,6 +243,13 @@ internal static class ObjectCommands
     /// <param name="kind">Kind of the new entry.</param>
     /// <returns>Whether the menu of the place offers it.</returns>
     private static bool Fits(CommandTarget target, CatalogKind kind) => target.Item is not { Kind: CatalogKind.Folder } folder || (folder.Owner is null && folder.Contents == kind);
+
+    /// <summary>Reports whether every database has a schema, so that it cannot be deleted.</summary>
+    /// <param name="session">Source.</param>
+    /// <param name="schema">Schema.</param>
+    /// <returns>Whether it is the main schema.</returns>
+    private static bool IsFixed(IDataSession session, CatalogItem schema) =>
+        session is NativeSession ? schema.Name == NativeReader.MainSchema : session.Dialect == SqlDialects.SqlServer && schema.Name == SqlServerAccess.Owner;
 
     /// <summary>Reports whether the selected entry can be changed at all.</summary>
     /// <param name="target">Selected entry.</param>

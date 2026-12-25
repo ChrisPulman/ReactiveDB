@@ -271,20 +271,64 @@ internal sealed class TableDiff
             names.Add(stored.Name, column.Name);
         }
 
-        var renamed = new SqlRename(names, _rules.Column);
+        removed.AddRange(Replaced(after, new(names, _rules.Column)));
+        return removed;
+    }
+
+    /// <summary>Gives up the stored columns that cannot become the requested ones.</summary>
+    /// <param name="after">Requested definition.</param>
+    /// <param name="renamed">Renamed columns.</param>
+    /// <returns>Stored columns that are removed and added again.</returns>
+    private List<ColumnModel> Replaced(TableModel after, SqlRename renamed)
+    {
+        var replaced = new List<ColumnModel>();
+        var locked = Locked(after);
         foreach (var column in after.Columns)
         {
-            if (Stored(column.Name) is not { } stored || Converts(stored, column, renamed))
+            if (Stored(column.Name) is not { } stored || (Converts(stored, column, renamed) && !Uses(column.Computed ?? string.Empty, locked)))
             {
                 continue;
             }
 
             _ = _kept.Remove(column.Name);
-            removed.Add(stored);
+            replaced.Add(stored);
         }
 
-        return removed;
+        return replaced;
     }
+
+    /// <summary>Finds the columns that the source cannot change while other columns are computed from them.</summary>
+    /// <param name="after">Requested definition.</param>
+    /// <returns>Their stored and requested names.</returns>
+    private HashSet<string> Locked(TableModel after)
+    {
+        var names = new HashSet<string>(_rules.Names);
+        if (!_rules.LocksComputed)
+        {
+            return names;
+        }
+
+        var primary = Primary(after)?.Columns ?? [];
+        foreach (var column in after.Columns)
+        {
+            if (Stored(column.Name) is not { } stored || (_rules.SameType(stored.Type, column.Type) && (!_rules.LocksColumns || stored.Required == Requires(column, primary))))
+            {
+                continue;
+            }
+
+            _ = names.Add(stored.Name);
+            _ = names.Add(column.Name);
+        }
+
+        return names;
+    }
+
+    /// <summary>Reads the requirement of a requested column, which can follow from its place in the primary key or its numbers.</summary>
+    /// <param name="column">Requested column.</param>
+    /// <param name="primary">Columns of the primary key.</param>
+    /// <returns>Whether the source will reject missing values.</returns>
+    private bool Requires(ColumnModel column, IReadOnlyList<string> primary) =>
+        column.Required || (_rules.RequiresNumbered && column.IsIdentity) || (_rules.RequiresKeyColumns && SqlList.Contains(primary, column.Name, _rules.Names));
 
     /// <summary>Reports whether a stored column can become the requested one without being replaced.</summary>
     /// <param name="stored">Stored column.</param>
@@ -301,6 +345,11 @@ internal sealed class TableDiff
         }
 
         var after = Normalize(column.Computed);
+        if (_rules.DerivesComputed && after is not null && stored.Required != column.Required)
+        {
+            return false;
+        }
+
         return before == after || current == after || (_rules.KeepsComputed && after is null);
     }
 
@@ -326,8 +375,9 @@ internal sealed class TableDiff
         {
             Columns = SqlList.Map(after.Columns, column => column with
             {
-                Original = _kept.GetValueOrDefault(column.Name)?.Name,
-                Required = column.Required || (_rules.RequiresKeyColumns && SqlList.Contains(primary, column.Name, _rules.Names)),
+                Original = Stored(column.Name)?.Name,
+                Type = _rules.DerivesComputed && column.Computed is not null && Stored(column.Name) is { } stored ? stored.Type : column.Type,
+                Required = Requires(column, primary),
                 Computed = rename.Optional(column.Computed),
             }),
             Keys = keys,
@@ -335,11 +385,17 @@ internal sealed class TableDiff
             Checks = SqlList.Map(after.Checks, check => check with { Expression = rename.Text(check.Expression) }),
             Indexes = SqlList.Map(after.Indexes, index => index with
             {
-                Parts = SqlList.Map(index.Parts, rename.Part),
+                Parts = SqlList.Map(Ordered(index, new(renamed, _rules.Column)), rename.Part),
                 Filter = rename.Optional(index.Filter),
             }),
         };
     }
+
+    /// <summary>Reads the parts of an index with their stored order. A source without index methods has no order either.</summary>
+    /// <param name="index">Index.</param>
+    /// <param name="renamed">Columns that got another name after the index was stored, or null.</param>
+    /// <returns>The parts.</returns>
+    private IReadOnlyList<string> Ordered(IndexModel index, SqlRename? renamed) => _rules.DefaultMethod.Length == 0 ? index.Parts : IndexOrder.Read(index, renamed);
 
     /// <summary>Points a reference to the table itself at its requested name.</summary>
     /// <param name="key">Reference.</param>
@@ -597,7 +653,7 @@ internal sealed class TableDiff
             IsSame,
             static index => index.Name,
             (TableChangeKind.DropIndex, TableChangeKind.RenameIndex, TableChangeKind.AddIndex),
-            static (change, index) => change with { Index = index });
+            (change, index) => change with { Index = change.Kind is TableChangeKind.AddIndex ? index with { Definition = Renamed.Optional(index.Definition) } : index });
         CompareParts(
             (_before.ForeignKeys, After.ForeignKeys),
             IsSame,
@@ -701,7 +757,7 @@ internal sealed class TableDiff
     /// <returns>Whether the stored index can stay.</returns>
     private bool IsSame(IndexModel stored, IndexModel index) =>
         stored.IsUnique == index.IsUnique
-        && SqlList.Same(SqlList.Map(stored.Parts, part => Part(_comparable.Part(part))), SqlList.Map(index.Parts, Part), _rules.Names)
+        && SqlList.Same(SqlList.Map(Ordered(stored, null), part => Part(_comparable.Part(part))), SqlList.Map(index.Parts, Part), _rules.Names)
         && Method(stored.Method) == Method(index.Method)
         && Normalize(_comparable.Optional(stored.Filter)) == Normalize(index.Filter)
         && !IsLocked(stored.Filter, [.. index.Parts, index.Filter ?? string.Empty]);

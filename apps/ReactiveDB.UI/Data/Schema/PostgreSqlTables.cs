@@ -19,7 +19,9 @@ internal static class PostgreSqlTables
     /// <summary>Gets the comparison rules.</summary>
     internal static DiffRules Rules { get; } = new(Source, StringComparer.Ordinal, Names.Name, Names.Relation, PostgreSqlTypes.Same)
     {
+        RequiresNumbered = true,
         KeepsComputed = true,
+        LocksComputed = true,
         LocksTargets = true,
         Renames = [TableChangeKind.RenameKey, TableChangeKind.RenameCheck, TableChangeKind.RenameForeignKey, TableChangeKind.RenameIndex],
     };

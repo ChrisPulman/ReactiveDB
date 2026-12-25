@@ -16,10 +16,10 @@ internal static class RunForm
     /// <param name="shell">Application.</param>
     /// <param name="session">Source.</param>
     /// <param name="routine">Function or procedure.</param>
-    /// <returns>First rows of the result, or null when the dialog was closed.</returns>
-    internal static async Task<ScriptRows?> ShowAsync(AppShell shell, IDataSession session, RoutineDetails routine)
+    /// <returns>First rows of every result, or null when the dialog was closed.</returns>
+    internal static async Task<IReadOnlyList<ScriptRows>?> ShowAsync(AppShell shell, IDataSession session, RoutineDetails routine)
     {
-        ScriptRows? result = null;
+        IReadOnlyList<ScriptRows>? result = null;
         var inputs = RoutineCall.Inputs(routine);
         var values = await FormDialog.ShowAsync(shell, new($"Run {routine.Item.Name}", "Run", SqlList.Map(inputs, CreateField))
         {

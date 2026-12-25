@@ -19,20 +19,43 @@ internal static class SqlServerCatalog
     /// <summary>Types of functions and procedures.</summary>
     private const string RoutineTypes = "('P', 'PC', 'FN', 'FS', 'IF', 'TF', 'FT', 'AF')";
 
+    /// <summary>First identifier of the schemas that the server creates for its fixed roles, such as db_owner.</summary>
+    private const string FixedRoles = "16384";
+
     /// <summary>Declared type of a column or parameter <c>c</c> whose type is <c>y</c>.</summary>
-    private const string TypeName = """
-        CASE WHEN y.is_user_defined = 1 THEN CONCAT(QUOTENAME(ys.name), N'.', QUOTENAME(y.name))
-          WHEN y.name IN (N'nvarchar', N'nchar') THEN CONCAT(y.name, N'(', CASE c.max_length WHEN -1 THEN N'max' ELSE CAST(c.max_length / 2 AS nvarchar(10)) END, N')')
-          WHEN y.name IN (N'varchar', N'char', N'varbinary', N'binary') THEN CONCAT(y.name, N'(', CASE c.max_length WHEN -1 THEN N'max' ELSE CAST(c.max_length AS nvarchar(10)) END, N')')
-          WHEN y.name IN (N'decimal', N'numeric') THEN CONCAT(y.name, N'(', c.precision, N',', c.scale, N')')
-          WHEN y.name IN (N'datetime2', N'datetimeoffset', N'time') THEN CONCAT(y.name, N'(', c.scale, N')')
-          WHEN y.name = N'float' AND c.precision <> 53 THEN CONCAT(y.name, N'(', c.precision, N')') ELSE y.name END
+    private const string TypeName = $"CASE WHEN y.is_user_defined = 1 THEN CONCAT(QUOTENAME(ys.name), N'.', QUOTENAME(y.name)) ELSE {BaseType} END";
+
+    /// <summary>Type that the server provides, also below a type that users named.</summary>
+    private const string BaseType = $"""
+        CASE WHEN {SystemType} IN (N'nvarchar', N'nchar') THEN CONCAT({SystemType}, N'(', CASE c.max_length WHEN -1 THEN N'max' ELSE CAST(c.max_length / 2 AS nvarchar(10)) END, N')')
+          WHEN {SystemType} IN (N'varchar', N'char', N'varbinary', N'binary') THEN CONCAT({SystemType}, N'(', CASE c.max_length WHEN -1 THEN N'max' ELSE CAST(c.max_length AS nvarchar(10)) END, N')')
+          WHEN {SystemType} IN (N'decimal', N'numeric') THEN CONCAT({SystemType}, N'(', c.precision, N',', c.scale, N')')
+          WHEN {SystemType} IN (N'datetime2', N'datetimeoffset', N'time') THEN CONCAT({SystemType}, N'(', c.scale, N')')
+          WHEN {SystemType} = N'float' AND c.precision <> 53 THEN CONCAT({SystemType}, N'(', c.precision, N')') ELSE {SystemType} END
         """;
+
+    /// <summary>Name of the type that the server provides. Types with methods, such as geography, have only their own name.</summary>
+    private const string SystemType =
+        $"CASE WHEN y.system_type_id = 189 THEN N'{ColumnModel.RowVersion}' WHEN y.is_user_defined = 1 AND y.is_assembly_type = 0 THEN TYPE_NAME(y.system_type_id) ELSE y.name END";
+
+    /// <summary>Type below a type that users named, or null.</summary>
+    private const string StorageType = $"CASE WHEN y.is_user_defined = 1 AND y.is_assembly_type = 0 THEN {BaseType} END";
 
     /// <summary>Creates the catalog of a SQL Server database.</summary>
     /// <param name="query">Runs a query.</param>
     /// <returns>The catalog.</returns>
-    internal static SchemaCatalog Create(CatalogQuery query) => new(new ServerCatalog(query, static (scope, _) => Queries(scope), null, Quote));
+    internal static SchemaCatalog Create(CatalogQuery query) =>
+        new(new ServerCatalog((sql, parameters, token) => query(WithoutWaiting(sql, parameters?.Count > 0), parameters, token), static (scope, _) => Queries(scope), null, Quote));
+
+    /// <summary>Lets a query about the catalog read what an open transaction has changed. It would otherwise wait for the end of that transaction.</summary>
+    /// <param name="sql">Query.</param>
+    /// <param name="hasParameters">Whether the query has parameters. The driver then runs it in the same way, so that the setting ends with it.</param>
+    /// <returns>The query.</returns>
+    internal static string WithoutWaiting(string sql, bool hasParameters)
+    {
+        var text = $"SET TRANSACTION ISOLATION LEVEL READ UNCOMMITTED;\n{sql}";
+        return hasParameters ? text : $"EXEC sp_executesql {SqlServerLiteral.National(text)}";
+    }
 
     /// <summary>Quotes a name.</summary>
     /// <param name="name">Exact name.</param>
@@ -58,8 +81,10 @@ internal static class SqlServerCatalog
         {
             Databases = "SELECT d.name FROM sys.databases AS d WHERE d.database_id > 4 AND d.name <> DB_NAME() AND d.state = 0 AND HAS_DBACCESS(d.name) = 1 ORDER BY d.name",
             Schemas = $"""
-                SELECT s.name FROM {sys}.schemas AS s WHERE s.name = N'dbo' OR EXISTS (SELECT 1 FROM {sys}.objects AS o WHERE o.schema_id = s.schema_id AND o.is_ms_shipped = 0
-                  AND o.type IN ('U', 'V', 'SO', 'P', 'PC', 'FN', 'FS', 'IF', 'TF', 'FT', 'AF')) ORDER BY s.name
+                SELECT s.name FROM {sys}.schemas AS s
+                WHERE (s.schema_id < {FixedRoles} AND s.name NOT IN (N'sys', N'guest', N'INFORMATION_SCHEMA')) OR EXISTS (
+                  SELECT 1 FROM {sys}.objects AS o
+                  WHERE o.schema_id = s.schema_id AND o.is_ms_shipped = 0 AND o.type IN ('U', 'V', 'SO', 'P', 'PC', 'FN', 'FS', 'IF', 'TF', 'FT', 'AF')) ORDER BY s.name
                 """,
             Relations = $"SELECT {Names}, {Type}, {RowSql(sys)} AS estimated_rows FROM {tables} WHERE {where}",
             Counts = $"""
@@ -67,7 +92,7 @@ internal static class SqlServerCatalog
                 FROM {sys}.objects AS o JOIN {sys}.schemas AS s ON s.schema_id = o.schema_id WHERE o.is_ms_shipped = 0 AND s.name = @schema
                 """,
             Tables = TableSql(sys, tables, where),
-            Columns = ColumnSql(sys, tables, where),
+            Columns = ColumnSql(sys, tables, where, scope.Database is null ? "DB_NAME()" : SqlServerLiteral.National(scope.Database)),
             Keys = KeySql(sys, tables, where),
             ForeignKeys = ReferenceSql(sys, tables, where),
             References = $"""
@@ -83,6 +108,7 @@ internal static class SqlServerCatalog
             Sequences = SequenceSql(sys, scope.Name is null ? schema : $"{schema} AND q.name = @name"),
             Routines = RoutineSql(sys, scope.Name is not null, scope.Name is null ? schema : $"{schema} AND o.name = @name"),
             Parameters = ParameterSql(sys),
+            Defaults = SqlServerParameters.WithDefaults,
             FindRelations = $"""
                 SELECT TOP (@limit) {Names}, {Type} FROM {tables}
                 WHERE (@owner = N'' OR CHARINDEX(@owner, LOWER(s.name)) > 0) AND (@text = N'' OR CHARINDEX(@text, LOWER(t.name)) > 0)
@@ -115,25 +141,41 @@ internal static class SqlServerCatalog
           (SELECT SUM(a.total_pages) * 8192 FROM {sys}.partitions AS p JOIN {sys}.allocation_units AS a ON a.container_id = p.partition_id WHERE p.object_id = t.object_id) AS bytes,
           (SELECT CAST(e.value AS nvarchar(max)) FROM {sys}.extended_properties AS e
             WHERE e.class = 1 AND e.major_id = t.object_id AND e.minor_id = 0 AND e.name = N'MS_Description') AS comment,
-          CASE t.type WHEN 'U' THEN CONCAT(N'CREATE TABLE ', {TableName}) END AS opening, m.definition
+          CASE t.type WHEN 'U' THEN CONCAT(N'CREATE TABLE ', {TableName}) END AS opening, m.definition, CASE t.type WHEN 'V' THEN N'GO' END AS separator,
+          CASE t.type WHEN 'U' THEN {CommentSql(sys, "t.object_id", "0", string.Empty)} END AS trailer
         FROM {tables} LEFT JOIN {sys}.sql_modules AS m ON m.object_id = t.object_id WHERE {where}
+        """;
+
+    /// <summary>Writes the statement that stores the description of a table or column.</summary>
+    /// <param name="sys">Catalog schema.</param>
+    /// <param name="table">Identity of the table.</param>
+    /// <param name="column">Number of the column, or 0 for the table.</param>
+    /// <param name="level">Further parts of the statement as SQL.</param>
+    /// <returns>A scalar subquery that is null without a description.</returns>
+    private static string CommentSql(string sys, string table, string column, string level) => $"""
+        (SELECT CONCAT(N'EXEC sp_addextendedproperty N''MS_Description'', N''', REPLACE(CAST(e.value AS nvarchar(max)), N'''', N''''''),
+            N''', N''SCHEMA'', N', QUOTENAME(s.name, ''''), N', N''TABLE'', N', QUOTENAME(t.name, ''''){level})
+          FROM {sys}.extended_properties AS e WHERE e.class = 1 AND e.major_id = {table} AND e.minor_id = {column} AND e.name = N'MS_Description')
         """;
 
     /// <summary>Writes the query for columns.</summary>
     /// <param name="sys">Catalog schema.</param>
     /// <param name="tables">Tables and their schemas.</param>
     /// <param name="where">Condition of the scope.</param>
+    /// <param name="database">Name of the database as SQL, whose collation the definitions leave out.</param>
     /// <returns>The query.</returns>
-    private static string ColumnSql(string sys, string tables, string where) => $"""
-        SELECT {Names}, c.name AS column_name, {TypeName} AS data_type, CASE c.is_nullable WHEN 1 THEN 0 ELSE 1 END AS is_required, d.definition AS column_default,
-          c.is_identity, g.definition AS computed,
+    private static string ColumnSql(string sys, string tables, string where, string database) => $"""
+        SELECT {Names}, c.name AS column_name, {TypeName} AS data_type, {StorageType} AS storage_type,
+          CASE WHEN c.is_nullable = 1 OR g.is_persisted = 0 THEN 0 ELSE 1 END AS is_required, d.definition AS column_default, c.is_identity, g.definition AS computed,
           (SELECT CAST(e.value AS nvarchar(max)) FROM {sys}.extended_properties AS e
             WHERE e.class = 1 AND e.major_id = c.object_id AND e.minor_id = c.column_id AND e.name = N'MS_Description') AS comment,
-          CONCAT(QUOTENAME(c.name), N' ', CASE WHEN g.definition IS NOT NULL THEN CONCAT(N'AS ', g.definition, CASE g.is_persisted WHEN 1 THEN N' PERSISTED' END)
-            ELSE CONCAT({TypeName}, CASE WHEN c.collation_name <> CAST(DATABASEPROPERTYEX(DB_NAME(), 'Collation') AS nvarchar(128)) THEN CONCAT(N' COLLATE ', c.collation_name) END,
+          CONCAT(QUOTENAME(c.name), N' ',
+            CASE WHEN g.definition IS NOT NULL THEN CONCAT(N'AS ', g.definition, CASE g.is_persisted WHEN 1 THEN CONCAT(N' PERSISTED', CASE c.is_nullable WHEN 0 THEN N' NOT NULL' END) END)
+            ELSE CONCAT({TypeName}, CASE WHEN c.collation_name <> CAST(DATABASEPROPERTYEX({database}, 'Collation') AS nvarchar(128)) THEN CONCAT(N' COLLATE ', c.collation_name) END,
               CASE WHEN i.object_id IS NOT NULL THEN CONCAT(N' IDENTITY(', CAST(i.seed_value AS nvarchar(40)), N',', CAST(i.increment_value AS nvarchar(40)), N')') END,
-              CASE c.is_nullable WHEN 1 THEN N' NULL' ELSE N' NOT NULL' END,
-              CASE WHEN d.definition IS NOT NULL THEN CONCAT(N' CONSTRAINT ', QUOTENAME(d.name), N' DEFAULT ', d.definition) END) END) AS clause
+              CASE c.is_sparse WHEN 1 THEN N' SPARSE' END, CASE c.is_nullable WHEN 1 THEN N' NULL' ELSE N' NOT NULL' END, CASE c.is_rowguidcol WHEN 1 THEN N' ROWGUIDCOL' END,
+              CASE WHEN d.definition IS NOT NULL THEN CONCAT(CASE d.is_system_named WHEN 0 THEN CONCAT(N' CONSTRAINT ', QUOTENAME(d.name)) END, N' DEFAULT ', d.definition) END) END) AS clause,
+          CASE t.type WHEN 'U' THEN {CommentSql(sys, "c.object_id", "c.column_id", ", N', N''COLUMN'', N', QUOTENAME(c.name, '''')")} END AS trailer
         FROM {tables} JOIN {sys}.columns AS c ON c.object_id = t.object_id JOIN {sys}.types AS y ON y.user_type_id = c.user_type_id
           JOIN {sys}.schemas AS ys ON ys.schema_id = y.schema_id
           LEFT JOIN {sys}.default_constraints AS d ON d.object_id = c.default_object_id
@@ -151,7 +193,8 @@ internal static class SqlServerCatalog
         SELECT {Names}, i.name AS index_name, i.is_unique, NULLIF(i.type_desc, N'NONCLUSTERED') AS method, c.name AS part,
           CONCAT(QUOTENAME(c.name), CASE x.is_descending_key WHEN 1 THEN N' DESC' END) AS term, CASE WHEN i.type IN (5, 6) THEN 0 ELSE x.is_included_column END AS is_included,
           i.filter_definition AS filter,
-          CASE WHEN i.type IN (1, 2, 6) THEN CONCAT(N'CREATE ', CASE i.is_unique WHEN 1 THEN N'UNIQUE ' END, i.type_desc, N' INDEX ', QUOTENAME(i.name), N' ON ', {TableName}) END AS opening,
+          CASE WHEN i.type IN (1, 2, 6)
+          THEN CONCAT(N'CREATE ', CASE i.is_unique WHEN 1 THEN N'UNIQUE ' END, i.type_desc COLLATE DATABASE_DEFAULT, N' INDEX ', QUOTENAME(i.name), N' ON ', {TableName}) END AS opening,
           CASE i.type WHEN 5 THEN CONCAT(N'CREATE CLUSTERED COLUMNSTORE INDEX ', QUOTENAME(i.name), N' ON ', {TableName}) END AS definition
         FROM {tables} JOIN {sys}.indexes AS i ON i.object_id = t.object_id AND i.type > 0 AND i.is_primary_key = 0 AND i.is_unique_constraint = 0 AND i.is_hypothetical = 0
           JOIN {sys}.index_columns AS x ON x.object_id = i.object_id AND x.index_id = i.index_id JOIN {sys}.columns AS c ON c.object_id = x.object_id AND c.column_id = x.column_id
@@ -164,8 +207,10 @@ internal static class SqlServerCatalog
     /// <param name="where">Condition of the scope.</param>
     /// <returns>The query.</returns>
     private static string KeySql(string sys, string tables, string where) => $"""
-        SELECT {Names}, k.name AS constraint_name, CASE k.type WHEN 'PK' THEN 1 ELSE 0 END AS is_primary, c.name AS column_name
+        SELECT {Names}, k.name AS constraint_name, CASE k.type WHEN 'PK' THEN 1 ELSE 0 END AS is_primary, c.name AS column_name,
+          CASE WHEN k.type = 'PK' AND i.type = 2 THEN N'NONCLUSTERED' WHEN k.type = 'UQ' AND i.type = 1 THEN N'CLUSTERED' END AS method
         FROM {tables} JOIN {sys}.key_constraints AS k ON k.parent_object_id = t.object_id
+          JOIN {sys}.indexes AS i ON i.object_id = k.parent_object_id AND i.index_id = k.unique_index_id
           JOIN {sys}.index_columns AS x ON x.object_id = k.parent_object_id AND x.index_id = k.unique_index_id AND x.key_ordinal > 0
           JOIN {sys}.columns AS c ON c.object_id = x.object_id AND c.column_id = x.column_id
         WHERE {where} ORDER BY t.object_id, k.type, k.name, x.key_ordinal
@@ -255,19 +300,30 @@ internal static class SqlServerCatalog
                """
             : null;
 
-        // Only bound references record their columns, so a reference without one is reported for every column.
+        // Only bound references record their columns. The text of the entry decides about a reference without one.
         var used = hasColumn
             ? $"AND (d.referenced_minor_id = 0 OR EXISTS (SELECT 1 FROM {sys}.columns AS c WHERE c.object_id = r.object_id AND c.column_id = d.referenced_minor_id AND c.name = @column))"
             : null;
-        return $"""
-            SELECT DISTINCT 'FOREIGN KEY' AS reason, 'TABLE' AS type, s.name AS schema_name, t.name AS name, CAST(NULL AS sysname) AS owner, CAST(f.name AS nvarchar(max)) AS detail
+        var definition = hasColumn ? $"(SELECT m.definition FROM {sys}.sql_modules AS m WHERE m.object_id = t.object_id)" : "NULL";
+        var keys = $"""
+            SELECT DISTINCT 'FOREIGN KEY' AS reason, 'TABLE' AS type, s.name AS schema_name, t.name AS name, CAST(NULL AS sysname) AS owner, CAST(f.name AS nvarchar(max)) AS detail,
+              CAST(NULL AS nvarchar(max)) AS definition
             {referenced} JOIN {sys}.foreign_keys AS f ON f.referenced_object_id = r.object_id AND f.parent_object_id <> r.object_id {foreign}
               JOIN {sys}.objects AS t ON t.object_id = f.parent_object_id JOIN {sys}.schemas AS s ON s.schema_id = t.schema_id
-            UNION SELECT CASE WHEN t.type = 'V' THEN 'VIEW' ELSE 'ROUTINE' END, CASE WHEN t.type = 'V' THEN 'VIEW' ELSE 'ROUTINE' END, s.name, t.name, NULL, NULL
+            """;
+
+        // Only owners may read what uses an entry. The server otherwise refuses the whole query.
+        var uses = SqlServerLiteral.National($"{sys}.sql_expression_dependencies");
+        return $"""
+            IF HAS_PERMS_BY_NAME({uses}, 'OBJECT', 'SELECT') = 0
+            {keys}
+            ELSE
+            {keys}
+            UNION SELECT CASE WHEN t.type = 'V' THEN 'VIEW' ELSE 'ROUTINE' END, CASE WHEN t.type = 'V' THEN 'VIEW' ELSE 'ROUTINE' END, s.name, t.name, NULL, NULL, {definition}
             {referenced} JOIN {sys}.sql_expression_dependencies AS d ON d.referenced_id = r.object_id AND d.referencing_class = 1 {used}
               JOIN {sys}.objects AS t ON t.object_id = d.referencing_id AND t.object_id <> r.object_id AND t.type IN ('V', 'P', 'FN', 'IF', 'TF')
               JOIN {sys}.schemas AS s ON s.schema_id = t.schema_id
-            UNION SELECT 'DEFAULT', 'COLUMN', s.name, c.name, t.name, k.definition
+            UNION SELECT 'DEFAULT', 'COLUMN', s.name, c.name, t.name, k.definition, NULL
             {referenced} JOIN {sys}.sql_expression_dependencies AS d ON d.referenced_id = r.object_id AND d.referencing_class = 1
               JOIN {sys}.default_constraints AS k ON k.object_id = d.referencing_id AND k.parent_object_id <> r.object_id
               JOIN {sys}.objects AS t ON t.object_id = k.parent_object_id JOIN {sys}.schemas AS s ON s.schema_id = t.schema_id

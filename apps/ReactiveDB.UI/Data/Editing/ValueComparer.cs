@@ -14,6 +14,9 @@ internal static class ValueComparer
     /// <summary>Hash of a missing value.</summary>
     private const int NullHash = 0x5bd1e995;
 
+    /// <summary>Start of a binary value that is written as text.</summary>
+    private const string Hexadecimal = "0x";
+
     /// <summary>Reports whether two values read from sources with the same types hold the same content.</summary>
     /// <param name="left">First value.</param>
     /// <param name="right">Second value.</param>
@@ -233,12 +236,22 @@ internal static class ValueComparer
     /// <returns>Whether both mean the same.</returns>
     private static bool Means(string text, object? value) => value switch
     {
-        null or byte[] or Blob => false,
+        null => false,
+        byte[] or Blob => MeansBytes(text, Bytes(value)),
         Guid id => Guid.TryParse(text, out var parsed) && parsed == id,
         DateOnly or DateTime or DateTimeOffset or TimeOnly => MeansTime(text, value),
         _ when TryNumber(value, out var number) => decimal.TryParse(text, CultureInfo.InvariantCulture, out var exact) && exact == number,
         _ => CellText.Format(value) == text,
     };
+
+    /// <summary>Reports whether text describes a binary value in the form that the grid shows and exports write.</summary>
+    /// <param name="text">Text value.</param>
+    /// <param name="bytes">Binary value.</param>
+    /// <returns>Whether the text has the digits of these bytes.</returns>
+    private static bool MeansBytes(string text, ReadOnlySpan<byte> bytes) =>
+        text.Length == Hexadecimal.Length + bytes.Length + bytes.Length
+        && text.StartsWith(Hexadecimal, StringComparison.OrdinalIgnoreCase)
+        && text.AsSpan(Hexadecimal.Length).Equals(Convert.ToHexString(bytes), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Reports whether text describes a date or time.</summary>
     /// <param name="text">Text value.</param>

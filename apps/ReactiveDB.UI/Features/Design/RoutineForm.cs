@@ -5,6 +5,7 @@
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Shell;
+using ReactiveDB.UI.State;
 using ReactiveDB.UI.State.Design;
 
 namespace ReactiveDB.UI.Features.Design;
@@ -107,6 +108,15 @@ internal static class RoutineForm
         };
     }
 
+    /// <summary>Makes sure that a changed statement still belongs to the function. Another name would create a second one.</summary>
+    /// <param name="item">Function or procedure.</param>
+    /// <param name="statement">Statement.</param>
+    /// <returns>The statement.</returns>
+    /// <exception cref="InputException">The statement has another name.</exception>
+    private static string Kept(CatalogItem item, string statement) => StatementName.Find(statement) is { } name && !name.Equals(item.Name, StringComparison.OrdinalIgnoreCase)
+        ? throw new InputException($"The statement has to keep the name {item.Name}. Use Rename to change it.")
+        : statement;
+
     /// <summary>Creates the form for a stored function of a server.</summary>
     /// <param name="session">Source.</param>
     /// <param name="item">Function or procedure.</param>
@@ -121,9 +131,10 @@ internal static class RoutineForm
 
         var kind = DesignText.Kind(item);
         var before = new SchemaObject(item) { Definition = definition };
-        return new(session, $"Change {kind} {item.Name}", $"Change {kind}", [Statement(definition)], values => session.Dialect.Alter(before, before with { Definition = values.Text(BodyField) }))
+        IReadOnlyList<DesignStep> Write(FormValues values) => session.Dialect.Alter(before, before with { Definition = Kept(item, values.Text(BodyField)) });
+        return new(session, $"Change {kind} {item.Name}", $"Change {kind}", [Statement(definition)], Write)
         {
-            Text = "The statement has to keep the name of the function.",
+            Text = $"The statement has to keep the name of the {kind}.",
             IsWide = true,
             Before = item,
             Done = _ => $"Changed {item.Name}.",

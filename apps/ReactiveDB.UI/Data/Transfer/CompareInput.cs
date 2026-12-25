@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using ReactiveDB.UI.Data.Native;
+using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Shell;
 
 namespace ReactiveDB.UI.Data.Transfer;
@@ -21,12 +22,13 @@ internal sealed record CompareInput(IDataSession Session, CatalogItem? Item)
     /// <summary>Gets the name of the table or of the query.</summary>
     internal string Name => Item?.Name ?? Query?.Name ?? string.Empty;
 
-    /// <summary>Gets the name shown to the user. It has the kind of the source, because two servers can have databases with the same name.</summary>
+    /// <summary>Gets the name shown to the user. It has the schema and the kind of the source, because two schemas can have tables, and two servers databases, with the same name.</summary>
     internal string Label
     {
         get
         {
-            var name = $"{Name} in {Session.Name} ({Session.Adapter})";
+            var schema = Item?.Schema is { Length: > 0 } text and not NativeNames.DefaultSchema ? $"{text}." : string.Empty;
+            var name = $"{schema}{Name} in {Session.Name} ({Session.Adapter})";
             return Pin is null ? name : $"{name}, {Pin.Name}";
         }
     }

@@ -28,12 +28,16 @@ internal sealed class RowConverter
     /// <summary>How dates and numbers are written in text.</summary>
     private readonly CultureInfo _culture;
 
+    /// <summary>Whether the rows come from a file, where text can stand for a value of another type.</summary>
+    private readonly bool _isFile;
+
     /// <summary>Initializes a new instance of the <see cref="RowConverter"/> class.</summary>
     /// <param name="plan">Import.</param>
     internal RowConverter(ImportPlan plan)
     {
         _columns = plan.Included;
         _culture = plan.Culture;
+        _isFile = plan.Rows.Table is null;
         _formats = new ColumnFormat[_columns.Length];
         _required = new bool[_columns.Length];
         var provider = TransferSource.ProviderOf(plan.Session);
@@ -99,7 +103,15 @@ internal sealed class RowConverter
             return ParsedValue.Reject($"Enter a date such as {Example.ToString(_culture.DateTimeFormat.ShortDatePattern, _culture)}.");
         }
 
-        var parsed = ValueCast.To(value, format, _culture);
+        var parsed = Convert(value, format);
         return parsed is { Value: null, Error: null } && _required[column] ? ParsedValue.Reject("A value is required.") : parsed;
     }
+
+    /// <summary>Converts a value. The text of a file becomes the type that it looks like in a column with any type.</summary>
+    /// <param name="value">Value before the conversion.</param>
+    /// <param name="format">Rules of the destination.</param>
+    /// <returns>Converted value or the reason why it does not fit.</returns>
+    private ParsedValue Convert(object? value, ColumnFormat format) => _isFile && value is string text && format.Kind is ValueKind.Untyped
+        ? ValueParser.Parse(text, format, null, _culture)
+        : ValueCast.To(value, format, _culture);
 }

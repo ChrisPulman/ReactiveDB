@@ -30,7 +30,7 @@ internal sealed class RowScript(ISqlDialect target, Func<string, Task> write)
         var columns = new List<int>(table.Columns.Count);
         for (var index = 0; index < table.Columns.Count; index++)
         {
-            if (table.Columns[index].Computed is null)
+            if (!table.Columns[index].IsWritten)
             {
                 columns.Add(index);
             }

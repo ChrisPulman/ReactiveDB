@@ -32,7 +32,7 @@ internal sealed class DifferenceChanges(RowComparer comparer, TableModel target,
         {
             var column = comparer.Columns[index];
             var model = target.Columns[changesRight ? column.Right : column.Left];
-            if (model.Computed is null && (present is null || Contains(difference.Columns, index)))
+            if (!model.IsWritten && (present is null || Contains(difference.Columns, index)))
             {
                 values.Add(model.Name, Value(column, wanted[changesRight ? column.Left : column.Right]));
             }

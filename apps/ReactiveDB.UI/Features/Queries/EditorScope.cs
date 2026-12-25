@@ -45,6 +45,7 @@ internal static class EditorScope
     {
         CodeLanguage.PostgreSql => "SELECT current_schema()",
         CodeLanguage.MySql => "SELECT DATABASE()",
+        CodeLanguage.SqlServer => "SELECT SCHEMA_NAME()",
         _ => null,
     };
 

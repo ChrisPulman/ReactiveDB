@@ -14,8 +14,11 @@ internal ref struct SqlTokens(ReadOnlySpan<char> sql)
     /// <summary>Next unread position.</summary>
     private int _position;
 
-    /// <summary>Whether the previous part ends an expression, after which a bracket is an index and not a name.</summary>
+    /// <summary>Whether the previous part ends an expression, after which a bracket without a space before it is an index and not a name.</summary>
     private bool _afterValue;
+
+    /// <summary>Gets a value indicating whether the source has lists and arrays. Brackets always hold a name when it has none.</summary>
+    internal bool HasLists { private get; init; } = true;
 
     /// <summary>Gets the current part exactly as written.</summary>
     internal readonly ReadOnlySpan<char> Current => _sql[Start.._position];
@@ -60,14 +63,16 @@ internal ref struct SqlTokens(ReadOnlySpan<char> sql)
             Depth++;
         }
 
+        var end = _position;
         SkipSpace();
+        var hasSpace = _position > end;
         Start = _position;
         if (_position == _sql.Length)
         {
             return false;
         }
 
-        Read(_sql[_position]);
+        Read(_sql[_position], !HasLists || !_afterValue || (hasSpace && IsNameInBrackets()));
         return true;
     }
 
@@ -83,19 +88,33 @@ internal ref struct SqlTokens(ReadOnlySpan<char> sql)
 
     /// <summary>Reads the part at the current position.</summary>
     /// <param name="character">Its first character.</param>
-    private void Read(char character)
+    /// <param name="startsName">Whether a bracket starts a name.</param>
+    private void Read(char character, bool startsName)
     {
         (Kind, _position) = character switch
         {
             '\'' => (SqlTokenKind.Text, Closing(character)),
             '"' or '`' => (SqlTokenKind.Name, Closing(character)),
-            '[' when !_afterValue => (SqlTokenKind.Name, Closing(']')),
+            '[' when startsName => (SqlTokenKind.Name, Closing(']')),
             '$' when DollarEnd() is var end and > 0 => (SqlTokenKind.Text, end),
             _ when IsWord(character) => (SqlTokenKind.Word, WordEnd()),
             _ => (SqlTokenKind.Symbol, _position + 1),
         };
         _afterValue = Kind is not SqlTokenKind.Symbol || character is ')' or ']';
         Depth -= character is ')' ? 1 : 0;
+    }
+
+    /// <summary>Tells a name in brackets, as in SELECT [a b], from the values of a list, as in SELECT [1, 2].</summary>
+    /// <returns>Whether the brackets at the current position can hold a name.</returns>
+    private readonly bool IsNameInBrackets()
+    {
+        if (_sql[_position] is not '[')
+        {
+            return false;
+        }
+
+        var text = _sql[(_position + 1)..Closing(']')].TrimEnd(']').TrimStart();
+        return !text.StartsWith('\'') && !text.Contains(',') && text.ContainsAnyExceptInRange('0', '9');
     }
 
     /// <summary>Skips white space and comments.</summary>

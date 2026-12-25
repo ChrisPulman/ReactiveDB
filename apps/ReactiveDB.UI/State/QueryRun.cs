@@ -133,16 +133,14 @@ internal sealed class QueryRun : IAsyncDisposable
     /// <param name="outcome">Outcome.</param>
     /// <param name="pages">Stored rows.</param>
     /// <returns>Complete text, or null.</returns>
-    private static string? Note(QueryOutcome outcome, ResultPages pages)
-    {
-        if (pages.Problem is not { } problem)
-        {
-            return outcome.Message;
-        }
+    private static string? Note(QueryOutcome outcome, ResultPages pages) =>
+        pages.Problem is { } problem ? Join(outcome.Message, $"Showing the first {StatusText.Rows(pages.Count)}: {problem}.") : outcome.Message;
 
-        var note = $"Showing the first {StatusText.Rows(pages.Count)}: {problem}.";
-        return outcome.Message is null ? note : $"{outcome.Message}{Environment.NewLine}{note}";
-    }
+    /// <summary>Adds a line to the text of an outcome.</summary>
+    /// <param name="text">Text, or null.</param>
+    /// <param name="line">Another line.</param>
+    /// <returns>Both.</returns>
+    private static string? Join(string? text, string? line) => text is null ? line : $"{text}{Environment.NewLine}{line}";
 
     /// <summary>Reports whether a failure is only the consequence of a cancellation. Providers use their own exceptions for it.</summary>
     /// <param name="error">Failure.</param>
@@ -200,7 +198,11 @@ internal sealed class QueryRun : IAsyncDisposable
     /// <returns>Completion of reading.</returns>
     private async Task ReceiveAsync(StatementResult result)
     {
-        if (result.Rows is not { } rows)
+        if (result.IsNote && _outcomes is [.., var last])
+        {
+            Replace(last with { Message = Join(last.Message, result.Message) });
+        }
+        else if (result.Rows is not { } rows)
         {
             _ = Interlocked.Add(ref _affected, Math.Max(0, result.Affected));
             AddCommand(new(result.Sql, null, Math.Max(0, result.Affected), result.Message, false, Stopwatch.GetElapsedTime(_statementStarted)));

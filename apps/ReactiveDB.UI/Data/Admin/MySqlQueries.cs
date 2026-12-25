@@ -186,7 +186,7 @@ internal static class MySqlQueries
         new(AdminNames.Schema),
         new(AdminNames.Name),
         new(AdminNames.Rights),
-        new("May pass on", AdminFormat.YesNo));
+        new(AdminNames.MayPassOn, AdminFormat.YesNo));
 
     /// <summary>Creates the query for facts about the server.</summary>
     /// <param name="status">Table with the counters.</param>

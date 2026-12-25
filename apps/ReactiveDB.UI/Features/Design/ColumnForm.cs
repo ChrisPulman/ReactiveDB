@@ -69,31 +69,29 @@ internal static class ColumnForm
                 Default = column.Type,
                 IsRequired = true,
                 Help = "What kind of values the column has. You can also type a size, such as VARCHAR(50).",
+                IsVisible = values => DesignEdits.HasType(column with { Computed = PartForms.Optional(values.Text(ComputedField)) }, dialect),
             },
             FormField.Check(RequiredField, "Every row needs a value", column.Required),
             FormField.Check(PrimaryField, "Belongs to the primary key", DesignEdits.IsPrimary(table, column.Name)),
             FormField.Check(PartForms.UniqueField, "Each value can occur only once", DesignEdits.IsUnique(table, column.Name)),
         };
-        if ((dialect.Features & (DialectFeatures.Identity | DialectFeatures.Sequences)) != 0 && !DesignAccess.IsAttached(dialect, table.Item))
+        if (Numbering(dialect, table, column) is { } numbering)
         {
-            fields.Add(FormField.Check(NumberedField, "New rows get the next number", DesignEdits.IsNumbered(column)) with
-            {
-                Hint = static values => values.Flag(NumberedField) ? "The next number takes the place of a default value." : string.Empty,
-            });
+            fields.Add(numbering);
         }
 
         fields.Add(FormField.Text(DefaultField, "Default value", column.Default ?? string.Empty) with
         {
             Help = "Used when a new row has no value. Put text in single quotes, such as 'open'.",
-            IsVisible = static values => !values.Flag(NumberedField) && values.Text(ComputedField).Length == 0,
+            IsVisible = values => !(column.IsIdentity && DesignEdits.IsNumberingFixed(column, dialect)) && !values.Flag(NumberedField) && values.Text(ComputedField).Length == 0,
         });
         if ((dialect.Features & DialectFeatures.ComputedColumns) != 0)
         {
             fields.Add(FormField.Text(ComputedField, "Formula", column.Computed ?? string.Empty) with
             {
-                Hint = static values => values.Text(ComputedField).Length == 0
+                Hint = values => values.Text(ComputedField).Length == 0
                     ? "Leave empty for a normal column. Example: price * quantity"
-                    : "The formula writes every value, so there is no default value.",
+                    : $"The formula writes every value, so there is no default value.{((dialect.Features & DialectFeatures.ComputedTypes) == 0 ? " It also decides the type." : string.Empty)}",
             });
         }
 
@@ -103,6 +101,26 @@ internal static class ColumnForm
         }
 
         return fields;
+    }
+
+    /// <summary>Creates the question about numbers for new rows.</summary>
+    /// <param name="dialect">Rules of the source.</param>
+    /// <param name="table">Table.</param>
+    /// <param name="column">Column.</param>
+    /// <returns>The field, a note when the server cannot change the numbering of the stored column, or null when there is nothing to say.</returns>
+    private static FormField? Numbering(ISqlDialect dialect, TableModel table, ColumnModel column)
+    {
+        if (DesignEdits.IsNumberingFixed(column, dialect))
+        {
+            return column.IsIdentity ? FormField.Note("New rows get the next number. The server cannot stop that for a stored column.") : null;
+        }
+
+        return (dialect.Features & (DialectFeatures.Identity | DialectFeatures.Sequences)) == 0 || DesignAccess.IsAttached(dialect, table.Item)
+            ? null
+            : FormField.Check(NumberedField, "New rows get the next number", DesignEdits.IsNumbered(column)) with
+            {
+                Hint = static values => values.Flag(NumberedField) ? "The next number takes the place of a default value." : string.Empty,
+            };
     }
 
     /// <summary>Changes the column.</summary>
@@ -115,20 +133,27 @@ internal static class ColumnForm
     {
         var renamed = DesignEdits.Rename(table, index, values.Text(PartForms.NameField), dialect);
         var formula = PartForms.Optional(values.Text(ComputedField));
-        var column = renamed.Columns[index] with
+        var before = renamed.Columns[index];
+        var column = before with
         {
             Type = values.Text(TypeField),
             Required = values.Flag(RequiredField),
             Computed = formula,
             Comment = PartForms.Optional(values.Text(CommentField)),
         };
-        var isNumbered = formula is null && values.Flag(NumberedField);
+        if (!DesignEdits.HasType(column, dialect))
+        {
+            // The type is known again when the server has computed the new formula.
+            column = column with { Type = formula == before.Computed ? before.Type : string.Empty };
+        }
+
+        var isNumbered = formula is null && (DesignEdits.IsNumberingFixed(column, dialect) ? column.IsIdentity : values.Flag(NumberedField));
         if (!isNumbered || !DesignEdits.IsNumbered(column))
         {
             column = column with { IsIdentity = isNumbered, Default = isNumbered || formula is not null ? null : PartForms.Optional(values.Text(DefaultField)) };
         }
 
         var unique = DesignEdits.SetUnique(DesignEdits.Set(renamed, index, column), index, values.Flag(PartForms.UniqueField));
-        return DesignEdits.SetPrimary(unique, index, values.Flag(PrimaryField));
+        return DesignEdits.SetPrimary(unique, index, values.Flag(PrimaryField), dialect);
     }
 }

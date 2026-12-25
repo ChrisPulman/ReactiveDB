@@ -26,6 +26,12 @@ internal sealed record ColumnFormat(ValueKind Kind, Type Storage)
     /// <summary>Gets the largest number of digits after the decimal point, which applies when <see cref="Precision"/> is not zero.</summary>
     internal int Scale { get; init; }
 
+    /// <summary>Gets a value indicating whether every server of the adapter has a type whose text the server converts. Other types of that kind belong to one database.</summary>
+    internal bool IsBuiltIn { get; init; }
+
+    /// <summary>Gets a value indicating whether a column that keeps the type of each value also keeps exact numbers and dates.</summary>
+    internal bool HasExactTypes { get; init; }
+
     /// <summary>Gets the names a value can have, or an empty list when it can be anything.</summary>
     internal IReadOnlyList<string> Choices { get; init; } = [];
 }

@@ -13,6 +13,15 @@ namespace ReactiveDB.UI.Data.Editing;
 /// </summary>
 internal static class OrderedSql
 {
+    /// <summary>Binary order of SQL Server.</summary>
+    private const string ServerOrder = " COLLATE Latin1_General_100_BIN2";
+
+    /// <summary>Order of text by its bytes in UTF-8. The server keeps the order of UTF-16 when a conversion only changes the binary order of a column, so another UTF-8 order comes first.</summary>
+    private const string Utf8Order = " COLLATE Latin1_General_100_CI_AS_SC_UTF8) COLLATE Latin1_General_100_BIN2_UTF8";
+
+    /// <summary>Returns a row when SQL Server can order text by its bytes in UTF-8, which is the order of code points. Versions before 2019 cannot.</summary>
+    private const string Utf8Query = "SELECT 1 WHERE COLLATIONPROPERTY('Latin1_General_100_BIN2_UTF8', 'CodePage') IS NOT NULL";
+
     /// <summary>Kinds of values that every server orders in the same way.</summary>
     private static readonly ValueKind[] _plainKinds =
     [
@@ -27,13 +36,35 @@ internal static class OrderedSql
         ValueKind.Instant,
     ];
 
+    /// <summary>Writes the query for a source.</summary>
+    /// <param name="table">Relation.</param>
+    /// <param name="key">Columns that identify a row.</param>
+    /// <param name="dialect">Writes names.</param>
+    /// <param name="provider">Relational adapter, or null for ReactiveDB.</param>
+    /// <param name="any">Reports whether a query on the source returns a row.</param>
+    /// <param name="cancellationToken">Stops the question.</param>
+    /// <returns>A query that returns the columns of the table.</returns>
+    internal static async Task<string> WriteAsync(
+        TableModel table,
+        IReadOnlyList<ColumnModel> key,
+        ISqlDialect dialect,
+        ProviderDialect? provider,
+        Func<string, CancellationToken, ValueTask<bool>> any,
+        CancellationToken cancellationToken)
+    {
+        // An older SQL Server puts the characters behind the first 65,536 before a few of the others. The comparison notices that.
+        var isUtf8 = ReferenceEquals(provider, ProviderDialect.SqlServer) && await any(Utf8Query, cancellationToken).ConfigureAwait(false);
+        return Write(table, key, dialect, provider, isUtf8);
+    }
+
     /// <summary>Writes the query.</summary>
     /// <param name="table">Relation.</param>
     /// <param name="key">Columns that identify a row.</param>
     /// <param name="dialect">Writes names.</param>
     /// <param name="provider">Relational adapter, or null for ReactiveDB.</param>
+    /// <param name="isUtf8">Whether a SQL Server can order text by its bytes in UTF-8.</param>
     /// <returns>A query that returns the columns of the table.</returns>
-    internal static string Write(TableModel table, IReadOnlyList<ColumnModel> key, ISqlDialect dialect, ProviderDialect? provider)
+    internal static string Write(TableModel table, IReadOnlyList<ColumnModel> key, ISqlDialect dialect, ProviderDialect? provider, bool isUtf8 = false)
     {
         var sql = new StringBuilder("SELECT ");
         for (var index = 0; index < table.Columns.Count; index++)
@@ -44,7 +75,9 @@ internal static class OrderedSql
         _ = sql.Append(" FROM ").Append(dialect.Relation(table.Item)).Append(" ORDER BY ");
         for (var index = 0; index < key.Count; index++)
         {
-            _ = sql.Append(index == 0 ? string.Empty : ", ").Append(Order(dialect.Column(key[index].Name), ColumnFormats.For(provider, key[index].Type).Kind, provider));
+            var order = Order(dialect.Column(key[index].Name), ColumnFormats.For(provider, key[index].Type).Kind, provider);
+            _ = sql.Append(index == 0 ? string.Empty : ", ")
+                .Append(isUtf8 && order.EndsWith(ServerOrder, StringComparison.Ordinal) ? $"CONVERT(varchar(8000), {order[..^ServerOrder.Length]}{Utf8Order}" : order);
         }
 
         return sql.ToString();
@@ -84,6 +117,6 @@ internal static class OrderedSql
         }
 
         // SQL Server orders UUID values from their last bytes, and text of a code page by that code page.
-        return $"{(isIdentifier ? $"LOWER(CONVERT(char(36), {column}))" : $"CONVERT(nvarchar(4000), {column})")} COLLATE Latin1_General_100_BIN2";
+        return $"{(isIdentifier ? $"LOWER(CONVERT(char(36), {column}))" : $"CONVERT(nvarchar(4000), {column})")}{ServerOrder}";
     }
 }

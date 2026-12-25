@@ -31,7 +31,9 @@ internal static class PostgreSqlDialect
             | DialectFeatures.Schemas
             | DialectFeatures.ReferenceActions
             | DialectFeatures.Identity
+            | DialectFeatures.IdentityChanges
             | DialectFeatures.ComputedColumns
+            | DialectFeatures.ComputedTypes
             | DialectFeatures.NamedChecks
             | DialectFeatures.PartialIndexes
             | DialectFeatures.TransactionalDesign

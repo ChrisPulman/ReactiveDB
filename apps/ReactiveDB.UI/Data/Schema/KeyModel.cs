@@ -8,4 +8,8 @@ namespace ReactiveDB.UI.Data.Schema;
 /// <param name="Name">Constraint name, or null when the source did not name it.</param>
 /// <param name="IsPrimary">Whether it identifies the row.</param>
 /// <param name="Columns">Columns in key order.</param>
-internal sealed record KeyModel(string? Name, bool IsPrimary, IReadOnlyList<string> Columns);
+internal sealed record KeyModel(string? Name, bool IsPrimary, IReadOnlyList<string> Columns)
+{
+    /// <summary>Gets how SQL Server stores the key when that differs from what it does by itself, or null.</summary>
+    internal string? Method { get; init; }
+}

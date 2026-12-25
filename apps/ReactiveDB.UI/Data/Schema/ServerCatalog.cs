@@ -180,6 +180,12 @@ internal sealed class ServerCatalog(
         var found = new List<DependentModel>();
         await foreach (var row in query(sql.Dependents, Parameters(scope), cancellationToken).ConfigureAwait(false))
         {
+            // A catalog that does not know the used columns returns the text of the entry.
+            if (scope.Column is { } column && CatalogRow.Text(row, DraftRows.DefinitionField) is { } text && !SqlExpression.ReadsColumn(text, column))
+            {
+                continue;
+            }
+
             var type = CatalogRow.Required(row, DraftRows.TypeField);
             var name = CatalogRow.Required(row, NameField);
             var schema = CatalogRow.Text(row, DraftRows.SchemaField);
@@ -230,6 +236,7 @@ internal sealed class ServerCatalog(
             var definition = CatalogRow.Text(row, DraftRows.DefinitionField)
                 ?? await OriginalAsync(item, sql.Original, cancellationToken).ConfigureAwait(false);
             var parameters = await ParametersAsync(sql.Parameters, row, scope, cancellationToken).ConfigureAwait(false);
+            parameters = definition is null ? parameters : sql.Defaults?.Invoke(parameters, definition) ?? parameters;
             var note = definition is null ? "The server does not show the text of this function to your account." : null;
             return new(Routine(row, scope), parameters, CatalogRow.Text(row, ReturnsField), CatalogRow.Text(row, "language"), definition, note);
         }

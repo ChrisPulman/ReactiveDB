@@ -6,7 +6,6 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Media;
-using ReactiveDB.UI.Data.Results;
 using ReactiveDB.UI.State.Design;
 
 namespace ReactiveDB.UI.Views.Design;
@@ -16,9 +15,6 @@ internal sealed class ObjectView : UserControl, IDisposable
 {
     /// <summary>Space between the parts.</summary>
     private const double PartGap = 16;
-
-    /// <summary>Height of the rows.</summary>
-    private const double ResultHeight = 280;
 
     /// <summary>Most height of the definition. A longer one scrolls.</summary>
     private const double DefinitionHeight = 420;
@@ -35,14 +31,11 @@ internal sealed class ObjectView : UserControl, IDisposable
     /// <summary>Remark about the entry.</summary>
     private readonly TextBlock _note = Build.Text(string.Empty, Palette.Muted);
 
-    /// <summary>Summary of the latest result.</summary>
-    private readonly TextBlock _summary = Build.Text(string.Empty, Palette.Muted);
+    /// <summary>Results of the latest run.</summary>
+    private readonly StackPanel _results = new() { Spacing = PartGap };
 
-    /// <summary>Shows rows.</summary>
-    private readonly GridPanel _grid;
-
-    /// <summary>Rows of the latest result.</summary>
-    private readonly RowList _rows = new();
+    /// <summary>Shows what happened.</summary>
+    private readonly Action<string> _report;
 
     /// <summary>Initializes a new instance of the <see cref="ObjectView"/> class.</summary>
     /// <param name="definition">Shows the definition.</param>
@@ -51,22 +44,15 @@ internal sealed class ObjectView : UserControl, IDisposable
     {
         Definition = definition;
         definition.MaxHeight = DefinitionHeight;
-        _grid = GridPanel.Create(report);
-        _grid.Height = ResultHeight;
-        _grid.IsVisible = false;
-        _summary.IsVisible = false;
-        AutomationProperties.SetLiveSetting(_summary, AutomationLiveSetting.Polite);
+        _report = report;
     }
 
     /// <summary>Gets the part with the definition.</summary>
     internal DefinitionView Definition { get; }
 
     /// <inheritdoc/>
-    public void Dispose()
-    {
-        _grid.Dispose();
-        _rows.Dispose();
-    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public void Dispose() => RemoveResults();
 
     /// <summary>Creates the view.</summary>
     /// <param name="definition">Shows the definition.</param>
@@ -76,7 +62,7 @@ internal sealed class ObjectView : UserControl, IDisposable
     {
         var view = new ObjectView(definition, report);
         var content = new StackPanel { Spacing = PartGap, Margin = new(PartGap) };
-        content.Children.AddRange([view._actions, view._facts, view._note, definition, view._summary, view._grid]);
+        content.Children.AddRange([view._actions, view._facts, view._note, definition, view._results]);
         view.Content = new ScrollViewer { Content = content, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
         return view;
     }
@@ -113,20 +99,29 @@ internal sealed class ObjectView : UserControl, IDisposable
         Definition.Text = details.Definition ?? string.Empty;
     }
 
-    /// <summary>Shows the rows of a result.</summary>
-    /// <param name="result">Rows.</param>
-    internal void ShowResult(ScriptRows result)
+    /// <summary>Shows the results of a run one below the other.</summary>
+    /// <param name="results">Results.</param>
+    internal void ShowResults(IReadOnlyList<ScriptRows> results)
     {
-        var count = result.IsComplete ? Counts.Of(result.Rows.Length, "row") : $"The first {Counts.Of(result.Rows.Length, "row")}. Open the call in the editor to read all of them";
-        var summary = result.Columns.Length == 0 ? "It ran and returned no rows." : $"{count}.";
-        _summary.Text = $"{summary} {result.Message}".TrimEnd();
-        _summary.IsVisible = true;
-        _rows.Replace(result.Columns, result.Rows);
-        _grid.IsVisible = result.Columns.Length != 0;
-        _grid.Grid.Show(_rows);
+        RemoveResults();
+        foreach (var result in results)
+        {
+            _results.Children.Add(RowsView.Create(result, _report));
+        }
+
         UpdateLayout();
-        Control end = _grid.IsVisible ? _grid : _summary;
-        end.BringIntoView();
+        _results.Children[0].BringIntoView();
+    }
+
+    /// <summary>Removes the results of an earlier run.</summary>
+    private void RemoveResults()
+    {
+        foreach (var child in _results.Children)
+        {
+            (child as RowsView)?.Dispose();
+        }
+
+        _results.Children.Clear();
     }
 
     /// <summary>Adds a labelled value.</summary>

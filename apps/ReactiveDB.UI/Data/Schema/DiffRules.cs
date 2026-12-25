@@ -20,6 +20,9 @@ internal sealed record DiffRules(
     /// <summary>Gets a value indicating whether primary key columns always reject missing values.</summary>
     internal bool RequiresKeyColumns { get; init; } = true;
 
+    /// <summary>Gets a value indicating whether columns that number their rows always reject missing values.</summary>
+    internal bool RequiresNumbered { get; init; }
+
     /// <summary>Gets a value indicating whether the requirement of a primary key column comes and goes with the key.</summary>
     internal bool KeyOwnsRequirement { get; init; }
 
@@ -46,6 +49,12 @@ internal sealed record DiffRules(
 
     /// <summary>Gets a value indicating whether keys, checks and indexes are removed while their columns change.</summary>
     internal bool LocksColumns { get; init; }
+
+    /// <summary>Gets a value indicating whether the type of a computed column follows from its formula, and its requirement belongs to the formula.</summary>
+    internal bool DerivesComputed { get; init; }
+
+    /// <summary>Gets a value indicating whether computed columns are removed while the type of the columns that they use changes.</summary>
+    internal bool LocksComputed { get; init; }
 
     /// <summary>Gets a value indicating whether checks, computed columns and index conditions are removed while their columns are renamed.</summary>
     internal bool LocksNames { get; init; }

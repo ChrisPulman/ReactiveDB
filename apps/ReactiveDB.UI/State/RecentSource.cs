@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using ReactiveDB.UI.State.Sources;
+
 namespace ReactiveDB.UI.State;
 
 /// <summary>A source that can be opened again. Passwords are never included.</summary>
@@ -30,7 +32,27 @@ internal sealed record RecentSource(string Adapter, string Location, int Port = 
 
     /// <summary>Gets the location with everything that tells two entries of the same server apart.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
-    internal string Place => IsServer ? $"{Location}:{Port}{Part(User)}{Part(Extra.Replace(";", ", ", StringComparison.Ordinal))}" : Location;
+    internal string Place => IsServer ? $"{Server}{Part(Settings)}" : Location;
+
+    /// <summary>Gets the title in a menu, which leaves out the middle of a long text. A server ends with its user, because the settings are often the same.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string Title => IsServer ? $"{Name}, {Server}{Part(RefusesChanges ? ReadOnly : string.Empty)}" : Name;
+
+    /// <summary>Gets what the title does not tell.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string Detail => IsServer ? Settings : Location;
+
+    /// <summary>Gets a value indicating whether this is a server connection that refuses changes.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    private bool RefusesChanges => Extra.Contains($"{ForeignSettings.ReadOnly}={bool.TrueString}", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Gets the address of a server with its user.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    private string Server => $"{Location}:{Port}{Part(User)}";
+
+    /// <summary>Gets the additional settings as a list.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    private string Settings => Extra.Replace(";", ", ", StringComparison.Ordinal);
 
     /// <summary>Gets the remark behind the name of a file.</summary>
     [System.Text.Json.Serialization.JsonIgnore]

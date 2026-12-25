@@ -12,6 +12,9 @@ internal static class SqlServerTypes
     /// <summary>Text type without a limit.</summary>
     internal const string Text = "nvarchar(max)";
 
+    /// <summary>Type of a column whose values have their own types.</summary>
+    internal const string Any = "sql_variant";
+
     /// <summary>Older type of dates with a time.</summary>
     internal const string DateTime = "datetime";
 
@@ -41,11 +44,11 @@ internal static class SqlServerTypes
         ["datetime2"] = "datetime2(7)",
         ["datetimeoffset"] = "datetimeoffset(7)",
         ["time"] = "time(7)",
-        ["timestamp"] = "rowversion",
+        ["timestamp"] = ColumnModel.RowVersion,
     }.ToFrozenDictionary();
 
     /// <summary>Types that have no equality or order.</summary>
-    private static readonly FrozenSet<string> Incomparable = FrozenSet.Create(StringComparer.Ordinal, ["text", "ntext", "xml", "json", "geography", "geometry"]);
+    private static readonly FrozenSet<string> Incomparable = FrozenSet.Create(StringComparer.Ordinal, ["text", "ntext", "image", "xml", "json", "geography", "geometry"]);
 
     /// <summary>Gets the common types, most useful first.</summary>
     internal static IReadOnlyList<string> Common { get; } =

@@ -32,7 +32,9 @@ internal static class MySqlDialect
             | DialectFeatures.Schemas
             | DialectFeatures.ReferenceActions
             | DialectFeatures.Identity
+            | DialectFeatures.IdentityChanges
             | DialectFeatures.ComputedColumns
+            | DialectFeatures.ComputedTypes
             | DialectFeatures.NamedChecks
             | DialectFeatures.QuotedNames
             | DialectFeatures.ColumnOrder

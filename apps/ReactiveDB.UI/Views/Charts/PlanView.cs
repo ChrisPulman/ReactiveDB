@@ -94,7 +94,7 @@ internal sealed class PlanView : DockPanel, IDisposable
     /// <returns>The view, which starts to ask the source.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static PlanView Create(AppShell shell, IDataSession session, string sql) =>
-        Create(shell, session, (isMeasured, token) => PlanReader.ReadAsync(session, sql, isMeasured, token), PlanReader.CanMeasure(session));
+        Create(shell, session, (isMeasured, token) => PlanReader.ReadAsync(session, sql, isMeasured, token), true);
 
     /// <summary>Creates the view of a plan that is not about a statement of the user.</summary>
     /// <param name="shell">Application.</param>

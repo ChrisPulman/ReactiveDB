@@ -70,11 +70,22 @@ internal static class ColumnFit
     /// <returns>A higher number for a better choice, or <see cref="None"/>.</returns>
     internal static int Score(GuideSource source, TableModel table, ColumnModel column, ColumnUse use)
     {
+        if (!IsUsable(source, column))
+        {
+            return None;
+        }
+
         var known = Known(source, table, column, use);
 
         // Sources do not always tell the type of a calculated column of a view. The user decides then.
         return known == None && column.Type.Length == 0 && use is < ColumnUse.Document or ColumnUse.Merit ? Possible : known;
     }
+
+    /// <summary>Reports whether the functions of the source accept the values of a column. Those of SQL Server refuse old types of text and types without an order.</summary>
+    /// <param name="source">Source.</param>
+    /// <param name="column">Column.</param>
+    /// <returns>Whether a task can use it.</returns>
+    internal static bool IsUsable(GuideSource source, ColumnModel column) => source.Flavor is not SqlFlavor.SqlServer || SqlServerTypes.IsComparable(column.Type);
 
     /// <summary>Tells what a table needs.</summary>
     /// <param name="use">Need.</param>
@@ -178,20 +189,22 @@ internal static class ColumnFit
     private static int Special(GuideSource source, ColumnModel column, ValueKind kind, ColumnUse use) => use switch
     {
         ColumnUse.Document => Document(source, kind, column.Name, column.Type.Equals("longtext", StringComparison.OrdinalIgnoreCase)),
-        ColumnUse.Shape => Shape(column.Type, true),
-        ColumnUse.Area => Shape(column.Type, HasWord(column.Name, ["area", "zone", "poly", "region", "bound", "district", "shape"])),
-        ColumnUse.Route => Shape(column.Type, HasWord(column.Name, ["line", "route", "path", "road", "track", "street", "river"])),
+        ColumnUse.Shape => Shape(source, column.Type, true),
+        ColumnUse.Area => Shape(source, column.Type, HasWord(column.Name, ["area", "zone", "poly", "region", "bound", "district", "shape"])),
+        ColumnUse.Route => Shape(source, column.Type, HasWord(column.Name, ["line", "route", "path", "road", "track", "street", "river"])),
         ColumnUse.Vector => IsVector(column.Type) ? Best : None,
         ColumnUse.Latitude => QuestionColumns.IsNumber(kind) && HasWord(column.Name, ["lat"]) ? Best : None,
         _ => QuestionColumns.IsNumber(kind) && HasWord(column.Name, ["lon", "lng"]) ? Best : None,
     };
 
-    /// <summary>Rates columns with shapes.</summary>
+    /// <summary>Rates columns with shapes. The tasks use the functions of ReactiveDB, which servers write in other ways.</summary>
+    /// <param name="source">Source.</param>
     /// <param name="type">Declared type.</param>
     /// <param name="preferred">Whether the column is preferred.</param>
     /// <returns>The rating.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static int Shape(string type, bool preferred) => type.StartsWith("GEOMETRY", StringComparison.OrdinalIgnoreCase) ? Prefer(preferred) : None;
+    private static int Shape(GuideSource source, string type, bool preferred) =>
+        source.Flavor is SqlFlavor.Native && type.StartsWith("GEOMETRY", StringComparison.OrdinalIgnoreCase) ? Prefer(preferred) : None;
 
     /// <summary>Rates columns that tell where a row is.</summary>
     /// <param name="source">Source.</param>

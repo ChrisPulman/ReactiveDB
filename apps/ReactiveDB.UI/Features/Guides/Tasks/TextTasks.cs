@@ -448,6 +448,7 @@ internal static class TextTasks
                 SELECT {stays}, trim(p.value){name}
                 FROM {from} AS t
                 CROSS APPLY OPENJSON(CONCAT('["', REPLACE(STRING_ESCAPE(t.{column}, 'json'), {escaped}, {next}), '"]')) AS p
+                WHERE t.{column} IS NOT NULL
                 """,
             SqlFlavor.MySql => $"""
                 SELECT {stays}, trim(p.part){name}

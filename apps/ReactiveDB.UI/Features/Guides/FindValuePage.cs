@@ -283,14 +283,15 @@ internal sealed class FindValuePage : IPage, IRowsOwner
         _matches.Clear();
         _summary.Text = $"Searching {_source.Session.Name} for {text}…";
         _answer.Wait(Name, "The search is running. The tables that contain the value appear in the list.");
+        var isRunning = true;
         var found = new Progress<ValueMatch>(match =>
         {
-            if (!_closing.IsCancellationRequested)
+            if (isRunning && !_closing.IsCancellationRequested)
             {
                 _matches.Add(match);
             }
         });
-        var (succeeded, count) = await _shell.Work.RunAsync(
+        var (succeeded, result) = await _shell.Work.RunAsync(
             new($"Searching {_source.Session.Name}"),
             async (progress, token) =>
             {
@@ -302,15 +303,17 @@ internal sealed class FindValuePage : IPage, IRowsOwner
                 catch (Exception) when (stopping.IsCancellationRequested)
                 {
                     // The page itself stopped the search, which is not an error.
-                    return 0;
+                    return (0, []);
                 }
             });
+        isRunning = false;
         if (_closing.IsCancellationRequested || _wanted is not null)
         {
             return;
         }
 
-        _summary.Text = succeeded && !stopping.IsCancellationRequested ? Outcome(text, count) : $"The search for {text} was stopped.";
+        AddMissing(succeeded ? result.Matches : []);
+        _summary.Text = succeeded && !stopping.IsCancellationRequested ? Outcome(text, result.Count) : $"The search for {text} was stopped.";
 
         // A table that was selected during the search keeps its rows.
         if (_list.SelectedIndex >= 0)
@@ -320,6 +323,19 @@ internal sealed class FindValuePage : IPage, IRowsOwner
 
         _answer.Wait(Name, _matches.Count == 0 ? "No rows to show." : "Select a table to see its rows.");
         _list.SelectedIndex = _matches.Count == 0 ? -1 : 0;
+    }
+
+    /// <summary>Lists the last tables, which can arrive with the end of the search before they reach the list.</summary>
+    /// <param name="matches">Tables with the value or a problem.</param>
+    private void AddMissing(List<ValueMatch> matches)
+    {
+        foreach (var match in matches)
+        {
+            if (!_matches.Contains(match))
+            {
+                _matches.Add(match);
+            }
+        }
     }
 
     /// <summary>Describes a finished search.</summary>
@@ -334,9 +350,10 @@ internal sealed class FindValuePage : IPage, IRowsOwner
             tables += match.Problem.Length == 0 ? 1 : 0;
         }
 
-        return tables == 0
-            ? $"{text} was not found in {StatusText.Count(count, "table")}."
-            : $"{text} was found in {tables:N0} of {StatusText.Count(count, "table")}.";
+        var failed = _matches.Count - tables;
+        var searched = StatusText.Count(count - failed, "table");
+        var note = failed == 0 ? string.Empty : $" {StatusText.Count(failed, "table")} could not be searched.";
+        return tables == 0 ? $"{text} was not found in {searched}.{note}" : $"{text} was found in {tables:N0} of {searched}.{note}";
     }
 
     /// <summary>Searches one table after the other, so that the source stays usable and little memory is needed.</summary>
@@ -344,10 +361,11 @@ internal sealed class FindValuePage : IPage, IRowsOwner
     /// <param name="progress">Receives the current table.</param>
     /// <param name="found">Receives the tables with the value.</param>
     /// <param name="cancellationToken">Stops the search.</param>
-    /// <returns>The number of searched tables.</returns>
-    private async Task<int> SearchTablesAsync(string text, IProgress<WorkProgress> progress, IProgress<ValueMatch> found, CancellationToken cancellationToken)
+    /// <returns>The number of searched tables, and those with the value or a problem.</returns>
+    private async Task<(int Count, List<ValueMatch> Matches)> SearchTablesAsync(string text, IProgress<WorkProgress> progress, IProgress<ValueMatch> found, CancellationToken cancellationToken)
     {
         var count = 0;
+        var matches = new List<ValueMatch>();
         var tables = await GuideTables.ReadAsync(_source.Session, cancellationToken).ConfigureAwait(false);
         foreach (var table in tables)
         {
@@ -370,13 +388,16 @@ internal sealed class FindValuePage : IPage, IRowsOwner
                 match = new(table, 0, [], string.Empty) { Problem = ErrorText.For(error) };
             }
 
-            if (match.Rows != 0 || match.Problem.Length != 0)
+            if (match.Rows == 0 && match.Problem.Length == 0)
             {
-                found.Report(match);
+                continue;
             }
+
+            matches.Add(match);
+            found.Report(match);
         }
 
-        return count;
+        return (count, matches);
     }
 
     /// <summary>Shows the rows of the selected table.</summary>

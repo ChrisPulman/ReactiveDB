@@ -4,7 +4,7 @@
 
 namespace ReactiveDB.UI.Data.Admin;
 
-/// <summary>Writes the statements for accounts and rights of PostgreSQL, MySQL and MariaDB.</summary>
+/// <summary>Writes the statements for accounts and rights of every server.</summary>
 internal static class AccessSql
 {
     /// <summary>Text shown instead of a password.</summary>
@@ -31,7 +31,7 @@ internal static class AccessSql
     /// <summary>Reports whether the statements suit a source.</summary>
     /// <param name="session">Source.</param>
     /// <returns>Whether accounts can be created and rights can be changed.</returns>
-    internal static bool Supports(ProviderSession session) => !session.IsReadOnly && (session.Provider == ProviderDialect.PostgreSql || session.Provider == ProviderDialect.MySql);
+    internal static bool Supports(ProviderSession session) => !session.IsReadOnly && session.Provider != ProviderDialect.Sqlite;
 
     /// <summary>Writes the statement that creates an account.</summary>
     /// <param name="session">Source.</param>
@@ -40,6 +40,11 @@ internal static class AccessSql
     /// <returns>The statement.</returns>
     internal static string Create(ProviderSession session, NewAccount account, bool isHidden)
     {
+        if (session.Provider == ProviderDialect.SqlServer)
+        {
+            return SqlServerAccess.Create(account, isHidden ? Hidden : account.Password);
+        }
+
         var password = session.Dialect.Literal(isHidden ? Hidden : account.Password);
         if (session.Provider == ProviderDialect.MySql)
         {
@@ -56,6 +61,11 @@ internal static class AccessSql
     /// <returns>The script.</returns>
     internal static string Grant(ProviderSession session, NewGrant grant)
     {
+        if (session.Provider == ProviderDialect.SqlServer)
+        {
+            return SqlServerAccess.Grant(grant, RightsOf(grant.Level));
+        }
+
         var account = $"{Account(session, grant.User)}{(grant.MayPassOn ? " WITH GRANT OPTION" : string.Empty)}";
         if (session.Provider == ProviderDialect.MySql)
         {
@@ -82,6 +92,11 @@ internal static class AccessSql
     /// <returns>The statement.</returns>
     internal static string Revoke(ProviderSession session, AdminRow row, string rights)
     {
+        if (session.Provider == ProviderDialect.SqlServer)
+        {
+            return SqlServerAccess.Revoke(row, rights);
+        }
+
         var (kind, name) = (row.Text(AdminNames.Kind), row.Text(AdminNames.Name));
         var account = Account(session, row.Text(AdminNames.User));
         if (session.Provider == ProviderDialect.MySql)

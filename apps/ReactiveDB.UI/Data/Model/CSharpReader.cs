@@ -29,7 +29,7 @@ internal static class CSharpReader
             var column = table.Columns[index];
             var (type, isMixed, hasMissing) = index < examined.Types.Length ? examined.Types[index] : default;
             var isKey = KeyContains(table, column.Name);
-            var isAutomatic = column.Computed is not null || PortableDefault.IsAutomatic(table, column);
+            var isAutomatic = column.IsWritten || PortableDefault.IsAutomatic(table, column);
             var clr = isMixed ? CSharpTypes.Any : CSharpTypes.NameOf(type ?? CSharpTypes.Of(session.Dialect, column.Type));
             columns[index] = new(column.Name, CSharpNames.Property(column.Name, used), clr, hasMissing || !(column.Required || isKey), isAutomatic);
         }

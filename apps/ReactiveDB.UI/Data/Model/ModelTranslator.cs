@@ -324,18 +324,23 @@ internal sealed class ModelTranslator
     /// <param name="expression">Expression of the source.</param>
     /// <returns>The expression, or null when it is not portable.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private string? Portable(TableModel table, string expression) => PortableSql.Convert(expression, word =>
+    private string? Portable(TableModel table, string expression)
     {
-        foreach (var column in table.Columns)
-        {
-            if (column.Name.Equals(word, StringComparison.OrdinalIgnoreCase))
-            {
-                return _target.Column(Name(column.Name));
-            }
-        }
+        return PortableSql.Convert(expression, Find, _target == SqlDialects.SqlServer);
 
-        return null;
-    });
+        string? Find(string word)
+        {
+            foreach (var column in table.Columns)
+            {
+                if (column.Name.Equals(word, StringComparison.OrdinalIgnoreCase))
+                {
+                    return _target.Column(Name(column.Name));
+                }
+            }
+
+            return null;
+        }
+    }
 
     /// <summary>Converts column names.</summary>
     /// <param name="columns">Names in the source.</param>

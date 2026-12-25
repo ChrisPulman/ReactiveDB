@@ -50,7 +50,7 @@ internal sealed class ProviderOutcomes(ProviderConnection connection, ProviderUn
             }
 
             await SkipAsync(reader).ConfigureAwait(false);
-            _counted = reader.Affected;
+            _counted = reader.Settled;
         }
         while (await reader.NextResultAsync().ConfigureAwait(false));
 
@@ -62,7 +62,8 @@ internal sealed class ProviderOutcomes(ProviderConnection connection, ProviderUn
     internal StatementResult? Rest()
     {
         var message = connection.Messages.Take();
-        return !_isReported || _pending > 0 || message is not null ? new(unit.Sql, null, _pending, message) : null;
+        var hasOutcome = !_isReported || _pending > 0;
+        return hasOutcome || message is not null ? new(unit.Sql, null, _pending, message) { IsNote = !hasOutcome } : null;
     }
 
     /// <summary>Receives the rest of a result, whose statement must complete.</summary>

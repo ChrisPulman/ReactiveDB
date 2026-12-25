@@ -170,9 +170,9 @@ internal sealed class ObjectPage : IPage
     private async Task RunAsync()
     {
         var routine = _routine!;
-        if (await RunForm.ShowAsync(_shell, _session, routine) is { } result && !_isClosed)
+        if (await RunForm.ShowAsync(_shell, _session, routine) is { } results && !_isClosed)
         {
-            _view.ShowResult(result);
+            _view.ShowResults(results);
         }
     }
 }

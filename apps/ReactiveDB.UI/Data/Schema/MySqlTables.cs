@@ -133,7 +133,7 @@ internal static class MySqlTables
         var method = string.IsNullOrWhiteSpace(index.Method) ? Rules.DefaultMethod : index.Method.Trim().ToUpperInvariant();
         var isSpecial = method is FullText or Spatial;
         var kind = isSpecial ? $"{method} " : string.Empty;
-        var parts = SqlList.Join(index.Parts, part => Part(table, index, part, isSpecial));
+        var parts = SqlList.Join(IndexOrder.Read(index), part => Part(table, index, part, isSpecial));
         var suffix = isSpecial || method == Rules.DefaultMethod ? string.Empty : $" USING {method}";
         return $"CREATE {(index.IsUnique ? "UNIQUE " : kind)}INDEX {Names.Name(index.Name)} ON {Names.Relation(table.Item)} ({parts}){suffix}";
     }

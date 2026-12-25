@@ -21,6 +21,21 @@ internal static class ServerErrors
     /// <summary>Number of the SQL Server error for a repeated key, whose message quotes the constraint.</summary>
     private const int SqlServerDuplicate = 2627;
 
+    /// <summary>Number of the SQL Server error for a repeated value of a unique index without a constraint.</summary>
+    private const int SqlServerDuplicateIndex = 2601;
+
+    /// <summary>First SQL Server number for text that is not XML.</summary>
+    private const int SqlServerXml = 9400;
+
+    /// <summary>First number after those for text that is not XML.</summary>
+    private const int SqlServerXmlEnd = 9500;
+
+    /// <summary>SQL Server number of a failure inside a routine, which includes the conversion of text to a shape or a path.</summary>
+    private const int SqlServerRoutine = 6522;
+
+    /// <summary>Part of a message about the types of SQL Server that are .NET classes.</summary>
+    private const string SqlServerTypeName = "Microsoft.SqlServer.Types";
+
     /// <summary>First number of errors that SQL Server triggers and procedures raise.</summary>
     private const int SqlServerUser = 50_000;
 
@@ -73,15 +88,20 @@ internal static class ServerErrors
     private static readonly FrozenDictionary<int, ServerFault> SqlServerFaults = new Dictionary<int, ServerFault>
     {
         [SqlServerDuplicate] = ServerFault.Duplicate,
-        [2601] = ServerFault.Duplicate,
+        [SqlServerDuplicateIndex] = ServerFault.Duplicate,
         [515] = ServerFault.Required,
         [2628] = ServerFault.TooLong,
         [8152] = ServerFault.TooLong,
         [8115] = ServerFault.OutOfRange,
         [220] = ServerFault.OutOfRange,
         [242] = ServerFault.OutOfRange,
+        [244] = ServerFault.OutOfRange,
+        [248] = ServerFault.OutOfRange,
+        [206] = ServerFault.Invalid,
+        [235] = ServerFault.Invalid,
         [241] = ServerFault.Invalid,
         [245] = ServerFault.Invalid,
+        [537] = ServerFault.Invalid,
         [8114] = ServerFault.Invalid,
         [8169] = ServerFault.Invalid,
     }.ToFrozenDictionary();
@@ -109,9 +129,7 @@ internal static class ServerErrors
         PostgresException server => PostgreSqlFaults.GetValueOrDefault(server.SqlState),
         MySqlException server => MySqlFaults.GetValueOrDefault(server.Number),
         SqliteException file => SqliteFaults.GetValueOrDefault(file.SqliteExtendedErrorCode),
-        SqlException { Number: SqlServerConflict } server => server.Message.Contains("CHECK constraint", StringComparison.Ordinal) ? ServerFault.Check : ServerFault.Reference,
-        SqlException { Number: >= SqlServerUser } => ServerFault.Other,
-        SqlException server => SqlServerFaults.GetValueOrDefault(server.Number),
+        SqlException server => Classify(server),
         FormatException or InvalidCastException or OverflowException => ServerFault.Invalid,
         _ => ServerFault.None,
     };
@@ -133,11 +151,23 @@ internal static class ServerErrors
             ServerFault.Reference => Reference(error, table, change),
             ServerFault.TooLong => ConstraintText.TooLong(column ?? LongColumn(table, change)),
             ServerFault.OutOfRange => ConstraintText.OutOfRange(column),
-            ServerFault.Invalid when column is not null => ConstraintText.Invalid(column),
+            ServerFault.Invalid when column is not null => ConstraintText.Invalid(column, Detail(error)),
             _ => (error.Message, column),
         };
         return new(message, error) { Index = change?.Index ?? -1, Column = rejected };
     }
+
+    /// <summary>Classifies an error of SQL Server.</summary>
+    /// <param name="error">Error.</param>
+    /// <returns>The kind, or <see cref="ServerFault.None"/>.</returns>
+    private static ServerFault Classify(SqlException error) => error.Number switch
+    {
+        SqlServerConflict => error.Message.Contains("CHECK constraint", StringComparison.Ordinal) ? ServerFault.Check : ServerFault.Reference,
+        SqlServerRoutine => error.Message.Contains(SqlServerTypeName, StringComparison.Ordinal) ? ServerFault.Invalid : ServerFault.None,
+        >= SqlServerXml and < SqlServerXmlEnd => ServerFault.Invalid,
+        >= SqlServerUser => ServerFault.Other,
+        var number => SqlServerFaults.GetValueOrDefault(number),
+    };
 
     /// <summary>Explains a violated reference between tables.</summary>
     /// <param name="error">Error.</param>
@@ -217,7 +247,24 @@ internal static class ServerErrors
         }
 
         // MySQL names an unnamed unique constraint after its first column.
-        return table.Column(constraint) is null ? [] : [constraint];
+        return IndexColumns(table, constraint) ?? (table.Column(constraint) is null ? [] : [constraint]);
+    }
+
+    /// <summary>Finds the columns of a unique index.</summary>
+    /// <param name="table">Table.</param>
+    /// <param name="name">Name of the index.</param>
+    /// <returns>Columns, or null when there is no such index or when it contains expressions.</returns>
+    private static IReadOnlyList<string>? IndexColumns(TableModel table, string name)
+    {
+        foreach (var index in table.Indexes)
+        {
+            if (index.IsUnique && index.Name == name && Array.TrueForAll([.. index.Parts], part => table.Column(part) is not null))
+            {
+                return index.Parts;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Finds the name of a violated constraint.</summary>
@@ -228,6 +275,7 @@ internal static class ServerErrors
         PostgresException server => server.ConstraintName,
         MySqlException { Number: MySqlDuplicate } => AfterLast(error.Message, '\'') is { } key ? key[(key.LastIndexOf('.') + 1)..] : null,
         MySqlException { Number: not MySqlCheck } => After(error.Message, "CONSTRAINT `", '`'),
+        SqlException { Number: SqlServerDuplicateIndex } => After(error.Message, "unique index '", '\''),
         SqlException { Number: not SqlServerDuplicate } => After(error.Message, "constraint \"", '"'),
         MySqlException or SqlException => After(error.Message, "'", '\''),
         SqliteException => After(error.Message, "constraint failed: ", '\''),
@@ -277,9 +325,29 @@ internal static class ServerErrors
     private static string? NamedValue(Exception error, TableModel table, PlannedChange? change)
     {
         var values = change?.Values ?? [];
-        var found = values.Length == 1 ? values : Array.FindAll(values, value => value.Value is string text && error.Message.Contains($"\"{text}\"", StringComparison.Ordinal));
+        var found = values.Length == 1 ? values : Array.FindAll(values, value => value.Value is string text && IsNamed(error, text, table.Columns[value.Column].Type));
         return found is [var single] ? table.Columns[single.Column].Name : null;
     }
+
+    /// <summary>Reports whether a message repeats a value. SQL Server names only the type when it cannot read a shape or a document.</summary>
+    /// <param name="error">Error.</param>
+    /// <param name="text">Value.</param>
+    /// <param name="type">Declared type of the column.</param>
+    /// <returns>Whether the message can be about the value.</returns>
+    private static bool IsNamed(Exception error, string text, string type) => error switch
+    {
+        SqlException { Number: SqlServerRoutine } => error.Message.Contains($"\"{type}\"", StringComparison.OrdinalIgnoreCase),
+        SqlException { Number: >= SqlServerXml and < SqlServerXmlEnd } => type.StartsWith("xml", StringComparison.OrdinalIgnoreCase),
+        SqlException => error.Message.Contains($"'{text}'", StringComparison.Ordinal),
+        _ => error.Message.Contains($"\"{text}\"", StringComparison.Ordinal),
+    };
+
+    /// <summary>Finds what is wrong with a value of a type that is a .NET class of SQL Server.</summary>
+    /// <param name="error">Error.</param>
+    /// <returns>The sentence after its number, or null when the message has none.</returns>
+    private static string? Detail(Exception error) => error is SqlException { Number: SqlServerRoutine } && After(error.Message, "Exception: ", '\n') is { } detail
+        ? detail[(detail.IndexOf(": ", StringComparison.Ordinal) + ": ".Length)..].Trim()
+        : null;
 
     /// <summary>Extracts the text between a marker and a closing character.</summary>
     /// <param name="message">Message.</param>

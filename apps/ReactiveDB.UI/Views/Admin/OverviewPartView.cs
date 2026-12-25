@@ -27,8 +27,14 @@ internal sealed class OverviewPartView : UserControl
     /// <summary>Space that a character of a title needs.</summary>
     private const double CharacterWidth = 8;
 
-    /// <summary>Longest text that is certain to fit into a column.</summary>
-    private const int ShortText = 12;
+    /// <summary>Space that a character of a short text needs, which is often in capitals.</summary>
+    private const double CapitalWidth = 10;
+
+    /// <summary>Longest text that a column always has room for, such as ONLINE. Longer ones can be cut off.</summary>
+    private const int ShortText = 8;
+
+    /// <summary>Space that the columns of the small list share in a part that is beside another one. Columns that do not fit are only in the complete list.</summary>
+    private const double ListWidth = 460;
 
     /// <summary>Space between facts.</summary>
     private const double FactGap = 22;
@@ -203,6 +209,49 @@ internal sealed class OverviewPartView : UserControl
         return table.IsNumeric(column) ? GridLength.Auto : GridLength.Star;
     }
 
+    /// <summary>Counts the columns that have room, so that the names stay readable.</summary>
+    /// <param name="table">List.</param>
+    /// <returns>Number of the first columns that are shown.</returns>
+    private static int CountOf(AdminTable table)
+    {
+        var width = 0D;
+        for (var column = 0; column < Math.Min(MaximumColumns, table.Columns.Count); column++)
+        {
+            width += MinimumOf(table, column);
+            if (width > ListWidth)
+            {
+                return column;
+            }
+        }
+
+        return Math.Min(MaximumColumns, table.Columns.Count);
+    }
+
+    /// <summary>Reserves space for the title of a column and its short texts. Long names are cut off.</summary>
+    /// <param name="table">List.</param>
+    /// <param name="column">Column.</param>
+    /// <returns>The smallest width.</returns>
+    private static double MinimumOf(AdminTable table, int column)
+    {
+        var isPlain = column == 0 || table.IsNumeric(column);
+        var width = table.Columns[column].Title.Length * CharacterWidth;
+        for (var index = 0; index < Math.Min(MaximumRows, table.Rows.Length); index++)
+        {
+            var length = TextOf(table.Row(index), column).Length;
+            var shown = column == 0 ? Math.Min(length, ShortText) : length;
+            width = shown > ShortText ? width : Math.Max(width, shown * (isPlain ? CharacterWidth : CapitalWidth));
+        }
+
+        return width + CellMargin.Right;
+    }
+
+    /// <summary>Formats a value.</summary>
+    /// <param name="row">Row.</param>
+    /// <param name="column">Column.</param>
+    /// <returns>Its text, which is empty without a value.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string TextOf(AdminRow row, int column) => AdminText.Format(column < row.Values.Length ? row.Values[column] : null, row.Table.Columns[column].Format);
+
     /// <summary>Shows content.</summary>
     /// <param name="content">Content.</param>
     private void Show(OverviewContent content)
@@ -280,15 +329,13 @@ internal sealed class OverviewPartView : UserControl
     /// <returns>The list.</returns>
     private Grid CreateTable(AdminTable table)
     {
-        var columns = Math.Min(MaximumColumns, table.Columns.Count);
+        var columns = CountOf(table);
         var grid = new Grid();
         grid.RowDefinitions.Add(new(GridLength.Auto));
         for (var column = 0; column < columns; column++)
         {
             var title = Build.Label(table.Columns[column].Title, Palette.Muted);
-
-            // The name gives way to the other titles, because it is wide enough in most sources.
-            grid.ColumnDefinitions.Add(new(WidthOf(table, column)) { MinWidth = column == 0 ? 0 : (table.Columns[column].Title.Length * CharacterWidth) + CellMargin.Right });
+            grid.ColumnDefinitions.Add(new(WidthOf(table, column)) { MinWidth = MinimumOf(table, column) });
             title.Margin = CellMargin;
             title.HorizontalAlignment = AlignmentOf(table, column);
             ToolTip.SetTip(title, title.Text);
@@ -314,7 +361,7 @@ internal sealed class OverviewPartView : UserControl
     /// <returns>A link in the first column, otherwise text.</returns>
     private Control CreateCell(AdminRow row, int column)
     {
-        var text = AdminText.Format(column < row.Values.Length ? row.Values[column] : null, row.Table.Columns[column].Format);
+        var text = TextOf(row, column);
         if (column != 0 || _part.Open is not { } open || !open.IsReady(row))
         {
             var label = Build.Label(text);

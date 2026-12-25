@@ -136,7 +136,10 @@ internal sealed record DropPlan(IReadOnlyList<DesignStep> Steps, string Text, st
         var text = tables + views == 0
             ? $"{item.Name} has no tables or views."
             : $"{item.Name} has {Counts.Of(tables, "table")} with {content} and {Counts.Of(views, "view")}. All of them are deleted for good.";
-        return new([session.Dialect.Drop(item)], text, string.Empty, tables != 0);
+        var steps = session.Dialect == SqlDialects.SqlServer
+            ? await SchemaRemoval.WriteAsync(session, item, cancellationToken).ConfigureAwait(false)
+            : [session.Dialect.Drop(item)];
+        return new(steps, text, string.Empty, tables != 0);
     }
 
     /// <summary>Plans the end of a part of a table.</summary>
@@ -149,7 +152,7 @@ internal sealed record DropPlan(IReadOnlyList<DesignStep> Steps, string Text, st
     {
         var owner = new CatalogItem(CatalogKind.Table, item.Owner!, item.Schema, null, item.Database);
         var table = await session.DescribeAsync(owner, cancellationToken).ConfigureAwait(false);
-        var steps = DesignSteps.Write(session.Dialect, table, PartEdits.Remove(table, PartEdits.Locate(table, item)), []);
+        var steps = DesignSteps.Write(session.Dialect, table, PartEdits.Remove(table, PartEdits.Locate(table, item), session.Dialect), []);
         if (item.Kind is CatalogKind.Column)
         {
             table = await RowTotal.ReadAsync(session, table, cancellationToken).ConfigureAwait(false);

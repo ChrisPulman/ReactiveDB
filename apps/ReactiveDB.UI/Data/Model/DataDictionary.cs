@@ -282,7 +282,7 @@ internal sealed class DataDictionary(ModelContents contents, IReadOnlyDictionary
         foreach (var index in table.Indexes)
         {
             var filter = index.Filter is null ? string.Empty : $" where {index.Filter}";
-            rows.Add([new(index.IsUnique ? "Unique index" : "Index"), new(index.Name), new($"{string.Join(", ", index.Parts)}{filter}", IsCode: true)]);
+            rows.Add([new(index.IsUnique ? "Unique index" : "Index"), new(index.Name), new($"{string.Join(", ", IndexOrder.Read(index))}{filter}", IsCode: true)]);
         }
 
         foreach (var trigger in table.Triggers)

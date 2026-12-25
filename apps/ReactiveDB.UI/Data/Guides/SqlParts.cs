@@ -116,7 +116,7 @@ internal sealed class SqlParts(SqlFlavor flavor, ISqlDialect dialect)
     {
         SqlFlavor.MySql => $"CAST({value} AS CHAR)",
         SqlFlavor.Sqlite or SqlFlavor.PostgreSql => $"CAST({value} AS TEXT)",
-        SqlFlavor.SqlServer => $"CAST({value} AS nvarchar(4000))",
+        SqlFlavor.SqlServer => $"CAST({value} AS nvarchar(max))",
         _ => $"CAST({value} AS VARCHAR)",
     };
 

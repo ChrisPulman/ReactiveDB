@@ -31,6 +31,9 @@ internal sealed class ServerTableWriter
     /// <summary>Whether an affected row count can include rows that triggers change.</summary>
     private readonly bool _countsTriggers;
 
+    /// <summary>Change that runs now, or null while several run together.</summary>
+    private PlannedChange? _current;
+
     /// <summary>Initializes a new instance of the <see cref="ServerTableWriter"/> class.</summary>
     /// <param name="session">Transaction.</param>
     /// <param name="provider">Relational adapter.</param>
@@ -130,8 +133,14 @@ internal sealed class ServerTableWriter
         }
         catch (AggregateException broken)
         {
-            // The source ended the transaction itself, for example to resolve a deadlock.
-            ExceptionDispatchInfo.Throw(broken.InnerExceptions[0]);
+            // The source ended the transaction itself, for example to resolve a deadlock. SQL Server also does so when it cannot convert a value.
+            var error = broken.InnerExceptions[0];
+            if (_current is { } change && ServerErrors.Classify(error) is var fault and not ServerFault.None)
+            {
+                throw ServerErrors.Explain(error, fault, _plan.Table, change);
+            }
+
+            ExceptionDispatchInfo.Throw(error);
             return broken;
         }
         catch (Exception error) when (error is RowChangeException || ServerErrors.Classify(error) is not ServerFault.None)
@@ -149,6 +158,7 @@ internal sealed class ServerTableWriter
     {
         foreach (var group in _plan.Deletes.Chunk(ServerStatements.GroupSize))
         {
+            _current = group is [var single] ? single : null;
             var statement = _statements.Delete(Array.ConvertAll(group, static change => change.Key));
             Verify(await session.ExecuteAsync(statement.Configure, null, cancellationToken).ConfigureAwait(false), group.Length, group[0]);
         }
@@ -231,6 +241,7 @@ internal sealed class ServerTableWriter
     /// <returns>Completion of the statement.</returns>
     private async Task RunAsync(RelationalSession session, PlannedChange change, CancellationToken cancellationToken)
     {
+        _current = change;
         if (_inserts.TryGetValue(change.Index, out var insert))
         {
             InsertedKeys[insert] = await InsertAsync(session, change, cancellationToken).ConfigureAwait(false);

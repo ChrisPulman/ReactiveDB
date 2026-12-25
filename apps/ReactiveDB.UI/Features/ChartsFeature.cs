@@ -10,6 +10,7 @@ using ReactiveDB.UI.Features.Charts;
 using ReactiveDB.UI.Features.Queries;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State.Charts;
+using ReactiveDB.UI.State.Code;
 using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.Charts;
 
@@ -37,9 +38,12 @@ internal static class ChartsFeature
         var memory = new ChartMemory();
         shell.ResultPanes.Add(new(ChartTitle, HasValues, context => ChartPane.Create(shell, context, memory)));
         shell.ResultPanes.Add(new(SummaryTitle, HasValues, context => Summarize(shell, context)));
-        shell.ResultPanes.Add(new(PlanTitle, static context => PlanReader.Applies(context.Session, context.Sql), context => PlanView.Create(shell, context.Session, context.Sql)));
+        shell.ResultPanes.Add(new(
+            PlanTitle,
+            static context => PlanReader.Applies(context.Session, context.Sql),
+            context => PlanView.Create(shell, context.Session, CodeValues.Write(context.Session, context.Sql, context.Parameters))));
         shell.Commands.Register(
-            new AppCommand("explain", "Explain the query", CommandGroup.Analyze, static target => PlanPage.Open(target.Shell, target.Page!.Session!, target.Page, Statement(target)!))
+            new AppCommand("explain", "Explain the query", CommandGroup.Analyze, ExplainAsync)
             {
                 Tip = "Show how the source answers the query at the cursor, with warnings and advice",
                 Gesture = new(Key.X, KeyModifiers.Control | KeyModifiers.Shift),
@@ -55,6 +59,19 @@ internal static class ChartsFeature
                 Places = CommandPlaces.RelationMenu,
             });
         shell.TableSections.Add(new(SectionIds.Profile, "Profile", ProfileOrder, static target => target is { Relation: not null, Session: not LinkSession }, ProfileSection.Create));
+    }
+
+    /// <summary>Opens the plan of the statement on the current page. A plan needs the values of its parameters.</summary>
+    /// <param name="target">Current page.</param>
+    /// <returns>Completion when the page is open or the user canceled.</returns>
+    private static async Task ExplainAsync(CommandTarget target)
+    {
+        var (page, session) = (target.Page!, target.Page!.Session!);
+        var sql = page is QueryPage editor ? await editor.Query.BindAsync() : CodeValues.Write(session, target.Offer!.Sql, target.Offer.Parameters);
+        if (sql is not null)
+        {
+            _ = PlanPage.Open(target.Shell, session, page, sql);
+        }
     }
 
     /// <summary>Finds the statement to explain.</summary>

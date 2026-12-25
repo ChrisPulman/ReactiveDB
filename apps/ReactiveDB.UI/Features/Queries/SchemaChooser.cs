@@ -29,17 +29,23 @@ internal sealed class SchemaChooser(QueryView view)
     /// <summary>Whether the input only shows what is selected already.</summary>
     private bool _isFollowing;
 
-    /// <summary>Adds the input to an editor whose source keeps a schema for each connection.</summary>
+    /// <summary>Adds the input to an editor whose source keeps a schema for each connection. An editor of another server only learns the schema of the account.</summary>
     /// <param name="view">Editor.</param>
     /// <returns>The input, or null.</returns>
     internal static SchemaChooser? Add(QueryView view)
     {
-        if (!EditorScope.IsSupported(view.Editor.Syntax.Language) || view.Session is FileSession)
+        if (view.Session is FileSession)
         {
             return null;
         }
 
         var chooser = new SchemaChooser(view);
+        if (!EditorScope.IsSupported(view.Editor.Syntax.Language))
+        {
+            chooser.LearnAsync().Watch();
+            return null;
+        }
+
         AutomationProperties.SetName(chooser._input, "Schema");
         ToolTip.SetTip(chooser._input, "Names without a schema are searched here by this editor");
         chooser._input.SelectionChanged += (_, _) => chooser.UseAsync().Watch();
@@ -118,6 +124,10 @@ internal sealed class SchemaChooser(QueryView view)
         var answer = await view.AskAsync(sql, true);
         return answer.Problem is null ? answer.Value as string : view.Schema;
     }
+
+    /// <summary>Keeps the schema that belongs to the account, which no statement of an editor changes.</summary>
+    /// <returns>Completion of the change.</returns>
+    private async Task LearnAsync() => view.Schema = await DefaultAsync();
 
     /// <summary>Reads the schema in which a new connection searches names.</summary>
     /// <returns>Its name, or null when it is not known.</returns>

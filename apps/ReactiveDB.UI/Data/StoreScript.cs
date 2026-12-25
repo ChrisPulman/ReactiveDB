@@ -45,6 +45,9 @@ internal sealed class StoreScript(ProviderDialect dialect, StoreRequest request,
     /// <summary>Gets the quoted destination columns.</summary>
     internal string Columns { get; } = string.Join(Separator, Array.ConvertAll([.. request.Columns], column => dialect.Quote(column.Name)));
 
+    /// <summary>Gets the declared types of the destination columns, which are empty when the values decide.</summary>
+    internal string[] DeclaredTypes => Array.ConvertAll(_columns, static column => column.Type);
+
     /// <summary>Gets the names of columns whose missing values the source assigns.</summary>
     internal string[] Identities => Array.ConvertAll(Array.FindAll(_columns, static column => column.IsIdentity), static column => column.Name);
 

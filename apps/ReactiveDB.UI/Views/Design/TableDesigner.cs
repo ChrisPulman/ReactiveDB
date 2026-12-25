@@ -200,7 +200,7 @@ internal sealed class TableDesigner : UserControl
     internal void Remove(DesignLine line)
     {
         var index = line.Index;
-        Design.Edit(null, table => PartEdits.Remove(table, line));
+        Design.Edit(null, table => PartEdits.Remove(table, line, Design.Dialect));
         Focus(line with { Index = Math.Min(index, DesignLine.Count(Design, line.Part) - 1) });
     }
 

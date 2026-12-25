@@ -38,10 +38,20 @@ internal static class ColumnDefaults
     /// <returns>A plain number for a column of numbers, a plain text for a column of text that can have a default, or null.</returns>
     internal static string? Portable(string? value, string type, ProviderDialect? provider)
     {
-        // PostgreSQL repeats the type behind every text.
-        var cast = value?.LastIndexOf("'::", StringComparison.Ordinal) ?? -1;
-        var text = cast < 0 ? value : value![..(cast + 1)];
-        return text is not null && SqlDefault.IsConstant(text) && IsKept(text, type, provider) ? text : null;
+        // SQL Server puts every default in parentheses, and PostgreSQL repeats the type behind every text.
+        if (SqlExpression.Unwrap(value) is not { } text)
+        {
+            return null;
+        }
+
+        var cast = text.LastIndexOf("'::", StringComparison.Ordinal);
+        text = SqlDefault.WithoutNational(cast < 0 ? text : text[..(cast + 1)]);
+        if (!SqlDefault.IsConstant(text) || !IsKept(text, type, provider))
+        {
+            return null;
+        }
+
+        return provider == ProviderDialect.SqlServer && !System.Text.Ascii.IsValid(text) ? $"N{text}" : text;
     }
 
     /// <summary>Creates sequences that continue after the stored rows of a ReactiveDB table, which has no identity columns.</summary>

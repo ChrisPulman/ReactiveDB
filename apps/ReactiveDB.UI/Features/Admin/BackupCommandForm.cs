@@ -29,6 +29,9 @@ internal static class BackupCommandForm
     /// <summary>Field of the file.</summary>
     private const string FileField = "file";
 
+    /// <summary>Editions of SQL Server that cannot compress backups.</summary>
+    private static readonly string[] PlainEditions = ["Express", "Web"];
+
     /// <summary>Asks what to back up and shows the command.</summary>
     /// <param name="target">Server.</param>
     /// <returns>Completion of the dialog.</returns>
@@ -43,13 +46,48 @@ internal static class BackupCommandForm
         }
 
         var facts = server!.Row(0);
+        var spec = new FormSpec($"Back up {session.Name}", "Show command", Fields(session, facts.Text(AdminNames.Database)))
+        {
+            Text = isSqlServer
+                ? "The server writes the backup to its own disk. The statement opens in an editor, so that you can read it before it runs."
+                : "A complete backup of a server needs the tool that belongs to it. This prepares the command, which you run in a terminal.",
+        };
+        if (await FormDialog.ShowAsync(shell, spec) is not { } values)
+        {
+            return;
+        }
+
+        var request = new BackupRequest(values.Text(DatabaseField), values.Text(FileField), isSqlServer || values.Flag(RowsField), values.Flag(TextField))
+        {
+            IsCompressed = Array.TrueForAll(PlainEditions, name => !facts.Text("Edition").StartsWith(name, StringComparison.Ordinal)),
+        };
+        if (!isSqlServer)
+        {
+            await ShowCommandAsync(shell, session, UserOf(session, facts.Text("Connected as")), request);
+            return;
+        }
+
+        var (isRead, copy) = await shell.Work.RunAsync($"Reading the files of {request.Database}", token => BackupCommands.WriteCopyAsync(session, request, token));
+        if (isRead)
+        {
+            shell.OpenEditor!(session, ScriptOf(session, request, copy!), $"Back up {request.Database}");
+        }
+    }
+
+    /// <summary>Creates the questions.</summary>
+    /// <param name="session">Server.</param>
+    /// <param name="database">Open database.</param>
+    /// <returns>The fields.</returns>
+    private static List<FormField> Fields(ProviderSession session, string database)
+    {
+        var isSqlServer = session.Provider == ProviderDialect.SqlServer;
         var time = TimeProvider.System.GetLocalNow();
         List<FormField> fields =
         [
             FormField.EditableChoice(DatabaseField, "Database") with
             {
                 IsRequired = true,
-                Default = facts.Text(AdminNames.Database),
+                Default = database,
                 Load = async (_, token) => (await session.DatabasesAsync(token).ConfigureAwait(false)).ConvertAll(static name => new FormChoice(name)),
             },
         ];
@@ -72,19 +110,7 @@ internal static class BackupCommandForm
             IsRequired = true,
             Suggest = values => $"{BackupFiles.Suggest(values.Text(DatabaseField), time)}{BackupCommands.ExtensionOf(session, values.Flag(TextField))}",
         });
-        var spec = new FormSpec($"Back up {session.Name}", "Show command", fields)
-        {
-            Text = isSqlServer
-                ? "The server writes the backup to its own disk. The statement opens in an editor, so that you can read it before it runs."
-                : "A complete backup of a server needs the tool that belongs to it. This prepares the command, which you run in a terminal.",
-        };
-        if (await FormDialog.ShowAsync(shell, spec) is not { } values)
-        {
-            return;
-        }
-
-        var request = new BackupRequest(values.Text(DatabaseField), values.Text(FileField), isSqlServer || values.Flag(RowsField), values.Flag(TextField));
-        await ShowCommandAsync(shell, session, UserOf(session, facts.Text("Connected as")), request);
+        return fields;
     }
 
     /// <summary>Finds the name that the tools need. MySQL and MariaDB add the computer to it.</summary>
@@ -93,6 +119,23 @@ internal static class BackupCommandForm
     /// <returns>The name.</returns>
     private static string UserOf(ProviderSession session, string account) =>
         session.Provider == ProviderDialect.MySql && account.LastIndexOf('@') is >= 0 and var at ? account[..at] : account;
+
+    /// <summary>Writes the script that backs up a SQL Server database. Running all of it restores nothing.</summary>
+    /// <param name="session">Server.</param>
+    /// <param name="request">What to back up.</param>
+    /// <param name="copy">Statement that restores the backup.</param>
+    /// <returns>The script.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string ScriptOf(ProviderSession session, BackupRequest request, string copy) => string.Join(
+        Environment.NewLine,
+        BackupCommands.Write(session, string.Empty, request),
+        string.Empty,
+        "-- Check the finished backup",
+        BackupCommands.WriteRestore(session, string.Empty, request),
+        string.Empty,
+        $"/* Restore it as another database. Write the name of that database in place of {BackupCommands.NewDatabase}, and run this without the signs around it",
+        copy,
+        "*/");
 
     /// <summary>Shows a prepared command.</summary>
     /// <param name="shell">Application.</param>
@@ -104,11 +147,6 @@ internal static class BackupCommandForm
     {
         var command = BackupCommands.Write(session, user, request);
         var restore = BackupCommands.WriteRestore(session, user, request);
-        if (session.Provider == ProviderDialect.SqlServer)
-        {
-            shell.OpenEditor!(session, $"{command}{Environment.NewLine}{Environment.NewLine}-- Check the finished backup{Environment.NewLine}{restore}", $"Back up {request.Database}");
-            return;
-        }
 
         // PowerShell is the usual terminal of Windows and refuses the sign with which the other shells read a file.
         var isWindows = OperatingSystem.IsWindows() && session.Provider == ProviderDialect.MySql;

@@ -3,65 +3,88 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Globalization;
+using ReactiveDB.UI.Data.Schema;
 
 namespace ReactiveDB.UI.Data.Charts.Plans;
 
-/// <summary>Reads the rows that SQL Server returns with SHOWPLAN_ALL.</summary>
+/// <summary>Reads the rows that SQL Server returns with SHOWPLAN_ALL or STATISTICS PROFILE.</summary>
 internal static class SqlServerPlan
 {
     /// <summary>Reads a plan.</summary>
     /// <param name="columns">Column names.</param>
     /// <param name="rows">Steps.</param>
+    /// <param name="counters">Measured numbers by the identifier of the step, or null when the query did not run.</param>
     /// <returns>The plan.</returns>
-    internal static PlanResult Read(string[] columns, IReadOnlyList<object?[]> rows)
+    internal static PlanResult Read(string[] columns, IReadOnlyList<object?[]> rows, IReadOnlyDictionary<long, SqlServerCounter>? counters = null)
     {
         var (id, parent, text) = (Array.IndexOf(columns, "NodeId"), Array.IndexOf(columns, "Parent"), Array.IndexOf(columns, "StmtText"));
         var (operation, argument, estimate) = (Array.IndexOf(columns, "PhysicalOp"), Array.IndexOf(columns, "Argument"), Array.IndexOf(columns, "EstimateRows"));
-        var steps = new List<(long Id, long Parent, PlanNode Node)>();
+        var steps = new List<(long Id, long Parent, PlanNode Node, double? Own)>();
         foreach (var row in rows)
         {
-            if (row[operation] is string name)
+            if (row[operation] is not string name)
             {
-                steps.Add((Whole(row[id]), Whole(row[parent]), Node(name, row[argument] as string ?? string.Empty, row[estimate])));
+                continue;
             }
+
+            var step = Node(name, row[argument] as string ?? string.Empty, row[estimate]);
+            var counter = counters?.GetValueOrDefault(Whole(row[id])) is { } known && known.Operation == name ? known : null;
+            steps.Add((Whole(row[id]), Whole(row[parent]), WithCounter(step, counter), counter is { IsOwnTime: true } ? counter.Milliseconds : null));
         }
 
-        var known = new HashSet<long>();
-        foreach (var step in steps)
-        {
-            _ = known.Add(step.Id);
-        }
-
-        var lines = new List<string?>(rows.Count);
-        foreach (var row in rows)
-        {
-            lines.Add(row[text] as string);
-        }
-
+        HashSet<long> numbers = [.. steps.ConvertAll(static step => step.Id)];
+        var lines = SqlList.Map(rows, row => row[text] as string);
         var nodes = new List<PlanNode>();
         foreach (var step in steps)
         {
-            if (!known.Contains(step.Parent))
+            if (!numbers.Contains(step.Parent))
             {
-                nodes.Add(step.Node with { Children = Children(steps, step.Id) });
+                nodes.Add(WithInputs(step.Node, step.Own, Children(steps, step.Id)));
             }
         }
 
         return new(nodes, string.Join('\n', lines));
     }
 
+    /// <summary>Adds the measured numbers of a step.</summary>
+    /// <param name="step">Step.</param>
+    /// <param name="counter">Numbers, or null when the query did not run.</param>
+    /// <returns>The step.</returns>
+    private static PlanNode WithCounter(PlanNode step, SqlServerCounter? counter) => counter is null
+        ? step
+        : step with { Returned = counter.Rows, Read = counter.Read, Loops = Math.Max(1, counter.Loops), Milliseconds = counter.IsOwnTime ? null : counter.Milliseconds };
+
+    /// <summary>Adds the inputs of a step.</summary>
+    /// <param name="node">Step.</param>
+    /// <param name="own">Time without the inputs, or null when the server measured another one.</param>
+    /// <param name="inputs">Inputs.</param>
+    /// <returns>The step. When the server measured no time that contains the inputs, their time is added.</returns>
+    private static PlanNode WithInputs(PlanNode node, double? own, List<PlanNode> inputs)
+    {
+        var time = node.Milliseconds ?? own;
+        if (node.Milliseconds is null)
+        {
+            foreach (var input in inputs)
+            {
+                time = input.Milliseconds is { } part ? (time ?? 0) + part : time;
+            }
+        }
+
+        return node with { Children = inputs, Milliseconds = time };
+    }
+
     /// <summary>Creates the inputs of a step.</summary>
     /// <param name="steps">All steps.</param>
     /// <param name="parent">Identifier of the step.</param>
     /// <returns>The inputs.</returns>
-    private static List<PlanNode> Children(List<(long Id, long Parent, PlanNode Node)> steps, long parent)
+    private static List<PlanNode> Children(List<(long Id, long Parent, PlanNode Node, double? Own)> steps, long parent)
     {
         var nodes = new List<PlanNode>();
         foreach (var step in steps)
         {
             if (step.Parent == parent && step.Id != parent)
             {
-                nodes.Add(step.Node with { Children = Children(steps, step.Id) });
+                nodes.Add(WithInputs(step.Node, step.Own, Children(steps, step.Id)));
             }
         }
 
@@ -117,16 +140,31 @@ internal static class SqlServerPlan
         }
 
         var text = argument[(position + start.Length)..];
-        var end = text.IndexOf(')', StringComparison.Ordinal);
-        text = end < 0 ? text : text[..end];
-        var alias = text.IndexOf(" AS ", StringComparison.Ordinal);
-        if (alias >= 0)
+        var names = new List<string>();
+        foreach (var token in StoredToken.Read(text))
         {
-            return text[(alias + " AS ".Length)..].Trim('[', ']');
+            if (token.IsSymbol(StoredToken.Close))
+            {
+                text = text[..token.Start];
+                break;
+            }
+
+            if (token.Is("AS"))
+            {
+                names.Clear();
+            }
+            else if (token.Kind is StoredTokenKind.Quoted)
+            {
+                names.Add(token.Text);
+            }
         }
 
-        var parts = text.Split("].[");
-        return parts.Length > tablePart ? parts[tablePart].Trim('[', ']') : text;
+        // An alias is the only name after AS.
+        return names switch
+        {
+            [var alias] => alias,
+            _ => names.Count > tablePart ? names[tablePart] : text,
+        };
     }
 
     /// <summary>Reads an identifier.</summary>

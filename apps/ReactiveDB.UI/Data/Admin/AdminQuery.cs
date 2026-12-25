@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using ReactiveDB.UI.Data.Schema;
+
 namespace ReactiveDB.UI.Data.Admin;
 
 /// <summary>A fixed query that fills an administration list.</summary>
@@ -27,7 +29,8 @@ internal sealed record AdminQuery(string Sql, params AdminColumn[] Columns)
             throw new NotSupportedException(Requirement);
         }
 
-        return await AdminTable.ReadAsync(Columns, session.RowsAsync(Sql, null, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var sql = session.Provider == ProviderDialect.SqlServer ? SqlServerCatalog.WithoutWaiting(Sql, false) : Sql;
+        return await AdminTable.ReadAsync(Columns, session.RowsAsync(sql, null, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Reads the list from one state of a ReactiveDB database.</summary>

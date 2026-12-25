@@ -14,6 +14,9 @@ internal sealed class PortableDefault(ISqlDialect target)
     /// <summary>Function that takes the next number of a sequence.</summary>
     private const string NextValue = "nextval";
 
+    /// <summary>Words of SQL Server that take the next number of a sequence.</summary>
+    private const string NextNumber = "NEXT VALUE FOR";
+
     /// <summary>Clock functions of SQL Server.</summary>
     private static readonly string[] Clocks = ["getdate", "getutcdate", "sysdatetime", "sysutcdatetime", "sysdatetimeoffset"];
 
@@ -26,7 +29,8 @@ internal sealed class PortableDefault(ISqlDialect target)
     /// <summary>Reports whether a default takes the next number of a sequence.</summary>
     /// <param name="value">Default, or null.</param>
     /// <returns>Whether it does.</returns>
-    internal static bool IsNumbered(string? value) => value is not null && value.TrimStart().StartsWith(NextValue, StringComparison.OrdinalIgnoreCase);
+    internal static bool IsNumbered(string? value) =>
+        value?.TrimStart() is { } text && (text.StartsWith(NextValue, StringComparison.OrdinalIgnoreCase) || text.StartsWith(NextNumber, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>Reports whether the source numbers a column. A column that refers to another table needs a chosen value even when it could be numbered.</summary>
     /// <param name="table">Table.</param>
@@ -55,7 +59,12 @@ internal sealed class PortableDefault(ISqlDialect target)
             return null;
         }
 
-        var start = value!.IndexOf('\'', StringComparison.Ordinal);
+        if (value!.TrimStart().StartsWith(NextNumber, StringComparison.OrdinalIgnoreCase))
+        {
+            return StoredToken.Read(value)[^1].Text;
+        }
+
+        var start = value.IndexOf('\'', StringComparison.Ordinal);
         var end = value.LastIndexOf('\'');
         return end <= start ? null : value[(start + 1)..end].Split('.')[^1].Trim('"');
     }
@@ -96,7 +105,11 @@ internal sealed class PortableDefault(ISqlDialect target)
     /// <summary>Reads the value of a constant.</summary>
     /// <param name="text">Constant.</param>
     /// <returns>The text without quotes, or the constant itself.</returns>
-    private static string Content(string text) => text is ['\'', .., '\''] ? text[1..^1].Replace("''", "'", StringComparison.Ordinal) : text;
+    private static string Content(string text)
+    {
+        var plain = SqlDefault.WithoutNational(text);
+        return plain is ['\'', .., '\''] ? plain[1..^1].Replace("''", "'", StringComparison.Ordinal) : text;
+    }
 
     /// <summary>Compares a value with several spellings.</summary>
     /// <param name="value">Value.</param>

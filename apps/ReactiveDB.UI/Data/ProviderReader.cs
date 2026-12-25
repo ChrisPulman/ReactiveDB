@@ -15,6 +15,9 @@ internal sealed class ProviderReader : IAsyncDisposable
     /// <summary>Provider reader.</summary>
     private readonly DbDataReader _reader;
 
+    /// <summary>Counts the rows of each statement.</summary>
+    private readonly ProviderCounts _counts;
+
     /// <summary>Stops the command, or null when the provider does.</summary>
     private readonly ProviderStop? _stop;
 
@@ -30,16 +33,25 @@ internal sealed class ProviderReader : IAsyncDisposable
     /// <summary>Initializes a new instance of the <see cref="ProviderReader"/> class.</summary>
     /// <param name="command">Executed command, owned by this instance.</param>
     /// <param name="reader">Open reader, owned by this instance.</param>
+    /// <param name="counts">Counts the rows of each statement.</param>
     /// <param name="stop">Cancellation helper, or null.</param>
     /// <param name="canStop">Decides whether unread rows can be left behind, or null.</param>
     /// <param name="cancellationToken">Stops every read.</param>
-    private ProviderReader(DbCommand command, DbDataReader reader, ProviderStop? stop, Func<ValueTask<bool>>? canStop, CancellationToken cancellationToken)
+    private ProviderReader(
+        DbCommand command,
+        DbDataReader reader,
+        ProviderCounts counts,
+        ProviderStop? stop,
+        Func<ValueTask<bool>>? canStop,
+        CancellationToken cancellationToken)
     {
         _command = command;
         _reader = reader;
+        _counts = counts;
         _stop = stop;
         _canStop = canStop;
         _cancellationToken = cancellationToken;
+        counts.Begin(Affected);
     }
 
     /// <summary>Gets a value indicating whether nothing is left to read, because the command ended or failed.</summary>
@@ -56,6 +68,9 @@ internal sealed class ProviderReader : IAsyncDisposable
 
     /// <summary>Gets the number of rows changed so far.</summary>
     internal long Affected => Math.Max(0, _reader.RecordsAffected);
+
+    /// <summary>Gets the number of rows changed up to the end of the current result, all of whose rows were read.</summary>
+    internal long Settled => _counts.Settled(Affected);
 
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
@@ -78,12 +93,13 @@ internal sealed class ProviderReader : IAsyncDisposable
     /// <returns>The open reader.</returns>
     internal static async ValueTask<ProviderReader> OpenAsync(DbCommand command, Func<ValueTask<bool>>? canStop, CancellationToken cancellationToken)
     {
+        var counts = ProviderCounts.For(command);
         var stop = ProviderStop.For(command, cancellationToken);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             var reader = await command.ExecuteReaderAsync(cancellationToken).ConfigureAwait(false);
-            return new(command, reader, stop, canStop, cancellationToken);
+            return new(command, reader, counts, stop, canStop, cancellationToken);
         }
         catch (Exception error)
         {
@@ -140,6 +156,7 @@ internal sealed class ProviderReader : IAsyncDisposable
     {
         IsFinished = !await AdvanceAsync(true).ConfigureAwait(false);
         IsRead = false;
+        _counts.Begin(Affected);
         return !IsFinished;
     }
 

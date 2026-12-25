@@ -311,7 +311,8 @@ internal sealed class CompareSetup : IAsyncDisposable
             return [];
         }
 
-        if (plan.Columns.Count == 0)
+        var common = ComparePlan.Common(plan.Left.Side.Table, plan.Right.Side.Table);
+        if (common.Count == 0)
         {
             throw new InputException("The two sides have no column with the same name.");
         }
@@ -319,7 +320,7 @@ internal sealed class CompareSetup : IAsyncDisposable
         // The key and columns stay selected while the sides stay the same.
         var isKnown = _current is { } current && current.Left.Input.IsSame(plan.Left.Input) && current.Right.Input.IsSame(plan.Right.Input);
         var chosen = new HashSet<string>(selected(isKnown ? _current! : plan), StringComparer.Ordinal);
-        return Array.ConvertAll([.. plan.Columns], name => new FormChoice(name, null, plan.Left.Side.Table.Column(name)?.Type ?? string.Empty, chosen.Contains(name)));
+        return common.ConvertAll(name => new FormChoice(name, null, plan.Left.Side.Table.Column(name)?.Type ?? string.Empty, chosen.Contains(name)));
     }
 
     /// <summary>Keeps the choices of the user.</summary>

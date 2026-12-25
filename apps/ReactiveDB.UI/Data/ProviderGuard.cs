@@ -6,11 +6,17 @@ using System.Data.Common;
 
 namespace ReactiveDB.UI.Data;
 
-/// <summary>Decides whether a running query may be stopped at the row limit. On PostgreSQL it also keeps an open transaction usable when the query fails or is stopped.</summary>
+/// <summary>
+/// Decides whether a running query may be stopped at the row limit. On PostgreSQL it also keeps an open transaction usable when the query fails or is stopped,
+/// and on SQL Server it finds out whether stopping would undo one.
+/// </summary>
 internal sealed class ProviderGuard : IAsyncDisposable
 {
     /// <summary>Counts the transactions and savepoints that have written something, because each of them holds a lock on its own number.</summary>
     private const string Writes = "SELECT count(*) FROM pg_locks WHERE locktype = 'transactionid' AND mode = 'ExclusiveLock' AND pid = @process";
+
+    /// <summary>Reads whether a SQL Server connection undoes its transaction when a statement is canceled.</summary>
+    private const string Undoes = "SELECT @@OPTIONS & 16384";
 
     /// <summary>Connection that runs the query.</summary>
     private readonly ProviderConnection _connection;
@@ -24,6 +30,9 @@ internal sealed class ProviderGuard : IAsyncDisposable
     /// <summary>Written transactions and savepoints before the query.</summary>
     private readonly long _writes;
 
+    /// <summary>Whether stopping the query would undo an open transaction.</summary>
+    private readonly bool _isUndone;
+
     /// <summary>Whether the query reached its end.</summary>
     private bool _isKept;
 
@@ -32,12 +41,14 @@ internal sealed class ProviderGuard : IAsyncDisposable
     /// <param name="text">Settings of a second connection.</param>
     /// <param name="hasSavepoint">Whether a savepoint protects the transaction.</param>
     /// <param name="writes">Written transactions and savepoints before the query.</param>
-    private ProviderGuard(ProviderConnection connection, string text, bool hasSavepoint, long writes)
+    /// <param name="isUndone">Whether stopping the query would undo an open transaction.</param>
+    private ProviderGuard(ProviderConnection connection, string text, bool hasSavepoint, long writes, bool isUndone = false)
     {
         _connection = connection;
         _text = text;
         _hasSavepoint = hasSavepoint;
         _writes = writes;
+        _isUndone = isUndone;
     }
 
     /// <inheritdoc/>
@@ -63,14 +74,19 @@ internal sealed class ProviderGuard : IAsyncDisposable
     /// <summary>Prepares a query.</summary>
     /// <param name="connection">Connection that runs the query.</param>
     /// <param name="text">Settings of a second connection.</param>
-    /// <param name="hasTransaction">Whether the query runs inside an open transaction.</param>
+    /// <param name="hasTransaction">Whether the query runs inside an open transaction, or can open one itself on SQL Server.</param>
     /// <param name="cancellationToken">Stops waiting.</param>
     /// <returns>The guard, which ends the protection when it is disposed.</returns>
     internal static async ValueTask<ProviderGuard> StartAsync(ProviderConnection connection, string text, bool hasTransaction, CancellationToken cancellationToken)
     {
-        if (!hasTransaction || connection.Dialect != ProviderDialect.PostgreSql)
+        if (!hasTransaction || (connection.Dialect != ProviderDialect.PostgreSql && connection.Dialect != ProviderDialect.SqlServer))
         {
             return new(connection, text, false, 0);
+        }
+
+        if (connection.Dialect == ProviderDialect.SqlServer)
+        {
+            return new(connection, text, false, 0, await connection.ProbeAsync(Undoes, null).ConfigureAwait(false) != 0);
         }
 
         var writes = await connection.ProbeAsync(Writes, Process(connection)).ConfigureAwait(false);
@@ -89,7 +105,7 @@ internal sealed class ProviderGuard : IAsyncDisposable
     {
         if (_connection.Dialect != ProviderDialect.PostgreSql)
         {
-            return true;
+            return !_isUndone;
         }
 
         try

@@ -16,4 +16,7 @@ internal sealed record ResultContext(IDataSession Session, string Sql, IRowSourc
 {
     /// <summary>Gets a value indicating whether the source has more rows than were received.</summary>
     internal bool IsTruncated { get; init; }
+
+    /// <summary>Gets the values of the parameters of the statement, or null.</summary>
+    internal IReadOnlyDictionary<string, object?>? Parameters { get; init; }
 }

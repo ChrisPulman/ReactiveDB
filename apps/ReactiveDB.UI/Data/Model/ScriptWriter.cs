@@ -27,9 +27,6 @@ internal sealed class ScriptWriter(IDataSession session, ModelContents contents,
     /// <summary>Chooses rows that fit together, or null when the script has all rows. It exists with the first table.</summary>
     private LimitedRows? _limited;
 
-    /// <summary>Comments of columns by schema, table and column of the source.</summary>
-    private IReadOnlyDictionary<(string Schema, string Table, string Column), string> _comments = new Dictionary<(string Schema, string Table, string Column), string>();
-
     /// <summary>Gets the most characters of the script, for a script that is kept in memory.</summary>
     internal long LengthLimit { get; init; } = long.MaxValue;
 
@@ -63,9 +60,9 @@ internal sealed class ScriptWriter(IDataSession session, ModelContents contents,
     {
         // Every definition is converted first, because the beginning of the script tells what is missing.
         var late = LateReferences();
-        var views = CreateViews();
+        var entries = CreateEntries();
         var types = await ReadTypesAsync(cancellationToken).ConfigureAwait(false);
-        await ReadCommentsAsync(cancellationToken).ConfigureAwait(false);
+        NoteComments();
         await WriteHeaderAsync().ConfigureAwait(false);
         if (NeedsPragma)
         {
@@ -74,7 +71,7 @@ internal sealed class ScriptWriter(IDataSession session, ModelContents contents,
 
         if (options.HasDrops && _plan.CanDrop)
         {
-            await WriteDropsAsync().ConfigureAwait(false);
+            await WriteDropsAsync(entries).ConfigureAwait(false);
         }
 
         await WriteSequencesAsync(types, cancellationToken).ConfigureAwait(false);
@@ -86,12 +83,28 @@ internal sealed class ScriptWriter(IDataSession session, ModelContents contents,
 
         const string incomplete = "Relations between tables that refer to each other. They fail if a row refers to one that this script leaves out.";
         await WriteStepsAsync(LimitedTables == 0 ? "Relations between tables" : incomplete, late).ConfigureAwait(false);
-        await WriteViewsAsync(views).ConfigureAwait(false);
+        await WriteEntriesAsync(entries).ConfigureAwait(false);
         await WriteTriggersAsync().ConfigureAwait(false);
         if (NeedsPragma)
         {
             await WriteAsync("\nPRAGMA foreign_keys = ON;\n").ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Reports whether a column of a table has a comment.</summary>
+    /// <param name="table">Table of the source.</param>
+    /// <returns>Whether there is one.</returns>
+    private static bool HasComments(TableModel table)
+    {
+        foreach (var column in table.Columns)
+        {
+            if (!string.IsNullOrWhiteSpace(column.Comment))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Adds IF EXISTS to a statement that removes an entry.</summary>
@@ -120,11 +133,12 @@ internal sealed class ScriptWriter(IDataSession session, ModelContents contents,
     /// <returns>The bound, or null.</returns>
     private static long? Bound(Int128 value, params ReadOnlySpan<long> usual) => value > long.MaxValue || value < long.MinValue || usual.Contains((long)value) ? null : (long)value;
 
-    /// <summary>Adds IF NOT EXISTS to a statement that creates a schema, where the target knows it.</summary>
+    /// <summary>Lets a statement that creates a schema also succeed when the schema exists.</summary>
+    /// <param name="schema">Name of the schema.</param>
     /// <param name="sql">CREATE statement.</param>
-    /// <returns>A statement that succeeds when the schema exists.</returns>
-    private string IfMissing(string sql) => IsSqlServer
-        ? sql
+    /// <returns>The statement.</returns>
+    private string IfMissing(string schema, string sql) => IsSqlServer
+        ? $"IF SCHEMA_ID({options.Target.Literal(schema)}) IS NULL {sql}"
         : sql.Replace("CREATE SCHEMA ", "CREATE SCHEMA IF NOT EXISTS ", StringComparison.Ordinal).Replace("CREATE DATABASE ", "CREATE DATABASE IF NOT EXISTS ", StringComparison.Ordinal);
 
     /// <summary>Writes text and checks the length.</summary>
@@ -185,43 +199,22 @@ internal sealed class ScriptWriter(IDataSession session, ModelContents contents,
         return steps;
     }
 
-    /// <summary>Reads the comments of columns, or notes that the script does not store them. MySQL has them in the statement that creates the table.</summary>
-    /// <param name="cancellationToken">Stops the query.</param>
-    /// <returns>Completion of the read.</returns>
-    private async Task ReadCommentsAsync(CancellationToken cancellationToken)
+    /// <summary>Notes the comments of columns that the target cannot store.</summary>
+    private void NoteComments()
     {
-        _comments = await ColumnComments.ReadAsync(session, cancellationToken).ConfigureAwait(false);
+        if ((options.Target.Features & DialectFeatures.Comments) != 0)
+        {
+            return;
+        }
+
         foreach (var table in _plan.Tables)
         {
-            if (options.Target != SqlDialects.PostgreSql && options.Target != SqlDialects.MySql && HasComments(table.Stored))
+            if (HasComments(table.Stored))
             {
                 _plan.Note($"{table.Stored.Item.Name}: the comments of its columns are not written.");
             }
         }
     }
-
-    /// <summary>Reports whether a column of a table has a comment.</summary>
-    /// <param name="table">Table of the source.</param>
-    /// <returns>Whether there is one.</returns>
-    private bool HasComments(TableModel table)
-    {
-        foreach (var column in table.Columns)
-        {
-            if (CommentOf(table, column) is not null)
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    /// <summary>Finds the comment of a column.</summary>
-    /// <param name="table">Table of the source.</param>
-    /// <param name="column">Column of the source.</param>
-    /// <returns>The comment, or null.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private string? CommentOf(TableModel table, ColumnModel column) => _comments.GetValueOrDefault((table.Item.Schema ?? string.Empty, table.Item.Name, column.Name));
 
     /// <summary>Writes what the script contains and what is missing.</summary>
     /// <returns>Completion of the write.</returns>
@@ -242,13 +235,18 @@ internal sealed class ScriptWriter(IDataSession session, ModelContents contents,
     }
 
     /// <summary>Writes the statements that remove existing entries, in the opposite order of their creation.</summary>
+    /// <param name="entries">Views and functions with their statements.</param>
     /// <returns>Completion of the write.</returns>
-    private async Task WriteDropsAsync()
+    private async Task WriteDropsAsync(List<(ScriptEntry Entry, string? Sql)> entries)
     {
         var steps = new List<DesignStep>();
-        for (var index = _plan.Views.Count - 1; index >= 0 && _plan.IsSame; index--)
+        for (var index = entries.Count - 1; index >= 0; index--)
         {
-            Add(_plan.Views[index].Item);
+            // The script cannot create an entry again when its statement is unknown.
+            if (entries[index] is { Sql: not null } known && _plan.MustDrop(known.Entry))
+            {
+                steps.Add(Removal(known.Entry.Item));
+            }
         }
 
         if (IsSqlServer)
@@ -256,19 +254,9 @@ internal sealed class ScriptWriter(IDataSession session, ModelContents contents,
             AddCircles(steps);
         }
 
-        for (var index = _plan.Tables.Count - 1; index >= 0; index--)
+        foreach (var item in Existing())
         {
-            Add(_plan.Tables[index].Written.Item);
-        }
-
-        foreach (var sequence in _plan.Sequences)
-        {
-            Add(sequence.Item);
-        }
-
-        foreach (var (_, _, sequence) in _plan.NewSequences)
-        {
-            Add(sequence);
+            steps.Add(Removal(item));
         }
 
         var hasSwitch = _plan.Circular.Count != 0 && options.Target == SqlDialects.MySql;
@@ -279,13 +267,44 @@ internal sealed class ScriptWriter(IDataSession session, ModelContents contents,
         }
 
         await WriteStepsAsync("Remove existing entries", steps).ConfigureAwait(false);
+    }
 
-        void Add(CatalogItem item)
+    /// <summary>Lists the tables, the functions that they need, and the sequences, in the order in which they can be removed.</summary>
+    /// <returns>Entries to remove.</returns>
+    private IEnumerable<CatalogItem> Existing()
+    {
+        for (var index = _plan.Tables.Count - 1; index >= 0; index--)
         {
-            var needsCascade = options.Target == SqlDialects.PostgreSql && _plan.Circular.Contains(options.Target.Relation(item));
-            var sql = IfExists(options.Target.Drop(item).Sql);
-            steps.Add(new(needsCascade ? $"{sql} CASCADE" : sql, string.Empty));
+            yield return _plan.Tables[index].Written.Item;
         }
+
+        for (var index = _plan.Functions.Count - 1; index >= 0; index--)
+        {
+            if (_plan.Functions[index] is { Definition: not null, CanReplace: false } function)
+            {
+                yield return function.Item;
+            }
+        }
+
+        foreach (var sequence in _plan.Sequences)
+        {
+            yield return sequence.Item;
+        }
+
+        foreach (var (_, _, sequence) in _plan.NewSequences)
+        {
+            yield return sequence;
+        }
+    }
+
+    /// <summary>Writes the statement that removes an entry when it exists.</summary>
+    /// <param name="item">Entry.</param>
+    /// <returns>The step.</returns>
+    private DesignStep Removal(CatalogItem item)
+    {
+        var needsCascade = options.Target == SqlDialects.PostgreSql && _plan.Circular.Contains(options.Target.Relation(item));
+        var sql = IfExists(options.Target.Drop(item).Sql);
+        return new(needsCascade ? $"{sql} CASCADE" : sql, string.Empty);
     }
 
     /// <summary>Removes the references between tables that refer to each other, which SQL Server needs before it removes the tables.</summary>
@@ -302,7 +321,7 @@ internal sealed class ScriptWriter(IDataSession session, ModelContents contents,
         }
     }
 
-    /// <summary>Writes schemas, types, sequences and functions, which tables can need.</summary>
+    /// <summary>Writes schemas, types, sequences and the functions that tables need.</summary>
     /// <param name="types">Statements that create types.</param>
     /// <param name="cancellationToken">Stops the work.</param>
     /// <returns>Completion of the write.</returns>
@@ -311,11 +330,17 @@ internal sealed class ScriptWriter(IDataSession session, ModelContents contents,
         var steps = new List<DesignStep>();
         foreach (var schema in _plan.Schemas())
         {
-            steps.Add(new(IfMissing(options.Target.Create(new SchemaObject(new(CatalogKind.Schema, schema)))[0].Sql), string.Empty));
+            steps.Add(new(IfMissing(schema, options.Target.Create(new SchemaObject(new(CatalogKind.Schema, schema)))[0].Sql), string.Empty));
         }
 
         await WriteStepsAsync("Schemas", steps).ConfigureAwait(false);
         await WriteStepsAsync("Types", types).ConfigureAwait(false);
+        if (IsSqlServer && types.Count != 0)
+        {
+            // A batch cannot use a type that it creates.
+            await WriteAsync($"{BatchEnd}\n").ConfigureAwait(false);
+        }
+
         steps.Clear();
         foreach (var sequence in _plan.Sequences)
         {
@@ -329,11 +354,9 @@ internal sealed class ScriptWriter(IDataSession session, ModelContents contents,
         }
 
         await WriteStepsAsync("Sequences", steps).ConfigureAwait(false);
-        foreach (var routine in _plan.Routines)
+        foreach (var function in _plan.Functions)
         {
-            var text = routine.Definition is null ? $"The code of {routine.Item.Name} is hidden by the source." : $"Function {routine.Item.Name}";
-            await WriteAsync($"\n{Comment(text)}").ConfigureAwait(false);
-            await WriteBatchAsync(routine.Definition).ConfigureAwait(false);
+            await WriteEntryAsync(function, function.Definition).ConfigureAwait(false);
         }
     }
 
@@ -380,12 +403,7 @@ internal sealed class ScriptWriter(IDataSession session, ModelContents contents,
             return;
         }
 
-        if (!string.IsNullOrWhiteSpace(comment))
-        {
-            await WriteCommentAsync(item, comment).ConfigureAwait(false);
-        }
-
-        await WriteColumnCommentsAsync(table).ConfigureAwait(false);
+        await WriteCommentsAsync(table).ConfigureAwait(false);
         if (!options.HasRows || RowScript.Columns(table.Written).Count == 0)
         {
             return;
@@ -395,42 +413,19 @@ internal sealed class ScriptWriter(IDataSession session, ModelContents contents,
         await WriteRowsAsync(table, reported, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Stores the comment of a table where the target can do that.</summary>
-    /// <param name="item">Table.</param>
-    /// <param name="comment">Comment.</param>
-    /// <returns>Completion of the write.</returns>
-    private async Task WriteCommentAsync(CatalogItem item, string comment)
-    {
-        var (relation, text) = (options.Target.Relation(item), options.Target.Literal(comment));
-        if (options.Target == SqlDialects.PostgreSql)
-        {
-            await WriteAsync($"COMMENT ON TABLE {relation} IS {text};\n").ConfigureAwait(false);
-        }
-        else if (options.Target == SqlDialects.MySql)
-        {
-            await WriteAsync($"ALTER TABLE {relation} COMMENT = {text};\n").ConfigureAwait(false);
-        }
-    }
-
-    /// <summary>Stores the comments of columns in PostgreSQL, which needs a statement for each.</summary>
+    /// <summary>Stores the comments of a table and its columns where the target can do that.</summary>
     /// <param name="table">Table.</param>
     /// <returns>Completion of the write.</returns>
-    private async Task WriteColumnCommentsAsync(ScriptTable table)
+    private async Task WriteCommentsAsync(ScriptTable table)
     {
-        if (options.Target != SqlDialects.PostgreSql)
+        if ((options.Target.Features & DialectFeatures.Comments) == 0)
         {
             return;
         }
 
-        for (var index = 0; index < table.Written.Columns.Count; index++)
+        foreach (var step in options.Target.Describe(null, table.Written))
         {
-            if (CommentOf(table.Stored, table.Stored.Columns[index]) is not { } comment)
-            {
-                continue;
-            }
-
-            var column = $"{options.Target.Relation(table.Written.Item)}.{options.Target.Column(table.Written.Columns[index].Name)}";
-            await WriteAsync($"COMMENT ON COLUMN {column} IS {options.Target.Literal(comment)};\n").ConfigureAwait(false);
+            await WriteAsync($"{step.Sql};\n").ConfigureAwait(false);
         }
     }
 
@@ -530,31 +525,47 @@ internal sealed class ScriptWriter(IDataSession session, ModelContents contents,
         return steps;
     }
 
-    /// <summary>Writes the statements that create the views.</summary>
-    /// <returns>Views with their statements, or null for one that is only written as a comment.</returns>
-    private List<(TableModel View, string? Sql)> CreateViews()
+    /// <summary>Writes the statements that create the views and functions.</summary>
+    /// <returns>Entries with their statements, or null for one that is only written as a comment.</returns>
+    private List<(ScriptEntry Entry, string? Sql)> CreateEntries()
     {
-        var views = new List<(TableModel View, string? Sql)>(_plan.Views.Count);
-        foreach (var view in _plan.Views)
+        var entries = new List<(ScriptEntry Entry, string? Sql)>(_plan.Entries.Count);
+        foreach (var entry in _plan.Entries)
         {
+            if (entry.View is not { } view)
+            {
+                entries.Add((entry, entry.Definition));
+                continue;
+            }
+
             var steps = _plan.IsSame ? _plan.Try(view.Item, () => options.Target.Create(view)) : [];
-            views.Add((view, steps is [var step] ? step.Sql : null));
+            entries.Add((entry, steps is [var step] ? step.Sql : null));
         }
 
-        return views;
+        return entries;
     }
 
-    /// <summary>Writes the views, or their queries as comments when they cannot be created.</summary>
-    /// <param name="views">Views with their statements.</param>
+    /// <summary>Writes the views and functions.</summary>
+    /// <param name="entries">Entries with their statements.</param>
     /// <returns>Completion of the write.</returns>
-    private async Task WriteViewsAsync(List<(TableModel View, string? Sql)> views)
+    private async Task WriteEntriesAsync(List<(ScriptEntry Entry, string? Sql)> entries)
     {
-        foreach (var (view, sql) in views)
+        foreach (var (entry, sql) in entries)
         {
-            var text = sql is null ? $"View {view.Item.Name} in {session.Adapter}:\n{view.Definition?.Trim() ?? "The source hides its query."}" : $"View {view.Item.Name}";
-            await WriteAsync($"\n{Comment(text)}").ConfigureAwait(false);
-            await WriteBatchAsync(sql).ConfigureAwait(false);
+            await WriteEntryAsync(entry, sql).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>Writes a view or function, or the query of a view as a comment when it cannot be created.</summary>
+    /// <param name="entry">View or function.</param>
+    /// <param name="sql">Statement, or null.</param>
+    /// <returns>Completion of the write.</returns>
+    private async Task WriteEntryAsync(ScriptEntry entry, string? sql)
+    {
+        var name = entry.Item.Name;
+        var missing = entry.View is null ? $"The code of {name} is hidden by the source." : $"View {name} in {session.Adapter}:\n{entry.Definition?.Trim() ?? "The source hides its query."}";
+        await WriteAsync($"\n{Comment(sql is null ? missing : $"{(entry.View is null ? "Function" : "View")} {name}")}").ConfigureAwait(false);
+        await WriteBatchAsync(sql).ConfigureAwait(false);
     }
 
     /// <summary>Writes the triggers last, so that they do not run for the rows of the script.</summary>

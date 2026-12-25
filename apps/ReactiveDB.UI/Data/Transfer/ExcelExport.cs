@@ -38,6 +38,9 @@ internal sealed class ExcelExport
     /// <summary>Last day of the calendar of a workbook.</summary>
     private static readonly DateTime _lastDay = DateOnly.MaxValue.ToDateTime(TimeOnly.MinValue);
 
+    /// <summary>First time that a cell, which holds milliseconds, would round to midnight of the next day.</summary>
+    private static readonly TimeOnly _dayEnd = new(TimeSpan.TicksPerDay - (TimeSpan.TicksPerMillisecond / 2));
+
     /// <summary>Whether each worksheet starts with the column names.</summary>
     private readonly bool _hasHeader;
 
@@ -216,7 +219,7 @@ internal sealed class ExcelExport
         DateOnly { Year: >= FirstYear } date => date.ToDateTime(TimeOnly.MinValue),
         DateTime time when IsMoment(time) => DateTime.SpecifyKind(time, DateTimeKind.Unspecified),
         DateTimeOffset instant when IsMoment(instant.UtcDateTime) => DateTime.SpecifyKind(instant.UtcDateTime, DateTimeKind.Unspecified),
-        TimeOnly time => time,
+        TimeOnly time when time < _dayEnd => time,
         var other => Text(ValueCast.Text(other)),
     };
 

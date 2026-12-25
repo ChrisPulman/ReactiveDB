@@ -14,6 +14,9 @@ internal static class ImportMapping
     /// <summary>Name that usually belongs to a key.</summary>
     private const string KeyName = "id";
 
+    /// <summary>Type of SQL Server for the bytes of a row version.</summary>
+    private const string VersionBytes = "binary(8)";
+
     /// <summary>Digits of a number that SQLite never changes.</summary>
     private const int SqliteDigits = 15;
 
@@ -46,7 +49,7 @@ internal static class ImportMapping
         {
             var source = rows.Columns[index].Name;
             var isKey = IsKey(rows, index);
-            var type = keepsTypes && IsShared(formats[index].Kind) ? rows.Table?.Column(source)?.Type : null;
+            var type = keepsTypes && IsShared(formats[index]) ? TypeOf(rows.Table?.Column(source)) : null;
             var column = new ImportColumn(index, source, names[index], type ?? string.Empty, true, isKey);
             columns[index] = type is null ? Suggest(column, formats[index], provider, keyed.Contains(source)) : column;
         }
@@ -115,7 +118,7 @@ internal static class ImportMapping
         var columns = new List<ColumnModel>(table.Columns.Count);
         foreach (var column in table.Columns)
         {
-            if (string.IsNullOrEmpty(column.Computed))
+            if (!column.IsWritten)
             {
                 columns.Add(column);
             }
@@ -170,11 +173,17 @@ internal static class ImportMapping
         return new string(letters).ToUpperInvariant();
     }
 
+    /// <summary>Selects the type that keeps the values of a column. The server alone writes a row version, so its copy holds the bytes.</summary>
+    /// <param name="column">Column, or null.</param>
+    /// <returns>Type, or null.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string? TypeOf(ColumnModel? column) => column?.Type is ColumnModel.RowVersion ? VersionBytes : column?.Type;
+
     /// <summary>Reports whether every source with the same adapter knows a type. Types that a user defined exist in one database only.</summary>
-    /// <param name="kind">Kind of the type.</param>
+    /// <param name="format">Rules of the type.</param>
     /// <returns>Whether the type is built in.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static bool IsShared(ValueKind kind) => kind is not (ValueKind.Choice or ValueKind.Converted);
+    private static bool IsShared(ColumnFormat format) => format.IsBuiltIn || format.Kind is not (ValueKind.Choice or ValueKind.Converted);
 
     /// <summary>Finds the key of a table, or suggests one for other rows.</summary>
     /// <param name="rows">Rows.</param>

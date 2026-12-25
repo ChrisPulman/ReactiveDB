@@ -57,6 +57,23 @@ internal sealed class QueryGate(AppShell shell, IDataSession session, ParameterM
         (CodeParameters Markers, List<CodeRisk> Risks) Examine() => (CodeParameters.Read(syntax, script.Sql, _variables), isConfirmed ? [] : CodeRisks.Find(syntax, script.Sql));
     }
 
+    /// <summary>Names the target of a statement, with its schema when another statement has a target of the same name.</summary>
+    /// <param name="risks">Dangerous statements.</param>
+    /// <param name="index">Zero-based position.</param>
+    /// <returns>The name.</returns>
+    private static string Label(List<CodeRisk> risks, int index)
+    {
+        for (var other = 0; other < risks.Count; other++)
+        {
+            if (other != index && risks[other].Target == risks[index].Target)
+            {
+                return string.Join('.', risks[index].Name);
+            }
+        }
+
+        return risks[index].Target;
+    }
+
     /// <summary>Tells whether dangerous statements can be undone.</summary>
     /// <param name="view">Editor.</param>
     /// <param name="risks">Dangerous statements.</param>
@@ -139,7 +156,7 @@ internal sealed class QueryGate(AppShell shell, IDataSession session, ParameterM
         var lines = new List<string>();
         for (var index = 0; index < Math.Min(risks.Count, ListedRisks); index++)
         {
-            lines.Add($"{risks[index].Verb} {risks[index].Target}{(counts[index] is { } count ? $" ({count})" : string.Empty)}");
+            lines.Add($"{risks[index].Verb} {Label(risks, index)}{(counts[index] is { } count ? $" ({count})" : string.Empty)}");
         }
 
         if (risks.Count > ListedRisks)

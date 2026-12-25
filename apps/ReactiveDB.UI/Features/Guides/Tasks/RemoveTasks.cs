@@ -250,7 +250,7 @@ internal static class RemoveTasks
         var columns = new List<string>();
         foreach (var column in table.Columns)
         {
-            if (column.Computed is null)
+            if (!column.IsWritten)
             {
                 columns.Add(column.Name);
             }

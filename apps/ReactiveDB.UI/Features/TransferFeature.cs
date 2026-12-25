@@ -40,11 +40,12 @@ internal static class TransferFeature
         shell.DropFiles = paths => FileDrop.AcceptAsync(shell, paths);
     }
 
-    /// <summary>Selects the source of a table, because these commands let the user choose the tables.</summary>
+    /// <summary>Selects the source of a table or of an entry without tables, because these commands let the user choose the tables.</summary>
     /// <param name="target">What is selected.</param>
     /// <returns>A source, database or schema.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static CommandTarget Whole(CommandTarget target) => target.Relation is null ? target : target with { Item = null };
+    private static CommandTarget Whole(CommandTarget target) =>
+        target.Item is { Kind: CatalogKind.Database or CatalogKind.Schema } or { Kind: CatalogKind.Folder, Contents: CatalogKind.Table or CatalogKind.View } ? target : target with { Item = null };
 
     /// <summary>Registers the commands that write files.</summary>
     /// <param name="shell">Application.</param>

@@ -53,6 +53,9 @@ internal sealed class ProviderConnection : IAsyncDisposable
     /// <summary>Gets the server version text.</summary>
     internal string Version => _connection.ServerVersion;
 
+    /// <summary>Gets the database in which the server searches names.</summary>
+    internal string Database => _connection.Database;
+
     /// <summary>Gets a value indicating whether the server is MariaDB.</summary>
     internal bool IsMariaDb => _connection is MySqlConnection && Version.Contains("MariaDB", StringComparison.OrdinalIgnoreCase);
 
@@ -302,13 +305,16 @@ internal sealed class ProviderConnection : IAsyncDisposable
             return IsOpen;
         }
 
+        var before = (_connection as SqlConnection)?.ClientConnectionId;
         var command = Command("SELECT 1", null);
         await using var owned = command.ConfigureAwait(false);
         command.CommandTimeout = AnswerSeconds;
         try
         {
             _ = await command.ExecuteScalarAsync(cancellationToken).ConfigureAwait(false);
-            return true;
+
+            // The SQL Server provider replaces a lost connection without a word, and temporary tables are gone.
+            return before == (_connection as SqlConnection)?.ClientConnectionId;
         }
         catch (DbException)
         {

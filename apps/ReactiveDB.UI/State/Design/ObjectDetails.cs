@@ -95,7 +95,7 @@ internal sealed record ObjectDetails(CatalogItem Item, IReadOnlyList<(string Lab
         }
 
         var index = table.Indexes[line.Index];
-        facts.Add(("Columns", string.Join(SqlList.Comma, index.Parts)));
+        facts.Add(("Columns", string.Join(SqlList.Comma, IndexOrder.Read(index))));
         facts.Add(("Same values", index.IsUnique ? "Only once" : "Allowed"));
         AddFact(facts, "Kind", index.Method);
         AddFact(facts, "Only rows where", index.Filter);

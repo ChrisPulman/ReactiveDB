@@ -9,4 +9,8 @@ namespace ReactiveDB.UI.Data.Admin;
 /// <param name="File">New file.</param>
 /// <param name="HasRows">Whether rows are written, not only the structure.</param>
 /// <param name="IsText">Whether the backup is an SQL script instead of the format of the tool.</param>
-internal sealed record BackupRequest(string Database, string File, bool HasRows, bool IsText);
+internal sealed record BackupRequest(string Database, string File, bool HasRows, bool IsText)
+{
+    /// <summary>Gets a value indicating whether the edition of a SQL Server can compress backups.</summary>
+    internal bool IsCompressed { get; init; }
+}

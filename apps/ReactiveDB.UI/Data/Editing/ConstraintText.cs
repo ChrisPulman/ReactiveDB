@@ -26,8 +26,10 @@ internal static class ConstraintText
 
     /// <summary>Explains a value that the column cannot store.</summary>
     /// <param name="column">Column.</param>
+    /// <param name="detail">Sentence of the source about the reason, or null.</param>
     /// <returns>The message and the column.</returns>
-    internal static (string Message, string? Column) Invalid(string column) => ($"The value in '{column}' does not fit the type of the column.", column);
+    internal static (string Message, string? Column) Invalid(string column, string? detail = null) =>
+        ($"The value in '{column}' does not fit the type of the column.{(detail is null ? string.Empty : $" {detail}")}", column);
 
     /// <summary>Explains text that is too long.</summary>
     /// <param name="column">Column, or null when the source did not name it.</param>
@@ -92,12 +94,13 @@ internal static class ConstraintText
     private static string? SingleColumn(TableModel table, string expression)
     {
         string? found = null;
-        var words = new SqlWords(expression.Replace('"', ' ').Replace('`', ' '));
-        while (words.MoveNext())
+        var tokens = new SqlTokens(expression);
+        while (tokens.MoveNext())
         {
+            var name = tokens.Kind is SqlTokenKind.Word or SqlTokenKind.Name ? tokens.Name : null;
             foreach (var column in table.Columns)
             {
-                if (!words.Current.Equals(column.Name, StringComparison.OrdinalIgnoreCase) || column.Name == found)
+                if (name is null || !name.Equals(column.Name, StringComparison.OrdinalIgnoreCase) || column.Name == found)
                 {
                     continue;
                 }

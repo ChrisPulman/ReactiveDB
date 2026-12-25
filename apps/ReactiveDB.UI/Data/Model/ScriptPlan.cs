@@ -4,6 +4,7 @@
 
 using System.Collections.Frozen;
 using ReactiveDB.UI.Data.Editing;
+using ReactiveDB.UI.Data.Native;
 using ReactiveDB.UI.Data.Schema;
 
 namespace ReactiveDB.UI.Data.Model;
@@ -35,6 +36,9 @@ internal sealed class ScriptPlan
     /// <summary>What the script leaves out.</summary>
     private readonly List<string> _notes = [];
 
+    /// <summary>Names of all tables and views.</summary>
+    private readonly HashSet<string> _relations = NativeWords.Set();
+
     /// <summary>Initializes a new instance of the <see cref="ScriptPlan"/> class.</summary>
     /// <param name="contents">Definitions of the source.</param>
     /// <param name="session">Source.</param>
@@ -45,7 +49,9 @@ internal sealed class ScriptPlan
         var isFile = session is FileSession;
         _translator = options.Target == _source && !isFile ? null : new(_source, options.Target, contents.Tables, isFile);
         Tables = CreateTables();
-        Views = CreateViews();
+        var order = new ScriptOrder(ReadEntries());
+        Functions = order.TakeNeeded(Tables);
+        Entries = order.TakeRest();
         _notes.AddRange(_translator?.Notes ?? []);
         NoteOthers();
         CanDrop = options.Target != SqlDialects.Native || _circular.Count == 0;
@@ -58,8 +64,11 @@ internal sealed class ScriptPlan
     /// <summary>Gets the tables, referenced ones first.</summary>
     internal IReadOnlyList<ScriptTable> Tables { get; }
 
-    /// <summary>Gets the views, those that others read first.</summary>
-    internal IReadOnlyList<TableModel> Views { get; }
+    /// <summary>Gets the functions that the tables need.</summary>
+    internal IReadOnlyList<ScriptEntry> Functions { get; }
+
+    /// <summary>Gets the views and the other functions, those that others use first.</summary>
+    internal IReadOnlyList<ScriptEntry> Entries { get; }
 
     /// <summary>Gets the tables that another one refers to before it exists, so that neither can be removed first.</summary>
     internal IReadOnlySet<string> Circular => _circular;
@@ -79,9 +88,6 @@ internal sealed class ScriptPlan
     /// <summary>Gets the sequences of the source that the script creates.</summary>
     internal IReadOnlyList<SequenceDetails> Sequences => IsSame ? _contents.Sequences : [];
 
-    /// <summary>Gets the functions of the source that the script creates.</summary>
-    internal IReadOnlyList<RoutineDetails> Routines => IsSame ? _contents.Routines : [];
-
     /// <summary>Lists the schemas that a new database does not have.</summary>
     /// <returns>Schema names in order.</returns>
     internal SortedSet<string> Schemas()
@@ -92,9 +98,14 @@ internal sealed class ScriptPlan
             Add(table.Written.Item.Schema);
         }
 
-        foreach (var view in Views)
+        foreach (var entry in IsSame ? [.. Functions, .. Entries] : Array.Empty<ScriptEntry>())
         {
-            Add(IsSame ? view.Item.Schema : null);
+            Add(entry.Item.Schema);
+        }
+
+        foreach (var sequence in Sequences)
+        {
+            Add(sequence.Item.Schema);
         }
 
         return schemas;
@@ -107,6 +118,11 @@ internal sealed class ScriptPlan
             }
         }
     }
+
+    /// <summary>Reports whether a view or function has to be removed before the tables, or before it is created again.</summary>
+    /// <param name="entry">View or function with a known statement.</param>
+    /// <returns>Whether it is a view, a function whose statement cannot replace an existing one, or one that can keep a table from being removed.</returns>
+    internal bool MustDrop(ScriptEntry entry) => entry.View is not null || !entry.CanReplace || (!entry.IsTrigger && entry.Uses(_relations));
 
     /// <summary>Finds the statement of a definition, or notes why there is none.</summary>
     /// <param name="item">Catalog entry.</param>
@@ -200,45 +216,31 @@ internal sealed class ScriptPlan
     /// <returns>Whether it must wait. SQLite accepts references to later tables and rows, but cannot add one to a table.</returns>
     private bool MustWait(bool isSelf, bool exists) => _options.Target != SqlDialects.Sqlite && (isSelf ? _options.HasRows : !exists);
 
-    /// <summary>Orders the views.</summary>
-    /// <returns>Views that others read first.</returns>
-    private List<TableModel> CreateViews()
+    /// <summary>Lists the views, and the functions when the target can have them.</summary>
+    /// <returns>Entries in any order.</returns>
+    private List<ScriptEntry> ReadEntries()
     {
-        var views = new List<TableModel>();
+        var entries = new List<ScriptEntry>();
         foreach (var table in _contents.Tables)
         {
+            _ = _relations.Add(table.Item.Name);
             if (table.Item.Kind is CatalogKind.View)
             {
-                views.Add(table);
+                entries.Add(new(table.Item, table.Definition, table));
             }
         }
 
-        var sorted = new List<TableModel>(views.Count);
-        var visited = new HashSet<TableModel>(ReferenceEqualityComparer.Instance);
-        foreach (var view in views)
+        // One statement of ReactiveDB creates every form of a function.
+        var written = new HashSet<(string? Schema, string Name, string? Definition)>();
+        foreach (var routine in IsSame ? _contents.Routines : [])
         {
-            Visit(view);
+            if (written.Add((routine.Item.Schema, routine.Item.Name, routine.Definition)))
+            {
+                entries.Add(new(routine.Item, routine.Definition) { IsTrigger = routine.Returns is "trigger" or "event_trigger" });
+            }
         }
 
-        return sorted;
-
-        void Visit(TableModel view)
-        {
-            if (!visited.Add(view))
-            {
-                return;
-            }
-
-            foreach (var other in views)
-            {
-                if (SqlExpression.Mentions(view.Definition, other.Item.Name))
-                {
-                    Visit(other);
-                }
-            }
-
-            sorted.Add(view);
-        }
+        return entries;
     }
 
     /// <summary>Notes the entries that another dialect cannot have.</summary>
@@ -249,7 +251,7 @@ internal sealed class ScriptPlan
             return;
         }
 
-        foreach (var view in Views)
+        foreach (var view in Entries)
         {
             _notes.Add($"The view {view.Item.Name} is only written as a comment, because its query can need changes for {_options.TargetName}.");
         }

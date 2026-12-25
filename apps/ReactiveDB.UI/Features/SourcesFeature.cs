@@ -130,11 +130,9 @@ internal sealed class SourcesFeature
         var entries = new List<PaletteEntry>();
         foreach (var recent in _shell.Settings.State.Value.Recent)
         {
-            // A menu shows only the title, which is often the same for several servers.
-            var (title, detail, icon) = recent.IsServer
-                ? ($"{recent.Name}, {recent.Place}", "Recent", Icons.Server)
-                : (recent.Name, $"Recent, {recent.Place}", Icons.Recent);
-            entries.Add(new(title, detail, icon, () => _shell.Sources.OpenRecentAsync(recent)));
+            const string group = "Recent";
+            var detail = recent.Detail.Length == 0 ? group : $"{group}, {recent.Detail}";
+            entries.Add(new(recent.Title, detail, recent.IsServer ? Icons.Server : Icons.Recent, () => _shell.Sources.OpenRecentAsync(recent)));
         }
 
         return entries;

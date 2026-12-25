@@ -71,6 +71,9 @@ internal static class ConnectFields
     /// <summary>Explains the automatic encryption.</summary>
     private const string EncryptionHelp = "Automatic uses encryption when the server offers it.";
 
+    /// <summary>Help for settings without a field of their own.</summary>
+    private const string ExtraHelp = "Names and values from a connection string, separated by semicolons, such as";
+
     /// <summary>Field that shows the other settings.</summary>
     private const string More = "more";
 
@@ -128,8 +131,16 @@ internal static class ConnectFields
     /// <summary>Reads the server.</summary>
     /// <param name="values">Form values.</param>
     /// <returns>The server, or null for a file or a database link.</returns>
-    internal static ServerAddress? ReadServer(FormValues values) => values.Choice<ProviderDialect>(Adapter) is { } dialect && dialect != ProviderDialect.Sqlite
-        ? new(dialect, new(values.Text(Host), (int)values.Whole(Port, dialect.DefaultPort), values.Text(Database), values.Text(User), values.Text(Password), values.Text(Extra))
+    internal static ServerAddress? ReadServer(FormValues values)
+    {
+        if (values.Choice<ProviderDialect>(Adapter) is not { } dialect || dialect == ProviderDialect.Sqlite)
+        {
+            return null;
+        }
+
+        var (host, port) = (values.Text(Host), (int)values.Whole(Port, dialect.DefaultPort));
+        (host, port) = dialect == ProviderDialect.SqlServer ? ConnectionText.Locate(host, port) : (host, port);
+        return new(dialect, new(host, port, values.Text(Database), values.Text(User), values.Text(Password), values.Text(Extra))
         {
             Label = values.Flag(Saves) ? values.Text(Name) : string.Empty,
             Encryption = values.Choice<ServerEncryption>(Encryption),
@@ -137,8 +148,8 @@ internal static class ConnectFields
             ConnectSeconds = (int?)values.Number(ConnectSeconds),
             CommandSeconds = (int?)values.Number(CommandSeconds),
             IsReadOnly = values.Flag(Protects),
-        })
-        : null;
+        });
+    }
 
     /// <summary>Reads the server with its password, which the operating system can have.</summary>
     /// <param name="values">Form values.</param>
@@ -276,15 +287,20 @@ internal static class ConnectFields
         bool isKept,
         Func<FormValues, CancellationToken, Task<IReadOnlyList<FormChoice>>> load) =>
     [
-        FormField.Text(Host, "Server", known.Host) with { IsVisible = IsRemote, IsRequired = true, Help = "Name or address of the computer." },
+        FormField.Text(Host, "Server", known.Host) with { IsVisible = IsRemote, IsRequired = true, Hint = HostHelp },
         FormField.Number(Port, "Port", hasPort ? known.Port : null) with
         {
             IsVisible = IsRemote,
             Suggest = static values => values.Choice<ProviderDialect>(Adapter)?.DefaultPort.ToString(CultureInfo.CurrentCulture) ?? string.Empty,
             Validate = CheckPort,
+            Hint = static values => IsSqlServer(values) ? "Leave 1433 for a named instance. The server tells its port." : string.Empty,
         },
         .. LinkFields(),
-        FormField.Text(User, "User", known.User) with { IsVisible = IsServer },
+        FormField.Text(User, "User", known.User) with
+        {
+            IsVisible = IsServer,
+            Hint = static values => IsSqlServer(values) ? "Leave empty to sign in with your Windows account." : string.Empty,
+        },
         FormField.Password(Password, "Password") with
         {
             Default = known.Password,
@@ -355,7 +371,7 @@ internal static class ConnectFields
         {
             Default = known.Encryption,
             IsVisible = ShowsMore,
-            Hint = static values => values.Choice<ProviderDialect>(Adapter) == ProviderDialect.SqlServer ? $"{EncryptionHelp} SQL Server then requires a trusted certificate." : EncryptionHelp,
+            Hint = static values => IsSqlServer(values) ? "Automatic always uses encryption, and the certificate must be trusted." : EncryptionHelp,
         },
         FormField.Note("Others on the network can read your password and data.") with
         {
@@ -372,8 +388,7 @@ internal static class ConnectFields
         FormField.Text(Extra, "Additional settings", known.Extra) with
         {
             IsVisible = ShowsMore,
-            Placeholder = "Keepalive=30",
-            Help = "Names and values from a connection string, separated by semicolons.",
+            Hint = static values => $"{ExtraHelp} {(IsSqlServer(values) ? "MultiSubnetFailover=True" : "Keepalive=30")}.",
         },
     ];
 
@@ -396,6 +411,18 @@ internal static class ConnectFields
     /// <param name="values">Form values.</param>
     /// <returns>Whether a server is selected.</returns>
     private static bool IsServer(FormValues values) => values[Adapter] is ProviderDialect dialect && dialect != ProviderDialect.Sqlite;
+
+    /// <summary>Reports whether the form describes a SQL Server.</summary>
+    /// <param name="values">Form values.</param>
+    /// <returns>Whether SQL Server is selected.</returns>
+    private static bool IsSqlServer(FormValues values) => values.Choice<ProviderDialect>(Adapter) == ProviderDialect.SqlServer;
+
+    /// <summary>Explains the address. An instance of SQL Server can have a name.</summary>
+    /// <param name="values">Form values.</param>
+    /// <returns>Help text.</returns>
+    private static string HostHelp(FormValues values) => IsSqlServer(values)
+        ? @"Name or address of the computer. Add the name of an instance, as in server\SQLEXPRESS or (localdb)\MSSQLLocalDB."
+        : "Name or address of the computer.";
 
     /// <summary>Reports whether the form describes a SQLite file.</summary>
     /// <param name="values">Form values.</param>
@@ -427,7 +454,7 @@ internal static class ConnectFields
     /// <param name="values">Form values.</param>
     /// <returns>Whether the authority file applies.</returns>
     private static bool HasAuthority(FormValues values) =>
-        values.Choice<ServerEncryption>(Encryption) is ServerEncryption.Verified && values.Choice<ProviderDialect>(Adapter) != ProviderDialect.SqlServer;
+        values.Choice<ServerEncryption>(Encryption) is ServerEncryption.Verified && !IsSqlServer(values);
 
     /// <summary>Checks the port.</summary>
     /// <param name="values">Form values.</param>

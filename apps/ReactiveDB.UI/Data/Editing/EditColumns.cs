@@ -68,7 +68,7 @@ internal sealed class EditColumns
         for (var column = 0; column < row.Current.Length; column++)
         {
             var model = Table.Columns[column];
-            if (!model.IsIdentity && model.Computed is null && Array.IndexOf(_key, column) < 0)
+            if (!model.IsIdentity && !model.IsWritten && Array.IndexOf(_key, column) < 0)
             {
                 row.Current[column] = ValueComparer.At(values, column);
             }
@@ -80,7 +80,7 @@ internal sealed class EditColumns
     /// <summary>Explains why a value cannot be changed.</summary>
     /// <param name="column">Column position.</param>
     /// <returns>The reason, or null when it can.</returns>
-    internal string? Refusal(int column) => Table.Columns[column].Computed is null ? null : $"The source computes '{Table.Columns[column].Name}', so it cannot be changed.";
+    internal string? Refusal(int column) => Table.Columns[column].IsWritten ? $"The source computes '{Table.Columns[column].Name}', so it cannot be changed." : null;
 
     /// <summary>Gets the text to edit.</summary>
     /// <param name="edit">Row.</param>
@@ -169,7 +169,7 @@ internal sealed class EditColumns
         var model = Table.Columns[column];
 
         // SQLite numbers rows itself when their only key column has exactly this type.
-        return model.Default is not null || model.IsIdentity || model.Computed is not null
+        return model.Default is not null || model.IsIdentity || model.IsWritten
             || (ReferenceEquals(_provider, ProviderDialect.Sqlite) && _key is [var key] && key == column && model.Type.Equals("INTEGER", StringComparison.OrdinalIgnoreCase));
     }
 }

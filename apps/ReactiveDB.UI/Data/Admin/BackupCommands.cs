@@ -7,8 +7,15 @@ namespace ReactiveDB.UI.Data.Admin;
 /// <summary>Writes the command lines of the backup tools that belong to a server.</summary>
 internal static class BackupCommands
 {
-    /// <summary>Stands for the empty database that receives a backup.</summary>
+    /// <summary>Stands for the database that receives a backup.</summary>
     internal const string NewDatabase = "NEW_DATABASE";
+
+    /// <summary>Reads the files of a SQL Server database with the folder in which each of them is.</summary>
+    private const string FilesSql = """
+        SELECT f.name, LEFT(f.physical_name, LEN(f.physical_name) - n.length), RIGHT(f.physical_name, n.length)
+        FROM sys.master_files AS f CROSS APPLY (SELECT PATINDEX('%[/\]%', REVERSE(f.physical_name) COLLATE Latin1_General_BIN2) - 1 AS length) AS n
+        WHERE f.database_id = DB_ID(@database) ORDER BY f.file_id
+        """;
 
     /// <summary>Characters besides letters and digits that need no quotes on a command line.</summary>
     private const string PlainCharacters = "_-./:=@+,";
@@ -23,7 +30,7 @@ internal static class BackupCommands
         if (session.Provider == ProviderDialect.SqlServer)
         {
             var path = session.Dialect.Literal(request.File);
-            return $"BACKUP DATABASE {session.Provider.Quote(request.Database)} TO DISK = {path} WITH COPY_ONLY, CHECKSUM, COMPRESSION, STATS = 10;";
+            return $"BACKUP DATABASE {session.Provider.Quote(request.Database)} TO DISK = {path} WITH COPY_ONLY, CHECKSUM{(request.IsCompressed ? ", COMPRESSION" : string.Empty)}, STATS = 10;";
         }
 
         var (host, port) = Address(session.Location);
@@ -76,6 +83,28 @@ internal static class BackupCommands
 
         string[] server = [$"--host={host}", $"--port={port}", $"--username={user}", $"--dbname={NewDatabase}"];
         return request.IsText ? Join(["psql", .. server, $"--file={request.File}"]) : Join(["pg_restore", .. server, "--no-owner", request.File]);
+    }
+
+    /// <summary>Writes the statement that restores a backup of SQL Server as another database beside the original one.</summary>
+    /// <param name="session">Server.</param>
+    /// <param name="request">What was backed up.</param>
+    /// <param name="cancellationToken">Stops the query.</param>
+    /// <returns>The statement, in which <see cref="NewDatabase"/> stands for the name of the new database.</returns>
+    internal static async Task<string> WriteCopyAsync(ProviderSession session, BackupRequest request, CancellationToken cancellationToken)
+    {
+        var lines = new List<string>();
+        var parameters = new Dictionary<string, object?>(StringComparer.Ordinal) { ["database"] = request.Database };
+        await foreach (var row in session.RowsAsync(FilesSql, parameters, cancellationToken).ConfigureAwait(false))
+        {
+            // Two databases cannot use the same file.
+            var place = $"{CellText.Format(row[1])}{NewDatabase}_{CellText.Format(row[^1])}";
+            lines.Add($"MOVE {session.Dialect.Literal(CellText.Format(row[0]))} TO {session.Dialect.Literal(place)}");
+        }
+
+        lines.Add("CHECKSUM");
+        lines.Add("STATS = 10;");
+        var options = string.Join($",{Environment.NewLine}        ", lines);
+        return $"RESTORE DATABASE {session.Provider.Quote(NewDatabase)} FROM DISK = {session.Dialect.Literal(request.File)}{Environment.NewLine}    WITH {options}";
     }
 
     /// <summary>Gets the file extension that the tools use.</summary>

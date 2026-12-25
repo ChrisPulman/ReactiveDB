@@ -125,7 +125,7 @@ internal sealed class ChangePlan
                 throw Reject(index, name, $"The table has no column '{name}'.");
             }
 
-            if (table.Columns[column].Computed is not null)
+            if (table.Columns[column].IsWritten)
             {
                 throw Reject(index, name, $"The source computes '{name}', so it cannot be changed.");
             }

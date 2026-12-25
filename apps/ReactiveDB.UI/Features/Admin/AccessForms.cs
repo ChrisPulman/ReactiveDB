@@ -9,7 +9,7 @@ using ReactiveDB.UI.Views.Admin;
 
 namespace ReactiveDB.UI.Features.Admin;
 
-/// <summary>Forms that create accounts and change their rights on PostgreSQL, MySQL and MariaDB.</summary>
+/// <summary>Forms that create accounts and change their rights on a server.</summary>
 internal static class AccessForms
 {
     /// <summary>Field of an account.</summary>
@@ -49,7 +49,7 @@ internal static class AccessForms
     internal static AdminAction Grant { get; } = new("Give rights…", "Let an account read or change rows", GrantAsync) { NeedsRow = false };
 
     /// <summary>Gets the action that takes the rights in a row away.</summary>
-    internal static AdminAction Revoke { get; } = new("Take rights away…", "Remove some or all rights in this row", RevokeAsync);
+    internal static AdminAction Revoke { get; } = new("Take rights away…", "Remove some or all rights in this row", RevokeAsync) { Applies = static row => row.Text(AdminNames.Name).Length != 0 };
 
     /// <summary>Asks for an account and creates it.</summary>
     /// <param name="target">List of accounts.</param>
@@ -58,6 +58,7 @@ internal static class AccessForms
     {
         var session = (ProviderSession)target.Context.Session;
         var isMySql = session.Provider == ProviderDialect.MySql;
+        var isSqlServer = session.Provider == ProviderDialect.SqlServer;
         List<FormField> fields = [FormField.Text(UserField, AdminNames.Name) with { IsRequired = true }];
         if (isMySql)
         {
@@ -71,30 +72,55 @@ internal static class AccessForms
         fields.Add(FormField.Password(PasswordField, "Password") with
         {
             IsRequired = isMySql,
-            Help = isMySql ? "The server can write this statement to its log." : "Leave it empty for a group of users that cannot sign in. The server can write this statement to its log.",
+            Help = PasswordHelp(session.Provider),
         });
         if (!isMySql)
         {
-            fields.Add(FormField.Check(DatabasesField, "Can create databases"));
-            fields.Add(FormField.Check(UsersField, "Can create other users"));
+            // A SQL Server role has rights in one database only.
+            Func<FormValues, bool> isVisible = isSqlServer ? static values => values.Text(PasswordField).Length != 0 : static _ => true;
+            fields.Add(FormField.Check(DatabasesField, "Can create databases") with { IsVisible = isVisible });
+            fields.Add(FormField.Check(UsersField, "Can create other users") with
+            {
+                IsVisible = isVisible,
+                Help = isSqlServer ? "This right is powerful. It also lets the user give almost any other right on the server." : string.Empty,
+            });
         }
 
         var spec = new FormSpec($"New user on {ServerLocation.Of(session.Location)}", "Create user", fields)
         {
-            Text = "A new user can sign in but sees no tables yet. Give rights afterwards.",
+            Text = isSqlServer
+                ? "A new user can sign in and open this database but sees no tables yet. Give rights afterwards."
+                : "A new user can sign in but sees no tables yet. Give rights afterwards.",
             Reserves = session,
             Sql = values => AccessSql.Create(session, Read(values), true),
+
+            // The form stays open when the server refuses the name or the password.
+            Submit = async (values, _, token) => await session.ExecuteAsync(AccessSql.Create(session, Read(values), false), token).ConfigureAwait(false),
         };
         if (await FormDialog.ShowAsync(target.Shell, spec) is not { } values)
         {
             return;
         }
 
-        var account = Read(values);
-        if (await AdminWork.ExecuteAsync(target.Shell, session, $"Creating user {account.Name}", [AccessSql.Create(session, account, false)], $"User {account.Name} was created."))
+        target.Shell.Work.Report($"User {Read(values).Name} was created.");
+        target.Refresh();
+    }
+
+    /// <summary>Explains the password of a new account.</summary>
+    /// <param name="provider">Adapter.</param>
+    /// <returns>The help.</returns>
+    private static string PasswordHelp(ProviderDialect provider)
+    {
+        const string log = "The server can write this statement to its log.";
+        if (provider == ProviderDialect.MySql)
         {
-            target.Refresh();
+            return log;
         }
+
+        const string group = "Leave it empty for a group of users that cannot sign in.";
+        return provider == ProviderDialect.SqlServer
+            ? $"{group} Most servers ask for at least 8 characters with small letters, capital letters and digits or signs."
+            : $"{group} {log}";
     }
 
     /// <summary>Reads the account from a form.</summary>
@@ -108,7 +134,8 @@ internal static class AccessForms
     private static async Task GrantAsync(AdminTarget target)
     {
         var session = (ProviderSession)target.Context.Session;
-        var isMySql = session.Provider == ProviderDialect.MySql;
+        var isPostgreSql = session.Provider == ProviderDialect.PostgreSql;
+        var text = session.Provider == ProviderDialect.SqlServer ? "Rights on a database or a schema include tables that are created later." : string.Empty;
         var selected = target.Selected?.Text(AdminNames.User);
         FormField[] fields =
         [
@@ -122,14 +149,14 @@ internal static class AccessForms
                 new("Everything", GrantLevel.All, "Also change the structure.")),
             FormField.Check(LastingField, "Also for tables that are created later", true) with
             {
-                IsVisible = static values => values.Choice<CatalogItem>(TargetField)?.Kind is CatalogKind.Schema,
+                IsVisible = values => isPostgreSql && values.Choice<CatalogItem>(TargetField)?.Kind is CatalogKind.Schema,
                 Help = "Covers the tables that you create, not those of other users.",
             },
             FormField.Check(PassField, "May pass these rights on"),
         ];
         var spec = new FormSpec("Give rights", "Give rights", fields)
         {
-            Text = isMySql ? string.Empty : "Rights on a database cover connecting to it. Choose a schema or a table for its rows.",
+            Text = isPostgreSql ? "Rights on a database cover connecting to it. Choose a schema or a table for its rows." : text,
             Session = session,
             Reserves = session,
             Sql = values => values.Choice<CatalogItem>(TargetField) is null ? string.Empty : AccessSql.Grant(session, ReadGrant(values)),
@@ -165,10 +192,11 @@ internal static class AccessForms
     {
         var table = await ServerQueries.For(session).Accounts!.ReadAsync(session, cancellationToken).ConfigureAwait(false);
         var choices = new List<FormChoice>();
-        foreach (var row in table.Rows)
+        for (var index = 0; index < table.Rows.Length; index++)
         {
-            var name = CellText.Format(row[0]);
-            if (!name.StartsWith("pg_", StringComparison.Ordinal))
+            var row = table.Row(index);
+            var name = row.Text(AdminNames.User);
+            if (!IsFixed(session, row, name))
             {
                 choices.Add(new(name, name));
             }
@@ -176,6 +204,15 @@ internal static class AccessForms
 
         return choices;
     }
+
+    /// <summary>Tells whether an account has rights that nobody can change.</summary>
+    /// <param name="session">Server.</param>
+    /// <param name="row">Account.</param>
+    /// <param name="name">Its name.</param>
+    /// <returns>Whether the server refuses to change them.</returns>
+    private static bool IsFixed(ProviderSession session, AdminRow row, string name) => session.Provider == ProviderDialect.SqlServer
+        ? name == SqlServerAccess.Owner || row.Flag("You")
+        : name.StartsWith("pg_", StringComparison.Ordinal);
 
     /// <summary>Lists what rights can be given on.</summary>
     /// <param name="session">Server.</param>
@@ -203,7 +240,7 @@ internal static class AccessForms
         var tables = await queries.Tables.ReadAsync(session, cancellationToken).ConfigureAwait(false);
         if (!isMySql)
         {
-            var schemas = new SortedSet<string>(StringComparer.Ordinal) { "public" };
+            var schemas = new SortedSet<string>(StringComparer.Ordinal) { session.Provider == ProviderDialect.SqlServer ? SqlServerAccess.Owner : "public" };
             foreach (var row in tables.Rows)
             {
                 _ = schemas.Add(CellText.Format(row[0]));
@@ -231,17 +268,24 @@ internal static class AccessForms
     {
         var row = target.Row;
         var session = (ProviderSession)target.Context.Session;
-        var (user, all) = (row.Text(AdminNames.User), row.Text(AdminNames.Rights));
+        var (user, all, isDenied) = (row.Text(AdminNames.User), row.Text(AdminNames.Rights), row.Flag(AdminNames.Denied));
         List<FormChoice> choices = [new("All of them", all)];
         foreach (var right in all.Split(", "))
         {
             choices.Add(new(right, right));
         }
 
-        var spec = new FormSpec($"Take rights away from {user}", "Take away", [FormField.Choice(RightsField, "Rights to remove", [.. choices])])
+        var name = row.Text(AdminNames.Name);
+        var place = $"{row.Text(AdminNames.Kind).ToLowerInvariant()} {(row.Text(AdminNames.Column) is { Length: > 0 } column ? $"{column} of {name}" : name)}";
+        var spec = new FormSpec(
+            isDenied ? $"Stop refusing rights to {user}" : $"Take rights away from {user}",
+            isDenied ? "Stop refusing" : "Take away",
+            [FormField.Choice(RightsField, isDenied ? "Refused rights" : "Rights to remove", [.. choices])])
         {
-            Text = $"{user} can then no longer use them on {row.Text(AdminNames.Kind).ToLowerInvariant()} {row.Text(AdminNames.Name)}, unless a role gives them again.",
-            IsDanger = true,
+            Text = isDenied
+                ? $"{user} can use them on {place} again when something else gives them."
+                : $"{user} can then no longer use them on {place}, unless a role gives them again.",
+            IsDanger = !isDenied,
             Session = session,
             Reserves = session,
             Sql = values => AccessSql.Revoke(session, row, values.Text(RightsField)),

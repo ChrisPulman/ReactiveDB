@@ -35,8 +35,9 @@ internal static class PortableSql
     /// <summary>Converts an expression.</summary>
     /// <param name="expression">Expression of the source.</param>
     /// <param name="column">Finds the name of a column in the target, or null for another word.</param>
+    /// <param name="isNational">Whether the target loses letters of other languages unless a text is marked as national.</param>
     /// <returns>The expression, or null when it is not portable.</returns>
-    internal static string? Convert(string expression, Func<string, string?> column)
+    internal static string? Convert(string expression, Func<string, string?> column, bool isNational = false)
     {
         var tokens = Simplify(StoredToken.Read(expression));
         var text = new StringBuilder();
@@ -52,6 +53,11 @@ internal static class PortableSql
             if (index != 0 && NeedsSpace(tokens[index - 1], token))
             {
                 _ = text.Append(' ');
+            }
+
+            if (isNational && token.Kind is StoredTokenKind.Literal && !System.Text.Ascii.IsValid(word))
+            {
+                _ = text.Append('N');
             }
 
             _ = text.Append(word);

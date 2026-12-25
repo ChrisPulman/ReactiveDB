@@ -209,8 +209,9 @@ internal static class ServerAdmin
         var reports = new List<AdminReport>();
         if (queries.Sessions is { } sessions)
         {
-            const string text = "Connections to this server and what they are doing. A session without a duration is waiting for its program. Without special rights you see only your own.";
-            reports.Add(new(HealthRules.SessionsReport, "Sessions", text, (_, token) => sessions.ReadAsync(session, token))
+            const string text = "Connections to this server and what they are doing. A session without a duration is waiting for its program.";
+            var note = sessions.Requirement.Length == 0 ? $"{text} Without special rights you see only your own." : text;
+            reports.Add(new(HealthRules.SessionsReport, "Sessions", note, (_, token) => sessions.ReadAsync(session, token))
             {
                 Every = ActivityInterval,
                 Empty = "No other session is connected.",
@@ -230,7 +231,8 @@ internal static class ServerAdmin
 
         if (queries.Statements is { } statements)
         {
-            const string text = "Statements that needed the most time since the server started to count. Values are replaced by placeholders.";
+            var values = session.Provider == ProviderDialect.SqlServer ? "They can contain values." : "Values are replaced by placeholders.";
+            var text = $"Statements that needed the most time since the server started to count. {values}";
             reports.Add(new(StatementsReport, "Slowest statements", text, (_, token) => statements.ReadAsync(session, token)));
         }
 
@@ -274,10 +276,11 @@ internal static class ServerAdmin
         var reports = new List<AdminReport>();
         if (queries.Accounts is { } accounts)
         {
-            reports.Add(new(AccountsReport, "Users and roles", "Accounts of the server and what they may do on the whole server.", (_, token) => accounts.ReadAsync(session, token))
-            {
-                Actions = canChange ? [AccessForms.NewUser, AccessForms.Grant] : [],
-            });
+            var text = session.Provider == ProviderDialect.SqlServer
+                ? "Users and roles of this database. An account of the server that cannot open the database is not listed."
+                : "Accounts of the server and what they may do on the whole server.";
+            reports.Add(new(AccountsReport, "Users and roles", text, (_, token) => accounts.ReadAsync(session, token))
+            { Actions = canChange ? [AccessForms.NewUser, AccessForms.Grant] : [] });
         }
 
         if (queries.Rights is { } rights)

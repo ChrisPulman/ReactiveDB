@@ -253,7 +253,7 @@ internal static class PostgreSqlQueries
             new(AdminNames.Schema),
             new(AdminNames.Name),
             new(AdminNames.Rights),
-            new("May pass on", AdminFormat.YesNo),
+            new(AdminNames.MayPassOn, AdminFormat.YesNo),
             new(AdminNames.Owner)),
         CancelSql = static session => $"SELECT pg_cancel_backend({session})",
         EndSql = static session => $"SELECT pg_terminate_backend({session})",

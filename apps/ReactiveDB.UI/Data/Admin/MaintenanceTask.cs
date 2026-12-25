@@ -72,6 +72,11 @@ internal sealed record MaintenanceTask(string Title, string Text, Func<string, s
             "Read every page and report damage. It takes long for large databases.",
             static table => $"DBCC CHECKTABLE (N'{table.Replace("'", "''", StringComparison.Ordinal)}') WITH NO_INFOMSGS",
             "DBCC CHECKDB WITH NO_INFOMSGS"),
+        new(
+            "Compact the files",
+            "Give unused space back to the disk. This mixes the pages of indexes, so tidy them afterwards. Others can keep working.",
+            null,
+            "DBCC SHRINKDATABASE (0) WITH NO_INFOMSGS"),
     ];
 
     /// <summary>Gets a value indicating whether one statement accepts several tables with commas between them. Otherwise each table gets its own.</summary>

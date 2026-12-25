@@ -11,6 +11,9 @@ namespace ReactiveDB.UI.Data.Native;
 /// <summary>Converts values to the type declared for a ReactiveDB column without losing anything silently.</summary>
 internal static class NativeValue
 {
+    /// <summary>Digits that a decimal always keeps.</summary>
+    private const int DecimalDigits = 28;
+
     /// <summary>Accepted forms of a date.</summary>
     private static readonly string[] DateFormats = ["yyyy-MM-dd", "yyyy/MM/dd", "yyyyMMdd"];
 
@@ -207,8 +210,10 @@ internal static class NativeValue
         decimal or int or long => value,
         bool flag => flag ? 1 : 0,
         double real => (decimal)real,
+
+        // A decimal rounds the digits that it cannot hold.
+        _ when ExactDecimal.TryParse(CellText.Format(value).Trim(), out var exact) => exact.Precision <= DecimalDigits ? exact.ToDecimal() : exact.ToString(),
         _ when decimal.TryParse(CellText.Format(value), NumberStyles.Float, CultureInfo.InvariantCulture, out var number) => number,
-        _ when ExactDecimal.TryParse(CellText.Format(value).Trim(), out _) => CellText.Format(value).Trim(),
         _ => throw Unfit(),
     };
 

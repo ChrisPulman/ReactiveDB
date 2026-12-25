@@ -93,7 +93,7 @@ internal static class IndexForm
     private static FormField PartsOf(ISqlDialect dialect, TableModel table, IndexModel entry, bool isNew)
     {
         var accepts = (dialect.Features & DialectFeatures.ExpressionIndexes) != 0;
-        var field = FormField.Text(PartsField, accepts ? "Columns and expressions" : "Columns and order", isNew ? string.Empty : SqlParts.Join(entry.Parts)) with
+        var field = FormField.Text(PartsField, accepts ? "Columns and expressions" : "Columns and order", isNew ? string.Empty : SqlParts.Join(IndexOrder.Read(entry))) with
         {
             IsRequired = true,
             Suggest = isNew ? static values => SqlParts.Join(values.Columns(PartForms.ColumnsField)) : null,
@@ -130,12 +130,14 @@ internal static class IndexForm
     /// <returns>The changed table.</returns>
     private static TableModel Write(TableModel table, int index, FormValues values, bool isRich)
     {
+        var stored = index < table.Indexes.Count ? table.Indexes[index] : null;
         var changed = new IndexModel(
             values.Text(PartForms.NameField),
             values.Flag(PartForms.UniqueField),
-            Parts(values, isRich),
+            IndexOrder.Change(stored, Parts(values, isRich)),
             PartForms.Optional(values.Text(MethodField)),
-            PartForms.Optional(values.Text(FilterField)));
+            PartForms.Optional(values.Text(FilterField)),
+            stored?.Definition);
         return table with { Indexes = DesignEdits.With(table.Indexes, index, changed) };
     }
 

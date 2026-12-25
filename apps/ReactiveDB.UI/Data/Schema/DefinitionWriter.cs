@@ -33,12 +33,12 @@ internal static class DefinitionWriter
 
         foreach (var index in indexes)
         {
-            Append(sql, index.Definition);
+            Append(sql, index.Definition, draft.Separator);
         }
 
         foreach (var statement in draft.Statements)
         {
-            Append(sql, statement);
+            Append(sql, statement, draft.Separator);
         }
 
         return sql.ToString();
@@ -68,7 +68,8 @@ internal static class DefinitionWriter
     {
         foreach (var key in draft.Keys)
         {
-            parts.Add($"{Name(key.Name, quote)}{(key.IsPrimary ? "PRIMARY KEY" : "UNIQUE")} ({NameList.Write(key.Columns, quote)})");
+            var method = key.Method is null ? null : $" {key.Method}";
+            parts.Add($"{Name(key.Name, quote)}{(key.IsPrimary ? "PRIMARY KEY" : "UNIQUE")}{method} ({NameList.Write(key.Columns, quote)})");
         }
 
         foreach (var check in draft.Checks)
@@ -94,7 +95,8 @@ internal static class DefinitionWriter
     /// <summary>Appends a statement on a new line.</summary>
     /// <param name="sql">Script.</param>
     /// <param name="statement">Statement with or without its semicolon, or null.</param>
-    private static void Append(StringBuilder sql, string? statement)
+    /// <param name="separator">Line before the statement, or null.</param>
+    private static void Append(StringBuilder sql, string? statement, string? separator = null)
     {
         if (statement is null)
         {
@@ -104,6 +106,11 @@ internal static class DefinitionWriter
         if (sql.Length != 0)
         {
             _ = sql.Append('\n');
+        }
+
+        if (separator is not null)
+        {
+            _ = sql.Append(separator).Append('\n');
         }
 
         var text = statement.AsSpan().Trim();

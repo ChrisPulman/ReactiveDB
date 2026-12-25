@@ -122,7 +122,7 @@ internal static class PartText
     private static (string Text, string Detail) Index(IndexModel index)
     {
         var method = index.Method?.ToUpperInvariant() is null or "BTREE" ? null : index.Method;
-        return (index.Name, Join(index.IsUnique ? "Unique" : null, Columns(index.Parts), index.Filter is null ? null : $"only where {index.Filter}", method));
+        return (index.Name, Join(index.IsUnique ? "Unique" : null, Columns(IndexOrder.Read(index)), index.Filter is null ? null : $"only where {index.Filter}", method));
     }
 
     /// <summary>Describes how another table refers to this one.</summary>

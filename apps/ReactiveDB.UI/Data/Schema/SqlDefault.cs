@@ -37,6 +37,11 @@ internal static class SqlDefault
         return tokens.Kind is SqlTokenKind.Text && tokens.IsLast;
     }
 
+    /// <summary>Removes the letter that marks a text as national in SQL Server, which other sources do not know.</summary>
+    /// <param name="value">Default.</param>
+    /// <returns>The plain text, or the same default.</returns>
+    internal static string WithoutNational(string value) => value is ['N' or 'n', '\'', .., '\''] ? value[1..] : value;
+
     /// <summary>Reports whether a default is the current date or time.</summary>
     /// <param name="value">Default.</param>
     /// <returns>Whether it starts with a clock function.</returns>

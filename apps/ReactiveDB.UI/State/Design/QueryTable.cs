@@ -42,24 +42,15 @@ internal static class QueryTable
         return statements.Count == 1 && SqlScript.IsReadOnly(statements[0]) ? statements[0] : throw new ArgumentException("Enter one query, such as SELECT * FROM orders.");
     }
 
-    /// <summary>Checks that SQL Server accepts a query inside another one.</summary>
+    /// <summary>Writes a query so that SQL Server accepts it inside another one.</summary>
     /// <param name="query">Query.</param>
     /// <returns>The query.</returns>
-    /// <exception cref="ArgumentException">The query is sorted or starts with a common table expression.</exception>
+    /// <exception cref="ArgumentException">The query starts with a common table expression.</exception>
     private static string Plain(string query)
     {
         var tokens = new SqlTokens(query);
-        var isFirst = true;
-        while (tokens.MoveNext())
-        {
-            if ((isFirst && tokens.Is("WITH")) || (tokens.Depth == 0 && tokens.Is("ORDER")))
-            {
-                throw new ArgumentException("SQL Server cannot create a table from a sorted query, or from one that starts with WITH. Save the query as a view, and select from the view.");
-            }
-
-            isFirst = false;
-        }
-
-        return query;
+        return tokens.MoveNext() && tokens.Is("WITH")
+            ? throw new ArgumentException("SQL Server cannot create a table from a query that starts with WITH. Save the query as a view, and select from the view.")
+            : SqlServerQuery.Unordered(query);
     }
 }

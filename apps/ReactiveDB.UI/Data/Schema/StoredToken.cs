@@ -6,7 +6,7 @@ namespace ReactiveDB.UI.Data.Schema;
 
 /// <summary>One word, quoted name, literal or symbol of a stored SQL definition.</summary>
 /// <param name="Kind">Token kind.</param>
-/// <param name="Text">Name without quotes, or the exact characters.</param>
+/// <param name="Text">Name without quotes, or the exact characters. The letter before a national text is left out.</param>
 /// <param name="Start">Offset of the first character.</param>
 /// <param name="End">Offset after the last character.</param>
 internal readonly record struct StoredToken(StoredTokenKind Kind, string Text, int Start, int End)
@@ -19,6 +19,9 @@ internal readonly record struct StoredToken(StoredTokenKind Kind, string Text, i
 
     /// <summary>Length of a comment delimiter.</summary>
     private const int CommentLength = 2;
+
+    /// <summary>Characters that start a quoted name or text.</summary>
+    private const string Quotes = "'\"`[";
 
     /// <summary>Gets a value indicating whether the token can be a name.</summary>
     internal bool IsName => Kind is StoredTokenKind.Word or StoredTokenKind.Quoted;
@@ -35,7 +38,8 @@ internal readonly record struct StoredToken(StoredTokenKind Kind, string Text, i
             var end = TokenEnd(sql, position, out var kind);
             if (kind is not StoredTokenKind.Space)
             {
-                tokens.Add(new(kind, kind is StoredTokenKind.Quoted ? Unquote(sql, position, end) : sql[position..end], position, end));
+                var start = kind is StoredTokenKind.Literal && sql[position] is not '\'' ? position + 1 : position;
+                tokens.Add(new(kind, kind is StoredTokenKind.Quoted ? Unquote(sql, position, end) : sql[start..end], position, end));
             }
 
             position = end;
@@ -81,13 +85,19 @@ internal readonly record struct StoredToken(StoredTokenKind Kind, string Text, i
     private static int TokenEnd(string sql, int start, out StoredTokenKind kind)
     {
         var character = sql[start];
+        if (IsNational(sql, start))
+        {
+            kind = StoredTokenKind.Literal;
+            return QuoteEnd(sql, start + 1, '\'');
+        }
+
         if (IsWord(character))
         {
             kind = StoredTokenKind.Word;
             return WordEnd(sql, start);
         }
 
-        if (character is '\'' or '"' or '`' or '[')
+        if (Quotes.Contains(character, StringComparison.Ordinal))
         {
             kind = character is '\'' ? StoredTokenKind.Literal : StoredTokenKind.Quoted;
             return QuoteEnd(sql, start, character is '[' ? ']' : character);
@@ -97,6 +107,12 @@ internal readonly record struct StoredToken(StoredTokenKind Kind, string Text, i
         kind = comment > start || char.IsWhiteSpace(character) ? StoredTokenKind.Space : StoredTokenKind.Symbol;
         return Math.Max(comment, start + 1);
     }
+
+    /// <summary>Recognizes a text of SQL Server that starts with the letter for any alphabet.</summary>
+    /// <param name="sql">Definition.</param>
+    /// <param name="start">First character.</param>
+    /// <returns>Whether a quote follows the letter.</returns>
+    private static bool IsNational(string sql, int start) => sql[start] is 'N' or 'n' && start + 1 < sql.Length && sql[start + 1] is '\'';
 
     /// <summary>Recognizes the characters of words and numbers.</summary>
     /// <param name="character">Input character.</param>

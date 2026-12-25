@@ -43,11 +43,12 @@ internal static class PartEdits
     /// <summary>Removes a part.</summary>
     /// <param name="table">Table.</param>
     /// <param name="line">Line of the part.</param>
+    /// <param name="dialect">Rules of the source.</param>
     /// <returns>The changed table.</returns>
-    internal static TableModel Remove(TableModel table, DesignLine line) => line.Part switch
+    internal static TableModel Remove(TableModel table, DesignLine line, ISqlDialect dialect) => line.Part switch
     {
         DesignPart.Columns => DesignEdits.RemoveColumn(table, line.Index),
-        DesignPart.Keys => DesignEdits.RemoveKey(table, line.Index),
+        DesignPart.Keys => DesignEdits.RemoveKey(table, line.Index, dialect),
         DesignPart.References => table with { ForeignKeys = DesignEdits.With(table.ForeignKeys, line.Index, null) },
         DesignPart.Checks => table with { Checks = DesignEdits.With(table.Checks, line.Index, null) },
         DesignPart.Indexes => table with { Indexes = DesignEdits.With(table.Indexes, line.Index, null) },

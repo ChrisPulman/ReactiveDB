@@ -25,6 +25,9 @@ internal static class AdminNames
     /// <summary>Indexed columns.</summary>
     internal const string Columns = "Columns";
 
+    /// <summary>Name of a column.</summary>
+    internal const string Column = "Column";
+
     /// <summary>Number of rows.</summary>
     internal const string Rows = "Rows";
 
@@ -87,6 +90,15 @@ internal static class AdminNames
 
     /// <summary>Account that something belongs to.</summary>
     internal const string Owner = "Owner";
+
+    /// <summary>Whether an account may give its rights to others.</summary>
+    internal const string MayPassOn = "May pass on";
+
+    /// <summary>Whether rights are refused, also when a role gives them.</summary>
+    internal const string Denied = "Refused";
+
+    /// <summary>Account that gave rights.</summary>
+    internal const string GivenBy = "Given by";
 
     /// <summary>Kind of rights that every table gets when its owner creates it in a schema.</summary>
     internal const string NewTables = "New tables in schema";

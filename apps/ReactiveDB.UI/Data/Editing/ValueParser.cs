@@ -11,8 +11,23 @@ namespace ReactiveDB.UI.Data.Editing;
 /// <summary>Converts text typed by a person to the value that a column stores. Missing values and defaults are chosen elsewhere.</summary>
 internal static class ValueParser
 {
+    /// <summary>Form of a date that every culture understands.</summary>
+    private const string DatePattern = "yyyy-MM-dd";
+
     /// <summary>Words that mean true.</summary>
     private static readonly FrozenSet<string> TrueWords = FrozenSet.Create(StringComparer.OrdinalIgnoreCase, ["true", "t", "yes", "y", "on", "1"]);
+
+    /// <summary>Rules of the types that a value in a column with any type keeps. Numbers and texts have rules of their own.</summary>
+    private static readonly FrozenDictionary<Type, ColumnFormat> Types = Array.ConvertAll<(ValueKind Kind, Type Type), ColumnFormat>(
+        [
+            (ValueKind.Boolean, typeof(bool)),
+            (ValueKind.Date, typeof(DateOnly)),
+            (ValueKind.Time, typeof(TimeOnly)),
+            (ValueKind.Timestamp, typeof(DateTime)),
+            (ValueKind.Instant, typeof(DateTimeOffset)),
+            (ValueKind.Identifier, typeof(Guid)),
+        ],
+        static item => new(item.Kind, item.Type)).ToFrozenDictionary(static format => format.Storage);
 
     /// <summary>Digits of a binary value.</summary>
     private static readonly SearchValues<char> HexDigits = SearchValues.Create("0123456789abcdefABCDEF");
@@ -39,7 +54,7 @@ internal static class ValueParser
         ValueKind.Fixed => ParsedValue.Reject("Values of this type cannot be typed here. Change them with SQL."),
         ValueKind.Text => Bounded(text, format),
         ValueKind.Converted => ParsedValue.Accept(text),
-        ValueKind.Untyped => Untyped(text, current, culture),
+        ValueKind.Untyped => format.HasExactTypes ? Variant(text, current, culture) : Untyped(text, current, culture),
         _ when string.IsNullOrWhiteSpace(text) => ParsedValue.Reject("Enter a value, or set the cell to NULL."),
         ValueKind.Date or ValueKind.Time or ValueKind.Timestamp or ValueKind.Instant => ParseTime(text, format, culture),
         ValueKind.Integer or ValueKind.Number or ValueKind.Real => ParseNumber(text, format, culture),
@@ -126,6 +141,57 @@ internal static class ValueParser
 
         return current is not string && NumberText.Either(text, culture) is { IsValid: true } number ? number : ParsedValue.Accept(text);
     }
+
+    /// <summary>Converts text for a column of SQL Server that keeps the type of each value. A new value has the type that its text looks like.</summary>
+    /// <param name="text">Typed text.</param>
+    /// <param name="current">Value being replaced, whose type stays.</param>
+    /// <param name="culture">Culture of the person who types.</param>
+    /// <returns>The outcome.</returns>
+    private static ParsedValue Variant(string text, object? current, CultureInfo culture)
+    {
+        var known = current is null ? Guess(text) : Types.GetValueOrDefault(current.GetType());
+        if (known is not null && Parse(text, known, null, culture) is var parsed && (parsed.IsValid || current is not null))
+        {
+            return parsed;
+        }
+
+        return Exact(text, current, culture) is { } exact ? ParsedValue.Accept(exact) : Untyped(text, current, culture);
+    }
+
+    /// <summary>Reads an exact number.</summary>
+    /// <param name="text">Typed text.</param>
+    /// <param name="current">Value being replaced.</param>
+    /// <param name="culture">Culture of the person who types.</param>
+    /// <returns>The number, or null when the text or the value to replace is something else. A new number without decimals is a whole number.</returns>
+    private static decimal? Exact(string text, object? current, CultureInfo culture)
+    {
+        var isExact = decimal.TryParse(NumberText.Normalize(text, culture), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var number);
+        return isExact && (current is decimal || (current is null && number.Scale != 0)) ? number : null;
+    }
+
+    /// <summary>Finds the type that a text looks like. Numbers, bytes and other texts are recognized elsewhere.</summary>
+    /// <param name="text">Typed text.</param>
+    /// <returns>Rules of the type, or null.</returns>
+    private static ColumnFormat? Guess(string text)
+    {
+        if (IsDate(text))
+        {
+            return Types[text.Length == DatePattern.Length ? typeof(DateOnly) : typeof(DateTime)];
+        }
+
+        if (Guid.TryParseExact(text, "D", out _))
+        {
+            return Types[typeof(Guid)];
+        }
+
+        return text is "true" or "false" ? Types[typeof(bool)] : null;
+    }
+
+    /// <summary>Reports whether text starts with a date whose year comes first.</summary>
+    /// <param name="text">Typed text.</param>
+    /// <returns>Whether the separators are at their places.</returns>
+    private static bool IsDate(string text) => text.Length >= DatePattern.Length && char.IsAsciiDigit(text[0]) && text[DatePattern.IndexOf('-', StringComparison.Ordinal)] is '-'
+        && text[DatePattern.LastIndexOf('-')] is '-';
 
     /// <summary>Converts a word to true or false.</summary>
     /// <param name="text">Trimmed text.</param>

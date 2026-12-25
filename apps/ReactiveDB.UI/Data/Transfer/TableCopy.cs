@@ -273,6 +273,28 @@ internal static class TableCopy
         return references;
     }
 
+    /// <summary>Reports whether a copy has every column with its name.</summary>
+    /// <param name="source">Copied table.</param>
+    /// <param name="table">New table with its columns.</param>
+    /// <returns>Whether nothing changes.</returns>
+    private static bool IsWhole(TableModel source, TableModel table)
+    {
+        if (source.Columns.Count != table.Columns.Count)
+        {
+            return false;
+        }
+
+        for (var index = 0; index < source.Columns.Count; index++)
+        {
+            if (source.Columns[index].Name != table.Columns[index].Name)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     /// <summary>Selects the indexes that the destination can have.</summary>
     /// <param name="source">Copied table.</param>
     /// <param name="table">New table with its columns.</param>
@@ -289,6 +311,7 @@ internal static class TableCopy
         IndexNames indexNames,
         ICollection<string> notes)
     {
+        var isWhole = isSame && IsWhole(source, table);
         var indexes = new List<IndexModel>();
         foreach (var index in source.Indexes)
         {
@@ -299,7 +322,8 @@ internal static class TableCopy
                 continue;
             }
 
-            indexes.Add(copy with { Name = indexNames.Choose(index.Name, table.Item.Name, copy.Parts) });
+            // The statement knows the order and the additional columns, which stay when all columns are copied.
+            indexes.Add(copy with { Name = indexNames.Choose(index.Name, table.Item.Name, copy.Parts), Definition = isWhole ? index.Definition : null });
         }
 
         return indexes;

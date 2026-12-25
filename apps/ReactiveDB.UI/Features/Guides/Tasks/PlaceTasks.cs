@@ -207,7 +207,9 @@ internal static class PlaceTasks
     /// <returns>The SQL expression.</returns>
     private static string Sphere(GuideForm form, string north, string east, string centerNorth, string centerEast)
     {
-        var chord = $"power(sin(radians({north} - {centerNorth}) / 2), 2) + cos(radians({north})) * cos(radians({centerNorth})) * power(sin(radians({east} - {centerEast}) / 2), 2)";
+        // The angle of a whole number is a whole number in SQL Server.
+        Func<string, string> angle = form.Source.Flavor is SqlFlavor.SqlServer ? static degrees => $"radians(CAST({degrees} AS float))" : static degrees => $"radians({degrees})";
+        var chord = $"power(sin({angle($"{north} - {centerNorth}")} / 2), 2) + cos({angle(north)}) * cos({angle(centerNorth)}) * power(sin({angle($"{east} - {centerEast}")} / 2), 2)";
 
         // Rounding can make the value of opposite places larger than one, which has no arc sine.
         var smaller = form.Source.Flavor switch

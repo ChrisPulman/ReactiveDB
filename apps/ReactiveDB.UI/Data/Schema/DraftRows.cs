@@ -31,6 +31,9 @@ internal static class DraftRows
     /// <summary>Column holding a statement that follows the definition.</summary>
     private const string TrailerField = "trailer";
 
+    /// <summary>Column holding the line between statements that must be alone.</summary>
+    private const string SeparatorField = "separator";
+
     /// <summary>Referential action that every source uses when none is given.</summary>
     private const string NoAction = "NO ACTION";
 
@@ -49,6 +52,7 @@ internal static class DraftRows
         draft.Opening = CatalogRow.Text(row, "opening");
         draft.Closing = CatalogRow.Text(row, "closing");
         draft.Definition = CatalogRow.Text(row, DefinitionField);
+        draft.Separator = CatalogRow.Text(row, SeparatorField);
         draft.ReadOnlyReason = CatalogRow.Text(row, "problem") ?? CatalogEntries.ReadOnlyReason(item);
         AddStatement(draft.Statements, CatalogRow.Text(row, TrailerField));
     }
@@ -84,7 +88,8 @@ internal static class DraftRows
     /// <param name="row">Catalog row.</param>
     internal static void AddKey(TableDraft draft, IReadOnlyDictionary<string, object?> row)
     {
-        if (draft.AddKey(CatalogRow.Required(row, ConstraintField), CatalogRow.Flag(row, "is_primary"), CatalogRow.Required(row, ColumnField)))
+        var isPrimary = CatalogRow.Flag(row, "is_primary");
+        if (draft.AddKey(CatalogRow.Required(row, ConstraintField), isPrimary, CatalogRow.Required(row, ColumnField), CatalogRow.Text(row, "method")))
         {
             AddStatement(draft.Constraints, CatalogRow.Text(row, ClauseField));
         }

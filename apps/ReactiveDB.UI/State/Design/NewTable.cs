@@ -44,7 +44,7 @@ internal static class NewTable
             SqlList.Map(table.Keys, static key => key with { Name = null }),
             SqlList.Map(table.ForeignKeys, static key => key with { Name = null }),
             SqlList.Map(table.Checks, static check => check with { Name = null }),
-            SqlList.Map(table.Indexes, static entry => entry with { Name = string.Empty, Definition = null })) { Comment = table.Comment };
+            SqlList.Map(table.Indexes, static entry => entry with { Name = string.Empty, Parts = IndexOrder.Read(entry), Definition = null })) { Comment = table.Comment };
         return Place(copy, item);
     }
 

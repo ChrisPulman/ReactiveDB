@@ -45,7 +45,7 @@ internal sealed class TableText(Func<string, string> name, Func<CatalogItem, str
     /// <summary>Writes a primary key or unique constraint.</summary>
     /// <param name="key">Key.</param>
     /// <returns>The clause.</returns>
-    internal string Key(KeyModel key) => $"{Prefix(key.Name)}{(key.IsPrimary ? "PRIMARY KEY" : "UNIQUE")} ({Names(key.Columns)})";
+    internal string Key(KeyModel key) => $"{Prefix(key.Name)}{(key.IsPrimary ? "PRIMARY KEY" : "UNIQUE")}{(key.Method is null ? null : $" {key.Method}")} ({Names(key.Columns)})";
 
     /// <summary>Writes a row condition.</summary>
     /// <param name="check">Condition.</param>
@@ -90,7 +90,7 @@ internal sealed class TableText(Func<string, string> name, Func<CatalogItem, str
     /// <param name="expression">Formats a part that is not a column, or throws when the source accepts only columns.</param>
     /// <returns>The list without parentheses.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal string Parts(IndexModel index, TableModel table, Func<string, string> expression) => SqlList.Join(index.Parts, part =>
+    internal string Parts(IndexModel index, TableModel table, Func<string, string> expression) => SqlList.Join(IndexOrder.Read(index), part =>
     {
         var (text, direction) = IndexPart.Parse(part);
         return (table.Column(text) is null ? expression(text) : name(text)) + direction;

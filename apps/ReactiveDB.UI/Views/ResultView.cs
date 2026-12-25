@@ -145,6 +145,9 @@ internal sealed class ResultView : UserControl, IDisposable
     /// <summary>Gets the grid.</summary>
     internal ResultGrid Grid => Panel.Grid;
 
+    /// <summary>Gets or sets the values of the parameters of the script, or null.</summary>
+    internal IReadOnlyDictionary<string, object?>? Parameters { get; set; }
+
     /// <summary>Gets the selected result, or null when messages are shown.</summary>
     internal QueryOutcome? Selected => !_reading && _selected < _results.Length ? _results[_selected] : null;
 
@@ -550,7 +553,7 @@ internal sealed class ResultView : UserControl, IDisposable
         ResultPane? selected = null;
         if (outcome is { Rows: { } rows, Duration: not null } && _panes.Count != 0)
         {
-            var context = new ResultContext(_session, outcome.Sql, rows, rows.Columns) { IsTruncated = outcome.Truncated };
+            var context = new ResultContext(_session, outcome.Sql, rows, rows.Columns) { IsTruncated = outcome.Truncated, Parameters = Parameters };
             foreach (var pane in _panes)
             {
                 if (!pane.Applies(context))

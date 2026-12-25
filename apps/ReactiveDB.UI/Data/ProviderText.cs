@@ -239,7 +239,7 @@ internal static class ProviderText
         }
         catch (ArgumentException error)
         {
-            throw new ArgumentException("Write the additional settings as names and values, separated by semicolons, for example Keepalive=30.", error);
+            throw new ArgumentException("Write the additional settings as names and values, separated by semicolons, for example Pooling=False.", error);
         }
 
         return settings;

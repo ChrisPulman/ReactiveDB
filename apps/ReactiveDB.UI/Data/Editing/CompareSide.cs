@@ -65,11 +65,22 @@ internal sealed record CompareSide(
         RelationalDatabase database,
         ProviderDialect provider,
         ISqlDialect dialect,
-        Func<IDataRecord, int, object?>? cell = null) => new(
-        label,
-        table,
-        provider,
-        (key, cancellationToken) => database.QuerySqlAsync(OrderedSql.Write(table, key, dialect, provider), null, new RowProjector(table.Columns, cell).FromRecord, cancellationToken));
+        Func<IDataRecord, int, object?>? cell = null)
+    {
+        return new(label, table, provider, ReadAsync);
+
+        async IAsyncEnumerable<object?[]> ReadAsync(IReadOnlyList<ColumnModel> key, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            var sql = await OrderedSql.WriteAsync(table, key, dialect, provider, AnyAsync, cancellationToken).ConfigureAwait(false);
+            await foreach (var row in database.QuerySqlAsync(sql, null, new RowProjector(table.Columns, cell).FromRecord, cancellationToken).ConfigureAwait(false))
+            {
+                yield return row;
+            }
+        }
+
+        ValueTask<bool> AnyAsync(string sql, CancellationToken cancellationToken) =>
+            database.QuerySqlAsync(sql, null, static record => record.FieldCount, cancellationToken).AnyAsync(cancellationToken);
+    }
 
     /// <summary>Creates a side for any source that runs whole queries.</summary>
     /// <param name="label">Name in messages.</param>
@@ -90,7 +101,8 @@ internal sealed record CompareSide(
         async IAsyncEnumerable<object?[]> ReadAsync(IReadOnlyList<ColumnModel> key, [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             var projector = new RowProjector(table.Columns);
-            var result = await run(OrderedSql.Write(table, key, dialect, provider), cancellationToken).ConfigureAwait(false);
+            var sql = await OrderedSql.WriteAsync(table, key, dialect, provider, AnyAsync, cancellationToken).ConfigureAwait(false);
+            var result = await run(sql, cancellationToken).ConfigureAwait(false);
             if (result.Rows is not { } rows)
             {
                 yield break;
@@ -101,5 +113,8 @@ internal sealed record CompareSide(
                 yield return projector.FromPositional(rows.Columns.Current, row);
             }
         }
+
+        async ValueTask<bool> AnyAsync(string sql, CancellationToken cancellationToken) =>
+            (await run(sql, cancellationToken).ConfigureAwait(false)).Rows is { } rows && await rows.Rows.AnyAsync(cancellationToken).ConfigureAwait(false);
     }
 }

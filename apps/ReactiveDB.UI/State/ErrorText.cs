@@ -112,11 +112,24 @@ internal static class ErrorText
             _ => null,
         };
         var hint = nearest is null ? Advice(rule, facts) : $"Did you mean {nearest}?";
-        var place = sql is null ? (-1, 0) : ErrorPlace.Find(sql, rule.Kind is NameKind.None ? string.Empty : FirstWord(name), facts);
+        var place = sql is null ? (-1, 0) : Place(rule.Kind, name, sql, facts);
         return new(ErrorRule.Fill(rule.Message, Shorten(name)), hint is null ? null : ErrorRule.Fill(hint, name), original, place.Item1, place.Item2)
         {
             CanSuggest = names is null && rule.Kind is NameKind.Object,
         };
+    }
+
+    /// <summary>Finds the place of a mistake.</summary>
+    /// <param name="kind">What the name stands for.</param>
+    /// <param name="name">Name in the message.</param>
+    /// <param name="sql">Script.</param>
+    /// <param name="facts">Facts of the failure.</param>
+    /// <returns>Position and length, or -1.</returns>
+    private static (int Position, int Length) Place(NameKind kind, string name, string sql, in ErrorFacts facts)
+    {
+        // The name of a table or column can contain spaces.
+        var whole = kind is NameKind.Object ? ErrorPlace.Find(sql, name, facts) : (-1, 0);
+        return whole is (< 0, _) ? ErrorPlace.Find(sql, kind is NameKind.None ? string.Empty : FirstWord(name), facts) : whole;
     }
 
     /// <summary>Selects the advice of the application, unless the server suggests a name.</summary>
@@ -155,6 +168,9 @@ internal static class ErrorText
 
         // Database links say themselves which side was refused and what to do. Drivers wrap the failure of the secure connection.
         AuthenticationException => Split(error.Message),
+        SqlException { InnerException: AuthenticationException } =>
+            ("This computer does not trust the certificate of the server.",
+                "SQL Server writes its own certificate when none is installed. If you trust the network, choose \"Encrypted, but the certificate is not checked\" under the other settings."),
         { InnerException: AuthenticationException } =>
             ("The secure connection was refused.", "Check that the certificate is valid and names this server. For a private certificate, choose the file of its certificate authority."),
         SocketException or { InnerException: SocketException } =>

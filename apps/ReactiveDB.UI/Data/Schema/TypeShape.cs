@@ -97,6 +97,7 @@ internal readonly record struct TypeShape(TypeFamily Family, int Size = int.MaxV
         ["binary"] = new(TypeFamily.Binary),
         ["varbinary"] = new(TypeFamily.Binary),
         ["image"] = new(TypeFamily.Binary),
+        [ColumnModel.RowVersion] = new(TypeFamily.Binary),
         ["uuid"] = new(TypeFamily.Identifier),
         ["uniqueidentifier"] = new(TypeFamily.Identifier),
         ["json"] = new(TypeFamily.Json),

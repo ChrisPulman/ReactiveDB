@@ -44,7 +44,7 @@ internal static class ValueCast
             return Missing;
         }
 
-        return source is string ? ValueParser.Parse(Prepare((string)source, format, culture), format, null, culture) : FromValue(source, format);
+        return source is string words && format.Kind is not ValueKind.Untyped ? ValueParser.Parse(Prepare(words, format, culture), format, null, culture) : FromValue(source, format);
     }
 
     /// <summary>Writes a value as text without losing the time of a date at midnight.</summary>

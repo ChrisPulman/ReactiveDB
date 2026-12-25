@@ -95,7 +95,7 @@ internal static class HealthRules
             HealthMetric.Free when value >= EnoughFree && share >= MuchFree => new(
                 FindingLevel.Note,
                 $"{StatusText.Size((long)value)} of the space is unused",
-                "Deleted rows left it behind. New rows use it first. Compact the database to give it back to the disk.") { Command = MaintainCommand },
+                "Deleted rows left it behind, or the file was made larger. New rows use it first. Compact the database to give it back to the disk.") { Command = MaintainCommand },
             HealthMetric.Slow when share >= ManySlow => new(
                 FindingLevel.Note,
                 StatusText.Count((long)value, "slow statement"),

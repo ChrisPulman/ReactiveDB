@@ -26,7 +26,7 @@ internal sealed class SqlRename(IReadOnlyDictionary<string, string> names, Func<
     internal string Part(string part)
     {
         var (expression, direction) = IndexPart.Parse(part);
-        return (names.TryGetValue(expression, out var current) ? current : Text(expression)) + direction;
+        return (names.TryGetValue(expression, out var current) ? current : Text(expression)) + (IndexPart.IsAscending(part) ? IndexPart.Ascending : direction);
     }
 
     /// <summary>Resolves names in order.</summary>

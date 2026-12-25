@@ -314,7 +314,7 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
     /// <summary>Checks whether the source finds the value of a new row, such as the next number of a sequence.</summary>
     /// <param name="column">Column.</param>
     /// <returns>Whether nobody has to fill it in.</returns>
-    private bool IsAutomatic(ColumnModel column) => column is { IsIdentity: true } or { Computed: not null }
+    private bool IsAutomatic(ColumnModel column) => column is { IsIdentity: true } or { IsWritten: true }
         || (column.Default is not null && IsKey(column.Name));
 
     /// <summary>Checks whether a person has to choose the key of a new row.</summary>

@@ -19,7 +19,7 @@ internal static class TableSteps
     /// <param name="rewrites">Whether every row is copied or checked.</param>
     /// <returns>The step.</returns>
     internal static DesignStep Create(TableChange change, string sql, bool rewrites = false) =>
-        new(sql, Describe(change) + Where(change), rewrites, change.Kind is TableChangeKind.DropColumn);
+        new(sql, Describe(change) + Where(change), rewrites, change.Kind is TableChangeKind.DropColumn && LosesValues(change.Table, change.Before!));
 
     /// <summary>Names the table of a change when it is not the edited one.</summary>
     /// <param name="change">Change.</param>
@@ -61,6 +61,13 @@ internal static class TableSteps
 
         return (parts.Count == 0 ? DesignText.Column("Change column", column) : string.Join(SqlList.Comma, parts)) + Where(change);
     }
+
+    /// <summary>Reports whether the values of a removed column are lost. Those of a computed one can be computed again.</summary>
+    /// <param name="after">Requested definition.</param>
+    /// <param name="column">Removed column.</param>
+    /// <returns>Whether the column stores values of its own or becomes one that does.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static bool LosesValues(TableModel after, ColumnModel column) => column.Computed is null || after.Column(column.Name) is { Computed: null };
 
     /// <summary>Describes a change in plain words.</summary>
     /// <param name="change">Change.</param>

@@ -143,8 +143,9 @@ internal static class DesignEdits
     /// <param name="table">Table.</param>
     /// <param name="index">Column position.</param>
     /// <param name="belongs">Whether the column belongs to the key.</param>
+    /// <param name="dialect">Rules of the source, or null when only new columns change.</param>
     /// <returns>The changed table.</returns>
-    internal static TableModel SetPrimary(TableModel table, int index, bool belongs)
+    internal static TableModel SetPrimary(TableModel table, int index, bool belongs, ISqlDialect? dialect)
     {
         var column = table.Columns[index];
         var position = IndexOf(table.Keys, static key => key.IsPrimary);
@@ -162,18 +163,19 @@ internal static class DesignEdits
 
         var rest = Without(table.Keys[position].Columns, name => name == column.Name);
         var changed = table with { Keys = With(table.Keys, position, rest.Count == 0 ? null : table.Keys[position] with { Columns = rest }) };
-        return column.IsIdentity ? Set(changed, index, column with { IsIdentity = false }) : changed;
+        return column.IsIdentity && !IsNumberingFixed(column, dialect) ? Set(changed, index, column with { IsIdentity = false }) : changed;
     }
 
     /// <summary>Removes a key. The columns of a primary key also stop their automatic numbers, because most sources number only keys.</summary>
     /// <param name="table">Table.</param>
     /// <param name="index">Key position.</param>
+    /// <param name="dialect">Rules of the source.</param>
     /// <returns>The changed table.</returns>
-    internal static TableModel RemoveKey(TableModel table, int index)
+    internal static TableModel RemoveKey(TableModel table, int index, ISqlDialect dialect)
     {
         var key = table.Keys[index];
         var columns = key.IsPrimary
-            ? SqlList.Map(table.Columns, column => column.IsIdentity && SqlList.Contains(key.Columns, column.Name) ? column with { IsIdentity = false } : column)
+            ? SqlList.Map(table.Columns, column => SqlList.Contains(key.Columns, column.Name) && !IsNumberingFixed(column, dialect) ? column with { IsIdentity = false } : column)
             : table.Columns;
         return table with { Columns = columns, Keys = With(table.Keys, index, null) };
     }
@@ -246,6 +248,19 @@ internal static class DesignEdits
     /// <returns>Whether they do.</returns>
     internal static bool IsNumbered(ColumnModel column) => column.IsIdentity || column.Default?.TrimStart().StartsWith(NextValue, StringComparison.OrdinalIgnoreCase) == true;
 
+    /// <summary>Reports whether a stored column has to keep its way of numbering rows.</summary>
+    /// <param name="column">Column.</param>
+    /// <param name="dialect">Rules of the source, or null when only new columns change.</param>
+    /// <returns>Whether numbering can neither start nor stop.</returns>
+    internal static bool IsNumberingFixed(ColumnModel column, ISqlDialect? dialect) =>
+        dialect is not null && column.Original is not null && (dialect.Features & (DialectFeatures.Identity | DialectFeatures.IdentityChanges)) == DialectFeatures.Identity;
+
+    /// <summary>Reports whether a person chooses the type of a column.</summary>
+    /// <param name="column">Column.</param>
+    /// <param name="dialect">Rules of the source.</param>
+    /// <returns>False when the type follows from the formula of the column.</returns>
+    internal static bool HasType(ColumnModel column, ISqlDialect dialect) => column.Computed is null || (dialect.Features & DialectFeatures.ComputedTypes) != 0;
+
     /// <summary>Removes new columns that never got a name.</summary>
     /// <param name="table">Table.</param>
     /// <returns>The table without them, or the same one.</returns>
@@ -257,7 +272,7 @@ internal static class DesignEdits
             if (table.Columns[index].Original is null && string.IsNullOrWhiteSpace(table.Columns[index].Name))
             {
                 // The rest of the primary key stays.
-                result = RemoveColumn(SetPrimary(result, index, false), index);
+                result = RemoveColumn(SetPrimary(result, index, false, null), index);
             }
         }
 

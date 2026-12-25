@@ -9,17 +9,15 @@ namespace ReactiveDB.UI.Data.Charts.Plans;
 /// <summary>Asks a source how it answers a query.</summary>
 internal static class PlanReader
 {
+    /// <summary>Message for a statement without a plan.</summary>
+    private const string NoPlan = "The server returned no plan.";
+
     /// <summary>Determines whether a source can explain a statement.</summary>
     /// <param name="session">Source.</param>
     /// <param name="sql">Statement.</param>
     /// <returns><see langword="true"/> for one query that changes nothing.</returns>
     internal static bool Applies(IDataSession? session, string? sql) =>
         session is NativeSession or FileSession or ProviderSession && !string.IsNullOrWhiteSpace(sql) && SafeQuery.Applies(session, sql) && !IsPlan(sql);
-
-    /// <summary>Determines whether a source can measure a query without a separate run.</summary>
-    /// <param name="session">Source.</param>
-    /// <returns><see langword="false"/> for SQL Server, whose measured plans need another tool.</returns>
-    internal static bool CanMeasure(IDataSession session) => session is not ProviderSession server || server.Provider != ProviderDialect.SqlServer;
 
     /// <summary>Reads the plan of a query with warnings and advice.</summary>
     /// <param name="session">Source.</param>
@@ -108,7 +106,9 @@ internal static class PlanReader
 
         if (session.Provider == ProviderDialect.SqlServer)
         {
-            return await SqlServerAsync(session, sql, cancellationToken).ConfigureAwait(false);
+            return isMeasured
+                ? await MeasuredAsync(session, sql, cancellationToken).ConfigureAwait(false)
+                : await SqlServerAsync(session, sql, cancellationToken).ConfigureAwait(false);
         }
 
         if (session.Provider == ProviderDialect.PostgreSql)
@@ -209,7 +209,61 @@ internal static class PlanReader
     private static async Task<PlanResult> SqlServerAsync(ProviderSession session, string sql, CancellationToken cancellationToken)
     {
         var (columns, rows) = await SecondAsync(session, "SET SHOWPLAN_ALL ON", sql, cancellationToken).ConfigureAwait(false);
-        return rows.Count == 0 ? new([], string.Empty) { Note = "The server returned no plan." } : SqlServerPlan.Read(columns, rows);
+        return rows.Count == 0 ? new([], string.Empty) { Note = NoPlan } : SqlServerPlan.Read(columns, rows);
+    }
+
+    /// <summary>Runs a query on SQL Server and reads its plan twice: as a list with the text of the steps, and as XML with their times.</summary>
+    /// <param name="session">Database.</param>
+    /// <param name="sql">Query without a semicolon.</param>
+    /// <param name="cancellationToken">Stops the query.</param>
+    /// <returns>The plan.</returns>
+    private static async Task<PlanResult> MeasuredAsync(ProviderSession session, string sql, CancellationToken cancellationToken)
+    {
+        var channel = session.OpenChannel();
+        await using var lifetime = channel.ConfigureAwait(false);
+        _ = await RowsAsync(channel, "SET STATISTICS PROFILE ON; SET STATISTICS XML ON", cancellationToken).ConfigureAwait(false);
+        (string[] Columns, List<object?[]> Rows) steps = ([], []);
+        var (xml, returned, elapsed) = (string.Empty, -1L, 0.0);
+        var started = TimeProvider.System.GetTimestamp();
+        await foreach (var result in channel.ExecuteAsync(sql, ExecutionOptions.Everything, cancellationToken).ConfigureAwait(false))
+        {
+            if (result.Rows is not { } set)
+            {
+                continue;
+            }
+
+            if (returned < 0)
+            {
+                // The rows of the query come first. Only their number is of interest.
+                returned = 0;
+                await foreach (var _ in set.Rows.WithCancellation(cancellationToken).ConfigureAwait(false))
+                {
+                    returned++;
+                }
+
+                elapsed = TimeProvider.System.GetElapsedTime(started).TotalMilliseconds;
+                continue;
+            }
+
+            var rows = new List<object?[]>();
+            await foreach (var row in set.Rows.WithCancellation(cancellationToken).ConfigureAwait(false))
+            {
+                rows.Add(row);
+            }
+
+            if (rows is [[string text]])
+            {
+                xml = text;
+            }
+            else
+            {
+                steps = (set.Columns.Current, rows);
+            }
+        }
+
+        return steps.Rows.Count == 0 || xml.Length == 0
+            ? new([], string.Empty) { Note = NoPlan }
+            : SqlServerPlan.Read(steps.Columns, steps.Rows, SqlServerCounter.Parse(xml)) with { Returned = returned, Milliseconds = elapsed };
     }
 
     /// <summary>Runs two statements on one connection.</summary>

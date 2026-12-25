@@ -378,6 +378,21 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
     /// <summary>Moves the keyboard to the editor.</summary>
     internal void FocusEditor() => _ = Editor.Focus();
 
+    /// <summary>Writes the values of its parameters into the present statement, and asks for them when they are not known.</summary>
+    /// <returns>The statement without parameters, or null when the user canceled.</returns>
+    internal async Task<string?> BindAsync()
+    {
+        const int nowhere = -1;
+        var script = new QueryScript(Statement, nowhere);
+        var ready = _script.Parameters is not null && _script.Sql == script.Sql ? _script : script;
+        if (ready.Parameters is null && _actions.Prepare is { } prepare)
+        {
+            ready = await prepare(this, script);
+        }
+
+        return ready is null ? null : CodeValues.Write(Session, ready.Sent, ready.Parameters);
+    }
+
     /// <summary>Formats a value on a worker and shows it. A very long one is cut, because a text control cannot display it.</summary>
     /// <param name="name">Column name.</param>
     /// <param name="value">Value.</param>
@@ -398,6 +413,11 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
     /// <param name="outcomes">Outcomes so far.</param>
     /// <returns>Whether a row or a finished statement exists.</returns>
     private static bool HasContent(IReadOnlyList<QueryOutcome> outcomes) => outcomes is [{ Duration: not null }, ..] or [{ Rows.Count: > 0 }, ..];
+
+    /// <summary>Says that the editor searches names in another database than the explorer shows.</summary>
+    /// <param name="database">Database of the editor.</param>
+    /// <returns>Display text.</returns>
+    private static string Elsewhere(string database) => $"A USE statement moved this editor to the database {database}.";
 
     /// <summary>Starts a script after the owner of the editor asked what it needs to know.</summary>
     /// <param name="script">Script.</param>
@@ -628,7 +648,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         ShowTransaction(run);
         KeepKeyboard();
         ShowOutcomes(run);
-        _status.Text = RunText.Outcome(run, Channel.InTransaction, Editor.Syntax);
+        _status.Text = Outcome(run);
         Finished.OnNext(run);
         if (run.Phase.Value is RunPhase.Failed && run.Failure is { } failure)
         {
@@ -644,6 +664,15 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         {
             CatalogChanged?.Invoke();
         }
+    }
+
+    /// <summary>Describes a finished execution, and the database of the editor when it is another one than the explorer shows.</summary>
+    /// <param name="run">Finished execution.</param>
+    /// <returns>Display text.</returns>
+    private string Outcome(QueryRun run)
+    {
+        var outcome = RunText.Outcome(run, Channel.InTransaction, Editor.Syntax);
+        return Channel.OtherDatabase is { } other ? $"{outcome.TrimEnd('.')}. {Elsewhere(other)}" : outcome;
     }
 
     /// <summary>Shows whether changes wait for a commit.</summary>
@@ -685,6 +714,13 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         ShowError(details);
         if (!details.CanSuggest)
         {
+            return;
+        }
+
+        // The known names belong to the database of the explorer.
+        if (Channel.OtherDatabase is { } other)
+        {
+            ShowError(details with { Hint = $"{Elsewhere(other)} Return with USE, or write the database before the name." });
             return;
         }
 
@@ -780,6 +816,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         var replaced = ReferenceEquals(run, _shown) ? null : _shown;
         _shown = run;
         Results.Opacity = 1;
+        Results.Parameters = _script.Parameters;
         Results.Show(run.Outcomes, replaced is null || replaced.Sql == run.Sql);
         if (replaced is not null)
         {

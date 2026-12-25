@@ -9,4 +9,8 @@ namespace ReactiveDB.UI.Data;
 /// <param name="Rows">Lazy rows, or null for a command. Finish or abandon them before requesting the next result.</param>
 /// <param name="Affected">Rows changed by a command.</param>
 /// <param name="Message">Text reported by the source, or null.</param>
-internal sealed record StatementResult(string Sql, ResultSet? Rows, long Affected, string? Message = null);
+internal sealed record StatementResult(string Sql, ResultSet? Rows, long Affected, string? Message = null)
+{
+    /// <summary>Gets a value indicating whether the text belongs to the outcome before. Some servers send it only after the last row.</summary>
+    internal bool IsNote { get; init; }
+}

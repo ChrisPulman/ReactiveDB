@@ -126,9 +126,8 @@ internal sealed record ProviderDialect(
 
     /// <summary>Creates a database that opens a connection for each operation.</summary>
     /// <param name="text">Connection string.</param>
-    /// <returns>The database.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal RelationalDatabase Connect(string text) => new(() => Open(text));
+    /// <returns>The database. The driver of SQL Server does not tell that it can undo a part of a transaction, which its adapter knows.</returns>
+    internal RelationalDatabase Connect(string text) => this == SqlServer ? SqlServerLive.Connect(() => Open(text)) : new(() => Open(text));
 
     /// <summary>Formats a table name.</summary>
     /// <param name="table">Table entry.</param>

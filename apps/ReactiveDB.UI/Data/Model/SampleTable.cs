@@ -30,7 +30,7 @@ internal sealed record SampleTable(TableModel Table, IReadOnlyList<SampleColumn>
         var columns = new List<SampleColumn>(table.Columns.Count);
         foreach (var column in table.Columns)
         {
-            if (column.Computed is not null)
+            if (column.IsWritten)
             {
                 continue;
             }

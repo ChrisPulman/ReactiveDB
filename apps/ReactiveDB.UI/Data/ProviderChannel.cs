@@ -26,11 +26,17 @@ internal sealed class ProviderChannel(ProviderDialect dialect, string text, bool
     /// <summary>Row limit that a MySQL server applies, or zero.</summary>
     private long _serverLimit;
 
+    /// <summary>Database of the new connection.</summary>
+    private string _database = string.Empty;
+
     /// <summary>Whether any script so far could have opened a transaction, now or for later statements.</summary>
     private bool _usesTransactions;
 
     /// <inheritdoc/>
     public bool InTransaction { get; private set; }
+
+    /// <inheritdoc/>
+    public string? OtherDatabase { get; private set; }
 
     /// <inheritdoc/>
     public async IAsyncEnumerable<StatementResult> ExecuteAsync(string sql, ExecutionOptions options, [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -93,11 +99,12 @@ internal sealed class ProviderChannel(ProviderDialect dialect, string text, bool
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         await LimitAsync(connection, unit, options.RowLimit, cancellationToken).ConfigureAwait(false);
-        var guard = await ProviderGuard.StartAsync(connection, text, unit.IsQuery && InTransaction, cancellationToken).ConfigureAwait(false);
+        var hasTransaction = dialect == ProviderDialect.SqlServer ? _usesTransactions : InTransaction;
+        var guard = await ProviderGuard.StartAsync(connection, text, unit.IsQuery && hasTransaction, cancellationToken).ConfigureAwait(false);
         await using var protection = guard.ConfigureAwait(false);
 
-        // A SQLite statement makes all its changes before the first row. SQL Server can undo an open transaction when a query is canceled.
-        var canStop = dialect == ProviderDialect.Sqlite || (unit.IsQuery && (dialect != ProviderDialect.SqlServer || !_usesTransactions));
+        // A SQLite statement makes all its changes before the first row.
+        var canStop = dialect == ProviderDialect.Sqlite || unit.IsQuery;
         var outcomes = new ProviderOutcomes(connection, unit, options.RowLimit, canStop);
         var reader = await connection.ReadAsync(unit.Sql, options.Parameters, canStop ? guard.CanStopAsync : null, cancellationToken).ConfigureAwait(false);
         await using (reader.ConfigureAwait(false))
@@ -137,6 +144,7 @@ internal sealed class ProviderChannel(ProviderDialect dialect, string text, bool
         _serverLimit = 0;
         var connection = await ProviderConnection.OpenAsync(dialect, isDedicated ? ProviderText.Dedicated(text) : text, cancellationToken).ConfigureAwait(false);
         _connection = connection;
+        _database = connection.Database;
         if (isReadOnly && dialect == ProviderDialect.MySql)
         {
             _ = await connection.ExecuteAsync("SET SESSION TRANSACTION READ ONLY", null, cancellationToken).ConfigureAwait(false);
@@ -194,6 +202,12 @@ internal sealed class ProviderChannel(ProviderDialect dialect, string text, bool
             }
         }
 
+        // The schema list of the editor shows the choice of MySQL. SQL Server has a database there that no list shows.
+        var present = dialect == ProviderDialect.SqlServer && _connection is { IsOpen: true } open ? open.Database : _database;
+        OtherDatabase = present == _database ? null : present;
+
+        // Texts of a statement that failed or was stopped must not appear beside the next script.
+        _ = _connection?.Messages.Take();
         Volatile.Write(ref _busy, 0);
         if (_closing.IsCancellationRequested)
         {

@@ -17,14 +17,14 @@ internal sealed record ComparePlan(CompareTable Left, CompareTable Right, IReadO
     /// <summary>Name of a column that usually identifies a row.</summary>
     private const string KeyName = "id";
 
-    /// <summary>Creates a plan with the usual key and all common columns.</summary>
+    /// <summary>Creates a plan with the usual key and all common columns except row versions, which every server counts for itself.</summary>
     /// <param name="left">First side.</param>
     /// <param name="right">Second side.</param>
     /// <returns>Plan. Its key is empty when the sides have no column in common.</returns>
     internal static ComparePlan Suggest(CompareTable left, CompareTable right)
     {
         var common = Common(left.Side.Table, right.Side.Table);
-        return new(left, right, SuggestKey(left.Side.Table, right.Side.Table, common), common);
+        return new(left, right, SuggestKey(left.Side.Table, right.Side.Table, common), common.FindAll(name => left.Side.Table.Column(name)?.Type is not ColumnModel.RowVersion));
     }
 
     /// <summary>Lists the columns that both sides have, in the order of the first one.</summary>

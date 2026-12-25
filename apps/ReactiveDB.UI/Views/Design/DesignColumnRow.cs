@@ -107,6 +107,9 @@ internal sealed class DesignColumnRow : UserControl, IDesignRow
             _type.Text = column.Type;
         }
 
+        _type.IsEnabled = DesignEdits.HasType(column, _owner.Design.Dialect);
+        _type.PlaceholderText = _type.IsEnabled ? string.Empty : "From the formula";
+
         _required.IsChecked = column.Required;
         _unique.IsChecked = DesignEdits.IsUnique(table, column.Name);
         Set(_default, column.Default ?? string.Empty);
@@ -247,7 +250,7 @@ internal sealed class DesignColumnRow : UserControl, IDesignRow
         _key.IsCheckedChanged += (_, _) =>
         {
             _ = Build.Paint((Glyph)_key.Content!, Glyph.FillProperty, _key.IsChecked is true ? Palette.OnAccent : Palette.Muted);
-            Edit(null, table => DesignEdits.SetPrimary(table, place, _key.IsChecked is true));
+            Edit(null, table => DesignEdits.SetPrimary(table, place, _key.IsChecked is true, _owner.Design.Dialect));
         };
         _name.TextChanged += (_, _) => Edit($"name {place}", table => DesignEdits.Rename(table, place, _name.Text?.Trim() ?? string.Empty, _owner.Design.Dialect));
         _type.PropertyChanged += (_, e) =>

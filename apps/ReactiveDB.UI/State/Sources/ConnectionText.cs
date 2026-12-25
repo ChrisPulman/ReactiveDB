@@ -130,6 +130,19 @@ internal static class ConnectionText
         return new(dialect, details with { IsReadOnly = isReadOnly });
     }
 
+    /// <summary>Separates the port from the address of a SQL Server, which other programs write as <c>server,1433</c>.</summary>
+    /// <param name="server">Address.</param>
+    /// <param name="port">Port of an address without one.</param>
+    /// <returns>The name of the server, with its instance, and the port.</returns>
+    internal static (string Host, int Port) Locate(string server, int port)
+    {
+        var address = server.StartsWith(Tcp, StringComparison.OrdinalIgnoreCase) ? server[Tcp.Length..] : server;
+        var comma = address.LastIndexOf(',');
+        return comma < 0
+            ? (address, port)
+            : (address[..comma].TrimEnd(), int.TryParse(address.AsSpan(comma + 1), CultureInfo.InvariantCulture, out var number) ? number : port);
+    }
+
     /// <summary>Writes a complete connection string without passwords, which other programs understand.</summary>
     /// <param name="address">Server.</param>
     /// <returns>The connection string.</returns>
@@ -312,10 +325,6 @@ internal static class ConnectionText
     /// <returns>The server.</returns>
     private static ServerDetails ReadSqlServer(SqlConnectionStringBuilder values)
     {
-        var source = values.DataSource;
-        source = source.StartsWith(Tcp, StringComparison.OrdinalIgnoreCase) ? source[Tcp.Length..] : source;
-        var comma = source.LastIndexOf(',');
-        var hasPort = int.TryParse(source.AsSpan(comma + 1), CultureInfo.InvariantCulture, out var port) && comma >= 0;
         var encryption = ServerEncryption.Automatic;
         if (values.ShouldSerialize(Encrypt) || values.ShouldSerialize(Trust))
         {
@@ -323,8 +332,8 @@ internal static class ConnectionText
             encryption = SqlConnectionEncryptOption.Optional.Equals(values.Encrypt) ? ServerEncryption.None : isTrusted;
         }
 
-        port = hasPort ? port : ProviderDialect.SqlServer.DefaultPort;
-        var details = new ServerDetails(comma < 0 ? source : source[..comma], port, values.InitialCatalog, values.UserID, values.Password, string.Empty)
+        var (host, port) = Locate(values.DataSource, ProviderDialect.SqlServer.DefaultPort);
+        var details = new ServerDetails(host, port, values.InitialCatalog, values.UserID, values.Password, string.Empty)
         {
             Encryption = encryption,
             ConnectSeconds = values.ShouldSerialize(SqlServerConnectLimit) ? values.ConnectTimeout : null,

@@ -23,6 +23,9 @@ internal static class ReadOnlyScript
     private static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> ChangeWords = ProviderScript.Words(
         ["INSERT", "UPDATE", "DELETE", "MERGE", "INTO", "NEXTVAL", "SETVAL", "SET_CONFIG"]);
 
+    /// <summary>Words that take a number from a sequence, which changes the sequence.</summary>
+    private static readonly string[] SequenceWords = ["NEXT", "VALUE", "FOR"];
+
     /// <summary>Words that lift the restriction or reach beyond the connection when they stand in a setting.</summary>
     private static readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> ReleaseWords = ProviderScript.Words(
         ["WRITE", "GLOBAL", "PERSIST", "PERSIST_ONLY", "PASSWORD", "TRANSACTION_READ_ONLY", "DEFAULT_TRANSACTION_READ_ONLY", "TX_READ_ONLY", "SLAVE", "REPLICA", "GROUP_REPLICATION"]);
@@ -48,21 +51,25 @@ internal static class ReadOnlyScript
 
         var forbidden = ChangeWords;
         var isFirst = true;
+        var taken = 0;
         var words = new SqlWords(ProviderScript.Searchable(dialect, sql));
         while (words.MoveNext())
         {
             if (words.Current is ";")
             {
-                isFirst = true;
+                (isFirst, taken) = (true, 0);
                 continue;
             }
 
-            var isRefused = isFirst ? !IsRead(dialect, words.Current) : forbidden.Contains(words.Current) || IsStatement(dialect, words.Current);
-            if (isRefused)
+            taken = CountSequenceWords(taken, words.Current);
+            if (taken == SequenceWords.Length)
             {
-                throw new InvalidOperationException(
-                    $"'{words.Current.ToString().ToUpperInvariant()}' was not run, because this connection is read-only, and nothing else in the script was run. "
-                    + "To make changes, open the source again without 'Refuse changes'.");
+                throw Refusal(string.Join(' ', SequenceWords));
+            }
+
+            if (isFirst ? !IsRead(dialect, words.Current) : forbidden.Contains(words.Current) || IsStatement(dialect, words.Current))
+            {
+                throw Refusal(words.Current.ToString().ToUpperInvariant());
             }
 
             if (!isFirst)
@@ -73,6 +80,27 @@ internal static class ReadOnlyScript
             forbidden = Forbidden(words.Current);
             isFirst = false;
         }
+    }
+
+    /// <summary>Explains why a script was not run.</summary>
+    /// <param name="words">Refused words.</param>
+    /// <returns>The exception.</returns>
+    private static InvalidOperationException Refusal(string words) =>
+        new($"'{words}' was not run, because this connection is read-only, and nothing else in the script was run. To make changes, open the source again without 'Refuse changes'.");
+
+    /// <summary>Counts how many of the words that take a number from a sequence stand together.</summary>
+    /// <param name="count">Number of these words before the word.</param>
+    /// <param name="word">Word.</param>
+    /// <returns>The number with the word.</returns>
+    private static int CountSequenceWords(int count, ReadOnlySpan<char> word)
+    {
+        if (word.Equals(SequenceWords[count], StringComparison.OrdinalIgnoreCase))
+        {
+            return count + 1;
+        }
+
+        // A column can be called NEXT too.
+        return word.Equals(SequenceWords[0], StringComparison.OrdinalIgnoreCase) ? 1 : 0;
     }
 
     /// <summary>Reports whether a statement may start with a word.</summary>

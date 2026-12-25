@@ -41,7 +41,8 @@ internal sealed class ServerStatement(ProviderDialect provider, string text)
         }
 
         _values.Add((value, column));
-        return Append(Marker(_values.Count - 1));
+        var marker = Marker(_values.Count - 1);
+        return Append(ReferenceEquals(provider, ProviderDialect.SqlServer) ? SqlServerShape.Value(column.Type, value, marker) : marker);
     }
 
     /// <summary>Copies the statement to a command.</summary>

@@ -21,6 +21,12 @@ internal sealed record ColumnModel(
     string? Computed = null,
     string? Original = null)
 {
+    /// <summary>Type of SQL Server whose values change with every change of a row.</summary>
+    internal const string RowVersion = "rowversion";
+
+    /// <summary>Gets a value indicating whether the source writes every value, so that no statement can name another one.</summary>
+    internal bool IsWritten => Computed is not null || Type is RowVersion;
+
     /// <summary>Gets the description stored with the column, or null.</summary>
     internal string? Comment { get; init; }
 

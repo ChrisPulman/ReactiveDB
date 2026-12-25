@@ -38,6 +38,7 @@ internal static class ChartValue
         BigInteger number => (double)number,
         Int128 number => (double)number,
         UInt128 number => (double)number,
+        ExactDecimal number => Scaled(number.Coefficient, number.Scale),
         AvroDecimal number => Scaled(number.UnscaledValue, number.Scale),
         OrcDecimal number => Scaled(number.UnscaledValue, number.Scale),
         IConvertible number when IsNumber(number) => number.ToDouble(CultureInfo.InvariantCulture),
@@ -49,7 +50,7 @@ internal static class ChartValue
     /// <returns>Whether it can be drawn on an axis of numbers.</returns>
     internal static bool IsNumber(object value) => value is IConvertible convertible
         ? convertible.GetTypeCode() is >= TypeCode.SByte and <= TypeCode.Decimal
-        : value is BigInteger or Int128 or UInt128 or AvroDecimal or OrcDecimal;
+        : value is BigInteger or Int128 or UInt128 or ExactDecimal or AvroDecimal or OrcDecimal;
 
     /// <summary>Reads a point in time.</summary>
     /// <param name="value">Stored value, or text in the form that databases without date types use.</param>
@@ -123,7 +124,7 @@ internal static class ChartValue
     /// <returns>Seconds since 1970.</returns>
     private static double Seconds(long ticks) => (ticks - DateTime.UnixEpoch.Ticks) / (double)TimeSpan.TicksPerSecond;
 
-    /// <summary>Converts an exact number of a data file.</summary>
+    /// <summary>Converts an exact number that no .NET type can hold.</summary>
     /// <param name="value">Unscaled integer.</param>
     /// <param name="scale">Digits after the point.</param>
     /// <returns>The nearest real number.</returns>

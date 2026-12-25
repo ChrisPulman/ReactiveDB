@@ -244,10 +244,10 @@ internal static class ColumnFormats
         ["DATETIMEOFFSET"] = Instant,
         ["ROWVERSION"] = Fixed,
         ["TIMESTAMP"] = Fixed,
-        ["GEOGRAPHY"] = Fixed,
-        ["GEOMETRY"] = Fixed,
-        ["HIERARCHYID"] = Fixed,
-        ["SQL_VARIANT"] = Fixed,
+        ["GEOGRAPHY"] = Converted with { IsBuiltIn = true },
+        ["GEOMETRY"] = Converted with { IsBuiltIn = true },
+        ["HIERARCHYID"] = Converted with { IsBuiltIn = true },
+        ["SQL_VARIANT"] = Untyped with { HasExactTypes = true },
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>Other spellings of types, shared by the sources that accept them.</summary>

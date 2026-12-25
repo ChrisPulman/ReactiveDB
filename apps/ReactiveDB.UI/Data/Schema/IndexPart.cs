@@ -9,8 +9,8 @@ namespace ReactiveDB.UI.Data.Schema;
 /// <param name="Direction">Direction and position of missing values, starting with a space, or an empty string for the default.</param>
 internal readonly record struct IndexPart(string Expression, string Direction)
 {
-    /// <summary>Default direction.</summary>
-    private const string Ascending = " ASC";
+    /// <summary>Default direction. A part names it only when its stored order is another one.</summary>
+    internal const string Ascending = " ASC";
 
     /// <summary>Endings that describe a direction.</summary>
     private static readonly string[] Endings = [" NULLS FIRST", " NULLS LAST", " DESC", Ascending];
@@ -24,19 +24,29 @@ internal readonly record struct IndexPart(string Expression, string Direction)
     internal static string Included(string? definition)
     {
         var tokens = new SqlTokens(definition);
+        var start = -1;
         while (tokens.MoveNext())
         {
-            if (tokens.Depth != 0 || !tokens.Is("INCLUDE"))
+            if (tokens.Depth != 0)
             {
                 continue;
             }
 
-            var end = definition!.IndexOf(')', tokens.End);
-            return end < 0 ? string.Empty : $" {definition[tokens.Start..(end + 1)]}";
+            start = tokens.Is("INCLUDE") ? tokens.Start : start;
+            if (start >= 0 && tokens.Is(")"))
+            {
+                return $" {definition![start..tokens.End]}";
+            }
         }
 
         return string.Empty;
     }
+
+    /// <summary>Reports whether a part names the default direction.</summary>
+    /// <param name="part">Column name or expression, optionally with a direction.</param>
+    /// <returns>Whether it does.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static bool IsAscending(string part) => part.EndsWith(Ascending, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Separates the direction from an index part.</summary>
     /// <param name="part">Column name or expression, optionally with a direction.</param>

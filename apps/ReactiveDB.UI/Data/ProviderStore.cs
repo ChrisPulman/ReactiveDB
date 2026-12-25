@@ -162,11 +162,11 @@ internal static class ProviderStore
 
         if (!script.IsMerge)
         {
-            return await SendAsync(connection, script.Table, script.Columns, source, progress, cancellationToken).ConfigureAwait(false);
+            return await SendAsync(connection, script.Table, script, source, progress, cancellationToken).ConfigureAwait(false);
         }
 
         _ = await connection.ExecuteAsync(script.CreateStage, null, cancellationToken).ConfigureAwait(false);
-        _ = await SendAsync(connection, script.Stage, script.Columns, source, progress, cancellationToken).ConfigureAwait(false);
+        _ = await SendAsync(connection, script.Stage, script, source, progress, cancellationToken).ConfigureAwait(false);
         var changed = script.Update is { } update ? await connection.ExecuteAsync(update, null, cancellationToken).ConfigureAwait(false) : 0;
         return changed + await connection.ExecuteAsync(script.Insert, null, cancellationToken).ConfigureAwait(false);
     }
@@ -174,7 +174,7 @@ internal static class ProviderStore
     /// <summary>Sends rows in the fastest exact way of the source.</summary>
     /// <param name="connection">Connection with an open transaction.</param>
     /// <param name="table">Quoted table.</param>
-    /// <param name="columns">Quoted columns.</param>
+    /// <param name="script">Names and types of the columns.</param>
     /// <param name="source">Rows, positioned on the first one.</param>
     /// <param name="progress">Receives the number of rows sent so far.</param>
     /// <param name="cancellationToken">Stops the work.</param>
@@ -182,20 +182,20 @@ internal static class ProviderStore
     private static ValueTask<long> SendAsync(
         ProviderConnection connection,
         string table,
-        string columns,
+        StoreScript script,
         IAsyncEnumerator<object?[]> source,
         IProgress<long> progress,
         CancellationToken cancellationToken)
     {
         if (connection.Dialect == ProviderDialect.PostgreSql)
         {
-            return CopyWriter.WriteAsync(connection, $"COPY {table} ({columns}) FROM STDIN", source, progress, cancellationToken);
+            return CopyWriter.WriteAsync(connection, $"COPY {table} ({script.Columns}) FROM STDIN", source, progress, cancellationToken);
         }
 
-        var prefix = $"INSERT INTO {table} ({columns}) VALUES ";
+        var prefix = $"INSERT INTO {table} ({script.Columns}) VALUES ";
         return connection.Dialect == ProviderDialect.Sqlite
             ? InsertWriter.WriteEachAsync(connection, prefix, source, progress, cancellationToken)
-            : InsertWriter.WriteGroupsAsync(connection, prefix, source, progress, cancellationToken);
+            : InsertWriter.WriteGroupsAsync(connection, prefix, script.DeclaredTypes, source, progress, cancellationToken);
     }
 
     /// <summary>Moves PostgreSQL sequences past the stored values.</summary>

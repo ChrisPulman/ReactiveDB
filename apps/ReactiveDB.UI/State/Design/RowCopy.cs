@@ -20,7 +20,7 @@ internal static class RowCopy
         var to = new List<string>();
         foreach (var column in table.Columns)
         {
-            if (column is not { Original: { } original, Computed: null } || DesignEdits.IsNumbered(column) || source.Column(original) is null)
+            if (column is not { Original: { } original, IsWritten: false } || DesignEdits.IsNumbered(column) || source.Column(original) is null)
             {
                 continue;
             }

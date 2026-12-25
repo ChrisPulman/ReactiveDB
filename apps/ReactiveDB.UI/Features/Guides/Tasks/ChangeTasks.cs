@@ -93,7 +93,7 @@ internal static class ChangeTasks
         var optional = new List<ColumnModel>();
         foreach (var column in table.Columns)
         {
-            if (!column.Required && column.Computed is null && !SqlList.Contains(table.RowKey, column.Name))
+            if (!column.Required && !column.IsWritten && ColumnFit.IsUsable(form.Source, column) && !SqlList.Contains(table.RowKey, column.Name))
             {
                 optional.Add(column);
             }
@@ -213,18 +213,21 @@ internal static class ChangeTasks
         var (text, other) = (form.Literal(searched), form.Literal(values.Text(Entered)));
         var isWhole = values.Flag(IsWhole);
         var exact = Exact(form, column);
+
+        // The text of a column that keeps the letters of one code page would lose those of others in another collation.
+        var national = $"CAST({column} AS nvarchar(max)) COLLATE Latin1_General_BIN2";
         var condition = form.Source.Flavor switch
         {
             _ when isWhole => $"{exact} = {Exact(form, text)}",
             SqlFlavor.MySql => $"instr({exact}, {Exact(form, text)}) > 0",
             SqlFlavor.Sqlite => $"instr({column}, {text}) > 0",
-            SqlFlavor.SqlServer => $"CHARINDEX({text}, {column} COLLATE Latin1_General_BIN2) > 0",
+            SqlFlavor.SqlServer => $"CHARINDEX({text}, {national}) > 0",
             _ => $"strpos({column}, {text}) > 0",
         };
         var replaced = form.Source.Flavor switch
         {
             SqlFlavor.Native => $"array_to_string(string_split({column}, {text}), {other})",
-            SqlFlavor.SqlServer => $"replace({column} COLLATE Latin1_General_BIN2, {text}, {other})",
+            SqlFlavor.SqlServer => $"replace({national}, {text}, {other})",
             _ => $"replace({column}, {text}, {other})",
         };
         var meaning = $"Rows of {form.Model(values).Item.Name} with {searched} in {form.Name(values, Column)}, before and after.";
@@ -238,7 +241,7 @@ internal static class ChangeTasks
     private static string Exact(GuideForm form, string text) => form.Source.Flavor switch
     {
         SqlFlavor.MySql => $"CAST({text} AS BINARY)",
-        SqlFlavor.SqlServer => $"CAST({text} AS varbinary(max))",
+        SqlFlavor.SqlServer => $"CAST(CAST({text} AS nvarchar(max)) AS varbinary(max))",
         _ => text,
     };
 
@@ -297,7 +300,7 @@ internal static class ChangeTasks
         var choices = new List<FormChoice>();
         foreach (var column in values.Choice<TableModel>(GuideForm.Table)?.Columns ?? [])
         {
-            if (column is { Computed: null, IsIdentity: false } && !SqlList.Contains(form.Model(values).RowKey, column.Name))
+            if (column is { IsWritten: false, IsIdentity: false } && ColumnFit.IsUsable(form.Source, column) && !SqlList.Contains(form.Model(values).RowKey, column.Name))
             {
                 choices.Insert(ColumnFit.IsReference(column.Name) ? choices.Count : choices.Count - References(choices), new(column.Name, column.Name, column.Type.ToLowerInvariant()));
             }

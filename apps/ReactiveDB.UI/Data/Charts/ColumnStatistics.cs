@@ -123,8 +123,8 @@ internal sealed class ColumnStatistics(string name, string type, int capacity = 
             Filled = _filled,
             Distinct = Math.Min(_distinct.Count, _filled),
             IsDistinctEstimate = _distinct.IsEstimate,
-            Minimum = _minimum is null ? null : CellText.Format(_minimum, LongestText),
-            Maximum = _maximum is null ? null : CellText.Format(_maximum, LongestText),
+            Minimum = Limit(_minimum, kind),
+            Maximum = Limit(_maximum, kind),
             Average = kind is AxisKind.Number ? _sum / _filled : null,
             Quartiles = isMeasured ? _sample.Quartiles() : null,
             IsQuartileEstimate = _sample.IsSample,
@@ -155,6 +155,13 @@ internal sealed class ColumnStatistics(string name, string type, int capacity = 
         (true, _, true) => AxisKind.Time,
         _ => AxisKind.Category,
     };
+
+    /// <summary>Writes the smallest or the largest value. Numbers or times between other values have no common order, so none of them is one.</summary>
+    /// <param name="value">Value, or null.</param>
+    /// <param name="kind">Kind of all values.</param>
+    /// <returns>The text, or null when there is no such value.</returns>
+    private string? Limit(object? value, AxisKind kind) =>
+        value is null || (kind is AxisKind.Category && _numbers + _times != 0) ? null : CellText.Format(value, LongestText);
 
     /// <summary>Tells what the texts look like.</summary>
     /// <returns>Numbers, times, or null.</returns>

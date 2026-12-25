@@ -95,7 +95,7 @@ internal sealed record CompareTable(CompareInput Input, CompareSide Side)
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var dialect = query.Session.Dialect;
-        var sorted = OrderedSql.Write(table, key, dialect, TransferSource.ProviderOf(query.Session));
+        var sorted = await OrderedSql.WriteAsync(table, key, dialect, TransferSource.ProviderOf(query.Session), AnyAsync, cancellationToken).ConfigureAwait(false);
         var text = query.Sql.TrimEnd().TrimEnd(';').TrimEnd();
 
         // A comment at the end of the query would hide the bracket behind it.
@@ -108,5 +108,7 @@ internal sealed record CompareTable(CompareInput Input, CompareSide Side)
         {
             yield return projector.FromPositional(names.Current, row);
         }
+
+        ValueTask<bool> AnyAsync(string question, CancellationToken token) => TransferSource.ReadAsync(query.Session, question, null, new(), token).AnyAsync(token);
     }
 }

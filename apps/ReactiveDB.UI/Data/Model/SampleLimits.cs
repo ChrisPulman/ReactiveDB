@@ -16,6 +16,12 @@ internal sealed record SampleLimits(decimal? First, decimal? Last, IReadOnlyList
     /// <summary>Type of MySQL that lists its values.</summary>
     private const string EnumType = "enum";
 
+    /// <summary>Words of a comparison before its value.</summary>
+    private const int ValuePlace = 2;
+
+    /// <summary>Comparisons with a number that SQL Server puts in parentheses.</summary>
+    private static readonly string[] Comparisons = [">", "<", "=", ">=", "<="];
+
     /// <summary>Reads simple conditions such as price &gt;= 0 or status IN ('new', 'paid').</summary>
     /// <param name="table">Table.</param>
     /// <param name="column">Column.</param>
@@ -69,6 +75,66 @@ internal sealed record SampleLimits(decimal? First, decimal? Last, IReadOnlyList
     private static decimal? Number(List<(string Text, int End)> words, int index) =>
         index < words.Count && decimal.TryParse(words[index].Text, NumberStyles.Number, CultureInfo.InvariantCulture, out var number) ? number : null;
 
+    /// <summary>Splits a condition into its words.</summary>
+    /// <param name="sql">Condition.</param>
+    /// <returns>The words with the positions of their ends.</returns>
+    private static List<(string Text, int End)> Split(string sql)
+    {
+        var words = new List<(string Text, int End)>();
+        var tokens = new SqlTokens(sql);
+        while (tokens.MoveNext())
+        {
+            // Operators with two characters are two symbols without a space between them.
+            var word = tokens.Kind is SqlTokenKind.Name ? tokens.Name : tokens.Current.ToString();
+            if (word is "=" && words is [.., ("<" or ">", var end)] && end == tokens.Start)
+            {
+                words[^1] = ($"{words[^1].Text}=", tokens.End);
+                continue;
+            }
+
+            // SQL Server stores every number of a condition in parentheses.
+            if (word is ")" && words is [.., var (comparison, _), ("(", _), _] && Array.IndexOf(Comparisons, comparison) >= 0)
+            {
+                words.RemoveAt(words.Count - ValuePlace);
+                continue;
+            }
+
+            words.Add((word, tokens.End));
+        }
+
+        return words;
+    }
+
+    /// <summary>Reads a condition such as status = 'new' OR status = 'paid', the form in which SQL Server stores IN.</summary>
+    /// <param name="words">Words of the condition.</param>
+    /// <param name="column">Column name.</param>
+    /// <returns>The values, or null when the condition says something else.</returns>
+    private static List<string>? Alternatives(List<(string Text, int End)> words, string column)
+    {
+        const int comparison = ValuePlace + 1;
+        const int step = comparison + 1;
+        if (words.Count % step != comparison)
+        {
+            return null;
+        }
+
+        var values = new List<string>();
+        for (var index = 0; index < words.Count; index += step)
+        {
+            var isLast = index + comparison == words.Count;
+            if (words[index + 1].Text is not "="
+                || !words[index].Text.Equals(column, StringComparison.OrdinalIgnoreCase)
+                || (!isLast && !words[index + comparison].Text.Equals("OR", StringComparison.OrdinalIgnoreCase)))
+            {
+                return null;
+            }
+
+            values.AddRange(Constants(words[index + ValuePlace].Text, 0));
+        }
+
+        return values.Count == (words.Count + 1) / step ? values : null;
+    }
+
     /// <summary>Adds the limits of a condition.</summary>
     /// <param name="sql">Condition.</param>
     /// <param name="column">Column name.</param>
@@ -76,30 +142,13 @@ internal sealed record SampleLimits(decimal? First, decimal? Last, IReadOnlyList
     private SampleLimits Add(string sql, string column)
     {
         var limits = this;
-        var previous = string.Empty;
-        var words = new List<(string Text, int End)>();
-        var tokens = new SqlTokens(sql);
-        while (tokens.MoveNext())
-        {
-            // Operators with two characters are two symbols without a space between them.
-            var isSecond = previous is "<" or ">" && tokens.Is("=") && words[^1].End == tokens.Start;
-            previous = tokens.Kind is SqlTokenKind.Name ? tokens.Name : tokens.Current.ToString();
-            if (isSecond)
-            {
-                words[^1] = ($"{words[^1].Text}=", tokens.End);
-                continue;
-            }
-
-            words.Add((previous, tokens.End));
-        }
-
+        var words = Split(sql);
         if (words.Exists(static word => word.Text.Equals("OR", StringComparison.OrdinalIgnoreCase)))
         {
-            return limits;
+            return Alternatives(words, column) is { } values ? limits with { Choices = values } : limits;
         }
 
-        const int comparisonWords = 2;
-        for (var index = 0; index + comparisonWords < words.Count; index++)
+        for (var index = 0; index + ValuePlace < words.Count; index++)
         {
             if (words[index].Text.Equals(column, StringComparison.OrdinalIgnoreCase))
             {

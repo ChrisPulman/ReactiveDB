@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
+
 namespace ReactiveDB.UI.Data.Schema;
 
 /// <summary>Writes values for SQL Server.</summary>
@@ -15,6 +17,9 @@ internal static class SqlServerLiteral
 
     /// <summary>Date with a time that every language setting reads alike.</summary>
     private const string TimestampPattern = "yyyy-MM-ddTHH:mm:ss";
+
+    /// <summary>Characters of a number after its sign.</summary>
+    private static readonly SearchValues<char> Digits = SearchValues.Create("0123456789.");
 
     /// <summary>Value syntax.</summary>
     private static readonly LiteralSyntax Values = new(
@@ -37,7 +42,7 @@ internal static class SqlServerLiteral
     /// <param name="type">Declared column type, or null.</param>
     /// <returns>The SQL literal.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static string Format(object? value, string? type) => SqlLiteral.Write(Values, value, type);
+    internal static string Format(object? value, string? type) => SqlServerShape.Value(type, value, SqlLiteral.Write(Values, value, type));
 
     /// <summary>Writes national text.</summary>
     /// <param name="text">Text.</param>
@@ -50,12 +55,27 @@ internal static class SqlServerLiteral
     /// <returns>The SQL literal.</returns>
     private static string Text(string text, string? type)
     {
+        // Text beside numbers of other rows would get the precision of one of them.
+        if (type is not null && IsExact(text) && SqlServerTypes.Shape(type).Family is TypeFamily.Decimal)
+        {
+            return text;
+        }
+
         var prefix = SqlServerTypes.IsNarrow(type) && System.Text.Ascii.IsValid(text) ? string.Empty : "N";
 
         // SQL Server removes a backslash together with the line break after it, unless they are in different literals.
         return prefix + SqlName.Literal(text)
             .Replace("\\\r\n", $"\\' + {prefix}'\r\n", StringComparison.Ordinal)
             .Replace("\\\n", $"\\' + {prefix}'\n", StringComparison.Ordinal);
+    }
+
+    /// <summary>Reports whether text is a number that no .NET type holds, or a shorter one.</summary>
+    /// <param name="text">Text.</param>
+    /// <returns>Whether it has only digits, a point between them and a sign before them.</returns>
+    private static bool IsExact(string text)
+    {
+        var digits = text.AsSpan(text.StartsWith('-') ? 1 : 0);
+        return !digits.IsEmpty && char.IsAsciiDigit(digits[0]) && !digits.ContainsAnyExcept(Digits) && digits.Count('.') <= 1;
     }
 
     /// <summary>Writes an approximate number.</summary>

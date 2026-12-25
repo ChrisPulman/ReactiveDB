@@ -76,6 +76,7 @@ internal static class InsertWriter
     /// <summary>Adds several rows with each statement, which saves round trips to a server.</summary>
     /// <param name="connection">Connection with an open transaction.</param>
     /// <param name="prefix">Statement before the values.</param>
+    /// <param name="types">Declared types of the columns.</param>
     /// <param name="source">Rows, positioned on the first one.</param>
     /// <param name="progress">Receives the number of rows sent so far.</param>
     /// <param name="cancellationToken">Stops the work.</param>
@@ -83,11 +84,13 @@ internal static class InsertWriter
     internal static async ValueTask<long> WriteGroupsAsync(
         ProviderConnection connection,
         string prefix,
+        string[] types,
         IAsyncEnumerator<object?[]> source,
         IProgress<long> progress,
         CancellationToken cancellationToken)
     {
         var capacity = Math.Clamp(GroupValues / source.Current.Length, 1, GroupRows);
+        var writers = connection.Dialect == ProviderDialect.SqlServer ? Array.ConvertAll(types, SqlServerShape.Writer) : [];
         var sql = new StringBuilder(prefix);
         var parameters = new Dictionary<string, object?>(StringComparer.Ordinal);
         long stored = 0;
@@ -98,7 +101,7 @@ internal static class InsertWriter
             long size = 0;
             while (hasRow && pending < capacity && size < GroupSize)
             {
-                size += Append(sql, parameters, source.Current);
+                size += Append(sql, parameters, source.Current, writers);
                 pending++;
                 hasRow = await source.MoveNextAsync().ConfigureAwait(false);
             }
@@ -118,15 +121,15 @@ internal static class InsertWriter
     /// <param name="sql">Statement being built.</param>
     /// <param name="parameters">Destination values.</param>
     /// <param name="row">Typed row.</param>
+    /// <param name="writers">Functions that write the markers of a SQL Server, or an empty list.</param>
     /// <returns>The approximate size of long values.</returns>
-    private static long Append(StringBuilder sql, Dictionary<string, object?> parameters, object?[] row)
+    private static long Append(StringBuilder sql, Dictionary<string, object?> parameters, object?[] row, Func<object, string, string>[] writers)
     {
         long size = 0;
-        var separator = '(';
-        foreach (var value in row)
+        for (var index = 0; index < row.Length; index++)
         {
-            _ = sql.Append(separator);
-            separator = ',';
+            var value = row[index];
+            _ = sql.Append(index == 0 ? '(' : ',');
             if (value is null)
             {
                 // An untyped null parameter is text on SQL Server and cannot be stored in a binary column.
@@ -135,7 +138,7 @@ internal static class InsertWriter
             }
 
             var name = Marker(parameters.Count);
-            _ = sql.Append(name);
+            _ = sql.Append(index < writers.Length ? writers[index](value, name) : name);
             parameters.Add(name, value);
             size += value switch
             {

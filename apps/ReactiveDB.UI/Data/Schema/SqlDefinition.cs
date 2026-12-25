@@ -4,7 +4,7 @@
 
 namespace ReactiveDB.UI.Data.Schema;
 
-/// <summary>Reads the column attributes and options of a CREATE TABLE statement that a table model does not hold.</summary>
+/// <summary>Reads the column attributes and options of a CREATE TABLE statement that a table model does not hold. SQLite and SQL Server need it, whose brackets always hold a name.</summary>
 internal sealed class SqlDefinition
 {
     /// <summary>Words that start a table constraint instead of a column.</summary>
@@ -33,7 +33,7 @@ internal sealed class SqlDefinition
     /// <param name="sql">CREATE TABLE statement, or null.</param>
     internal SqlDefinition(string? sql)
     {
-        var tokens = new SqlTokens(sql);
+        var tokens = new SqlTokens(sql) { HasLists = false };
         while (tokens.MoveNext() && !(tokens.Depth == 0 && tokens.Is("(")))
         {
             CountWord(ref tokens);

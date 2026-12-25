@@ -62,6 +62,9 @@ internal sealed class TableDraft(CatalogItem item)
     /// <summary>Gets or sets the statement that recreates the relation without its indexes, or null.</summary>
     internal string? Definition { get; set; }
 
+    /// <summary>Gets or sets the line between the definition and later statements, or null when they can follow each other.</summary>
+    internal string? Separator { get; set; }
+
     /// <summary>Gets or sets a value indicating whether <see cref="Definition"/> already creates the indexes.</summary>
     internal bool HasCompleteDefinition { get; set; }
 
@@ -84,15 +87,16 @@ internal sealed class TableDraft(CatalogItem item)
     /// <param name="name">Catalog name of the key.</param>
     /// <param name="isPrimary">Whether it is the primary key.</param>
     /// <param name="column">Column name.</param>
+    /// <param name="method">How the server stores the key, or null for the usual way.</param>
     /// <returns>Whether a new key started.</returns>
-    internal bool AddKey(string name, bool isPrimary, string column)
+    internal bool AddKey(string name, bool isPrimary, string column, string? method = null)
     {
         var isNew = _keyName != name;
         if (isNew)
         {
             _keyName = name;
             _keyColumns = [];
-            AddKey(new(name, isPrimary, _keyColumns));
+            AddKey(new(name, isPrimary, _keyColumns) { Method = method });
         }
 
         _keyColumns.Add(column);

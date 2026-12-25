@@ -58,4 +58,10 @@ internal enum DialectFeatures
 
     /// <summary>Tables and columns can have a description.</summary>
     Comments = 1 << 15,
+
+    /// <summary>A stored column can start and stop to number its rows.</summary>
+    IdentityChanges = 1 << 16,
+
+    /// <summary>A computed column has a type of its own, which does not follow from its formula.</summary>
+    ComputedTypes = 1 << 17,
 }

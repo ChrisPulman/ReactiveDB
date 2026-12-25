@@ -18,6 +18,15 @@ namespace ReactiveDB.UI.Data;
 /// <summary>Reads provider values, including those that .NET types cannot hold.</summary>
 internal static class ProviderCell
 {
+    /// <summary>Most decimals of a .NET number.</summary>
+    private const int MaximumScale = 28;
+
+    /// <summary>Parts of a .NET number, the last of which holds its sign and scale.</summary>
+    private const int NumberParts = 4;
+
+    /// <summary>Part of a .NET number with its highest digits.</summary>
+    private const int HighestPart = 2;
+
     /// <summary>Copies one value.</summary>
     /// <param name="reader">Reader or record positioned on a row.</param>
     /// <param name="index">Zero-based column.</param>
@@ -32,7 +41,12 @@ internal static class ProviderCell
 
         try
         {
-            return Portable(reader, index, reader.GetValue(index));
+            return reader switch
+            {
+                SqlDataReader server when server.GetDataTypeName(index) is var type && type.Contains('.') => Clr(server, index, type),
+                MySqlDataReader server => MySql(server, index),
+                _ => Portable(reader, index, reader.GetValue(index)),
+            };
         }
         catch (Exception error) when (error is InvalidCastException or OverflowException or FormatException or ArgumentOutOfRangeException)
         {
@@ -42,6 +56,38 @@ internal static class ProviderCell
         }
     }
 
+    /// <summary>Reads a value whose type is a .NET class on the server, which has a name with a database and a schema. The provider would look for that class here.</summary>
+    /// <param name="reader">Reader positioned on the row.</param>
+    /// <param name="index">Zero-based column.</param>
+    /// <param name="type">Complete name of the type.</param>
+    /// <returns>The text that the server shows, or the stored bytes of any other type.</returns>
+    private static object Clr(SqlDataReader reader, int index, string type)
+    {
+        using var stream = reader.GetStream(index);
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        var data = buffer.ToArray();
+        return type[(type.LastIndexOf('.') + 1)..] switch
+        {
+            "hierarchyid" => SqlServerPath.Format(data),
+            "geography" => SqlServerShape.Format(data, true),
+            "geometry" => SqlServerShape.Format(data, false),
+            _ => null,
+        } ?? (object)data;
+    }
+
+    /// <summary>Reads a MySQL value. The provider rounds a number with more digits than a .NET type has.</summary>
+    /// <param name="reader">Reader positioned on the row.</param>
+    /// <param name="index">Zero-based column.</param>
+    /// <returns>The CLR value.</returns>
+    private static object? MySql(MySqlDataReader reader, int index) => reader.GetValue(index) switch
+    {
+        MySqlDateTime { IsValidDateTime: true } time => Date(reader, index, time.GetDateTime()),
+        MySqlDateTime time => Incomplete(time),
+        decimal number when IsFull(number) => Wide(number, reader.GetMySqlDecimal(index).ToString()),
+        var value => Portable(reader, index, value),
+    };
+
     /// <summary>Replaces values that only one provider understands.</summary>
     /// <param name="reader">Reader positioned on the row.</param>
     /// <param name="index">Zero-based column.</param>
@@ -49,8 +95,6 @@ internal static class ProviderCell
     /// <returns>The CLR value.</returns>
     private static object? Portable(IDataRecord reader, int index, object value) => value switch
     {
-        MySqlDateTime { IsValidDateTime: true } time => Date(reader, index, time.GetDateTime()),
-        MySqlDateTime time => Incomplete(time),
         DateTime time when reader is SqlDataReader => Date(reader, index, time),
 
         // PostgreSQL and SQL Server use it for an interval and a time of day. MySQL has a single type for both.
@@ -126,6 +170,23 @@ internal static class ProviderCell
     /// <returns>A date, or the same date and time.</returns>
     private static object Date(IDataRecord reader, int index, DateTime time) =>
         reader.GetDataTypeName(index).Equals("date", StringComparison.OrdinalIgnoreCase) ? DateOnly.FromDateTime(time) : time;
+
+    /// <summary>Reports whether a number uses so many digits that others can be missing.</summary>
+    /// <param name="number">Number.</param>
+    /// <returns>Whether its last digit can be rounded.</returns>
+    private static bool IsFull(decimal number)
+    {
+        Span<int> parts = stackalloc int[NumberParts];
+        _ = decimal.GetBits(number, parts);
+        return parts[HighestPart] != 0 || number.Scale == MaximumScale;
+    }
+
+    /// <summary>Selects the exact form of a number that can be rounded.</summary>
+    /// <param name="number">Number.</param>
+    /// <param name="text">Digits of the server.</param>
+    /// <returns>The same number when it has all digits, otherwise another exact number or the text.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static object Wide(decimal number, string text) => number.ToString(CultureInfo.InvariantCulture) == text ? number : Number(text);
 
     /// <summary>Keeps a wide number numeric when possible.</summary>
     /// <param name="text">Digits.</param>
