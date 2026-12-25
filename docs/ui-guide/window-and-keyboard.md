@@ -1,104 +1,120 @@
 # Window and keyboard
 
-This chapter lists every button, menu command and shortcut.
+This chapter explains the parts of the window, how to reach everything with the keyboard, and what you can set. Every command with its shortcut is in the [list of all commands](commands.md).
 
-## Bar at the top
+## The parts of the window
 
-| Control | What it does |
+![The bar at the top, the explorer at the left and the open pages](images/window.png)
+
+- **The bar at the top** has the menus and the search for commands.
+- **The explorer** on the left lists every open source with its tables, views, columns, indexes and other objects.
+- **Pages** fill the rest. Each table, query, question, diagram or dashboard has a tab. The gray name on a tab is its source.
+- **The line at the bottom** appears when there is something to say, such as the progress of a long operation.
+
+Drag the line between two areas to change their sizes. Press <kbd>Ctrl</kbd>+<kbd>B</kbd> to hide the explorer and give a page the whole width.
+
+## The bar at the top
+
+| Control | What it is for |
 | --- | --- |
-| **New** > **ReactiveDB database…** | Creates a `.dbrx` file. |
-| **New** > **In-memory database** | Creates a database that is discarded when it is closed. |
-| **New** > **SQLite database…** | Creates a SQLite file. |
-| **Open** > **Database or data file…** | Opens a file. |
-| **Open** > **Folder of data files, Delta Lake or Iceberg table…** | Opens a folder. |
-| **Open** > recent names | Opens a source that you used before. |
-| **Connect…** | Connects to a server or a database link. |
-| **New query** | Opens an editor for the selected source. |
-| **Database** | Shows the commands of the selected source. |
-| Monitor, sun and moon | Follow the system theme, light theme, dark theme. |
-| **Settings** | Turns the `.dbrx` file association on or off. |
+| **New** | Create a table, view, function or database. |
+| **Open** | Open a database, data file, folder or saved connection. Recent sources are in the lower part. |
+| **Connect…** | Connect to a server or a database link. |
+| **New query** | Open an editor for the selected source. |
+| **Database** | Everything that you can do with the selected source. Its name is at the top of the menu. |
+| **Tools** | Dashboards, comparisons, backups to restore, help and settings. |
+| **Search commands** | Find a command, table or page by name. |
+| The buttons at the right | Show or hide the explorer, follow the theme of the system, use the light or dark theme, open the settings. |
 
-## Commands of a source
+In a narrow window, some of these move into the **…** menu at the right.
 
-These are in the **Database** menu and in the menu that appears when you right-click a name in the explorer.
+Commands that do not suit the selected source are left out. For example, a CSV file has no **Back up…**.
 
-| Command | What it does | Available for |
-| --- | --- | --- |
-| **Query rows** | Opens a tab with the rows of the table. | Tables and views, right-click only |
-| **New query** | Opens an editor for this source. | All sources |
-| **Refresh** | Reads the list of tables again. | All sources |
-| **Import a data file…** | [Creates a table from a file](moving-data.md#import-a-data-file). | ReactiveDB, SQLite and servers |
-| **Merge the change log into the file** | [Completes the `.dbrx` file](administration.md#merge-the-change-log). | `.dbrx` files |
-| **Back up…** | [Writes a copy of the database](administration.md#back-up-a-database). | `.dbrx` files |
-| **Close** with the name | Closes the source and its tabs. | All sources |
-| **Check the integrity of a closed database…** | [Looks for damage](administration.md#check-a-database). | `.dbrx` files, **Database** menu only |
+## Find a command
 
-## Query tab
+Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, and type a few letters of what you want to do. The list also contains tables, columns and open pages. Press <kbd>Enter</kbd> to use the first entry.
 
-| Control | What it does |
+A right-click shows the commands of one thing: a source, a table, a column, a tab or a cell. With the keyboard, press <kbd>Shift</kbd>+<kbd>F10</kbd> or the menu key.
+
+## Use the explorer
+
+- Type in the box above the list to find a table or column in all open sources. <kbd>Ctrl</kbd>+<kbd>P</kbd> moves the keyboard there.
+- Double-click a table to open it, or press <kbd>Enter</kbd>.
+- Select the arrow beside a table to see its columns and their types. Keys, indexes and other objects are below them.
+- Drag a table or column into an editor to insert its name.
+- Press <kbd>F2</kbd> to rename the selected entry, and <kbd>Delete</kbd> to delete it. The application shows what would be lost before it deletes anything.
+
+Another program may change the tables of a source. Press <kbd>F5</kbd> in the explorer to read them again.
+
+## Use pages
+
+| To do this | Do this |
 | --- | --- |
-| **Run** | Runs the selected text or the whole script. |
-| **Cancel** | Stops the query. |
-| **First 1,000**, **First 10,000**, **First 100,000**, **All rows** | Sets how many rows are shown. |
-| **Export…** | [Saves every row to a file](moving-data.md#export-a-result). |
-| **Import…** | [Creates a table from a file](moving-data.md#import-a-data-file). |
-| **Live** | [Runs the query again after each change](queries.md#keep-a-result-up-to-date). ReactiveDB databases only. |
-| Cross on the tab | Closes the tab. |
+| Go to the next or previous page | Press <kbd>Ctrl</kbd>+<kbd>Page Down</kbd> or <kbd>Ctrl</kbd>+<kbd>Page Up</kbd>. |
+| Close a page | Select the cross on its tab, or press <kbd>Ctrl</kbd>+<kbd>W</kbd>. |
+| Close several pages | Right-click a tab, and select **Close other pages** or **Close all pages**. |
+| Change the order | Drag the tab, or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Page Up</kbd> or <kbd>Page Down</kbd>. |
 
-## Shortcuts
+A dot on a tab means that the page has something you have not saved. The application asks before it closes such a page.
 
-On macOS, use <kbd>Command</kbd> instead of <kbd>Ctrl</kbd>.
+## Work without a mouse
 
-| Keys | Where | What happens |
-| --- | --- | --- |
-| <kbd>F5</kbd> | Anywhere | Runs the current tab. |
-| <kbd>Ctrl</kbd>+<kbd>Enter</kbd> | Editor | Runs the current tab. |
-| <kbd>Esc</kbd> | Anywhere | Stops the running query, or closes the dialog. |
-| <kbd>Ctrl</kbd>+<kbd>O</kbd> | Anywhere | Opens a file. |
-| <kbd>Ctrl</kbd>+<kbd>N</kbd> | Anywhere | Opens another editor. |
-| <kbd>Ctrl</kbd>+<kbd>W</kbd> | Anywhere | Closes the current tab. |
-| <kbd>Tab</kbd>, <kbd>Shift</kbd>+<kbd>Tab</kbd> | Anywhere except the editor | Moves to the next or previous control. |
-| <kbd>Right</kbd>, <kbd>Left</kbd> | Explorer | Opens or closes the selected entry. |
-| <kbd>Enter</kbd> | Explorer | Shows the rows of a table, or opens or closes another entry. |
-| Arrow keys, <kbd>Page Up</kbd>, <kbd>Page Down</kbd> | Results | Move to another cell. Hold <kbd>Shift</kbd> to select. |
-| <kbd>Home</kbd>, <kbd>End</kbd> | Results | Moves to the first or last column. |
-| <kbd>Ctrl</kbd>+<kbd>Home</kbd>, <kbd>Ctrl</kbd>+<kbd>End</kbd> | Results | Moves to the first or last cell. |
-| <kbd>Enter</kbd> | Results | Shows the complete value. |
-| <kbd>Ctrl</kbd>+<kbd>A</kbd> | Results | Selects every row. |
-| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Results | Copies the selected values. |
-| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> | Results | Copies the selected values with the column names. |
+Everything works with the keyboard, and screen readers can read the controls.
 
-Inside the editor, <kbd>Tab</kbd> inserts a tab character.
+| Keys | What happens |
+| --- | --- |
+| <kbd>F6</kbd>, <kbd>Shift</kbd>+<kbd>F6</kbd> | Go to the next or previous area: explorer, page, results. |
+| <kbd>Tab</kbd>, <kbd>Shift</kbd>+<kbd>Tab</kbd> | Go to the next or previous control. |
+| <kbd>Esc</kbd> | Close a dialog, or stop what is running in the page. |
+| <kbd>F1</kbd> | Show all shortcuts. |
+
+On macOS, use <kbd>Command</kbd> in place of <kbd>Ctrl</kbd>.
+
+## Messages and long operations
+
+The result of an operation is shown at the bottom. A message about a success disappears after a while. An error stays until you close it with the cross, and you can copy its text.
+
+Work that takes longer, such as an import or a backup, shows its progress and **Cancel** there. You can continue to work in the meantime, also in the same database. When several operations run, select the line to see all of them.
 
 ## Change the theme
 
-Select one of the three buttons at the top right. The first one follows your system, the second one is light, and the third one is dark. The window changes at once, and the choice is remembered.
+Select one of the three theme buttons at the top right. The first one follows your system, the second one is light, and the third one is dark. The window changes at once, and the choice is remembered.
 
-![The dark theme](images/dark.png)
+![The same window in the dark theme](images/dark.png)
+
+## Settings
+
+Select the gear at the top right, or press <kbd>Ctrl</kbd>+<kbd>,</kbd>.
+
+![The settings window](images/settings.png)
+
+| Setting | What it does |
+| --- | --- |
+| **Theme** | Same as the buttons at the top right. |
+| **Text size of editors**, **Text size of results** | Larger numbers make the text larger. In an editor, you can also press <kbd>Ctrl</kbd>+<kbd>Plus</kbd> and <kbd>Ctrl</kbd>+<kbd>Minus</kbd>. |
+| **Rows fetched by a new query** | How many rows a query reads before it stops. You can change it for each query. Exports always contain every row. |
+| **Ask before statements that remove or overwrite many rows** | Asks before a query runs that deletes all rows of a table, for example. |
+| **Show unsaved editors again when their source is opened** | Keeps the text of editors that you did not save to a file. |
+| **Memory for results (MB)** | How much memory the rows of all open results may use together. Further rows are kept in temporary files. |
+| **Temporary disk space for results (MB)** | How large these files may become. They are deleted when you close the result. |
+| **Open .dbrx files with this application** | See the next section. |
+
+The settings are in `ReactiveDB/settings.json` in your user profile: under `%APPDATA%` on Windows, `~/Library/Application Support` on macOS and `~/.config` on Linux. Passwords are not in it. To start with the original settings, close the application and delete the file.
 
 ## Open `.dbrx` files with a double-click
 
-The application makes itself the default program for `.dbrx` files when it starts. This applies to your user account only. To turn it off:
+The application registers itself as the program for `.dbrx` files when it starts. This applies to your user account only. To turn it off, clear **Open .dbrx files with this application** in the settings.
 
-1. Select **Settings**.
-2. Clear **Make this application the default for .dbrx files**.
+- **Windows:** If you chose another program for these files before, Windows keeps it. Change it in the Windows settings under **Apps** > **Default apps**.
+- **macOS:** This works when the application runs as **ReactiveDB.app**. Move it to the **Applications** folder.
+- **Linux:** The application is added to the applications of your desktop. If you do not see it, sign out and sign in again.
 
-![The settings dialog](images/settings.png)
+Start the program itself to use this, not `dotnet run`.
 
-The dialog shows whether the change worked. On each system:
+## How much memory the application uses
 
-- **Windows:** if you chose another program for `.dbrx` files before, Windows keeps it. Change it in the Windows settings under **Apps** > **Default apps**.
-- **macOS:** the association works when the application runs as **ReactiveDB.app**. Move it to the **Applications** folder.
-- **Linux:** the association is added to your desktop's list of applications. If you do not see it, sign out and sign in again.
+- A ReactiveDB database is held in memory while it is open, and needs about four to five times the size of its file. The memory is given back when you close the source.
+- SQLite databases, servers and data files are read as you scroll. A file of several gigabytes needs a few hundred megabytes.
+- Results stay below the limit in the settings, however many rows they have.
 
-Start the program itself, not `dotnet run`, to use the association.
-
-## Messages
-
-The line at the bottom shows the result of the last operation. Errors are red. Select the cross to remove a message.
-
-While a file opens, imports, exports or is backed up, the line shows a progress bar and **Cancel**. One of these operations can run at a time. Queries run independently of them.
-
-## Where settings are stored
-
-The theme, the row limit, the file association and the recent sources are in `ReactiveDB/settings.json` in your user profile: under `%APPDATA%` on Windows, `~/Library/Application Support` on macOS and `~/.config` on Linux. Passwords are not in it. Delete the file while the application is closed to start with the original settings.
+After a large database has opened, the application needs much more for a short time. It gives back what it no longer needs when you leave the window alone for a while: after 30 seconds, or after five minutes if the database is very large.

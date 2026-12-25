@@ -1,55 +1,73 @@
 # Troubleshooting
 
-Messages appear in the line at the bottom of the window, in the results area or in the open dialog.
+A message says what went wrong and, where possible, what to do next. This chapter helps when the message is not enough, or when there is none.
+
+An error stays at the bottom of the window until you close it. Select **Details** beside it to read the original message of the source, or **Copy** to copy it. After a failed query, the message is below the editor, and **Show in editor** goes to the place of the mistake.
 
 ## Open and connect
 
-| Message or problem | What to do |
+| Problem | What to do |
 | --- | --- |
-| **This database is already open here or in another program.** | Only one program can use a `.dbrx` file at a time. Close it in the other program. Before you check a database, close it here as well. |
-| **… is already open.** | The source is in the explorer. Select it there. |
-| **… already exists. Open it instead, or choose another name.** | **New** never replaces a file. Use **Open**, or another name. |
-| **… contains no supported data files** | The folder or file has none of the [supported types](opening-sources.md#open-a-database-or-data-file). For a Delta Lake or Iceberg table, choose the folder of the table itself. |
-| **The table refers to … which is outside its directory.** | A Delta Lake or Iceberg table must be complete in one local folder. Copy all of it. |
-| **Access was denied.** | Your account cannot read or write that file or folder. |
-| **Enter a port from 1 to 65535.** | The **Port** field must contain only a number. |
-| The connection takes long and fails | Check the host, the port and your network. Press <kbd>Esc</kbd> to stop waiting. |
-| The certificate of a SQL Server is not trusted | See [Connect to a server](opening-sources.md#connect-to-a-server). |
+| "This database is already open here or in another program" | Only one program can use a `.dbrx` file at a time. Close it there, or open a copy: see [Open a database that another program uses](opening-sources.md#open-a-database-that-another-program-uses). Before you check a file for damage, close it here as well. |
+| A ReactiveDB file is damaged | A dialog offers what you can do. See [Recover a damaged database](opening-sources.md#recover-a-damaged-database). |
+| "The file of … was moved, renamed or deleted" | The application still has the tables of the database. Select **Cancel**, and [back up the database](administration.md#back-up-a-database) before you close it. |
+| "already exists. Open it instead" | **New** never replaces a file. Use **Open**, or choose another name. |
+| "contains no supported data files" | The folder has none of the [supported files](data-files.md#what-works-with-which-files). For a Delta Lake or Iceberg table, choose the folder of the table itself. |
+| "outside its directory" | A Delta Lake or Iceberg table must be complete in one local folder. Copy all of it. |
+| "The server cannot be reached" | Check the address and the port. Ask whether a firewall is between you and the server. **Cancel** beside the progress stops waiting. |
+| "The secure connection was refused" | The certificate of the server is not trusted or belongs to another name. See [Connect to a server](opening-sources.md#connect-to-a-server). |
+| "The connection was lost" | Select **Database** > **Reconnect**. |
+| A file is read in the wrong way, for example with strange letters or everything in one column | [Change how a text file is read](data-files.md#change-how-a-text-file-is-read). |
+| A file from the web or S3 storage does not open | The table below [Open a file from the web](opening-sources.md#open-a-file-from-the-web) explains every message. |
+| Another file does not open | See [When something does not work](data-files.md#when-something-does-not-work) for data files. |
 
-## Run queries
-
-| Message or problem | What to do |
-| --- | --- |
-| **Open a database or data file before writing a query.** | A query needs a source. Open one, or select **New** > **In-memory database**. |
-| **More are available: raise the limit or export.** | The results show only the first rows. See [Show more rows](queries.md#show-more-rows). |
-| **The query returned no rows.** | The query worked, but nothing matches its conditions. |
-| A table is missing in the explorer | Another program may have created it. Right-click the source and select **Refresh**. |
-| **The result has a geography, geometry or hierarchyid column** | Convert the column in the query, for example `SELECT place.ToString() AS place FROM shops`. |
-| **The given key … was not present in the dictionary.** | The table in the message does not exist. Check its name in the explorer. |
-| **A framed script requires COMMIT, ROLLBACK or ABORT.** | A script that starts with `BEGIN` must also contain `COMMIT`. Run both together. See [Change several things together](queries.md#change-several-things-together). |
-| **File queries require a file transfer root.** | An in-memory database cannot read files with SQL. [Import the file](moving-data.md#import-a-data-file), or use a `.dbrx` database in the same folder as the file. |
-| **Live** is missing | Only ReactiveDB databases have it. |
-| The application uses much memory | Choose a smaller number of rows beside **Cancel**, and close tabs that you do not need. A ReactiveDB database is held in memory while it is open. |
-
-## Import and export
-
-| Message or problem | What to do |
-| --- | --- |
-| **Row …, column …: … does not fit …** | The value differs from the first 1,024 rows. Correct the file, or open it and [export it](moving-data.md#export-a-result) with the column converted to text, and import the new file. |
-| **… contains no rows, so its columns are unknown.** | An empty file cannot become a table. Create the table with SQL. |
-| **Use letters, digits and underscores for the table name.** | Choose a simpler name. A name cannot start with a digit. |
-| **Only a script made of queries can be exported** | Export a `SELECT` on its own. |
-| **The result is empty, so its columns are unknown.** | Export CSV or JSON instead. |
-| **Wait until this finishes** | Another file operation is running. Wait for it, or select **Cancel**. |
-| **The selection has … cells.** | Copy fewer cells, or export the result. |
-
-## File association
+## Look at data and change it
 
 | Problem | What to do |
 | --- | --- |
-| A double-click opens another program | Start ReactiveDB.UI once. On Windows, choose it under **Apps** > **Default apps**. |
-| **Start the ReactiveDB.UI executable directly, rather than through dotnet** | Start the built program instead of `dotnet run`. See [Create a package](../ReactiveDBUI.md#run-it). |
+| Rows cannot be edited | The reason is below the rows. Most often the table has no primary key. The guided task [Number the rows of a table](questions-and-guided-tasks.md#number-the-rows-of-a-table) adds one. |
+| A button or command is missing | It does not work with the selected source. The chapters have a table of what works where, for example [for queries](queries.md#what-each-source-supports) and [for tables](design.md#what-works-where). |
+| A new table is missing in the explorer | Another program may have created it. Select the source, and press <kbd>F5</kbd>. |
+| A saved change was a mistake | [Take it back](tables.md#take-back-saved-changes), or [go back to an earlier version](administration.md#go-back-to-an-earlier-version). |
+| "This row was changed meanwhile" | Somebody else changed the same row after you read it. [Choose which values to keep](tables.md#when-somebody-else-changed-the-same-row). |
+| "changed again since then, so nothing was undone" | The rows of a guided task were changed after it. Change them back by hand, or [go back to an earlier version](administration.md#go-back-to-an-earlier-version). |
+
+## Run queries
+
+| Problem | What to do |
+| --- | --- |
+| "Open a database or data file first" | Most commands need a source. Open one, or select **New** > **Sample data** or **New in-memory database** to try something. |
+| "There is no table or view named …" | Check the name in the explorer. For a table of another schema, write the schema before the name, such as `sales.orders`. |
+| Fewer rows than expected | The query stopped at the limit above the editor. See [Show more rows](queries.md#show-more-rows). Exports always contain every row. |
+| "The database was changed at the same time, so nothing was saved" | Run the statement again. |
+| A query is slow | [Find out why](charts-and-dashboards.md#find-out-why-a-query-is-slow). |
+| **Live** is missing | Only ReactiveDB databases have it. |
+
+## Import and export
+
+| Problem | What to do |
+| --- | --- |
+| An import stops at a value that does not fit | The message names the row and the column. Change the type of the column, or choose [what happens with wrong rows](moving-data.md#decide-what-happens-with-wrong-rows). |
+| Numbers such as `00123` lose their zeros | Import the column as text. See [Choose columns, types and the key](moving-data.md#choose-columns-types-and-the-key). |
+| "Only a script made of queries can be exported" | Exporting can run the script again. Export a `SELECT` on its own. |
+| An upload fails | The table below [Publish a file to the web](moving-data.md#publish-a-file-to-the-web) says what the server has now. |
+| "The selection has … cells" | Copy fewer cells, or [export the rows](moving-data.md#export-rows). |
+
+## Memory and speed
+
+| Problem | What to do |
+| --- | --- |
+| The application uses much memory | A ReactiveDB database is in memory while it is open. Close sources that you do not need. See [How much memory the application uses](window-and-keyboard.md#how-much-memory-the-application-uses). |
+| The disk becomes full | Large results are kept in temporary files. Close them, or lower **Temporary disk space for results** in the settings. |
+| Something takes long | Its progress and **Cancel** are at the bottom of the window. You can continue to work in the meantime. |
+
+## Open files with a double-click
+
+| Problem | What to do |
+| --- | --- |
+| Another program opens | Start ReactiveDB.UI once. On Windows, choose it under **Apps** > **Default apps**. |
+| "Start the ReactiveDB.UI executable directly" | Start the built program instead of `dotnet run`. See [Create a package](../ReactiveDBUI.md#run-it). |
 
 ## Get help
 
-Report a problem at [ChrisPulman/ReactiveDB issues](https://github.com/ChrisPulman/ReactiveDB/issues). Include the message, your operating system and the steps that lead to it. Do not include passwords or private data.
+Report a problem at [ChrisPulman/ReactiveDB issues](https://github.com/ChrisPulman/ReactiveDB/issues). Include the message with its details, your operating system and the steps that lead to it. Do not include passwords or private data.
