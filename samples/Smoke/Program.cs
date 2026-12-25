@@ -15,6 +15,8 @@ if (!await Smoke.IntegerWindowChecks.VerifyAsync().ConfigureAwait(false))
 
 await Smoke.WideRoundingChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.OrderedDistinctChecks.VerifyAsync().ConfigureAwait(false);
+
 await Smoke.ApplicationTableChecks.VerifyAsync().ConfigureAwait(false);
 
 if (!await Smoke.SqliteChecks.VerifyAsync().ConfigureAwait(false))

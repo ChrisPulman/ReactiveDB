@@ -4,7 +4,7 @@
 
 namespace ReactiveDB.Tests;
 
-/// <summary>Checks row-engine fallback for collated and ordered text distinct keys.</summary>
+/// <summary>Checks row-engine fallback for collations and ordered batch selection for ordinal text keys.</summary>
 public sealed class SqlIntegerLaneTextFallbackTests
 {
     /// <summary>Preserves case-insensitive projected distinct values and nulls on the row engine.</summary>
@@ -36,7 +36,7 @@ public sealed class SqlIntegerLaneTextFallbackTests
     {
         var db = await CreateAsync();
         const string sql = "SELECT DISTINCT ON (k) k, label FROM t WHERE k IS NOT NULL ORDER BY score DESC LIMIT 2 OFFSET 1";
-        var result = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, SqlVectorizedFixture.None);
+        var result = await SqlVectorizedFixture.AssertEquivalentAsync(db, sql, "scan, filter, distinct, top n, projection");
         await Assert.That(result).IsEqualTo("k=String:a;label=String:ay-high;\nk=String:B;label=String:bee-low;\n");
     }
 

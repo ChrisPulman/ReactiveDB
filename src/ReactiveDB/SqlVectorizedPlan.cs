@@ -82,17 +82,21 @@ internal sealed partial class SqlVectorizedPlan
     private string ReductionPrefix => _computedReduction ? "computed input, " : string.Empty;
 
     /// <summary>Gets the ordered or direct projection label for EXPLAIN.</summary>
-    private string ProjectionOperators => (_fullSort, _orderSlot >= 0 || _orderStep >= 0, Computed) switch
+    private string ProjectionOperators => string.Concat(_distinctSlots is null ? string.Empty : "distinct, ", OrderOperators, Computed ? "computed projection" : "projection");
+
+    /// <summary>Gets the ordering operation used by this scan.</summary>
+    private string OrderOperators
     {
-        (true, _, true) => "sort, computed projection",
-        (true, _, false) => "sort, projection",
-        (_, true, true) => "top n, computed projection",
-        (_, true, false) => "top n, projection",
-        (_, _, true) when _distinctSlots is not null => "distinct, computed projection",
-        (_, _, true) => "computed projection",
-        _ when _distinctSlots is not null => "distinct, projection",
-        _ => "projection",
-    };
+        get
+        {
+            if (_fullSort)
+            {
+                return "sort, ";
+            }
+
+            return _orderSlot >= 0 || _orderStep >= 0 ? "top n, " : string.Empty;
+        }
+    }
 
     /// <summary>Boxes a numeric lane using the CLR type of its column or expression.</summary>
     /// <param name="value">Value or null.</param>

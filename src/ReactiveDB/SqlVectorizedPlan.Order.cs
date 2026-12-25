@@ -57,14 +57,15 @@ internal sealed partial class SqlVectorizedPlan
         token.ThrowIfCancellationRequested();
         var capacity = OrderedCapacity(limit, offset);
         using var keys = _secondarySteps.Length == 0 ? null : new SqlRetainedKeys(_secondarySteps);
-        List<OrderedEntry>? rows = _fullSort ? [] : null;
-        var heap = _fullSort ? null : new PriorityQueue<byte, OrderedEntry>(Comparer<OrderedEntry>.Create((first, second) => Compare(second, first, keys)));
+        List<OrderedEntry>? rows = _fullSort || _distinctSlots is not null ? [] : null;
+        var distinct = CreateOrderedDistinct(capacity, rows, keys);
+        var heap = rows is not null ? null : new PriorityQueue<byte, OrderedEntry>(Comparer<OrderedEntry>.Create((first, second) => Compare(second, first, keys)));
         var cursor = source.GetAsyncEnumerator(token);
         var scan = new SqlVectorizedScan([.. _columns]);
         var records = ArrayPool<SqlRecord>.Shared.Rent(SqlVectorizedScan.Capacity);
         var selection = ArrayPool<int>.Shared.Rent(SqlVectorizedScan.Capacity);
         var scratch = RentScratch();
-        using var computed = _orderStep >= 0 || keys is not null || _arithmeticFilter ? CreateBatch() : null;
+        using var computed = CreateOrderBatch();
         long position = 0;
         try
         {
@@ -73,7 +74,7 @@ internal sealed partial class SqlVectorizedPlan
             {
                 more = await scan.FillAsync(cursor, token, records).ConfigureAwait(false);
                 _ = Interlocked.Add(ref _batches, scan.Count == 0 ? 0 : 1);
-                position = RetainOrderedBatch(scan, records, (selection, scratch, computed), (heap, rows, keys), capacity, position, token);
+                position = RetainOrderedBatch(scan, records, (selection, scratch, computed, distinct), (heap, rows, keys), capacity, position, token);
             }
         }
         finally
@@ -107,6 +108,23 @@ internal sealed partial class SqlVectorizedPlan
         return rows;
     }
 
+    /// <summary>Stages secondary ordering values for a candidate.</summary>
+    /// <param name="keys">Retained ordering storage.</param>
+    /// <param name="computed">Computed lanes.</param>
+    /// <param name="physical">Physical row index.</param>
+    /// <returns>Candidate slot.</returns>
+    private static int StageKeys(SqlRetainedKeys? keys, SqlComputedBatch? computed, int physical)
+    {
+        var slot = keys?.Candidate ?? 0;
+        keys?.Write(slot, computed!, physical);
+        return slot;
+    }
+
+    /// <summary>Allocates arithmetic lanes only when the ordered scan needs them.</summary>
+    /// <returns>Batch storage for computed expressions, if needed.</returns>
+    private SqlComputedBatch? CreateOrderBatch() =>
+        _orderStep >= 0 || _secondarySteps.Length != 0 || _arithmeticFilter || _distinctSlots is not null ? CreateBatch() : null;
+
     /// <summary>Retains the best prefix from one filtered typed batch.</summary>
     /// <param name="scan">Typed input.</param>
     /// <param name="records">Source rows.</param>
@@ -119,25 +137,34 @@ internal sealed partial class SqlVectorizedPlan
     private long RetainOrderedBatch(
         SqlVectorizedScan scan,
         SqlRecord[] records,
-        (int[] Selection, int[][] Scratch, SqlComputedBatch? Computed) buffers,
+        (int[] Selection, int[][] Scratch, SqlComputedBatch? Computed, OrderedDistinct? Distinct) buffers,
         (PriorityQueue<byte, OrderedEntry>? Heap, List<OrderedEntry>? Rows, SqlRetainedKeys? Keys) output,
         long capacity,
         long position,
         CancellationToken token)
     {
-        var (selection, scratch, computed) = buffers;
+        var (selection, scratch, computed, distinct) = buffers;
         computed?.Evaluate(scan, token);
         var count = _filter?.Select(scan, null, selection, scratch, _mode, (computed, records), token) ?? scan.Count;
-        SqlStatementLimits.Active.CheckBuffer(Math.Min(position + count, capacity));
+        if (distinct is null)
+        {
+            SqlStatementLimits.Active.CheckBuffer(Math.Min(position + count, capacity));
+        }
+
         for (var index = 0; index < count; index++)
         {
             token.ThrowIfCancellationRequested();
             var physical = _filter is null ? index : selection[index];
             var (valid, key) = _orderStep < 0 ? scan.OrderKey(_orderSlot, physical) : computed!.OrderKey(_orderStep, physical);
-            var slot = output.Keys?.Candidate ?? 0;
-            output.Keys?.Write(slot, computed!, physical);
+            var slot = StageKeys(output.Keys, computed, physical);
             var item = new OrderedEntry(records[physical], key, valid, slot, position);
             position++;
+            if (distinct is not null)
+            {
+                distinct.Offer(scan, computed, physical, in item, output.Keys);
+                continue;
+            }
+
             RetainEntry(output, capacity, in item);
         }
 
