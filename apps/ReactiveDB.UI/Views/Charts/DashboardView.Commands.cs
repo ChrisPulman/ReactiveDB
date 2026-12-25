@@ -189,8 +189,7 @@ internal sealed partial class DashboardView
     /// <returns>A task that completes when the file is written or the dialog is closed.</returns>
     private async Task ExportAsync()
     {
-        var name = string.Concat(Dashboard.Name.Split(Path.GetInvalidFileNameChars()));
-        if (await _shell.Files.SaveAsync("Export dashboard", name + Dashboard.Extension, ("Dashboard", Dashboard.Extension)) is not { } path)
+        if (await _shell.Files.SaveAsync("Export dashboard", Dashboard.Name + Dashboard.Extension, ("Dashboard", Dashboard.Extension)) is not { } path)
         {
             return;
         }

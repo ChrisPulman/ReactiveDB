@@ -158,7 +158,7 @@ internal static class DatabaseFiles
             using var handle = File.OpenHandle(name, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
             return false;
         }
-        catch (IOException error)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             return !IsProtected(error);
         }

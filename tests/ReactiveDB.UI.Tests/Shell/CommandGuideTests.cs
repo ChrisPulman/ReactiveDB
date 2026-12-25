@@ -20,7 +20,8 @@ public sealed class CommandGuideTests
         # All commands
 
         This list has every command of ReactiveDB.UI, what it does, its shortcut and where to find it.
-        Press Ctrl+Shift+P to search the same list in the application. On macOS, use Cmd in place of Ctrl.
+        Press Ctrl+Shift+P to search the same list in the application.
+        On macOS, use Cmd in place of Ctrl, except for Ctrl+Space, Ctrl+Shift+Space, Ctrl+Tab, Ctrl+H and Ctrl+Shift+Q, which stay as they are.
 
         A command that does not suit the selected source, table or page is left out of the menus.
         Long menus keep the commands you need most on the first level and put the others in submenus named after the sections below.
@@ -117,7 +118,7 @@ public sealed class CommandGuideTests
                     isEmpty = false;
                 }
 
-                _ = text.Append(CultureInfo.InvariantCulture, $"| {Cell(command.Title)} | {Cell(command.Tip)} | {Keys(command.Keys)} | {Places(command)} |\n");
+                _ = text.Append(CultureInfo.InvariantCulture, $"| {Cell(command.Title)} | {Keys(command.Tip)} | {Keys(command.Keys)} | {Places(command)} |\n");
             }
 
             if (!isEmpty)
@@ -151,10 +152,10 @@ public sealed class CommandGuideTests
     private static string Cell(string text) => text.Replace("|", "\\|", StringComparison.Ordinal);
 
     /// <summary>Names keys as on Windows and Linux.</summary>
-    /// <param name="keys">Keys.</param>
+    /// <param name="text">Keys, or a text with keys.</param>
     /// <returns>Markdown.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static string Keys(string keys) => Cell(keys.Replace("Cmd", "Ctrl", StringComparison.Ordinal));
+    private static string Keys(string text) => Cell(text.Replace("Cmd+", "Ctrl+", StringComparison.Ordinal).Replace("Option+", "Alt+", StringComparison.Ordinal));
 
     /// <summary>Lists the places of a command.</summary>
     /// <param name="command">Command.</param>

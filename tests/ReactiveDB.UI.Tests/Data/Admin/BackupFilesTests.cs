@@ -88,7 +88,12 @@ public sealed class BackupFilesTests
         await Assert.That(BackupFiles.FullPath(string.Empty, SourceFactory.DatabaseExtension)).IsEmpty();
         var suggested = BackupFiles.SuggestNew("sales/today");
         await Assert.That(Path.GetDirectoryName(suggested)).IsEqualTo(BackupFiles.DefaultFolder);
-        await Assert.That(Path.GetFileName(suggested)).StartsWith("salestoday").And.EndsWith(SourceFactory.DatabaseExtension);
+        await Assert.That(Path.GetFileName(suggested)).StartsWith("sales_today").And.EndsWith(SourceFactory.DatabaseExtension);
+
+        // Windows refuses these names, or takes the first part for a file and the second one for a hidden stream in it.
+        await Assert.That(Path.GetFileName(BackupFiles.SuggestNew("sales: today?"))).StartsWith("sales_ today_");
+        await Assert.That(BackupFiles.Suggest("shop:eu", default)).IsEqualTo("shop_eu-backup-0001-01-01-000000");
+        await Assert.That(BackupFiles.Suggest("aux", default)).StartsWith("_aux-backup");
     }
 
     /// <summary>A restored database is named after the original, so that it does not appear among the backups.</summary>

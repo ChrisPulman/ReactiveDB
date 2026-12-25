@@ -56,6 +56,9 @@ internal sealed class TablePages : IRowSource, IDisposable, IAsyncDisposable
     public int Count => Shown.Count;
 
     /// <inheritdoc/>
+    public bool HasMore => !Shown.Status.IsExact;
+
+    /// <inheritdoc/>
     public IObservable<int>? Changed => _changed;
 
     /// <summary>Gets the number of rows, the progress and the latest failure.</summary>

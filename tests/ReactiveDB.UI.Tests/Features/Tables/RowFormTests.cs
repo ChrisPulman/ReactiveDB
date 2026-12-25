@@ -76,6 +76,22 @@ public sealed class RowFormTests
         await Assert.That(Interface.Focused(page.View)).IsSameReferenceAs(page.Grid);
     });
 
+    /// <summary>Alt Gr and 0 type } on a German keyboard of Windows, which must not remove the value of the field.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task AltGrTypesInField() => TablePage.RunAsync(Shop, Customers, static async page =>
+    {
+        page.Select(0, Name);
+        page.Press(PhysicalKey.Enter, RawInputModifiers.Alt);
+        page.Press(PhysicalKey.End);
+        page.Press(PhysicalKey.Digit0, RawInputModifiers.Control | RawInputModifiers.Alt);
+        page.Type("}");
+        await Assert.That(Field(page, Name).Text).IsEqualTo("Ada}");
+        page.Press(PhysicalKey.Digit0, RawInputModifiers.Control);
+        await Assert.That(string.IsNullOrEmpty(Field(page, Name).Text)).IsTrue();
+    });
+
     /// <summary>A narrow window shows the form in place of the rows, and a new row can be filled in there.</summary>
     /// <returns>Test completion.</returns>
     [Test]

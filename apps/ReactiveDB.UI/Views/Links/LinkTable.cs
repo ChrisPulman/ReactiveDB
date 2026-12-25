@@ -9,6 +9,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Results;
+using ReactiveDB.UI.Shell;
 using ReactiveUI.Primitives;
 using ReactiveUI.Primitives.Disposables;
 
@@ -220,7 +221,7 @@ internal sealed class LinkTable : UserControl, IDisposable
     /// <param name="e">Key details.</param>
     private void OnKey(object? sender, KeyEventArgs e)
     {
-        if (e.Handled || e.Key is not Key.Delete || e.KeyModifiers != KeyModifiers.None || _actions.Find(static entry => entry.Action.IsRemoval).Action is not { } action)
+        if (e.Handled || !Gestures.IsDelete(e.Key) || e.KeyModifiers != KeyModifiers.None || _actions.Find(static entry => entry.Action.IsRemoval).Action is not { } action)
         {
             return;
         }

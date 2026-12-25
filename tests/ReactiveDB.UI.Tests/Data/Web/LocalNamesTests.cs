@@ -69,6 +69,21 @@ public sealed class LocalNamesTests
         await Assert.That(string.Join('|', paths)).IsEqualTo("month=01/a.csv|month=01/A-2.csv|month=01/a_.csv|month=01/a_-2.csv|_/_/etc/a.csv|x|x-2/y.csv|X-3/y.csv|a.csv|a/_/b.csv.gz|a/_/B-2.csv.gz");
     }
 
+    /// <summary>A typed path is refused when Windows would hide the content in another file or write to a device.</summary>
+    /// <param name="path">Path.</param>
+    /// <param name="suggestion">Suggested name, or null when the path can be used.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(@"C:\Data\sales.dbrx", null)]
+    [Arguments(@"\\server\share\sales.2026.csv", null)]
+    [Arguments("C:/Data/console.csv", null)]
+    [Arguments(@"C:\Data\", null)]
+    [Arguments(@"C:\Data\sales 10:30.dbrx", "sales 10_30.dbrx")]
+    [Arguments("what?.csv", "what_.csv")]
+    [Arguments(@"C:\Data\Aux.dbrx", "_Aux.dbrx")]
+    public async Task WindowsRefusesNames(string path, string? suggestion) =>
+        await Assert.That(LocalNames.WindowsProblem(path)).IsEqualTo(suggestion is null ? null : $"Windows does not accept this name. Enter another one, such as {suggestion}.");
+
     /// <summary>Very deep or long folders are left out, so that the path stays usable.</summary>
     /// <returns>Test completion.</returns>
     [Test]

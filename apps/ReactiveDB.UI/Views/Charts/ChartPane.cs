@@ -278,9 +278,8 @@ internal sealed class ChartPane : DockPanel, IDisposable
             return;
         }
 
-        var name = string.Concat(ChartInfo.Title(model).Split(Path.GetInvalidFileNameChars()));
         var type = extension == PictureExtension ? "PNG picture" : "SVG drawing";
-        if (await _shell.Files.SaveAsync("Save chart", name + extension, (type, extension)) is { } path)
+        if (await _shell.Files.SaveAsync("Save chart", ChartInfo.Title(model) + extension, (type, extension)) is { } path)
         {
             await SaveAsync(path);
         }

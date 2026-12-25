@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.State.Code;
 using ReactiveDB.UI.Views.Code;
@@ -688,7 +689,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
     /// <returns>Whether the key was used.</returns>
     private bool OnEditorKey(KeyEventArgs e)
     {
-        if (e.Key is not Key.Enter || (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) == 0)
+        if (e.Key is not Key.Enter || !Gestures.IsCommand(e.KeyModifiers))
         {
             return Assistant.HandleKey(e.Key, e.KeyModifiers);
         }

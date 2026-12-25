@@ -500,7 +500,7 @@ internal sealed class TableDesigner : UserControl
                 return true;
             }
 
-            case Key.Delete when shift && row is not null:
+            case Key.Delete or Key.Back when shift && row is not null && Gestures.IsDelete(key):
             {
                 Remove(row.Line);
                 return true;

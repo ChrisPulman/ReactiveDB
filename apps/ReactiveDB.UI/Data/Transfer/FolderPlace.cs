@@ -43,10 +43,10 @@ internal readonly record struct FolderPlace(string Parent, string Name)
             : new(place, name);
     }
 
-    /// <summary>Finds the folder behind a link.</summary>
+    /// <summary>Finds the folder behind a link. A whole drive is no link, and Windows refuses the question.</summary>
     /// <param name="path">Full path.</param>
     /// <returns>The same path when it is no link.</returns>
-    private static string Follow(string path) => Directory.Exists(path) && Directory.ResolveLinkTarget(path, true) is { } target
+    private static string Follow(string path) => path != System.IO.Path.GetPathRoot(path) && Directory.Exists(path) && Directory.ResolveLinkTarget(path, true) is { } target
         ? System.IO.Path.TrimEndingDirectorySeparator(target.FullName)
         : path;
 }

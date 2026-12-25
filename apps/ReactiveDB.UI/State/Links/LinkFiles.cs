@@ -56,6 +56,11 @@ internal sealed class LinkFiles(string? folder)
 
             File.Move(temporary, path, true);
         }
+        catch (UnauthorizedAccessException error) when (File.Exists(temporary))
+        {
+            // Windows does not name the file, and denies access also while another program reads it.
+            throw new IOException($"'{path}' cannot be replaced. Close programs that use it, and check that you can change it.", error);
+        }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException && error.Message.Contains(temporary, StringComparison.Ordinal))
         {
             throw new IOException($"'{path}' cannot be written. {error.Message.Replace(temporary, path, StringComparison.Ordinal)}", error.HResult);

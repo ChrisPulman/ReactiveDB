@@ -1060,7 +1060,7 @@ internal sealed class DataSection : ISection, IRowsOwner
     /// <returns>Whether the key was used.</returns>
     private bool EditByKey(KeyEventArgs e)
     {
-        if (e is { Key: Key.Delete, KeyModifiers: KeyModifiers.None })
+        if (Gestures.IsDelete(e.Key) && e.KeyModifiers is KeyModifiers.None)
         {
             _ = _context.Shell.Commands.RunAsync(Actions!.SelectsRows ? TableCommandIds.Delete : TableCommandIds.SetNull, Target);
             return true;

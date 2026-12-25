@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using ReactiveDB.UI.Shell;
 
 namespace ReactiveDB.UI.Views;
 
@@ -83,7 +84,7 @@ internal static class Build
     internal static Button Action(string text, string tip, Action click)
     {
         var button = new Button { Content = text, VerticalAlignment = VerticalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center };
-        ToolTip.SetTip(button, tip);
+        ToolTip.SetTip(button, Gestures.Local(tip));
         button.Click += (_, _) => click();
         return button;
     }

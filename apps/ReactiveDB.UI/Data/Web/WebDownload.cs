@@ -43,7 +43,7 @@ internal static class WebDownload
 
             if (replaces)
             {
-                AtomicFile.Replace(partial, AtomicFile.Resolve(path));
+                await AtomicFile.MoveAsync(partial, AtomicFile.Resolve(path)).ConfigureAwait(false);
             }
             else
             {

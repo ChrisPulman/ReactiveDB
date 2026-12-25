@@ -88,7 +88,7 @@ internal sealed class PageTab : TabStripItem, IDisposable
         var source = title.Source.Length == 0 ? string.Empty : $", {title.Source}";
         AutomationProperties.SetName(this, $"{title.Text}{source}{(title.IsChanged ? ", changed" : string.Empty)}");
         AutomationProperties.SetName(_close, $"Close {title.Text}");
-        ToolTip.SetTip(_close, $"Close {title.Text} (Ctrl+W)");
+        ToolTip.SetTip(_close, $"Close {title.Text} {Gestures.Local("(Ctrl+W)")}");
         ToolTip.SetTip(this, title.Source.Length == 0 ? title.Text : $"{title.Text}{Environment.NewLine}{title.Source}");
     }
 }

@@ -174,6 +174,10 @@ public sealed class QuestionPageTests
         await Assert.That(await GuidePages.ReadAsync(page.Answer)).IsEqualTo(await SessionReader.TextAsync(session, "SELECT * FROM customers WHERE country = 'Norway'"));
         Interface.Press(view, PhysicalKey.Y, RawInputModifiers.Control);
         await Assert.That(page.Question.Filters.Count).IsEqualTo(Both);
+        Interface.Press(view, PhysicalKey.Z, RawInputModifiers.Meta);
+        await Assert.That(page.Question.Filters.Count).IsNotEqualTo(Both);
+        Interface.Press(view, PhysicalKey.Z, RawInputModifiers.Meta | RawInputModifiers.Shift);
+        await Assert.That(page.Question.Filters.Count).IsEqualTo(Both);
     });
 
     /// <summary>A saved question returns with every part, and closing asks only while something is not saved.</summary>

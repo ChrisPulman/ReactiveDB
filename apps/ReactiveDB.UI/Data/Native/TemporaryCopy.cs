@@ -30,8 +30,18 @@ internal sealed class TemporaryCopy : IDisposable
     internal string Path => System.IO.Path.Combine(_directory.FullName, FileName);
 
     /// <inheritdoc/>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public void Dispose() => _directory.Delete(true);
+    public void Dispose()
+    {
+        try
+        {
+            _directory.Delete(true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // A virus scanner of Windows can hold the copy for a moment. A later start removes it, and the work that used it has its result.
+            System.Diagnostics.Trace.TraceInformation($"The temporary copy '{_directory.FullName}' stays for now: {error.Message}");
+        }
+    }
 
     /// <summary>Removes old copies that no program has open. They contain data that the user did not want to keep.</summary>
     /// <param name="folder">Folder with the private directories.</param>

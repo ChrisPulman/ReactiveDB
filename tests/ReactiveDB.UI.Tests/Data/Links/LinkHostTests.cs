@@ -242,6 +242,16 @@ public sealed class LinkHostTests
             .Throws<IOException>().WithMessageContaining("is used by another program");
     }
 
+    /// <summary>A denied port is explained: small ports need rights on Linux and macOS, and Windows reserves others.</summary>
+    /// <param name="port">Port.</param>
+    /// <param name="message">Expected message.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(80, "Port 80 is not allowed for this account. Choose a port above 1023.")]
+    [Arguments(5480, "Port 5480 is reserved on this computer. Choose another port.")]
+    public async Task DeniedPortIsExplained(int port, string message) =>
+        await Assert.That(LinkHost.Explain(new((int)System.Net.Sockets.SocketError.AccessDenied), port)).IsEqualTo(message);
+
     /// <summary>Waits for a change on another thread.</summary>
     /// <param name="condition">Expected state.</param>
     /// <returns>Completion when it is reached.</returns>

@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Platform.Storage;
 using Avalonia.Styling;
@@ -12,6 +13,7 @@ using ReactiveDB.UI.Data.Results;
 using ReactiveDB.UI.Features;
 using ReactiveDB.UI.Features.Sources;
 using ReactiveDB.UI.Platform;
+using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.Views;
 using ReactiveUI.Primitives;
@@ -24,12 +26,18 @@ internal sealed class App : Application
     /// <summary>First argument that opens files in a new window although the application is already running.</summary>
     private const string NewWindow = "--new-window";
 
+    /// <summary>Entry for the settings in the menu that macOS shows for the application at the top of the screen. Other systems have no such menu.</summary>
+    private readonly NativeMenuItem _settingsItem = new("Settings…");
+
     /// <summary>Gets the preferences, which drive the active theme.</summary>
     internal SettingsStore? Settings { get; private set; }
 
     /// <inheritdoc/>
     public override void Initialize()
     {
+        // Without a name and a menu, macOS shows "Hide Application" and "About Avalonia".
+        Name = "ReactiveDB";
+        NativeMenu.SetMenu(this, new() { _settingsItem });
         Resources.MergedDictionaries.Add(Palette.Create());
         Styles.Add(new FluentTheme
         {
@@ -97,6 +105,16 @@ internal sealed class App : Application
         await view.Shell.Sources.OpenPathsAsync(paths);
     }
 
+    /// <summary>Shows the settings, unless a question must be answered first.</summary>
+    /// <param name="shell">Shared parts of the application.</param>
+    private static void ShowSettings(AppShell shell)
+    {
+        if (!shell.Dialogs.IsOpen)
+        {
+            _ = shell.Commands.RunAsync(CommandIds.Settings);
+        }
+    }
+
     /// <summary>Opens documents sent by macOS.</summary>
     /// <param name="view">Main view.</param>
     /// <param name="e">Activation.</param>
@@ -145,6 +163,7 @@ internal sealed class App : Application
         Follow(new(SettingsStore.DefaultPath));
         var view = MainView.Create(Settings!);
         var window = MainWindow.Create(view);
+        _settingsItem.Click += (_, _) => ShowSettings(view.Shell);
         var faults = new Faults(view.Shell.Work, TimeProvider.System);
         Dispatcher.UIThread.UnhandledException += (_, e) => e.Handled = faults.Report(e.Exception);
         TaskScheduler.UnobservedTaskException += (_, e) =>

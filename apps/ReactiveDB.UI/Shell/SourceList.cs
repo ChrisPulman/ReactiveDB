@@ -5,6 +5,7 @@
 using System.Runtime.ExceptionServices;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Hub;
+using ReactiveDB.UI.Platform;
 using ReactiveDB.UI.State;
 using ReactiveUI.Primitives.Signals;
 
@@ -84,7 +85,7 @@ internal sealed class SourceList(AppShell shell) : IDisposable
     /// <param name="location">Local path or location text.</param>
     /// <returns>The source, or null.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal IDataSession? Find(string location) => _items.Find(session => session.Location == location);
+    internal IDataSession? Find(string location) => _items.Find(session => session.Location.Equals(location, IsFile(session) ? StoredPath.Comparison : StringComparison.Ordinal));
 
     /// <summary>Opens files and folders supplied by the command line, a drop or the operating system.</summary>
     /// <param name="paths">Local paths.</param>
@@ -126,7 +127,7 @@ internal sealed class SourceList(AppShell shell) : IDisposable
     /// <returns>The source, or null when it could not be opened.</returns>
     internal async Task<IDataSession?> OpenPathAsync(string path)
     {
-        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        var full = await StoredPath.FullAsync(path);
         if (Find(full) is { } open)
         {
             shell.Explorer.Select(open, null);
@@ -308,6 +309,11 @@ internal sealed class SourceList(AppShell shell) : IDisposable
             }
         }
     }
+
+    /// <summary>Reports whether the location of a source is a path. The names of databases on a server can differ in case only.</summary>
+    /// <param name="session">Source.</param>
+    /// <returns>Whether it reads a file or a folder.</returns>
+    private static bool IsFile(IDataSession session) => session is NativeSession or FileSession || (session is ProviderSession file && file.Provider == ProviderDialect.Sqlite);
 
     /// <summary>Reports whether tables are lost when a database closes.</summary>
     /// <param name="session">Database whose only copy is in memory.</param>

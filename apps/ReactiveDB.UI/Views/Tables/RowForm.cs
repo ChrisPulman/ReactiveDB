@@ -10,6 +10,7 @@ using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State.Tables;
 
 namespace ReactiveDB.UI.Views.Tables;
@@ -294,7 +295,7 @@ internal sealed class RowForm : UserControl
             return;
         }
 
-        if (e.Handled || (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) == 0 || e.Key is not (Key.Up or Key.Down))
+        if (e.Handled || !Gestures.IsCommand(e.KeyModifiers) || e.Key is not (Key.Up or Key.Down))
         {
             return;
         }

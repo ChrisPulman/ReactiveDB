@@ -362,6 +362,12 @@ public sealed class GridTests
             await Assert.That(window.Reports[0]).IsEqualTo("Copied 4 values.");
             var text = await TopLevel.GetTopLevel(window.Grid)!.Clipboard!.TryGetTextAsync();
             await Assert.That(text!.ReplaceLineEndings("\n")).IsEqualTo("id\tname\n1\tTea\n2\tCoffee");
+
+            // Alt Gr types characters such as ą and ć on a Polish keyboard of Windows.
+            window.Press(PhysicalKey.A, RawInputModifiers.Control | RawInputModifiers.Alt);
+            window.Press(PhysicalKey.C, RawInputModifiers.Control | RawInputModifiers.Alt);
+            await Assert.That(window.Grid.SelectedColumns).IsEquivalentTo([0, 1]);
+            await Assert.That(window.Reports.Count).IsEqualTo(1);
             window.Press(PhysicalKey.Home);
             await Interface.UntilAsync(() => window.Panel.Summary.Text is "");
         });

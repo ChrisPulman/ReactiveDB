@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 
 namespace ReactiveDB.UI.Data.Links;
 
-/// <summary>Writes invitations as JSON without reflection.</summary>
+/// <summary>Writes invitations as JSON without reflection, and with the same result on every version of .NET.</summary>
+[JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(LinkInvitation))]
 internal sealed partial class LinkFileJson : JsonSerializerContext;

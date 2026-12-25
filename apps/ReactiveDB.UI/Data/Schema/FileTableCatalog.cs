@@ -198,7 +198,7 @@ internal sealed class FileTableCatalog(FileCatalog files, Func<DatabaseSnapshot>
             return;
         }
 
-        var stream = File.OpenRead(path);
+        var stream = TableFiles.OpenShared(path);
         await using var owned = stream.ConfigureAwait(false);
         draft.Rows = (await Parquet.ReadFileMetadataAsync(stream, cancellationToken).ConfigureAwait(false)).RowCount;
         draft.IsExactCount = true;

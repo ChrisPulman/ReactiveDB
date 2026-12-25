@@ -5,6 +5,7 @@
 using Avalonia;
 using Avalonia.Input;
 using ReactiveDB.UI.Data.Charts;
+using ReactiveDB.UI.Shell;
 
 namespace ReactiveDB.UI.Views.Charts;
 
@@ -118,7 +119,7 @@ internal sealed partial class ChartView
         base.OnPointerWheelChanged(e);
 
         // Without a modifier the wheel scrolls the surrounding page.
-        if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) == 0 || Arrange() is not { } arranged)
+        if (!Gestures.IsCommand(e.KeyModifiers) || Arrange() is not { } arranged)
         {
             return;
         }
@@ -136,7 +137,7 @@ internal sealed partial class ChartView
             return;
         }
 
-        e.Handled = e.KeyModifiers switch
+        e.Handled = Gestures.Common(e.KeyModifiers) switch
         {
             KeyModifiers.Control => Pan(e.Key),
             KeyModifiers.None or KeyModifiers.Shift => Move(e.Key) || ZoomKey(e.Key),

@@ -87,6 +87,10 @@ public sealed class DashboardTests
         Interface.Press(view, PhysicalKey.ArrowLeft, RawInputModifiers.Control);
         await Assert.That(Order(board)).IsEqualTo("bac");
         await Assert.That(second.IsFocused).IsTrue();
+        Interface.Press(view, PhysicalKey.ArrowRight, RawInputModifiers.Meta);
+        await Assert.That(Order(board)).IsEqualTo("abc");
+        Interface.Press(view, PhysicalKey.ArrowLeft, RawInputModifiers.Meta);
+        await Assert.That(Order(board)).IsEqualTo("bac");
         Interface.Press(view, PhysicalKey.ArrowLeft, RawInputModifiers.Shift);
         Interface.Press(view, PhysicalKey.ArrowUp, RawInputModifiers.Shift);
         await Assert.That((second.Tile.Width, second.Tile.Height)).IsEqualTo((1, 1));

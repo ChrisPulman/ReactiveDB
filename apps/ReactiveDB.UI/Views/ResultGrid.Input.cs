@@ -8,6 +8,7 @@ using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
+using ReactiveDB.UI.Shell;
 
 namespace ReactiveDB.UI.Views;
 
@@ -193,7 +194,7 @@ internal sealed partial class ResultGrid
             return;
         }
 
-        var command = (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        var command = Gestures.IsCommand(e.KeyModifiers);
         e.Handled = command ? RunCommand(e.Key, (e.KeyModifiers & KeyModifiers.Shift) != 0) : Move(e.Key, (e.KeyModifiers & KeyModifiers.Shift) != 0);
     }
 

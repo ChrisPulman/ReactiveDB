@@ -24,6 +24,49 @@ public sealed class PasswordVaultTests
         esac
         """;
 
+    /// <summary>Works like the tool of macOS: it reads the command from a pipe, and prints a password that is not plain ASCII as hexadecimal digits.</summary>
+    private const string MacTool = """
+        #!/usr/bin/env bash
+        folder=$(dirname "$0")
+        echo "$@" >> "$folder/calls"
+        case "$1" in
+          -i) sed 's/.* -X //' > "$folder/value" ;;
+          find-generic-password)
+            [ -f "$folder/value" ] || exit 44
+            text=$(printf '%b' "$(sed 's/../\\x&/g' "$folder/value")")
+            if printf '%s' "$text" | LC_ALL=C grep -q '[^ -~]'; then tr 'A-F' 'a-f' < "$folder/value"; else printf '%s\n' "$text"; fi ;;
+          delete-generic-password) rm "$folder/value" ;;
+        esac
+        """;
+
+    /// <summary>The keychain of macOS returns every password as it was stored, also one with letters outside of ASCII.</summary>
+    /// <param name="secret">Password.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("it's \"plain\" \\ $HOME")]
+    [Arguments("c3a9")]
+    [Arguments("Müller €")]
+    [Arguments("utf-8;base64,abcd")]
+    public async Task KeychainKeepsEveryPassword(string secret)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var directory = new TemporaryDirectory();
+        var path = directory.File("security");
+        await File.WriteAllTextAsync(path, MacTool);
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var vault = new MacPasswordVault(path);
+        await Assert.That(await vault.ReadAsync(Account, CancellationToken.None)).IsNull();
+        await Assert.That(await vault.SaveAsync(Account, secret, CancellationToken.None)).IsTrue();
+        await Assert.That(await vault.ReadAsync(Account, CancellationToken.None)).IsEqualTo(secret);
+        await vault.RemoveAsync(Account, CancellationToken.None);
+        await Assert.That(await vault.ReadAsync(Account, CancellationToken.None)).IsNull();
+        await Assert.That(await File.ReadAllTextAsync(directory.File("calls"))).DoesNotContain(secret);
+    }
+
     /// <summary>A password returns as it was stored, never appears among the arguments of a process and can be removed.</summary>
     /// <returns>Test completion.</returns>
     [Test]

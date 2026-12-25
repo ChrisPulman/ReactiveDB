@@ -104,7 +104,7 @@ internal sealed class SourceMemory
     /// <param name="right">Second path.</param>
     /// <returns>Whether they name the same file.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static bool IsSame(string left, string right) => left.Equals(right, OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+    private static bool IsSame(string left, string right) => left.Equals(right, StoredPath.Comparison);
 
     /// <summary>Finds what is known about a database file.</summary>
     /// <param name="files">Known files.</param>

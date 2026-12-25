@@ -4,6 +4,8 @@
 
 using System.Globalization;
 using ReactiveDB.UI.Data.Native;
+using ReactiveDB.UI.Data.Web;
+using ReactiveDB.UI.Platform;
 
 namespace ReactiveDB.UI.Data.Admin;
 
@@ -20,9 +22,6 @@ internal static class BackupFiles
     internal static string DefaultFolder =>
         Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) is { Length: > 0 } documents ? documents : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-    /// <summary>Gets how the operating system compares file names.</summary>
-    private static StringComparison NameComparison => OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-
     /// <summary>Completes what the user typed as the path of a new file.</summary>
     /// <param name="text">Path or name.</param>
     /// <param name="extension">Extension for a name that has none.</param>
@@ -35,14 +34,14 @@ internal static class BackupFiles
     /// <returns>A free path.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static string SuggestNew(string name) =>
-        FreeName(Path.Combine(DefaultFolder, $"{string.Concat(name.Split(Path.GetInvalidFileNameChars()))}{SourceFactory.DatabaseExtension}"));
+        FreeName(Path.Combine(DefaultFolder, $"{LocalNames.Safe(name)}{SourceFactory.DatabaseExtension}"));
 
     /// <summary>Suggests a name that sorts by time.</summary>
     /// <param name="database">Path or name of the database.</param>
     /// <param name="time">Local time of the backup.</param>
     /// <returns>A file name without an extension.</returns>
     internal static string Suggest(string database, DateTimeOffset time) =>
-        $"{Path.GetFileNameWithoutExtension(database)}{Mark}-{time.ToString("yyyy-MM-dd-HHmmss", CultureInfo.InvariantCulture)}";
+        $"{LocalNames.Safe(Path.GetFileNameWithoutExtension(database))}{Mark}-{time.ToString("yyyy-MM-dd-HHmmss", CultureInfo.InvariantCulture)}";
 
     /// <summary>Finds a name that no file uses, by adding a number when it has to.</summary>
     /// <param name="path">Preferred path.</param>
@@ -66,7 +65,7 @@ internal static class BackupFiles
     {
         var name = Path.GetFileName(IsCompressed(backup) ? Path.GetFileNameWithoutExtension(backup) : backup);
         var (start, extension) = (Path.GetFileNameWithoutExtension(name), Path.GetExtension(name));
-        var end = start.LastIndexOf(Mark, NameComparison);
+        var end = start.LastIndexOf(Mark, StoredPath.Comparison);
         return FreeName(Path.Combine(Path.GetDirectoryName(backup) ?? string.Empty, $"{(end > 0 ? start[..end] : start)}-restored{extension}"));
     }
 
@@ -89,17 +88,17 @@ internal static class BackupFiles
         var start = $"{Path.GetFileNameWithoutExtension(database)}{Mark}";
         var extension = Path.GetExtension(database);
         var found = new List<FileInfo>();
-        var searched = new HashSet<string>();
+        var searched = new HashSet<string>(StringComparer.FromComparison(StoredPath.Comparison));
         foreach (var folder in folders)
         {
-            if (!Directory.Exists(folder) || !searched.Add(Path.GetFullPath(folder)))
+            if (!Directory.Exists(folder) || !searched.Add(Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder))))
             {
                 continue;
             }
 
             foreach (var file in new DirectoryInfo(folder).EnumerateFiles())
             {
-                if (file.Name.StartsWith(start, NameComparison) && IsBackup(file.Name, extension))
+                if (file.Name.StartsWith(start, StoredPath.Comparison) && IsBackup(file.Name, extension))
                 {
                     found.Add(file);
                 }

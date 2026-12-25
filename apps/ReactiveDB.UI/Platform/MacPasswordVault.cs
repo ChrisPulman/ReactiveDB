@@ -19,6 +19,15 @@ internal sealed class MacPasswordVault(string tool) : IPasswordVault
     /// <summary>Option that names the account.</summary>
     private const string AccountOption = "-a";
 
+    /// <summary>Start of a stored password in Base64. The tool prints other passwords than printable ASCII as hexadecimal digits, which can also be a password.</summary>
+    private const string Marker = "utf-8;base64,";
+
+    /// <summary>First printable character of ASCII.</summary>
+    private const char FirstPrintable = ' ';
+
+    /// <summary>Last printable character of ASCII.</summary>
+    private const char LastPrintable = '~';
+
     /// <inheritdoc/>
     public string Name => "your macOS keychain";
 
@@ -26,7 +35,7 @@ internal sealed class MacPasswordVault(string tool) : IPasswordVault
     public async Task<bool> SaveAsync(string account, string password, CancellationToken cancellationToken)
     {
         // The interactive mode reads the command from a pipe, and hexadecimal text needs no quotes.
-        var command = $"add-generic-password -U {AccountOption} \"{Quote(account)}\" {ServiceOption} {Service} -X {Convert.ToHexString(Encoding.UTF8.GetBytes(password))}\n";
+        var command = $"add-generic-password -U {AccountOption} \"{Quote(account)}\" {ServiceOption} {Service} -X {Convert.ToHexString(Encoding.UTF8.GetBytes(Encode(password)))}\n";
         _ = await PasswordTool.RunAsync(tool, ["-i"], command, cancellationToken).ConfigureAwait(false);
 
         // The interactive mode does not report whether the command succeeded.
@@ -34,13 +43,29 @@ internal sealed class MacPasswordVault(string tool) : IPasswordVault
     }
 
     /// <inheritdoc/>
-    public async Task<string?> ReadAsync(string account, CancellationToken cancellationToken) =>
-        (await PasswordTool.RunAsync(tool, ["find-generic-password", AccountOption, account, ServiceOption, Service, "-w"], string.Empty, cancellationToken).ConfigureAwait(false))?.TrimEnd('\n');
+    public async Task<string?> ReadAsync(string account, CancellationToken cancellationToken)
+    {
+        string[] arguments = ["find-generic-password", AccountOption, account, ServiceOption, Service, "-w"];
+        var stored = (await PasswordTool.RunAsync(tool, arguments, string.Empty, cancellationToken).ConfigureAwait(false))?.TrimEnd('\n');
+        var bytes = new byte[stored?.Length ?? 0];
+        return stored is not null && stored.StartsWith(Marker, StringComparison.Ordinal) && Convert.TryFromBase64Chars(stored.AsSpan(Marker.Length), bytes, out var length)
+            ? Encoding.UTF8.GetString(bytes, 0, length)
+            : stored;
+    }
 
     /// <inheritdoc/>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task RemoveAsync(string account, CancellationToken cancellationToken) =>
         PasswordTool.RunAsync(tool, ["delete-generic-password", AccountOption, account, ServiceOption, Service], string.Empty, cancellationToken);
+
+    /// <summary>Writes a password with characters that the tool prints as they are.</summary>
+    /// <param name="password">Password.</param>
+    /// <returns>The password, or its Base64 text with the marker.</returns>
+    private static string Encode(string password)
+    {
+        var isPrintable = !password.AsSpan().ContainsAnyExceptInRange(FirstPrintable, LastPrintable) && !password.StartsWith(Marker, StringComparison.Ordinal);
+        return isPrintable ? password : $"{Marker}{Convert.ToBase64String(Encoding.UTF8.GetBytes(password))}";
+    }
 
     /// <summary>Protects the special characters of a quoted argument.</summary>
     /// <param name="text">Argument.</param>

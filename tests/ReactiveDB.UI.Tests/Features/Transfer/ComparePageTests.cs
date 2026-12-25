@@ -232,9 +232,8 @@ public sealed class ComparePageTests
             closed.Add(new(page));
         }
 
-        // The window can keep the last page until it shows another one. The others must be gone after a complete collection.
-        _ = GC.GetTotalMemory(true);
-        await Assert.That(closed.FindAll(static page => page.IsAlive).Count).IsLessThanOrEqualTo(1);
+        // The window can keep the last page until it shows another one. The others are gone after a complete collection, once their work has ended.
+        await Interface.UntilAsync(() => GC.GetTotalMemory(true) > 0 && closed.FindAll(static page => page.IsAlive).Count <= 1);
     });
 
     /// <summary>Finds the choice of the key.</summary>

@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives.PopupPositioning;
 using Avalonia.Input;
 using Avalonia.Media;
+using ReactiveDB.UI.Shell;
 
 namespace ReactiveDB.UI.Views.Model;
 
@@ -213,7 +214,7 @@ internal sealed partial class DiagramCanvas
         }
 
         _opensMenu = e is { Key: Key.F10, KeyModifiers: KeyModifiers.Shift };
-        var command = (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        var command = Gestures.IsCommand(e.KeyModifiers);
         var shift = (e.KeyModifiers & KeyModifiers.Shift) != 0;
         if ((e.KeyModifiers & KeyModifiers.Alt) != 0)
         {

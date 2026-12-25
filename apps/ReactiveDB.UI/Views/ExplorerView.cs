@@ -318,7 +318,7 @@ internal sealed class ExplorerView : UserControl, IDisposable
     private void ConnectSearch()
     {
         AutomationProperties.SetName(_search, "Search tables and columns");
-        ToolTip.SetTip(_search, "Find a table, view or column by name (Ctrl+P)");
+        ToolTip.SetTip(_search, Gestures.Local("Find a table, view or column by name (Ctrl+P)"));
         _search.InnerRightContent = _clear;
         _search.TextChanged += (_, _) => OnSearchChanged();
         _search.AddHandler(KeyDownEvent, OnSearchKey, RoutingStrategies.Tunnel);
@@ -583,9 +583,15 @@ internal sealed class ExplorerView : UserControl, IDisposable
                 return;
             }
 
-            case Key.F2 or Key.Delete:
+            case Key.F2:
             {
-                e.Handled = Selected is not null && KeyCommand?.Invoke(node, e.Key) is true;
+                e.Handled = Selected is not null && KeyCommand?.Invoke(node, Key.F2) is true;
+                return;
+            }
+
+            case var key when Gestures.IsDelete(key):
+            {
+                e.Handled = Selected is not null && KeyCommand?.Invoke(node, Key.Delete) is true;
                 return;
             }
 

@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Transfer;
 
 namespace ReactiveDB.UI.Tests.Data;
 
@@ -49,6 +50,21 @@ public sealed class FileTests
         await Assert.That(string.Join(',', (await SessionReader.ItemsAsync(session, null)).Keys)).IsEqualTo("a.csv,b.jsonl");
         const string sql = "SELECT a.name, b.price FROM read_csv_auto('a.csv') AS a JOIN read_ndjson_auto('b.jsonl') AS b ON a.id = b.id";
         await Assert.That(await SessionReader.TextAsync(session, sql)).IsEqualTo("two|5");
+    }
+
+    /// <summary>A text file is read while another program has it open for writing, which spreadsheets do as long as they show it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ReadsFileThatIsOpenElsewhere()
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File("names.csv");
+        await File.WriteAllTextAsync(path, "id,name\n1,one\n2,two\n");
+        await using var editor = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
+        await using var session = await SourceFactory.OpenPathAsync(path, CancellationToken.None);
+        await Assert.That(await SessionReader.TextAsync(session, "SELECT name FROM read_csv_auto('names.csv') WHERE id = 2")).IsEqualTo("two");
+        await using var files = await ImportSource.OpenAsync([path], CancellationToken.None);
+        await Assert.That(files.Items.Count).IsEqualTo(1);
     }
 
     /// <summary>A failed export keeps the previous file and removes its temporary file.</summary>

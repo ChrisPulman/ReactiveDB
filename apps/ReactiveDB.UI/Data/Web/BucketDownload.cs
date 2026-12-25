@@ -4,6 +4,7 @@
 
 using System.Collections.Concurrent;
 using ReactiveDB.UI.Data.Admin;
+using ReactiveDB.UI.Platform;
 using ReactiveDB.UI.State;
 
 namespace ReactiveDB.UI.Data.Web;
@@ -68,9 +69,9 @@ internal sealed class BucketDownload(BucketAddress place, IReadOnlyList<BucketFi
     /// <summary>Gives the folder its final name.</summary>
     /// <returns>The paths to open: the folder when it has data files, and every database.</returns>
     /// <exception cref="IOException">Another folder has this name meanwhile.</exception>
-    internal IReadOnlyList<string> Finish()
+    internal async Task<IReadOnlyList<string>> FinishAsync()
     {
-        Directory.Move(_partial, folder);
+        await AtomicFile.MoveAsync(_partial, folder, Directory.Move).ConfigureAwait(false);
         var paths = new List<string>();
         foreach (var path in _complete)
         {

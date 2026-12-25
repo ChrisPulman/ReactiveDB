@@ -4,6 +4,7 @@
 
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Transfer;
+using ReactiveDB.UI.Features.Web;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
 
@@ -156,11 +157,8 @@ internal static class DatabaseFolderDialog
     /// <summary>Checks the name of the new folder.</summary>
     /// <param name="values">Input.</param>
     /// <returns>Problem, or null.</returns>
-    private static string? CheckName(FormValues values)
-    {
-        var name = values.Text(Name).Trim();
-        return name is "." or ".." || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ? "A folder cannot have this name." : null;
-    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string? CheckName(FormValues values) => WebFields.CheckName(values.Text(Name).Trim());
 
     /// <summary>Tells why a format does not suit the database.</summary>
     /// <param name="limits">Limits of the database.</param>
@@ -168,6 +166,11 @@ internal static class DatabaseFolderDialog
     /// <returns>Problem, or null.</returns>
     private static string? Refusal(FolderLimits limits, string format)
     {
+        if (OperatingSystem.IsWindows() && limits.Reserved.Count != 0)
+        {
+            return $"Windows cannot store files with the names of these tables: {Shorten(limits.Reserved)}. Rename them first.";
+        }
+
         var columns = format switch
         {
             DatabaseFolder.Csv => limits.NotCsv,

@@ -247,7 +247,7 @@ internal sealed class CommandList(AppShell shell)
             {
                 if (shortcut.Group == group)
                 {
-                    result.Add(shortcut);
+                    result.Add(shortcut with { Keys = Gestures.Local(shortcut.Keys) });
                 }
             }
         }

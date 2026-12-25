@@ -87,14 +87,23 @@ internal static class Interface
 
     /// <summary>Waits for a condition while the interface keeps running.</summary>
     /// <param name="condition">Expected state.</param>
+    /// <param name="text">Source text of the condition, which a failure names.</param>
     /// <returns>Completion when the state is reached.</returns>
-    internal static async Task UntilAsync(Func<bool> condition)
+    /// <exception cref="OperationCanceledException">The state is not reached in time.</exception>
+    internal static async Task UntilAsync(Func<bool> condition, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(condition))] string text = "")
     {
         using var limit = new CancellationTokenSource(Limit);
         using var timer = new PeriodicTimer(Interval);
         while (!condition())
         {
-            _ = await timer.WaitForNextTickAsync(limit.Token);
+            try
+            {
+                _ = await timer.WaitForNextTickAsync(limit.Token);
+            }
+            catch (OperationCanceledException error)
+            {
+                throw new OperationCanceledException($"This did not happen in {Limit.TotalSeconds:N0} seconds: {text}", error);
+            }
         }
 
         Dispatcher.UIThread.RunJobs();

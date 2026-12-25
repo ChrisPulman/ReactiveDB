@@ -108,7 +108,7 @@ internal sealed class CodePanel : UserControl, IDisposable
         }
 
         // A plus needs Shift on many keyboards.
-        var zoom = Gestures.IsCommand(e.KeyModifiers) && (e.KeyModifiers & KeyModifiers.Alt) == 0;
+        var zoom = Gestures.IsCommand(e.KeyModifiers);
         var command = zoom && (e.KeyModifiers & KeyModifiers.Shift) == 0;
         Action? action = e.Key switch
         {

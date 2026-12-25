@@ -23,9 +23,9 @@ internal static class MenuKeys
     /// <param name="e">Parts of the template.</param>
     private static void Name(MenuItem item, TemplateAppliedEventArgs e)
     {
-        if (!OperatingSystem.IsMacOS() && item.InputGesture is { } gesture && e.NameScope.Find<TextBlock>(TextPart) is { } text)
+        if (item.InputGesture is { } gesture && e.NameScope.Find<TextBlock>(TextPart) is { } text)
         {
-            text.Text = Gestures.Text(gesture);
+            text.Text = OperatingSystem.IsMacOS() ? Gestures.ForMac(gesture).ToString("p", null) : Gestures.Text(gesture);
         }
     }
 }

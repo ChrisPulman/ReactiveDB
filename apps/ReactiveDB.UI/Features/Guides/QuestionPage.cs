@@ -127,7 +127,7 @@ internal sealed class QuestionPage : IPage, IRowsOwner, IQuestionEditor
     /// <inheritdoc/>
     public bool HandleKey(Key key, KeyModifiers modifiers)
     {
-        switch (key, modifiers)
+        switch (key, Gestures.Common(modifiers))
         {
             case (Avalonia.Input.Key.F5, KeyModifiers.None):
             {
@@ -167,7 +167,7 @@ internal sealed class QuestionPage : IPage, IRowsOwner, IQuestionEditor
     /// <inheritdoc/>
     public async ValueTask<bool> CanCloseAsync() => !Title.Value.IsChanged || await _shell.Dialogs.ConfirmAsync(
         $"Discard the changes in {Title.Value.Text}?",
-        "The question is not saved. Save it with Ctrl+S if you need it again.",
+        Gestures.Local("The question is not saved. Save it with Ctrl+S if you need it again."),
         "Discard changes",
         true);
 

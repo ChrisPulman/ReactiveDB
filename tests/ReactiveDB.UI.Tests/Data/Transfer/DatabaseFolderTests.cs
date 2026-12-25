@@ -42,6 +42,10 @@ public sealed class DatabaseFolderTests
         var working = source.WorkingFolder;
         var limits = await DatabaseFolder.LimitsAsync(source, CancellationToken.None);
         await Assert.That(string.Join(',', limits.Macros)).IsEqualTo("twice");
+        await Assert.That(limits.Reserved).IsEmpty();
+        _ = await source.ExecuteAsync("CREATE TABLE aux (id INTEGER, name VARCHAR)", CancellationToken.None);
+        await Assert.That(string.Join(',', (await DatabaseFolder.LimitsAsync(source, CancellationToken.None)).Reserved)).IsEqualTo("aux");
+        _ = await source.ExecuteAsync("DROP TABLE aux", CancellationToken.None);
         await Assert.That(string.Join(',', limits.NotCsv)).IsEqualTo("people.tags (VARCHAR[])");
         await Assert.That(string.Join(',', limits.NotParquet)).IsEqualTo("people.tags (VARCHAR[]),people.amount (DECIMAL(10,2)),people.at (TIMESTAMP),people.big (HUGEINT)");
 

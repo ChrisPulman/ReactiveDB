@@ -302,7 +302,7 @@ internal sealed class PageStrip : UserControl
                 break;
             }
 
-            case Key.Delete:
+            case var key when Gestures.IsDelete(key):
             {
                 _ = _pages.CloseAsync(page);
                 break;

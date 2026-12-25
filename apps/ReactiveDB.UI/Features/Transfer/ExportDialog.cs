@@ -5,6 +5,7 @@
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Data.Transfer;
+using ReactiveDB.UI.Data.Web;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
 
@@ -260,13 +261,13 @@ internal static class ExportDialog
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static string PathOf(FormValues values) => Path.GetFullPath(ExportForm.WithExtension(values.Text(ExportForm.Path), values));
 
-    /// <summary>Removes characters that file names cannot contain.</summary>
+    /// <summary>Replaces characters and names that files cannot have.</summary>
     /// <param name="name">Name of a table or query.</param>
     /// <returns>File name.</returns>
     private static string Safe(string name)
     {
         var stem = ExportFormat.ForPath(name) is null ? name : Data.Files.FileCompression.Stem(name);
-        return string.Join('_', stem.Split([.. Path.GetInvalidFileNameChars(), '/', '\\', ':', '*', '?', '"', '<', '>', '|']));
+        return LocalNames.Safe(stem);
     }
 
     /// <summary>Compares the chosen columns with all columns.</summary>

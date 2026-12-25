@@ -95,7 +95,7 @@ public sealed class BucketTests
         await using var download = new BucketDownload(listing.Place, listing.Files, directory.File("new"));
         await download.RunAsync(new WorkLog(), CancellationToken.None);
         await Assert.That(download.Failures).IsEmpty();
-        await Assert.That(string.Join('|', download.Finish())).IsEqualTo(directory.File("new"));
+        await Assert.That(string.Join('|', await download.FinishAsync())).IsEqualTo(directory.File("new"));
         await Assert.That(Directory.GetFileSystemEntries(directory.Path).Length).IsEqualTo(1);
         var contents = new List<string>();
         foreach (var file in Directory.EnumerateFiles(directory.File("new"), "*", SearchOption.AllDirectories))
@@ -125,7 +125,7 @@ public sealed class BucketTests
         await download.RunAsync(new WorkLog(), CancellationToken.None);
         await Assert.That(download.Count).IsEqualTo(Two);
         await Assert.That(new List<BucketFailure>(download.Failures)[0]).IsEqualTo(new("a.csv", "The file was changed after it was listed. List the files again to get the new version."));
-        await Assert.That(string.Join('|', download.Finish())).IsEqualTo($"{directory.File("new")}|{directory.File(Path.Combine("new", "c.dbrx"))}");
+        await Assert.That(string.Join('|', await download.FinishAsync())).IsEqualTo($"{directory.File("new")}|{directory.File(Path.Combine("new", "c.dbrx"))}");
         await Assert.That(File.Exists(directory.File("new/a.csv"))).IsFalse();
     }
 

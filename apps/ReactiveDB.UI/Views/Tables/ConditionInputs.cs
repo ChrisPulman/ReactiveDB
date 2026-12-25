@@ -6,6 +6,7 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using ReactiveDB.UI.Data.Editing;
 using ReactiveDB.UI.Data.Schema;
+using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State.Tables;
 
 namespace ReactiveDB.UI.Views.Tables;
@@ -185,7 +186,7 @@ internal sealed class ConditionInputs : WrapPanel
     private void ShowLines(IReadOnlyList<string> texts)
     {
         _list = new() { AcceptsReturn = true, Width = InputWidth, MaxHeight = ListHeight, Text = string.Join(Environment.NewLine, texts), PlaceholderText = "One value on each line" };
-        AutomationProperties.SetName(_list, "Values, one on each line. Press Ctrl+Enter to apply.");
+        AutomationProperties.SetName(_list, Gestures.Local("Values, one on each line. Press Ctrl+Enter to apply."));
         Children.Add(_list);
     }
 

@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State.Code;
 using ReactiveUI.Primitives;
 using ReactiveUI.Primitives.Disposables;
@@ -120,7 +121,7 @@ internal sealed class CodeAssistant : IDisposable
             return true;
         }
 
-        if (key is not Key.Space || (modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) == 0)
+        if (key is not Key.Space || !Gestures.IsCommand(modifiers))
         {
             return false;
         }

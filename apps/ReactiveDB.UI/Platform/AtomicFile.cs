@@ -10,11 +10,17 @@ internal static class AtomicFile
     /// <summary>Buffer of a new file.</summary>
     private const int BufferSize = 1 << 16;
 
+    /// <summary>Attempts to move a file while another program holds it.</summary>
+    private const int Attempts = 40;
+
     /// <summary>Rights of a file that only its owner can use.</summary>
     private const UnixFileMode PrivateFile = UnixFileMode.UserRead | UnixFileMode.UserWrite;
 
     /// <summary>Rights of a folder that only its owner can use.</summary>
     private const UnixFileMode PrivateFolder = PrivateFile | UnixFileMode.UserExecute;
+
+    /// <summary>Time between two attempts.</summary>
+    private static readonly TimeSpan AttemptInterval = TimeSpan.FromMilliseconds(50);
 
     /// <summary>Writes the content unless the file already holds it.</summary>
     /// <param name="path">The file. A symbolic link is kept and its target is replaced.</param>
@@ -63,6 +69,51 @@ internal static class AtomicFile
         return link.LinkTarget is null ? path : link.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? path;
     }
 
+    /// <summary>Moves a complete temporary file to its place and waits a moment for programs that hold one of the files.</summary>
+    /// <param name="temporary">Temporary file in the same folder.</param>
+    /// <param name="target">Final path, which is not a link.</param>
+    /// <returns>Completion of the move.</returns>
+    /// <exception cref="IOException">Another program keeps the file open.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Task MoveAsync(string temporary, string target) => MoveAsync(temporary, target, Replace);
+
+    /// <summary>Moves a file or folder and waits a moment for programs that hold it. Virus scanners read every new file, and Windows refuses to move it meanwhile.</summary>
+    /// <param name="temporary">Present path.</param>
+    /// <param name="target">Final path.</param>
+    /// <param name="move">Moves from the first path to the second one.</param>
+    /// <returns>Completion of the move.</returns>
+    /// <exception cref="IOException">Another program keeps the file open.</exception>
+    internal static async Task MoveAsync(string temporary, string target, Action<string, string> move)
+    {
+        using var timer = new PeriodicTimer(AttemptInterval);
+        var attempt = 0;
+        while (true)
+        {
+            attempt++;
+            try
+            {
+                move(temporary, target);
+                return;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // The program may have closed the file since the attempt, so one more is worthwhile even when nothing holds it now.
+                var isHeld = IsHeld(target) || IsHeld(temporary);
+                if (attempt == Attempts && isHeld)
+                {
+                    throw new IOException($"'{Path.GetFileName(target)}' cannot be written, because another program has it open. Close it there, then try again.", error);
+                }
+
+                if (attempt > 1 && !isHeld)
+                {
+                    throw;
+                }
+            }
+
+            _ = await timer.WaitForNextTickAsync().ConfigureAwait(false);
+        }
+    }
+
     /// <summary>Moves a complete temporary file to its place. The rights of a file that it replaces stay.</summary>
     /// <param name="temporary">Temporary file in the same folder.</param>
     /// <param name="target">Final path, which is not a link.</param>
@@ -89,6 +140,27 @@ internal static class AtomicFile
     /// <returns>The open file.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static FileStream CreateLike(string path, string? original) => Create(path, original, false);
+
+    /// <summary>Reports whether a program has a file, or a file in a folder, open.</summary>
+    /// <param name="path">File or folder, which may not exist.</param>
+    /// <returns>Whether it is open.</returns>
+    private static bool IsHeld(string path)
+    {
+        if (Directory.Exists(path))
+        {
+            return Array.Exists(Directory.GetFiles(path, "*", SearchOption.AllDirectories), IsHeld);
+        }
+
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+            return false;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            return error is IOException && File.Exists(path);
+        }
+    }
 
     /// <summary>Creates a file with the rights of another one.</summary>
     /// <param name="path">New file.</param>
@@ -157,7 +229,7 @@ internal static class AtomicFile
             await Create(temporary, target, isPrivate).DisposeAsync().ConfigureAwait(false);
             await write(temporary).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            Replace(temporary, target);
+            await MoveAsync(temporary, target).ConfigureAwait(false);
         }
         finally
         {

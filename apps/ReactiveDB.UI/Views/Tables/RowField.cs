@@ -7,6 +7,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Editing;
+using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State.Tables;
 
 namespace ReactiveDB.UI.Views.Tables;
@@ -251,7 +252,7 @@ internal sealed class RowField : StackPanel
     /// <param name="e">Key details.</param>
     private void OnKey(KeyEventArgs e)
     {
-        var command = (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
+        var command = Gestures.IsCommand(e.KeyModifiers);
         switch (e.Key)
         {
             case Key.Enter when e.KeyModifiers == KeyModifiers.None:

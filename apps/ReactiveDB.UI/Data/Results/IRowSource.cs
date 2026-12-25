@@ -19,6 +19,9 @@ internal interface IRowSource
     /// <summary>Gets a value indicating whether every row is kept by this application, so that reading all of them never asks a data source.</summary>
     bool IsLocal => false;
 
+    /// <summary>Gets a value indicating whether rows can follow after the known ones, because the source has not counted them yet.</summary>
+    bool HasMore => false;
+
     /// <summary>Gets a signal raised on any thread when missing rows arrive or values change, or null when rows only grow.</summary>
     /// <remarks>The number is the first affected row, or <see cref="Everything"/> when earlier rows were replaced.</remarks>
     IObservable<int>? Changed { get; }

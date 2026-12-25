@@ -61,7 +61,7 @@ public sealed class NativeAdminTests
             await Assert.That(text).DoesNotContain("Loading");
             Interface.Click(overview.View, "Show all: Largest tables");
             await Assert.That(((SectionPageOf(view)).Current as ReportSection)?.Current).IsEqualTo(NativeHealth.TablesReport);
-            Interface.Press(view, PhysicalKey.Digit1, RawInputModifiers.Alt);
+            Interface.Press(view, PhysicalKey.Digit1, (RawInputModifiers)Gestures.SectionModifier);
             await Assert.That(SectionPageOf(view).Current).IsSameReferenceAs(overview);
             Interface.Click(overview.View, "Open table items");
             await Interface.UntilAsync(() => view.Shell.Pages.Current?.Title.Value.Text != session.Name || Interface.Find<QueryView>(view) is not null);

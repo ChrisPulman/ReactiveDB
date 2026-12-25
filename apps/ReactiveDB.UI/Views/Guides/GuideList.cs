@@ -41,7 +41,7 @@ internal static class GuideList
         list.Margin = Margin;
         list.KeyDown += (_, e) =>
         {
-            if (e.Key is Avalonia.Input.Key.Delete && e.Source is not TextBox && list.Selected is GuideEntry { Delete: { } delete })
+            if (Gestures.IsDelete(e.Key) && e.Source is not TextBox && list.Selected is GuideEntry { Delete: { } delete })
             {
                 e.Handled = true;
                 delete();

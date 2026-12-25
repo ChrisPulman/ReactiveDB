@@ -72,8 +72,14 @@ internal sealed class MissingFiles : IDisposable
     /// <summary>Explains what happens to a database without its file.</summary>
     /// <param name="session">Database.</param>
     /// <returns>Sentences.</returns>
-    internal static string Explain(IDataSession session) =>
-        $"The file of {session.Name} no longer exists. It was deleted, moved or renamed, or its drive is not connected. What you see is lost when the database closes, unless you save a copy.";
+    internal static string Explain(IDataSession session)
+    {
+        // SQLite reads a file that is gone only through a connection that is still open, and it closes unused ones.
+        var advice = session is ProviderSession
+            ? "SQLite can read its rows only for a few minutes. Save a copy now."
+            : "What you see is lost when the database closes, unless you save a copy.";
+        return $"The file of {session.Name} no longer exists. It was deleted, moved or renamed, or its drive is not connected. {advice}";
+    }
 
     /// <summary>Shows the notice for the active page, or hides it.</summary>
     internal void Show()
@@ -111,7 +117,7 @@ internal sealed class MissingFiles : IDisposable
             // SQLite refuses every change to a file that is gone, but it still reads the rows.
             if (await _shell.Dialogs.ConfirmAsync(
                 $"The changes to {session.Name} cannot be saved",
-                $"{Explain(session)} SQLite stores no changes without the file. Save a copy, open it and enter the changes there. They stay on this page until then.",
+                $"{Explain(session)} SQLite stores no changes without the file. Open the copy and enter the changes there. They stay on this page until then.",
                 SaveCopyText))
             {
                 await CopyAsync(session);

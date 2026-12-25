@@ -8,6 +8,7 @@ using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.Tests.Features.Tables;
 using ReactiveDB.UI.Tests.Features.Transfer;
 using ReactiveDB.UI.Tests.Views;
+using ReactiveDB.UI.Views;
 
 namespace ReactiveDB.UI.Tests.Features.Sources;
 
@@ -19,6 +20,9 @@ public sealed class MissingFileTests
 
     /// <summary>File of the database.</summary>
     private const string DatabaseName = "shop.dbrx";
+
+    /// <summary>SQLite file.</summary>
+    private const string FileName = "shop.sqlite";
 
     /// <summary>Table of the page.</summary>
     private const string Goods = "goods";
@@ -88,24 +92,66 @@ public sealed class MissingFileTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task DeletedSqliteFileIsReported() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        var (path, copy) = (directory.File("shop.sqlite"), directory.File("rescued.sqlite"));
-        var session = await SourceFactory.OpenSqliteAsync(path, true, CancellationToken.None);
-        _ = await session.ExecuteAsync(Script, CancellationToken.None);
-        var page = await TablePage.OpenAsync(view, session, new(CatalogKind.Table, Goods));
+        var (path, copy) = (directory.File(FileName), directory.File("rescued.sqlite"));
+        var page = await OpenFileAsync(view, path);
+        if (OperatingSystem.IsWindows())
+        {
+            // Windows protects the file while SQLite has it open, so nothing has to be rescued.
+            await Assert.That(() => File.Delete(path)).Throws<IOException>();
+            return;
+        }
+
         File.Delete(path);
-        await Interface.UntilAsync(() => view.Shell.Pages.Notice.Text.Contains(Gone, StringComparison.Ordinal));
-        Change(page);
-        await Interface.UntilAsync(() => FormKeys.Shows(view, "The changes to shop.sqlite cannot be saved"));
-        Interface.Click(view.Shell.Dialogs, "Save a copy…");
-        await Interface.UntilAsync(() => FormKeys.Shows(view, "Back up shop.sqlite"));
-        FormKeys.Enter(view, nameof(File), copy);
-        Interface.Click(view.Shell.Dialogs, "Back up");
+        await SaveCopyAsync(view, page, copy);
         await Interface.UntilAsync(() => page.Message.Contains(copy, StringComparison.Ordinal));
         await Assert.That(page.Rows.HasChanges).IsTrue();
         await Assert.That(File.Exists(path)).IsFalse();
         await using var saved = await SourceFactory.OpenPathAsync(copy, CancellationToken.None);
         await Assert.That(await TablePage.ReadAsync(saved, "SELECT name FROM goods ORDER BY id")).IsEqualTo("tea rice");
     });
+
+    /// <summary>SQLite closes an unused file after some minutes. When it is deleted after that, a copy fails with an explanation, no file is left, and the page keeps the changes.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task DeletedUnusedSqliteFileIsReported() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        var (path, copy) = (directory.File(FileName), directory.File("rescued.sqlite"));
+        var page = await OpenFileAsync(view, path);
+        await ProviderConnection.ClearPoolAsync(ProviderDialect.Sqlite, ProviderText.Sqlite(path, false));
+        File.Delete(path);
+        await SaveCopyAsync(view, page, copy);
+        await Interface.UntilAsync(() => page.Message.Contains("The database file cannot be opened.", StringComparison.Ordinal));
+        await Assert.That(page.Rows.HasChanges).IsTrue();
+        await Assert.That(File.Exists(path) || File.Exists(copy)).IsFalse();
+    });
+
+    /// <summary>Creates a SQLite file and shows its table.</summary>
+    /// <param name="view">View.</param>
+    /// <param name="path">File.</param>
+    /// <returns>Page of the table.</returns>
+    private static async Task<TablePage> OpenFileAsync(MainView view, string path)
+    {
+        var session = await SourceFactory.OpenSqliteAsync(path, true, CancellationToken.None);
+        _ = await session.ExecuteAsync(Script, CancellationToken.None);
+        return await TablePage.OpenAsync(view, session, new(CatalogKind.Table, Goods));
+    }
+
+    /// <summary>Saves a change without the file and accepts the offer to write a copy.</summary>
+    /// <param name="view">View.</param>
+    /// <param name="page">Page.</param>
+    /// <param name="copy">File of the copy.</param>
+    /// <returns>Completion after the copy was started.</returns>
+    private static async Task SaveCopyAsync(MainView view, TablePage page, string copy)
+    {
+        await Interface.UntilAsync(() => view.Shell.Pages.Notice.Text.Contains("Save a copy now.", StringComparison.Ordinal));
+        Change(page);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, "The changes to shop.sqlite cannot be saved"));
+        Interface.Click(view.Shell.Dialogs, "Save a copy…");
+        await Interface.UntilAsync(() => FormKeys.Shows(view, "Back up shop.sqlite"));
+        FormKeys.Enter(view, nameof(File), copy);
+        Interface.Click(view.Shell.Dialogs, "Back up");
+    }
 
     /// <summary>Changes a name and saves it.</summary>
     /// <param name="page">Page.</param>

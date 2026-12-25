@@ -4,6 +4,7 @@
 
 using Avalonia.Automation;
 using Avalonia.Controls;
+using ReactiveDB.UI.Data.Web;
 using ReactiveDB.UI.Views;
 
 namespace ReactiveDB.UI.Shell;
@@ -74,6 +75,7 @@ internal sealed record FormInput(
         {
             null or "" or IReadOnlyList<string> { Count: 0 } => Field.IsRequired ? Missing() : null,
             decimal number => Range(number),
+            string path when Field.Kind is FieldKind.SaveFile && OperatingSystem.IsWindows() => LocalNames.WindowsProblem(path),
             _ => null,
         };
         return limit ?? Field.Validate?.Invoke(values);

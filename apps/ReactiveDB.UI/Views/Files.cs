@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Platform.Storage;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Stored;
+using ReactiveDB.UI.Data.Web;
 
 namespace ReactiveDB.UI.Views;
 
@@ -87,14 +88,15 @@ internal sealed class Files(Control owner)
 
     /// <summary>Chooses a destination.</summary>
     /// <param name="title">Dialog title.</param>
-    /// <param name="name">Suggested file name without an extension.</param>
+    /// <param name="name">Suggested file name, such as the name of a table or the title of a chart. Characters that a file cannot have are replaced.</param>
     /// <param name="types">Format names and extensions.</param>
     /// <returns>The path with an extension, or null when canceled.</returns>
     internal async Task<string?> SaveAsync(string title, string name, params (string Name, string Extension)[] types)
     {
         var choices = Array.ConvertAll(types, static type => new FilePickerFileType(type.Name) { Patterns = [$"*{type.Extension}"] });
         var extension = types[0].Extension.TrimStart('.');
-        var options = new FilePickerSaveOptions { Title = title, SuggestedFileName = name, FileTypeChoices = choices, DefaultExtension = extension };
+        var suggestion = name.Length == 0 ? name : LocalNames.Safe(name);
+        var options = new FilePickerSaveOptions { Title = title, SuggestedFileName = suggestion, FileTypeChoices = choices, DefaultExtension = extension };
         var file = Provider is { } provider ? await provider.SaveFilePickerAsync(options) : null;
         var path = file?.TryGetLocalPath();
         return path is null || Path.HasExtension(path) ? path : $"{path}{types[0].Extension}";

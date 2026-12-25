@@ -4,6 +4,7 @@
 
 using System.Runtime.CompilerServices;
 using ReactiveDB.UI.Data.Native;
+using ReactiveDB.UI.Platform;
 using ReactiveDB.UI.State;
 
 namespace ReactiveDB.UI.Data;
@@ -29,7 +30,7 @@ internal static class SourceFactory
     /// <returns>The session.</returns>
     internal static async Task<IDataSession> OpenPathAsync(string path, CancellationToken cancellationToken)
     {
-        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        var full = await StoredPath.FullAsync(path).ConfigureAwait(false);
         if (Directory.Exists(full))
         {
             return await FileSession.OpenAsync(full, cancellationToken).ConfigureAwait(false);
@@ -60,7 +61,7 @@ internal static class SourceFactory
     /// <returns>The session.</returns>
     internal static async Task<NativeSession> OpenDatabaseAsync(string path, NativeOpenOptions options, CancellationToken cancellationToken)
     {
-        var full = Path.GetFullPath(path);
+        var full = await StoredPath.FullAsync(path).ConfigureAwait(false);
         var store = await NativeStore.OpenAsync(full, options, cancellationToken).ConfigureAwait(false);
         MemoryTrim.Shared.AfterOpening();
         return new(store, Path.GetFileName(full), full);
@@ -90,7 +91,7 @@ internal static class SourceFactory
     /// <exception cref="IOException">A new database would replace an existing file.</exception>
     internal static async Task<IDataSession> OpenSqliteAsync(string path, bool create, bool isReadOnly, CancellationToken cancellationToken)
     {
-        var full = Path.GetFullPath(path);
+        var full = await StoredPath.FullAsync(path).ConfigureAwait(false);
         if (create && File.Exists(full))
         {
             throw new IOException($"'{Path.GetFileName(full)}' already exists. Open it instead, or choose another name.");

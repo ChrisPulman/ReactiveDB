@@ -25,6 +25,9 @@ internal sealed class RunningInstance(string profile)
     /// <summary>Characters of the name that depend on the settings. The path of a Unix socket must be short.</summary>
     private const int KeyLength = 16;
 
+    /// <summary>Stands for every process where Windows asks for one.</summary>
+    private const int AnyProcess = -1;
+
     /// <summary>Answer to a message.</summary>
     private const byte Received = 1;
 
@@ -48,6 +51,12 @@ internal sealed class RunningInstance(string profile)
         {
             // An application that listens answers at once.
             await pipe.ConnectAsync(TimeSpan.Zero, limit.Token).ConfigureAwait(false);
+            if (paths.Count != 0 && OperatingSystem.IsWindows())
+            {
+                // The user has started this program, so only it can let the other one show its window in front.
+                _ = NativeMethods.AllowForeground(AnyProcess);
+            }
+
             var message = JsonSerializer.SerializeToUtf8Bytes([.. paths], PathsJson.Default.StringArray);
             await pipe.WriteAsync(BitConverter.GetBytes(message.Length), limit.Token).ConfigureAwait(false);
             await pipe.WriteAsync(message, limit.Token).ConfigureAwait(false);
@@ -100,10 +109,10 @@ internal sealed class RunningInstance(string profile)
     }
 
     /// <summary>Reports whether a problem means that there is no other application, or that it does not answer.</summary>
-    /// <param name="error">Problem.</param>
+    /// <param name="error">Problem. A connection on Linux and macOS is a file, which cannot be used in a temporary folder with a long path.</param>
     /// <returns>Whether the application continues on its own.</returns>
     private static bool IsExpected(Exception error) =>
-        error is IOException or TimeoutException or OperationCanceledException or UnauthorizedAccessException or PlatformNotSupportedException or InvalidOperationException;
+        error is IOException or TimeoutException or OperationCanceledException or UnauthorizedAccessException or PlatformNotSupportedException or InvalidOperationException or ArgumentException;
 
     /// <summary>Reads one message and answers it.</summary>
     /// <param name="pipe">Connection.</param>

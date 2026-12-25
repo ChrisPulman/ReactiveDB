@@ -5,6 +5,7 @@
 using System.Globalization;
 using ReactiveDB.UI.Data.Editing;
 using ReactiveDB.UI.Data.Schema;
+using ReactiveDB.UI.Data.Web;
 using ReactiveDB.UI.State;
 
 namespace ReactiveDB.UI.Data.Transfer;
@@ -40,6 +41,7 @@ internal static class DatabaseFolder
         List<string> macros = [];
         List<string> notCsv = [];
         List<string> notParquet = [];
+        List<string> reserved = [];
         await foreach (var row in TransferSource.ReadAsync(session, MacrosSql, null, new(), cancellationToken).ConfigureAwait(false))
         {
             macros.Add(CellText.Format(row[0]));
@@ -48,6 +50,12 @@ internal static class DatabaseFolder
         await foreach (var row in TransferSource.ReadAsync(session, ColumnsSql, null, new(), cancellationToken).ConfigureAwait(false))
         {
             var kind = ColumnFormats.For(null, CellText.Format(row[^1])).Kind;
+            var table = CellText.Format(row[1]);
+            if (LocalNames.Safe(table) != table && !reserved.Contains(table))
+            {
+                reserved.Add(table);
+            }
+
             var name = $"{(row[0] is NativeNames.DefaultSchema ? string.Empty : $"{row[0]}.")}{string.Join('.', row[1..^1])} ({row[^1]})";
             if (kind is ValueKind.Nested)
             {
@@ -61,7 +69,7 @@ internal static class DatabaseFolder
             }
         }
 
-        return new(macros, notCsv, notParquet);
+        return new(macros, notCsv, notParquet, reserved);
     }
 
     /// <summary>Writes the database.</summary>

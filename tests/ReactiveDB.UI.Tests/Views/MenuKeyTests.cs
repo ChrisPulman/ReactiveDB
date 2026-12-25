@@ -30,12 +30,8 @@ public sealed class MenuKeyTests
         menu.Open(view);
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         var shown = Interface.Find<TextBlock>(item, static block => block.Name == "PART_InputGestureText");
-        if (!OperatingSystem.IsMacOS())
-        {
-            await Assert.That(shown.Text).IsEqualTo(text);
-            await Assert.That(Gestures.Text(gesture)).IsEqualTo(text);
-        }
-
+        await Assert.That(shown.Text).IsEqualTo(OperatingSystem.IsMacOS() ? Gestures.ForMac(gesture).ToString("p", null) : text);
+        await Assert.That(Gestures.Text(gesture)).IsEqualTo(Gestures.Local(text));
         menu.Close();
     });
 }

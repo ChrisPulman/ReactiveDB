@@ -96,7 +96,7 @@ internal sealed class ShellBar : UserControl, IDisposable
     {
         var button = new DropDownButton { Content = text, VerticalAlignment = VerticalAlignment.Stretch };
         button.Click += (_, _) => new MenuFlyout { ItemsSource = items(), Placement = PlacementMode.BottomEdgeAlignedLeft }.ShowAt(button);
-        ToolTip.SetTip(button, tip);
+        ToolTip.SetTip(button, Gestures.Local(tip));
         return button;
     }
 

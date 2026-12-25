@@ -2,8 +2,10 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Platform;
+using ReactiveDB.UI.State;
 
 namespace ReactiveDB.UI.Views;
 
@@ -52,15 +54,22 @@ internal sealed class MainWindow : Window
             Content = view,
         };
 
-        // The previous run may have used a larger screen.
-        var screen = window.Screens.Primary;
-        var largestWidth = screen is null ? double.MaxValue : Math.Max(SmallestWidth, screen.WorkingArea.Width / screen.Scaling);
-        var largestHeight = screen is null ? double.MaxValue : Math.Max(SmallestHeight, screen.WorkingArea.Height / screen.Scaling);
-        window.Width = Math.Clamp(layout.Width == 0 ? InitialWidth : layout.Width, SmallestWidth, largestWidth);
-        window.Height = Math.Clamp(layout.Height == 0 ? InitialHeight : layout.Height, SmallestHeight, largestHeight);
+        var frame = window.FrameSize is { } outer ? outer - window.ClientSize : default;
+        var size = SizeFor(layout, window.Screens.Primary is { } screen ? screen.WorkingArea.Size.ToSize(screen.Scaling) : Size.Infinity, frame);
+        window.Width = size.Width;
+        window.Height = size.Height;
         window.WindowState = layout.IsMaximized ? WindowState.Maximized : WindowState.Normal;
         return window;
     }
+
+    /// <summary>Selects the size of the content. The previous run may have used a larger screen.</summary>
+    /// <param name="layout">Size of the previous run, or zero.</param>
+    /// <param name="space">Part of the screen that windows can use.</param>
+    /// <param name="frame">Size of the title bar and the borders. A window that is higher than the screen starts with its title bar above the screen.</param>
+    /// <returns>The size without the title bar and the borders.</returns>
+    internal static Size SizeFor(WindowLayout layout, Size space, Size frame) => new(
+        Math.Clamp(layout.Width == 0 ? InitialWidth : layout.Width, SmallestWidth, Math.Max(SmallestWidth, space.Width - frame.Width)),
+        Math.Clamp(layout.Height == 0 ? InitialHeight : layout.Height, SmallestHeight, Math.Max(SmallestHeight, space.Height - frame.Height)));
 
     /// <inheritdoc/>
     protected override void OnClosing(WindowClosingEventArgs e)

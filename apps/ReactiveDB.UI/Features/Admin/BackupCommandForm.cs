@@ -110,12 +110,16 @@ internal static class BackupCommandForm
             return;
         }
 
+        // PowerShell is the usual terminal of Windows and refuses the sign with which the other shells read a file.
+        var isWindows = OperatingSystem.IsWindows() && session.Provider == ProviderDialect.MySql;
+        var note = isWindows ? " Run it in the Command Prompt, because PowerShell does not accept the sign <." : string.Empty;
+        var help = $"Create an empty database first. Write its name in place of {BackupCommands.NewDatabase}.{note}";
         var spec = new FormSpec(
             $"Command to back up {request.Database}",
             "Copy the backup command",
             [
                 FormField.MultiLine(BackupField, "Backup command", command) with { Help = "It asks for the password." },
-                FormField.MultiLine(RestoreField, "Command to restore the backup", restore) with { Help = $"Create an empty database first. Write its name in place of {BackupCommands.NewDatabase}." },
+                FormField.MultiLine(RestoreField, "Command to restore the backup", restore) with { Help = help },
             ]) { Text = "Run the command in a terminal.", IsWide = true };
         if (await FormDialog.ShowAsync(shell, spec) is { } values)
         {

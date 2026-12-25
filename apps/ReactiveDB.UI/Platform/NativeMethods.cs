@@ -26,6 +26,15 @@ internal static partial class NativeMethods
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     internal static partial void NotifyShell(int eventId, uint flags, nint firstItem, nint secondItem);
 
+    /// <summary>Calls AllowSetForegroundWindow.</summary>
+    /// <param name="process">The process that may bring its window to the front, or -1 for every process.</param>
+    /// <returns>Whether this process had the right to allow it.</returns>
+    [SupportedOSPlatform("windows")]
+    [LibraryImport("user32.dll", EntryPoint = "AllowSetForegroundWindow")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool AllowForeground(int process);
+
     /// <summary>Calls GlobalMemoryStatusEx.</summary>
     /// <param name="status">A MEMORYSTATUSEX, which starts with its own length.</param>
     /// <returns>Whether the memory was measured.</returns>

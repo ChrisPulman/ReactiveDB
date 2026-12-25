@@ -131,6 +131,30 @@ public sealed class EditBufferTests
             .WithMessage($"Paste at most {EditBuffer.MaximumRows:N0} rows here. Import larger data instead.");
     }
 
+    /// <summary>While the source still counts its rows, a pasted block changes the rows after the last known one, and it adds rows only after the real end.</summary>
+    /// <param name="total">Stored rows.</param>
+    /// <param name="added">Lines of the block after the last stored row.</param>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [Arguments(250, 0)]
+    [Arguments(202, 1)]
+    public async Task BlocksContinueInUncountedRows(int total, int added)
+    {
+        const string Block = "new\nnew\nnew";
+        var lines = Block.Split('\n').Length;
+        var counting = new Gate();
+        var table = TestTable.Create("items", "id INTEGER!;name VARCHAR", "id");
+        await using var pages = new TablePages(() => new GeneratedReader(total) { WaitCount = counting.Opened }, TestTable.Query(table));
+        using var buffer = new EditBuffer(table, pages, null);
+        await Eventually.HoldsAsync(() => pages.Status.Value is { IsLoading: false });
+        await Assert.That(pages.HasMore).IsTrue();
+        await Assert.That(await buffer.PasteAsync(pages.Count - 1, [Name], Block, CancellationToken.None)).IsEqualTo(new(lines, added, 0, 0));
+        await Assert.That(buffer.Summary.Value).IsEqualTo(new(added, lines - added, 0, 0));
+        counting.Open();
+        await Eventually.HoldsAsync(() => !pages.HasMore);
+        await Assert.That(buffer.Count).IsEqualTo(total + added);
+    }
+
     /// <summary>A refused change is marked with the message of the source, and conflicts keep either change.</summary>
     /// <returns>Completion of the test.</returns>
     [Test]

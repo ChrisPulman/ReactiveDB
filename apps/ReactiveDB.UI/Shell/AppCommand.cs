@@ -38,7 +38,7 @@ internal sealed record AppCommand(string Id, string Title, CommandGroup Group, F
     internal bool IsMain { get; init; }
 
     /// <summary>Gets one sentence about the effect.</summary>
-    internal string Tip { get; init; } = string.Empty;
+    internal string Tip { get; init => field = Gestures.Local(value); } = string.Empty;
 
     /// <summary>Gets the shortcut. Control stands for Command on macOS.</summary>
     internal KeyGesture? Gesture { get; init; }

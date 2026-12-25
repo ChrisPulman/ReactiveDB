@@ -6,6 +6,7 @@ using System.Globalization;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
+using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.Views;
 
@@ -39,7 +40,7 @@ internal sealed class DiagramSearch : UserControl
         _pane = pane;
         AutomationProperties.SetName(_input, "Find a table");
         AutomationProperties.SetLiveSetting(_status, AutomationLiveSetting.Polite);
-        ToolTip.SetTip(_input, "Enter shows the next table, Shift+Enter the previous one (Ctrl+F)");
+        ToolTip.SetTip(_input, Gestures.Local("Enter shows the next table, Shift+Enter the previous one (Ctrl+F)"));
         _input.TextChanged += (_, _) => Search();
         _input.KeyDown += OnInputKey;
         _status.IsVisible = false;

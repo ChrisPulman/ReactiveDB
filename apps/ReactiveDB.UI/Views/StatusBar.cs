@@ -34,8 +34,8 @@ internal sealed class StatusBar : UserControl, IDisposable
     /// <summary>Largest height of the operation list.</summary>
     private const double ListHeight = 260;
 
-    /// <summary>Largest width of the operation list with its border. A row with a long text is wider than the lists of the theme.</summary>
-    private const double ListWidth = 580;
+    /// <summary>Largest width of the operation list without its border. Names give way when their row is wider.</summary>
+    private const double ListWidth = 556;
 
     /// <summary>Space around the content.</summary>
     private static readonly Thickness ContentMargin = new(12, 0);
@@ -92,7 +92,7 @@ internal sealed class StatusBar : UserControl, IDisposable
     {
         _work = work;
         _details = details;
-        _overview = new() { Content = new ScrollViewer { Content = _list, MaxHeight = ListHeight }, Placement = PlacementMode.TopEdgeAlignedRight };
+        _overview = new() { Content = new ScrollViewer { Content = _list, MaxWidth = ListWidth, MaxHeight = ListHeight }, Placement = PlacementMode.TopEdgeAlignedRight };
         _all = Build.TipAbove(Build.Action(string.Empty, "Show every running operation", ShowAll));
         _errors = Build.Row(
             Build.TipAbove(Build.Action("Details", "Show the complete message", () => _details(_work.Latest.Value.Text))),
@@ -129,7 +129,9 @@ internal sealed class StatusBar : UserControl, IDisposable
     internal static StatusBar Create(WorkTracker work, Action<string> details)
     {
         var bar = new StatusBar(work, details);
-        bar.Resources["FlyoutThemeMaxWidth"] = ListWidth;
+
+        // The theme would let the user scroll to the parts that do not fit.
+        bar.Resources["FlyoutThemeMaxWidth"] = double.PositiveInfinity;
         bar._notice.TextWrapping = TextWrapping.Wrap;
         bar._notice.MaxLines = MessageLines;
         AutomationProperties.SetLiveSetting(bar._notice, AutomationLiveSetting.Polite);

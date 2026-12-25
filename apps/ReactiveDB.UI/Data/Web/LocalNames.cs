@@ -66,6 +66,17 @@ internal sealed class LocalNames
         };
     }
 
+    /// <summary>Explains why Windows cannot write a file with the name that the user typed. A colon would even hide the content behind a file with the part before it.</summary>
+    /// <param name="path">Path or name.</param>
+    /// <returns>The problem, or null.</returns>
+    internal static string? WindowsProblem(string path)
+    {
+        var name = path[(Math.Max(path.LastIndexOf('/'), path.LastIndexOf('\\')) + 1)..];
+        return name.AsSpan().ContainsAny(Refused) || Devices.Contains(name.Split('.')[0].TrimEnd())
+            ? $"Windows does not accept this name. Enter another one, such as {Safe(name)}."
+            : null;
+    }
+
     /// <summary>Reserves a path for an object.</summary>
     /// <param name="name">Name on the server, with slashes between folders.</param>
     /// <returns>A relative path with the separators of this system that no other object has.</returns>

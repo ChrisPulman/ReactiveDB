@@ -16,6 +16,9 @@ internal sealed class LinkHost : IAsyncDisposable
     /// <summary>Largest number of open connections. Further ones wait until one closes.</summary>
     internal const int MaximumConnections = 64;
 
+    /// <summary>First port that every account can use on Linux and macOS.</summary>
+    private const int FirstOpenPort = 1024;
+
     /// <summary>Largest number of operations that run at the same time, so that clients cannot use the whole computer.</summary>
     private const int MaximumRunning = 4;
 
@@ -117,6 +120,18 @@ internal sealed class LinkHost : IAsyncDisposable
         }
     }
 
+    /// <summary>Explains why a port cannot be used. Windows denies ports that it keeps for itself, for example for virtual machines, or that a program uses alone.</summary>
+    /// <param name="error">Failure.</param>
+    /// <param name="port">Port.</param>
+    /// <returns>Plain message.</returns>
+    internal static string Explain(SocketException error, int port) => error.SocketErrorCode switch
+    {
+        SocketError.AddressAlreadyInUse => $"Port {port} is used by another program. Choose another port.",
+        SocketError.AccessDenied when port < FirstOpenPort => $"Port {port} is not allowed for this account. Choose a port above {FirstOpenPort - 1}.",
+        SocketError.AccessDenied => $"Port {port} is reserved on this computer. Choose another port.",
+        _ => $"Port {port} cannot be opened. {error.Message}",
+    };
+
     /// <summary>Lists the clients that are connected now.</summary>
     /// <returns>The clients, each once.</returns>
     internal IReadOnlyList<SharedClient> Connected()
@@ -181,17 +196,6 @@ internal sealed class LinkHost : IAsyncDisposable
             throw new IOException(Explain(error, endpoint.Port), error.HResult);
         }
     }
-
-    /// <summary>Explains why a port cannot be used.</summary>
-    /// <param name="error">Failure.</param>
-    /// <param name="port">Port.</param>
-    /// <returns>Plain message.</returns>
-    private static string Explain(SocketException error, int port) => error.SocketErrorCode switch
-    {
-        SocketError.AddressAlreadyInUse => $"Port {port} is used by another program. Choose another port.",
-        SocketError.AccessDenied => $"Port {port} is not allowed for this account. Choose a port above 1023.",
-        _ => $"Port {port} cannot be opened. {error.Message}",
-    };
 
     /// <summary>Accepts connections until the server stops.</summary>
     /// <returns>Completion of the loop.</returns>

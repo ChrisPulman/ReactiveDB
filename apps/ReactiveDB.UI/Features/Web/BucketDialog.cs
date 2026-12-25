@@ -241,7 +241,7 @@ internal sealed class BucketDialog(AppShell shell, WebTransfers transfers)
             return [];
         }
 
-        var (_, paths) = await shell.Work.RunAsync("Storing the files", _ => Task.FromResult(download.Finish()));
+        var (_, paths) = await shell.Work.RunAsync("Storing the files", _ => download.FinishAsync());
         return paths ?? [];
     }
 

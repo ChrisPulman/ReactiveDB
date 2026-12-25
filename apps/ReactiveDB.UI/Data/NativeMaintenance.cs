@@ -102,7 +102,7 @@ internal static class NativeMaintenance
     internal static async Task BackUpAsync(NativeStore store, string path, IProgress<string>? progress, CancellationToken cancellationToken)
     {
         var full = Path.GetFullPath(path);
-        if (full.Equals(store.Path, OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase))
+        if (full.Equals(store.Path, StoredPath.Comparison))
         {
             throw new IOException("Choose another file. A backup cannot replace the open database.");
         }
@@ -124,7 +124,7 @@ internal static class NativeMaintenance
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            AtomicFile.Replace(partial, full);
+            await AtomicFile.MoveAsync(partial, full).ConfigureAwait(false);
         }
         finally
         {

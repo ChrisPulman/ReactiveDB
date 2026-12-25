@@ -37,7 +37,7 @@ public sealed class SectionPageTests
         var (page, created) = Open(view, null);
         await Assert.That(string.Join(' ', created.Keys)).IsEqualTo(First);
         await Assert.That(Interface.Focused(view)).IsSameReferenceAs(created[First].View);
-        Interface.Press(view, PhysicalKey.Digit2, RawInputModifiers.Alt);
+        Interface.Press(view, PhysicalKey.Digit2, (RawInputModifiers)Gestures.SectionModifier);
         await Assert.That(page.Current).IsSameReferenceAs(created[Second]);
         await Assert.That(created[First].IsShown).IsFalse();
         await Assert.That(created[First].View.IsVisible).IsFalse();

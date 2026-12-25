@@ -111,7 +111,7 @@ internal sealed class SectionPage : IPage, IRowsOwner
     public bool HandleKey(Key key, KeyModifiers modifiers)
     {
         var position = key - Avalonia.Input.Key.D1;
-        if (modifiers == KeyModifiers.Alt && position >= 0 && position < _sections.Length)
+        if (modifiers == Gestures.SectionModifier && position >= 0 && position < _sections.Length)
         {
             Select(position, true);
             return true;

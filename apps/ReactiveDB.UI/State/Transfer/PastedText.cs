@@ -17,7 +17,7 @@ internal sealed class PastedText : IDisposable
         {
             _folder?.Delete(true);
         }
-        catch (IOException)
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
             // The file can still be open for a moment. The system removes temporary files later.
             _folder = null;

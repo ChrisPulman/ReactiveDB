@@ -538,8 +538,7 @@ internal sealed class EditBuffer : IRowSource, IDisposable
             throw new InvalidOperationException($"Change at most {MaximumRows:N0} rows in one step. Use a statement for more rows.");
         }
 
-        var end = _rows.Count;
-        var stored = await LoadAsync(first, Math.Clamp(end - first, 0, count), cancellationToken).ConfigureAwait(false);
+        var (stored, end) = await BlockAsync(first, count, adds, cancellationToken).ConfigureAwait(false);
         var written = 0;
         lock (_gate)
         {
@@ -586,6 +585,25 @@ internal sealed class EditBuffer : IRowSource, IDisposable
         }
 
         return index < 0 ? null : _columns.Create(index);
+    }
+
+    /// <summary>Reads the stored rows of a block. A pasted block continues in the rows after the last known one while the source still counts them.</summary>
+    /// <param name="first">First row.</param>
+    /// <param name="count">Number of rows.</param>
+    /// <param name="adds">Whether rows after the last one are created.</param>
+    /// <param name="cancellationToken">Stops loading.</param>
+    /// <returns>The rows, and the position after the last stored row.</returns>
+    private async ValueTask<(object?[]?[] Rows, int End)> BlockAsync(int first, int count, bool adds, CancellationToken cancellationToken)
+    {
+        var end = _rows.Count;
+        if (!adds || first >= end || !_rows.HasMore || !State.Added.IsEmpty)
+        {
+            return (await LoadAsync(first, Math.Clamp(end - first, 0, count), cancellationToken).ConfigureAwait(false), end);
+        }
+
+        var rows = await LoadAsync(first, count, cancellationToken).ConfigureAwait(false);
+        var missing = Array.IndexOf(rows, null);
+        return (rows, Math.Max(end, first + (missing < 0 ? count : missing)));
     }
 
     /// <summary>Reads stored rows, waiting only for those that are not in memory.</summary>

@@ -9,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using ReactiveDB.UI.Data.Charts;
+using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State.Charts;
 
 namespace ReactiveDB.UI.Views.Charts;
@@ -272,11 +273,11 @@ internal sealed class TileView : Border, IDisposable
     /// <param name="key">Pressed key.</param>
     /// <param name="modifiers">Pressed modifiers.</param>
     /// <returns>The action, or null.</returns>
-    private static TileAction? Action(Key key, KeyModifiers modifiers) => (modifiers, key) switch
+    private static TileAction? Action(Key key, KeyModifiers modifiers) => (Gestures.Common(modifiers), key) switch
     {
         (KeyModifiers.None, Key.Enter) => TileAction.Open,
         (KeyModifiers.None, Key.F2) => TileAction.Edit,
-        (KeyModifiers.None, Key.Delete) => TileAction.Remove,
+        (KeyModifiers.None, _) when Gestures.IsDelete(key) => TileAction.Remove,
         (KeyModifiers.Control, Key.Left or Key.Up) => TileAction.Earlier,
         (KeyModifiers.Control, Key.Right or Key.Down) => TileAction.Later,
         (KeyModifiers.Shift, Key.Right) => TileAction.Wider,
