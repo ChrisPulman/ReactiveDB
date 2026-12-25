@@ -53,7 +53,7 @@ Data files, such as CSV or Parquet, have only the overview, with the size, forma
 
 - Choose a list in the drop-down at the left, such as **Tables** or **Indexes**.
 - Type in **Filter** to keep only the rows that contain the text.
-- Select a row, and then an action above the list. You can also right-click the row, or press <kbd>Shift</kbd>+<kbd>F10</kbd>.
+- Select a row, and then an action above the list. You can also right-click the row, or press <kbd>Shift</kbd>+<kbd>F10</kbd>. **Show all values** in this menu shows the complete row, also the texts that are cut in the list.
 - Press <kbd>Enter</kbd> on a row to run its main action, such as **Open table**.
 - Press <kbd>F6</kbd> to move between the explorer, the actions, and the list.
 

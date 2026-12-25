@@ -212,7 +212,7 @@ To try it, add the row count of `readings`, and open the dashboard. Then run `DE
 
 ### Add a tile on the dashboard
 
-1. Select **Add tile**.
+1. Select **Add tile**. On an empty dashboard, you can also select **Add the first tile**.
 2. Enter a **Title**, and choose the **Source**.
 3. Write the **Query**, or choose the query of an open editor in **Start with**.
 4. Choose **Show as**. For sources other than ReactiveDB databases, set **Refresh every (seconds)**.

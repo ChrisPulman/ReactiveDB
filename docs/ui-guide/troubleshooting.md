@@ -28,6 +28,7 @@ An error stays at the bottom of the window until you close it. Select **Details*
 | Rows cannot be edited | The reason is below the rows. Most often the table has no primary key. The guided task [Number the rows of a table](questions-and-guided-tasks.md#number-the-rows-of-a-table) adds one. |
 | A button or command is missing | It does not work with the selected source. The chapters have a table of what works where, for example [for queries](queries.md#what-each-source-supports) and [for tables](design.md#what-works-where). |
 | A new table is missing in the explorer | Another program may have created it. Select the source, and press <kbd>F5</kbd>. |
+| The explorer shows **Retry** in place of tables | The source did not answer when they were read. Select **Retry** when it can be reached again. |
 | A saved change was a mistake | [Take it back](tables.md#take-back-saved-changes), or [go back to an earlier version](administration.md#go-back-to-an-earlier-version). |
 | "This row was changed meanwhile" | Somebody else changed the same row after you read it. [Choose which values to keep](tables.md#when-somebody-else-changed-the-same-row). |
 | "changed again since then, so nothing was undone" | The rows of a guided task were changed after it. Change them back by hand, or [go back to an earlier version](administration.md#go-back-to-an-earlier-version). |

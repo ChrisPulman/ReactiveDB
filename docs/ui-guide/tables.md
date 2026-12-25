@@ -16,7 +16,7 @@ Try it with `customers`. The page shows its rows, and the line below them says *
 | Go to the first or last row | <kbd>Ctrl</kbd>+<kbd>Home</kbd> or <kbd>Ctrl</kbd>+<kbd>End</kbd> |
 | Go to the first or last column | <kbd>Home</kbd> or <kbd>End</kbd> |
 | Go to a row by its number | <kbd>Ctrl</kbd>+<kbd>G</kbd>, enter the number, <kbd>Enter</kbd> |
-| Find a text in the rows that are loaded | <kbd>Ctrl</kbd>+<kbd>F</kbd>, then <kbd>F3</kbd> for the next cell |
+| Find a text in the rows that are loaded | <kbd>Ctrl</kbd>+<kbd>F</kbd>, then **Next** (<kbd>F3</kbd>) or **Previous** (<kbd>Shift</kbd>+<kbd>F3</kbd>) |
 | Open the menu of the current cell | <kbd>Shift</kbd>+<kbd>F10</kbd> |
 
 An empty cell and a missing value are different things. A missing value appears as **null** in gray.
@@ -47,7 +47,7 @@ The condition **city is Oslo** appears above the rows, and the line below them s
 
 ### Enter a condition
 
-1. Select **Add filter**, or press <kbd>Ctrl</kbd>+<kbd>L</kbd>. The column of the current cell is already chosen, and you can enter a value for it at once.
+1. Select **Add filter**, or press <kbd>Ctrl</kbd>+<kbd>L</kbd>. The column of the current cell is already chosen, and you can enter a value for it at once. You can also right-click the name of a column, and select **Filter this column…**.
 2. To use another column, choose it in the first box, such as `joined`. You can type a part of its name.
 3. Choose the comparison in the second box, such as **is on or after**. With the keyboard, open the list with <kbd>F4</kbd>, use the arrow keys, and press <kbd>Enter</kbd>.
 4. Enter the value, such as `2024-01-01`, and select **Apply** or press <kbd>Enter</kbd>.

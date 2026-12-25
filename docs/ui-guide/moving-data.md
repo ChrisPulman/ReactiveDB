@@ -333,6 +333,7 @@ A side can be changed when it is a table with a primary key in a database that a
 - An Excel workbook is read when its unpacked content is at most 128 MiB. Save larger sheets as CSV.
 - A cell of a workbook holds at most 32,767 characters. Longer texts are shortened, and a message tells how many.
 - An ORC file has at most 1,024 columns.
+- Lists, structures and maps keep their form in JSON and JSON Lines files. The other formats contain them as JSON text.
 - Numbers keep up to 38 digits. A number with more digits must be stored as text.
 - Whole databases can be exported to a folder and read from it only for ReactiveDB.
 

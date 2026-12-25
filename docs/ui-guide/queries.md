@@ -234,7 +234,7 @@ The most important keys work as in other code editors. Right-click the text to f
 ### Find and replace text
 
 1. Press <kbd>Ctrl</kbd>+<kbd>F</kbd> to find text, or <kbd>Ctrl</kbd>+<kbd>H</kbd> to replace it as well.
-2. Enter the text. The bar shows how many places there are. Press <kbd>F3</kbd> for the next place and <kbd>Shift</kbd>+<kbd>F3</kbd> for the previous one.
+2. Enter the text. The bar shows how many places there are. Select **Next** (<kbd>F3</kbd>) or **Previous** (<kbd>Shift</kbd>+<kbd>F3</kbd>) to go through them.
 3. To replace, enter the new text and select **Replace** or **Replace all**.
 4. Press <kbd>Esc</kbd> to close the bar.
 

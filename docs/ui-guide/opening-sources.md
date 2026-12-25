@@ -294,7 +294,7 @@ The copy stays in the combined source when you close the file or server that it 
 2. Choose the **Database type**.
 3. Enter the **Server**, **Port**, **User**, and **Password**. The usual port of the database type is filled in.
 4. Open the list of **Database** to see the databases of the server, or type a name. PostgreSQL uses the database with the name of the user when it is empty.
-5. Select **Test connection** to try the settings. The result shows the version of the server and the time of its answer.
+5. Select **Test connection** to try the settings. The result shows the version of the server and the time of its answer. While the test runs, **Cancel the test** stops it.
 6. Select **Connect**, or press <kbd>Enter</kbd> in a text field.
 
 The server appears in the explorer with its schemas and tables. When the connection fails, the reason appears in the dialog, and you can correct the settings.
