@@ -1,7 +1,8 @@
 # All commands
 
 This list has every command of ReactiveDB.UI, what it does, its shortcut and where to find it.
-Press Ctrl+Shift+P to search the same list in the application. On macOS, use Cmd in place of Ctrl.
+Press Ctrl+Shift+P to search the same list in the application.
+On macOS, use Cmd in place of Ctrl, except for Ctrl+Space, Ctrl+Shift+Space, Ctrl+Tab, Ctrl+H and Ctrl+Shift+Q, which stay as they are.
 
 A command that does not suit the selected source, table or page is left out of the menus.
 Long menus keep the commands you need most on the first level and put the others in submenus named after the sections below.

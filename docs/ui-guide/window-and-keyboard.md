@@ -68,7 +68,7 @@ Everything works with the keyboard, and screen readers can read the controls.
 | <kbd>Esc</kbd> | Close a dialog, or stop what is running in the page. |
 | <kbd>F1</kbd> | Show all shortcuts. |
 
-On macOS, use <kbd>Command</kbd> in place of <kbd>Ctrl</kbd>.
+On macOS, use <kbd>Command</kbd> in place of <kbd>Ctrl</kbd> and <kbd>Option</kbd> in place of <kbd>Alt</kbd>. The system itself uses <kbd>Command</kbd> with <kbd>Space</kbd>, <kbd>Tab</kbd>, <kbd>H</kbd> and <kbd>Shift</kbd>+<kbd>Q</kbd>, so these shortcuts stay on <kbd>Ctrl</kbd>. The key that a Mac calls <kbd>Delete</kbd> also works where this guide says <kbd>Delete</kbd>.
 
 ## Messages and long operations
 
@@ -84,7 +84,7 @@ Select one of the three theme buttons at the top right. The first one follows yo
 
 ## Settings
 
-Select the gear at the top right, or press <kbd>Ctrl</kbd>+<kbd>,</kbd>.
+Select the gear at the top right, or press <kbd>Ctrl</kbd>+<kbd>,</kbd>. On macOS, **Settings…** is also in the menu **ReactiveDB** at the top of the screen.
 
 ![The settings window](images/settings.png)
 

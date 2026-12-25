@@ -161,7 +161,7 @@ A message at the bottom shows the path of the copy. The original stays open and 
 
 If somebody deletes, moves or renames the file while the database is open, or its drive is disconnected, a notice above the page says that the file no longer exists. What you see is then lost when the database closes. Select **Save a copy…** in the notice to write it to a new file. The notice disappears when the file is back.
 
-When you save a change before that, a question says the same and offers **Save, then save a copy…**. SQLite stores no changes without the file. There, the question offers a backup of the stored rows, and your changes stay on the page until you enter them in the copy.
+When you save a change before that, a question says the same and offers **Save, then save a copy…**. SQLite stores no changes without the file. There, the question offers a backup of the stored rows, and your changes stay on the page until you enter them in the copy. Save this copy at once: SQLite can read a file that is gone only for a few minutes. Windows does not let anybody delete or rename a SQLite file while it is in use.
 
 ## Open a database that another program uses
 

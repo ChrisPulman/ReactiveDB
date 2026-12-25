@@ -44,7 +44,8 @@ Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> to find a command by its nam
 | --- | --- | --- |
 | Join, group and count without SQL | **Ask a question** | [Answer a question](questions-and-guided-tasks.md#answer-a-question-about-your-data) |
 | Running totals, moving averages, ranks, pivot tables, subtotals, samples, time slots, hierarchies, nearest values | **Guided tasks** | [Choose a guided task](questions-and-guided-tasks.md#choose-a-guided-task) |
-| Search texts by words, with the best matches first | **Search words…** | [Search a text for words](design.md#search-a-text-for-words) |
+| Search texts by words, with the best matches first | **Search words…**, or **Guided tasks** to choose columns, and all or any of the words | [Search a text for words](design.md#search-a-text-for-words) |
+| Leave out frequent words, or find other forms of a word | **Word search index…** | [Search a text for words](design.md#search-a-text-for-words) |
 | Find nearby places, points in areas, similar vectors | **Guided tasks** | [Work with places and similar rows](questions-and-guided-tasks.md#work-with-places-and-similar-rows) |
 | Write SQL with help | **New query** | [Queries and results](queries.md) |
 | Look up a function | **Function reference…** | [Look up a function](queries.md#look-up-a-function) |
@@ -69,6 +70,7 @@ Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> to find a command by its nam
 | Task | Command | Read more |
 | --- | --- | --- |
 | Create and change tables, keys, references, checks and indexes | **New table…**, **Change…** | [Design tables](design.md) |
+| Find names fast in small and capital letters, or let a rule apply only to some rows | **New index…** | [Indexes for changed text or for some rows](design.md#indexes-for-changed-text-or-for-some-rows) |
 | Create views, functions, sequences, schemas and triggers | **New view…**, **New function…**, **New sequence…**, **New schema…**, **New trigger…** | [What works where](design.md#what-works-where) |
 | Make the structure of two databases equal | **Compare structure with…** | [Compare two databases](design.md#compare-two-databases-and-make-them-equal) |
 | Draw the tables and their relations | **Show diagram** | [Show a diagram](data-model.md#show-a-diagram-of-all-tables) |
@@ -191,12 +193,12 @@ SELECT * EXCLUDE (email) FROM customers;
 
 ### Work with lists and structures
 
-A column can hold a list, a structure or a map. `unnest` makes a row for each element.
+A column can hold a list, a structure or a map. `unnest` makes a row for each element, and `generate_subscripts` numbers these rows.
 
 ```sql
 CREATE TABLE people (id INTEGER, address STRUCT(city VARCHAR, zip INTEGER), tags VARCHAR[]);
 INSERT INTO people VALUES (1, {'city': 'York', 'zip': 12}, ['red', 'blue']);
-SELECT id, address['city'] AS city, unnest(tags) AS tag FROM people;
+SELECT id, address['city'] AS city, unnest(tags) AS tag, generate_subscripts(tags, 1) AS place FROM people;
 SELECT list_transform([1, 2, 3], x -> x * 2) AS doubled;
 ```
 
@@ -221,6 +223,38 @@ SELECT day FROM days;
 SELECT to_timestamp(p['x']) AS at, p['y'] AS temperature
 FROM (SELECT unnest(points) AS p
     FROM (SELECT lttb(epoch(at), temperature, 100) AS points FROM readings WHERE store_id = 1) line) few;
+```
+
+### Rate the matches of a word search your own way
+
+This searches only the titles. `conjunctive := false` accepts rows with any of the words. The first statement creates the index, like **Search words…** does.
+
+```sql
+PRAGMA create_fts_index('products', 'id', 'title', 'category', overwrite = 1);
+SELECT title, score
+FROM (
+    SELECT title, fts_main_products.match_bm25(id, 'green tea', fields := 'title', conjunctive := false, k := 1.2, b := 0.3) AS score
+    FROM products) found
+WHERE score IS NOT NULL
+ORDER BY score DESC;
+```
+
+You can leave out every value with `:=`.
+
+| Value | What it changes |
+| --- | --- |
+| `fields` | The columns to search, with commas between them. They must be in the index. |
+| `conjunctive` | `true` finds rows with all words, `false` rows with any of them. |
+| `k` | How much a word counts that occurs several times in a row. The usual value is 1.2. With 0, it counts once. |
+| `b` | How much a long text lowers the score, from 0 to 1. The usual value is 0.75. With 0, the length does not matter. |
+
+### Keep the largest values of each group in one row
+
+A number after the value makes `max` and `min` return a list. Square brackets take a part of a list or a text.
+
+```sql
+SELECT category, max(price, 3) AS dearest, max(price, 3)[1] AS first, min(title)[1:10] AS title
+FROM products GROUP BY category;
 ```
 
 ### Calculate with places and shapes
@@ -283,6 +317,7 @@ An editor sends the text to the server unchanged. Therefore you can use every st
 | Open one ReactiveDB file in two programs at once | [Share it](sharing.md), and use it from the other program through the connection. |
 | Triggers, cascading deletes, calculated columns, comments, materialized views and types with fixed values in a ReactiveDB database | For fixed values, add a check such as `state IN ('open', 'done')`. Instead of a materialized view, [store the rows of a query](queries.md#save-rows-as-a-table) again when you need them. The other source types have some of these. |
 | Add indexes, functions or sequences to an attached ReactiveDB database | Open that database itself. |
+| Add an index to a ReactiveDB table for another calculation, or for a condition such as `price > 10` | See [what an index can have](design.md#indexes-for-changed-text-or-for-some-rows). Store the calculated value in a column of its own, and add an index to that column. |
 | Use two attached databases in one transaction, or in an `INSERT` that reads one and fills the other | Run the query, and [copy its rows](moving-data.md#copy-a-table-or-result-to-another-source) with **Copy to…**. |
 | Fill a table with an `INSERT` that reads files, such as `read_csv` | [Import](moving-data.md#import-a-file-into-a-new-table) the file, or use `COPY`. |
 | Change the rows of combined sources, files or views | Change them in their own source, or [import](moving-data.md#import-a-file-into-a-new-table) the file. |
@@ -290,7 +325,7 @@ An editor sends the text to the server unchanged. Therefore you can use every st
 | Read or write Shapefile and GeoPackage files | Convert them to JSON, CSV or Parquet with another program. `st_geomfromgeojson`, `st_geomfromtext` and `st_geomfromwkb` read the shapes. |
 | Read encrypted Parquet or ORC files, and workbooks with a password | Save them without encryption first. |
 | Keep two databases equal all the time | Run **Compare data…** when you need it, or use the replication of your server. |
-| Limit the memory or the processors of a query | Stop a query with <kbd>Esc</kbd>. [Settings](administration.md#change-settings) limit the rows that a query collects. |
+| Limit the memory or the processors of a query | Stop a query with <kbd>Esc</kbd>. [Settings](administration.md#change-settings) limit the rows that a query collects. **Show database settings** has limits for recursive queries. |
 
 ## What only .NET programs use
 

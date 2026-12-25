@@ -222,10 +222,16 @@ These tasks keep every row and add columns. Choose the numbers in **Numbers in**
 **Search texts** finds rows by words. The best matches come first, and the words stand in square brackets.
 
 1. Enter `honey` in **Words to find**.
-2. Choose **products** in **Table**, and check the columns in **Search in**.
+2. Choose **products** in **Table**, and select the columns in **Search in**.
 3. The first search in a table of a ReactiveDB database needs an index. Select **Create the search index**. It stays current when rows change.
 
-Select **Index these columns** when you search in other columns later. Data files, read-only databases, tables without a key of one column and the other databases are searched without an index.
+To search for several words, enter them with a space between them. **Find rows with** decides whether a row needs **all words** or **any of the words**.
+
+![The search for green or honey in the products, with the best match first](images/search-texts.png)
+
+The index covers the columns that were selected when you created it. You can search in some or in all of them. When you select another column, the task offers **Replace the search index**. The new index does not ignore any words. To keep such options, change the index with [Word search index…](design.md#search-a-text-for-words) instead.
+
+Data files, read-only databases, tables without a key of one column and the other databases are searched without an index.
 
 **Take a pattern out of texts** gets the first email address, number, web address, date or word with capital letters out of a longer text. Choose **My own pattern** in **Take out** to enter a regular expression.
 

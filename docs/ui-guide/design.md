@@ -127,9 +127,29 @@ The button **Add** at the top has the same commands. In windows with a list of c
 Some sources ask for more:
 
 - A reference also has **When the other row is deleted** and **When the values there change**. Choose whether to refuse that, to change or delete the rows here too, or to clear the values. ReactiveDB databases always refuse it.
-- An index can have **Columns and expressions**, such as `lower(name), created_at DESC`, **Only rows where** with a condition, and a **Kind**, such as **Words in long texts (full text)**.
+- An index can have **Columns and expressions**, such as `lower(name), created_at DESC`, **Only rows where** with a condition, and a **Kind**, such as **Words in long texts (full text)**. ReactiveDB databases accept fewer of them. See the next section.
 
 To add only an index or a trigger, right-click the table, and select **Design** > **New index…** or **New trigger…**. These run as soon as you confirm the steps.
+
+### Indexes for changed text or for some rows
+
+An index usually contains the values of columns. In a ReactiveDB database, it can also contain a changed text, or only some of the rows.
+
+| Field | What a ReactiveDB database accepts | Example |
+| --- | --- | --- |
+| **Columns and expressions** | Columns, and `lower`, `upper`, `trim`, `ltrim` or `rtrim` of a text column, with commas between them. A direction such as `DESC` is not possible. | `lower(email), city` |
+| **Only rows where** | One column that `IS NULL`, that `IS NOT NULL`, or that equals a whole number. A number needs a column of the type `INTEGER` or `BIGINT`. | `closed IS NULL` |
+
+![The window that adds an index with lower(email) and city for the customers who have a date in joined](images/index-of-changed-text.png)
+
+Two cases where this helps:
+
+- **People write names in different ways.** With an index on `lower(email)`, a query with the condition `lower(email) = 'ann@example.org'` finds the row without reading the whole table. Select **Each combination of values can occur only once** to forbid the same address in other letters.
+- **A rule applies only to some rows.** An index on `customer_id` with **Each combination of values can occur only once** and the condition `closed IS NULL` allows only one open order for each customer, and any number of closed ones.
+
+These indexes stay when you change the structure of a table, rename it, or [save the database as a folder](moving-data.md#save-a-reactivedb-database-as-a-folder). **Compare structure with…** compares them too.
+
+When you copy a table to SQLite or PostgreSQL, its indexes go with it. MySQL, MariaDB and SQL Server get only those that they can have, and a message names the others. SQLite changes only the letters A to Z in `lower` and `upper`. All other sources also change letters such as Ä.
 
 ## Review the steps
 
@@ -198,13 +218,16 @@ A page opens with the rows that have both words, best matches first. The column 
 
 Write **OR** and **NOT** in capital letters.
 
-The table needs a primary key with one column and at least one text column. Four options change what counts as a match:
+The table needs a primary key with one column and at least one text column. These options change what counts as a match:
 
 - **Find other forms of English words:** A search for `run` also finds `runs` and `running`.
 - **Ignore these words:** Frequent words that say little about a row, such as `the a and of`.
+- **Ignore the words of a table:** Takes these words from a table. You see this choice when the database has a table with only one column, and this column holds text. Each row must have one word. The name of the table can only have the letters A to Z, digits and underscores. When you change the words later, change the index again.
 - **Capital letters matter** and **Accents matter:** Make the search stricter.
 
 The index follows every change of the rows.
+
+The guided task [Search texts](questions-and-guided-tasks.md#work-with-texts-and-documents) lets you choose the columns for each search, and shows the words in the found text. To change how matches are rated, [write the search as SQL](capabilities.md#rate-the-matches-of-a-word-search-your-own-way).
 
 To change the columns, right-click the table, and select **Design** > **Word search index…**. Choose all columns and options again, because the database does not tell the present ones. To remove the index, select **Delete the index** there, and then **Change index**.
 
