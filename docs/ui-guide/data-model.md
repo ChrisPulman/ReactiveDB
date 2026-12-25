@@ -57,6 +57,8 @@ To see more, right-click a table in the diagram and select **Add related tables*
 
 When you select a table, its lines and the tables that are related to it stand out.
 
+The menu of a table also has commands for the database, such as **Rename…** and **Delete table…**. The diagram stays open and reads the tables again.
+
 **Keys only** hides all columns that do not belong to a key or relation. Use it for large diagrams.
 
 **Arrange** places the tables automatically again and forgets the places that you gave them.

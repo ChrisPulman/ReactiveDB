@@ -120,6 +120,8 @@ You can also write `:name`, `@name` or `?`. Each `?` is a parameter of its own.
 
 Press <kbd>Esc</kbd>, or select **Cancel**. You can keep working in other tabs while a query runs.
 
+A script that you start right after you chose a schema waits until the source uses that schema. You can stop it in the same way before it starts. It then changes nothing.
+
 ## Show more rows
 
 A query shows the first 1,000 rows. This keeps the application fast, even for tables with millions of rows.
@@ -199,7 +201,7 @@ Use a transaction when changes belong together, or when you want to check them b
 2. Look at the result in the same editor, for example with `SELECT title, price FROM products WHERE category = 'Food';`. Select this text and press <kbd>F5</kbd>.
 3. Select **Commit** above the results to keep the changes, or **Roll back** to undo them.
 
-The strip with both buttons is visible as long as the transaction is open. If you close the tab before, the application asks, because closing undoes the changes.
+The strip with both buttons is visible as long as the transaction is open. If you close the tab before, the application asks, because closing undoes the changes. It also asks when you close a tab whose script still changes data, because closing stops the script.
 
 If a statement fails inside a PostgreSQL transaction, the server accepts nothing but its end. **Commit** is then hidden, and **Roll back** undoes the changes. In a ReactiveDB database, a failure undoes the transaction at once, and the line below the results says so.
 
@@ -211,7 +213,7 @@ You can also write `COMMIT;` or `ROLLBACK;` at the end of the script.
 
 A list above the editor shows the schema in which names are searched. It is visible when the source has more than one schema. The databases of a MySQL or MariaDB server count as schemas here.
 
-Choose a schema to write names without their schema. The choice applies only to this editor. It also follows statements such as `USE` or `SET search_path`.
+Choose a schema to write names without their schema. The choice applies only to this editor. It also follows statements such as `USE` or `SET search_path`. If you choose a schema while a script runs, it applies as soon as the script has ended.
 
 SQLite, SQL Server and data files do not have this list.
 
@@ -331,7 +333,7 @@ To see the details of a table, run `DESCRIBE products;`. On servers and in SQLit
 1. Run a query in a ReactiveDB database.
 2. Turn on **Live** above the editor.
 
-The query runs again after every change to the database, for example from another tab. Turn **Live** off to stop. Only scripts that read data run again, with up to 10,000 rows. SQLite, servers and data files do not have this switch.
+The query runs again after every change to the database, for example from another tab. Turn **Live** off to stop. You can run another script at any time, also while the query runs again. Only scripts that read data run again, with up to 10,000 rows. SQLite, servers and data files do not have this switch.
 
 ## Query files
 

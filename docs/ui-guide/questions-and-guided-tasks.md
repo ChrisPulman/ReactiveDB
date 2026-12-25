@@ -161,7 +161,7 @@ Use this when you know a name or a number, but not the table that contains it.
 
 **Oslo was found in 2 of 6 tables.** appears above the list of these tables. Under each name are the columns with the value, and beside it the number of rows. The rows of the first table are shown. Select another table to see its rows, and **Open in editor** to continue with them.
 
-The search reads every column of every table, so it takes longer in a large database. Press <kbd>Esc</kbd> or select **Cancel** to stop it.
+The search reads every column of every table, so it takes longer in a large database. You can select a table while the search still runs. Press <kbd>Esc</kbd> or select **Cancel** to stop it. To look for something else, enter it and press <kbd>Enter</kbd>. The running search then stops, and the new one starts.
 
 ## Choose a guided task
 

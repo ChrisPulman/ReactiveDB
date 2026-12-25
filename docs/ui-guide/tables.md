@@ -209,6 +209,8 @@ The buttons below the rows appear with the first change:
 
 To return only some rows to their stored values, select them and choose **Discard changes of these rows** in the menu.
 
+A change of many rows, such as a long paste, first has to read these rows. Until it ends, a message asks you to wait with other changes. You can press <kbd>Ctrl</kbd>+<kbd>S</kbd> at once: everything is saved as soon as the rows were read. To give this change up, press <kbd>Ctrl</kbd>+<kbd>Z</kbd> in the table.
+
 If a value cannot be stored, it is marked in red. Go to it, or rest the pointer on it, to read what to correct, such as **'name' needs a value.** The button **1 row to correct** goes to the first such value.
 
 If you close a page with changes, you are asked whether to save them. To stop a save that takes too long, for example because somebody else is changing the same row, select **Cancel** at the lower right. Nothing is stored then, and your changes stay on the page.
