@@ -13,6 +13,8 @@ if (!await Smoke.IntegerWindowChecks.VerifyAsync().ConfigureAwait(false))
     return 1;
 }
 
+await Smoke.CompoundMutationChecks.VerifyAsync().ConfigureAwait(false);
+
 await Smoke.WideRoundingChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.OrderedDistinctChecks.VerifyAsync().ConfigureAwait(false);
