@@ -19,6 +19,14 @@ full suite also passed at `DOTNET_PROCESSOR_COUNT=6` with 18,668 tests per
 target and complete measured line and branch coverage. Other SQL matchers
 retain their timeouts. Repeat these checks on the release platforms.
 
+**R14 VALUES ingestion, 25 December 2026.** Plain unsigned integer fields
+and single-quoted payloads followed by a field boundary bypass the regular
+expression matcher. Escaped quotes, newline concatenation and arithmetic
+retain the general grammar. On Windows x64 the process-kill drill passed
+40 rounds with seed 326 on each of .NET 10 and .NET 11. It verified every
+acknowledged result and published file. The Intel macOS runner that reported
+the original timeout still needs to confirm the fix.
+
 **R14 [operator row limits](BufferLimits.md), 24 December 2026.** The integration
 branch applies per-operator row limits to compact and general set keys, bounded
 DISTINCT ON pages, retained equality join rows and pooled percentage pages.
