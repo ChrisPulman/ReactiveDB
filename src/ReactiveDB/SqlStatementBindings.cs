@@ -105,7 +105,8 @@ internal sealed partial class SqlStatementBindings
         const string suffix = ".MATCH_BM25";
         if (service.Search is { } scope && name.StartsWith(prefix, StringComparison.Ordinal) && name.EndsWith(suffix, StringComparison.Ordinal))
         {
-            if (args.Count != 2)
+            const int required = 2;
+            if (args.Count is not (required or SqlFtsSearch.OptionArity))
             {
                 throw new FormatException("match_bm25 requires a document key and a search query.");
             }
@@ -115,7 +116,7 @@ internal sealed partial class SqlStatementBindings
                 throw new InvalidOperationException("No full-text index exists for the specified table.");
             }
 
-            var search = new SqlFtsSearch(table);
+            var search = SqlFtsSearch.Create(table, args);
             return SqlDeclaredReader<T>.Bind(row => search.Match(args[0](row), args[1](row), scope.Token), "DOUBLE");
         }
 

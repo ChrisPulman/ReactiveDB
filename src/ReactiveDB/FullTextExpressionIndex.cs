@@ -13,6 +13,9 @@ internal sealed class FullTextExpressionIndex
     /// <summary>Positional relevance index.</summary>
     private readonly Bm25PostingIndex _index;
 
+    /// <summary>One complete field projection per immutable index version.</summary>
+    private Tuple<string[], FullTextExpressionIndex>? _projection;
+
     /// <summary>Initializes a new instance of the <see cref="FullTextExpressionIndex"/> class.</summary>
     /// <param name="documents">Unique document keys and source text.</param>
     /// <param name="tokenizer">Shared analysis configuration.</param>
@@ -33,6 +36,25 @@ internal sealed class FullTextExpressionIndex
     {
         _tokenizer = tokenizer;
         _index = index;
+    }
+
+    /// <summary>Reuses a matching field projection or publishes a fully built replacement.</summary>
+    /// <param name="table">Source snapshot.</param>
+    /// <param name="selection">Validated subset in index order.</param>
+    /// <param name="token">Build cancellation.</param>
+    /// <returns>Immutable index over only the selected text.</returns>
+    internal FullTextExpressionIndex Project(SqlTable table, SqlFtsDefinition selection, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var cached = Volatile.Read(ref _projection);
+        if (cached is not null && cached.Item1.AsSpan().SequenceEqual(selection.Fields))
+        {
+            return cached.Item2;
+        }
+
+        var index = selection.Build(table, token);
+        Volatile.Write(ref _projection, Tuple.Create(selection.Fields, index));
+        return index;
     }
 
     /// <summary>Creates a new index by analyzing only added or replaced document text.</summary>

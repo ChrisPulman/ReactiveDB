@@ -10,8 +10,12 @@ namespace ReactiveDB;
 /// <param name="Table">Target table identifier.</param>
 /// <param name="Definition">Index definition, or null for removal.</param>
 /// <param name="Overwrite">Whether to replace an existing index.</param>
-internal sealed record SqlFtsCommand(string Table, SqlFtsDefinition? Definition, bool Overwrite)
+/// <param name="StopwordTable">Optional relation to snapshot at index creation.</param>
+internal sealed record SqlFtsCommand(string Table, SqlFtsDefinition? Definition, bool Overwrite, string? StopwordTable = null)
 {
+    /// <summary>Inline stopword option name.</summary>
+    private const string InlineWords = "stopwords";
+
     /// <summary>Recognizes full-text pragma prefixes.</summary>
     private static readonly Regex Probe = new(
         @"\A\s*PRAGMA\s+(?:create_fts_index|drop_fts_index)\b",
@@ -88,7 +92,18 @@ internal sealed record SqlFtsCommand(string Table, SqlFtsDefinition? Definition,
         }
 
         var definition = CreateDefinition(key, fields, options);
-        return new(table, definition, options.TryGetValue("overwrite", out var overwrite) && ReadBoolean(overwrite));
+        string? source = null;
+        if (options.TryGetValue("stopwords_table", out var relation))
+        {
+            if (options.ContainsKey(InlineWords))
+            {
+                throw new FormatException("Specify either stopwords or stopwords_table.");
+            }
+
+            source = ReadIdentifier(relation, false);
+        }
+
+        return new(table, definition, options.TryGetValue("overwrite", out var overwrite) && ReadBoolean(overwrite), source);
     }
 
     /// <summary>Constructs the definition from validated fields and option values.</summary>
@@ -102,7 +117,7 @@ internal sealed record SqlFtsCommand(string Table, SqlFtsDefinition? Definition,
         var lowerEnabled = !options.TryGetValue("lower", out var lower) || ReadBoolean(lower);
         var stripEnabled = !options.TryGetValue("strip_accents", out var strip) || ReadBoolean(strip);
         var porter = options.TryGetValue("stemmer", out var stemmer) && ReadStemmer(stemmer);
-        var stopwords = options.TryGetValue("stopwords", out var words) ? ReadStopwords(words) : null;
+        var stopwords = options.TryGetValue(InlineWords, out var words) ? ReadStopwords(words) : null;
         return new(key, fields.ToArray(), FullTextTokenizer.CurrentVersion, lowerEnabled, stripEnabled, porter, stopwords);
     }
 
@@ -123,7 +138,7 @@ internal sealed record SqlFtsCommand(string Table, SqlFtsDefinition? Definition,
 
         var name = argument[..equals].Trim().ToLowerInvariant();
         var value = argument[(equals + 1)..].Trim();
-        if (name is not ("overwrite" or "lower" or "strip_accents" or "stemmer" or "stopwords") || !options.TryAdd(name, value))
+        if (name is not ("overwrite" or "lower" or "strip_accents" or "stemmer" or InlineWords or "stopwords_table") || !options.TryAdd(name, value))
         {
             throw new FormatException("Invalid full-text index option.");
         }
