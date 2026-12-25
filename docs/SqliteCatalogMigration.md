@@ -159,11 +159,30 @@ For this reduction, the filter may combine `IS NOT NULL`, `NOT NULL`, `NOTNULL` 
 
 A single `IS NULL` or `IS NOT NULL` test on a non-key column is retained as a partial index instead. For example, `CREATE UNIQUE INDEX current_device ON readings(device) WHERE archived IS NULL` enforces uniqueness only for included rows with a complete key. Rows outside the filter and keys containing null are omitted from the destination index. The destination maintains membership when rows change, and preserves the predicate in index metadata, export and durable recovery. Index lookups are eligible only when recognized query conjuncts establish that matching rows satisfy the predicate; other queries can scan the table.
 
-A single equality test such as `WHERE active = 1` can also be retained when the SQLite column has INTEGER affinity and profiling gives it a `BIGINT` destination. The constant must be a signed decimal integer in the destination storage range. Native partial index definitions support a single equality test on an `INTEGER` or `BIGINT` column, with a signed decimal constant in that column's range. Grouped or compound retained predicates, alternate SQLite null-test spellings and computed terms such as `lower(sensor)` remain unsupported.
+A single equality test such as `WHERE active = 1` can also be retained when the SQLite column has INTEGER affinity and profiling gives it a `BIGINT` destination. The constant must be a signed decimal integer in the destination storage range. Native partial index definitions support a single equality test on an `INTEGER` or `BIGINT` column, with a signed decimal constant in that column's range. Grouped or compound retained predicates, alternate SQLite null-test spellings and general computed terms remain unsupported.
+
+### Text expression indexes
+
+A source index on `lower(label)`, `upper(label)`, `trim(label)`, `ltrim(label)` or `rtrim(label)` can be rebuilt when the operand has SQLite TEXT affinity and the imported column stores VARCHAR. A key can combine these calls with ordinary fields. The importer expects the standard SQLite functions and binary comparison of the result. An application-defined override is outside this contract. A column's inherited collation does not apply to its case conversion.
+
+The destination uses `SQLITE_LOWER` and `SQLITE_UPPER` to preserve ASCII-only conversion. For example, `SQLITE_LOWER('ÉCOLE')` returns `École`, while native `LOWER('ÉCOLE')` returns `école`. This distinction matters for uniqueness. Use the same function in a query to enable a lookup.
+
+```sql
+CREATE TABLE devices (site INTEGER, label VARCHAR, retired INTEGER);
+CREATE UNIQUE INDEX active_name ON devices (site, SQLITE_LOWER(label))
+    WHERE retired IS NULL;
+INSERT INTO devices VALUES (7, 'ÉCOLE', NULL);
+SELECT label FROM devices
+    WHERE site = 7 AND SQLITE_LOWER(label) = 'École' AND retired IS NULL;
+```
+
+The mapped functions `SQLITE_TRIM`, `SQLITE_LTRIM` and `SQLITE_RTRIM` remove only ASCII spaces from both ends, the left or the right. A nonbreaking space remains significant. Native `TRIM`, `LTRIM` and `RTRIM` strip Unicode space separators by default. Index terms accept one column argument. Calls with a second argument specifying a custom set of characters remain unsupported as index terms.
+
+Native indexes also accept `LOWER`, `UPPER`, `TRIM`, `LTRIM` and `RTRIM` on text. A direct equality to a quoted string can probe a transformed key when every other key term is constrained and the predicate establishes index membership. A plain label equality cannot use the transformed term. Null components stay outside the index. Updates, deletes, checkpoints, schema changes and database exports retain the transformation. Unsupported operations such as nested functions or arithmetic remain outside this translation. Inspection checks the declaration. The final storage check occurs during import, where `Supported` skips incompatible keys and `RequireAll` rejects them before publication.
 
 Use `RequireAll` directly when no preview is needed. It checks the selected explicit indexes in the same catalog pass as table selection and throws `NotSupportedException` before profiling rows if a definition is unsupported. An equality guard also requires a compatible profiled destination type; if that check fails, `RequireAll` fails before publication. This protects against silently dropping a partial unique index. The default `Supported` mode skips unsupported definitions, including equality guards whose profiled destination is incompatible. Neither mode guarantees identical source ordering, constraint translation or support for every SQLite feature.
 
-After loading rows, the importer rebuilds supported explicit secondary indexes on the selected tables before publishing them. Simple column lists, including unique indexes, are recognized. Each indexed column must use `BINARY` collation, either inherited from its declaration or specified by the index. `ASC` and `DESC` are accepted in the source definition, but direction is not retained as an index ordering guarantee. Automatic indexes, expression indexes, other partial indexes and indexes with nonbinary collations are omitted by default. Review source column collations and the resulting indexes before relying on their semantics.
+After loading rows, the importer rebuilds supported explicit secondary indexes on the selected tables before publishing them. Simple column lists, including unique indexes, are recognized. Each indexed column must use `BINARY` collation, either inherited from its declaration or specified by the index. `ASC` and `DESC` are accepted in the source definition, but direction is not retained as an index ordering guarantee. Automatic indexes, unsupported expression indexes, other partial indexes and indexes with nonbinary collations are omitted by default. Review source column collations and the resulting indexes before relying on their semantics.
 
 The importer parses supported defaults and index definitions and constructs destination metadata. It does not execute arbitrary source schema SQL. By default unsupported defaults and indexes are skipped, so their absence is not proof that the source did not declare them. Index build errors or name collisions fail the import before publication. Tables, data and rebuilt indexes publish together in the same atomic transaction.
 

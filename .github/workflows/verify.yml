@@ -188,6 +188,12 @@ jobs:
         run: dotnet run --no-build --project tests/ReactiveDB.Sqlite.IntegrationTests -c Release -f ${{ matrix.framework }}
       - name: Run TUnit and check library coverage
         run: dotnet run --no-build --project tests/ReactiveDB.Tests -c Release -f ${{ matrix.framework }} -- --coverage --coverage-output-format cobertura --coverage-output coverage.xml
+      - name: Test the desktop application
+        run: dotnet run --no-build --project tests/ReactiveDB.UI.Tests -c Release -f ${{ matrix.framework }}
+      # The SQL Server client reports trimming warnings that this repository cannot correct.
+      - name: Publish the desktop application with Native AOT
+        if: inputs.releaseVersion == '' && matrix.framework == 'net11.0'
+        run: dotnet publish apps/ReactiveDB.UI -c Release -f "$TFM" --use-current-runtime -o ui-publish
       - name: Check coverage verifier rejection cases
         run: dotnet run --file scripts/TestCoverageGate.cs
       - name: Check optional library dependencies and package metadata

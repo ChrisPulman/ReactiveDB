@@ -51,6 +51,7 @@ internal static class SqliteIndexChecks
             && rows[0] is [1L, second, "v2"]
             && rows[1] is [1L, 1L, "v1"]
             && rows[2] is [second, 1L, "v1"]
+            && await VerifyTextKeysAsync().ConfigureAwait(false)
             && await VerifyGeneratedColumnsAsync().ConfigureAwait(false);
     }
 
@@ -174,14 +175,24 @@ internal static class SqliteIndexChecks
     {
         await using var stream = new MemoryStream(ReactiveDB.Tests.SqliteExpressionFixture.Data(), false);
         await using var snapshot = await SqliteSnapshot.OpenAsync(stream, true, CancellationToken.None).ConfigureAwait(false);
-        var row = await snapshot.SeekNamedIndexAsync("idx_expression", ["two"], CancellationToken.None)
+        const string field = "value";
+        const string expected = "two";
+        var row = await snapshot.SeekNamedIndexAsync("idx_expression", [expected], CancellationToken.None)
             .SingleAsync(CancellationToken.None).ConfigureAwait(false);
         var database = new Database();
         var token = CancellationToken.None;
-        _ = await SqliteMigration.ImportTablesAsync(database, snapshot, ["partials"], 1, SqliteIndexImportMode.RequireAll, token).ConfigureAwait(false);
+        _ = await SqliteMigration.ImportTablesAsync(database, snapshot, ["partials", "expressions"], 1, SqliteIndexImportMode.RequireAll, token).ConfigureAwait(false);
         _ = await database.ExecuteSqlAsync("INSERT INTO partials VALUES ('device', 0), ('device', 1)", token).ConfigureAwait(false);
         const string active = "SELECT value FROM partials WHERE value = 'device' AND flag = 1";
-        return row["value"] is "two" && await database.Current.QuerySql(active, token).CountAsync(token).ConfigureAwait(false) == 1;
+        _ = await database.ExecuteSqlAsync("CREATE INDEX spaced ON expressions(SQLITE_TRIM(value))", token).ConfigureAwait(false);
+        const string trimmed = "SELECT value FROM expressions WHERE SQLITE_TRIM(value) = 'two'";
+        var original = await database.Current.QuerySql(trimmed, token).SingleAsync(token).ConfigureAwait(false);
+        const string folded = "SELECT value FROM expressions WHERE SQLITE_LOWER(value) = 'two'";
+        const string insert = "INSERT INTO expressions VALUES ('TWO') ON CONFLICT DO NOTHING";
+        _ = await database.ExecuteSqlAsync(insert, token).ConfigureAwait(false);
+        var match = await database.Current.QuerySql(folded, token).SingleAsync(token).ConfigureAwait(false);
+        return original[field] is expected && row[field] is expected && match[field] is expected
+            && await database.Current.QuerySql(active, token).CountAsync(token).ConfigureAwait(false) == 1;
     }
 
     /// <summary>Follows signed and composite locators to logical rows from a trimmed executable.</summary>
@@ -275,5 +286,27 @@ internal static class SqliteIndexChecks
         const long secondId = 2L;
         return row["id"] is secondId && row["raw"] is null && row[DoubledColumn] is null
             && row["tag"] is "xy" && row["stamp"] is "XY:2" && row[TotalColumn] is null;
+    }
+
+    /// <summary>Reads a SQLite expression index and virtual text and binary keys under Native AOT.</summary>
+    /// <returns>Whether lookup, scalar offsets and byte slicing agree with SQLite.</returns>
+    /// <remarks>Microsoft.Data.Sqlite 11.0.1, 512-byte pages. The row contains label '-A😀猫-' and packet X'00ABFF'.
+    /// The index on substr(trim(replace(label,'-',' ')),2,2),id mirrors the tag column.
+    /// Other virtual columns use instr(label,'猫') and hex(substr(packet,-2)).</remarks>
+    private static async Task<bool> VerifyTextKeysAsync()
+    {
+        const string encoded =
+            "G/8FQB4Hbkw9m3jR0OgXPF9r+v4GiDbqbgNUYVgBqmpA0rHVHV8j40RUy3mA+Z+rVcxTN4ECCkx+LWovmtoFElEkcR5LaAlAz1NjcPGFrHV4bIlxeXFm+0x7oJsRFCKMag04nMULKsAJAAAI+Qdz0Ho9BCgGiM0At19VMqmSPFdZgySGcsQ7dZhDGJtME+EGPT+n8QdbyVNl3wOUPokm5nDVsJqWX2nLmEYvgnK9vWaeE5lSSV7u2chmYdUoWtjEmpyGv732O0CZus3p9NTKKS70HFtIxKL1Mz0ymR9vrPIcPbasFyfMIPvo8NTZPgi0WzLsi2iXh/DF1vrVtIRk3Wj2TNuEAJEP0scJT2LipBpvjn2/9TTsa/K+HxD5Bz5OAWAwBZwFn08KAA==";
+        const long position = 4;
+        const string tag = "😀猫";
+        await using var image = new MemoryStream(Convert.FromBase64String(encoded));
+        await using var decoder = new BrotliStream(image, CompressionMode.Decompress);
+        await using var stream = new MemoryStream();
+        await decoder.CopyToAsync(stream, CancellationToken.None).ConfigureAwait(false);
+        stream.Position = 0;
+        await using var source = await SqliteSnapshot.OpenAsync(stream, true, CancellationToken.None).ConfigureAwait(false);
+        var row = await source.SeekNamedIndexAsync("tags", [tag, 1L], CancellationToken.None)
+            .SingleAsync(CancellationToken.None).ConfigureAwait(false);
+        return row["tag"] is tag && row["pos"] is position && row["code"] is "ABFF";
     }
 }

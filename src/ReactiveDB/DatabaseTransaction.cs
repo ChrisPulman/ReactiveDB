@@ -616,7 +616,10 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         }
 
         token.ThrowIfCancellationRequested();
-        ((SqlTable)Writable(command.Table)).SetFullText(command.Definition, token);
+        var definition = command.StopwordTable is { } source
+            ? command.Definition! with { Stopwords = FullTextStopwords.Capture(Parent(source), token) }
+            : command.Definition;
+        ((SqlTable)Writable(command.Table)).SetFullText(definition, token);
     }
 
     /// <summary>Opens a private copy on the first typed or SQL write.</summary>

@@ -10,7 +10,7 @@ namespace ReactiveDB;
 internal static class SqliteGeneratedMath
 {
     /// <summary>Maximum concatenated UTF-16 character count.</summary>
-    private const int MaximumTextLength = 1024 * 1024;
+    internal const int MaximumTextLength = 1024 * 1024;
 
     /// <summary>Converts real operands to saturated SQLite integers for remainder and bitwise operations.</summary>
     /// <param name="value">Real operand.</param>

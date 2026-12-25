@@ -13,6 +13,9 @@ internal sealed partial class SqlVectorizedPlan
     /// <summary>Operations in dependency order, absent for direct scans.</summary>
     private List<Calculation>? _steps;
 
+    /// <summary>Number of fixed-point scratch slots required by this plan.</summary>
+    private int _fixedSlots;
+
     /// <summary>Enables instruction reuse only while binding aggregate inputs.</summary>
     private bool _reuseCalculations;
 
@@ -30,10 +33,11 @@ internal sealed partial class SqlVectorizedPlan
         int number => new(null, -1, -1, SqlVectorizedKind.Int32, 0, number),
         long number => new(null, -1, -1, SqlVectorizedKind.Int64, 0, number),
         double number => new(null, -1, -1, SqlVectorizedKind.Double, number),
+        decimal number => new(null, -1, -1, null, (double)number, Fixed: SqlFixedCalculation.Literal(number)),
         _ => new(null, -1, -1, null, SqlWideMath.ToDouble(value)),
     };
 
-    /// <summary>Leaves fixed-point arithmetic to the row engine unless promoted to DOUBLE.</summary>
+    /// <summary>Checks Boolean inputs before resolving integer or floating point promotion.</summary>
     /// <param name="left">Left calculation kind.</param>
     /// <param name="right">Right calculation kind.</param>
     /// <param name="operation">Binary operator.</param>
@@ -75,7 +79,7 @@ internal sealed partial class SqlVectorizedPlan
 
     /// <summary>Creates independent storage for each enumeration.</summary>
     /// <returns>Temporary storage or null for direct projections.</returns>
-    private SqlComputedBatch? CreateBatch() => _steps is null ? null : new(_steps, _outputs ?? [], _mode);
+    private SqlComputedBatch? CreateBatch() => _steps is null ? null : new(_steps, _outputs ?? [], _mode, _fixedSlots);
 
     /// <summary>Checks a projection and records its final operation.</summary>
     /// <typeparam name="T">Source row.</typeparam>
@@ -90,14 +94,15 @@ internal sealed partial class SqlVectorizedPlan
             return true;
         }
 
-        if (reader.Target is not SqlBinaryReader<T> expression)
+        var declared = reader.Target as SqlDeclaredReader<T>;
+        if ((declared?.Arithmetic ?? reader.Target as SqlBinaryReader<T>) is not { } expression)
         {
             return false;
         }
 
         _steps ??= [];
         _outputs ??= new int[count];
-        var result = BindCalculation(expression, 0);
+        var result = BindCalculation(expression, 0, declared is not null);
         _outputs[index] = result + 1;
         return result >= 0;
     }
@@ -106,8 +111,9 @@ internal sealed partial class SqlVectorizedPlan
     /// <typeparam name="T">Source row.</typeparam>
     /// <param name="expression">Bound arithmetic expression.</param>
     /// <param name="depth">Current tree depth.</param>
+    /// <param name="declared">Whether the fixed-point binder retained the original binary operation.</param>
     /// <returns>Step index or minus one to retain scalar execution.</returns>
-    private int BindCalculation<T>(SqlBinaryReader<T> expression, int depth)
+    private int BindCalculation<T>(SqlBinaryReader<T> expression, int depth, bool declared = false)
     {
         if (depth >= MaximumSteps || (expression.Operation is not ("+" or "-" or "*" or "/") && !IsQuotient(expression.Operation)))
         {
@@ -127,7 +133,37 @@ internal sealed partial class SqlVectorizedPlan
         }
 
         var kind = Promote(_steps![left].Kind, _steps[right].Kind, expression.Operation);
-        return kind is null ? -1 : AddStep(new(expression.Operation, left, right, kind, 0));
+        return kind is null
+            ? BindFixed(expression.Operation, left, right, declared)
+            : AddStep(new(expression.Operation, left, right, kind, 0));
+    }
+
+    /// <summary>Binds declared arithmetic only when the result can be represented exactly.</summary>
+    /// <param name="operation">Operator token.</param>
+    /// <param name="left">Left instruction.</param>
+    /// <param name="right">Right instruction.</param>
+    /// <param name="declared">Whether the binder verified the fixed-point operands.</param>
+    /// <returns>Instruction index or minus one to use the row evaluator.</returns>
+    private int BindFixed(string operation, int left, int right, bool declared)
+    {
+        if (!declared)
+        {
+            return -1;
+        }
+
+        if (operation == "//")
+        {
+            return AddStep(new(operation, left, right, SqlVectorizedKind.Double, 0));
+        }
+
+        var shape = SqlFixedCalculation.Bind(_steps![left], _steps[right], operation, _fixedSlots);
+        if (shape is null)
+        {
+            return -1;
+        }
+
+        _fixedSlots++;
+        return AddStep(new(operation, left, right, null, 0, Fixed: shape));
     }
 
     /// <summary>Resolves a child expression, a numeric literal or a verified stored selector.</summary>
@@ -137,6 +173,11 @@ internal sealed partial class SqlVectorizedPlan
     /// <returns>Step index or minus one for unsupported sources.</returns>
     private int BindInput<T>(Func<T, object?> reader, int depth)
     {
+        if (reader.Target is SqlDeclaredReader<T> { Arithmetic: { } arithmetic })
+        {
+            return BindCalculation(arithmetic, depth + 1, true);
+        }
+
         if (reader.Target is SqlBinaryReader<T> nested)
         {
             return BindCalculation(nested, depth + 1);
@@ -180,7 +221,7 @@ internal sealed partial class SqlVectorizedPlan
         {
             var candidate = _steps[index];
             if (candidate.Operation == step.Operation && candidate.Left == step.Left && candidate.Right == step.Right
-                && candidate.Kind == step.Kind && candidate.Integer == step.Integer
+                && candidate.Kind == step.Kind && candidate.Integer == step.Integer && candidate.Fixed == step.Fixed
                 && BitConverter.DoubleToInt64Bits(candidate.Literal) == BitConverter.DoubleToInt64Bits(step.Literal))
             {
                 return index;
@@ -194,8 +235,20 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="Operation">Operator or null for an input.</param>
     /// <param name="Left">Left operand or source slot, negative for literals.</param>
     /// <param name="Right">Right operand.</param>
-    /// <param name="Kind">Normalized numeric kind, or null for a decimal literal requiring DOUBLE promotion.</param>
+    /// <param name="Kind">Normalized numeric kind, or null for a fixed-point value.</param>
     /// <param name="Literal">Numeric constant converted once at bind time.</param>
     /// <param name="Integer">Exact integer literal value.</param>
-    internal readonly record struct Calculation(string? Operation, int Left, int Right, SqlVectorizedKind? Kind, double Literal, long Integer = 0);
+    /// <param name="Fixed">Optional exact decimal literal or computed layout.</param>
+    internal readonly record struct Calculation(
+        string? Operation,
+        int Left,
+        int Right,
+        SqlVectorizedKind? Kind,
+        double Literal,
+        long Integer = 0,
+        SqlFixedCalculation? Fixed = null)
+    {
+        /// <summary>Gets the comparison domain of the leading key word.</summary>
+        internal SqlVectorizedKind KeyKind => Kind ?? SqlVectorizedKind.Int64;
+    }
 }

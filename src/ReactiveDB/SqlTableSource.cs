@@ -55,8 +55,9 @@ internal static class SqlTableSource
     /// <summary>Resolves simple named columns before falling back to value inference.</summary>
     /// <param name="width">Visible column count.</param>
     /// <param name="source">Optional original table projection.</param>
+    /// <param name="describeView">Whether to bind computed fields for catalog inspection.</param>
     /// <returns>Declared types for direct references, including when the query has no rows.</returns>
-    internal static string?[] DeclaredTypes(int width, SqlOrigin? source)
+    internal static string?[] DeclaredTypes(int width, SqlOrigin? source, bool describeView = false)
     {
         var result = new string?[width];
         if (source is not { Layout: { } layout, Statement: { } statement })
@@ -83,6 +84,11 @@ internal static class SqlTableSource
             var input = alias.Success ? alias.Groups["input"].Value : expressions[index];
             if (!mapping.ContainsKey(input))
             {
+                if (describeView)
+                {
+                    result[index] = SqlViewTypes.Expression(input, mapping);
+                }
+
                 continue;
             }
 

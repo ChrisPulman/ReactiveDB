@@ -6,7 +6,7 @@ using BenchmarkDotNet.Attributes;
 
 namespace ReactiveDB.Benchmarks;
 
-/// <summary>Compares stored primary and computed DOUBLE secondary SQL sorting through row, scalar, and automatic vector execution.</summary>
+/// <summary>Compares stored primary and computed numeric secondary SQL sorting through row, scalar, and automatic vector execution.</summary>
 [MemoryDiagnoser]
 [System.Diagnostics.DebuggerDisplay("SQL computed secondary sorting")]
 public class SqlComputedSecondaryBenchmarks
@@ -23,11 +23,17 @@ public class SqlComputedSecondaryBenchmarks
     /// <summary>Bounded ordering using the same keys and an offset.</summary>
     private const string BoundedSort = $"{FullSort} LIMIT 128 OFFSET 64";
 
+    /// <summary>Fixed-point secondary ordering with adjacent readings beyond exact DOUBLE integer precision.</summary>
+    private const string ExactSort = "SELECT id, k, b * 0.01 AS calibrated FROM t ORDER BY k ASC NULLS LAST, calibrated DESC NULLS FIRST, id ASC";
+
+    /// <summary>Bounded fixed-point ordering with primary peers and an offset.</summary>
+    private const string ExactPage = $"{ExactSort} LIMIT 128 OFFSET 64";
+
     /// <summary>Database shared by each execution path.</summary>
     private Database _database = null!;
 
     /// <summary>Gets or sets the sorting query.</summary>
-    [Params(FullSort, BoundedSort)]
+    [Params(FullSort, BoundedSort, ExactSort, ExactPage)]
     public string Query { get; set; } = FullSort;
 
     /// <summary>Creates deterministic inputs and verifies complete ordered result equivalence.</summary>
@@ -37,12 +43,13 @@ public class SqlComputedSecondaryBenchmarks
     public async Task SetupAsync()
     {
         _database = new();
-        _ = await _database.ExecuteSqlAsync("CREATE TABLE t (id INTEGER, k INTEGER, d DOUBLE)", CancellationToken.None);
+        _ = await _database.ExecuteSqlAsync("CREATE TABLE t (id INTEGER, k INTEGER, d DOUBLE, b BIGINT)", CancellationToken.None);
         _ = await _database.ExecuteSqlAsync(
-            $"INSERT INTO t SELECT i, CASE WHEN i % 11 = 0 THEN NULL ELSE (i * 37) % 7 END, CASE WHEN i % 17 = 0 THEN NULL ELSE (i % 31) / 8.0 END FROM range({RowCount}) r(i)",
+            "INSERT INTO t SELECT i, CASE WHEN i % 11 = 0 THEN NULL ELSE (i * 37) % 7 END, CASE WHEN i % 17 = 0 THEN NULL ELSE (i % 31) / 8.0 END, "
+            + $"CASE WHEN i % 13 = 0 THEN NULL ELSE 9007199254740992 + (i * 37) % 8191 END FROM range({RowCount}) r(i)",
             CancellationToken.None);
         var expected = await ReadAsync(false, VectorExecution.Scalar);
-        if (expected.Length != (Query == FullSort ? RowCount : PageSize))
+        if (expected.Length != (Query is FullSort or ExactSort ? RowCount : PageSize))
         {
             throw new InvalidOperationException("Unexpected sorting benchmark result count.");
         }

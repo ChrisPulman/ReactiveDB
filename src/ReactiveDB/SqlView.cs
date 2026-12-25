@@ -24,6 +24,9 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
     /// <summary>Unfiltered wildcard source, resolved afresh in the caller's snapshot.</summary>
     private readonly string _source = All.Match(definition).Groups["source"].Value;
 
+    /// <summary>Published declarations for a standalone projection with no catalog dependencies.</summary>
+    private string?[]? _standaloneTypes;
+
     /// <summary>Gets the original query text without expanding dependencies.</summary>
     internal string Definition => definition;
 
@@ -145,7 +148,7 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
         return new(RecoveryContent.Text(entry[0]), columns, categories);
     }
 
-    /// <summary>Reports types for direct references to declared SQL columns.</summary>
+    /// <summary>Reports direct and statically declared projection types.</summary>
     /// <param name="resolve">Underlying relation lookup.</param>
     /// <returns>Declared types in view order or null for a computed source.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -176,6 +179,19 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
         writer.WriteEndArray();
     }
 
+    /// <summary>Caches only catalog-independent declarations and keeps the returned array private to the caller.</summary>
+    /// <returns>Standalone field types or null for unsupported definitions.</returns>
+    private string?[]? DescribeStandalone()
+    {
+        var standalone = SqlViewTypes.Standalone(definition, names.Length);
+        if (standalone is not null)
+        {
+            Volatile.Write(ref _standaloneTypes, (string?[])standalone.Clone());
+        }
+
+        return standalone;
+    }
+
     /// <summary>Walks owning catalog dependencies without binding or enumerating data.</summary>
     /// <param name="resolve">Owning relation lookup.</param>
     /// <param name="active">Current expansion path.</param>
@@ -190,8 +206,18 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
 
         try
         {
+            if (Volatile.Read(ref _standaloneTypes) is { } cached)
+            {
+                return (string?[])cached.Clone();
+            }
+
             var statement = SqlGrammar.Statement.Match(definition);
-            if (!statement.Success || statement.Groups["args"].Success || statement.Groups["right"].Success)
+            if (!statement.Success)
+            {
+                return DescribeStandalone();
+            }
+
+            if (statement.Groups["args"].Success || statement.Groups["right"].Success)
             {
                 return null;
             }
@@ -199,7 +225,7 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
             var source = resolve(statement.Groups["table"].Value);
             if (source is SqlTable table)
             {
-                return SqlTableSource.DeclaredTypes(names.Length, new(table.Layout, statement));
+                return SqlTableSource.DeclaredTypes(names.Length, new(table.Layout, statement), describeView: true);
             }
 
             return source is SqlView view && view.DeclaredTypes(resolve, active) is { } types

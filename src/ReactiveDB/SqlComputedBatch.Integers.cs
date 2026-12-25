@@ -43,6 +43,12 @@ internal sealed partial class SqlComputedBatch
     private ReadOnlySpan<double> Promote(int index, Span<double> output, bool occupied)
     {
         var values = _values.AsSpan(index * Capacity, output.Length);
+        if (_steps[index].Kind is null && _steps[index].Operation is not null)
+        {
+            var source = _decimals.AsSpan(_steps[index].Fixed!.Slot * Capacity, output.Length);
+            SqlComputedKernel.WidenDecimals(source, _valid.AsSpan(index * Words, Words), values);
+        }
+
         if (_steps[index].Kind is null or SqlVectorizedKind.Double)
         {
             return values;

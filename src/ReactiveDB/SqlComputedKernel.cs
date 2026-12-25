@@ -9,6 +9,20 @@ namespace ReactiveDB;
 /// <summary>Evaluates materialized double arithmetic with independent SIMD lanes.</summary>
 internal static class SqlComputedKernel
 {
+    /// <summary>Promotes valid decimals only. Pooled storage for null lanes can contain arbitrary bits.</summary>
+    /// <param name="source">Fixed-point result lanes.</param>
+    /// <param name="validity">One bit for each initialized result.</param>
+    /// <param name="destination">Floating-point operands, with zero placeholders for nulls.</param>
+    internal static void WidenDecimals(ReadOnlySpan<decimal> source, ReadOnlySpan<ulong> validity, Span<double> destination)
+    {
+        for (var lane = 0; lane < source.Length; lane++)
+        {
+            var word = validity[lane / VectorColumns.BitsPerWord];
+            var bit = 1UL << (lane % VectorColumns.BitsPerWord);
+            destination[lane] = (word & bit) == 0 ? 0D : (double)source[lane];
+        }
+    }
+
     /// <summary>Evaluates one bound binary operator over equally sized contiguous operands.</summary>
     /// <param name="left">Left operands.</param>
     /// <param name="right">Right operands.</param>

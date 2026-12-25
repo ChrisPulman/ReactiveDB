@@ -27,21 +27,21 @@ internal sealed partial class SqlInformation
 
             if (table.Layout.Positions.Length > 0)
             {
-                yield return IndexRecord(relation.Name, relation.Id, table, table.Layout.Positions, null, identity, (true, true, null));
+                yield return IndexRecord(relation.Name, relation.Id, Array.ConvertAll(table.Layout.Positions, position => table.Layout.Columns[position].Name), null, identity, (true, true, null));
                 identity++;
             }
 
             foreach (var index in table.Indexes)
             {
                 token.ThrowIfCancellationRequested();
-                yield return IndexRecord(relation.Name, relation.Id, table, index.Positions, index.Name, identity, (true, false, index.Guard));
+                yield return IndexRecord(relation.Name, relation.Id, index.Fields(table.Layout.Columns), index.Name, identity, (true, false, index.Guard));
                 identity++;
             }
 
             foreach (var index in table.Lookups)
             {
                 token.ThrowIfCancellationRequested();
-                yield return IndexRecord(relation.Name, relation.Id, table, index.Projection.Positions, index.Projection.Name, identity, (false, false, index.Projection.Guard));
+                yield return IndexRecord(relation.Name, relation.Id, index.Projection.Fields(table.Layout.Columns), index.Projection.Name, identity, (false, false, index.Projection.Guard));
                 identity++;
             }
         }
@@ -50,20 +50,13 @@ internal sealed partial class SqlInformation
     /// <summary>Projects an index using storage column order.</summary>
     /// <param name="name">Qualified table name.</param>
     /// <param name="tableId">Relation identifier.</param>
-    /// <param name="table">Captured table.</param>
-    /// <param name="positions">Indexed storage offsets.</param>
+    /// <param name="expressions">Canonical indexed fields in key order.</param>
     /// <param name="indexName">Declared index name.</param>
     /// <param name="identity">Index identifier.</param>
     /// <param name="flags">Uniqueness, primary key status and optional predicate.</param>
     /// <returns>Catalog record.</returns>
-    private object?[] IndexRecord(string name, int tableId, SqlTable table, int[] positions, string? indexName, int identity, (bool Unique, bool Primary, SqlIndexGuard? Guard) flags)
+    private object?[] IndexRecord(string name, int tableId, string[] expressions, string? indexName, int identity, (bool Unique, bool Primary, SqlIndexGuard? Guard) flags)
     {
-        var expressions = new string[positions.Length];
-        for (var index = 0; index < positions.Length; index++)
-        {
-            expressions[index] = table.Layout.Columns[positions[index]].Name;
-        }
-
         var (schema, relation) = SqlSchemaNames.Split(name);
         var expression = string.Join(", ", expressions);
         var sql = indexName is null

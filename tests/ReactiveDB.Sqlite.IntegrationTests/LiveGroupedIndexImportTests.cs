@@ -102,7 +102,7 @@ public sealed class LiveGroupedIndexImportTests
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task UnsupportedIndexesAreOmittedOrRejected() => WithFileAsync(
-        static command => command.CommandText = $"{CreateItems}CREATE INDEX ix_computed ON items(((lower(value))));INSERT INTO items VALUES (1,'One',1),(2,'Two',0);",
+        static command => command.CommandText = $"{CreateItems}CREATE INDEX ix_computed ON items(((length(value))));INSERT INTO items VALUES (1,'One',1),(2,'Two',0);",
         static async snapshot =>
         {
             var destination = new Database();

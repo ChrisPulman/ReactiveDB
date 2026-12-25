@@ -263,7 +263,11 @@ internal sealed class Bm25PostingIndex
                 matched++;
                 const double smoothing = 0.5;
                 var idf = Math.Log10(1 + ((DocumentCount - hits.Count + smoothing) / (hits.Count + smoothing)));
-                score += idf * frequency * (k1 + 1) / (frequency + (k1 * (1 - b + (b * entry.Value.Length / average))));
+                var length = 1 - b + (b * entry.Value.Length / average);
+                const double largeSaturation = 1e250;
+                score += k1 > largeSaturation
+                    ? idf * frequency * (1 + (1 / k1)) / ((frequency / k1) + length)
+                    : idf * frequency * (k1 + 1) / (frequency + (k1 * length));
             }
 
             if (matched > 0 && (!conjunctive || matched == frequencies.Count))

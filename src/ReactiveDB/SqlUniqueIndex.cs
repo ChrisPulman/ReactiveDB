@@ -32,9 +32,16 @@ internal sealed class SqlUniqueIndex
         }
 
         Name = name;
-        Names = ImmutableHashSet.CreateRange(StringComparer.OrdinalIgnoreCase, names);
+
         _positions = Array.ConvertAll(names, layout.Selectors.IndexOf);
-        if (Names.Count != names.Length || Array.IndexOf(_positions, -1) >= 0)
+        if (Array.IndexOf(_positions, -1) >= 0)
+        {
+            names = (string[])names.Clone();
+            Functions = SqlIndexText.Bind(names, layout, _positions);
+        }
+
+        Names = ImmutableHashSet.CreateRange(StringComparer.OrdinalIgnoreCase, names);
+        if (Names.Count != names.Length)
         {
             throw new FormatException("A key requires distinct, existing columns.");
         }
@@ -48,6 +55,7 @@ internal sealed class SqlUniqueIndex
     /// <param name="entries">Validated index.</param>
     private SqlUniqueIndex(SqlUniqueIndex source, ImmutableDictionary<object, object> entries)
     {
+        Functions = source.Functions;
         Guard = source.Guard;
         _guardPosition = source._guardPosition;
         Name = source.Name;
@@ -55,6 +63,9 @@ internal sealed class SqlUniqueIndex
         _positions = source._positions;
         Entries = entries;
     }
+
+    /// <summary>Gets the text operation per key component for expression indexes.</summary>
+    internal string?[]? Functions { get; }
 
     /// <summary>Gets the predicate restricting this projection.</summary>
     internal SqlIndexGuard? Guard { get; }
@@ -71,12 +82,27 @@ internal sealed class SqlUniqueIndex
     /// <summary>Gets the immutable owner of each populated key.</summary>
     internal ImmutableDictionary<object, object> Entries { get; }
 
+    /// <summary>Builds canonical key terms using the current column names.</summary>
+    /// <param name="columns">Layout at the time of rendering.</param>
+    /// <returns>Key fields in declaration order.</returns>
+    internal string[] Fields(SqlColumn[] columns)
+    {
+        var fields = new string[_positions.Length];
+        for (var ordinal = 0; ordinal < fields.Length; ordinal++)
+        {
+            var column = columns[_positions[ordinal]].Name;
+            fields[ordinal] = Functions?[ordinal] is { } function ? $"{function}({column})" : column;
+        }
+
+        return fields;
+    }
+
     /// <summary>Maps the same immutable entries to renamed columns.</summary>
     /// <param name="layout">New names in original storage order.</param>
     /// <returns>Rebound index.</returns>
     internal SqlUniqueIndex Rebind(SqlLayout layout)
     {
-        var names = Array.ConvertAll(_positions, position => layout.Columns[position].Name);
+        var names = Fields(layout.Columns);
         var guard = Guard is null ? null : Guard with { Column = layout.Columns[_guardPosition].Name };
         return new(new(names, layout, Name, guard), Entries);
     }
@@ -85,7 +111,7 @@ internal sealed class SqlUniqueIndex
     /// <param name="names">Requested columns.</param>
     /// <returns>Whether the target matches exactly.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal bool Matches(string[] names) => Guard is null && Names.Count == names.Length && Names.SetEquals(names);
+    internal bool Matches(string[] names) => Functions is null && Guard is null && Names.Count == names.Length && Names.SetEquals(names);
 
     /// <summary>Tests query eligibility before looking up candidates.</summary>
     /// <param name="terms">All recognized query conjuncts.</param>
@@ -104,13 +130,13 @@ internal sealed class SqlUniqueIndex
 
         if (_positions.Length == 1)
         {
-            return row.Values[_positions[0]];
+            return Component(row, 0);
         }
 
         var parts = new object?[_positions.Length];
         for (var index = 0; index < parts.Length; index++)
         {
-            var value = row.Values[_positions[index]];
+            var value = Component(row, index);
             if (value is null)
             {
                 return null;
@@ -151,5 +177,15 @@ internal sealed class SqlUniqueIndex
         }
 
         return new(this, builder.ToImmutable());
+    }
+
+    /// <summary>Projects one stored value while preserving SQL nulls.</summary>
+    /// <param name="row">Source record.</param>
+    /// <param name="ordinal">Component in the index definition.</param>
+    /// <returns>The exact comparison key.</returns>
+    private object? Component(SqlRecord row, int ordinal)
+    {
+        var value = row.Values[_positions[ordinal]];
+        return Functions?[ordinal] is { } function && value is string text ? SqlIndexText.Apply(function, text) : value;
     }
 }

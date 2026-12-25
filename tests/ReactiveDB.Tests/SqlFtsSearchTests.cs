@@ -73,6 +73,22 @@ public sealed class SqlFtsSearchTests
         await Assert.That(search.Match(SecondKey, SecondTerm, CancellationToken.None).HasValue).IsTrue();
     }
 
+    /// <summary>Concurrent scores always belong to the requested expression.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task ConcurrentReaders()
+    {
+        const int probes = 512;
+        var search = new SqlFtsSearch(await IndexedTable());
+        await Parallel.ForEachAsync(Enumerable.Range(0, probes), CancellationToken.None, async (index, token) =>
+        {
+            var first = (index & 1) == 0;
+            var term = first ? FirstTerm : SecondTerm;
+            await Assert.That(search.Match(1, term, token).HasValue).IsEqualTo(first);
+            await Assert.That(search.Match(SecondKey, term, token).HasValue).IsEqualTo(!first);
+        });
+    }
+
     /// <summary>Requires an index for non-null valid searches.</summary>
     /// <returns>Verification completion.</returns>
     [Test]

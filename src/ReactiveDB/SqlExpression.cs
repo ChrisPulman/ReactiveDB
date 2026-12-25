@@ -70,6 +70,11 @@ internal sealed partial class SqlExpression<T>(
         ["UPPER"] = static value => SqlMath.Text(value)!.ToUpperInvariant(),
         ["UCASE"] = static value => SqlMath.Text(value)!.ToUpperInvariant(),
         ["LOWER"] = static value => SqlMath.Text(value)!.ToLowerInvariant(),
+        ["SQLITE_TRIM"] = static value => SqlMath.Text(value)!.Trim(' '),
+        ["SQLITE_LTRIM"] = static value => SqlMath.Text(value)!.TrimStart(' '),
+        ["SQLITE_RTRIM"] = static value => SqlMath.Text(value)!.TrimEnd(' '),
+        ["SQLITE_LOWER"] = static value => SqliteGeneratedFunctions.AsciiCase(SqlMath.Text(value)!, false),
+        ["SQLITE_UPPER"] = static value => SqliteGeneratedFunctions.AsciiCase(SqlMath.Text(value)!, true),
         ["LCASE"] = static value => SqlMath.Text(value)!.ToLowerInvariant(),
         ["LENGTH"] = static value => LengthValue(value),
         ["CHAR_LENGTH"] = static value => LengthValue(value),
@@ -821,7 +826,12 @@ internal sealed partial class SqlExpression<T>(
         {
             const int decimalScalePosition = 2;
             var constantIndex = upper == "DECIMAL_DIVISION" ? decimalScalePosition : -1;
-            var arguments = upper == "CONSTANT_OR_NULL" ? ConstantOrNullArguments() : Arguments(")", constantIndex);
+            var arguments = upper switch
+            {
+                "CONSTANT_OR_NULL" => ConstantOrNullArguments(),
+                _ when upper.EndsWith(".MATCH_BM25", StringComparison.Ordinal) => FullTextArguments(),
+                _ => Arguments(")", constantIndex),
+            };
             var reader = BindOrdinary(upper, arguments);
             return _typeDepth > 0 ? SqlGetTypeMetadata.Function(upper, reader) : reader;
         }

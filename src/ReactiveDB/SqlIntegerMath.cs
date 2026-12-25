@@ -88,6 +88,11 @@ internal static class SqlIntegerMath
         return Factorials[(int)number];
     }
 
+    /// <summary>Recognizes exact integer declarations with predictable runtime representations.</summary>
+    /// <param name="declaration">Operand SQL declaration.</param>
+    /// <returns>Whether the declaration is a supported integer type.</returns>
+    internal static bool KnownInteger(string? declaration) => declaration is not null && IntegerTypes.Contains(declaration);
+
     /// <summary>Determines stable result widths from known integer operand declarations.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
     /// <param name="name">Integer operation.</param>
@@ -129,11 +134,6 @@ internal static class SqlIntegerMath
 
         return name == BinomialName || first == WideType || second == WideType ? WideType : "BIGINT";
     }
-
-    /// <summary>Recognizes exact integer declarations with predictable runtime representations.</summary>
-    /// <param name="declaration">Operand SQL declaration.</param>
-    /// <returns>Whether the declaration is a supported integer type.</returns>
-    private static bool KnownInteger(string? declaration) => declaration is not null && IntegerTypes.Contains(declaration);
 
     /// <summary>Recognizes declarations using extended arithmetic.</summary>
     /// <param name="declaration">Known integer declaration.</param>

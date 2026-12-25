@@ -13,6 +13,9 @@ internal sealed class SqlDeclaredReader<T>(Func<T, object?> read, string declara
     /// <summary>Gets the declared SQL type.</summary>
     internal string Declaration { get; } = declaration;
 
+    /// <summary>Gets the original arithmetic only when declaration binding preserved its evaluator.</summary>
+    internal SqlBinaryReader<T>? Arithmetic => read.Target as SqlBinaryReader<T>;
+
     /// <summary>Gets a known constant value retained without evaluating row expressions.</summary>
     internal object? Constant { get; init; }
 
