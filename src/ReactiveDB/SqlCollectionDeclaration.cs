@@ -102,7 +102,7 @@ internal static class SqlCollectionDeclaration
     /// <param name="type">Declared input.</param>
     /// <returns>Preserved declaration if known.</returns>
     private static string? PreservedType(string name, string? type) =>
-        type is "UHUGEINT" or "BIGNUM" || (name == "ABS" && type is "HUGEINT" or "BIGINT" or "INTEGER")
+        type is "UHUGEINT" or "BIGNUM" or "BIGINT" or "HUGEINT" || (name == "ABS" ? type == "INTEGER" : type == "UBIGINT")
             || ((name is "ABS" or "EVEN") && SqlFinite.IsFloating(type))
             ? type
             : null;
