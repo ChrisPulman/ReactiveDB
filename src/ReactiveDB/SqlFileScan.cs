@@ -169,11 +169,11 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
         }
     }
 
-    /// <summary>Revalidates the grant on every open.</summary>
+    /// <summary>Revalidates the grant on every open. A program that has the file open for writing, such as a spreadsheet, does not prevent reading.</summary>
     /// <param name="path">Canonical file name.</param>
     /// <returns>Read-only sequential stream.</returns>
     private FileStream Open(string path) =>
-        new(files.ResolveLocal(path), FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        new(files.ResolveLocal(path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
 
     /// <summary>Opens an optional outer decoder for a text file.</summary>
     /// <param name="stream">Granted source.</param>
