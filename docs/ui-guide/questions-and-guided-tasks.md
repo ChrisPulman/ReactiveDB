@@ -85,7 +85,7 @@ The fields for totals and calculations:
 | **is less than**, **is at most**, **is greater than**, **is at least** | Numbers and dates |
 | **is between** | A range. Both ends belong to it. |
 | **contains**, **starts with**, **ends with** | Parts of a text |
-| **is one of** | Several values with a comma between them |
+| **is one of** | Several values, which you mark in a list. A value that no row has now stays in the condition. |
 | **is empty**, **is not empty** | Missing values |
 
 A row must meet every condition. Select a condition to change it, or its cross to remove it.
