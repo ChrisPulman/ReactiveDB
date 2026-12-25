@@ -13,6 +13,12 @@ internal sealed partial class SqlStatementBindings
     /// <summary>Unspellable SQL identifier carrying the activated spatial capability after wildcard expansion.</summary>
     private const string Spatial = "\0spatial";
 
+    /// <summary>Beginning of every spatial function name.</summary>
+    private const string SpatialPrefix = "ST_";
+
+    /// <summary>Beginning of every application function name.</summary>
+    private const string ApplicationPrefix = "app_";
+
     /// <summary>Application calls outside quoted SQL text and identifiers.</summary>
     private static readonly Regex Calls = new(
         """'(?:[^']|'')*'|"(?:[^"]|"")*"|\b(?<function>app_[a-z0-9_]+)\s*\(""",
@@ -158,6 +164,16 @@ internal sealed partial class SqlStatementBindings
         statement._token = token;
         return statement;
     }
+
+    /// <summary>Keeps the services for a statement that may call them. Every other statement reads its tables directly, through their indexes.</summary>
+    /// <param name="sql">Statement text after macros were expanded.</param>
+    /// <returns>These services, or null when the statement calls none of them.</returns>
+    internal SqlStatementBindings? For(string sql) =>
+        Search is not null
+        || (_spatial && sql.Contains(SpatialPrefix, StringComparison.OrdinalIgnoreCase))
+        || (!_functions.IsEmpty && sql.Contains(ApplicationPrefix, StringComparison.OrdinalIgnoreCase))
+            ? this
+            : null;
 
     /// <summary>Registers the captured capability in a private scalar binding scope.</summary>
     /// <typeparam name="T">Input row type.</typeparam>

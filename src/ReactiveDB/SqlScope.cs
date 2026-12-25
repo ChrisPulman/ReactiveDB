@@ -70,6 +70,7 @@ internal sealed class SqlScope(
         var time = SqlClock.Bind(sql, started);
         sql = SqlQueryTable.Rewrite(sql);
         sql = SqlLateralSources.Expand(SqlUnnestSyntax.Tables(SqlRegexRows.Rewrite(SqlRepeatRow.Rewrite(sql))));
+        bindings = bindings?.For(sql);
         if (bindings is null && time is null && sequences is null && !SqlNesting.Nested.IsMatch(sql))
         {
             return SqlCompound.Execute(sql, binder, token);
