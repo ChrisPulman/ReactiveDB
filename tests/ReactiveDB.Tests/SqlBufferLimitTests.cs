@@ -269,7 +269,7 @@ public sealed class SqlBufferLimitTests
     public async Task ExportOverflowIsAtomic()
     {
         using var root = new TransferRoot();
-        const string copy = "COPY src TO 'rows.parquet' (OVERWRITE true)";
+        const string copy = "COPY (SELECT id + 0 AS id FROM src) TO 'rows.parquet' (OVERWRITE true)";
         _ = await root.ExecuteAsync("CREATE TABLE src (id INTEGER)");
         _ = await root.ExecuteAsync("INSERT INTO src VALUES (1),(2)");
         _ = await root.ExecuteAsync(Configure);

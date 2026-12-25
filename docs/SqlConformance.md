@@ -107,6 +107,102 @@ rows in the executable inventory table.
 
 [Prepared statements](sql-prepared-statements.md) and [session variables](sql-session-variables.md) have stateful tests in `SqlPreparedStatementTests` and `SqlSessionVariableTests`. They cover parameter binding, handle isolation, staged queries, deallocation and file reopen.
 
+## Acceptance criteria
+
+This table maps the 85 numbered criteria in §05.10, §06.12, §07, §08, §15.9 and §20.9 of the specification. DDL-12a and DDL-12b extend DDL-12. The test names are `Class.Method` in `tests/ReactiveDB.Tests`. `SqlConformanceScopeTests.InventoryMapsAcceptanceCriteria` compares the identifiers with the specification.
+
+The last column lists what is still missing. S and V identifiers are tasks in [NodeTasks.md](readiness-audit/NodeTasks.md). G identifiers are gaps that no task covers yet. They are described in [the R14 review](readiness-audit/R14-review.md#gaps-without-a-task). `None` means that every clause has a test.
+
+| Criterion | Success evidence | Error or boundary evidence | Remaining work |
+| --- | --- | --- | --- |
+| SQLFRONT-01 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.RejectsInvalidQuery` | S2: report the position of the opening slash |
+| SQLFRONT-02 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlAdjacentBatchTests.Mutations_AdjacentLiterals_PreserveTextAndStatementBoundaries` | `SqlQueryCriteriaTests.RejectsInvalidQuery` | None |
+| SQLFRONT-03 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlExtendedLiteralTests.EscapeValue` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlExtendedLiteralTests.MalformedLiteral` | None |
+| SQLFRONT-04 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlAdjacentLiteralTests.NewlineSeparatedSegmentsConcatenate` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlAdjacentCommentTests.RejectsSameLineGaps` | None |
+| SQLFRONT-05 | Not implemented | Not implemented | G1: digit separators and culture tests. S2: token position |
+| SQLFRONT-06 | `SqlQueryCriteriaTests.ReturnsExpectedNames` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlQuotedProjectionAliasTests.MalformedAliasesAreRejected` | None |
+| SQLFRONT-07 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.RejectsInvalidQuery` | None |
+| SQLFRONT-08 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlLogicTests.InvalidConditions` | None |
+| SQLFRONT-09 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.RejectsInvalidQuery` | None |
+| SQLFRONT-10 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlJoinChainNameTests.AmbiguousColumnsRequireQualification` | G2: the error reports an unknown column and does not list the candidates |
+| SQLFRONT-11 | `SqlSessionCriteriaTests.PreparedStatementLifecycle` | `SqlSessionCriteriaTests.PreparedStatementLifecycle`, `SqlPreparedStatementTests.LifecycleErrorsAndHandleIsolation` | G3: results from one script |
+| SQLFRONT-12 | `SqlSessionCriteriaTests.BoundTextIsNotExecuted`, `SqlParametersTests.TypedValuesAndWrites` | `SqlParametersTests.RejectsInvalidBindings` | None |
+| SQLFRONT-13 | `SqlSessionCriteriaTests.VariableReadsAfterReset` | `SqlSessionVariableTests.RejectsNonstringNames` | G3: results from one script |
+| SQLFRONT-14 | Not implemented | `SqlBatchTests.RollbackAndFailure` checks write rollback only | G3: ordered results, and parsing the whole script before it runs |
+| SQLFRONT-15 | Not implemented | Not implemented | S2 |
+| SQLFRONT-16 | `SqlSessionCriteriaTests.NestingLimitKeepsSessionUsable` | `SqlSessionCriteriaTests.NestingLimitKeepsSessionUsable` | S2: token, literal-size and parameter-count limits, and stable codes |
+| SQLFRONT-17 | `SqlSessionCriteriaTests.ConcurrentExecutionsKeepArguments`, `SqlPreparedStatementTests.ConcurrentArguments` | `SqlSessionCriteriaTests.ConcurrentExecutionsKeepArguments`, `SqlPreparedStatementTests.PreparedReturning` | None |
+| DDL-01 | `SqlSchemaTests.Reads`, `SqlSchemaTests.Resolves`, `SqlSchemaTests.SchemasSurviveReopen` | `SqlSchemaTests.Rejects` | None |
+| DDL-02 | `SqlDefinitionCriteriaTests.CopiedTableHasNoDefault`, `SqlDeclarationTests.CopyEmptySchema` | `SqlDefinitionCriteriaTests.CopiedTableHasNoDefault`, `SqlDeclarationTests.CreateFromQuery` | None |
+| DDL-03 | `SqlTemporaryTests.Reads`, `SqlTemporaryTests.TemporaryTablesAreNotPersisted` | `SqlTemporaryTests.Rejects` | None |
+| DDL-04 | `SqlCheckTests.ConstraintsAndNulls`, `SqlCreateJournalTests.ConstraintRecovery` | `SqlCheckTests.ConstraintsAndNulls`, `SqlCheckTests.FailedBatchAndUpdateRollBack` | None |
+| DDL-05 | `SqlDefinitionCriteriaTests.RebuiltCompositeIndexSurvivesReopen`, `SqlUniqueTests.CompositeUnique` | `SqlDefinitionCriteriaTests.RebuiltCompositeIndexSurvivesReopen`, `SqlUniqueTests.CompositeUnique` | None |
+| DDL-06 | `SqlDefinitionCriteriaTests.ChildSucceedsAfterParent`, `SqlForeignFileTests.ForeignKeysSurviveReplayCheckpointAndDrops` | `SqlDefinitionCriteriaTests.ChildSucceedsAfterParent`, `SqlForeignKeyTests.ParentMutationsRespectReferences` | None |
+| DDL-07 | `SqlDefinitionCriteriaTests.FailedConversionKeepsColumn`, `SqlAlterTests.ChangeTypeUsingExpression` | `SqlDefinitionCriteriaTests.FailedConversionKeepsColumn`, `SqlAlterBindingTests.InvalidChange` | None |
+| DDL-08 | Not implemented | Not implemented | S7 |
+| DDL-09 | `SqlIndexTests.FailedUniqueBuildCanBeRetried` | `SqlIndexTests.FailedUniqueBuildCanBeRetried` | None |
+| DDL-10 | Not implemented | Not implemented | S4 |
+| DDL-11 | `SqlDefinitionCriteriaTests.BoundedSequenceWraps`, `SqlSequenceOptionsTests.Bounds` | `SqlDefinitionCriteriaTests.BoundedSequenceWraps`, `SqlDefinitionCriteriaTests.ReadOnlyAttachmentKeepsState` | None |
+| DDL-12 | `SqlMacroTests.Reads`, `SqlMacroTests.MacrosSurviveReopen` | `SqlMacroTests.Rejects`, `SqlMacroExpansionGuardTests.RejectsIndirectCycles` | None |
+| DDL-12a | `SqlMacroTypedDefaultTests.BindsTypedDefaultsAndOverloads`, `SqlMacroOverloadTests.SelectsOverload`, `SqlMacroTemporaryTests.UnqualifiedDropRemovesVisibleDefinition`, `SqlDefinitionCriteriaTests.SnapshotsKeepMacroDefinitions`, `SqlMacroDurableScopeTests.RecoveryRetainsPersistentScope` | `SqlMacroTypedErrorTests.RejectsInvalidConversions`, `SqlMacroDeclarationErrorTests.RejectsMalformedDeclarations` | None |
+| DDL-12b | `SqlMacroComprehensionTests.ExecutesWithScopedBindings`, `SqlMacroLambdaTests.NestedLambdasEvaluate` | `SqlMacroComprehensionTests.SubstitutionRespectsScopes` | S5: an inner variable captures a caller column of the same name |
+| DDL-13 | Not implemented | Not implemented | S7 |
+| DDL-14 | `SqlDefinitionCriteriaTests.CorruptAttachmentLeavesOthersUsable`, `SqlAttachmentFileTests.WritableSqlAttachmentPersistsAfterDetach` | `SqlDefinitionCriteriaTests.CorruptAttachmentLeavesOthersUsable`, `SqlAttachmentRoutingTests.FailedFileOpenLeavesAliasFree` | None |
+| DDL-15 | `SqlDefinitionCancellationTests.CancellationBeforePublicationKeepsCatalog` | `SqlDefinitionCancellationTests.CancellationBeforePublicationKeepsCatalog`, `SqlDefinitionCancellationTests.CancellationDuringDefinitionIsAtomic`, `SqlDefinitionCancellationTests.CopyStopsAtCancelledRow` | None |
+| DML-01 | `SqlInsertDefaultTests.PerFieldDefaults` | `SqlInsertDefaultTests.DefaultRequiresAnInsertTarget`, `SqlInsertDefaultTests.FailedInsertRestoresGeneratedValues` | None |
+| DML-02 | `SqlMutationCriteriaTests.StoresExpectedRows` | `SqlMutationCriteriaTests.FailedStatementKeepsSnapshot` | None |
+| DML-03 | `SqlMutationCriteriaTests.StoresExpectedRows` | `SqlMutationCriteriaTests.FailedStatementKeepsSnapshot` | None |
+| DML-04 | `SqlUpdateFromTests.AliasesAndSimultaneousAssignments` | `SqlUpdateFromTests.ConstraintFailureLeavesPriorRowsIntact` | None |
+| DML-05 | `SqlMutationCriteriaTests.UpdateUsesAlteredDefault`, `SqlUpdateDefaultTests.UpdateGeneratedDefaultForMatchingRows` | `SqlMutationCriteriaTests.FailedStatementKeepsSnapshot` | None |
+| DML-06 | `SqlDeleteUsingTests.AliasedReturningAndDuplicateSource`, `SqlCompoundDeleteTests.GeneralPredicateMatchesPairs` | `SqlDeleteUsingTests.ForeignKeyFailureIsAtomic` | None |
+| DML-07 | `SqlMutationCriteriaTests.ConflictUpdateHonorsPredicate` | `SqlMutationCriteriaTests.ConflictUpdateHonorsPredicate`, `SqlConflictTests.InvalidConflict` | None |
+| DML-08 | `SqlMutationCriteriaTests.StoresExpectedRows` | `SqlMutationCriteriaTests.FailedStatementKeepsSnapshot` | None |
+| DML-09 | `SqlMergeActionTests.ConditionalActionsReturnAffectedRows` | `SqlMergeBindingTests.InvalidMerge`, `SqlMergeDurableTests.UniqueConflictRollsBackMerge` | None |
+| DML-10 | `SqlMergeActionTests.ConditionalActionsReturnAffectedRows` | `SqlMutationCriteriaTests.FailedStatementKeepsSnapshot`, `SqlCompoundMergeTests.DuplicateMatchesRollBack` | None |
+| DML-11 | `SqlMutationCriteriaTests.StoresExpectedRows`, `SqlCheckTests.ConstraintsAndNulls` | `SqlCheckTests.FailedBatchAndUpdateRollBack` | None |
+| DML-12 | `SqlMutationCriteriaTests.RelatedDeletesFollowTransaction` | `SqlMutationCriteriaTests.RelatedDeletesFollowTransaction`, `SqlForeignKeyTests.ParentMutationsRespectReferences` | None |
+| DML-13 | `SqlMutationCriteriaTests.UnchangedUpdateReturnsRow`, `SqlMutationCriteriaTests.StoresExpectedRows` | `SqlWriteBindingTests.RejectsMalformedCommands` | None |
+| DML-14 | `SqlMergeDurableTests.MergeReturningSurvivesReopen` | `SqlMergeFailureTests.ThirdActionFailureRestoresTableAndIndex` | None |
+| DML-15 | `SqlMutationCriteriaTests.OverlappingUniqueKeysConflict`, `WriteRetryConcurrencyTests.ConflictingWritersRetryAndCommit` | `SqlMutationCriteriaTests.OverlappingUniqueKeysConflict`, `BoundedDeliveryTests.OverlappingCommands` | None |
+| DML-16 | `SqlMutationCriteriaTests.ColdSignalsMatchDirectExecution` | `SqlMutationCriteriaTests.ColdSignalsReportSameErrors` | None |
+| SELECT-01 | `SqlSourceFormTests.SourceFormsProduceRows`, `SqlSourceFormTests.EmptySourceFreeSchema` | `QuerySourceTests.InvalidConversionsPropagate` | None |
+| SELECT-02 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlQueryCriteriaTests.ReturnsExpectedNames`, `SqlQueryCriteriaTests.EmptyResultsKeepNames` | `ColumnSelectionTests.MissingOrAmbiguous` | None |
+| SELECT-03 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlQueryCriteriaTests.ReturnsExpectedNames` | `ColumnSelectionTests.Invalid` | None |
+| SELECT-04 | `QueryDuplicatesTests.OrderedRepresentativeAndCompleteRow` | `DistinctOnTests.InvalidList` | None |
+| SELECT-05 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.NegativeLimitFailsBeforeEnumeration`, `QuerySliceTests.InvalidCounts` | None |
+| SELECT-06 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlQueryCriteriaTests.EmptyResultsKeepNames` | `SamplingTests.Invalid` | None |
+| SELECT-07 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `QuantifierTruthTableTests.ExhaustiveTruthTable` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `ScalarSubqueryTests.MultipleRowsThrowInvalidOperationException` | S2: the error does not name scalar cardinality |
+| SELECT-08 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `NestedCorrelationTests.RepeatedOuterKey` | `CorrelatedScalarTests.MultipleMatchingRowsThrow` | None |
+| SELECT-09 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlMaterializationTests.SharedWithinEnumeration` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlVolatileCteTests.AliasArity` | None |
+| SELECT-10 | `SqlRecursionCriteriaTests.ReturnsExpectedRows` | `SqlRecursionCriteriaTests.EndlessRecursionStopsOnCancellation`, `RecursiveUnionTests.InvalidShape` | None |
+| SELECT-11 | `SqlRecursionCriteriaTests.ReturnsExpectedRows`, `SqlKeyedRecursionTests.LastValueWins` | `SqlKeyedBindingTests.RejectsInvalidShape` | None |
+| SELECT-12 | `SqlRecursionCriteriaTests.ReturnsExpectedRows`, `SqlKeyedRecursionTests.UnionConvergesOnUnchangedPayload`, `QueryKeyTests.CompositeNullKeys_ReplaceMatchingRows` | `SqlRecursionCriteriaTests.RecursivePayloadConversionFails`, `SqlRecursionCriteriaTests.EndlessRecursionStopsOnCancellation` | None |
+| SELECT-13 | `SqlRecursionCriteriaTests.ReturnsExpectedRows`, `RecursivePolicyMutualTests.ThreeMembersInheritStepAndOuterPolicy` | `SqlRecursionCriteriaTests.ConflictingPoliciesFailBeforeEnumeration`, `RecursivePolicyBranchTests.EmptyMutualConflict` | None |
+| SELECT-14 | `SqlRecursionCriteriaTests.ReturnsExpectedRows`, `RecursivePolicyPayloadTests.EquivalentPayloadRetainsFirstRow` | `SqlRecursionCriteriaTests.EndlessRecursionStopsOnCancellation`, `RecursivePolicyConflictTests.ConflictingAnchorAndStepPolicies` | None |
+| SELECT-15 | `SqlRecursionCriteriaTests.RowLimitCountsCandidatesBeforeFolding`, `RecursiveLimitCaptureTests.QueryRetainsBoundLimitAfterReset`, `RecursiveLimitOrdinaryTests.Iterations_ExactLimit_AllowsEmptyFinalRound` | `SqlRecursionCriteriaTests.RowLimitCountsCandidatesBeforeFolding`, `RecursiveLimitMutualTests.RowLimitIsSharedAcrossMembers`, `RecursiveLimitRollbackTests.RowLimitFailureRollsBackOnlyStatement` | None |
+| AGGREGATE-01 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.RejectsInvalidQuery` | None |
+| AGGREGATE-02 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlGroupedFilterTests.FilteredCountsAndSumsPerGroup` | `SqlOrderClauseTests.InvalidClause` | None |
+| AGGREGATE-03 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `GroupingSetTests.RepeatedSets` | `GroupingFunctionTests.InvalidClause` | None |
+| AGGREGATE-04 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `QuantileTests.FractionLists` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `QuantileTests.Invalid` | None |
+| AGGREGATE-05 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlWindowBoundsTests.InvalidBoundariesThrow` | None |
+| AGGREGATE-06 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlWindowExclusionTests.InvalidExclusionThrows` | None |
+| AGGREGATE-07 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlWindowNullTests.InvalidModifierThrows` | None |
+| AGGREGATE-08 | Not implemented. `SqlSessionCriteriaTests.ObservedLeadersMatchBatch` covers the derived-table form | `SqlWindowFrameTests.RejectsInvalidWindow` records the current rejection | G4: windows over grouped results |
+| AGGREGATE-09 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlWindowSlidingTests.InvalidFunctionThrows` | None |
+| AGGREGATE-10 | `SqlSessionCriteriaTests.ObservedLeadersMatchBatch` uses a derived table | `SqlSessionCriteriaTests.WindowOrderingObservesCancellation` | G4: the direct query. V2, V4 and V5: spill. G5: seeded accuracy and merge order |
+| OPS-01 | `SqlOperationCriteriaTests.DescribeDoesNotScan` | `SqlOperationCriteriaTests.DescribeDoesNotScan`, `SqlDescribeTests.ProjectionDescription` | None |
+| OPS-02 | `SqlOperationCriteriaTests.ShowTablesUsesSnapshot`, `SqlDescribeTests.ShowCatalog` | `SqlDescribeTests.ShowCatalog` | None |
+| OPS-03 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlSummarizeTests.EmptyAndNullSummary` | `SqlSummarizeTests.MalformedSummary` | None |
+| OPS-04 | `SqlOperationCriteriaTests.ColumnDefaultsMatchDescribe`, `SqlInformationTests.ColumnsReflectDeclarations` | `SqlOperationCriteriaTests.ColumnDefaultsMatchDescribe` checks an absent table | G6: a recreated table keeps its old identifier |
+| OPS-05 | Not implemented | Not implemented | S8 |
+| OPS-06 | `SqlOperationCriteriaTests.TableInfoFormsMatch`, `SqlTableInfoTests.Metadata` | `SqlOperationCriteriaTests.TableInfoFormsMatch`, `SqlTableInfoTests.Relations` | None |
+| OPS-07 | `SqlOperationCriteriaTests.CheckpointStorageIsInspectable`, `SqlStorageFormatTests.CheckpointDiagnosticsMatchPhysicalFile` | `SqlOperationCriteriaTests.CheckpointStorageIsInspectable`, `SqlStorageLogicalTests.StorageInfoRejectsView` | None |
+| OPS-08 | Not implemented | Not implemented | S10 |
+| OPS-09 | `SqlOperationCriteriaTests.ImportPreservesQuotedFields` | `SqlOperationCriteriaTests.ImportPreservesQuotedFields`, `SqlCopyTests.FailedLoadsAreAtomic` | None |
+| OPS-10 | Not implemented | Not implemented | S10 |
+| OPS-11 | `SqlOperationCriteriaTests.RestoreUsesCapturedRows`, `SnapshotBackupTests.RecoversCapturedCommit` | `SqlOperationCriteriaTests.RestoreUsesCapturedRows`, `MalformedInputRegressionTests.RetainedCheckpointsAreInvalidData` | None |
+| OPS-12 | Not implemented | `ProcessRecoveryTests.RecoverAfterExit` covers uncommitted rows after a stopped process only | S10 |
+
 ## Session and projection coverage
 
 - `SqlPreparedCteTests` and `SqlPreparedCteValidationTests` cover parameters in common table expressions and the outer query, snapshot binding and rejection of mutations inside read templates.

@@ -45,7 +45,7 @@ The ordered query can scan 100,000 rows while keeping only the ten best candidat
 | Fixed reservoir | Actual slots filled, up to the requested size. |
 | Percentage reservoir | All input positions before the shuffle, except the streaming 0% and 100% paths. |
 | MERGE INTO | Every source row, including repeated keys and nulls, before applying changes. Write staging is separate from this source limit. |
-| Parquet COPY TO and EXPORT DATABASE | All rows used to infer the schema of each output file. The check precedes replacement of the destination file. |
+| Parquet COPY TO | All rows, only when a column has no declared type that Parquet can store. Declared columns, including every EXPORT DATABASE table with storable types, stream. The check precedes replacement of the destination file. |
 | Percentage LIMIT | Completed rows after OFFSET. The percentage still uses the full count. An upstream sort has its own cap. |
 
 A streaming DISTINCT, UNION or EXCEPT can emit earlier rows before a later key exceeds the cap. An unordered DISTINCT with a small LIMIT can stop before reaching that key. Ordered DISTINCT ON evaluates all candidates before choosing winners. Set keys use the same null equality and text collations as the query.
