@@ -8,6 +8,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
 using Avalonia.Threading;
+using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Features.Queries;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
@@ -90,6 +91,59 @@ public sealed class WindowTests
         await Assert.That(FocusFinder.IsWithin(page.View)).IsTrue();
         await view.Shell.Sources.AddAsync(new FakeSession("store"), null);
         await Assert.That(FocusFinder.IsWithin(view.Shell.Explorer)).IsTrue();
+    });
+
+    /// <summary>A source that was opened while the user types in a page opens its editors beside the page, and leaves the keyboard there.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task OpenedSourceLeavesTypingAlone()
+    {
+        const string sql = "SELECT 9";
+        using var directory = new TemporaryDirectory();
+        var path = directory.File("shop.dbrx");
+
+        // A source with one table shows it, and stored editors return.
+        var session = await SourceFactory.OpenDatabaseAsync(path, true, CancellationToken.None);
+        _ = await session.ExecuteAsync("CREATE TABLE orders (id INTEGER)", CancellationToken.None);
+        await Interface.RunAsync(settings => settings with { Editors = [new(path, "Query 9", sql)] }, async (_, view) =>
+        {
+            var shell = view.Shell;
+            var page = shell.Pages.Open("page", static () => new FakePage("page"));
+            await Interface.UntilAsync(() => FocusFinder.IsWithin(page.View));
+            var gate = new TaskCompletionSource<IDataSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var opening = shell.Sources.OpenAsync("Opening shop", _ => gate.Task, null);
+            Interface.Type(view, "SEL");
+            gate.SetResult(session);
+            await Assert.That(await opening).IsNotNull();
+            Interface.Type(view, "ECT");
+            await Assert.That(((TextBox)page.View).Text).IsEqualTo("SELECT");
+            await Assert.That(shell.Pages.Current).IsSameReferenceAs(page);
+            await Assert.That(shell.Pages.Items is [_, QueryPage { Sql: sql }]).IsTrue();
+            await Assert.That(shell.Work.Latest.Value.Text).IsEqualTo($"{session.Name} is open.");
+        });
+    }
+
+    /// <summary>A button that is held down while a source opens still works when it is released, because the keyboard stays with it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task OpenedSourceKeepsAPress() => Interface.RunAsync(static async view =>
+    {
+        var clicks = 0;
+        var button = new Button { Content = "Work" };
+        button.Click += (_, _) => clicks++;
+        var shell = view.Shell;
+        _ = shell.Pages.Open("page", () => new FakePage("page") { Content = button });
+        await Interface.UntilAsync(() => button.IsEffectivelyVisible);
+        var gate = new TaskCompletionSource<IDataSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var opening = shell.Sources.OpenAsync("Opening shop", _ => gate.Task, null);
+        var window = TopLevel.GetTopLevel(view)!;
+        var point = button.TranslatePoint(new Rect(button.Bounds.Size).Center, window)!.Value;
+        window.MouseDown(point, MouseButton.Left);
+        gate.SetResult(new FakeSession("shop"));
+        await Assert.That(await opening).IsNotNull();
+        window.MouseUp(point, MouseButton.Left);
+        await Assert.That(clicks).IsEqualTo(1);
     });
 
     /// <summary>A name dropped on the editor is inserted where the caret shows it before.</summary>

@@ -8,6 +8,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.VisualTree;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Features.Sources;
 using ReactiveDB.UI.Platform;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State.Sources;
@@ -36,6 +37,12 @@ public sealed class ConnectionTests
 
     /// <summary>Host input.</summary>
     private const string Server = "Server";
+
+    /// <summary>Address of this computer.</summary>
+    private const string Local = "127.0.0.1";
+
+    /// <summary>Password input.</summary>
+    private const string Password = "Password";
 
     /// <summary>Name input.</summary>
     private const string Name = "Name";
@@ -78,7 +85,7 @@ public sealed class ConnectionTests
         Interface.Click(Button(view, Paste));
         await Interface.UntilAsync(() => Box(view, Server).Text == Host);
         await Assert.That(Box(view, "User").Text).IsEqualTo("ann");
-        await Assert.That(Box(view, "Password").Text).IsEqualTo(secret);
+        await Assert.That(Box(view, Password).Text).IsEqualTo(secret);
         await Assert.That(Box(view, "Additional settings").Text).Contains("30");
         Interface.Click(Button(view, "Copy connection string"));
         await Interface.UntilAsync(() => HasText(view, "without the password"));
@@ -116,7 +123,7 @@ public sealed class ConnectionTests
     {
         var connecting = view.Shell.Commands.RunAsync(Connect);
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
-        Fill(view, Server, "127.0.0.1");
+        Fill(view, Server, Local);
         Fill(view, "Port", "1");
         Interface.Click(Button(view, Test));
         await Interface.UntilAsync(() => HasText(view, "The server cannot be reached.") && Button(view, Test).IsEffectivelyVisible);
@@ -180,7 +187,7 @@ public sealed class ConnectionTests
         {
             var connecting = view.Shell.Commands.RunAsync(Connect);
             await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
-            Fill(view, Server, "127.0.0.1");
+            Fill(view, Server, Local);
             Fill(view, "Port", "1");
             Interface.Find<CheckBox>(view.Shell.Dialogs, static box => AutomationProperties.GetName(box) == SavesConnection).IsChecked = true;
             Fill(view, Name, "office");
@@ -188,6 +195,33 @@ public sealed class ConnectionTests
             await Interface.UntilAsync(() => HasText(view, "Another connection is saved as office"));
             Interface.Press(view, PhysicalKey.Escape);
             await connecting;
+        });
+    }
+
+    /// <summary>The form after a failed saved connection takes no key when the user has continued with something else while it was connecting.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public async Task LateFormTakesNoKey()
+    {
+        using var directory = new TemporaryDirectory();
+        await StoredView.RunAsync(directory.Path, async view =>
+        {
+            var shell = view.Shell;
+            var memory = new SourceMemory(directory.Path);
+            memory.SaveConnection(new(Renamed, Servers.PostgreSql, Local, 1, KeepsPassword: true), null);
+            new ServerCommands(shell, memory, new FakeVault("secret")).Register();
+            using var typing = Interface.ContinueDuring(shell, $"Connecting to {Renamed}");
+            var connecting = shell.Commands.RunAsync(Saved);
+            await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
+            Interface.Press(view, PhysicalKey.Enter);
+            await Interface.UntilAsync(() => HasText(view, "Connect to a server"));
+            Interface.Type(view, "x");
+            await Assert.That(Box(view, Password).Text ?? string.Empty).IsEmpty();
+            Interface.Press(view, PhysicalKey.Escape);
+            Interface.Press(view, PhysicalKey.Escape);
+            await connecting;
+            await memory.FlushAsync();
         });
     }
 
@@ -279,7 +313,7 @@ public sealed class ConnectionTests
         var connecting = view.Shell.Commands.RunAsync(Connect);
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         Interface.Click(Button(view, Paste));
-        await Interface.UntilAsync(() => Box(view, "Password").Text is { Length: > 0 });
+        await Interface.UntilAsync(() => Box(view, Password).Text is { Length: > 0 });
         Interface.Click(Button(view, Test));
         await Interface.UntilAsync(() => HasText(view, "The connection works."));
         Interface.Find<CheckBox>(view.Shell.Dialogs, static box => AutomationProperties.GetName(box) == SavesConnection).IsChecked = true;

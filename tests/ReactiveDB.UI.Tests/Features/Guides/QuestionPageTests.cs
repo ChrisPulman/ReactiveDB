@@ -8,6 +8,7 @@ using ReactiveDB.UI.Data.Guides;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Features.Guides;
 using ReactiveDB.UI.State;
+using ReactiveDB.UI.State.Guides;
 using ReactiveDB.UI.Tests.Data;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
@@ -343,6 +344,50 @@ public sealed class QuestionPageTests
         await Assert.That(page.Answer.IsAnswered).IsFalse();
         Interface.Press(view, PhysicalKey.F5);
         await Assert.That(await GuidePages.ReadAsync(page.Answer)).IsEqualTo("2100000");
+    });
+
+    /// <summary>The searched text and the selected table stay when F5 reads the tables again.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task KeepsTheSearchedTable() => Interface.RunAsync(static async view =>
+    {
+        _ = await GuidePages.OpenSampleAsync(view);
+        var page = await OpenAsync(view);
+        Interface.Type(view, "order");
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        var selected = Selected();
+        Interface.Press(view, PhysicalKey.F5);
+        await page.Ready;
+        await Assert.That(Selected()).IsEqualTo(selected);
+        Interface.Type(view, "s");
+        await Assert.That((Interface.Focused(view) as TextBox)?.Text).IsEqualTo(Orders);
+        await Assert.That(FocusFinder.Focus(Interface.Find<ListBox>(page.View))).IsTrue();
+        Interface.Press(view, PhysicalKey.F5);
+        await page.Ready;
+        await Assert.That(FocusFinder.IsWithin(page.View)).IsTrue();
+        Interface.Press(view, PhysicalKey.Enter);
+        await Assert.That(page.Question.Tables[0].Name).IsEqualTo(Orders);
+
+        string? Selected() => (Interface.Find<SearchList>(page.View).Selected as TableModel)?.Item.Name;
+    });
+
+    /// <summary>F5 starts the answer about a large table also when it is pressed while the tables are read.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task AnswersALargeTableAfterTheRead() => Interface.RunAsync(static async view =>
+    {
+        const string key = "question";
+        const long large = 5_000_000;
+        var tables = new TaskCompletionSource<IReadOnlyList<TableModel>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new CatalogSession(() => tables.Task);
+        var question = new Question([new(Orders, Orders, "main")]) { Fields = [new("rows") { Total = TotalKind.Rows }] };
+        var saved = new SavedQuestion(key, session.Name, session.Location, question);
+        var page = view.Shell.Pages.Open(key, () => QuestionPage.Create(view.Shell, new(session, SqlFlavor.Native), new(null), key, saved));
+        await Assert.That(page.HandleKey(Key.F5, KeyModifiers.None)).IsTrue();
+        tables.SetResult([CatalogSession.Table(Orders, large)]);
+        await Interface.UntilAsync(() => page.Answer.Current?.Sql.Contains(Orders, StringComparison.Ordinal) == true);
     });
 
     /// <summary>Opens a new question about the selected source.</summary>

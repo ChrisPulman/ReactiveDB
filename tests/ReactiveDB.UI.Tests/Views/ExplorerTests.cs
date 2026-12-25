@@ -13,6 +13,7 @@ using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.Tests.Shell;
 using ReactiveDB.UI.Views;
+using ReactiveUI.Primitives;
 
 namespace ReactiveDB.UI.Tests.Views;
 
@@ -27,6 +28,15 @@ public sealed class ExplorerTests
 
     /// <summary>Second table.</summary>
     private const string Orders = "orders";
+
+    /// <summary>Table that only a search finds.</summary>
+    private const string Lines = "lines";
+
+    /// <summary>Entries of a source with both tables and no schema.</summary>
+    private const string BothTables = "shop|customers|orders";
+
+    /// <summary>Matches of a longer text.</summary>
+    private const int FewMatches = 2;
 
     /// <summary>Rows of the first table.</summary>
     private const int CustomerRows = 1200;
@@ -233,6 +243,225 @@ public sealed class ExplorerTests
         }
     });
 
+    /// <summary>A slow refresh keeps what the user has selected meanwhile, and does not take the keyboard from a page.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task SlowRefreshKeepsLaterSelection() => Interface.RunAsync(static async view =>
+    {
+        long rows = CustomerRows;
+        var session = await OpenAsync(view, parent => parent switch
+        {
+            null => [new(CatalogKind.Schema, Schema)],
+            { Kind: CatalogKind.Schema } => [new(CatalogKind.Table, Customers, Schema) { Rows = rows }, new(CatalogKind.Table, Orders, Schema)],
+            _ => [],
+        });
+        var explorer = view.Shell.Explorer;
+        _ = explorer.FocusList();
+        Interface.Type(view, Customers);
+        await Assert.That(explorer.Selected!.Name).IsEqualTo(Customers);
+
+        // The entry that is selected now is replaced, because its number of rows is another one.
+        rows++;
+        session.Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshing = explorer.RefreshAsync(session);
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        await Assert.That(explorer.Selected!.Name).IsEqualTo(Orders);
+        var page = view.Shell.Pages.Open("page", static () => new FakePage("page"));
+        await Interface.UntilAsync(() => FocusFinder.IsWithin(page.View));
+        session.Gate.SetResult();
+        await refreshing;
+        await Assert.That(explorer.Selected!.Name).IsEqualTo(Orders);
+        await Assert.That(FocusFinder.IsWithin(page.View)).IsTrue();
+    });
+
+    /// <summary>The Enter key opens the best match of the typed text as soon as a slow search has found it, once, and never a match of an earlier text.</summary>
+    /// <param name="hasMatches">Whether matches of an earlier text are listed.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task EnterWaitsForTheSearch(bool hasMatches) => Interface.RunAsync(async view =>
+    {
+        const string text = Lines;
+        var shell = view.Shell;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var searched = string.Empty;
+        shell.Search = _ => Search;
+        await OpenAsync(view, Browse);
+        List<string> opened = [];
+        using var activated = shell.Explorer.Activated.Subscribe(node => opened.Add(node.Name));
+        Interface.Press(view, PhysicalKey.P, RawInputModifiers.Control);
+        if (hasMatches)
+        {
+            Interface.Type(view, "li");
+            gate.SetResult();
+            await Interface.UntilAsync(() => shell.Explorer is { IsSearching: true, Found: [{ Name: "li_found" }] });
+            gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            Interface.Type(view, "nes");
+        }
+        else
+        {
+            Interface.Type(view, text);
+        }
+
+        await Interface.UntilAsync(() => searched == text);
+        Interface.Press(view, PhysicalKey.Enter);
+        Interface.Press(view, PhysicalKey.Enter);
+        await Assert.That(opened).IsEmpty();
+        gate.SetResult();
+        await Interface.UntilAsync(() => opened.Count != 0);
+        await Assert.That(string.Join(',', opened)).IsEqualTo("lines_found");
+
+        async IAsyncEnumerable<CatalogItem> Search(string typed, int limit, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            var waiting = gate.Task;
+            Volatile.Write(ref searched, typed);
+            await waiting.WaitAsync(cancellationToken);
+            if (limit > 0)
+            {
+                yield return new(CatalogKind.Table, $"{typed}_found", Schema);
+            }
+        }
+    });
+
+    /// <summary>The keyboard stays in the list when the matches of a slow search replace what the user looks at, on the same entry when it still matches.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateMatchesKeepTheKeyboard() => Interface.RunAsync(static async view =>
+    {
+        var shell = view.Shell;
+        TaskCompletionSource? gate = null;
+        shell.Search = _ => Search;
+        await OpenAsync(view, Browse);
+        List<string> opened = [];
+        using var activated = shell.Explorer.Activated.Subscribe(node => opened.Add(node.Name));
+        Interface.Press(view, PhysicalKey.P, RawInputModifiers.Control);
+        Interface.Type(view, "li");
+        await Interface.UntilAsync(() => shell.Explorer is { IsSearching: true, Found.Count: FewMatches + 1 });
+        gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Interface.Type(view, "n");
+
+        // The first key moves to the list, the next one to the second match, which the longer text has as well.
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        await Assert.That(shell.Explorer.Selected!.Name).IsEqualTo(Lines);
+        gate.SetResult();
+        await Interface.UntilAsync(() => shell.Explorer.Found.Count == FewMatches);
+        await Assert.That(shell.Explorer.Selected!.Name).IsEqualTo(Lines);
+        Interface.Press(view, PhysicalKey.Enter);
+        await Assert.That(string.Join(',', opened)).IsEqualTo(Lines);
+
+        async IAsyncEnumerable<CatalogItem> Search(string typed, int limit, [EnumeratorCancellation] CancellationToken cancellationToken)
+        {
+            await (gate?.Task ?? Task.CompletedTask).WaitAsync(cancellationToken);
+            foreach (var name in (string[])["lights", "linen", Lines])
+            {
+                if (limit > 0 && name.StartsWith(typed, StringComparison.Ordinal))
+                {
+                    yield return new(CatalogKind.Table, name, Schema);
+                }
+            }
+        }
+    });
+
+    /// <summary>What the user expands and collapses while the catalog is read again stays.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RefreshKeepsLaterExpansion() => Interface.RunAsync(static async view =>
+    {
+        var session = await OpenAsync(view, Browse);
+        var explorer = view.Shell.Explorer;
+        _ = explorer.FocusList();
+        Interface.Type(view, Customers);
+        Interface.Press(view, PhysicalKey.ArrowRight);
+        await Interface.UntilAsync(() => Names(view) == "shop|archive|public|customers|id|name|orders");
+        session.Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var refreshing = explorer.RefreshAsync(session);
+
+        // The first key leaves the entry closed, the last one opens another. Both reads wait.
+        Interface.Press(view, PhysicalKey.ArrowLeft);
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        await Assert.That(explorer.Selected!.Name).IsEqualTo(Orders);
+        Interface.Press(view, PhysicalKey.ArrowRight);
+        session.Gate.SetResult();
+        await refreshing;
+        await Interface.UntilAsync(() => Names(view) == "shop|archive|public|customers|orders|id|name");
+        await Assert.That(explorer.Selected!.Name).IsEqualTo(Orders);
+    });
+
+    /// <summary>A read of the catalog that started earlier does not replace what a later one has shown.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task EarlierRefreshDoesNotHideLaterChanges() => Interface.RunAsync(static async view =>
+    {
+        CatalogItem[] tables = [new(CatalogKind.Table, Customers, Schema)];
+        var before = tables;
+        var session = await OpenAsync(view, parent => parent is null ? tables : []);
+        var explorer = view.Shell.Explorer;
+        var requests = session.Requests;
+        var slow = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.Gate = slow;
+        var earlier = explorer.RefreshAsync(session);
+        await Interface.UntilAsync(() => session.Requests > requests);
+        session.Gate = null;
+        tables = [.. before, new(CatalogKind.Table, Orders, Schema)];
+        await explorer.RefreshAsync(session);
+        await Assert.That(Names(view)).IsEqualTo(BothTables);
+
+        // The slow read has seen the catalog before the change.
+        tables = before;
+        slow.SetResult();
+        await earlier;
+        await Assert.That(Names(view)).IsEqualTo(BothTables);
+    });
+
+    /// <summary>A change that is made while a source is read for the first time is shown as well.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ChangeDuringTheFirstReadIsShown() => Interface.RunAsync(static async view =>
+    {
+        var reads = new Queue<string[]>([[Customers], [Customers, Orders]]);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new FakeSession("shop", _ => Array.ConvertAll(reads.Dequeue(), static name => new CatalogItem(CatalogKind.Table, name, Schema))) { Gate = gate };
+        var opening = view.Shell.Sources.AddAsync(session, null);
+        await Interface.UntilAsync(() => session.Requests == 1);
+        var refreshing = view.Shell.Explorer.RefreshAsync(session);
+        gate.SetResult();
+        await opening;
+        await refreshing;
+        await Assert.That(Names(view)).IsEqualTo(BothTables);
+    });
+
+    /// <summary>What the user types in the search box stays when a source is opened in the background.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task NewSourceKeepsTheSearch() => Interface.RunAsync(static async view =>
+    {
+        var shell = view.Shell;
+        shell.Search = null;
+        await OpenAsync(view, Browse);
+        var gate = new TaskCompletionSource<IDataSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var opening = shell.Sources.OpenAsync("Opening store", _ => gate.Task, null);
+        Interface.Press(view, PhysicalKey.P, RawInputModifiers.Control);
+        Interface.Type(view, "ord");
+        await Interface.UntilAsync(() => shell.Explorer is { IsSearching: true, Found.Count: > 0 });
+        gate.SetResult(new FakeSession("store", Browse));
+        await Assert.That(await opening).IsNotNull();
+        await Assert.That(Interface.Focused(view)).IsTypeOf<TextBox>();
+        await Assert.That(((TextBox)Interface.Focused(view)!).Text).IsEqualTo("ord");
+        await Assert.That(shell.Explorer.IsSearching).IsTrue();
+        Interface.Press(view, PhysicalKey.Escape);
+        await Assert.That(Names(view)).Contains("|store|");
+    });
+
     /// <summary>A slow entry shows that it is loading, and a failed one can be tried again.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -287,7 +516,7 @@ public sealed class ExplorerTests
         {
             await Task.Yield();
             cancellationToken.ThrowIfCancellationRequested();
-            yield return new(CatalogKind.Column, $"{text}_id", Schema, $"first {limit}") { Owner = "lines" };
+            yield return new(CatalogKind.Column, $"{text}_id", Schema, $"first {limit}") { Owner = Lines };
         }
     });
 

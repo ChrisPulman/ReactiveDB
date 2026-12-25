@@ -45,6 +45,9 @@ public sealed class ComparePageTests
     /// <summary>Text while the form waits for the columns.</summary>
     private const string Ready = "Columns to compare";
 
+    /// <summary>Filters after both tables were compared.</summary>
+    private const string Differences = "Only left: 1, Only right: 1, Changed: 1";
+
     /// <summary>Button that changes a side.</summary>
     private const string Equalize = "Make equal…";
 
@@ -97,7 +100,7 @@ public sealed class ComparePageTests
         Interface.Click(shell.Dialogs, CompareButton);
         await command;
         var page = shell.Pages.Current!;
-        await ShowsAsync(page, "Only left: 1, Only right: 1, Changed: 1");
+        await ShowsAsync(page, Differences);
         await CheckLayoutAsync(view, page.View);
         var grid = Interface.Find<ResultGrid>(page.View);
         await Assert.That(await SessionReader.TextAsync(grid.Source!.ScanAsync(0, grid.Source.Count, CancellationToken.None)))
@@ -114,7 +117,7 @@ public sealed class ComparePageTests
         await Assert.That(await SessionReader.TextAsync(target, All)).IsEqualTo("1|one|1.00|NULL;2|two|2.00|1;3|three|3.00|1;4|four|4.00|1");
 
         Interface.Click(page.View, "Undo the change");
-        await ShowsAsync(page, "Only left: 1, Only right: 1, Changed: 1");
+        await ShowsAsync(page, Differences);
         await Assert.That(await SessionReader.TextAsync(target, All)).IsEqualTo("2|two|2.50|1;3|three|3.00|1;4|four|4.00|1");
 
         _ = await target.ExecuteAsync("DELETE FROM stock WHERE id = 4", CancellationToken.None);
@@ -127,6 +130,35 @@ public sealed class ComparePageTests
         Interface.Click(shell.Dialogs, "Discard memory 2");
         await Assert.That(await closing).IsTrue();
         await Interface.UntilAsync(() => shell.Pages.Current != page);
+    });
+
+    /// <summary>The question before a table is made equal takes no key when the user has continued with something else while the differences were read.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateQuestionTakesNoKey() => Interface.RunAsync(static async view =>
+    {
+        var shell = view.Shell;
+        var (source, target) = (SourceFactory.CreateMemory(1), SourceFactory.CreateMemory(TargetNumber));
+        _ = await source.ExecuteAsync(Left, CancellationToken.None);
+        _ = await target.ExecuteAsync(Right, CancellationToken.None);
+        await shell.Sources.AddAsync(source, null);
+        await shell.Sources.AddAsync(target, null);
+        await Interface.UntilAsync(() => shell.Explorer.FindTable(target, Stock) is not null);
+        var command = shell.Commands.RunAsync(Compare, new(shell, source, new(CatalogKind.Table, Stock), null));
+        await Interface.UntilAsync(() => FormKeys.Shows(view, Ready) && FormKeys.Shows(view, PriceType));
+        Interface.Click(shell.Dialogs, CompareButton);
+        await command;
+        var page = shell.Pages.Current!;
+        await Interface.UntilAsync(() => Text(page) == Differences);
+        Interface.Click(page.View, Equalize);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, "Table to change"));
+        using var typing = Interface.ContinueDuring(shell, "Reading 3 differences");
+        Interface.Click(shell.Dialogs, Next);
+        await FormKeys.StaysAsync(view, "Either all of it is stored or nothing.");
+        Interface.Click(shell.Dialogs, "Cancel");
+        await Interface.UntilAsync(() => !shell.Dialogs.IsOpen);
+        await Assert.That(await SessionReader.TextAsync(target, All)).IsEqualTo("2|two|2.50|1;3|three|3.00|1;4|four|4.00|1");
     });
 
     /// <summary>Tables without a common column are named as such when they are chosen.</summary>

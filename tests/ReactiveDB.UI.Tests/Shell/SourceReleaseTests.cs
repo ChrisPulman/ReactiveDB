@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Native;
 using ReactiveDB.UI.Features.Sources;
+using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.Tests.Data.Editing;
 using ReactiveDB.UI.Tests.Views;
@@ -55,6 +56,36 @@ public sealed class SourceReleaseTests
         await ReleasedAsync(rows);
         GC.KeepAlive(menu);
         GC.KeepAlive(session);
+    });
+
+    /// <summary>A source that opens after the user has given up is closed and not shown.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task LateSourceIsClosed()
+    {
+        var (wanted, late) = (new FakeSession("shop"), new FakeSession("stock"));
+        await Assert.That(await SourceList.AcceptAsync(wanted, CancellationToken.None)).IsSameReferenceAs(wanted);
+        await Assert.That(async () => await SourceList.AcceptAsync(late, new(true))).Throws<OperationCanceledException>();
+        await Assert.That(wanted.IsDisposed).IsFalse();
+        await Assert.That(late.IsDisposed).IsTrue();
+    }
+
+    /// <summary>A source that opens although its operation was canceled in the status bar is closed and not shown.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task CanceledSourceIsNotShown() => Interface.RunAsync(static async view =>
+    {
+        var shell = view.Shell;
+        var session = new FakeSession("late");
+        var gate = new TaskCompletionSource<IDataSession>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var opening = shell.Sources.OpenAsync("Opening late", _ => gate.Task, null);
+        shell.Work.Items.Value[^1].Cancel();
+        gate.SetResult(session);
+        await Assert.That(await opening).IsNull();
+        await Assert.That(session.IsDisposed).IsTrue();
+        await Assert.That(shell.Sources.Items).IsEmpty();
+        await Assert.That(shell.Work.Latest.Value.Text).IsEqualTo("Canceled: Opening late.");
     });
 
     /// <summary>Follows the present rows of a database without keeping them.</summary>

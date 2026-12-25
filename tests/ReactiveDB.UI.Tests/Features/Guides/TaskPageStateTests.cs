@@ -6,6 +6,9 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Guides;
+using ReactiveDB.UI.Data.Schema;
+using ReactiveDB.UI.Features.Guides;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.Tests.Data;
 using ReactiveDB.UI.Tests.Features.Design;
@@ -25,6 +28,9 @@ public sealed class TaskPageStateTests
     /// <summary>Name of the first choice of a task.</summary>
     private const string Table = "Table";
 
+    /// <summary>Searched words of the task that adds a key.</summary>
+    private const string Numbering = "number the rows";
+
     /// <summary>Table with old rows.</summary>
     private const string Orders = "orders";
 
@@ -42,6 +48,9 @@ public sealed class TaskPageStateTests
 
     /// <summary>Input of a search.</summary>
     private const string WordsToFind = "Words to find";
+
+    /// <summary>Searched words of the task that finds words.</summary>
+    private const string Search = "search texts";
 
     /// <summary>Table with texts and prices.</summary>
     private const string Products = "products";
@@ -118,7 +127,7 @@ public sealed class TaskPageStateTests
         await Assert.That(GuidePages.Texts(page.Answer)).DoesNotContain("needs a key column first");
         await GuidePages.ChooseAsync(view, Table, readings);
         await Interface.UntilAsync(() => GuidePages.Texts(page.Answer).Contains("needs a key column first", StringComparison.Ordinal));
-        _ = await GuidePages.OpenTaskAsync(view, "number the rows");
+        _ = await GuidePages.OpenTaskAsync(view, Numbering);
         const string action = "Number the rows of readings";
         await Interface.UntilAsync(() => GuidePages.HasButton(view, $"{action}…"));
         Interface.Click(view, $"{action}…");
@@ -127,6 +136,91 @@ public sealed class TaskPageStateTests
         await Interface.UntilAsync(() => view.Shell.Work.Latest.Value.Text == "readings has the key id now");
         _ = await GuidePages.OpenTaskAsync(view, duplicates);
         await Interface.UntilAsync(() => page.Script?.Meaning.StartsWith("Rows of readings", StringComparison.Ordinal) == true);
+    });
+
+    /// <summary>Everything that was typed and chosen stays, and typing goes on, when another table appears in the source.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task KeepsTheFieldsWhenATableAppears() => Interface.RunAsync(static async view =>
+    {
+        const string added = "zebras";
+        var session = await GuidePages.OpenSampleAsync(view);
+        var page = await GuidePages.OpenTaskAsync(view, Search);
+        await GuidePages.ChooseAsync(view, Table, Products);
+        await GuidePages.ChooseAsync(view, "Find rows with", "any of the words");
+        await Interface.UntilAsync(() => Interface.Find<ColumnPicker>(page.View).Selected is ["title", "category"]);
+        Toggle(view, "category");
+        GuidePages.Enter(view, WordsToFind, "honey");
+        _ = await session.ExecuteAsync($"CREATE TABLE {added}(id INTEGER PRIMARY KEY, stripes VARCHAR)", CancellationToken.None);
+        await view.Shell.RefreshAsync(session);
+        await page.Ready;
+        var tables = Interface.Find<ComboBox>(page.View, static box => Avalonia.Automation.AutomationProperties.GetName(box) == Table);
+        await Assert.That(Array.Exists([.. tables.Items], static item => item?.ToString() == added)).IsTrue();
+        Interface.Type(view, " jam");
+        await Interface.UntilAsync(() => page.Script?.Meaning == "Rows of products with honey or jam in title.");
+    });
+
+    /// <summary>A table that is chosen at the end of another change stays, and its button tells that it has to wait.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task KeepsAChoiceMadeDuringAChange() => Interface.RunAsync(static async view =>
+    {
+        const string first = "loose";
+        const string second = "wild";
+        const string action = "Number the rows of";
+        var session = await GuidePages.OpenSampleAsync(view);
+        _ = await session.ExecuteAsync($"CREATE TABLE {first} (name VARCHAR); CREATE TABLE {second} (name VARCHAR); INSERT INTO {first} VALUES ('a')", CancellationToken.None);
+        var page = await GuidePages.OpenTaskAsync(view, Numbering);
+        await GuidePages.ChooseAsync(view, Table, first);
+        await Interface.UntilAsync(() => GuidePages.HasButton(view, $"{action} {first}…"));
+        var answer = string.Empty;
+        using var refreshed = view.Shell.Refreshed.Subscribe(_ =>
+        {
+            // The change is made here, and the page does not know it yet.
+            var tables = Tables(page);
+            tables.SelectedItem = Array.Find([.. tables.Items], static item => item?.ToString() == second);
+            Interface.Click(view, $"{action} {second}…");
+            answer = view.Shell.Work.Latest.Value.Text;
+        });
+        Interface.Click(view, $"{action} {first}…");
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        await GuidePages.AcceptAsync(view, $"{action} {first}");
+        await Interface.UntilAsync(() => !Array.Exists([.. Tables(page).Items], static item => item?.ToString() == first));
+        await Assert.That(page.Script?.Change?.Table.Item.Name).IsEqualTo(second);
+        await Assert.That(answer).StartsWith("The earlier change of this page has not ended.");
+        await Assert.That(view.Shell.Dialogs.IsOpen).IsFalse();
+    });
+
+    /// <summary>F5 reads the tables again after the first read has failed.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ReadsTheTablesAfterAFailure() => Interface.RunAsync(static async view =>
+    {
+        const string problem = "The source is away.";
+        var page = Open(view, Answers(Task.FromException<IReadOnlyList<TableModel>>(new IOException(problem)), CatalogSession.Table(Orders, 1)));
+        await page.Ready;
+        await Assert.That(GuidePages.Texts(page.Answer)).Contains(problem);
+        await Assert.That(page.HandleKey(Key.F5, KeyModifiers.None)).IsTrue();
+        await page.Ready;
+        await Assert.That(Offered(page)).IsEqualTo(Orders);
+    });
+
+    /// <summary>A table that appears while the tables are read is offered too.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task OffersATableThatAppearsDuringTheRead() => Interface.RunAsync(static async view =>
+    {
+        var first = new TaskCompletionSource<IReadOnlyList<TableModel>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = Answers(first.Task, CatalogSession.Table(Orders, 1), CatalogSession.Table(Products, 1));
+        var page = Open(view, session);
+        await view.Shell.RefreshAsync(session);
+        first.SetResult([CatalogSession.Table(Orders, 1)]);
+        await page.Ready;
+        await Assert.That(Offered(page)).IsEqualTo($"{Orders} {Products}");
     });
 
     /// <summary>The columns that tell where a value belongs stay at first when columns become rows.</summary>
@@ -167,7 +261,7 @@ public sealed class TaskPageStateTests
     {
         const string create = "Create the search index";
         _ = await GuidePages.OpenSampleAsync(view);
-        var page = await GuidePages.OpenTaskAsync(view, "search texts");
+        var page = await GuidePages.OpenTaskAsync(view, Search);
         await GuidePages.ChooseAsync(view, Table, Products);
         GuidePages.Enter(view, WordsToFind, "honey");
         await Interface.UntilAsync(() => GuidePages.HasButton(view, create));
@@ -191,7 +285,7 @@ public sealed class TaskPageStateTests
             PRAGMA create_fts_index('plants', 'id', 'title', 'note');
             """;
         _ = await DesignWindow.OpenAsync(view, script);
-        var page = await GuidePages.OpenTaskAsync(view, "search texts");
+        var page = await GuidePages.OpenTaskAsync(view, Search);
         GuidePages.Enter(view, WordsToFind, "red");
         await Interface.UntilAsync(() => GuidePages.HasButton(view, replace));
         await Assert.That(GuidePages.Texts(page.Answer)).Contains("The search index of plants does not have all selected columns.");
@@ -304,7 +398,7 @@ public sealed class TaskPageStateTests
         await view.Shell.Commands.RunAsync(GuidePages.Tasks, new(view.Shell, session, new(CatalogKind.Table, Orders, "main")));
         Interface.Type(view, OldRows);
         Interface.Press(view, PhysicalKey.Enter);
-        var page = (ReactiveDB.UI.Features.Guides.TaskPage)view.Shell.Pages.Current!;
+        var page = (TaskPage)view.Shell.Pages.Current!;
         await page.Ready;
         await Interface.UntilAsync(() => page.Script is not null);
         await Assert.That(view.Shell.Work.Latest.Value.Text).IsEmpty();
@@ -319,7 +413,7 @@ public sealed class TaskPageStateTests
     {
         var session = await GuidePages.OpenSampleAsync(view);
         _ = await session.ExecuteAsync("CREATE TABLE loose (name VARCHAR); INSERT INTO loose SELECT name FROM customers", CancellationToken.None);
-        var page = await GuidePages.OpenTaskAsync(view, "number the rows");
+        var page = await GuidePages.OpenTaskAsync(view, Numbering);
         await Interface.UntilAsync(() => page.Script is not null);
         Interface.Click(view, Interface.NameOf(Interface.Find<Button>(page.Answer, static button => button.IsEffectivelyVisible))!);
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
@@ -351,6 +445,36 @@ public sealed class TaskPageStateTests
         Interface.Press(view, PhysicalKey.F5);
         await Interface.UntilAsync(() => Interface.Find<AnswerView>(view) is { IsEffectivelyVisible: true, IsAnswered: true });
     });
+
+    /// <summary>Opens a task that numbers rows for a prepared source.</summary>
+    /// <param name="view">Main view.</param>
+    /// <param name="session">Source.</param>
+    /// <returns>The page, whose tables are not read yet.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static TaskPage Open(MainView view, CatalogSession session) =>
+        view.Shell.Pages.Open("task", () => TaskPage.Create(view.Shell, new(session, SqlFlavor.Native), GuideCatalog.Find("add-key")!, "task", null));
+
+    /// <summary>Creates a source whose first list of tables is another one than the later ones.</summary>
+    /// <param name="first">First list, or a failure.</param>
+    /// <param name="later">Tables of every later list.</param>
+    /// <returns>The source.</returns>
+    private static CatalogSession Answers(Task<IReadOnlyList<TableModel>> first, params TableModel[] later)
+    {
+        var isLater = 0;
+        return new(() => Interlocked.Exchange(ref isLater, 1) == 0 ? first : Task.FromResult<IReadOnlyList<TableModel>>(later));
+    }
+
+    /// <summary>Finds the choice of the table.</summary>
+    /// <param name="page">Page of a task.</param>
+    /// <returns>The input.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static ComboBox Tables(TaskPage page) => Interface.Find<ComboBox>(page.View, static box => Avalonia.Automation.AutomationProperties.GetName(box) == Table);
+
+    /// <summary>Lists the tables that a task offers.</summary>
+    /// <param name="page">Page of a task.</param>
+    /// <returns>Names separated by spaces.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string Offered(TaskPage page) => string.Join(' ', Tables(page).Items);
 
     /// <summary>Changes the city of a customer.</summary>
     /// <param name="transaction">Transaction.</param>

@@ -186,7 +186,7 @@ public sealed class NativeAdminTests
             Interface.Press(view, PhysicalKey.ArrowDown);
             Interface.Press(view, PhysicalKey.ArrowDown);
             Interface.Press(view, PhysicalKey.Enter);
-            await Interface.UntilAsync(() => shell.Sources.Items.Count == 2);
+            await AdminPage.OpenedAsync(view, 1 + 1);
             var copy = (NativeSession)shell.Sources.Items[1];
             await Assert.That(copy.Name).IsEqualTo($"{session.Name} at version {earlier}");
             await Assert.That(copy.IsReadOnly).IsTrue();
@@ -218,7 +218,7 @@ public sealed class NativeAdminTests
                     await Interface.UntilAsync(() => !lists.IsLoading);
                     lists.Grid.Select(1, 0);
                     Interface.Click(lists.View, "Look at this version");
-                    await Interface.UntilAsync(() => shell.Work.Items.Value.Count == 0 && shell.Sources.Items.Count == count + 1);
+                    await AdminPage.OpenedAsync(view, count + 1);
                 }
             }
 

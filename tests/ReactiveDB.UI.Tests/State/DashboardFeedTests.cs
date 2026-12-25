@@ -200,6 +200,50 @@ public sealed class DashboardFeedTests
         await Assert.That(feed.IsRunning).IsTrue();
     }
 
+    /// <summary>The answer to an earlier query does not appear in a tile that was changed during the run.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ForgetsTheAnswerToEarlierSettings()
+    {
+        const string earlier = "SELECT 1";
+        const string later = "SELECT 2";
+        var answers = new HeldAnswers();
+        await using var session = new ScriptSession(answers.Answer);
+        var states = new BlockingCollection<TileState>();
+        await using var feed = new DashboardFeed(_ => session, states.Add, TimeProvider.System);
+        var tile = Tile(session, Number, TileKind.Number, earlier);
+        answers.Hold();
+        feed.Replace([tile]);
+        feed.Resume();
+        using var limit = new CancellationTokenSource(Patience);
+        await Assert.That((await Task.Run(() => states.Take(limit.Token))).IsBusy).IsTrue();
+        feed.Replace([tile with { Sql = later }]);
+        answers.Release();
+        await Assert.That(await NextAsync(states, Number)).IsEqualTo(string.Empty);
+        await Assert.That(await NextAsync(states, Number)).IsEqualTo(later);
+    }
+
+    /// <summary>The rows stay visible when only the time between two runs changes, and go when the query changes.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task KeepsTheRowsOfTheSameQuery()
+    {
+        await using var session = SourceFactory.CreateMemory(1);
+        _ = await session.ExecuteAsync(Script, default);
+        var states = new BlockingCollection<TileState>();
+        await using var feed = new DashboardFeed(_ => session, states.Add, TimeProvider.System);
+        var tile = Tile(session, Number, TileKind.Number, CountSql);
+        feed.Replace([tile]);
+        feed.Resume();
+        await Assert.That(await NextAsync(states, Number)).IsEqualTo("1");
+        feed.Pause();
+        tile = tile with { Seconds = tile.Seconds + DashboardTile.FewestSeconds };
+        feed.Replace([tile]);
+        await Assert.That(feed.State(Number).Result?.Number).IsEqualTo("1");
+        feed.Replace([tile with { Sql = "SELECT 2" }]);
+        await Assert.That(feed.State(Number).Result).IsNull();
+    }
+
     /// <summary>Creates a tile.</summary>
     /// <param name="session">Source.</param>
     /// <param name="id">Identity.</param>
@@ -225,6 +269,7 @@ public sealed class DashboardFeedTests
                 {
                     { IsMissing: true } => Closed,
                     { Error: { } error } => error,
+                    { Result: null } => string.Empty,
                     _ => state.Result!.Number ?? $"{state.Result.Rows.Length} rows",
                 };
             }

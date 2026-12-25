@@ -44,6 +44,9 @@ internal sealed class HeldSession(IDataSession inner) : IDataSession, ISchemaCat
     /// <inheritdoc/>
     public ISchemaCatalog Catalog => this;
 
+    /// <summary>Gets or sets what a worker waits for before it can use the columns of all tables, or null. The tables themselves are known before.</summary>
+    internal ManualResetEventSlim? ColumnsRelease { get; set; }
+
     /// <summary>Gets the catalog that answers.</summary>
     private ISchemaCatalog Source => inner.Catalog!;
 
@@ -108,7 +111,19 @@ internal sealed class HeldSession(IDataSession inner) : IDataSession, ISchemaCat
     public async ValueTask<IReadOnlyList<TableModel>> DatabaseModelAsync(CatalogItem? scope, IProgress<long>? progress, CancellationToken cancellationToken)
     {
         await PassAsync(nameof(DatabaseModelAsync), cancellationToken);
-        return await Source.DatabaseModelAsync(scope, progress, cancellationToken);
+        var tables = await Source.DatabaseModelAsync(scope, progress, cancellationToken);
+        if (ColumnsRelease is not { } release)
+        {
+            return tables;
+        }
+
+        var held = new TableModel[tables.Count];
+        for (var index = 0; index < held.Length; index++)
+        {
+            held[index] = tables[index] with { Columns = new HeldColumns(tables[index].Columns, release) };
+        }
+
+        return held;
     }
 
     /// <inheritdoc/>

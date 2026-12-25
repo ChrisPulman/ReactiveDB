@@ -8,8 +8,10 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.Views;
+using ReactiveUI.Primitives;
 
 namespace ReactiveDB.UI.Tests.Views;
 
@@ -112,6 +114,23 @@ internal static class Interface
 
         Dispatcher.UIThread.RunJobs();
     }
+
+    /// <summary>Lets the user continue with something else at the moment when an operation starts, however fast it is.</summary>
+    /// <param name="shell">Application.</param>
+    /// <param name="activity">First words of the operation.</param>
+    /// <returns>Subscription, which ends this.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static IDisposable ContinueDuring(AppShell shell, string activity) => shell.Work.Items.Subscribe(items =>
+    {
+        if (items is [.., var item] && item.Text.StartsWith(activity, StringComparison.Ordinal))
+        {
+            shell.CountInput();
+        }
+    });
+
+    /// <summary>Lets the user continue with something else as soon as no dialog is open.</summary>
+    /// <param name="shell">Application.</param>
+    internal static void ContinueAfterDialogs(AppShell shell) => shell.Dialogs.Children.CollectionChanged += (_, _) => shell.CountInput();
 
     /// <summary>Waits until the application reports a text, which can follow the change that it describes.</summary>
     /// <param name="work">Reports of the application.</param>

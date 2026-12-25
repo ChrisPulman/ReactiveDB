@@ -225,6 +225,53 @@ public sealed class TablePagesTests
         await Assert.That(pages.Status.Value.Error).IsNull();
     }
 
+    /// <summary>The end of a relation that is still being counted stays while it is held, also after a refresh, and grows again afterwards.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task HeldEndWaitsForTheCount()
+    {
+        const int known = Page + 1;
+        var counting = new Gate();
+        await using var pages = new TablePages(() => new GeneratedReader(Small) { WaitCount = counting.Opened }, TestTable.Query(Table));
+        await Eventually.HoldsAsync(() => pages.Count == known);
+        pages.Hold(true);
+        await Eventually.HoldsAsync(() => pages.Row(Page) is not null);
+        await Assert.That(pages.Count).IsEqualTo(known);
+        pages.Hold(false);
+        await Assert.That(pages.Count).IsEqualTo(known + Page);
+        pages.Hold(true);
+        counting.Open();
+        await Eventually.HoldsAsync(() => pages.Count == Small);
+    }
+
+    /// <summary>A long range is read to its end although other pages are shown meanwhile, and its reader closes afterwards.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task RangesSurviveRefresh()
+    {
+        var gate = new Gate();
+        var readers = new List<GeneratedReader>();
+        await using var pages = new TablePages(
+            () =>
+            {
+                readers.Add(new(Small));
+                return readers[^1];
+            },
+            TestTable.Query(Table));
+        await Eventually.HoldsAsync(() => pages.Status.Value is { IsExact: true, IsLoading: false });
+        readers[0].Wait = offset => offset < Page + Page ? Task.CompletedTask : gate.Opened;
+        var reading = pages.ReadAsync(Page, Small - Page, CancellationToken.None).ToListAsync().AsTask();
+        await Eventually.HoldsAsync(() => readers[0].Waiting != 0);
+        pages.Refresh();
+        await Eventually.HoldsAsync(() => readers.Count > 1 && readers[1].Finished.Length != 0 && pages.Status.Value is { IsExact: true, IsLoading: false });
+        gate.Open();
+        var rows = await reading;
+        await Assert.That(rows.Count).IsEqualTo(Small - Page);
+        await Assert.That(rows[^1][0]).IsEqualTo(Small - 1);
+        await Eventually.HoldsAsync(() => readers[0].IsClosed);
+        await Assert.That(readers[1].IsClosed).IsFalse();
+    }
+
     /// <summary>Single rows and long ranges are read without disturbing the visible pages.</summary>
     /// <returns>Completion of the test.</returns>
     [Test]

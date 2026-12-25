@@ -17,6 +17,15 @@ public sealed class QueryStoreTests
     /// <summary>Script that fills a table.</summary>
     private const string Items = "CREATE TABLE items(id INTEGER, name TEXT); INSERT INTO items VALUES (1, 'a'), (2, 'b'), (3, 'c');";
 
+    /// <summary>Text of a file.</summary>
+    private const string Stored = "SELECT 1";
+
+    /// <summary>Text after a change.</summary>
+    private const string Changed = "SELECT 2";
+
+    /// <summary>Text after another change.</summary>
+    private const string Newest = "SELECT 3";
+
     /// <summary>A dropped file opens in an editor, and Control+S writes it with its line endings.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -79,16 +88,78 @@ public sealed class QueryStoreTests
     {
         using var directory = new TemporaryDirectory();
         var path = directory.File("close.sql");
-        await File.WriteAllTextAsync(path, "SELECT 1");
+        await File.WriteAllTextAsync(path, Stored);
         await QueryWindow.RunAsync(Items, async window =>
         {
             await window.Shell.Sources.OpenPathsAsync([path]);
             var page = (QueryPage)window.Shell.Pages.Current!;
-            page.Sql = "SELECT 2";
+            page.Sql = Changed;
             var closing = window.Shell.Pages.CloseAsync(page);
             await window.AnswerAsync("Save");
             await Assert.That(await closing).IsTrue();
-            await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo("SELECT 2");
+            await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo(Changed);
+        });
+    }
+
+    /// <summary>A closing editor stays open when its text changes while the file is saved.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ClosingKeepsTextTypedDuringTheSave()
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File("late.sql");
+        await File.WriteAllTextAsync(path, Stored);
+        await QueryWindow.RunAsync(Items, async window =>
+        {
+            await window.Shell.Sources.OpenPathsAsync([path]);
+            var page = (QueryPage)window.Shell.Pages.Current!;
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var save = page.Save!;
+            page.Save = async editor =>
+            {
+                var isSaved = await save(editor);
+                await release.Task;
+                return isSaved;
+            };
+            page.Sql = Changed;
+            var closing = window.Shell.Pages.CloseAsync(page);
+            await window.AnswerAsync("Save");
+            await Interface.UntilAsync(() => !page.Title.Value.IsChanged);
+            page.Sql = Newest;
+            release.SetResult();
+            await Assert.That(await closing).IsFalse();
+            await Assert.That(window.Shell.Pages.Current).IsSameReferenceAs(page);
+            await Assert.That(page.Sql).IsEqualTo(Newest);
+            await Assert.That(window.Shell.Work.Latest.Value.Text).IsEqualTo("late.sql was changed while it was saved, so it stays open.");
+        });
+    }
+
+    /// <summary>A second save waits for the first one, so that the file keeps the newest text and no question about the own change appears.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task SavesFollowEachOther()
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File("twice.sql");
+        await File.WriteAllTextAsync(path, Stored);
+        await QueryWindow.RunAsync(Items, async window =>
+        {
+            await window.Shell.Sources.OpenPathsAsync([path]);
+            var page = (QueryPage)window.Shell.Pages.Current!;
+
+            // The question about the change of another program holds the first save.
+            File.SetLastWriteTimeUtc(path, DateTime.UnixEpoch);
+            page.Sql = Changed;
+            var first = page.Save!(page);
+            await Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen);
+            page.Sql = Newest;
+            var second = page.Save(page);
+            Interface.Click(window.Shell.Dialogs, "Replace file");
+            await Interface.UntilAsync(() => first.IsCompleted && second.IsCompleted);
+            await Assert.That(await first && await second).IsTrue();
+            await Assert.That(window.Shell.Dialogs.IsOpen).IsFalse();
+            await Assert.That(page.Title.Value.IsChanged).IsFalse();
+            await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo(Newest);
         });
     }
 

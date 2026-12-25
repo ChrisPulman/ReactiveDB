@@ -174,6 +174,34 @@ public sealed class DashboardTests
         }
     });
 
+    /// <summary>The page with the earlier name is gone before the new name is stored, so that no change of its tiles can get lost.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RenamedPageTakesNoChanges() => Interface.RunAsync(static async view =>
+    {
+        var store = new DashboardStore(null);
+        var board = await OpenAsync(view, store);
+        var name = Names[^1];
+        List<int> pages = [];
+        store.Changed += (_, changed) =>
+        {
+            if (changed == name)
+            {
+                pages.Add(view.Shell.Pages.Items.Count);
+            }
+        };
+        var renamed = board.RenameAsync();
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        Interface.Press(view, PhysicalKey.A, RawInputModifiers.Control);
+        Interface.Type(view, name);
+        Interface.Press(view, PhysicalKey.Enter);
+        await renamed;
+        await Assert.That(pages.Count).IsGreaterThan(0);
+        await Assert.That(pages[0]).IsEqualTo(0);
+        await Assert.That(((DashboardPage)view.Shell.Pages.Current!).Board.Dashboard.Name).IsEqualTo(name);
+    });
+
     /// <summary>The tiles fit into every window.</summary>
     /// <param name="width">Window width.</param>
     /// <param name="height">Window height.</param>
@@ -194,12 +222,18 @@ public sealed class DashboardTests
     /// <summary>Opens a dashboard with three tiles.</summary>
     /// <param name="view">Main view.</param>
     /// <returns>The board.</returns>
-    private static async Task<DashboardView> OpenAsync(MainView view)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static Task<DashboardView> OpenAsync(MainView view) => OpenAsync(view, new(null));
+
+    /// <summary>Stores a dashboard with three tiles and opens it.</summary>
+    /// <param name="view">Main view.</param>
+    /// <param name="store">Stored dashboards.</param>
+    /// <returns>The board.</returns>
+    private static async Task<DashboardView> OpenAsync(MainView view, DashboardStore store)
     {
         var session = await ChartWindow.OpenAsync(view);
         _ = await session.ExecuteAsync(Script, default);
         var source = TileSource.Of(session);
-        var store = new DashboardStore(null);
         const string rows = "SELECT city, total FROM sales";
         await store.SaveAsync(new(
             DashboardStore.FirstName,

@@ -55,6 +55,21 @@ internal static class FormKeys
         Interface.Press(view, PhysicalKey.Space);
     }
 
+    /// <summary>Waits for a dialog and presses the keys that usually answer it. They must not do that when the user was typing before the dialog has appeared.</summary>
+    /// <param name="view">Main view.</param>
+    /// <param name="text">Part of its text.</param>
+    /// <returns>Completion of the check.</returns>
+    internal static async Task StaysAsync(MainView view, string text)
+    {
+        await Interface.UntilAsync(() => Shows(view, text), text);
+        foreach (var key in (PhysicalKey[])[PhysicalKey.Enter, PhysicalKey.Space])
+        {
+            // A second key could show the dialog again that the first one has closed.
+            Interface.Press(view, key);
+            await Assert.That(Shows(view, text)).IsTrue();
+        }
+    }
+
     /// <summary>Reports whether a dialog shows a text.</summary>
     /// <param name="view">Main view.</param>
     /// <param name="text">Part of the text.</param>

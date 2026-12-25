@@ -160,8 +160,10 @@ public sealed class FileCommandTests
             Interface.Click(await FileWindow.DialogAsync(view), "Continue");
             await Interface.UntilAsync(() => HasText(view, "Compare data"));
             var dialog = await FileWindow.DialogAsync(view);
-            await Assert.That(FileWindow.Input<ComboBox>(dialog, "Left table or view").SelectedItem?.ToString()).Contains("orders_v1");
-            await Assert.That(FileWindow.Input<ComboBox>(dialog, "Right table or view").SelectedItem?.ToString()).Contains("orders_v2");
+            var (left, right) = (FileWindow.Input<ComboBox>(dialog, "Left table or view"), FileWindow.Input<ComboBox>(dialog, "Right table or view"));
+            await Interface.UntilAsync(() => left.SelectedItem is not null && right.SelectedItem is not null);
+            await Assert.That(left.SelectedItem?.ToString()).Contains("orders_v1");
+            await Assert.That(right.SelectedItem?.ToString()).Contains("orders_v2");
             Interface.Press(view, PhysicalKey.Escape);
             await closed;
         });

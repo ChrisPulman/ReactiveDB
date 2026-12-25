@@ -93,6 +93,29 @@ public sealed class ProfileViewTests
             await Assert.That(Interface.Find<WorkLine>(profile).Text).IsEmpty();
         });
 
+    /// <summary>The column that is selected while every value of another one is read stays selected.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task KeepsTheColumnSelectedDuringTheRead() => TablePage.RunAsync(
+        "CREATE VIEW numbers AS SELECT range AS n, range + 1 AS m FROM range(1100000)",
+        "numbers",
+        static async page =>
+        {
+            _ = page.Shell.OpenTable(page.Section.Session, page.Rows.Table.Item, SectionIds.Profile);
+            var profile = Interface.Find<ProfileView>(page.View);
+            await Interface.UntilAsync(() => profile is { IsBusy: false, Columns.Count: > 1 });
+            profile.List.SelectedIndex = 0;
+            await Interface.UntilAsync(() => profile.Details is not null);
+            var complete = Interface.Find<Button>(profile, static button => button.Content is "Read every value");
+
+            // The values nearly always arrive after the selection, because both use the interface thread.
+            complete.RaiseEvent(new(Button.ClickEvent));
+            profile.List.SelectedIndex = 1;
+            await Interface.UntilAsync(() => profile is { IsBusy: false } && !profile.Columns[0].IsSampled);
+            await Assert.That(profile.List.SelectedIndex).IsEqualTo(1);
+        });
+
     /// <summary>The button for all rows is away while they are read, and returns after a stop. The keyboard stays in the view.</summary>
     /// <returns>Test completion.</returns>
     [Test]

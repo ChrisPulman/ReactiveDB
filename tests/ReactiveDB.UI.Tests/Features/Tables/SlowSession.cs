@@ -47,18 +47,24 @@ internal sealed class SlowSession(int total) : IDataSession
     /// <summary>Gets or sets the task that every page waits for.</summary>
     internal Task Wait { get; set; } = Task.CompletedTask;
 
+    /// <summary>Gets or sets the task that counting the rows waits for.</summary>
+    internal Task WaitCount { get; set; } = Task.CompletedTask;
+
+    /// <summary>Gets or sets the task that the list of tables waits for.</summary>
+    internal Task WaitList { get; set; } = Task.CompletedTask;
+
     /// <inheritdoc/>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<TableModel> DescribeAsync(CatalogItem relation, CancellationToken cancellationToken) => new(Describe());
 
     /// <inheritdoc/>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public IRelationReader OpenReader() => new GeneratedReader(total) { Wait = _ => Wait };
+    public IRelationReader OpenReader() => new GeneratedReader(total) { Wait = _ => Wait, WaitCount = WaitCount };
 
     /// <inheritdoc/>
     public async IAsyncEnumerable<CatalogItem> BrowseAsync(CatalogItem? parent, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        await Task.CompletedTask;
+        await WaitList.WaitAsync(cancellationToken);
         yield break;
     }
 

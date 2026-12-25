@@ -7,9 +7,12 @@ using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Hub;
 using ReactiveDB.UI.Features.Transfer;
 using ReactiveDB.UI.Shell;
+using ReactiveDB.UI.State;
 using ReactiveDB.UI.Tests.Data;
+using ReactiveDB.UI.Tests.Shell;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
+using ReactiveUI.Primitives;
 
 namespace ReactiveDB.UI.Tests.Features.Transfer;
 
@@ -18,6 +21,9 @@ public sealed class CopyDialogTests
 {
     /// <summary>Command that opens the form.</summary>
     private const string CopyTo = "copy-to";
+
+    /// <summary>Command that opens the form for several tables.</summary>
+    private const string CopyTables = "copy-tables";
 
     /// <summary>Text above the two rows of the preview.</summary>
     private const string Preview = "2 rows as they will be stored";
@@ -99,11 +105,42 @@ public sealed class CopyDialogTests
         await Interface.UntilAsync(() => FormKeys.Shows(view, Preview));
         FormKeys.Choose(view, To, source.Name);
         FormKeys.Enter(view, "Table name", OldStaff);
+
+        // The rows are read again for another destination, and the copy can start only after that.
+        await Interface.UntilAsync(() => Interface.Find<StorePanel>(shell.Dialogs).Ready.Value);
         Interface.Press(view, PhysicalKey.Enter);
         await command;
         var copy = await source.DescribeAsync(new(CatalogKind.Table, OldStaff), CancellationToken.None);
         await Assert.That(copy.ForeignKeys[0].Target.Name).IsEqualTo(OldStaff);
         await Assert.That(copy.Indexes[0].Name).IsEqualTo("staff_old_boss");
+    });
+
+    /// <summary>A source cannot be closed while its tables are copied, and closing the window tells what is lost.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task CopiedSourceStaysOpen() => Interface.RunAsync(static async view =>
+    {
+        var (shell, source, _) = await OpenAsync(view);
+        var command = shell.Commands.RunAsync(CopyTables, new(shell, source, null, null));
+        await Interface.UntilAsync(() => FormKeys.Shows(view, Visits));
+        (WorkItem Item, Task<bool> Closing, string Answer)? tried = null;
+
+        // The answer comes at the moment when the copy starts, however fast it is.
+        using var attempt = shell.Work.Items.Subscribe(items =>
+        {
+            if (tried is null && items is [.., var item] && item.Text.StartsWith("Copying 2 tables", StringComparison.Ordinal))
+            {
+                var closing = shell.Sources.CloseAsync(source);
+                tried = (item, closing, shell.Work.Latest.Value.Text);
+            }
+        });
+        Interface.Click(shell.Dialogs, Copy);
+        await Interface.UntilAsync(() => tried is not null);
+        await Assert.That(tried!.Value.Answer).Contains("is in use");
+        await Assert.That(await tried.Value.Closing).IsFalse();
+        await Assert.That(tried.Value.Item.Loss).IsNotNull();
+        await command;
     });
 
     /// <summary>Copies every table with its references and refuses to do it twice.</summary>
@@ -113,7 +150,7 @@ public sealed class CopyDialogTests
     public Task DatabaseIsCopied() => Interface.RunAsync(static async view =>
     {
         var (shell, source, target) = await OpenAsync(view);
-        var command = shell.Commands.RunAsync("copy-tables", new(shell, source, null, null));
+        var command = shell.Commands.RunAsync(CopyTables, new(shell, source, null, null));
         await Interface.UntilAsync(() => FormKeys.Shows(view, Visits));
         await Assert.That(FormKeys.Shows(view, To)).IsTrue();
         foreach (var (width, height) in Sizes)
@@ -127,7 +164,7 @@ public sealed class CopyDialogTests
         await Assert.That(shell.Work.Latest.Value.Text).IsEqualTo($"Copied 2 tables with 5 rows to {target.Name}");
         await Assert.That((await target.DescribeAsync(new(CatalogKind.Table, Visits), CancellationToken.None)).ForeignKeys.Count).IsEqualTo(1);
 
-        command = shell.Commands.RunAsync("copy-tables", new(shell, source, new(CatalogKind.Table, Visits)));
+        command = shell.Commands.RunAsync(CopyTables, new(shell, source, new(CatalogKind.Table, Visits)));
         await Interface.UntilAsync(() => FormKeys.Shows(view, Visits));
         Interface.Click(shell.Dialogs, Copy);
         await Interface.UntilAsync(() => FormKeys.Shows(view, "'people' already exists"));
@@ -137,6 +174,50 @@ public sealed class CopyDialogTests
         Interface.Press(view, PhysicalKey.Escape);
         await command;
         await Assert.That(await SessionReader.TextAsync(target, "SELECT count(*) FROM visits")).IsEqualTo("3");
+    });
+
+    /// <summary>Nothing is copied after the user has canceled the check of the destination, also when the check ends as usual.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task CanceledCheckCopiesNothing() => Interface.RunAsync(static async view =>
+    {
+        var (shell, source, _) = await OpenAsync(view);
+        var target = new FakeSession("slow") { CanImport = true, IgnoresCancel = true, Language = source.Dialect };
+        await shell.Sources.AddAsync(target, null);
+        var most = 0;
+        using var work = shell.Work.Items.Subscribe(items => most = Math.Max(most, items.Count));
+        var command = shell.Commands.RunAsync(CopyTables, new(shell, source, null, null));
+        await Interface.UntilAsync(() => FormKeys.Shows(view, Visits));
+        FormKeys.Choose(view, To, target.Name);
+        target.Gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = target.Requests;
+        Interface.Click(shell.Dialogs, Copy);
+        await Interface.UntilAsync(() => target.Requests > requests);
+        Interface.Press(view, PhysicalKey.Escape);
+        target.Gate.SetResult();
+        await Interface.UntilAsync(() => FormKeys.Shows(view, "Canceled."));
+        Interface.Press(view, PhysicalKey.Escape);
+        await command;
+        await Assert.That(most).IsEqualTo(0);
+    });
+
+    /// <summary>The question about existing rows takes no key when the user has continued with something else while the destination was read.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateQuestionTakesNoKey() => Interface.RunAsync(static async view =>
+    {
+        var (shell, source, target) = await OpenAsync(view);
+        _ = await target.ExecuteAsync(Shop, CancellationToken.None);
+        var command = shell.Commands.RunAsync(CopyTables, new(shell, source, null, null));
+        await Interface.UntilAsync(() => FormKeys.Shows(view, Visits));
+        FormKeys.Choose(view, "Tables that exist already", "Replace");
+        using var typing = Interface.ContinueDuring(shell, $"Reading {target.Name}");
+        Interface.Click(shell.Dialogs, Copy);
+        await FormKeys.StaysAsync(view, "Replace the rows of 2 tables?");
+        Interface.Click(shell.Dialogs, "Cancel");
+        await command;
     });
 
     /// <summary>Offers the source where the command was started as the destination, although another one was opened earlier.</summary>

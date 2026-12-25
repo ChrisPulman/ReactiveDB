@@ -8,15 +8,26 @@ using ReactiveDB.UI.Data.Schema;
 
 namespace ReactiveDB.UI.Tests.Features.Tables;
 
-/// <summary>Allows changes of every table and stores none.</summary>
+/// <summary>Allows changes of every table and remembers what it had to store.</summary>
 internal sealed class PlainEditor : IRowEditor
 {
+    /// <summary>Gets the changes that were stored.</summary>
+    internal List<RowChange> Stored { get; } = [];
+
+    /// <summary>Gets or sets the task that every transaction waits for.</summary>
+    internal Task Wait { get; set; } = Task.CompletedTask;
+
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public TableModel Prepare(TableModel table) => table;
 
     /// <inheritdoc/>
-    public ValueTask<ApplyOutcome> ApplyAsync(TableModel table, IReadOnlyList<RowChange> changes, CancellationToken cancellationToken) => throw new NotSupportedException();
+    public async ValueTask<ApplyOutcome> ApplyAsync(TableModel table, IReadOnlyList<RowChange> changes, CancellationToken cancellationToken)
+    {
+        await Wait.WaitAsync(cancellationToken);
+        Stored.AddRange(changes);
+        return new(changes.Count, []);
+    }
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

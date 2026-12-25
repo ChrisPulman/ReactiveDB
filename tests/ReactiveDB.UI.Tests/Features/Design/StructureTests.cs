@@ -29,6 +29,9 @@ public sealed class StructureTests
     /// <summary>Table that another one refers to.</summary>
     private const string Customers = "customers";
 
+    /// <summary>Table that refers to the customers.</summary>
+    private const string Orders = "orders";
+
     /// <summary>New name of the city column.</summary>
     private const string Town = "town";
 
@@ -402,6 +405,31 @@ public sealed class StructureTests
         await Assert.That(page.Rows.IndexOf(Town)).IsEqualTo(City);
     });
 
+    /// <summary>Verifies that rows that the user gave up are not asked about again when their table was renamed or deleted, and that all pages follow.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task DiscardedRowsAreAskedAboutOnce() => Interface.RunAsync(static async view =>
+    {
+        var session = await DesignWindow.OpenAsync(view, Script);
+        var item = new CatalogItem(CatalogKind.Table, Orders, DesignWindow.Schema);
+        await EnterRowAsync(view, session, item);
+        await DesignWindow.RunAsync(view, CommandIds.Rename, session, item);
+        await DiscardAsync(view, "New name");
+        Interface.Type(view, Town);
+        await DesignWindow.AcceptAsync(view, "Rename");
+        await Interface.ReportsAsync(view.Shell.Work, "Renamed orders to town.");
+        await Assert.That((view.Shell.Dialogs.IsOpen, view.Shell.Pages.Items.Count, view.Shell.Pages.Current?.Item?.Name)).IsEqualTo((false, 1, Town));
+
+        item = item with { Name = Town };
+        await EnterRowAsync(view, session, item);
+        await DesignWindow.RunAsync(view, CommandIds.Drop, session, item);
+        await DiscardAsync(view, "Delete table town?");
+        await DesignWindow.AcceptAsync(view, "Delete table");
+        await Interface.ReportsAsync(view.Shell.Work, "Deleted town.");
+        await Assert.That((view.Shell.Dialogs.IsOpen, view.Shell.Pages.Items.Count)).IsEqualTo((false, 0));
+    });
+
     /// <summary>Verifies that a column that becomes required names its missing values, and that the dialog then starts on the way out.</summary>
     /// <returns>Completion of the test.</returns>
     [Test]
@@ -500,7 +528,7 @@ public sealed class StructureTests
     public Task PartsAreAdded() => Interface.RunAsync(static async view =>
     {
         var session = await DesignWindow.OpenAsync(view, Script);
-        var designer = await DesignWindow.OpenStructureAsync(view, session, "orders");
+        var designer = await DesignWindow.OpenStructureAsync(view, session, Orders);
         await Assert.That(designer.Design.Current.ForeignKeys.Count).IsEqualTo(1);
         designer.Add(DesignPart.Indexes);
         var dialog = await DesignWindow.DialogAsync(view);
@@ -533,7 +561,7 @@ public sealed class StructureTests
         _ = await DesignWindow.DialogAsync(view);
         await DesignWindow.AcceptAsync(view, Run);
         await Interface.UntilAsync(() => !designer.Design.IsChanged);
-        var table = await DesignWindow.DescribeAsync(session, "orders");
+        var table = await DesignWindow.DescribeAsync(session, Orders);
         await Assert.That(table.Checks[^1].Expression).Contains("1000");
         await Assert.That((table.Indexes.Count, table.ForeignKeys.Count)).IsEqualTo((1, 1));
     });
@@ -614,6 +642,32 @@ public sealed class StructureTests
         Interface.Press(view, PhysicalKey.S, RawInputModifiers.Control);
         _ = await DesignWindow.DialogAsync(view);
         return designer;
+    }
+
+    /// <summary>Enters a row without saving it.</summary>
+    /// <param name="view">Window content.</param>
+    /// <param name="session">Source.</param>
+    /// <param name="item">Table.</param>
+    /// <returns>Completion of the entry.</returns>
+    private static async Task EnterRowAsync(MainView view, IDataSession session, CatalogItem item)
+    {
+        var page = await TablePage.OpenAsync(view, session, item);
+        page.Press(PhysicalKey.Insert);
+        page.Type("1");
+        page.Press(PhysicalKey.Enter);
+        await Assert.That(page.Section.IsChanged).IsTrue();
+    }
+
+    /// <summary>Gives up the rows that are not saved, and waits for the dialog that follows.</summary>
+    /// <param name="view">Window content.</param>
+    /// <param name="next">Text of the next dialog.</param>
+    /// <returns>Completion when it is open.</returns>
+    private static async Task DiscardAsync(MainView view, string next)
+    {
+        var dialog = await DesignWindow.DialogAsync(view);
+        await Assert.That(DesignWindow.Texts(dialog)).Contains("Save the changes?");
+        Interface.Click(dialog, "Discard");
+        await Interface.UntilAsync(() => DesignWindow.Texts(view.Shell.Dialogs).Contains(next, StringComparison.Ordinal));
     }
 
     /// <summary>Runs the shown steps and waits only until the dialog closes.</summary>

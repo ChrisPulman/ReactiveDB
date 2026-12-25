@@ -218,6 +218,17 @@ internal sealed class TablePage(MainView view, DataSection section)
         await SettleAsync();
     }
 
+    /// <summary>Checks that an action is explained with a message.</summary>
+    /// <param name="act">Action.</param>
+    /// <param name="message">Expected message.</param>
+    /// <returns>Completion of the check.</returns>
+    internal async Task SaysAsync(Action act, string message)
+    {
+        Shell.Work.Report("Ready.");
+        act();
+        await Assert.That(Message).IsEqualTo(message);
+    }
+
     /// <summary>Reads the first column of a query from the source.</summary>
     /// <param name="sql">Query.</param>
     /// <returns>Texts separated by spaces.</returns>

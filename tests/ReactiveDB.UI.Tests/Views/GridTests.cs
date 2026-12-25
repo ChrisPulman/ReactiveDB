@@ -253,6 +253,64 @@ public sealed class GridTests
         });
     }
 
+    /// <summary>A long copy that ends after a newer one does not take its place in the clipboard.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task LateCopyDoesNotReplaceNewerOne()
+    {
+        using var rows = Create();
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await GridWindow.RunAsync(new HeldRows(rows, (from, to) => to - from > 1 ? reading.Task : Task.CompletedTask), async window =>
+        {
+            window.Grid.SelectAll();
+            var late = window.Panel.CopyAsync(CopyStyle.Plain);
+            window.Grid.Select(0, 1);
+            await window.Panel.CopyAsync(CopyStyle.Plain);
+            reading.SetResult();
+            await late;
+            await Assert.That(await TopLevel.GetTopLevel(window.Grid)!.Clipboard!.TryGetTextAsync()).IsEqualTo("Tea");
+            await Assert.That(window.Reports).IsEquivalentTo(["Copied 1 value."]);
+        });
+    }
+
+    /// <summary>A search that ends after the user has selected another cell says where the text is and leaves the selection as it is.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task LateSearchKeepsTheSelection()
+    {
+        using var rows = Create();
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await GridWindow.RunAsync(new HeldRows(rows, (_, _) => reading.Task), async window =>
+        {
+            window.Press(PhysicalKey.F, RawInputModifiers.Control);
+            window.Window.KeyTextInput("Coffee");
+            window.Press(PhysicalKey.Enter);
+            window.Grid.Select(Third, 0);
+            reading.SetResult();
+            var bar = Interface.Find<GridFindBar>(window.Panel);
+            await Interface.UntilAsync(() => bar.Outcome == "Found in row 2");
+            await Assert.That(window.Grid.Current).IsEqualTo((Third, 0));
+        });
+    }
+
+    /// <summary>Enter on a row that has not arrived says so, and opens the value afterwards.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ExplainsMissingRow()
+    {
+        using var rows = new PendingRows(1, Id);
+        await GridWindow.RunAsync(rows, async window =>
+        {
+            var opened = new List<object?>();
+            using var subscription = window.Grid.Opened.Subscribe(cell => opened.Add(cell.Value));
+            window.Press(PhysicalKey.Enter);
+            await Assert.That(window.Reports).IsEquivalentTo(["This row is still loading. Try again in a moment."]);
+            rows.Load();
+            window.Press(PhysicalKey.Enter);
+            await Assert.That($"{opened[0]}").IsEqualTo("value 0 of column 0");
+        });
+    }
+
     /// <summary>The find bar moves to matching cells in both directions and to rows, and explains wrong input.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -269,7 +327,7 @@ public sealed class GridTests
             await Interface.UntilAsync(() => window.Grid.Current == (Third, 1));
             window.Press(PhysicalKey.F3, RawInputModifiers.Shift);
             await Interface.UntilAsync(() => window.Grid.Current == (1, 1));
-            await Assert.That(await window.Grid.FindAsync("nothing like this", true, CancellationToken.None)).IsFalse();
+            await Assert.That(await window.Grid.FindAsync("nothing like this", true, CancellationToken.None)).IsNegative();
             window.Press(PhysicalKey.G, RawInputModifiers.Control);
             window.Window.KeyTextInput("x");
             window.Press(PhysicalKey.Enter);

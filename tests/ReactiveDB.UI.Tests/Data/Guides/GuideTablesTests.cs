@@ -96,7 +96,7 @@ public sealed class GuideTablesTests
     public Task ExactNamesAreFirst() => Interface.RunAsync(async _ =>
     {
         TableModel? chosen = null;
-        var list = TableChooser.Create(Tables, table => chosen = table);
+        var list = TableChooser.Create(static () => Tables, table => chosen = table);
         var window = new Window { Content = list };
         window.Show();
         list.FocusSearch();

@@ -6,6 +6,7 @@ using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Links;
 using ReactiveDB.UI.Features.Links;
 using ReactiveDB.UI.Shell;
+using ReactiveDB.UI.Tests.Features.Transfer;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views.Links;
 
@@ -47,6 +48,48 @@ public sealed class ShareTests
         await window.RunAsync(remote, LinkWindow.Operation);
         await window.UntilTextAsync("memory 1 refused the client certificate");
         await window.UntilTextAsync("Ask the owner of the database for a new invitation.");
+    });
+
+    /// <summary>The selection in the list of requests follows its request when clients send others.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task SelectionFollowsItsRequest() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        var window = new LinkWindow(view);
+        var shop = await window.AddShopAsync();
+        await window.ShareAsync(shop);
+        var remote = await window.ConnectAsync(directory.File(Invitation), await window.InviteAsync(directory.File(Invitation)));
+        await window.RunAsync(remote, LinkWindow.Operation);
+        await window.UntilStatusAsync(AllRows);
+        _ = window.Shell.OpenSource(shop, ShareSection.Id);
+        window.Go(ShareView.ActivityTab);
+        await Interface.UntilAsync(() => window.Table.Count > 1);
+        window.Table.FocusRows();
+        var count = window.Table.Count;
+
+        // The oldest request is the last one.
+        Interface.Press(view, Avalonia.Input.PhysicalKey.End, Avalonia.Input.RawInputModifiers.Control);
+        await Assert.That(window.Table.Selected).IsEqualTo(count - 1);
+        var details = await DetailsAsync();
+        await window.RunAsync(remote, LinkWindow.Operation);
+        await window.UntilStatusAsync(AllRows);
+        _ = window.Shell.OpenSource(shop, ShareSection.Id);
+        window.Go(ShareView.ActivityTab);
+        await Interface.UntilAsync(() => window.Table.Count > count);
+        window.Table.FocusRows();
+        await Assert.That(window.Table.Selected).IsEqualTo(window.Table.Count - 1);
+        await Assert.That(await DetailsAsync()).IsEqualTo(details);
+
+        async Task<string> DetailsAsync()
+        {
+            Interface.Press(view, Avalonia.Input.PhysicalKey.Enter);
+            await Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen);
+            var text = Interface.Find<Avalonia.Controls.SelectableTextBlock>(window.Shell.Dialogs).Text!;
+            Interface.Press(view, Avalonia.Input.PhysicalKey.Escape);
+            await Interface.UntilAsync(() => !window.Shell.Dialogs.IsOpen);
+            return text;
+        }
     });
 
     /// <summary>The operations and clients of a database are forgotten after a question, and sharing stops.</summary>
@@ -106,7 +149,7 @@ public sealed class ShareTests
         await shared;
         await window.UntilTextAsync("memory 1 is shared");
         window.Go(ShareView.OperationsTab);
-        await Assert.That(window.Table.Count).IsEqualTo(1);
+        await Interface.UntilAsync(() => window.Table.Count == 1);
     });
 
     /// <summary>A query waits while the database is not shared, and runs again by itself afterwards.</summary>
@@ -161,6 +204,29 @@ public sealed class ShareTests
         await window.UntilShownAsync("Remove operation");
         Interface.Click(window.Shell.Dialogs, "Remove operation");
         await window.UntilTextAsync($"{name} was removed.");
+    });
+
+    /// <summary>The result of a tested command stays when the user was typing while the test ended.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateTestResultStays() => Interface.RunAsync(static async view =>
+    {
+        var window = new LinkWindow(view);
+        var shop = await window.AddShopAsync();
+        window.Shell.OpenEditor!(shop, "DELETE FROM items WHERE id = 1", null);
+        var sharing = window.Shell.Commands.RunAsync("share-operation");
+        await window.UntilShownAsync("Save");
+        window.Enter("Name", "items.remove");
+        Interface.Click(window.Shell.Dialogs, "Save");
+        await sharing;
+        window.Go(ShareView.OperationsTab);
+        await Interface.UntilAsync(() => window.Table.Selected >= 0);
+        using var typing = Interface.ContinueDuring(window.Shell, "Testing items.remove");
+        Interface.Click(view, nameof(Test));
+        await FormKeys.StaysAsync(view, "It would change 1 row.");
+        Interface.Click(window.Shell.Dialogs, "Close");
+        await Interface.UntilAsync(() => !window.Shell.Dialogs.IsOpen);
     });
 
     /// <summary>The authority is exported with its private key by one form, and used again from that file by another.</summary>

@@ -10,6 +10,7 @@ using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Hub;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Tests.Data;
+using ReactiveDB.UI.Tests.Features.Transfer;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.Sources;
@@ -30,6 +31,9 @@ public sealed class CombineTests
 
     /// <summary>Table that both the user and a source create.</summary>
     private const string Notes = "notes";
+
+    /// <summary>Accessible name of the input for the name of a table.</summary>
+    private const string NameInput = "Name in queries";
 
     /// <summary>Query that uses both sources.</summary>
     private const string Join = "SELECT count(*) FROM orders JOIN buyers ON buyers.id = orders.buyer";
@@ -73,6 +77,23 @@ public sealed class CombineTests
         await Assert.That(await SessionReader.TextAsync(hub, "SELECT count(*) FROM orders")).IsEqualTo("2");
     });
 
+    /// <summary>The question about the needed memory takes no key when the user has continued with something else while the table was measured.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateQuestionTakesNoKey() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        var shell = view.Shell;
+        _ = await OpenAsync(view, directory);
+        var hub = await CombineAsync(view);
+        using var typing = Interface.ContinueDuring(shell, "Measuring orders");
+        var loading = shell.Commands.RunAsync(shell.Commands.Find("load-combined")!, new(shell, hub, new(CatalogKind.Table, Orders, NativeNames.DefaultSchema)));
+        await FormKeys.StaysAsync(view, "Load orders into memory?");
+        Interface.Click(shell.Dialogs, "Cancel");
+        await loading;
+        await Assert.That(hub.IsLoaded(hub.Find(Orders)!)).IsFalse();
+    });
+
     /// <summary>The selection is changed in the same dialog, which explains names that cannot be used.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -83,7 +104,7 @@ public sealed class CombineTests
         var hub = await CombineAsync(view);
         var changing = view.Shell.Commands.RunAsync(view.Shell.Commands.Find(Change)!, new(view.Shell, hub));
         await SelectAsync(view, Buyers);
-        await Assert.That(Box(view, "Name in queries").Text).IsEqualTo(Buyers);
+        await Assert.That(Box(view, NameInput).Text).IsEqualTo(Buyers);
         Rename(view, Orders);
         Interface.Press(view, PhysicalKey.Enter);
         await Interface.UntilAsync(() => HasText(view, "Another table is already named orders"));
@@ -131,6 +152,53 @@ public sealed class CombineTests
         await Assert.That(await SessionReader.TextAsync(hub, $"SELECT count(*) FROM {Notes}")).IsEqualTo("0");
         await Assert.That(hub.Tables[0].Origin.Item.Name).IsEqualTo(Notes);
         await Assert.That(await SessionReader.TextAsync(hub, $"SELECT count(*) FROM {hub.Tables[0].Name}")).IsEqualTo("1");
+    });
+
+    /// <summary>A row that has the keyboard but is not selected keeps it while the tables of another source appear.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task NewTablesLeaveTheKeyboardInTheList() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        const int all = 4;
+        _ = await OpenAsync(view, directory);
+        var combining = view.Shell.Commands.RunAsync("combine-sources");
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        var combine = Interface.Find<CombineView>(view.Shell.Dialogs);
+        await Interface.UntilAsync(() => combine.Shown.Count == all);
+        var list = Interface.Find<ListBox>(combine);
+        _ = Box(view, "Find a table").Focus();
+        Interface.Press(view, PhysicalKey.Tab);
+        await Assert.That(list.IsKeyboardFocusWithin).IsTrue();
+        await Assert.That(list.SelectedItem).IsNull();
+        combine.AddTables(combine.Shown[0], [], string.Empty);
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        await Assert.That(list.SelectedItem).IsSameReferenceAs(combine.Shown[1]);
+        Interface.Press(view, PhysicalKey.Escape);
+        await combining;
+    });
+
+    /// <summary>A name can be typed while the tables of another source appear.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task NewTablesLeaveTheNameAlone() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        _ = await OpenAsync(view, directory);
+        var hub = await CombineAsync(view);
+        var changing = view.Shell.Commands.RunAsync(view.Shell.Commands.Find(Change)!, new(view.Shell, hub));
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        var combine = Interface.Find<CombineView>(view.Shell.Dialogs);
+        await Interface.UntilAsync(() => HasText(view, "Files, 1 table") && HasText(view, "SQLite, 1 table"));
+        await SelectAsync(view, Buyers);
+        var source = combine.Shown[0];
+        Rename(view, "peo");
+        combine.AddTables(source, [], string.Empty);
+        Interface.Type(view, "ple");
+        await Assert.That(Box(view, NameInput).Text).IsEqualTo("people");
+        Interface.Press(view, PhysicalKey.Enter);
+        await changing;
+        await Assert.That(await SessionReader.TextAsync(hub, "SELECT count(*) FROM people")).IsEqualTo("3");
     });
 
     /// <summary>Reports whether the menu of a table offers a copy in memory.</summary>
@@ -200,7 +268,7 @@ public sealed class CombineTests
     /// <param name="name">New name.</param>
     private static void Rename(MainView view, string name)
     {
-        var box = Box(view, "Name in queries");
+        var box = Box(view, NameInput);
         _ = box.Focus();
         box.SelectAll();
         Interface.Type(view, name);

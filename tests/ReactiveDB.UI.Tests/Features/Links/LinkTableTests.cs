@@ -50,6 +50,45 @@ public sealed class LinkTableTests
         window.Close();
     });
 
+    /// <summary>The selection and the position follow the rows when new ones arrive before them. A list at its top stays there.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task FollowsRowsThatMove() => Interface.RunAsync(static async _ =>
+    {
+        const int many = 100;
+        const int chosen = 4;
+        const int added = 3;
+        using var table = LinkTable.Create("Requests", "Nothing was asked yet.", ["Request"], static _ => { });
+        var window = new Window { Content = table, Width = WindowWidth, Height = WindowHeight };
+        window.Show();
+        table.Show(Rows(many));
+        Dispatcher.UIThread.RunJobs();
+        table.Grid.Select(chosen, 0);
+        table.Show(Rows(many + added), added: added);
+        await Assert.That(table.Selected).IsEqualTo(chosen + added);
+        await Assert.That(table.Grid.Offset.Y).IsEqualTo(0);
+        var (_, last) = table.Grid.VisibleRows;
+        table.Grid.Select(last + chosen, 0);
+        var offset = table.Grid.Offset.Y;
+        await Assert.That(offset).IsGreaterThan(0);
+        table.Show(Rows(many + added + 1), added: 1);
+        await Assert.That(table.Selected).IsEqualTo(last + chosen + 1);
+        await Assert.That(table.Grid.Offset.Y - offset).IsEqualTo(table.Grid.RowHeight);
+        window.Close();
+
+        static object?[][] Rows(int count)
+        {
+            var rows = new object?[count][];
+            for (var row = 0; row < count; row++)
+            {
+                rows[row] = [$"request {count - row}"];
+            }
+
+            return rows;
+        }
+    });
+
     /// <summary>The keyboard goes to a button that can be used while the list is empty.</summary>
     /// <returns>Test completion.</returns>
     [Test]

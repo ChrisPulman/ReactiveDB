@@ -204,6 +204,26 @@ public sealed class TableSafetyTests
         await Assert.That(await page.ReadAsync(Everything)).IsEqualTo("2Pear1 3Hammer1");
     });
 
+    /// <summary>A paste whose text arrives late does not go into another row that has taken the place of the chosen one.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task PasteDoesNotReachAnotherRow() => TablePage.RunAsync(Shop, Table, static async page =>
+    {
+        var text = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await TopLevel.GetTopLevel(page.View)!.Clipboard!.SetDataAsync(new LateText(text.Task));
+        page.Select(0, Name);
+        page.Press(PhysicalKey.V, RawInputModifiers.Control);
+        await Assert.That(page.Rows.IsChanging).IsTrue();
+        _ = await page.Section.Session.ExecuteAsync(Earlier, CancellationToken.None);
+        page.Press(PhysicalKey.F5);
+        await Interface.UntilAsync(() => page.Text(0, Name) == "New");
+        text.SetResult("Pear");
+        await Interface.UntilAsync(() => !page.Rows.IsChanging);
+        await Assert.That(page.Message).IsEqualTo("Other rows are shown now. Select the cell and paste again.");
+        await Assert.That(page.Rows.HasChanges).IsFalse();
+    });
+
     /// <summary>A page asks before it closes while a change still reads its rows.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -260,7 +280,7 @@ public sealed class TableSafetyTests
     private static Task ChangeAsync(TablePage page, Task reading)
     {
         page.Select(0, Name);
-        return page.Section.Actions!.RunAsync(async actions =>
+        return page.Section.ChangeAsync(async actions =>
         {
             await reading;
             await actions.SetAsync("Pear");

@@ -25,6 +25,9 @@ public sealed class RowFormTests
     /// <summary>Column of the names.</summary>
     private const string Name = "name";
 
+    /// <summary>Name that replaces the first one.</summary>
+    private const string Longer = "Adele";
+
     /// <summary>Fourth row.</summary>
     private const int Fourth = 3;
 
@@ -56,11 +59,11 @@ public sealed class RowFormTests
         await Assert.That(page.Problems()).IsEmpty();
         await Assert.That(Interface.Focused(page.View)).IsSameReferenceAs(Field(page, Name));
         page.Press(PhysicalKey.A, RawInputModifiers.Control);
-        page.Type("Adele");
+        page.Type(Longer);
         await Assert.That(page.Section.IsChanged).IsTrue();
         await Assert.That(page.Text(0, Name)).IsEqualTo("Ada");
         page.Press(PhysicalKey.ArrowDown, RawInputModifiers.Control);
-        await Assert.That(page.Text(0, Name)).IsEqualTo("Adele");
+        await Assert.That(page.Text(0, Name)).IsEqualTo(Longer);
         await Assert.That(page.Grid.Current!.Value.Row).IsEqualTo(1);
         await Assert.That(Field(page, Name).Text).IsEqualTo("Bob");
         await Assert.That(Interface.Focused(page.View)).IsSameReferenceAs(Field(page, Name));
@@ -74,6 +77,21 @@ public sealed class RowFormTests
         page.Press(PhysicalKey.Enter, RawInputModifiers.Alt);
         await Assert.That(page.Section.ShowsForm).IsFalse();
         await Assert.That(Interface.Focused(page.View)).IsSameReferenceAs(page.Grid);
+    });
+
+    /// <summary>Ctrl+S stores the first text that is typed in the form, while its field still has the keyboard.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task SavesTypedText() => TablePage.RunAsync(Shop, Customers, static async page =>
+    {
+        page.Select(0, Name);
+        page.Press(PhysicalKey.Enter, RawInputModifiers.Alt);
+        page.Press(PhysicalKey.A, RawInputModifiers.Control);
+        page.Type(Longer);
+        await page.SaveAsync();
+        await Assert.That(page.Message).IsEqualTo("Saved 1 change of customers.");
+        await Assert.That(await page.ReadAsync("SELECT name FROM customers ORDER BY id")).IsEqualTo("Adele Bob Cleo");
     });
 
     /// <summary>Alt Gr and 0 type } on a German keyboard of Windows, which must not remove the value of the field.</summary>
@@ -144,7 +162,9 @@ public sealed class RowFormTests
         await lines.Shell.Commands.RunAsync("rows-referenced");
         var order = await CurrentAsync(page, Orders);
         await Assert.That(order.Texts("id")).IsEqualTo("11");
-        order.Click("Go to customers 2");
+        const string link = "Go to customers 2";
+        await Interface.UntilAsync(() => Shows(order, link));
+        order.Click(link);
         var customer = await CurrentAsync(page, Customers);
         await Assert.That(customer.Texts(Name)).IsEqualTo("Bob");
         customer.Select(0, Name);
@@ -174,6 +194,23 @@ public sealed class RowFormTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static TextBox Field(TablePage page, string column) =>
         Interface.Find<TextBox>(Interface.Find<RowForm>(page.Section.View), box => Avalonia.Automation.AutomationProperties.GetName(box) == column);
+
+    /// <summary>Returns whether a page shows a link to a related row.</summary>
+    /// <param name="page">Table page.</param>
+    /// <param name="link">Text of the link.</param>
+    /// <returns><see langword="true"/> after the link was read.</returns>
+    private static bool Shows(TablePage page, string link)
+    {
+        foreach (var visual in Avalonia.VisualTree.VisualExtensions.GetVisualDescendants(page.View))
+        {
+            if (visual is Button { IsEffectivelyVisible: true } button && Interface.NameOf(button) == link)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Waits until a table is visible.</summary>
     /// <param name="page">Any page.</param>

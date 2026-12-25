@@ -6,7 +6,9 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using ReactiveDB.UI.Features;
 using ReactiveDB.UI.Features.Model;
+using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.Tests.Data;
 using ReactiveDB.UI.Tests.Features.Design;
 using ReactiveDB.UI.Tests.Views;
@@ -177,6 +179,130 @@ public sealed class DiagramRefreshTests
         await Assert.That(pane.Subject.Memory.PlaceOf(pane.Subject.Key, DiagramProbe.Find(canvas, Orders).Model.Item)).IsNull();
     });
 
+    /// <summary>A table that the user selects while a searched one is being added stays selected. The keyboard alone selects nothing then.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateResultsKeepTheSelection() => Interface.RunAsync(static async view =>
+    {
+        var (_, pane) = await OpenAsync(view);
+        var canvas = pane.Canvas;
+        foreach (var isSelecting in (bool[])[true, false])
+        {
+            pane.Hide(DiagramProbe.Find(canvas, Stores).Model.Item);
+            await Interface.UntilAsync(() => canvas.Scene!.Boxes.Count == Before - 1);
+            canvas.Select(null);
+            var release = Press(canvas);
+            Interface.Press(view, PhysicalKey.F, RawInputModifiers.Control);
+            Interface.Type(view, Stores);
+            Interface.Press(view, PhysicalKey.Enter);
+            Interface.Press(view, PhysicalKey.F6);
+            await Assert.That((canvas.IsFocused, canvas.Selected)).IsEqualTo((true, null));
+            if (isSelecting)
+            {
+                Interface.Press(view, PhysicalKey.ArrowRight);
+            }
+
+            var selected = canvas.Selected?.Title ?? Stores;
+            await Assert.That(selected is Stores).IsNotEqualTo(isSelecting);
+            release();
+            await Interface.UntilAsync(() => canvas.Scene!.Boxes.Count == Before);
+            await Assert.That(canvas.Selected?.Title).IsEqualTo(selected);
+        }
+    });
+
+    /// <summary>A diagram that is canceled after its tables were read, but before they are shown, stays canceled until it is read again.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task CanceledDiagramsStayCanceled() => Interface.RunAsync(static async view =>
+    {
+        const string canceled = "The tables were not read.";
+        using var arranging = new ManualResetEventSlim();
+        var (session, pane, reading) = await OpenUnreadAsync(view);
+        session.ColumnsRelease = arranging;
+        var loading = pane.LoadAsync();
+        reading.Open();
+        await Interface.UntilAsync(() => pane.Graph is not null);
+        Interface.Click(pane, "Cancel");
+        arranging.Set();
+        await loading;
+        await Assert.That(pane.Canvas.Scene).IsNull();
+        await Assert.That(DesignWindow.Texts(pane)).Contains(canceled);
+        Interface.Click(pane, "Read again");
+        await Interface.UntilAsync(() => pane.Canvas.Scene is not null);
+        await Assert.That(DiagramProbe.Titles(pane.Canvas)).IsEqualTo("customers,orders,stores");
+        await Assert.That(DesignWindow.Texts(pane)).DoesNotContain(canceled);
+    });
+
+    /// <summary>Commands that need the tables say so while these are read, and a table that is searched in that time is shown afterwards.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task EarlyRequestsAreAnswered() => Interface.RunAsync(static async view =>
+    {
+        var (_, pane, reading) = await OpenUnreadAsync(view);
+        foreach (var request in (Action[])[() => Interface.Click(pane, "Tables…"), () => Interface.Click(pane, "Arrange"), () => _ = DiagramExport.SavePngAsync(pane)])
+        {
+            view.Shell.Work.Report(string.Empty);
+            request();
+            await Assert.That(view.Shell.Work.Latest.Value.Text).IsEqualTo("The diagram is not shown yet. Try again when its tables were read.");
+        }
+
+        await Assert.That(view.Shell.Dialogs.IsOpen).IsFalse();
+        Interface.Press(view, PhysicalKey.F, RawInputModifiers.Control);
+        Interface.Type(view, Stores);
+        Interface.Press(view, PhysicalKey.Enter);
+        reading.Open();
+        await Interface.UntilAsync(() => pane.Canvas.Selected?.Title is Stores);
+        await Assert.That(DesignWindow.Texts(pane)).Contains("stores, 1 of 1 table");
+    });
+
+    /// <summary>A diagram stays open when its selected table is renamed or deleted.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ChangedTablesKeepTheDiagram() => Interface.RunAsync(static async view =>
+    {
+        var (session, pane) = await OpenAsync(view);
+        var page = view.Shell.Pages.Current;
+        pane.Canvas.Select(DiagramProbe.Find(pane.Canvas, Orders));
+        await DesignWindow.RunAsync(view, CommandIds.Rename, session, page!.Item);
+        _ = await DesignWindow.DialogAsync(view);
+        Interface.Type(view, "bills");
+        await DesignWindow.AcceptAsync(view, "Rename");
+        await Interface.ReportsAsync(view.Shell.Work, "Renamed orders to bills.");
+        await Assert.That(view.Shell.Pages.Current).IsSameReferenceAs(page);
+        await Interface.UntilAsync(() => DiagramProbe.Titles(pane.Canvas) is "bills,customers,stores");
+
+        pane.Canvas.Select(DiagramProbe.Find(pane.Canvas, "bills"));
+        await DesignWindow.RunAsync(view, CommandIds.Drop, session, page.Item);
+        _ = await DesignWindow.DialogAsync(view);
+        await DesignWindow.AcceptAsync(view, "Delete table");
+        await Interface.ReportsAsync(view.Shell.Work, "Deleted bills.");
+        await Assert.That(view.Shell.Pages.Current).IsSameReferenceAs(page);
+        await Interface.UntilAsync(() => DiagramProbe.Titles(pane.Canvas) is "customers,stores");
+    });
+
+    /// <summary>A relation that is created after its diagram was closed does not read the tables again for it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ClosedDiagramsReadNothing() => Interface.RunAsync(static async view =>
+    {
+        var (session, pane) = await OpenAsync(view);
+        var describing = session.Hold(nameof(session.DescribeAsync));
+        var relating = RelationForm.ShowAsync(pane, new(DiagramProbe.Find(pane.Canvas, Customers), "id", DiagramProbe.Find(pane.Canvas, Stores), null));
+        await Interface.UntilAsync(() => describing.IsReached);
+        await Assert.That(await view.Shell.Pages.CloseAsync(view.Shell.Pages.Current!)).IsTrue();
+        describing.Open();
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        var reading = session.Hold(nameof(session.DatabaseModelAsync));
+        Interface.Click(view.Shell.Dialogs, "Create relation");
+        await Interface.UntilAsync(() => relating.IsCompleted || reading.IsReached);
+        await Assert.That((relating.IsCompletedSuccessfully, reading.IsReached)).IsEqualTo((true, false));
+    });
+
     /// <summary>Opens the diagram of a source whose requests can be stopped.</summary>
     /// <param name="view">Main view.</param>
     /// <returns>The source and its diagram.</returns>
@@ -184,6 +310,18 @@ public sealed class DiagramRefreshTests
     {
         var session = await DesignWindow.OpenHeldAsync(view, Script);
         return (session, await DiagramProbe.OpenAsync(view));
+    }
+
+    /// <summary>Opens a diagram whose tables are not read before the test allows it.</summary>
+    /// <param name="view">Main view.</param>
+    /// <returns>The source, its diagram and what stops its tables.</returns>
+    private static async Task<(HeldSession Session, DiagramPane Pane, RequestGate Reading)> OpenUnreadAsync(MainView view)
+    {
+        var session = await DesignWindow.OpenHeldAsync(view, Script);
+        var reading = session.Hold(nameof(session.DatabaseModelAsync));
+        await view.Shell.Commands.RunAsync(ModelFeature.ShowDiagram, new(view.Shell, session));
+        await Interface.UntilAsync(() => reading.IsReached);
+        return (session, Interface.Find<DiagramPane>(view), reading);
     }
 
     /// <summary>Creates a table that comes before all others, and lets the application follow.</summary>
@@ -211,6 +349,17 @@ public sealed class DiagramRefreshTests
             window.MouseMove(start + Movement, RawInputModifiers.LeftMouseButton);
             window.MouseUp(start + Movement, MouseButton.Left);
         };
+    }
+
+    /// <summary>Holds the middle button over the diagram, so that no arranged tables are shown.</summary>
+    /// <param name="canvas">Diagram.</param>
+    /// <returns>Releases the button.</returns>
+    private static Action Press(DiagramCanvas canvas)
+    {
+        var window = TopLevel.GetTopLevel(canvas)!;
+        var place = canvas.TranslatePoint(Start, window)!.Value;
+        window.MouseDown(place, MouseButton.Middle);
+        return () => window.MouseUp(place, MouseButton.Middle);
     }
 
     /// <summary>Chooses an entry of a menu.</summary>

@@ -18,6 +18,9 @@ public sealed class CodeEditorTests
     /// <summary>Size of a large script.</summary>
     private const int LargeLength = 5_000_000;
 
+    /// <summary>Places that are replaced one after the other.</summary>
+    private const int Places = 200;
+
     /// <summary>Clicks that select a word.</summary>
     private const int Double = 2;
 
@@ -92,6 +95,44 @@ public sealed class CodeEditorTests
         window.Press(PhysicalKey.End, RawInputModifiers.Control);
         window.Press(PhysicalKey.V, RawInputModifiers.Control);
         await Interface.UntilAsync(() => window.Text == "one\ntwoone\ntwo");
+    });
+
+    /// <summary>Cutting removes the selected word at once, and a letter that is typed before the clipboard has answered stays.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task CutKeepsLaterLetters() => CodeWindow.RunAsync(CodeSyntax.Native, "one two", static async window =>
+    {
+        var copying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        window.Editor.Buffer.Selection = new(default, new(0, "one".Length));
+        var cutting = window.Editor.CutAsync(copying.Task);
+        window.Type("x");
+        copying.SetResult();
+        await cutting;
+        await Assert.That(window.Text).IsEqualTo("x two");
+    });
+
+    /// <summary>Pasting replaces the text that was selected when the key was pressed, and follows letters that were typed before the clipboard has answered.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task PasteRemembersItsPlace() => CodeWindow.RunAsync(CodeSyntax.Native, "one two", static async window =>
+    {
+        var reading = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        window.Editor.Buffer.Selection = new(default, new(0, "one".Length));
+        var pasting = window.Editor.PasteAsync(reading.Task);
+        window.Press(PhysicalKey.End);
+        reading.SetResult("four");
+        await pasting;
+        await Assert.That(window.Text).IsEqualTo("four two");
+
+        reading = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        pasting = window.Editor.PasteAsync(reading.Task);
+        window.Type("x");
+        window.Press(PhysicalKey.ArrowLeft, RawInputModifiers.Shift);
+        reading.SetResult("y");
+        await pasting;
+        await Assert.That(window.Text).IsEqualTo("fouryx two");
     });
 
     /// <summary>The mouse selects characters, words and lines, and the wheel changes the text size.</summary>
@@ -185,6 +226,49 @@ public sealed class CodeEditorTests
         Task FoundAsync(int line) => Interface.UntilAsync(() => window.Editor.Buffer.Selected == "id" && window.Editor.Buffer.Selection.Start.Line == line);
     });
 
+    /// <summary>Every press of the button replaces one place, also when it comes before the next place is found.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ReplacesOncePerPress() => CodeWindow.RunAsync(CodeSyntax.Native, $"|{string.Concat(Enumerable.Repeat("id\n", Places))}", static async window =>
+    {
+        var button = await FindAsync(window, "Replace");
+        var presses = 0;
+        do
+        {
+            // A quick worker finds the next place before the click returns. Then only a later press comes during a search.
+            button.RaiseEvent(new(Button.ClickEvent));
+            presses++;
+        }
+        while (window.Editor.Buffer.Selected.Length != 0);
+
+        button.RaiseEvent(new(Button.ClickEvent));
+        presses++;
+        await Interface.UntilAsync(() => window.Text.Split("key").Length - 1 == presses);
+    });
+
+    /// <summary>Text that is typed while every place is replaced belongs to the text that is searched.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ReplacesInTypedText() => CodeWindow.RunAsync(CodeSyntax.Native, "|id, x\nid, y\nid", static async window =>
+    {
+        var button = await FindAsync(window, "Replace all");
+        var buffer = window.Editor.Buffer;
+        var text = window.Text;
+        do
+        {
+            // A quick worker can be ready before the click returns. Then nothing could be typed during its work, and the text starts again.
+            buffer.Load(text);
+            button.RaiseEvent(new(Button.ClickEvent));
+        }
+        while (window.Text != text);
+
+        buffer.Selection = new(buffer.Text.End);
+        buffer.Insert(", id");
+        await Interface.UntilAsync(() => window.Text == "key, x\nkey, y\nkey, key");
+    });
+
     /// <summary>Text that is still composed is shown but does not belong to the script until it is finished.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -242,6 +326,21 @@ public sealed class CodeEditorTests
             await Assert.That(elapsed).IsLessThan(LargestDelay);
         }
     });
+
+    /// <summary>Finds "id" and enters "key" as its replacement.</summary>
+    /// <param name="window">Editor.</param>
+    /// <param name="action">Text of the button that replaces.</param>
+    /// <returns>The button.</returns>
+    private static async Task<Button> FindAsync(CodeWindow window, string action)
+    {
+        window.Press(PhysicalKey.F, RawInputModifiers.Control);
+        window.Type("id");
+        await Interface.UntilAsync(() => window.Editor.Buffer.Selected == "id");
+        window.Press(PhysicalKey.H, RawInputModifiers.Control);
+        window.Press(PhysicalKey.Tab);
+        window.Type("key");
+        return Interface.Find<Button>(window.Panel, button => Interface.NameOf(button) == action);
+    }
 
     /// <summary>Creates a long script.</summary>
     /// <returns>The script.</returns>

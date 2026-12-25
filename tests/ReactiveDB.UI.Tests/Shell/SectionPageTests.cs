@@ -84,6 +84,45 @@ public sealed class SectionPageTests
         await Assert.That(created[Second].IsDisposed).IsTrue();
     });
 
+    /// <summary>A page that closes while its sections start again waits for the earlier ones, because the source can close after it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ClosingWaitsForEarlierSections() => Interface.RunAsync(static async view =>
+    {
+        var (page, created) = Open(view, null);
+        var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        created[First].Cleanup = cleanup.Task;
+        var reopening = page.ReopenAsync(null);
+        var closing = view.Shell.Pages.CloseAsync(page);
+        await Assert.That((view.Shell.Pages.Items.Count, closing.IsCompleted)).IsEqualTo((0, false));
+        cleanup.SetResult();
+        await Assert.That(await closing).IsTrue();
+        await reopening;
+    });
+
+    /// <summary>A section that the user chooses while the others are released stays, and is not released as well.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ChosenSectionStaysWhileOthersClose() => Interface.RunAsync(static async view =>
+    {
+        var (page, created) = Open(view, null);
+        var outdated = created[First];
+        var cleanup = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        outdated.Cleanup = cleanup.Task;
+        var reopening = page.ReopenAsync(null);
+        await Assert.That(outdated.IsDisposed).IsTrue();
+        page.Go(Second);
+        var chosen = created[Second];
+        cleanup.SetResult();
+        await reopening;
+        await Assert.That(page.Current).IsSameReferenceAs(chosen);
+        await Assert.That(chosen.IsDisposed).IsFalse();
+        await Assert.That(chosen.IsShown).IsTrue();
+        await Assert.That(Interface.Focused(view)).IsSameReferenceAs(chosen.View);
+    });
+
     /// <summary>Opens a page with two sections that apply and one that does not.</summary>
     /// <param name="view">Main view.</param>
     /// <param name="section">Section to show, or null.</param>

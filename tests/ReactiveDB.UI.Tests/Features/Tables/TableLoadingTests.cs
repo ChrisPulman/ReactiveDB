@@ -27,6 +27,9 @@ public sealed class TableLoadingTests
     /// <summary>Column with the key.</summary>
     private const string Id = "id";
 
+    /// <summary>Column that the table receives while it is shown.</summary>
+    private const string NewColumn = ";phone VARCHAR";
+
     /// <summary>Button that stops the source.</summary>
     private const string Stop = "Cancel";
 
@@ -133,14 +136,14 @@ public sealed class TableLoadingTests
         var requests = 0;
         var session = new SlowSession(Total) { Editor = new PlainEditor() };
         var page = await TablePage.OpenAsync(view, session, new(CatalogKind.Table, SlowSession.Table, null));
-        session.Describe = () => Interlocked.Increment(ref requests) == 1 ? Task.FromResult(SlowSession.Definition(";phone VARCHAR")) : opened.Task;
+        session.Describe = () => Interlocked.Increment(ref requests) == 1 ? Task.FromResult(SlowSession.Definition(NewColumn)) : opened.Task;
         page.Press(PhysicalKey.F5);
         await Interface.UntilAsync(() => Volatile.Read(ref requests) > 1);
         page.Select(0, "name");
         page.Type(word);
         page.Press(PhysicalKey.Enter);
         await Assert.That(page.Rows.HasChanges).IsTrue();
-        opened.SetResult(SlowSession.Definition(";phone VARCHAR"));
+        opened.SetResult(SlowSession.Definition(NewColumn));
         await Interface.UntilAsync(() => page.Message.StartsWith("The structure of this table changed.", StringComparison.Ordinal));
         await Assert.That(page.Text(0, "name")).IsEqualTo(word);
         await Assert.That(page.Section.IsChanged).IsTrue();
@@ -148,6 +151,256 @@ public sealed class TableLoadingTests
         await Assert.That(page.Section.IsChanged).IsFalse();
         page.Press(PhysicalKey.F5);
         await Interface.UntilAsync(() => page.Rows.IndexOf("phone") > 0);
+    });
+
+    /// <summary>A value that is open in a larger window while the table is opened again is written into the rows that the user sees.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LargeWindowKeepsTheRows() => Interface.RunAsync(static async view =>
+    {
+        const string word = "changed";
+        var opened = new TaskCompletionSource<TableModel>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var requests = 0;
+        var session = new SlowSession(Total) { Editor = new PlainEditor() };
+        var page = await TablePage.OpenAsync(view, session, new(CatalogKind.Table, SlowSession.Table, null));
+        session.Describe = () => Interlocked.Increment(ref requests) == 1 ? Task.FromResult(SlowSession.Definition(NewColumn)) : opened.Task;
+        page.Press(PhysicalKey.F5);
+        await Interface.UntilAsync(() => Volatile.Read(ref requests) > 1);
+        page.Select(0, "name");
+        page.Press(PhysicalKey.F2, RawInputModifiers.Shift);
+        Interface.Find<TextBox>(await page.DialogAsync()).Text = word;
+        opened.SetResult(SlowSession.Definition(NewColumn));
+        await Interface.UntilAsync(() => page.Message.StartsWith("The structure of this table changed.", StringComparison.Ordinal));
+        page.Click("Use this value");
+        await page.ClosedAsync();
+        await Assert.That(page.Text(0, "name")).IsEqualTo(word);
+    });
+
+    /// <summary>A search text that is typed while the table is being opened stays, and the search uses all of it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task EarlySearchIsKept() => Interface.RunAsync(static async view =>
+    {
+        const string text = "smi";
+        const string rest = "th";
+        var opened = new TaskCompletionSource<TableModel>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new SlowSession(Total) { Describe = () => opened.Task };
+        await view.Shell.Sources.AddAsync(session, null);
+        var page = new TablePage(view, (UI.Features.Tables.DataSection)view.Shell.OpenTable(session, new(CatalogKind.Table, SlowSession.Table, null), UI.Shell.SectionIds.Data)!.Current!);
+        await Interface.UntilAsync(() => page.Layout.Find.Focus());
+        page.Type(text);
+        opened.SetResult(SlowSession.Definition());
+        await page.SettleAsync();
+        await Assert.That(page.Layout.Find.Text).IsEqualTo(text);
+        page.Type(rest);
+        await Interface.UntilAsync(() => page.Section.Arrangement.Find == text + rest);
+    });
+
+    /// <summary>Keys for a table that is still being opened say so, and work afterwards.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task EarlyKeysAreExplained() => Interface.RunAsync(static async view =>
+    {
+        var opened = new TaskCompletionSource<TableModel>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new SlowSession(1) { Editor = new PlainEditor(), Describe = () => opened.Task };
+        await view.Shell.Sources.AddAsync(session, null);
+        var page = new TablePage(view, (UI.Features.Tables.DataSection)view.Shell.OpenTable(session, new(CatalogKind.Table, SlowSession.Table, null), UI.Shell.SectionIds.Data)!.Current!);
+        await Interface.UntilAsync(() => page.Grid.Focus());
+        await page.SaysAsync(() => page.Press(PhysicalKey.Insert), "The rows are still loading. Try again in a moment.");
+        opened.SetResult(SlowSession.Definition());
+        await page.SettleAsync();
+        page.Press(PhysicalKey.Insert);
+        await Assert.That(page.Rows.HasChanges).IsTrue();
+    });
+
+    /// <summary>Everything that needs the values of a row says when the row is still loading.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task MissingRowsAreExplained() => Interface.RunAsync(static async view =>
+    {
+        const string name = "name";
+        const string message = "This row is still loading. Try again in a moment.";
+        const string typed = "typed";
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new SlowSession(Total) { Editor = new PlainEditor() };
+        var page = await TablePage.OpenAsync(view, session, new(CatalogKind.Table, SlowSession.Table, null));
+        await Interface.UntilAsync(() => page.Layout.Status.Text == Everything);
+        session.Wait = reading.Task;
+        page.Select(Distant, name);
+        await page.SaysAsync(() => page.Press(PhysicalKey.F2, RawInputModifiers.Shift), message);
+        await page.SaysAsync(() => page.Section.FilterByValue(FilterOperator.Equal), message);
+        page.Press(PhysicalKey.Enter, RawInputModifiers.Alt);
+        await page.SaysAsync(() => page.Type(typed), message);
+        await page.SaysAsync(() => page.Press(PhysicalKey.Backspace), message);
+        await page.SaysAsync(() => page.Press(PhysicalKey.V, RawInputModifiers.Control), message);
+        await page.SaysAsync(() => page.Press(PhysicalKey.Digit0, RawInputModifiers.Control), message);
+        await page.SaysAsync(() => page.Press(PhysicalKey.F2, RawInputModifiers.Shift), message);
+        reading.SetResult();
+        await Interface.UntilAsync(() => page.Text(Distant, name) == $"name {Distant}");
+        page.Press(PhysicalKey.A, RawInputModifiers.Control);
+        page.Type(typed);
+        page.Press(PhysicalKey.Tab);
+        await Assert.That(page.Text(Distant, name)).IsEqualTo(typed);
+    });
+
+    /// <summary>The value of a row that cannot be changed is shown when the row is here, and until then a message says that it is loading.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task MissingValuesAreExplained() => Interface.RunAsync(static async view =>
+    {
+        const string message = "This row is still loading. Try again in a moment.";
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new SlowSession(Total);
+        var page = await TablePage.OpenAsync(view, session, new(CatalogKind.Table, SlowSession.Table, null));
+        await Interface.UntilAsync(() => page.Layout.Status.Text == Everything);
+        session.Wait = reading.Task;
+        page.Select(Distant, Id);
+        await page.SaysAsync(() => page.Press(PhysicalKey.Enter), message);
+        await page.SaysAsync(() => page.Press(PhysicalKey.F2, RawInputModifiers.Shift), message);
+        reading.SetResult();
+        await Interface.UntilAsync(() => page.Text(Distant, Id) == $"{Distant}");
+        page.Press(PhysicalKey.Enter);
+        var dialog = await page.DialogAsync();
+        await Assert.That(Interface.Find<TextBox>(dialog).Text).IsEqualTo($"{Distant}");
+        page.Press(PhysicalKey.Escape);
+        await page.ClosedAsync();
+    });
+
+    /// <summary>Another order keeps a search text whose search has not started, and searches for it at once.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task OrderKeepsTheTypedSearch() => Interface.RunAsync(static async view =>
+    {
+        const string text = "name 1";
+        var page = await TablePage.OpenAsync(view, new SlowSession(Total), new(CatalogKind.Table, SlowSession.Table, null));
+        await Assert.That(page.Layout.Find.Focus()).IsTrue();
+        page.Type(text);
+        page.Section.Sort(0, true, false);
+        await Assert.That(page.Layout.Find.Text).IsEqualTo(text);
+        await Assert.That(page.Section.Arrangement.Find).IsEqualTo(text);
+        await Assert.That(page.Section.Arrangement.Sort.Count).IsEqualTo(1);
+    });
+
+    /// <summary>A row number after the known rows is not called the last one while the source still counts them.</summary>
+    /// <param name="isEditable">Whether the rows can be changed.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RowsAreCountedBeforeTheLastOneIsKnown(bool isEditable) => Interface.RunAsync(async view =>
+    {
+        var counted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new SlowSession(Total) { Editor = isEditable ? new PlainEditor() : null, WaitCount = counted.Task };
+        var page = await TablePage.OpenAsync(view, session, new(CatalogKind.Table, SlowSession.Table, null));
+        var bar = Interface.Find<GridFindBar>(page.Layout.Panel);
+        GoTo(page, Total);
+        await Assert.That(bar.Outcome).Contains("rows are known so far. Try again in a moment.");
+        counted.SetResult();
+        await Interface.UntilAsync(() => page.Rows.Pages.Count == Total);
+        GoTo(page, Total + 1);
+        await Assert.That(bar.Outcome).IsEqualTo("The last row is 1,000.");
+        await Assert.That(page.Grid.Current!.Value.Row).IsEqualTo(Total - 1);
+    });
+
+    /// <summary>A row of another table that is chosen before it is loaded is awaited.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ChoiceWaitsForItsRow() => Interface.RunAsync(static async view =>
+    {
+        const string name = "name";
+        var table = SlowSession.Definition();
+        table = table with { ForeignKeys = [new(null, [name], table.Item, [name])] };
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new SlowSession(Total) { Editor = new PlainEditor(), Describe = () => Task.FromResult(table) };
+        var page = await TablePage.OpenAsync(view, session, new(CatalogKind.Table, SlowSession.Table, null));
+        page.Select(0, name);
+        page.Press(PhysicalKey.F4);
+        var dialog = await page.DialogAsync();
+        var grid = Interface.Find<ResultGrid>(dialog);
+        await Interface.UntilAsync(() => grid.Source?.Count == Total);
+        session.Wait = reading.Task;
+        grid.Select(Distant, 1);
+        Interface.Click(dialog, "Choose");
+        await Assert.That(page.Shell.Dialogs.IsOpen).IsTrue();
+        reading.SetResult();
+        await page.ClosedAsync();
+        await Interface.UntilAsync(() => page.Text(0, name) == $"name {Distant}");
+    });
+
+    /// <summary>A choice from another table keeps the text that was typed into another cell while the table was being opened.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ChoiceKeepsTheTextOfAnotherCell() => Interface.RunAsync(static async view =>
+    {
+        const string name = "name";
+        const string key = "5000";
+        const int chosen = 3;
+        var table = SlowSession.Definition();
+        table = table with { ForeignKeys = [new(null, [name], table.Item, [name])] };
+        var opened = new TaskCompletionSource<TableModel>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var session = new SlowSession(Total) { Editor = new PlainEditor(), Describe = () => Task.FromResult(table) };
+        var page = await TablePage.OpenAsync(view, session, new(CatalogKind.Table, SlowSession.Table, null));
+        page.Select(0, name);
+        page.Press(PhysicalKey.F2);
+        session.Describe = () => opened.Task;
+        page.Press(PhysicalKey.F4);
+        page.Press(PhysicalKey.Tab);
+        page.Type(key);
+        opened.SetResult(table);
+        var dialog = await page.DialogAsync();
+        var grid = Interface.Find<ResultGrid>(dialog);
+        await Interface.UntilAsync(() => grid.Source?.Loaded(chosen) is not null);
+        grid.Select(chosen, 1);
+        Interface.Click(dialog, "Choose");
+        await page.ClosedAsync();
+        await Interface.UntilAsync(() => page.Text(0, name) == $"name {chosen}");
+        await Assert.That(page.Text(1, Id)).IsEqualTo(key);
+    });
+
+    /// <summary>The input, the selection and the form stay in a new row when the source has counted the rows above it.</summary>
+    /// <param name="usesForm">Whether the values are typed in the form instead of the cells.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task NewRowKeepsTheKeyboard(bool usesForm) => Interface.RunAsync(async view =>
+    {
+        const string name = "name";
+        const string key = "5000";
+        const string word = "added";
+        var counted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var editor = new PlainEditor();
+        var page = await TablePage.OpenAsync(view, new SlowSession(Total) { Editor = editor, WaitCount = counted.Task }, new(CatalogKind.Table, SlowSession.Table, null));
+        if (usesForm)
+        {
+            page.Press(PhysicalKey.Enter, RawInputModifiers.Alt);
+        }
+
+        page.Press(PhysicalKey.N, RawInputModifiers.Control | RawInputModifiers.Shift);
+        var before = page.Grid.Current!.Value.Row;
+        page.Type(key[..1]);
+        await Interface.UntilAsync(() => page.Rows.Pages.Loaded(before - 1) is not null);
+        await Assert.That(page.Grid.Current!.Value.Row).IsEqualTo(before).And.IsLessThan(Total);
+        counted.SetResult();
+        await Interface.UntilAsync(() => page.Grid.Current is { Row: Total });
+        page.Type(key[1..]);
+        page.Press(PhysicalKey.Tab);
+        page.Type(word);
+        await page.SaveAsync();
+        await Interface.UntilAsync(() => !page.Section.IsChanged);
+        await Assert.That(editor.Stored.Count).IsEqualTo(1);
+        await Assert.That(editor.Stored[0].Original).IsNull();
+        await Assert.That($"{editor.Stored[0].Values[Id]} {editor.Stored[0].Values[name]}").IsEqualTo($"{key} {word}");
     });
 
     /// <summary>Statistics and the search in the rows also use rows that were not visible yet.</summary>
@@ -223,6 +476,16 @@ public sealed class TableLoadingTests
         page.Press(PhysicalKey.A, RawInputModifiers.Control);
         await Interface.UntilAsync(() => page.Layout.Panel.Summary.Text is { Length: > 0 } text && text != "Calculating…");
         await Assert.That(page.Layout.Panel.Summary.Text).IsEqualTo(summary);
+    }
+
+    /// <summary>Goes to a row with the find bar of the grid.</summary>
+    /// <param name="page">Page.</param>
+    /// <param name="number">Row number, starting with 1.</param>
+    private static void GoTo(TablePage page, int number)
+    {
+        page.Press(PhysicalKey.G, RawInputModifiers.Control);
+        page.Type($"{number}");
+        page.Press(PhysicalKey.Enter);
     }
 
     /// <summary>Searches with the find bar of the grid.</summary>

@@ -99,6 +99,25 @@ public sealed class CompareTests
         await Assert.That(DesignWindow.Texts(view)).Contains("Chosen: 0 of 2 tables and views that differ.");
     });
 
+    /// <summary>The selected entry keeps the keyboard when the structures are compared again and other entries appear above it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ComparingAgainKeepsThePlace() => Interface.RunAsync(static async view =>
+    {
+        var archive = await OpenAsync(view);
+        await DesignWindow.RunAsync(view, Command, view.Shell.Sources.Items[0], null);
+        _ = await DesignWindow.DialogAsync(view);
+        await DesignWindow.AcceptAsync(view, Compare);
+        var list = await ListAsync(view);
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        await Assert.That(DesignWindow.Focused(view)).StartsWith(People);
+        _ = await archive.ExecuteAsync("CREATE TABLE books(id INTEGER PRIMARY KEY)", CancellationToken.None);
+        Interface.Press(view, PhysicalKey.F5);
+        await Interface.UntilAsync(() => DesignWindow.Texts(list).Contains("books", StringComparison.Ordinal));
+        await Assert.That(DesignWindow.Focused(view)).StartsWith(People);
+    });
+
     /// <summary>Verifies that the page closes together with either source, and that nothing keeps comparing.</summary>
     /// <param name="closesFirst">Whether the source that the page does not change is closed.</param>
     /// <returns>Completion of the test.</returns>
@@ -204,6 +223,70 @@ public sealed class CompareTests
         Interface.Click(view, Editor);
         await Interface.UntilAsync(() => script.Length != 0);
         await Assert.That(script).StartsWith("memory: -- Changes memory to match archive");
+    });
+
+    /// <summary>Verifies that a choice that changes while the script is written counts, and that nothing runs that was taken back.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ChangedChoicesAreWrittenAgain() => Interface.RunAsync(static async view =>
+    {
+        var (_, archive) = await OpenHeldAsync(view);
+        var script = string.Empty;
+        view.Shell.OpenEditor = (_, sql, _) => script = sql;
+        await CompareAsync(view);
+        var list = await ListAsync(view);
+        foreach (var button in (string[])[Review, Editor])
+        {
+            Interface.Click(view, "Choose all");
+            var writing = archive.Hold(nameof(ISchemaCatalog.DescribeAsync));
+            Interface.Click(view, button);
+            await Interface.UntilAsync(() => writing.IsReached);
+
+            // The first row is the table that would be deleted.
+            list.FocusList();
+            Interface.Press(view, PhysicalKey.Space);
+            await Assert.That(DesignWindow.Texts(view)).Contains("Chosen: 2 of 3 tables and views that differ.");
+            writing.Open();
+            await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen || script.Length != 0);
+            var steps = view.Shell.Dialogs.IsOpen ? DesignWindow.Texts(view.Shell.Dialogs) : script;
+            await Assert.That(steps).Contains("email").And.DoesNotContain("logs");
+            Interface.Press(view, PhysicalKey.Escape);
+            await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
+        }
+    });
+
+    /// <summary>Verifies that nothing is shown or run for choices that are all taken back before the window with the steps opens.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ClearedChoicesNeedNoSteps() => Interface.RunAsync(static async view =>
+    {
+        const string nothing = "There is nothing left to change.";
+        var (_, archive) = await OpenHeldAsync(view);
+        await CompareAsync(view);
+        var writing = archive.Hold(nameof(ISchemaCatalog.DescribeAsync));
+        Interface.Click(view, Review);
+        await Interface.UntilAsync(() => writing.IsReached);
+        Interface.Click(view, "Choose none");
+        writing.Open();
+        await Interface.ReportsAsync(view.Shell.Work, nothing);
+        await Assert.That(view.Shell.Dialogs.IsOpen).IsFalse();
+
+        // Saving rows takes a while too, in which the choice can change. It changes before that here, so that the order is certain.
+        var list = await ListAsync(view);
+        list.ChooseAll(true);
+        await EnterRowAsync(view, archive, new(CatalogKind.Table, "logs", DesignWindow.Schema), "1");
+        view.Shell.Pages.Activate(view.Shell.Pages.Items[0]);
+        Interface.Click(view, Review);
+        var dialog = await DesignWindow.DialogAsync(view);
+        await Assert.That(DesignWindow.Texts(dialog)).Contains("Save the changes?");
+        list.ChooseAll(false);
+        view.Shell.Work.Report("Waiting.");
+        Interface.Click(dialog, "Save");
+        await Interface.ReportsAsync(view.Shell.Work, nothing);
+        await Assert.That(view.Shell.Dialogs.IsOpen).IsFalse();
+        await Assert.That(DesignWindow.Columns(await DesignWindow.DescribeAsync(archive, People))).IsEqualTo("id");
     });
 
     /// <summary>Verifies that the changes ask about rows that are not saved, and that rows entered afterwards stay.</summary>

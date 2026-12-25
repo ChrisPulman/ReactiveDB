@@ -29,6 +29,9 @@ public sealed class EditBufferTests
     /// <summary>Position of the computed column.</summary>
     private const int Double = 4;
 
+    /// <summary>Two stored rows.</summary>
+    private const string TwoRows = "1|a|5|x|10;2|b|NULL|y|NULL";
+
     /// <summary>Table of the tests.</summary>
     private static readonly TableModel Table = CreateTable();
 
@@ -37,7 +40,7 @@ public sealed class EditBufferTests
     [Test]
     public async Task CellsAreEdited()
     {
-        using var rows = Rows("1|a|5|x|10;2|b|NULL|y|NULL");
+        using var rows = Rows(TwoRows);
         using var buffer = new EditBuffer(Table, rows, null);
         var marks = new EditMarks(buffer);
         await Assert.That(buffer.HasChanges.Value).IsFalse();
@@ -72,18 +75,32 @@ public sealed class EditBufferTests
         await Assert.That(buffer.CanUndo).IsTrue();
     }
 
+    /// <summary>A change that was canceled does not land when its rows arrive nevertheless.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task CanceledChangesDoNotLand()
+    {
+        using var rows = Rows(TwoRows);
+        using var buffer = new EditBuffer(Table, rows, null);
+        using var stopping = new CancellationTokenSource();
+        await stopping.CancelAsync();
+        await Assert.That(async () => await buffer.DeleteAsync(0, rows.Count, stopping.Token)).Throws<OperationCanceledException>();
+        await Assert.That(buffer.HasChanges.Value).IsFalse();
+        await Assert.That(buffer.Steps).IsEqualTo(0);
+    }
+
     /// <summary>New rows follow the stored ones, also when more stored rows arrive, and deleted rows stay visible.</summary>
     /// <returns>Completion of the test.</returns>
     [Test]
     public async Task RowsAreAddedAndDeleted()
     {
-        using var rows = Rows("1|a|5|x|10;2|b|NULL|y|NULL");
+        using var rows = Rows(TwoRows);
         using var buffer = new EditBuffer(Table, rows, null);
         var marks = new EditMarks(buffer);
         var added = buffer.Add();
         var copy = buffer.Duplicate(0);
         await Assert.That($"{added} {copy} {buffer.Count}").IsEqualTo("2 3 4");
-        await Assert.That(Text(buffer)).IsEqualTo("1|a|5|x|10;2|b|NULL|y|NULL;NULL|NULL|DEFAULT|NULL|DEFAULT;NULL|a|5|x|DEFAULT");
+        await Assert.That(Text(buffer)).IsEqualTo($"{TwoRows};NULL|NULL|DEFAULT|NULL|DEFAULT;NULL|a|5|x|DEFAULT");
         await Assert.That(buffer.Problem()).IsEqualTo((added, Id, "'id' needs a value."));
         _ = buffer.Type(added, Id, "3");
         _ = buffer.Type(added, Name, "c");

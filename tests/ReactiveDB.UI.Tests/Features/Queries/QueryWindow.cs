@@ -43,6 +43,13 @@ internal sealed record QueryWindow(MainView View, QueryPage Page)
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static Task RunAsync(string setup, Func<QueryWindow, Task> check) => RunAsync(Native, setup, check);
 
+    /// <summary>Runs a check with an editor over a prepared source.</summary>
+    /// <param name="session">Source.</param>
+    /// <param name="check">Interface check.</param>
+    /// <returns>Completion of the check.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Task RunAsync(IDataSession session, Func<QueryWindow, Task> check) => Interface.RunAsync(view => OpenAsync(view, session, check));
+
     /// <summary>Runs a check with an editor over an empty source.</summary>
     /// <param name="source">Adapter name.</param>
     /// <param name="setup">Script that fills the source.</param>
@@ -59,10 +66,7 @@ internal sealed record QueryWindow(MainView View, QueryPage Page)
                 _ = await Task.Run(() => session.ExecuteAsync(setup, CancellationToken.None).AsTask());
             }
 
-            await view.Shell.Sources.AddAsync(session, null);
-            view.Shell.OpenEditor!(session, string.Empty, null);
-            Dispatcher.UIThread.RunJobs();
-            await check(new(view, (QueryPage)view.Shell.Pages.Current!));
+            await OpenAsync(view, session, check);
         });
     }
 
@@ -129,5 +133,18 @@ internal sealed record QueryWindow(MainView View, QueryPage Page)
         }
 
         return false;
+    }
+
+    /// <summary>Opens a source with an editor.</summary>
+    /// <param name="view">Main view.</param>
+    /// <param name="session">Source.</param>
+    /// <param name="check">Interface check.</param>
+    /// <returns>Completion of the check.</returns>
+    private static async Task OpenAsync(MainView view, IDataSession session, Func<QueryWindow, Task> check)
+    {
+        await view.Shell.Sources.AddAsync(session, null);
+        view.Shell.OpenEditor!(session, string.Empty, null);
+        Dispatcher.UIThread.RunJobs();
+        await check(new(view, (QueryPage)view.Shell.Pages.Current!));
     }
 }

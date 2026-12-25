@@ -4,6 +4,7 @@
 
 using System.Runtime.CompilerServices;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Schema;
 
 namespace ReactiveDB.UI.Tests.Shell;
 
@@ -40,6 +41,15 @@ internal sealed class FakeSession(string name, Func<CatalogItem?, IReadOnlyList<
     /// <summary>Gets or sets a gate that delays every request for entries.</summary>
     internal TaskCompletionSource? Gate { get; set; }
 
+    /// <summary>Gets a value indicating whether a request does not stop when it is canceled, as some drivers do.</summary>
+    internal bool IgnoresCancel { get; init; }
+
+    /// <summary>Gets the SQL dialect, or null for a source without one.</summary>
+    internal ISqlDialect? Language { get; init; }
+
+    /// <inheritdoc/>
+    ISqlDialect IDataSession.Dialect => Language ?? throw new NotSupportedException();
+
     /// <summary>Gets the problem that disposal ends with.</summary>
     internal Exception? Failure { get; init; }
 
@@ -52,10 +62,12 @@ internal sealed class FakeSession(string name, Func<CatalogItem?, IReadOnlyList<
     /// <inheritdoc/>
     public async IAsyncEnumerable<CatalogItem> BrowseAsync(CatalogItem? parent, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
+        // Whoever counts the request can exchange the gate for the next one.
+        var gate = Gate;
         Requests++;
-        if (Gate is { } gate)
+        if (gate is not null)
         {
-            await gate.Task.WaitAsync(cancellationToken);
+            await gate.Task.WaitAsync(IgnoresCancel ? CancellationToken.None : cancellationToken);
         }
 
         foreach (var item in browse(parent))

@@ -19,7 +19,7 @@ internal sealed class FakePage(string name, IDataSession? session = null) : IPag
     private readonly TextBox _input = new();
 
     /// <inheritdoc/>
-    public Control View => _input;
+    public Control View => Content ?? _input;
 
     /// <inheritdoc/>
     public StateSignal<PageTitle> Title { get; } = new(new(name, session?.Name ?? string.Empty));
@@ -32,6 +32,9 @@ internal sealed class FakePage(string name, IDataSession? session = null) : IPag
 
     /// <inheritdoc/>
     public CatalogItem? Item { get; init; }
+
+    /// <summary>Gets the content instead of the text box, or null.</summary>
+    internal Control? Content { get; init; }
 
     /// <summary>Gets or sets a value indicating whether the user allows the page to close.</summary>
     internal bool Allows { get; set; } = true;

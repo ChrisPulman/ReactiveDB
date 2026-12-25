@@ -11,6 +11,7 @@ using ReactiveDB.UI.Data.Native;
 using ReactiveDB.UI.Features.Sources;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.Tests.Data;
+using ReactiveDB.UI.Tests.Features.Transfer;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.Sources;
@@ -55,6 +56,47 @@ public sealed class OpenDatabaseTests
         var folder = Path.GetDirectoryName(copy.Store.Path)!;
         await Assert.That(await view.Shell.Sources.CloseAsync(copy)).IsTrue();
         await Assert.That(Directory.Exists(folder)).IsFalse();
+    });
+
+    /// <summary>A question about a database takes no key when the user has continued with something else while the database was opened.</summary>
+    /// <param name="problem">What the question is about.</param>
+    /// <param name="question">Part of the question.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("used", "Another program has it open")]
+    [Arguments("protected", "it is not allowed to write in")]
+    [Arguments(Damaged, "Your files stay as they are")]
+    [Arguments("application", "Which field identifies a row of")]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateQuestionsTakeNoKey(string problem, string question) => Interface.RunWithFilesAsync(async (view, directory) =>
+    {
+        var path = directory.File(Name);
+        await using var owner = await PrepareAsync(path, problem);
+        using var typing = Interface.ContinueDuring(view.Shell, "Opening shop");
+        var opening = view.Shell.Sources.OpenPathAsync(path);
+        await FormKeys.StaysAsync(view, question);
+
+        // The first key only warns, because it can have been meant for something else as well.
+        Interface.Press(view, PhysicalKey.Escape);
+        Interface.Press(view, PhysicalKey.Escape);
+        await Assert.That(await opening).IsNull();
+    });
+
+    /// <summary>A recent file that is looked for shows its progress, and stays in the list when the user was typing while it was not found.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateMissingFileStaysInTheList() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        var shell = view.Shell;
+        var recent = new RecentSource(string.Empty, directory.File(Name));
+        shell.Settings.Update(current => current.WithRecent(recent));
+        using var typing = Interface.ContinueDuring(shell, "Looking for shop.dbrx");
+        var opening = shell.Sources.OpenRecentAsync(recent);
+        await FormKeys.StaysAsync(view, "shop.dbrx was not found");
+        Interface.Click(shell.Dialogs, "Cancel");
+        await opening;
+        await Assert.That(shell.Settings.State.Value.Recent).Contains(recent);
     });
 
     /// <summary>A database whose file somebody deleted is only in memory, so that it does not close without a question.</summary>
@@ -323,6 +365,68 @@ public sealed class OpenDatabaseTests
         await Assert.That(copy.Location).IsEqualTo(directory.File("shop copy.dbrx"));
         await Assert.That(await SessionReader.TextAsync(copy, Count)).IsEqualTo("4");
     });
+
+    /// <summary>A database that is ready after its dialog was closed does not take the keyboard from the user.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateDatabaseLeavesTheKeyboard() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        var shell = view.Shell;
+        var creating = shell.Commands.RunAsync("new-database");
+        await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
+        Enter(view, directory.File(Name));
+        Interface.ContinueAfterDialogs(shell);
+        Interface.Press(view, PhysicalKey.Enter);
+        await creating;
+        await Assert.That(shell.Sources.Items[0].Name).IsEqualTo(Name);
+        await Assert.That(shell.Sources.MovesKeyboard).IsFalse();
+
+        // The copy is saved, but it does not open.
+        var saving = shell.Commands.RunAsync("save-copy", new(shell, shell.Sources.Items[0]));
+        await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
+        Interface.Find<CheckBox>(shell.Dialogs).IsChecked = true;
+        Interface.Press(view, PhysicalKey.Enter);
+        await saving;
+        await Assert.That(shell.Work.Latest.Value.Text).Contains("Saved a copy as");
+        await Assert.That(shell.Sources.Items.Count).IsEqualTo(1);
+    });
+
+    /// <summary>Creates a database that does not open without a question.</summary>
+    /// <param name="path">Full path.</param>
+    /// <param name="problem">What the question is about.</param>
+    /// <returns>Another user of the database, or null.</returns>
+    private static async Task<IAsyncDisposable?> PrepareAsync(string path, string problem)
+    {
+        switch (problem)
+        {
+            case Damaged:
+            {
+                await File.WriteAllTextAsync(path, Damaged);
+                return null;
+            }
+
+            case "application":
+            {
+                await DatabaseSamples.CreateApplicationAsync(path);
+                return null;
+            }
+
+            case "protected":
+            {
+                await DatabaseSamples.CreateAsync(path, Rows);
+                File.Delete($"{path}.lock");
+                _ = Directory.CreateDirectory($"{path}.lock");
+                return null;
+            }
+
+            default:
+            {
+                await DatabaseSamples.CreateAsync(path, Rows);
+                return await Task.Run(() => SourceFactory.OpenDatabaseAsync(path, false, CancellationToken.None));
+            }
+        }
+    }
 
     /// <summary>Replaces the text of the first input of a dialog.</summary>
     /// <param name="view">Application view.</param>

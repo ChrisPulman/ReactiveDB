@@ -47,6 +47,14 @@ internal static class AdminPage
         return lists;
     }
 
+    /// <summary>Waits until another source is open and the page of its only table is shown, which would otherwise cover the next page that a test opens.</summary>
+    /// <param name="view">Main view.</param>
+    /// <param name="count">Expected number of sources.</param>
+    /// <returns>Completion of opening.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Task OpenedAsync(MainView view, int count) =>
+        Interface.UntilAsync(() => view.Shell.Sources.Items.Count == count && ReferenceEquals(view.Shell.Pages.Current?.Session, view.Shell.Sources.Items[^1]));
+
     /// <summary>Opens the overview and waits until every part has been read.</summary>
     /// <param name="view">Main view.</param>
     /// <param name="session">Source.</param>

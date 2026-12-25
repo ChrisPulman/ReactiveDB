@@ -11,6 +11,7 @@ using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
+using ReactiveUI.Primitives;
 
 namespace ReactiveDB.UI.Tests.Features.Transfer;
 
@@ -19,6 +20,12 @@ public sealed class ExportDialogTests
 {
     /// <summary>Table of the sample.</summary>
     private const string Stores = "stores";
+
+    /// <summary>Written file.</summary>
+    private const string StoresFile = "stores.csv";
+
+    /// <summary>Title of the form.</summary>
+    private const string ExportStores = "Export stores";
 
     /// <summary>Accessible name of the destination.</summary>
     private const string SaveTo = "Save to";
@@ -41,11 +48,11 @@ public sealed class ExportDialogTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task TableIsExported() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        var path = directory.File("stores.csv");
+        var path = directory.File(StoresFile);
         await File.WriteAllTextAsync(path, "old");
         var target = await OpenSampleAsync(view);
         var command = view.Shell.Commands.RunAsync(CommandIds.Export, target);
-        await Interface.UntilAsync(() => FormKeys.Shows(view, "Export stores"));
+        await Interface.UntilAsync(() => FormKeys.Shows(view, ExportStores));
         FormKeys.Choose(view, Format, "TSV");
         FormKeys.Choose(view, Format, "CSV");
         await Assert.That(FormKeys.Shows(view, "Character between fields")).IsTrue();
@@ -155,6 +162,58 @@ public sealed class ExportDialogTests
         await Assert.That(File.Exists(Path.Combine(directory.File("all"), "sales_by_store.parquet"))).IsTrue();
     });
 
+    /// <summary>A source cannot be closed while its rows are written to a file, and closing the window tells what is lost.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ExportedSourceStaysOpen() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        var shell = view.Shell;
+        var target = await OpenSampleAsync(view);
+        var command = shell.Commands.RunAsync(CommandIds.Export, target);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, ExportStores));
+        FormKeys.Enter(view, SaveTo, directory.File(StoresFile));
+        (WorkItem Item, Task<bool> Closing, string Answer)? tried = null;
+
+        // The answer comes at the moment when the export starts, however fast it is.
+        using var attempt = shell.Work.Items.Subscribe(items =>
+        {
+            if (tried is null && items is [.., { Text: "Exporting stores" } item])
+            {
+                var closing = shell.Sources.CloseAsync(target.Source!);
+                tried = (item, closing, shell.Work.Latest.Value.Text);
+            }
+        });
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => tried is not null);
+        await Assert.That(tried!.Value.Answer).Contains("is in use");
+        await Assert.That(await tried.Value.Closing).IsFalse();
+        await Assert.That(tried.Value.Item.Loss).IsNotNull();
+        await Interface.UntilAsync(() => FormKeys.Shows(view, Finished));
+        Interface.Press(view, PhysicalKey.Escape);
+        await command;
+    });
+
+    /// <summary>The notes about an export stay when the user was typing while the export ended, because the next key was not meant for them.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateNotesStay() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        var (shell, path) = (view.Shell, directory.File(StoresFile));
+        await File.WriteAllTextAsync(path, Stores);
+        var (started, inputs) = (TimeProvider.System.GetTimestamp(), shell.Inputs);
+        Interface.Type(view, "SELECT");
+        var report = new FilesReport(shell).FinishAsync(new([path], 1, Stores.Length, ["A name was shortened."]), started, inputs);
+        Interface.Press(view, PhysicalKey.Enter);
+        Interface.Press(view, PhysicalKey.Space);
+        await Assert.That(FormKeys.Shows(view, "A name was shortened.")).IsTrue();
+        Interface.Press(view, PhysicalKey.Tab, RawInputModifiers.Shift);
+        Interface.Press(view, PhysicalKey.Enter);
+        await report;
+        await Assert.That(shell.Dialogs.IsOpen).IsFalse();
+    });
+
     /// <summary>The rare options of Parquet files reach the file.</summary>
     /// <returns>Completion of the test.</returns>
     [Test]
@@ -163,7 +222,7 @@ public sealed class ExportDialogTests
     {
         var path = directory.File("stores.parquet");
         var command = view.Shell.Commands.RunAsync(CommandIds.Export, await OpenSampleAsync(view));
-        await Interface.UntilAsync(() => FormKeys.Shows(view, "Export stores"));
+        await Interface.UntilAsync(() => FormKeys.Shows(view, ExportStores));
         FormKeys.Choose(view, Format, "Parquet");
         FormKeys.Toggle(view, "More options");
         FormKeys.Toggle(view, "Filters that find single values faster");

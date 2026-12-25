@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Specialized;
 using Avalonia.Controls;
 using Avalonia.Input;
 using ReactiveDB.UI.Features.Guides;
@@ -50,6 +51,75 @@ public sealed class FindValuePageTests
         await Assert.That(GuidePages.Texts(page.View)).Contains("no such value was not found in");
     });
 
+    /// <summary>A table that is selected while the search still runs keeps its rows when the search ends.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task KeepsTheTableSelectedDuringTheSearch() => Interface.RunAsync(static async view =>
+    {
+        _ = await GuidePages.OpenSampleAsync(view);
+        var page = await OpenAsync(view);
+        var list = Interface.Find<ListBox>(page.View);
+        var asked = string.Empty;
+        OnFirstMatch(page, () =>
+        {
+            list.SelectedIndex = 0;
+            asked = page.Answer.Sql;
+        });
+        Interface.Type(view, City);
+        Interface.Press(view, PhysicalKey.Enter);
+        await page.Working;
+        await Assert.That(asked).IsNotEmpty();
+        await Assert.That(page.Answer.Sql).IsEqualTo(asked);
+        await Assert.That(await GuidePages.ReadAsync(page.Answer)).Contains(City);
+        await Assert.That(GuidePages.Texts(page.View)).Contains($"{City} was found in");
+    });
+
+    /// <summary>Another value with Enter ends the running search and is searched at once.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task AnotherValueReplacesTheSearch() => Interface.RunAsync(static async view =>
+    {
+        const string other = "no such value";
+        _ = await GuidePages.OpenSampleAsync(view);
+        var page = await OpenAsync(view);
+        var text = Interface.Find<TextBox>(page.View);
+        OnFirstMatch(page, () =>
+        {
+            text.Text = other;
+            text.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
+        });
+        Interface.Type(view, City);
+        Interface.Press(view, PhysicalKey.Enter);
+        await page.Working;
+        await Assert.That(page.Matches).IsEmpty();
+        await Assert.That(GuidePages.Texts(page.View)).Contains($"{other} was not found in");
+    });
+
+    /// <summary>Escape stops the search and keeps the tables that were found, and Enter searches the same value again.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task EscapeStopsTheSearch() => Interface.RunAsync(static async view =>
+    {
+        _ = await GuidePages.OpenSampleAsync(view);
+        var page = await OpenAsync(view);
+        var isStopped = false;
+        OnFirstMatch(page, () => isStopped = page.HandleKey(Key.Escape, KeyModifiers.None));
+        Interface.Type(view, City);
+        Interface.Press(view, PhysicalKey.Enter);
+        await page.Working;
+        await Assert.That(isStopped).IsTrue();
+        await Assert.That(page.Matches.Count).IsGreaterThan(0);
+        await Assert.That(GuidePages.Texts(page.View)).Contains($"The search for {City} was stopped.");
+        await Assert.That(view.Shell.Work.Latest.Value.IsError).IsFalse();
+        _ = Interface.Find<TextBox>(page.View).Focus();
+        Interface.Press(view, PhysicalKey.Enter);
+        await page.Working;
+        await Assert.That(GuidePages.Texts(page.View)).Contains($"{City} was found in");
+    });
+
     /// <summary>Escape stops the answer and hides the rows of the earlier one, and F5 starts it again.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -95,6 +165,24 @@ public sealed class FindValuePageTests
             Interface.Press(view, PhysicalKey.Enter);
             await GuidePages.CheckLayoutAsync(page.View, "rows");
         });
+
+    /// <summary>Acts when the first table appears. The search cannot end before, because its end uses the thread of the interface too.</summary>
+    /// <param name="page">Page.</param>
+    /// <param name="act">What the user does.</param>
+    private static void OnFirstMatch(FindValuePage page, Action act)
+    {
+        var isDone = false;
+        ((INotifyCollectionChanged)page.Matches).CollectionChanged += (_, e) =>
+        {
+            if (isDone || e.Action is not NotifyCollectionChangedAction.Add)
+            {
+                return;
+            }
+
+            isDone = true;
+            act();
+        };
+    }
 
     /// <summary>Opens the page from the list of tasks.</summary>
     /// <param name="view">Main view.</param>

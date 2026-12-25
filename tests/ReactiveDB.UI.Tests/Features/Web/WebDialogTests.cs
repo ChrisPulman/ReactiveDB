@@ -35,7 +35,7 @@ public sealed class WebDialogTests
     private const string One = "one.csv";
 
     /// <summary>Question before the window closes.</summary>
-    private const string Question = "Stop the download?";
+    private const string Question = $"Stop \"Downloading {One}\"?";
 
     /// <summary>Bytes of a file above the smallest limit.</summary>
     private const int Large = 2 << 20;

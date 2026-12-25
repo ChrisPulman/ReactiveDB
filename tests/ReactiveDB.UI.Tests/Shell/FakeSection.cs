@@ -29,6 +29,9 @@ internal sealed class FakeSection(SectionContext context) : ISection
     /// <summary>Gets or sets a value indicating whether the user allows the section to close.</summary>
     internal bool Allows { get; set; }
 
+    /// <summary>Gets or sets the work that the section ends before it is released.</summary>
+    internal Task Cleanup { get; set; } = Task.CompletedTask;
+
     /// <inheritdoc/>
     public void Focus() => _ = View.Focus();
 
@@ -43,7 +46,7 @@ internal sealed class FakeSection(SectionContext context) : ISection
     public ValueTask DisposeAsync()
     {
         IsDisposed = true;
-        return ValueTask.CompletedTask;
+        return new(Cleanup);
     }
 
     /// <summary>Marks the content as not saved.</summary>

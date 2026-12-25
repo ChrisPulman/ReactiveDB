@@ -113,6 +113,35 @@ public sealed class CodeAssistantTests
         await Assert.That(window.Query.Assistant.Proposals.Selected?.Insert).IsEqualTo("zebras");
     });
 
+    /// <summary>The selected proposal stays selected when new names of the source arrive, and a closed list stays closed.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateNamesKeepTheChoice() => RunAsync(static async window =>
+    {
+        var (assistant, names) = (window.Query.Assistant, SourceNames.Of(window.Page.Session));
+        window.Page.Focus();
+        Interface.Type(window.View, "select * from ");
+        _ = await window.Page.Session.ExecuteAsync("CREATE TABLE apples(id INTEGER)", CancellationToken.None);
+        names.Refresh();
+
+        // The names nearly always arrive after the key, because both use the thread of the interface.
+        var earlier = assistant.Proposals.Proposals;
+        var asking = assistant.ProposeAsync();
+        _ = assistant.HandleKey(Key.Down, KeyModifiers.None);
+        var chosen = assistant.Proposals.Selected!.Text;
+        await asking;
+        await Assert.That(assistant.Proposals.Proposals).IsNotSameReferenceAs(earlier);
+        await Assert.That(assistant.Proposals.Proposals.Items[0].Text).IsEqualTo("apples");
+        await Assert.That(assistant.Proposals.Selected!.Text).IsEqualTo(chosen);
+
+        names.Refresh();
+        asking = assistant.ProposeAsync();
+        await Assert.That(assistant.HandleKey(Key.Escape, KeyModifiers.None)).IsTrue();
+        await asking;
+        await Assert.That(assistant.Proposals.IsOpen).IsFalse();
+    });
+
     /// <summary>The arguments of a function appear while they are written, with the present one in bold.</summary>
     /// <returns>Test completion.</returns>
     [Test]

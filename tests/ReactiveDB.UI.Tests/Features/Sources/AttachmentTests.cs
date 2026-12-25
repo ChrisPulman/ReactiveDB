@@ -8,6 +8,7 @@ using Avalonia.Input;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.State.Sources;
 using ReactiveDB.UI.Tests.Data;
+using ReactiveDB.UI.Tests.Features.Transfer;
 using ReactiveDB.UI.Tests.Shell;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
@@ -148,6 +149,29 @@ public sealed class AttachmentTests
             await Assert.That(await SessionReader.TextAsync(session, CountOwn)).IsEqualTo("1");
         });
         await Assert.That(new SourceMemory(directory.Path).Find(path).Attachments ?? []).IsEmpty();
+    }
+
+    /// <summary>The question about a missing database takes no key when the user has continued with something else while the source was opened.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public async Task LateMissingDatabaseIsKept()
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File(Name);
+        await DatabaseSamples.CreateAsync(path, 1);
+        var memory = new SourceMemory(directory.Path);
+        memory.Update(path, record => record with { Attachments = [new(Alias, directory.File(Other), true)] });
+        await memory.FlushAsync();
+        await StoredView.RunAsync(directory.Path, async view =>
+        {
+            using var typing = Interface.ContinueDuring(view.Shell, "Opening shop");
+            var opening = view.Shell.Sources.OpenPathAsync(path);
+            await FormKeys.StaysAsync(view, "stock was not attached");
+            Interface.Click(view.Shell.Dialogs, "Cancel");
+            await Assert.That(await opening).IsNotNull();
+        });
+        await Assert.That(new SourceMemory(directory.Path).Find(path).Attachments!.Count).IsEqualTo(1);
     }
 
     /// <summary>A new database in memory is attached writable. Detaching it asks first, because its tables are lost.</summary>

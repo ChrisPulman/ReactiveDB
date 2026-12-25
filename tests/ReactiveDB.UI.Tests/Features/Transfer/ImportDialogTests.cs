@@ -7,7 +7,10 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.VisualTree;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Transfer;
+using ReactiveDB.UI.Features.Transfer;
 using ReactiveDB.UI.Shell;
+using ReactiveDB.UI.State;
 using ReactiveDB.UI.Tests.Data;
 using ReactiveDB.UI.Tests.Features.Tables;
 using ReactiveDB.UI.Tests.Views;
@@ -85,6 +88,94 @@ public sealed class ImportDialogTests
         await command;
         await Assert.That(await SessionReader.TextAsync(session, "SELECT id, town, people FROM cities_2026 ORDER BY id")).IsEqualTo("1|Bern|134000;3|Chur|38000");
         await Assert.That(view.Shell.Pages.Current!.Item!.Name).IsEqualTo("cities_2026");
+    });
+
+    /// <summary>The rows of an earlier file cannot be stored while another one is opened, also after the choices for the earlier file were changed.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task OtherFileForgetsTheRows() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        var (one, two) = (directory.File("one.csv"), directory.File("two.csv"));
+        await File.WriteAllTextAsync(one, "id;name\n1;Pen\n");
+        await File.WriteAllTextAsync(two, "id;name\n5;Ink\n6;Cap\n");
+        var (_, command) = await OpenAsync(view, null);
+        FormKeys.Enter(view, Paths, one);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, OneRow));
+        var store = Interface.Find<StorePanel>(view.Shell.Dialogs);
+        var path = Interface.Find<TextBox>(view.Shell.Dialogs, static box => AutomationProperties.GetName(box) == Paths);
+        var delimiter = Interface.Find<ComboBox>(view.Shell.Dialogs, static box => AutomationProperties.GetName(box) == Delimiter);
+        var destination = Interface.Find<ComboBox>(view.Shell.Dialogs, static box => AutomationProperties.GetName(box) == "Into");
+        var before = HasRows(store);
+
+        // The rows of the other file need this thread, which is busy until the last of these lines. So they cannot arrive earlier, however slow the computer is.
+        path.Text = two;
+        path.RaiseEvent(new TextChangedEventArgs(TextBox.TextChangedEvent));
+        var opening = HasRows(store) || store.Ready.Value;
+        (delimiter.Text, destination.SelectedIndex) = (",", 1);
+        var changed = HasRows(store) || store.Ready.Value;
+        await Assert.That(before).IsTrue();
+        await Assert.That(opening).IsFalse();
+        await Assert.That(changed).IsFalse();
+        await Interface.UntilAsync(() => store.Ready.Value && HasRows(store));
+        await Assert.That(store.CreatePlan().Rows.Name).Contains("two");
+        Interface.Press(view, PhysicalKey.Escape);
+        await command;
+    });
+
+    /// <summary>A table whose rows are stored after the user has continued with something else does not open, and the list of the rows that were left out takes no key.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateRowsLeaveTheKeyboard() => Interface.RunAsync(static async view =>
+    {
+        var shell = view.Shell;
+        var (session, command) = await OpenAsync(view, Items);
+        Interface.Click(shell.Dialogs, Paste);
+        await Interface.UntilAsync(() => Has(view, Pasted));
+        FormKeys.Enter(view, Pasted, "id,name\n8,eight\nx,wrong\n");
+        await Interface.UntilAsync(() => FormKeys.Shows(view, "1 of the first 2 rows does not fit"));
+        FormKeys.Choose(view, "Rows that do not fit", "Leave");
+        var page = shell.Pages.Current;
+        Interface.ContinueAfterDialogs(shell);
+        Interface.Click(shell.Dialogs, Import);
+        await FormKeys.StaysAsync(view, "1 row stored, 1 row left out.");
+        await Assert.That(shell.Pages.Current).IsSameReferenceAs(page);
+        Interface.Click(shell.Dialogs, "Close");
+        await command;
+        await Assert.That(await SessionReader.TextAsync(session, "SELECT name FROM items WHERE id = 8")).IsEqualTo("eight");
+    });
+
+    /// <summary>A file that is still being read is forgotten when the path is changed to a file that does not exist, or removed.</summary>
+    /// <param name="name">Name of the other file, or an empty string for no path.</param>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [Arguments("missing.csv")]
+    [Arguments("")]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task OtherPathStopsReading(string name) => Interface.RunWithFilesAsync(async (view, directory) =>
+    {
+        var path = directory.File("one.csv");
+        await File.WriteAllTextAsync(path, "id;name\n1;Pen\n");
+        var (_, command) = await OpenAsync(view, null);
+        FormKeys.Enter(view, Paths, path);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, OneRow));
+        var store = Interface.Find<StorePanel>(view.Shell.Dialogs);
+        var gate = new TaskCompletionSource<RawRows>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = new TaskCompletionSource<CancellationToken>(TaskCreationOptions.RunContinuationsAsynchronously);
+        store.Load(
+            token =>
+            {
+                started.SetResult(token);
+                return gate.Task;
+            },
+            null);
+        var reading = await started.Task;
+        FormKeys.Enter(view, Paths, name.Length == 0 ? string.Empty : directory.File(name));
+        await Assert.That(reading.IsCancellationRequested).IsTrue();
+        gate.SetCanceled(CancellationToken.None);
+        Interface.Press(view, PhysicalKey.Escape);
+        await command;
     });
 
     /// <summary>A long column name stays on one line, so that every column takes the same space.</summary>
@@ -252,6 +343,22 @@ public sealed class ImportDialogTests
         var command = shell.Commands.RunAsync(CommandIds.Import, new(shell, session, table is null ? null : shell.Explorer.FindTable(session, table)));
         await Interface.UntilAsync(() => FormKeys.Shows(view, Empty));
         return (session, command);
+    }
+
+    /// <summary>Reports whether the dialog would store rows.</summary>
+    /// <param name="store">Destination of the rows.</param>
+    /// <returns>Whether it has rows, although the other choices can still be incomplete.</returns>
+    private static bool HasRows(StorePanel store)
+    {
+        try
+        {
+            _ = store.CreatePlan();
+            return true;
+        }
+        catch (InputException error)
+        {
+            return !error.Message.StartsWith("Choose the data", StringComparison.Ordinal);
+        }
     }
 
     /// <summary>Reports whether an input is visible.</summary>
