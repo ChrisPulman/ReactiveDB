@@ -324,6 +324,51 @@ public sealed class TaskPageStateTests
         await Assert.That(page.Script!.Query).Contains("' '");
     });
 
+    /// <summary>The question about a change takes the keyboard when the user has pressed its button again while the rows were counted, and not after another key.</summary>
+    /// <param name="again">Whether the button is pressed again.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task SecondPressWaitsForTheQuestion(bool again) => Interface.RunAsync(async view =>
+    {
+        const string script = "CREATE TABLE products (id INTEGER PRIMARY KEY, title VARCHAR); INSERT INTO products SELECT i, 'Green ' || i FROM generate_series(1, 8) AS g(i)";
+        var session = await DesignWindow.OpenHeldAsync(view, script);
+        await Open(view, session, "find-replace").Ready;
+        await FillReplacementAsync(view);
+        var counting = session.Hold(nameof(IDataSession.ExecuteAsync));
+        Interface.Click(view, $"{ChangeEight}…");
+        await Interface.UntilAsync(() => counting.IsReached);
+
+        // Two clicks at once would be a double-click, which is one step.
+        Interface.Press(view, again ? PhysicalKey.Space : PhysicalKey.F8);
+        counting.Open();
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        Dispatcher.UIThread.RunJobs();
+        await Assert.That(Interface.Focused(view) is TextBox or Button).IsEqualTo(again);
+    });
+
+    /// <summary>The question about many rows opens while the user continues elsewhere. Keys that are not meant for it change nothing.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateQuestionChangesNothing() => Interface.RunAsync(static async view =>
+    {
+        var session = await GuidePages.OpenSampleAsync(view);
+        await EnterReplacementAsync(view);
+        using var typing = Interface.ContinueDuring(view.Shell, "Counting rows");
+        Interface.Click(view, $"{ChangeEight}…");
+        await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+        Interface.Press(view, PhysicalKey.Space);
+        Interface.Press(view, PhysicalKey.Enter);
+        await Assert.That(view.Shell.Dialogs.IsOpen).IsTrue();
+        Interface.Press(view, PhysicalKey.Escape);
+        Interface.Press(view, PhysicalKey.Escape);
+        await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
+        await Assert.That(await SessionReader.TextAsync(session, "SELECT count(*) FILTER (title LIKE 'Lime%') FROM products")).IsEqualTo("0");
+    });
+
     /// <summary>Two pages that change the same table undo their own changes, and never the later change of the other page.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -446,13 +491,14 @@ public sealed class TaskPageStateTests
         await Interface.UntilAsync(() => Interface.Find<AnswerView>(view) is { IsEffectivelyVisible: true, IsAnswered: true });
     });
 
-    /// <summary>Opens a task that numbers rows for a prepared source.</summary>
+    /// <summary>Opens a task for a prepared source.</summary>
     /// <param name="view">Main view.</param>
     /// <param name="session">Source.</param>
+    /// <param name="task">Task. The usual one numbers rows.</param>
     /// <returns>The page, whose tables are not read yet.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static TaskPage Open(MainView view, CatalogSession session) =>
-        view.Shell.Pages.Open("task", () => TaskPage.Create(view.Shell, new(session, SqlFlavor.Native), GuideCatalog.Find("add-key")!, "task", null));
+    private static TaskPage Open(MainView view, IDataSession session, string task = "add-key") =>
+        view.Shell.Pages.Open("task", () => TaskPage.Create(view.Shell, new(session, SqlFlavor.Native), GuideCatalog.Find(task)!, "task", null));
 
     /// <summary>Creates a source whose first list of tables is another one than the later ones.</summary>
     /// <param name="first">First list, or a failure.</param>
@@ -497,6 +543,14 @@ public sealed class TaskPageStateTests
     private static async Task EnterReplacementAsync(MainView view)
     {
         _ = await GuidePages.OpenTaskAsync(view, Replacement);
+        await FillReplacementAsync(view);
+    }
+
+    /// <summary>Enters another word for one in the titles of products.</summary>
+    /// <param name="view">Main view with the task that replaces texts.</param>
+    /// <returns>Completion when the texts are entered.</returns>
+    private static async Task FillReplacementAsync(MainView view)
+    {
         await GuidePages.ChooseAsync(view, Table, Products);
         await GuidePages.ChooseAsync(view, "In", "title");
         GuidePages.Enter(view, "Find", "Green");

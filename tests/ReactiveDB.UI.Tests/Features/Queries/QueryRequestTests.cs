@@ -4,6 +4,7 @@
 
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Threading;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.Tests.Data;
@@ -162,6 +163,29 @@ public sealed class QueryRequestTests
             await Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen || window.Shows("Not started"));
             await Assert.That(window.Shell.Dialogs.IsOpen).IsFalse();
             await Assert.That(window.Query.Current).IsNull();
+        });
+    }
+
+    /// <summary>The question about a script takes the keyboard when the user has pressed the key of the script again while it was prepared, and not after another key.</summary>
+    /// <param name="key">Second key.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(PhysicalKey.F5)]
+    [Arguments(PhysicalKey.ArrowRight)]
+    public async Task SecondRunWaitsForTheQuestion(PhysicalKey key)
+    {
+        var tables = new TaskCompletionSource<IReadOnlyList<TableModel>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await QueryWindow.RunAsync(new CatalogSession(() => tables.Task), async window =>
+        {
+            window.Press(Dangerous, PhysicalKey.F5);
+            Interface.Press(window.Query, key);
+            tables.SetResult([]);
+            await Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen);
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That(Interface.Focused(window.Query) is Button).IsEqualTo(key is PhysicalKey.F5);
+            Interface.Press(window.Query, PhysicalKey.Escape);
+            Interface.Press(window.Query, PhysicalKey.Escape);
+            await Interface.UntilAsync(() => !window.Shell.Dialogs.IsOpen);
         });
     }
 

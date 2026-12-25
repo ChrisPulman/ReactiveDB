@@ -7,8 +7,10 @@ using Avalonia.Input;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Results;
 using ReactiveDB.UI.Features;
+using ReactiveDB.UI.Features.Queries;
 using ReactiveDB.UI.Tests.Data;
 using ReactiveDB.UI.Tests.Data.Model;
+using ReactiveDB.UI.Tests.Features.Design;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
 
@@ -85,6 +87,47 @@ public sealed class SampleFormTests
         var session = view.Shell.Sources.Items[0];
         await Assert.That(await SessionReader.TextAsync(session, "SELECT count(*), count(DISTINCT city) FROM customers WHERE city IN ('Rome', 'Oslo')")).IsEqualTo("25|2");
         await Assert.That(view.Shell.Pages.Current?.Item?.Name).IsEqualTo(Customers);
+    });
+
+    /// <summary>The rows are read again only on the page of the table. An editor in which the user has gone on meanwhile must not run its text.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateRowsRunNoEditor() => Interface.RunAsync(static async view =>
+    {
+        var session = await DesignWindow.OpenHeldAsync(view, Tables);
+        view.Shell.OpenEditor!(session, "INSERT INTO customers VALUES (5000, 'Ann', 'Oslo')", null);
+        var editor = (QueryPage)view.Shell.Pages.Current!;
+        var shown = FormProbe.Open(view, ModelFeature.Fill, Item(Customers));
+        await WaitAsync(view, NumberOfRows);
+        var refresh = session.Hold(nameof(IDataSession.BrowseAsync));
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => refresh.IsReached);
+        Interface.Press(view, PhysicalKey.End);
+        refresh.Open();
+        await shown.WaitAsync(Patience);
+        await Assert.That(view.Shell.Pages.Current).IsSameReferenceAs(editor);
+        await Assert.That((editor.Query.CanCancel, editor.Query.Current is null)).IsEqualTo((false, true));
+        await Assert.That(await SessionReader.TextAsync(session, "SELECT count(*) FROM customers")).IsEqualTo("1000");
+    });
+
+    /// <summary>The form opens while the user continues elsewhere. Keys that are not meant for it add no rows.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateFormAddsNothing() => ModelSources.ShowAsync(ModelSources.Native, Tables, static async (view, _) =>
+    {
+        using var typing = Interface.ContinueDuring(view.Shell, $"Reading {Customers}");
+        var shown = FormProbe.Open(view, ModelFeature.Fill, Item(Customers));
+        await WaitAsync(view, NumberOfRows);
+        Interface.Type(view, "5");
+        Interface.Press(view, PhysicalKey.Enter);
+        await Assert.That(view.Shell.Dialogs.IsOpen).IsTrue();
+        await Assert.That(FormProbe.Find<TextBox>(view, NumberOfRows).Text).IsEqualTo("1000");
+        Interface.Press(view, PhysicalKey.Escape);
+        Interface.Press(view, PhysicalKey.Escape);
+        await shown.WaitAsync(Patience);
+        await Assert.That(await SessionReader.TextAsync(view.Shell.Sources.Items[0], "SELECT count(*) FROM customers")).IsEqualTo("0");
     });
 
     /// <summary>A table with a thousand columns opens without a delay, and the keyboard reaches columns that are not visible.</summary>

@@ -63,8 +63,11 @@ internal sealed class HeldSession(IDataSession inner) : IDataSession, ISchemaCat
     public string SelectSql(CatalogItem relation) => inner.SelectSql(relation);
 
     /// <inheritdoc/>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public ValueTask<ExecutionResult> ExecuteAsync(string sql, CancellationToken cancellationToken) => inner.ExecuteAsync(sql, cancellationToken);
+    public async ValueTask<ExecutionResult> ExecuteAsync(string sql, CancellationToken cancellationToken)
+    {
+        await PassAsync(nameof(ExecuteAsync), cancellationToken);
+        return await inner.ExecuteAsync(sql, cancellationToken);
+    }
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

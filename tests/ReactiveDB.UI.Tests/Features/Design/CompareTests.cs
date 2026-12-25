@@ -2,14 +2,20 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Native;
 using ReactiveDB.UI.Data.Schema;
 using ReactiveDB.UI.Features.Design;
+using ReactiveDB.UI.State.Design;
 using ReactiveDB.UI.Tests.Data;
 using ReactiveDB.UI.Tests.Features.Tables;
+using ReactiveDB.UI.Tests.Shell;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.Design;
@@ -251,7 +257,12 @@ public sealed class CompareTests
             await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen || script.Length != 0);
             var steps = view.Shell.Dialogs.IsOpen ? DesignWindow.Texts(view.Shell.Dialogs) : script;
             await Assert.That(steps).Contains("email").And.DoesNotContain("logs");
-            Interface.Press(view, PhysicalKey.Escape);
+            if (!view.Shell.Dialogs.IsOpen)
+            {
+                continue;
+            }
+
+            Interface.Click(view.Shell.Dialogs, "Cancel");
             await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
         }
     });
@@ -287,6 +298,70 @@ public sealed class CompareTests
         await Interface.ReportsAsync(view.Shell.Work, nothing);
         await Assert.That(view.Shell.Dialogs.IsOpen).IsFalse();
         await Assert.That(DesignWindow.Columns(await DesignWindow.DescribeAsync(archive, People))).IsEqualTo("id");
+    });
+
+    /// <summary>The steps take the keyboard when the user has pressed their button again while they were written, and not after another key.</summary>
+    /// <param name="again">Whether the button is pressed again.</param>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task SecondClickWaitsForTheSteps(bool again) => Interface.RunAsync(async view =>
+    {
+        var (_, archive) = await OpenHeldAsync(view);
+        await CompareAsync(view);
+        var writing = archive.Hold(nameof(ISchemaCatalog.DescribeAsync));
+        Interface.Click(view, Review);
+        await Interface.UntilAsync(() => writing.IsReached);
+
+        // Two clicks at once would be a double-click, which is one step.
+        Interface.Press(view, again ? PhysicalKey.Space : PhysicalKey.F8);
+        writing.Open();
+        var dialog = await DesignWindow.DialogAsync(view);
+        Dispatcher.UIThread.RunJobs();
+        await Assert.That(Interface.Focused(view) is TextBox or Button).IsEqualTo(again);
+        await Assert.That(DesignWindow.Texts(dialog)).Contains("people: Add column email");
+    });
+
+    /// <summary>A choice whose click ends after the structures were compared again counts.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task HeldChoiceCounts() => Interface.RunAsync(static async view =>
+    {
+        var list = DifferenceList.Create();
+        _ = view.Shell.Pages.Open("page", () => new FakePage("page") { Content = list });
+        list.Show([Missing(People), Missing("logs")]);
+        list.UpdateLayout();
+        await Assert.That(Names(list)).IsEqualTo("people logs");
+        var check = Interface.Find<CheckBox>(list);
+        var window = TopLevel.GetTopLevel(view)!;
+        var point = check.TranslatePoint(new Rect(check.Bounds.Size).Center, window)!.Value;
+        window.MouseDown(point, MouseButton.Left);
+        list.Show([Missing("books"), Missing(People), Missing("logs")]);
+        window.MouseUp(point, MouseButton.Left);
+        await Assert.That(Names(list)).IsEqualTo("books logs");
+        await Interface.UntilAsync(() => Interface.Find<ListBox>(list).ItemCount == 1 + 1 + 1);
+        list.UpdateLayout();
+        await Assert.That(Interface.Find<ListBox>(list).ContainerFromIndex(1)!.FindDescendantOfType<CheckBox>()!.IsChecked).IsFalse();
+
+        static StructureDifference Missing(string name)
+        {
+            var item = new CatalogItem(CatalogKind.Table, name, DesignWindow.Schema);
+            return new(DifferenceKind.Missing, item, new(item, [], [], [], [], []), null);
+        }
+
+        static string Names(DifferenceList list)
+        {
+            var names = new List<string>();
+            foreach (var difference in list.Chosen)
+            {
+                names.Add(difference.Item.Name);
+            }
+
+            return string.Join(' ', names);
+        }
     });
 
     /// <summary>Verifies that the changes ask about rows that are not saved, and that rows entered afterwards stay.</summary>

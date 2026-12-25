@@ -149,7 +149,7 @@ public sealed class PublishDialogTests
         await Interface.RunAsync(async view =>
         {
             var report = new FilesReport(view.Shell);
-            var running = report.FinishAsync(new([path], 1, Content.Length, []), TimeProvider.System.GetTimestamp(), view.Shell.Inputs);
+            var running = report.FinishAsync(new([path], 1, Content.Length, []), TimeProvider.System.GetTimestamp());
             await WebWindow.ShowsAsync(view, "Export finished");
             await WebWindow.CheckLayoutAsync(view);
             Interface.Click(view.Shell.Dialogs, "Publish to the web…");

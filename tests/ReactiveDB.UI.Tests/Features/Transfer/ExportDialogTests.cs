@@ -222,9 +222,9 @@ public sealed class ExportDialogTests
     {
         var (shell, path) = (view.Shell, directory.File(StoresFile));
         await File.WriteAllTextAsync(path, Stores);
-        var (started, inputs) = (TimeProvider.System.GetTimestamp(), shell.Inputs);
+        var started = TimeProvider.System.GetTimestamp();
         Interface.Type(view, "SELECT");
-        var report = new FilesReport(shell).FinishAsync(new([path], 1, Stores.Length, ["A name was shortened."]), started, inputs);
+        var report = Interface.LateAsync(shell, () => new FilesReport(shell).FinishAsync(new([path], 1, Stores.Length, ["A name was shortened."]), started));
         Interface.Press(view, PhysicalKey.Enter);
         Interface.Press(view, PhysicalKey.Space);
         await Assert.That(FormKeys.Shows(view, "A name was shortened.")).IsTrue();
