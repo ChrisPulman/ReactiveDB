@@ -18,6 +18,12 @@ internal static class SqlPredicateTerms
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
+    /// <summary>Exact equality of a supported text transformation and a quoted string.</summary>
+    private static readonly Regex TextComparison = new(
+        @"\A" + SqlIndexText.Pattern + @"\s*=\s*(?<literal>'(?:[^']|'')*')\z",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
     /// <summary>Column null test.</summary>
     private static readonly Regex NullTest = new(
         @"\A\s*(?:\w+\.)?(?<column>\w+)\s+IS\s+(?<not>NOT\s+)?NULL\s*\z",
@@ -186,6 +192,12 @@ internal static class SqlPredicateTerms
             return Compare(layout, trimmed, match);
         }
 
+        match = TextComparison.Match(trimmed);
+        if (match.Success)
+        {
+            return TextEquality(layout, trimmed, match);
+        }
+
         match = NullTest.Match(trimmed);
         if (match.Success)
         {
@@ -201,6 +213,23 @@ internal static class SqlPredicateTerms
 
         var column = layout.Selectors.IndexOf(match.Groups[ColumnGroup].Value);
         return column >= 0 && Keys(layout.Columns[column], match.Groups["list"].Value) is { } keys ? new(trimmed, SqlPredicateKind.List, column, Keys: keys) : null;
+    }
+
+    /// <summary>Recognizes exact text transformations without introducing storage coercions.</summary>
+    /// <param name="layout">Source columns.</param>
+    /// <param name="text">Predicate text.</param>
+    /// <param name="match">Function and literal captures.</param>
+    /// <returns>Bound comparison or null for an incompatible input.</returns>
+    private static SqlPredicateTerm? TextEquality(SqlLayout layout, string text, Match match)
+    {
+        var offset = layout.Selectors.IndexOf(match.Groups["operand"].Value);
+        if (offset < 0 || !layout.Columns[offset].Stores("VARCHAR"))
+        {
+            return null;
+        }
+
+        var key = SqlConstants.ConvertLiteral(match.Groups["literal"].ValueSpan);
+        return new(text, SqlPredicateKind.Equality, offset, key, Function: match.Groups["function"].Value.ToUpperInvariant());
     }
 
     /// <summary>Recognizes a comparison with a constant the column can represent exactly.</summary>

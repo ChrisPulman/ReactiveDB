@@ -177,7 +177,7 @@ internal static class SqlStatistics
         foreach (var index in table.Indexes)
         {
             long keys = index.Entries.Count;
-            indexes[SqlAccessPath.Describe(layout, index.Name ?? SqlIndexScan.Unique, index.Positions)] = new(keys, keys);
+            indexes[SqlAccessPath.Describe(layout, index.Name ?? SqlIndexScan.Unique, index.Positions, index)] = new(keys, keys);
         }
 
         foreach (var lookup in table.Lookups)
@@ -189,7 +189,7 @@ internal static class SqlStatistics
                 keyed += group.Count;
             }
 
-            indexes[SqlAccessPath.Describe(layout, lookup.Projection.Name!, lookup.Projection.Positions)] = new(lookup.Groups.Count, keyed);
+            indexes[SqlAccessPath.Describe(layout, lookup.Projection.Name!, lookup.Projection.Positions, lookup.Projection)] = new(lookup.Groups.Count, keyed);
         }
 
         return indexes.ToImmutable();

@@ -10,4 +10,5 @@ namespace ReactiveDB;
 /// <param name="Offset">Column position.</param>
 /// <param name="Key">Typed equality key.</param>
 /// <param name="Keys">Distinct typed non-null list keys.</param>
-internal sealed record SqlPredicateTerm(string Text, SqlPredicateKind Kind, int Offset, object? Key = null, HashSet<object>? Keys = null);
+/// <param name="Function">Canonical transformation applied to the source column.</param>
+internal sealed record SqlPredicateTerm(string Text, SqlPredicateKind Kind, int Offset, object? Key = null, HashSet<object>? Keys = null, string? Function = null);

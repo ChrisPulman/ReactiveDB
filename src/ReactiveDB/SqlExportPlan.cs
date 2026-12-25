@@ -274,20 +274,12 @@ internal sealed class SqlExportPlan
         return false;
     }
 
-    /// <summary>Formats an index column list in key order.</summary>
+    /// <summary>Formats canonical index terms in key order.</summary>
     /// <param name="index">Index projection.</param>
     /// <param name="columns">Table columns.</param>
-    /// <returns>Comma-separated column names.</returns>
-    private static string IndexColumns(SqlUniqueIndex index, SqlColumn[] columns)
-    {
-        var names = new string[index.Positions.Length];
-        for (var position = 0; position < names.Length; position++)
-        {
-            names[position] = columns[index.Positions[position]].Name;
-        }
-
-        return string.Join(", ", names);
-    }
+    /// <returns>Comma-separated index terms.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string IndexColumns(SqlUniqueIndex index, SqlColumn[] columns) => string.Join(", ", index.Fields(columns));
 
     /// <summary>Adds a sequence definition and its last generated value.</summary>
     /// <param name="name">Sequence name.</param>
