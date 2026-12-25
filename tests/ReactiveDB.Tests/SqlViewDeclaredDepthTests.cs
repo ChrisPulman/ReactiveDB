@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks depth and cycle boundaries in view declaration metadata walks.</summary>
 public sealed class SqlViewDeclaredDepthTests
 {
+    /// <summary>Expected declaration at the depth boundary.</summary>
+    private const string IntegerType = "INTEGER";
+
     /// <summary>Shared value token.</summary>
     private const string ColumnName = "value";
 
@@ -28,10 +31,16 @@ public sealed class SqlViewDeclaredDepthTests
         var beyondLimit = (SqlView)sources[$"source_{MaximumDepth + 1}"];
         var types = atLimit.DeclaredTypes(name => sources.GetValueOrDefault(name));
         await Assert.That(types).IsNotNull();
-        await Assert.That(types![0]).IsEqualTo("INTEGER");
+        await Assert.That(types![0]).IsEqualTo(IntegerType);
         await Assert.That(beyondLimit.DeclaredTypes(name => sources.GetValueOrDefault(name))).IsNull();
         var repeated = atLimit.DeclaredTypes(name => sources.GetValueOrDefault(name));
-        await Assert.That(repeated![0]).IsEqualTo("INTEGER");
+        await Assert.That(repeated![0]).IsEqualTo(IntegerType);
+
+        sources["source_1"] = new SqlView("SELECT 1 AS value", [ColumnName]);
+        await Assert.That(beyondLimit.DeclaredTypes(name => sources.GetValueOrDefault(name))).IsNull();
+        var standalone = atLimit.DeclaredTypes(name => sources.GetValueOrDefault(name));
+        await Assert.That(standalone![0]).IsEqualTo(IntegerType);
+        await Assert.That(beyondLimit.DeclaredTypes(name => sources.GetValueOrDefault(name))).IsNull();
     }
 
     /// <summary>Rejects a self-cycle and a cycle reached through a distinct prefix, then resolves unrelated metadata.</summary>

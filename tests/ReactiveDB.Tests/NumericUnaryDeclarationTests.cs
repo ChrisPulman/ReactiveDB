@@ -98,6 +98,36 @@ public sealed class NumericUnaryDeclarationTests
         await Assert.That(row["c"]).IsEqualTo("VARCHAR");
     }
 
+    /// <summary>Checks the result domain without requiring a populated source row.</summary>
+    /// <param name="expression">Rounding expression.</param>
+    /// <param name="expected">Expected SQL type.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments("ceil(v::BIGINT)", "BIGINT")]
+    [Arguments("ceiling(v::UBIGINT)", "UBIGINT")]
+    [Arguments("floor(v::HUGEINT)", "HUGEINT")]
+    [Arguments("even(v::BIGINT)", "BIGINT")]
+    [Arguments("round(v::INTEGER)", "INTEGER")]
+    [Arguments("round_even(v::UTINYINT, -1)", "BIGINT")]
+    [Arguments("round_bankers(v::USMALLINT, 0)", "BIGINT")]
+    [Arguments("roundbankers(v::UINTEGER, 2)", "BIGINT")]
+    [Arguments("round(v::UBIGINT)", "HUGEINT")]
+    [Arguments("trunc(v::UBIGINT)", "UBIGINT")]
+    [Arguments("trunc(v::UINTEGER, -1)", "UINTEGER")]
+    [Arguments("trunc(v::UHUGEINT)", "UHUGEINT")]
+    [Arguments("round(v::BIGNUM)", "BIGNUM")]
+    public async Task RoundingTypes(string expression, string expected)
+    {
+        var database = new Database();
+        _ = await database.ExecuteSqlAsync("CREATE TABLE source (v INTEGER)", CancellationToken.None);
+        _ = await database.ExecuteSqlAsync($"CREATE TABLE output AS SELECT {expression} AS value FROM source", CancellationToken.None);
+        await Assert.That(await TypeAsync(database)).IsEqualTo(expected);
+        _ = await database.ExecuteSqlAsync("INSERT INTO source VALUES (NULL)", CancellationToken.None);
+        var row = await database.Current.QuerySql($"SELECT {expression} AS value, typeof({expression}) AS kind FROM source", CancellationToken.None).SingleAsync();
+        await Assert.That(row[ValueColumn]).IsNull();
+        await Assert.That(row["kind"]).IsEqualTo(expected);
+    }
+
     /// <summary>Reads the inferred type from the empty output table.</summary>
     /// <param name="database">Database containing the output table.</param>
     /// <returns>Persisted type declaration.</returns>

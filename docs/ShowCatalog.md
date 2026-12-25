@@ -37,7 +37,16 @@ Identifiers in listing scopes can be quoted, for example `SHOW TABLES FROM "scra
 
 The expanded listing places the primary catalog first and attached catalogs afterward in ordinal alias order. Within each catalog, entries use ordinal order of their stored catalog keys. This gives a stable order for an unchanged catalog; it is not a global sort by the displayed schema and relation names.
 
-For the example, the expanded listing includes the `codes` view and `stock` table in `reactivedb.main`, and `orders` in `scratch.reporting`. The view has one column named `product`, while `stock` has `id` and `sku`. Direct column types can propagate through view aliases and view chains. Computed fields and other projections without a known declared type can have a null type.
+For the example, the expanded listing includes the `codes` view and `stock` table in `reactivedb.main`, and `orders` in `scratch.reporting`. The view has one column named `product`, while `stock` has `id` and `sku`. Direct columns, literals and explicit casts can retain their types through aliases and view chains. For example, the following description reports an INTEGER and a BIGINT without attempting the invalid conversion.
+
+```sql
+CREATE VIEW constants AS SELECT 1 AS id, CAST('bad' AS BIGINT) AS hazard;
+CREATE VIEW renamed AS SELECT hazard AS reading, id FROM constants;
+DESCRIBE constants;
+SHOW renamed;
+```
+
+The second view reports BIGINT followed by INTEGER. Describing a view never reads its rows. Selecting the invalid cast still fails at execution. Expressions with no static declaration, and views over unsupported source shapes such as joins, can report a null type.
 
 Use `SHOW`, `DESC` or `DESCRIBE` with a relation name to inspect its columns. Names may be schema-qualified or catalog-and-schema-qualified, and quoted identifiers preserve their boundaries. A query can also be described without reading its rows:
 
