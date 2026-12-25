@@ -11,6 +11,13 @@ work. R25 is deferred. The other 20 requirements have closed tracking issues,
 but the integrated release candidate still needs a fresh review of R01–R24.
 Issue counts measure tracking status, not the percentage of product functionality delivered.
 
+**R18 ordered duplicate elimination.** Typed scans now select ordered
+`DISTINCT` and `DISTINCT ON` representatives across batches. A finite
+page retains at most the requested limit plus offset when that sum fits
+below the signed 32-bit maximum. Ties and nontrivial percentages require
+the complete set of winners. Explicit key collations still use the row
+engine. See [ordered winner pages](IntegerBatchSets.md#ordered-winner-pages).
+
 **R14 parser verification on Windows x64.** Table creation and projection
 aggregate detection now scan the input directly. On each of .NET 10 and
 .NET 11, three rounds of six simultaneous cold starts passed. Each round

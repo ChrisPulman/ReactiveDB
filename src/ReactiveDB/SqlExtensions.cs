@@ -383,13 +383,13 @@ public static class SqlExtensions
         /// <returns>A streaming plan or null to retain scalar winner selection.</returns>
         private SqlVectorizedPlan? VectorizeDistinct(SqlLayout? layout, string[] keys, Dictionary<string, Func<T, object?>> scanColumns, string filter)
         {
-            if (RequiresMaterialization || _order.Length != 0 || _volatileProjection)
+            if (RequiresMaterialization || _volatileProjection)
             {
                 return null;
             }
 
             var plan = SqlVectorizedPlan.Select(layout, _names, _mapping, string.Empty);
-            if (plan is null || !plan.BindOutputDistinct(keys, _mapping, _names))
+            if (plan is null || !plan.BindOutputDistinct(keys, _mapping, _names) || (_order.Length != 0 && !BindScanOrder(plan)))
             {
                 return null;
             }
@@ -763,8 +763,16 @@ public static class SqlExtensions
                 return plan;
             }
 
+            return BindScanOrder(plan) ? plan : null;
+        }
+
+        /// <summary>Binds the ordering terms and selects a bounded or complete sort.</summary>
+        /// <param name="plan">Projection with optional distinct keys.</param>
+        /// <returns>Whether all ordering terms support batch evaluation.</returns>
+        private bool BindScanOrder(SqlVectorizedPlan plan)
+        {
             var fullSort = _withTies || (long)BoundedLimit + _offset >= int.MaxValue;
-            return plan.BindOrder(_order, _mapping, fullSort, _withTies, _names) ? plan : null;
+            return plan.BindOrder(_order, _mapping, fullSort, _withTies, _names);
         }
 
         /// <summary>Resolves parameter cells before selecting the input access path.</summary>

@@ -389,7 +389,15 @@ For unordered direct projections with integer, DOUBLE, Boolean or ordinal text k
 [Duplicate elimination](IntegerBatchSets.md) retains the first matching row
 per key across batches. OFFSET and LIMIT apply to those rows.
 
-Unsupported computed projections, predicates or ordering terms, ordered DISTINCT, and windows
+Ordered DISTINCT and DISTINCT ON use the same typed key comparisons across
+batch boundaries. For example, `scan, distinct, top n, projection` keeps
+the best representative of each retained key for a bounded page.
+`scan, distinct, sort, projection` keeps every winning key before sorting.
+A filter runs before winner selection. Equal ordering values keep the
+earliest qualifying input for a key. WITH TIES compares the ordering
+values of the winners without using the input position to break ties.
+
+Unsupported computed projections, predicates or ordering terms, explicit key collations and windows
 retain their existing execution paths. Joins and general
 mapped asynchronous streams keep scalar execution. Aggregate lowering remains
 independent. EXPLAIN reports `scan, projection` or `scan, filter, projection`

@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks bounded SQL pages against full retention and independently specified winners.</summary>
 public sealed class SqlIntegerDistinctPageTests
 {
+    /// <summary>Bounded ordered winner plan.</summary>
+    private const string TopPlan = "scan, distinct, top n, projection";
+
     /// <summary>Late improvements can re-enter the page without displacing an earlier equal peer.</summary>
     /// <param name="page">Paging and peer policy.</param>
     /// <param name="expected">Expected winners in stable order.</param>
@@ -25,7 +28,8 @@ public sealed class SqlIntegerDistinctPageTests
             "INSERT INTO items VALUES (NULL,10,10),(2,20,20),(3,30,30),(NULL,11,40),(NULL,12,50),(NULL,13,45),(4,40,30),(3,31,30)",
             CancellationToken.None);
         var sql = $"SELECT DISTINCT ON (k) v FROM items ORDER BY priority DESC {page}";
-        var actual = await SqlVectorizedFixture.AssertEquivalentAsync(database, sql, SqlVectorizedFixture.None);
+        var plan = page is "FETCH FIRST 2 ROWS WITH TIES" or "LIMIT 2 OFFSET 2147483646" ? "scan, distinct, sort, projection" : TopPlan;
+        var actual = await SqlVectorizedFixture.AssertEquivalentAsync(database, sql, plan);
         await Assert.That(actual).IsEqualTo(expected);
     }
 
@@ -44,7 +48,7 @@ public sealed class SqlIntegerDistinctPageTests
         _ = await database.ExecuteSqlAsync("CREATE TABLE t (k INTEGER, v INTEGER)", CancellationToken.None);
         _ = await database.ExecuteSqlAsync($"INSERT INTO t VALUES {rows}", CancellationToken.None);
         const string sql = "SELECT DISTINCT ON (k) v FROM t ORDER BY v DESC LIMIT 3";
-        var actual = await SqlVectorizedFixture.AssertEquivalentAsync(database, sql, SqlVectorizedFixture.None);
+        var actual = await SqlVectorizedFixture.AssertEquivalentAsync(database, sql, TopPlan);
         await Assert.That(actual).IsEqualTo(expected);
     }
 
@@ -76,7 +80,8 @@ public sealed class SqlIntegerDistinctPageTests
     {
         const int rows = 4097;
         var database = await SqlVectorizedFixture.CreateAsync(rows);
-        var actual = await SqlVectorizedFixture.AssertEquivalentAsync(database, sql, SqlVectorizedFixture.None);
+        var plan = sql.Contains(" WHERE ", StringComparison.Ordinal) ? "scan, filter, distinct, top n, projection" : TopPlan;
+        var actual = await SqlVectorizedFixture.AssertEquivalentAsync(database, sql, plan);
         await Assert.That(actual.Length > 0 && !actual.StartsWith('!')).IsTrue();
     }
 }
