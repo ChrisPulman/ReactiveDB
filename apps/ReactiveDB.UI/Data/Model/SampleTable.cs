@@ -166,10 +166,15 @@ internal sealed record SampleTable(TableModel Table, IReadOnlyList<SampleColumn>
     }
 
     /// <summary>Reads the column of an index part.</summary>
-    /// <param name="part">Column name, which can be quoted, or an expression.</param>
+    /// <param name="part">Column name, which can be quoted, a function of a column, or another expression.</param>
     /// <returns>The name without quotes, or the expression.</returns>
     private static string NameOf(string part)
     {
+        if (IndexFunction.Parse(part) is { } function)
+        {
+            return function.Column;
+        }
+
         var tokens = new SqlTokens(part);
         return tokens.MoveNext() && tokens.IsLast ? tokens.Name : part;
     }
@@ -235,8 +240,9 @@ internal sealed record SampleTable(TableModel Table, IReadOnlyList<SampleColumn>
 
         foreach (var index in table.Indexes)
         {
-            if (index is { IsUnique: true, Filter: null })
+            if (index.IsUnique)
             {
+                // Values that differ in every row also differ in the rows of a condition.
                 lists.Add(SqlList.Map(index.Parts, NameOf));
             }
         }

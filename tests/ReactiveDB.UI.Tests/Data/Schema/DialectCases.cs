@@ -111,7 +111,7 @@ internal static class DialectCases
         new("drop reference", DialectTables.Orders, static (table, _) => table with { ForeignKeys = [] }),
         new("change action of a reference", DialectTables.Orders, static (table, _) => ChangeAction(table), DialectFeatures.ReferenceActions),
         new("add unique index", DialectTables.Orders, static (table, _) => AddIndex(table, new("ix_orders_both", true, [DialectTables.Code, DialectTables.Quantity]))),
-        new("add partial index", DialectTables.Orders, static (table, _) => AddPartialIndex(table), DialectFeatures.PartialIndexes),
+        new("add partial index", DialectTables.Orders, AddPartialIndex, DialectFeatures.PartialIndexes),
         new("drop index", DialectTables.Orders, static (table, _) => table with { Indexes = [] }),
         new("change index", DialectTables.Orders, static (table, _) => table with { Indexes = [new(table.Indexes[0].Name, false, [DialectTables.Label, DialectTables.Code])] }),
         new("rename index", DialectTables.Orders, static (table, _) => table with { Indexes = [table.Indexes[0] with { Name = "ix_label" }] }),
@@ -170,11 +170,13 @@ internal static class DialectCases
     /// <returns>The changed definition.</returns>
     private static TableModel AddIndex(TableModel table, IndexModel index) => table with { Indexes = [.. table.Indexes, index] };
 
-    /// <summary>Adds an index on some rows.</summary>
+    /// <summary>Adds an index on some rows. ReactiveDB knows only a few conditions.</summary>
     /// <param name="table">Definition.</param>
+    /// <param name="source">Source.</param>
     /// <returns>The changed definition.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static TableModel AddPartialIndex(TableModel table) => AddIndex(table, new("ix_orders_part", false, [DialectTables.Code], Filter: "quantity > 1"));
+    private static TableModel AddPartialIndex(TableModel table, DialectSource source) =>
+        AddIndex(table, new("ix_orders_part", false, [DialectTables.Code], Filter: source.Dialect == SqlDialects.Native ? "quantity = 1" : "quantity > 1"));
 
     /// <summary>Removes referring rows together with the row they refer to.</summary>
     /// <param name="table">Definition.</param>

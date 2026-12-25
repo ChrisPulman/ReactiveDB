@@ -4,6 +4,7 @@
 
 using ReactiveDB.UI.Data.Editing;
 using ReactiveDB.UI.Data.Native;
+using ReactiveDB.UI.Data.Schema;
 
 namespace ReactiveDB.UI.Data.Admin;
 
@@ -72,7 +73,7 @@ internal static class NativeReports
                 name,
                 row.Text(AdminNames.Columns).Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries),
                 row.Flag("Unique"),
-                name.Length == 0) { IsLookup = true };
+                name.Length == 0) { IsLookup = true, Method = new IndexText(row.Text(NativeQueries.Statement)).Filter ?? string.Empty };
         }
 
         return IndexAdvice.Find(indexes);
@@ -195,12 +196,12 @@ internal static class NativeReports
         var right = await DescribeAsync(after, item, cancellationToken).ConfigureAwait(false);
         if (left.RowKey.Count + right.RowKey.Count == 0)
         {
-            return await RowBag.CompareAsync(before, after, Schema.SqlDialects.Native.Relation(item), cancellationToken).ConfigureAwait(false);
+            return await RowBag.CompareAsync(before, after, SqlDialects.Native.Relation(item), cancellationToken).ConfigureAwait(false);
         }
 
         using var comparer = new RowComparer(
-            CompareSide.FromNamed("then", left, Schema.SqlDialects.Native, before.QuerySql),
-            CompareSide.FromNamed("now", right, Schema.SqlDialects.Native, after.QuerySql));
+            CompareSide.FromNamed("then", left, SqlDialects.Native, before.QuerySql),
+            CompareSide.FromNamed("now", right, SqlDialects.Native, after.QuerySql));
         await foreach (var _ in comparer.CompareAsync(cancellationToken).ConfigureAwait(false))
         {
             // The comparer counts the differences while they are read.
@@ -215,8 +216,8 @@ internal static class NativeReports
     /// <param name="cancellationToken">Stops the read.</param>
     /// <returns>The definition.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static ValueTask<Schema.TableModel> DescribeAsync(DatabaseSnapshot snapshot, CatalogItem item, CancellationToken cancellationToken) =>
-        Schema.NativeCatalog.Create(() => [Schema.CatalogDatabase.From(null, true, snapshot)]).DescribeAsync(item, cancellationToken);
+    private static ValueTask<TableModel> DescribeAsync(DatabaseSnapshot snapshot, CatalogItem item, CancellationToken cancellationToken) =>
+        NativeCatalog.Create(() => [CatalogDatabase.From(null, true, snapshot)]).DescribeAsync(item, cancellationToken);
 
     /// <summary>Lists the tables of one state with their numbers of rows.</summary>
     /// <param name="snapshot">State.</param>
@@ -244,7 +245,7 @@ internal static class NativeReports
     {
         long characters = 0;
         var rows = 0;
-        var sql = $"SELECT * FROM {Schema.SqlDialects.Native.Relation(item)} LIMIT {SampleRows}";
+        var sql = $"SELECT * FROM {SqlDialects.Native.Relation(item)} LIMIT {SampleRows}";
         await foreach (var row in snapshot.QuerySql(sql, cancellationToken).ConfigureAwait(false))
         {
             rows++;

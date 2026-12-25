@@ -17,7 +17,8 @@ internal sealed class NativeDialect : ISqlDialect
 
     /// <inheritdoc/>
     public DialectFeatures Features =>
-        DialectFeatures.Design | DialectFeatures.Schemas | DialectFeatures.TransactionalDesign | DialectFeatures.Sequences | DialectFeatures.Macros | DialectFeatures.ColumnOrder;
+        DialectFeatures.Design | DialectFeatures.Schemas | DialectFeatures.TransactionalDesign | DialectFeatures.Sequences | DialectFeatures.Macros | DialectFeatures.ColumnOrder
+        | DialectFeatures.PartialIndexes | DialectFeatures.ExpressionIndexes;
 
     /// <inheritdoc/>
     public IReadOnlyList<string> Types => NativeTypes.Common;

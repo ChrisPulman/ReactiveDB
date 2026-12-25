@@ -46,7 +46,8 @@ internal static class NativeSearch
 
             foreach (var index in query.Table.Indexes)
             {
-                best = Longer(best, index.Parts, equalities);
+                // An index with a condition answers only queries that repeat the condition.
+                best = index.Filter is null ? Longer(best, index.Parts, equalities) : best;
             }
         }
 

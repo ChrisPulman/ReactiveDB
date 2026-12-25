@@ -156,6 +156,40 @@ public sealed class StatusBarTests
         _ = await second;
     });
 
+    /// <summary>A long progress takes the place of the name, and moves neither the indicator nor the button out of the list.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LongProgressFitsIntoTheList() => Interface.RunAsync(static async view =>
+    {
+        const string name = "Importing the measurements of every station into the archive of the head office";
+        const string progress = "1,234,567 rows of measurements";
+        var (bar, work) = (Bar(view), view.Shell.Work);
+        using var stop = new CancellationTokenSource();
+        var first = work.RunAsync(OlderWork, WaitAsync);
+        var second = work.RunAsync(new(name, null), async (reports, token) =>
+        {
+            reports.Report(new(progress));
+            await Task.Delay(Timeout.Infinite, stop.Token);
+            return true;
+        });
+        await Interface.UntilAsync(() => HasText(bar, progress));
+        Interface.Click(Interface.Find<Button>(bar, static button => button.Content is "2 running"));
+        var list = Interface.Find<FlyoutPresenter>(TopLevel.GetTopLevel(view)!);
+        list.UpdateLayout();
+        var indicator = Interface.Find<ProgressBar>(list);
+        var button = Interface.Find<Button>(list, static button => Interface.NameOf(button) == $"Cancel: {name}");
+        var text = Interface.Find<TextBlock>(list, static block => block.Text?.StartsWith(progress, StringComparison.Ordinal) is true);
+        await Assert.That(indicator.TranslatePoint(default, list)!.Value.X).IsGreaterThanOrEqualTo(0);
+        await Assert.That(button.TranslatePoint(new(button.Bounds.Width, 0), list)!.Value.X).IsLessThan(list.Bounds.Width);
+        await Assert.That(text.TextLayout.TextLines[0].HasCollapsed).IsFalse();
+        Interface.Press(view, Avalonia.Input.PhysicalKey.Escape);
+        work.Items.Value[0].Cancel();
+        await stop.CancelAsync();
+        _ = await first;
+        _ = await second;
+    });
+
     /// <summary>A message stays readable beside a running operation, also in the smallest window.</summary>
     /// <param name="width">Width of the window.</param>
     /// <returns>Test completion.</returns>

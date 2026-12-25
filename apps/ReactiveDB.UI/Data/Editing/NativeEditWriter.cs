@@ -244,7 +244,7 @@ internal sealed class NativeEditWriter
         {
             foreach (var part in index.IsUnique ? index.Parts : [])
             {
-                if (ordinals.TryGetValue(part, out var column))
+                if (ordinals.TryGetValue(IndexFunction.Parse(part)?.Column ?? part, out var column))
                 {
                     _ = columns.Add(column);
                 }

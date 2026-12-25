@@ -62,6 +62,16 @@ internal static class GuideCases
         new("search-text: words=lazy dog; table=notes; parts=body", "1|The quick brown fox jumps over the [lazy] dog.") { Flavors = Placed },
         new("search-text: words=dogs jump; table=notes; parts=body; order=title", "Foxes|quick brown fox [jumps] over the lazy [dog].|0.0952") { Flavors = SqlFlavor.PostgreSql },
         new("search-text: words=LAZY dog; table=notes; parts=title, body", "1|es … The quick brown fox jumps over the [lazy] dog.|0.72") { Flavors = SqlFlavor.Native },
+        new(
+            "search-text: words=call fox cat; match=any of the words; table=notes; parts=body",
+            "1|The quick brown [fox] jumps over the lazy dog.|1;2|Write to ann@example.org or [call] 555 123.|1") { Flavors = Placed },
+        new(
+            "search-text: words=write jumping calls; match=any of the words; table=notes; parts=body",
+            "2|[Write] to ann@example.org or [call] 555 123.|0.0405;1|quick brown fox [jumps] over the lazy dog.|0.0203") { Flavors = SqlFlavor.PostgreSql },
+        new(
+            "search-text: words=call fox cat; match=any of the words; table=notes; parts=body",
+            "1|The quick brown [fox] jumps over the lazy dog.|0.35;2|Write to ann@example.org or [call] 555 123.|0.35") { Flavors = SqlFlavor.Native },
+        new("search-text: words=fox & dog; table=notes; parts=body", "1|The quick brown [fox] jumps over the lazy dog.|0.71") { Flavors = SqlFlavor.Native },
         new("extract-pattern: table=notes; column=body", "2|ann@example.org", 1) { Flavors = SqlFlavor.Native | SqlFlavor.PostgreSql | SqlFlavor.MySql },
         new("extract-pattern: table=notes; column=body; kind=My own pattern; pattern=call ([0-9]+); matching=no", "1|NULL;2|555;3|NULL", 1) { Flavors = Exact },
         new("extract-pattern: table=notes; column=body; kind=Number", "2|555", 1),

@@ -76,6 +76,32 @@ internal static class FullTextIndex
         }
     }
 
+    /// <summary>Lists the tables that can supply ignored words.</summary>
+    /// <param name="session">Source.</param>
+    /// <param name="cancellationToken">Cancels the work.</param>
+    /// <returns>Names of the tables of the main schema that have only one column, with text.</returns>
+    internal static async Task<IReadOnlyList<string>> WordTablesAsync(NativeSession session, CancellationToken cancellationToken)
+    {
+        // Views have no size, and the engine reads the words only from a table.
+        const string sql = """
+            SELECT t.table_name, c.data_type FROM reactivedb_tables() AS t
+            JOIN reactivedb_columns() AS c ON c.schema_name = t.schema_name AND c.table_name = t.table_name
+            WHERE t.schema_name = 'main' AND t.column_count = 1 AND t.estimated_size IS NOT NULL
+            ORDER BY t.table_name
+            """;
+        var names = new List<string>();
+        await foreach (var row in session.Snapshot.QuerySql(sql, cancellationToken).ConfigureAwait(false))
+        {
+            var name = CatalogRow.Required(row, "table_name");
+            if (System.Text.Ascii.IsValid(name) && NativeTypes.TryParse(CatalogRow.Required(row, "data_type"))?.Name is NativeTypes.Text)
+            {
+                names.Add(name);
+            }
+        }
+
+        return names;
+    }
+
     /// <summary>Tells which indexes disappear because steps write a table again.</summary>
     /// <param name="session">Source.</param>
     /// <param name="steps">Steps.</param>

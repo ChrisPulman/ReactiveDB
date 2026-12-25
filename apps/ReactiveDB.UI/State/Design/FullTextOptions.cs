@@ -4,6 +4,7 @@
 
 using System.Globalization;
 using System.Text;
+using ReactiveDB.UI.Data;
 
 namespace ReactiveDB.UI.State.Design;
 
@@ -14,12 +15,20 @@ namespace ReactiveDB.UI.State.Design;
 /// <param name="Ignored">Words that are not indexed, separated by anything that is not a letter or digit.</param>
 internal sealed record FullTextOptions(bool KeepsCase, bool KeepsAccents, bool FindsForms, string Ignored)
 {
+    /// <summary>Gets the table whose words are not indexed, in place of <see cref="Ignored"/>, or an empty string.</summary>
+    internal string IgnoredTable { get; init; } = string.Empty;
+
     /// <summary>Writes the options of the command.</summary>
     /// <returns>The arguments after the columns.</returns>
     internal string Write()
     {
-        var ignored = Words(Ignored);
         var analyzer = $"{(KeepsCase ? ", lower=0" : null)}{(KeepsAccents ? ", strip_accents=0" : null)}{(FindsForms ? ", stemmer='porter'" : null)}";
+        if (IgnoredTable.Length != 0)
+        {
+            return $", overwrite=1{analyzer}, stopwords_table={SqlName.Literal(IgnoredTable)}";
+        }
+
+        var ignored = Words(Ignored);
         return $", overwrite=1{analyzer}{(ignored.Length == 0 ? null : $", stopwords='{ignored}'")}";
     }
 

@@ -74,18 +74,9 @@ internal static class NativeTables
     internal static DesignStep CreateIndex(TableModel table, IndexModel index)
     {
         Require.That(table.Item.Database is null, $"Open {table.Item.Database} on its own to add indexes to its tables.");
-        Require.That(string.IsNullOrWhiteSpace(index.Filter), $"{Source} has no indexes with a condition. Remove the condition of {index.Name}.");
-        foreach (var part in index.Parts)
-        {
-            var column = table.Column(part);
-            Require.That(column is not null, $"Index {index.Name} can use only columns of the table, without a direction or expression.");
-            var isNested = NativeTypes.TryParse(column.Type) is { } type && NativeTypes.IsNested(type);
-            Require.That(!isNested, $"{column.Name} holds lists or structures, which cannot be indexed.");
-        }
-
         var unique = index.IsUnique ? "UNIQUE " : string.Empty;
         return new(
-            $"CREATE {unique}INDEX {NativeNames.Declared(index.Name)} ON {NativeNames.Relation(table.Item)} ({Text.Names(index.Parts)})",
+            $"CREATE {unique}INDEX {NativeNames.Declared(index.Name)} ON {NativeNames.Relation(table.Item)} {NativeIndex.Write(table, index)}",
             DesignText.Index("Add", index),
             true);
     }
@@ -158,6 +149,21 @@ internal static class NativeTables
         var stored = Standard(before);
         var diff = Compare(stored, after);
         diff.RequireDefaults(before.Rows);
+        foreach (var column in after.Columns)
+        {
+            // An index that uses a wrong name would otherwise be named as the cause.
+            if (before.Column(column.Name) is null)
+            {
+                _ = NativeNames.Declared(column.Name);
+            }
+        }
+
+        foreach (var index in diff.After.Indexes)
+        {
+            // The engine rejects a type that breaks an index only after earlier steps have run.
+            NativeIndex.Check(diff.After, index);
+        }
+
         if (NeedsRebuild(stored, diff))
         {
             return new NativeRebuild(stored, diff).Write();
@@ -318,7 +324,7 @@ internal static class NativeTables
         return used;
     }
 
-    /// <summary>Removes the names and conditions that the catalog generates.</summary>
+    /// <summary>Removes the names and conditions that the catalog generates, and spells indexes as it does.</summary>
     /// <param name="table">Definition.</param>
     /// <returns>The definition as it was written.</returns>
     private static TableModel Standard(TableModel table)
@@ -336,6 +342,7 @@ internal static class NativeTables
         {
             Checks = checks,
             ForeignKeys = SqlList.Map(table.ForeignKeys, static key => key with { Name = null }),
+            Indexes = SqlList.Map(table.Indexes, index => NativeIndex.Standard(table, index)),
             ReferencedBy = SqlList.Map(table.ReferencedBy, Standard),
         };
     }

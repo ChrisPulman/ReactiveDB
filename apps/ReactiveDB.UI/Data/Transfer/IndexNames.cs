@@ -27,9 +27,9 @@ internal sealed class IndexNames(bool hasOthers)
     /// <summary>Keeps the name of an index, or forms one from its table and columns when another table can use it.</summary>
     /// <param name="name">Name in the source.</param>
     /// <param name="table">Name of the new table.</param>
-    /// <param name="columns">Columns of the index.</param>
+    /// <param name="columns">Columns and expressions of the index.</param>
     /// <returns>Name that is still free.</returns>
-    internal string Choose(string name, string table, string[] columns)
+    internal string Choose(string name, string table, IReadOnlyList<string> columns)
     {
         var isFree = !_used.Contains(name) && (!hasOthers || name.Contains(table, StringComparison.OrdinalIgnoreCase));
         return UniqueNames.Add(_used, SqlName.Simple(isFree ? name : $"{table}_{string.Join('_', columns)}", table), SqlName.MaximumLength);

@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.VisualTree;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Links;
 using ReactiveDB.UI.Features.Links;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.Tests.Views;
@@ -68,6 +69,9 @@ internal sealed class LinkWindow(MainView view)
         var shared = Shell.Commands.RunAsync("share", new(Shell, database));
         await UntilShownAsync("Share");
         Interface.Click(Shell.Dialogs, "All");
+
+        // Another test program can take the suggested port before the click. The dialog would then stay open.
+        Enter("Port", $"{LinkAddresses.FreePort(0)}");
         Interface.Click(Shell.Dialogs, "Share");
         await shared;
 

@@ -32,9 +32,10 @@ public sealed class NativeAdminDataTests
     /// <summary>Options that every database has.</summary>
     private const int LeastSettings = 6;
 
-    /// <summary>Script with items and notes, of which two indexes find rows by the same columns and a third one by fewer.</summary>
+    /// <summary>Script with items and notes, of which two indexes find rows by the same columns, a third one by fewer, and a fourth one only some of the rows.</summary>
     private const string Tables = """
         CREATE TABLE items (id INTEGER PRIMARY KEY, name VARCHAR); CREATE TABLE notes (a INTEGER, b VARCHAR);
+        CREATE INDEX ix_aa ON notes (a, b) WHERE b IS NOT NULL;
         CREATE INDEX ix_ab ON notes (a, b); CREATE INDEX ix_a ON notes (a); CREATE INDEX ix_ba ON notes (b, a);
         """;
 

@@ -70,7 +70,11 @@ internal static class DialectNativeSource
         }
 
         var indexes = await QueryAsync(session, $"SELECT index_name, is_unique, expressions, sql FROM reactivedb_indexes() {filter} AND index_name IS NOT NULL");
-        return result with { Indexes = indexes.ConvertAll(static row => new IndexModel((string)row[0]!, (bool)row[1]!, ((string)row[2]!).Split(", "), Definition: (string)row[3]!)) };
+        return result with
+        {
+            Indexes = indexes.ConvertAll(static row =>
+                new IndexModel((string)row[0]!, (bool)row[1]!, ((string)row[2]!).Split(", "), null, new IndexText((string)row[3]!).Filter, (string)row[3]!)),
+        };
     }
 
     /// <summary>Adds a constraint to a definition.</summary>

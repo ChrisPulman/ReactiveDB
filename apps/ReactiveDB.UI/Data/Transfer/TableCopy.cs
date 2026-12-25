@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Data.Common;
+using ReactiveDB.UI.Data.Model;
 using ReactiveDB.UI.Data.Schema;
 
 namespace ReactiveDB.UI.Data.Transfer;
@@ -109,9 +110,13 @@ internal static class TableCopy
             columns[index] = new(targets[index], TypeMap.For(column.Format, provider, keyed.Contains(column.Name)), rows.Table?.Column(column.Name) is { Required: true });
         }
 
-        return rows.Table is { } table
-            ? new(item, columns, Keys(table, Primary(table, names), names), [], [], Indexes(table, names, false, item.Name, indexNames, []))
-            : new(item, columns, [], [], [], []);
+        if (rows.Table is not { } table)
+        {
+            return new(item, columns, [], [], [], []);
+        }
+
+        var model = new TableModel(item, columns, Keys(table, Primary(table, names), names), [], [], []);
+        return model with { Indexes = Indexes(table, model, new(table, TypeMap.Dialect(provider), names), false, indexNames, []) };
     }
 
     /// <summary>Creates the definition of a new table with the keys, indexes and constraints of its source.</summary>
@@ -146,7 +151,8 @@ internal static class TableCopy
             Keys(source, plan.Key, names),
             References(source, names, resolve, notes),
             isSame && included.Length == source.Columns.Count && AreUnchanged(included) ? source.Checks : [],
-            Indexes(source, names, isSame, plan.Item.Name, indexNames, notes));
+            []);
+        definition = definition with { Indexes = Indexes(source, definition, new(source, plan.Session.Dialect, names), isSame, indexNames, notes) };
         if (definition.Checks.Count != source.Checks.Count)
         {
             notes.Add($"{source.Item.Name}: the check constraints were left out, because their SQL can differ.");
@@ -269,30 +275,31 @@ internal static class TableCopy
 
     /// <summary>Selects the indexes that the destination can have.</summary>
     /// <param name="source">Copied table.</param>
-    /// <param name="names">New names by the names in the source.</param>
-    /// <param name="isSame">Whether methods and conditions can be used as they are.</param>
-    /// <param name="table">Name of the new table.</param>
+    /// <param name="table">New table with its columns.</param>
+    /// <param name="translation">Writes the indexes for the new table.</param>
+    /// <param name="isSame">Whether methods, expressions and conditions can be used as they are.</param>
     /// <param name="indexNames">Names of the indexes that the destination has.</param>
     /// <param name="notes">Receives explanations.</param>
     /// <returns>Indexes.</returns>
     private static List<IndexModel> Indexes(
         TableModel source,
-        Dictionary<string, string> names,
+        TableModel table,
+        IndexTranslation translation,
         bool isSame,
-        string table,
         IndexNames indexNames,
         ICollection<string> notes)
     {
         var indexes = new List<IndexModel>();
         foreach (var index in source.Indexes)
         {
-            if (Rename(index.Parts, names) is not { } parts || (!isSame && index.Filter is not null))
+            string problem;
+            if ((isSame ? translation.Move(index, out problem) : translation.Convert(index, table, out problem)) is not { } copy)
             {
-                notes.Add($"{source.Item.Name}: the index {index.Name} was left out, because it uses an expression or a condition.");
+                notes.Add($"{source.Item.Name}: the index {index.Name} was left out, because {problem}.");
                 continue;
             }
 
-            indexes.Add(new(indexNames.Choose(index.Name, table, parts), index.IsUnique, parts, isSame ? index.Method : null, index.Filter));
+            indexes.Add(copy with { Name = indexNames.Choose(index.Name, table.Item.Name, copy.Parts) });
         }
 
         return indexes;

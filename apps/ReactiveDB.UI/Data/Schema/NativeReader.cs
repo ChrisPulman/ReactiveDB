@@ -352,12 +352,16 @@ internal sealed class NativeReader(CatalogQuery query, CatalogScope scope, Model
         await foreach (var row in query(sql, null, cancellationToken).ConfigureAwait(false))
         {
             builder.Count();
-            if (Find(row)?.Index(CatalogRow.Required(row, "index_name"), CatalogRow.Flag(row, "is_unique"), false) is not { } index)
+            if (Find(row) is not { } draft)
             {
                 continue;
             }
 
+            var index = draft.Index(CatalogRow.Required(row, "index_name"), CatalogRow.Flag(row, "is_unique"), false);
             index.Definition = Clean(CatalogRow.Text(row, SqlField));
+
+            // The engine keeps the letter case in which the condition was typed, but nothing else of it differs from the column.
+            index.Filter = NativeIndex.Condition(draft.Columns, new IndexText(index.Definition).Filter);
             foreach (var part in CatalogRow.Required(row, "expressions").Split(", "))
             {
                 index.Add(part, part, false);

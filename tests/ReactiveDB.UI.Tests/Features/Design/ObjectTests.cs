@@ -54,6 +54,15 @@ public sealed class ObjectTests
     /// <summary>Name of the sequence that the tests create.</summary>
     private const string Tickets = "tickets";
 
+    /// <summary>Button that adds an index to a table.</summary>
+    private const string AddIndex = "Add index";
+
+    /// <summary>Button that changes an index.</summary>
+    private const string ChangeIndex = "Change index";
+
+    /// <summary>Button that creates an index of words.</summary>
+    private const string CreateIndex = "Create index";
+
     /// <summary>Button that deletes a table.</summary>
     private const string DeleteTable = "Delete table";
 
@@ -152,8 +161,41 @@ public sealed class ObjectTests
         await DesignWindow.RunAsync(view, "new-index", session, Item(CatalogKind.Column, "city") with { Owner = Customers });
         var dialog = await DesignWindow.DialogAsync(view);
         await Assert.That(Field(dialog, Name).Text).IsEqualTo("customers_city_idx");
-        await DesignWindow.AcceptAsync(view, "Add index");
+        await DesignWindow.AcceptAsync(view, AddIndex);
         await Assert.That((await DesignWindow.DescribeAsync(session, Customers)).Indexes[0].Name).IsEqualTo("customers_city_idx");
+    });
+
+    /// <summary>Verifies that an index on a function of text and on some of the rows is explained, checked, created and changed.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task IndexesOnSomeRowsAreCreated() => Interface.RunAsync(static async view =>
+    {
+        const string parts = "Columns and expressions";
+        const string rows = "Only rows where (optional)";
+        var session = await DesignWindow.OpenAsync(view, Script);
+        await DesignWindow.RunAsync(view, "new-index", session, Item(CatalogKind.Column, "city") with { Owner = Customers });
+        var dialog = await DesignWindow.DialogAsync(view);
+        await Assert.That(DesignWindow.Texts(dialog)).Contains("A text column can be used as lower, upper, trim, ltrim or rtrim");
+        await Assert.That(DesignWindow.Texts(dialog)).Contains("One column that IS NULL, that IS NOT NULL, or that equals a whole number");
+        Field(dialog, parts).Text = "length(city)";
+        Field(dialog, rows).Text = "id > 1";
+        Interface.Click(dialog, AddIndex);
+        await Interface.UntilAsync(() => DesignWindow.Texts(dialog).Contains("length(city) cannot be part of an index here.", StringComparison.Ordinal));
+        await Assert.That(DesignWindow.Texts(dialog)).Contains("The condition can only be one column");
+        Field(dialog, parts).Text = "lower(city), name";
+        Field(dialog, rows).Text = "city is not null";
+        await Assert.That(Field(dialog, Name).Text).IsEqualTo("customers_lower_city_name_idx");
+        await DesignWindow.AcceptAsync(view, AddIndex);
+        var index = (await DesignWindow.DescribeAsync(session, Customers)).Indexes[0];
+        await Assert.That($"{index.Name}: {string.Join(", ", index.Parts)} where {index.Filter}").IsEqualTo("customers_lower_city_name_idx: LOWER(city), name where city IS NOT NULL");
+
+        await DesignWindow.RunAsync(view, Change, session, Item(CatalogKind.Index, index.Name) with { Owner = Customers });
+        dialog = await DesignWindow.DialogAsync(view);
+        await Assert.That(Field(dialog, parts).Text).IsEqualTo("LOWER(city), name");
+        Field(dialog, rows).Text = "id = 2";
+        await DesignWindow.AcceptAsync(view, ChangeIndex);
+        await Assert.That((await DesignWindow.DescribeAsync(session, Customers)).Indexes[0].Filter).IsEqualTo("id = 2");
     });
 
     /// <summary>Verifies that a table is renamed and deleted with the keys of the explorer, and that open pages follow.</summary>
@@ -239,7 +281,7 @@ public sealed class ObjectTests
         var item = Item(CatalogKind.Table, Customers);
         await DesignWindow.RunAsync(view, WordSearch, session, item);
         _ = await DesignWindow.DialogAsync(view);
-        await DesignWindow.AcceptAsync(view, "Create index");
+        await DesignWindow.AcceptAsync(view, CreateIndex);
         var designer = await DesignWindow.OpenStructureAsync(view, session, Customers);
         designer.Design.Edit(null, static table => DesignEdits.Move(table, 1, 1));
         Interface.Press(view, PhysicalKey.S, RawInputModifiers.Control);
@@ -261,7 +303,7 @@ public sealed class ObjectTests
         await DesignWindow.RunAsync(view, WordSearch, session, item);
         dialog = await DesignWindow.DialogAsync(view);
         await Assert.That(DesignWindow.Texts(dialog)).Contains("choose all of them again");
-        await DesignWindow.AcceptAsync(view, "Change index");
+        await DesignWindow.AcceptAsync(view, ChangeIndex);
         await Interface.ReportsAsync(view.Shell.Work, "Changed the word search of customers.");
     });
 
@@ -291,7 +333,7 @@ public sealed class ObjectTests
         var item = Item(CatalogKind.Table, Customers);
         await DesignWindow.RunAsync(view, "search-words", session, item);
         _ = await DesignWindow.DialogAsync(view);
-        await DesignWindow.AcceptAsync(view, "Create index");
+        await DesignWindow.AcceptAsync(view, CreateIndex);
         await Assert.That(await FullTextIndex.ExistsAsync(session, item, CancellationToken.None)).IsTrue();
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
 
@@ -310,8 +352,38 @@ public sealed class ObjectTests
         await DesignWindow.RunAsync(view, WordSearch, session, item);
         var dialog = await DesignWindow.DialogAsync(view);
         Interface.Find<CheckBox>(dialog, static box => AutomationProperties.GetName(box) == "Delete the index").IsChecked = true;
-        await DesignWindow.AcceptAsync(view, "Change index");
+        await DesignWindow.AcceptAsync(view, ChangeIndex);
         await Assert.That(await FullTextIndex.ExistsAsync(session, item, CancellationToken.None)).IsFalse();
+    });
+
+    /// <summary>Verifies that ignored words are either entered or come from a table, and that the index uses the chosen ones.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task IgnoredWordsComeFromATable() => Interface.RunAsync(static async view =>
+    {
+        const string words = "Ignore these words";
+        const string table = "Ignore the words of a table";
+        var session = await DesignWindow.OpenAsync(view, Script);
+        var item = Item(CatalogKind.Table, Customers);
+        await DesignWindow.RunAsync(view, WordSearch, session, item);
+        var dialog = await DesignWindow.DialogAsync(view);
+        await Assert.That(DesignWindow.Texts(dialog)).Contains("They can also come from a table that has only one column, with one word in each row.");
+        await Assert.That(DesignWindow.Texts(dialog)).DoesNotContain(table);
+        Interface.Press(view, PhysicalKey.Escape);
+        await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
+        _ = await session.ExecuteAsync("CREATE TABLE common(word VARCHAR); INSERT INTO common VALUES ('rome');", CancellationToken.None);
+        await DesignWindow.RunAsync(view, WordSearch, session, item);
+        dialog = await DesignWindow.DialogAsync(view);
+        Field(dialog, words).Text = "oslo";
+        await Interface.UntilAsync(() => !DesignWindow.Texts(dialog).Contains(table, StringComparison.Ordinal));
+        Field(dialog, words).Text = string.Empty;
+        await Interface.UntilAsync(() => DesignWindow.Texts(dialog).Contains(table, StringComparison.Ordinal));
+        Interface.Find<ComboBox>(dialog, static box => AutomationProperties.GetName(box) == table).SelectedIndex = 1;
+        await Interface.UntilAsync(() => !DesignWindow.Texts(dialog).Contains(words, StringComparison.Ordinal));
+        await DesignWindow.AcceptAsync(view, CreateIndex);
+        await Assert.That(await DesignSource.ValueAsync(session, FullTextIndex.Search(item, "id", "rome"))).IsNull();
+        await Assert.That(await DesignSource.ValueAsync(session, FullTextIndex.Search(item, "id", "oslo"))).IsNotNull();
     });
 
     /// <summary>Verifies that functions and triggers of a server are created from the suggested statements.</summary>

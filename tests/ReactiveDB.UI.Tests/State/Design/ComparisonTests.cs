@@ -218,6 +218,45 @@ public sealed class ComparisonTests
         await RequireSameAsync(from, to);
     }));
 
+    /// <summary>Verifies that indexes on functions of text and on some of the rows are compared and created wherever an engine can have them.</summary>
+    /// <param name="first">Engine with the first structure.</param>
+    /// <param name="second">Engine with the second structure.</param>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [MethodDataSource(typeof(ComparisonTests), nameof(Pairs))]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task IndexesAreCompared(string first, string second) => DesignSource.OpenAsync(DesignSource.Native, async (origin, main) =>
+    {
+        const string script = """
+            CREATE TABLE members (id INTEGER PRIMARY KEY, name VARCHAR(40), city VARCHAR(40), closed DATE, state INTEGER);
+            CREATE UNIQUE INDEX members_open ON members (lower(name), city) WHERE closed IS NULL;
+            CREATE INDEX members_new ON members (trim(city), upper(name)) WHERE state = -7;
+            """;
+        const string members = "members";
+        _ = await origin.ExecuteAsync(script, CancellationToken.None);
+        await DesignSource.OpenAsync(first, (source, sourceSchema) => DesignSource.OpenAsync(second, async (target, targetSchema) =>
+        {
+            var start = Side(origin, main);
+            var (from, to) = (Side(source, sourceSchema), Side(target, targetSchema));
+            await RequireChangeAsync(start, from, DifferenceKind.Missing, 1);
+            await RequireSameAsync(start, from);
+            await RequireChangeAsync(from, to, DifferenceKind.Missing, 1);
+            await RequireSameAsync(from, to);
+
+            var stored = await target.DescribeAsync(new(CatalogKind.Table, members, targetSchema), CancellationToken.None);
+            if (stored.Indexes.Count == 0)
+            {
+                // MySQL has no indexes on some of the rows.
+                await Assert.That(first is Servers.MySql || second is Servers.MySql).IsTrue();
+                return;
+            }
+
+            await RunAsync(target, targetSchema, target.Dialect.Script([target.Dialect.Drop(new(CatalogKind.Index, "members_open", targetSchema) { Owner = members })]));
+            await RequireChangeAsync(from, to, DifferenceKind.Changed, 1);
+            await RequireSameAsync(from, to);
+        }));
+    });
+
     /// <summary>Verifies that an index for words or for ranges does not stand in for an ordinary one.</summary>
     /// <param name="engine">Engine of the second structure.</param>
     /// <returns>Completion of the test.</returns>

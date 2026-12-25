@@ -411,12 +411,12 @@ internal sealed class TaskPage : IPage, IRowsOwner
     {
         if (_script?.Repair is { } repair)
         {
-            var isMissing = run.Failure?.Message.Contains(repair.Failure, StringComparison.OrdinalIgnoreCase) is true;
-            _repair.Content = isMissing ? repair.Create : repair.Update;
-            _repair.IsVisible = isMissing || run.Phase.Value is RunPhase.Completed;
-            if (isMissing)
+            var cause = repair.Find(run.Failure?.Message);
+            _repair.IsVisible = cause is not null;
+            if (cause is not null)
             {
-                _answer.Explain(repair.Text);
+                _repair.Content = cause.Action;
+                _answer.Explain(cause.Text);
             }
 
             return;
@@ -510,7 +510,7 @@ internal sealed class TaskPage : IPage, IRowsOwner
         _isBusy = true;
         try
         {
-            var request = new WorkRequest(repair.Create, Session);
+            var request = new WorkRequest(repair.Title, Session);
             var (succeeded, _) = await _shell.Work.RunAsync(request, (_, token) => Task.Run(() => ChangeRunner.ScriptAsync(Session, repair.Sql, token), token));
             if (succeeded && !_reading.IsCancellationRequested)
             {

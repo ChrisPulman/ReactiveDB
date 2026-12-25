@@ -192,6 +192,35 @@ public sealed class ScriptTests
             await Assert.That(await SessionReader.TextAsync(other, "SELECT id FROM players ORDER BY id")).IsEqualTo("3;4");
         }));
 
+    /// <summary>A unique index on a changed text of some rows has the same effect in every product, or the script tells that it is missing.</summary>
+    /// <param name="target">Adapter that runs the script.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [MethodDataSource(typeof(ModelSources), nameof(ModelSources.All))]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task IndexesKeepTheirRules(string target) => ModelSources.RunAsync(
+        ModelSources.Native,
+        """
+        CREATE TABLE people (id INTEGER PRIMARY KEY, name VARCHAR(40), closed DATE);
+        CREATE UNIQUE INDEX people_open ON people (lower(name)) WHERE closed IS NULL;
+        INSERT INTO people VALUES (1, 'Ann', NULL), (2, 'ANN', '2026-01-02'), (3, 'ann', '2026-01-03');
+        """,
+        async (session, schema) => await ModelSources.RunAsync(target, string.Empty, async (other, _) =>
+        {
+            const string missing = "people: the index people_open is not written, because the new table cannot have an index on LOWER(name).";
+            var script = await WriteAsync(session, schema, Options(other.Dialect, target));
+            await RunAsync(other, script);
+            await RunAsync(other, "INSERT INTO people VALUES (4, 'ANN', '2026-01-04')");
+            if (target is Servers.MySql)
+            {
+                await Assert.That(script).Contains(missing);
+                return;
+            }
+
+            await Assert.That(script).DoesNotContain("is not written");
+            await Assert.That(async () => await RunAsync(other, "INSERT INTO people VALUES (5, 'ANN', NULL)")).Throws<InvalidOperationException>();
+        }));
+
     /// <summary>Lists, structures and binary values stay readable where another product stores them as text.</summary>
     /// <param name="adapter">Adapter that runs the script.</param>
     /// <returns>Test completion.</returns>

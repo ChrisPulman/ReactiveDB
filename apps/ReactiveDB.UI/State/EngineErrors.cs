@@ -34,11 +34,20 @@ internal static class EngineErrors
     /// <summary>Advice for a damaged data file.</summary>
     private const string Again = "Copy the file again from its source.";
 
+    /// <summary>Text that stops in the middle.</summary>
+    private const string CutJson = "The JSON text ends too early.";
+
     /// <summary>Advice for lake tables with newer features.</summary>
     private const string LakeHelp = "Ask the program that writes the table for a copy in Parquet files.";
 
     /// <summary>Advice for objects that differ from the first ones.</summary>
     private const string JsonHelp = "In JSON options, choose 'One column for each member, also of late objects'. In SQL, add sample_size = -1 after the path.";
+
+    /// <summary>Explanation of words that cannot be searched.</summary>
+    private const string BadSearch = "The words to search for are not complete.";
+
+    /// <summary>Advice for the words of a search.</summary>
+    private const string SearchHelp = "Write words with spaces between them, a phrase between two quotation marks, and AND, OR or NOT only between words.";
 
     /// <summary>Message where a value was expected, up to the word that was found instead.</summary>
     private const string NoValue = "Expected a column or literal, found '";
@@ -199,7 +208,8 @@ internal static class EngineErrors
         new(null, "Central Directory", null, DamagedFile, Again),
         new(null, "archive entry was compressed using an unsupported compression method", null, DamagedFile, Again),
         new(null, "Expected object at ", null, "The JSON text holds values instead of records.", "Rows are made of objects such as {\"name\": \"Ann\"}, one after another or in a list."),
-        new(null, "Expected depth to be zero at the end of the JSON payload", null, "The JSON text ends too early.", Again),
+        new(null, "Expected depth to be zero at the end of the JSON payload", null, CutJson, Again),
+        new(null, "but instead reached end of data", null, CutJson, Again),
         new(null, "BytePositionInLine", null, "This is not valid JSON.", "The message tells the line and the position of the mistake. Both numbers start at 0."),
         new(null, "Delta table feature configuration is unsupported", null, "This Delta Lake table uses settings that are not supported.", LakeHelp),
         new(null, "Delta deletion vectors are unsupported", null, "This Delta Lake table marks deleted rows in separate files, which is not supported.", LakeHelp),
@@ -211,6 +221,22 @@ internal static class EngineErrors
             null,
             "The word search index of the table uses this column.",
             "Delete the index with 'Word search index…' in the menu of the table, make the change, and create the index again."),
+        new(null, "Expected a search literal", null, BadSearch, SearchHelp),
+        new(null, "Unexpected search token", null, BadSearch, SearchHelp),
+        new(null, "Missing closing search parenthesis", null, BadSearch, "Add the missing parenthesis, or leave out the other one."),
+        new(null, "Unterminated or empty search phrase", null, BadSearch, SearchHelp),
+        new(
+            null,
+            "Expected distinct indexed full-text columns",
+            null,
+            "The word search index of the table does not have one of these columns.",
+            "Name only indexed columns, each once, or create the index again with 'Word search index…' in the menu of the table."),
+        new(
+            null,
+            "Every stopword row must contain one non-null word",
+            null,
+            "The table with the ignored words has a row without a word or with several words.",
+            "Write one word into each row, without spaces and other signs, or enter the words in the dialog."),
         new(null, "InterchangeUnsupported: remote paths", null, "Files on the internet cannot be read by SQL.", "Download the file with \"Open from the web\", and use its local path."),
         new(null, "Remote object unavailable", null, "The file on the server is not available, has changed or is too large.", "Check the address, then try again."),
         new(null, "Expected a trusted HTTPS", null, "This address cannot be used.", "Enter an address that starts with https and has no user name."),

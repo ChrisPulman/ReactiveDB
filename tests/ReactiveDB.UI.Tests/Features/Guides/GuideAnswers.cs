@@ -46,7 +46,7 @@ internal static class GuideAnswers
         {
             return await shop.RunAsync(script.Query);
         }
-        catch (InvalidOperationException error) when (script.Repair is { } repair && error.Message.Contains(repair.Failure, StringComparison.Ordinal))
+        catch (InvalidOperationException error) when (script.Repair is { } repair && repair.Find(error.Message) is not null)
         {
             _ = await ChangeRunner.ScriptAsync(shop.Session, repair.Sql, CancellationToken.None);
             return await shop.RunAsync(script.Query);

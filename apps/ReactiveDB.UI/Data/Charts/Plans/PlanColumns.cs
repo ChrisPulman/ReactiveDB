@@ -62,7 +62,7 @@ internal static class PlanColumns
     {
         foreach (var index in table.Indexes)
         {
-            if (Covers(index.Parts, columns))
+            if (index.Filter is null && Covers(index.Parts, columns))
             {
                 return index.Name;
             }

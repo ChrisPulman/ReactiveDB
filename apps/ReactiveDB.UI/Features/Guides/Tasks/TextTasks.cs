@@ -18,6 +18,12 @@ internal static class TextTasks
     /// <summary>Value name of the text columns.</summary>
     private const string Parts = "parts";
 
+    /// <summary>Value name of the choice between rows with all words and rows with any of them.</summary>
+    private const string Match = "match";
+
+    /// <summary>Value of the choice for rows with any of the words.</summary>
+    private const string AnyWord = "any";
+
     /// <summary>Value name of a text column.</summary>
     private const string Column = "column";
 
@@ -32,6 +38,9 @@ internal static class TextTasks
 
     /// <summary>Value name of the text between two parts.</summary>
     private const string Separator = "separator";
+
+    /// <summary>Button that creates the index for a search.</summary>
+    private const string CreateIndex = "Create the search index";
 
     /// <summary>Text between two parts of a combined text.</summary>
     private const string Pause = " … ";
@@ -82,6 +91,7 @@ internal static class TextTasks
             IsRequired = true,
             Help = $"Rows are found by these words. Capital letters make no difference{(form.Source.Flavor is SqlFlavor.Sqlite ? ", except those with accents" : string.Empty)}.",
         },
+        FormField.Choice(Match, "Find rows with", new("all words", "all"), new("any of the words", AnyWord)),
         form.TableField(ColumnUse.Text, ColumnUse.Key),
         form.ColumnsField(Parts, "Search in", ColumnUse.Text, FirstColumns),
         form.ColumnField(TaskFields.Order, "Show the row by", ColumnUse.Key),
@@ -104,12 +114,14 @@ internal static class TextTasks
         var columns = GuideForm.Selected(values, Parts);
         var key = form.Value(values, TaskFields.Order);
         var text = Joined(form, columns);
-        var meaning = $"Rows of {table.Item.Name} with {QuestionText.List(words)} in {QuestionText.List(columns)}.";
+        var isAny = words.Length != 1 && values.Text(Match) is AnyWord;
+        var searched = isAny ? $"{string.Join(SqlList.Comma, words[..^1])} or {words[^1]}" : QuestionText.List(words);
+        var meaning = $"Rows of {table.Item.Name} with {searched} in {QuestionText.List(columns)}.";
         return form.Source.Flavor switch
         {
-            SqlFlavor.Native => SearchIndex(form, table, columns, key, text, words) with { Meaning = meaning },
-            SqlFlavor.PostgreSql => SearchWords(form, table, key, text, words) with { Meaning = meaning },
-            _ => SearchParts(form, table, key, text, words) with { Meaning = meaning },
+            SqlFlavor.Native => SearchIndex(form, table, columns, key, text, words, isAny) with { Meaning = meaning },
+            SqlFlavor.PostgreSql => SearchWords(form, table, key, text, words, isAny) with { Meaning = meaning },
+            _ => SearchParts(form, table, key, text, words, isAny) with { Meaning = meaning },
         };
     }
 
@@ -140,20 +152,25 @@ internal static class TextTasks
     /// <param name="key">Column that identifies a row.</param>
     /// <param name="text">Searched text.</param>
     /// <param name="words">Words.</param>
+    /// <param name="isAny">Whether one of the words is enough.</param>
     /// <returns>The query and the script that creates the index.</returns>
-    private static GuideScript SearchIndex(GuideForm form, TableModel table, IReadOnlyList<string> columns, string key, string text, string[] words)
+    private static GuideScript SearchIndex(GuideForm form, TableModel table, IReadOnlyList<string> columns, string key, string text, string[] words, bool isAny)
     {
         if (!form.Source.CanWrite
             || table is not { Item: { Kind: CatalogKind.Table, Database: null, Schema: null or NativeNames.DefaultSchema }, RowKey: [var single] }
             || !AreSimple(form, [table.Item.Name, single, .. columns]))
         {
             // Only tables of the main schema with one key column and simple names can get an index, and not in a read-only database. Every row is read instead.
-            return SearchParts(form, table, key, text, words);
+            return SearchParts(form, table, key, text, words, isAny);
         }
 
-        var score = $"fts_main_{table.Item.Name}.match_bm25({single}, {form.Literal(string.Join(' ', words))})";
+        // The index has no signs, so a sign between two words would match nothing.
+        var searched = Array.FindAll(words, static word => Array.Exists(word.ToCharArray(), char.IsLetterOrDigit));
+        Require.That(searched.Length != 0, "Enter the words to find. The search index of a table has no signs.");
+        var options = $"fields := {form.Literal(string.Join(',', columns))}{(isAny ? ", conjunctive := false" : string.Empty)}";
+        var score = $"fts_main_{table.Item.Name}.match_bm25({single}, {form.Literal(string.Join(' ', searched))}, {options})";
         var sql = $"""
-            SELECT {key}, {Marked(form, words)}{form.As("Text")}, round(found_score, 2){form.As("Relevance")}
+            SELECT {key}, {Marked(form, words, isAny)}{form.As("Text")}, round(found_score, 2){form.As("Relevance")}
             FROM (
                 SELECT {key}, {score} AS found_score, {text} AS found_text
                 FROM {form.Source.Dialect.Relation(table.Item)}) AS q
@@ -166,10 +183,17 @@ internal static class TextTasks
             CanBeView = false,
             Reads = [table],
             Repair = new(
-                "No full-text index",
-                $"{table.Item.Name} has no search index yet. Create it once for the selected columns. It stays current, and each later change of the table takes a little longer.",
-                "Create the search index",
-                "Index these columns",
+                CreateIndex,
+                [
+                    new(
+                        "No full-text index",
+                        $"{table.Item.Name} has no search index yet. Create it once for the selected columns. It stays current, and each later change of the table takes a little longer.",
+                        CreateIndex),
+                    new(
+                        "Expected distinct indexed full-text columns",
+                        $"The search index of {table.Item.Name} does not have all selected columns. Select other columns, or replace the index. The new one has no ignored words and no other options.",
+                        "Replace the search index"),
+                ],
                 $"PRAGMA create_fts_index({names}, overwrite=1);"),
         };
     }
@@ -197,10 +221,13 @@ internal static class TextTasks
     /// <param name="key">Column that identifies a row.</param>
     /// <param name="text">Searched text.</param>
     /// <param name="words">Words.</param>
+    /// <param name="isAny">Whether one of the words is enough.</param>
     /// <returns>The query.</returns>
-    private static GuideScript SearchWords(GuideForm form, TableModel table, string key, string text, string[] words)
+    private static GuideScript SearchWords(GuideForm form, TableModel table, string key, string text, string[] words, bool isAny)
     {
-        var query = $"plainto_tsquery({form.Literal(string.Join(' ', words))})";
+        var query = isAny
+            ? $"({SqlList.Join(words, word => $"plainto_tsquery({form.Literal(word)})", " || ")})"
+            : $"plainto_tsquery({form.Literal(string.Join(' ', words))})";
         var sql = $"""
             SELECT {key}, ts_headline(found_text, {query}, 'StartSel=[, StopSel=], MaxWords=25, MinWords=8'){form.As("Text")}, ts_rank(to_tsvector(found_text), {query}){form.As("Relevance")}
             FROM (
@@ -217,17 +244,19 @@ internal static class TextTasks
     /// <param name="key">Column that identifies a row.</param>
     /// <param name="text">Searched text.</param>
     /// <param name="words">Words.</param>
+    /// <param name="isAny">Whether one of the words is enough. Rows with more of them come first then.</param>
     /// <returns>The query.</returns>
-    private static GuideScript SearchParts(GuideForm form, TableModel table, string key, string text, string[] words)
+    private static GuideScript SearchParts(GuideForm form, TableModel table, string key, string text, string[] words, bool isAny)
     {
+        var count = isAny ? $", {SqlList.Join(words, word => $"CASE WHEN {Position(form, word)} > 0 THEN 1 ELSE 0 END", " + ")}{form.As("Words found")}" : string.Empty;
         var sql = $"""
-            SELECT {form.Parts.Top(Largest)}{key}, {Marked(form, words)}{form.As("Text")}
+            SELECT {form.Parts.Top(Largest)}{key}, {Marked(form, words, isAny)}{form.As("Text")}{count}
             FROM (
                 SELECT {key}, {text} AS found_text
                 FROM {form.Source.Dialect.Relation(table.Item)}) AS q
-            WHERE {SqlList.Join(words, word => $"{Position(form, word)} > 0", " AND ")}
+            WHERE {SqlList.Join(words, word => $"{Position(form, word)} > 0", isAny ? " OR " : " AND ")}
             """;
-        return new(string.Empty, sql) { Order = $"ORDER BY 1{form.Parts.Limit(Largest)}", Reads = [table] };
+        return new(string.Empty, sql) { Order = $"ORDER BY {(isAny ? "3 DESC, 1" : "1")}{form.Parts.Limit(Largest)}", Reads = [table] };
     }
 
     /// <summary>Makes the letters small that SQLite makes small, which are those without accents.</summary>
@@ -257,21 +286,27 @@ internal static class TextTasks
         };
     }
 
-    /// <summary>Writes the part of the text around the first word, with the word in brackets.</summary>
+    /// <summary>Writes the part of the text around the first word that it contains, with the word in brackets.</summary>
     /// <param name="form">Form.</param>
     /// <param name="words">Words.</param>
+    /// <param name="isAny">Whether the text can lack some of the words.</param>
     /// <returns>The SQL expression.</returns>
-    private static string Marked(GuideForm form, string[] words)
+    private static string Marked(GuideForm form, string[] words, bool isAny)
     {
-        var word = words[0];
-        var place = Position(form, word);
         var cut = form.Parts.Substring;
-        var length = SqlParts.Whole(word.Length);
         var (near, whole) = (SqlParts.Whole(Before), SqlParts.Whole(Excerpt));
-        var start = $"CASE WHEN {place} > {near} THEN {place} - {near} ELSE 1 END";
-        var before = $"{cut}(found_text, {start}, CASE WHEN {place} > {near} THEN {near} ELSE {place} - 1 END)";
-        var marked = form.Parts.Concat(before, "'['", $"{cut}(found_text, {place}, {length})", "']'", $"{cut}(found_text, {place} + {length}, {whole})");
-        return $"CASE WHEN {place} > 0 THEN {marked} ELSE {cut}(found_text, 1, {whole}) END";
+        var cases = new List<string>();
+        foreach (var word in isAny ? words : words[..1])
+        {
+            var place = Position(form, word);
+            var length = SqlParts.Whole(word.Length);
+            var start = $"CASE WHEN {place} > {near} THEN {place} - {near} ELSE 1 END";
+            var before = $"{cut}(found_text, {start}, CASE WHEN {place} > {near} THEN {near} ELSE {place} - 1 END)";
+            var marked = form.Parts.Concat(before, "'['", $"{cut}(found_text, {place}, {length})", "']'", $"{cut}(found_text, {place} + {length}, {whole})");
+            cases.Add($"WHEN {place} > 0 THEN {marked}");
+        }
+
+        return $"CASE {string.Join(' ', cases)} ELSE {cut}(found_text, 1, {whole}) END";
     }
 
     /// <summary>Describes the choices of a pattern.</summary>

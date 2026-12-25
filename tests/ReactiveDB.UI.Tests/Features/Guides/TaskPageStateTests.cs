@@ -6,7 +6,9 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.Tests.Data;
+using ReactiveDB.UI.Tests.Features.Design;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.Guides;
@@ -37,6 +39,9 @@ public sealed class TaskPageStateTests
 
     /// <summary>Message after the replaced word has returned.</summary>
     private const string Restored = "8 rows restored";
+
+    /// <summary>Input of a search.</summary>
+    private const string WordsToFind = "Words to find";
 
     /// <summary>Table with texts and prices.</summary>
     private const string Products = "products";
@@ -164,13 +169,48 @@ public sealed class TaskPageStateTests
         _ = await GuidePages.OpenSampleAsync(view);
         var page = await GuidePages.OpenTaskAsync(view, "search texts");
         await GuidePages.ChooseAsync(view, Table, Products);
-        GuidePages.Enter(view, "Words to find", "honey");
+        GuidePages.Enter(view, WordsToFind, "honey");
         await Interface.UntilAsync(() => GuidePages.HasButton(view, create));
         await Assert.That(GuidePages.Texts(page.Answer)).DoesNotContain("Failed");
         await Assert.That(GuidePages.Texts(page.Answer)).Contains("products has no search index yet.");
         Interface.Click(view, create);
         await Interface.UntilAsync(() => page.Answer.IsAnswered);
         await Assert.That(await GuidePages.ReadAsync(page.Answer)).Contains("Green [honey]");
+    });
+
+    /// <summary>A search in a column that the index does not have offers to replace the index, and other columns need no change of it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task SearchesOnlyTheChosenColumns() => Interface.RunAsync(static async view =>
+    {
+        const string replace = "Replace the search index";
+        const string script = """
+            CREATE TABLE plants(id INTEGER PRIMARY KEY, title VARCHAR, note VARCHAR, place VARCHAR);
+            INSERT INTO plants VALUES (1, 'red rose', 'likes sun', 'yard'), (2, 'green fern', 'no red light', 'cellar');
+            PRAGMA create_fts_index('plants', 'id', 'title', 'note');
+            """;
+        _ = await DesignWindow.OpenAsync(view, script);
+        var page = await GuidePages.OpenTaskAsync(view, "search texts");
+        GuidePages.Enter(view, WordsToFind, "red");
+        await Interface.UntilAsync(() => GuidePages.HasButton(view, replace));
+        await Assert.That(GuidePages.Texts(page.Answer)).Contains("The search index of plants does not have all selected columns.");
+        Toggle(view, "place");
+        await Interface.UntilAsync(() => page.Answer.IsAnswered);
+        await Assert.That(GuidePages.HasButton(view, replace)).IsFalse();
+        await Assert.That(await GuidePages.ReadAsync(page.Answer)).Contains("[red] rose").And.Contains("no [red] light");
+        Toggle(view, "note");
+        await Interface.UntilAsync(() => page.Answer.IsAnswered && page.Script?.Query.Contains("fields := 'title'", StringComparison.Ordinal) == true);
+        await Assert.That(await GuidePages.ReadAsync(page.Answer)).Contains("[red] rose").And.DoesNotContain("light");
+        Toggle(view, "place");
+        await Interface.UntilAsync(() => GuidePages.HasButton(view, replace));
+        Interface.Click(view, replace);
+        await Interface.UntilAsync(() => page.Answer.IsAnswered);
+        GuidePages.Enter(view, WordsToFind, "yard fern");
+        await GuidePages.ChooseAsync(view, "Find rows with", "any of the words");
+        await Interface.UntilAsync(() => page.Answer.IsAnswered && page.Script?.Query.Contains("conjunctive := false", StringComparison.Ordinal) == true);
+        await Assert.That(page.Script!.Meaning).IsEqualTo("Rows of plants with yard or fern in title and place.");
+        await Assert.That(await GuidePages.ReadAsync(page.Answer)).Contains("red rose … [yard]").And.Contains("green [fern]");
     });
 
     /// <summary>Spaces belong to a separator and to the text that replaces another one.</summary>
@@ -352,6 +392,13 @@ public sealed class TaskPageStateTests
         await GuidePages.AcceptAsync(view, action);
         await Interface.UntilAsync(() => GuidePages.HasButton(view, Undo));
     }
+
+    /// <summary>Selects a column of the task, or takes it out of the selection.</summary>
+    /// <param name="view">Main view.</param>
+    /// <param name="column">Name of the column.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static void Toggle(MainView view, string column) =>
+        Interface.Click(Interface.Find<CheckBox>(view, box => box.IsEffectivelyVisible && (box.DataContext as ColumnEntry)?.Name == column));
 
     /// <summary>Writes a count as the interface does.</summary>
     /// <param name="count">Digits.</param>

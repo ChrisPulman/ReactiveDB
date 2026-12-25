@@ -857,7 +857,7 @@ internal sealed class TableDiff
 
         foreach (var index in table.Indexes)
         {
-            if (index.IsUnique && IsSet(index.Parts, columns))
+            if (index is { IsUnique: true, Filter: null } && IsSet(index.Parts, columns))
             {
                 return true;
             }

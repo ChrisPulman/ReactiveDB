@@ -35,8 +35,8 @@ internal static class IndexForm
     /// <returns>The form.</returns>
     internal static PartForm Create(IDataSession session, TableModel table, int index, string[] chosen)
     {
-        // Sources that accept any name also accept sort directions and more kinds of indexes.
-        var isRich = (session.Dialect.Features & DialectFeatures.QuotedNames) != 0;
+        // Sources without names in quotes and without expressions can only order the columns of the list.
+        var isRich = (session.Dialect.Features & (DialectFeatures.QuotedNames | DialectFeatures.ExpressionIndexes)) != 0;
         if (index < table.Indexes.Count)
         {
             var entry = table.Indexes[index];
@@ -66,13 +66,13 @@ internal static class IndexForm
         };
         if (isRich)
         {
-            fields.Add(PartsOf(dialect, entry, isNew));
+            fields.Add(PartsOf(dialect, table, entry, isNew));
         }
 
         fields.Add(FormField.Check(PartForms.UniqueField, "Each combination of values can occur only once", entry.IsUnique));
         if ((dialect.Features & DialectFeatures.PartialIndexes) != 0)
         {
-            fields.Add(FormField.Text(FilterField, "Only rows where (optional)", entry.Filter ?? string.Empty) with { Placeholder = "status = 'open'" });
+            fields.Add(FilterOf(dialect, table, entry));
         }
 
         if (Methods(dialect) is { Length: > 0 } methods)
@@ -86,17 +86,39 @@ internal static class IndexForm
 
     /// <summary>Asks for the parts in their order.</summary>
     /// <param name="dialect">Rules of the source.</param>
+    /// <param name="table">Table.</param>
     /// <param name="entry">Index.</param>
     /// <param name="isNew">Whether the index does not exist yet.</param>
     /// <returns>The field.</returns>
-    private static FormField PartsOf(ISqlDialect dialect, IndexModel entry, bool isNew)
+    private static FormField PartsOf(ISqlDialect dialect, TableModel table, IndexModel entry, bool isNew)
     {
         var accepts = (dialect.Features & DialectFeatures.ExpressionIndexes) != 0;
-        return FormField.Text(PartsField, accepts ? "Columns and expressions" : "Columns and order", isNew ? string.Empty : SqlParts.Join(entry.Parts)) with
+        var field = FormField.Text(PartsField, accepts ? "Columns and expressions" : "Columns and order", isNew ? string.Empty : SqlParts.Join(entry.Parts)) with
         {
             IsRequired = true,
             Suggest = isNew ? static values => SqlParts.Join(values.Columns(PartForms.ColumnsField)) : null,
             Help = accepts ? "Example: lower(name), created_at DESC" : "Example: name, created_at DESC",
+        };
+        return dialect != SqlDialects.Native ? field : field with
+        {
+            Help = "Example: lower(name), city. A text column can be used as lower, upper, trim, ltrim or rtrim, so that searches for lower(name) = 'ann' are fast.",
+            Validate = values => NativeIndex.PartsProblem(table, SqlParts.Split(values.Text(PartsField))),
+        };
+    }
+
+    /// <summary>Asks which rows the index holds.</summary>
+    /// <param name="dialect">Rules of the source.</param>
+    /// <param name="table">Table.</param>
+    /// <param name="entry">Index.</param>
+    /// <returns>The field.</returns>
+    private static FormField FilterOf(ISqlDialect dialect, TableModel table, IndexModel entry)
+    {
+        var field = FormField.Text(FilterField, "Only rows where (optional)", entry.Filter ?? string.Empty);
+        return dialect != SqlDialects.Native ? field with { Placeholder = "status = 'open'" } : field with
+        {
+            Placeholder = "closed IS NULL",
+            Help = "One column that IS NULL, that IS NOT NULL, or that equals a whole number, such as state = 1. Other rows are left out.",
+            Validate = values => NativeIndex.FilterProblem(table, values.Text(FilterField)),
         };
     }
 

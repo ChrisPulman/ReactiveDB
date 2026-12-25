@@ -5,9 +5,24 @@
 namespace ReactiveDB.UI.Features.Guides;
 
 /// <summary>Something that a query needs and that the user can create, or create again, with one button.</summary>
-/// <param name="Failure">Part of the message with which the query fails when it is missing.</param>
-/// <param name="Text">Explanation while it is missing.</param>
-/// <param name="Create">Text of the button while it is missing.</param>
-/// <param name="Update">Text of the button afterwards.</param>
+/// <param name="Title">What the script does, shown while it runs.</param>
+/// <param name="Causes">Failures that it ends.</param>
 /// <param name="Sql">Script that creates it.</param>
-internal sealed record GuideRepair(string Failure, string Text, string Create, string Update, string Sql);
+internal sealed record GuideRepair(string Title, IReadOnlyList<GuideCause> Causes, string Sql)
+{
+    /// <summary>Finds what a query needs.</summary>
+    /// <param name="message">Message with which it failed, or null.</param>
+    /// <returns>The cause, or null when the query succeeded or failed for another reason.</returns>
+    internal GuideCause? Find(string? message)
+    {
+        foreach (var cause in Causes)
+        {
+            if (message?.Contains(cause.Failure, StringComparison.OrdinalIgnoreCase) is true)
+            {
+                return cause;
+            }
+        }
+
+        return null;
+    }
+}

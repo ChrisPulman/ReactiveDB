@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using ReactiveDB.UI.Data;
-using ReactiveDB.UI.Data.Native;
 using ReactiveDB.UI.State.Design;
 
 namespace ReactiveDB.UI.Tests.State.Design;
@@ -32,7 +31,7 @@ public sealed class FullTextIndexTests
     public async Task OptionsChangeWhatIsFound(string option, string ignored, string word, string expected)
     {
         var options = new FullTextOptions(option is "case", option is "accents", option is "forms", ignored);
-        await using var session = new NativeSession(NativeStore.CreateMemory(null), "memory", "memory");
+        await using var session = SourceFactory.CreateMemory(1);
         _ = await session.ExecuteAsync(
             """
             CREATE TABLE notes(id INTEGER PRIMARY KEY, body VARCHAR);
@@ -42,5 +41,48 @@ public sealed class FullTextIndexTests
         _ = await session.ExecuteAsync(FullTextIndex.Create(Notes, "id", ["body"], options).Sql, CancellationToken.None);
         var found = $"SELECT COALESCE(string_agg(CAST(id AS VARCHAR), ',' ORDER BY id), '') FROM ({FullTextIndex.Search(Notes, "id", word)}) AS rows_with_word";
         await Assert.That(await DesignSource.ValueAsync(session, found)).IsEqualTo(expected);
+    }
+
+    /// <summary>The words of a table are ignored, and only tables that the engine accepts are offered for it.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task WordsOfATableAreIgnored()
+    {
+        const string offered = "MixedCase|none|words";
+        await using var session = SourceFactory.CreateMemory(1);
+        _ = await session.ExecuteAsync(
+            """
+            CREATE TABLE notes(id INTEGER PRIMARY KEY, body VARCHAR);
+            INSERT INTO notes VALUES (1, 'The cats run'), (2, 'THE END');
+            CREATE TABLE words(word VARCHAR);
+            INSERT INTO words VALUES ('the'), ('cats');
+            CREATE TABLE none(word VARCHAR);
+            CREATE TABLE MixedCase(word VARCHAR(20));
+            CREATE TABLE numbers(value INTEGER);
+            CREATE TABLE lists(word VARCHAR[]);
+            CREATE TABLE größe(word VARCHAR);
+            CREATE VIEW word_view AS SELECT word FROM words;
+            CREATE SCHEMA other;
+            CREATE TABLE other.foreign_words(word VARCHAR);
+            """,
+            CancellationToken.None);
+        var tables = await FullTextIndex.WordTablesAsync(session, CancellationToken.None);
+        await Assert.That(string.Join('|', tables)).IsEqualTo(offered);
+        foreach (var table in tables)
+        {
+            var options = new FullTextOptions(false, false, false, "end") { IgnoredTable = table };
+            _ = await session.ExecuteAsync(FullTextIndex.Create(Notes, "id", ["body"], options).Sql, CancellationToken.None);
+            foreach (var word in (string[])["the", "end"])
+            {
+                var count = $"SELECT count(*) FROM ({FullTextIndex.Search(Notes, "id", word)}) AS rows_with_word";
+                var expected = (table, word) switch
+                {
+                    (_, "end") => "1",
+                    ("words", _) => "0",
+                    _ => "2",
+                };
+                await Assert.That(await DesignSource.ValueAsync(session, count)).IsEqualTo(expected).Because($"{table}: {word}");
+            }
+        }
     }
 }

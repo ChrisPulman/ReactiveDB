@@ -22,7 +22,7 @@ internal static class FunctionList
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static List<CodeFunction> For(CodeLanguage language) => Read(language switch
     {
-        CodeLanguage.Native => $"{NativeFunctions.Text}\n{SpatialFunctions.Text}\n{FileFunctions.Text}",
+        CodeLanguage.Native => $"{NativeFunctions.Text}\n{SearchFunctions.Text}\n{SpatialFunctions.Text}\n{FileFunctions.Text}",
         CodeLanguage.Sqlite => ServerFunctions.Sqlite,
         CodeLanguage.PostgreSql => ServerFunctions.PostgreSql,
         CodeLanguage.MySql => ServerFunctions.MySql,

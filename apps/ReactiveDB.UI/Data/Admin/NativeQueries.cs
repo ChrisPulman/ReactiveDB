@@ -22,6 +22,9 @@ internal static class NativeQueries
     /// <summary>Title of the reason why an extension cannot be used.</summary>
     internal const string Problem = "Problem";
 
+    /// <summary>Title of the statement that creates an index.</summary>
+    internal const string Statement = "SQL";
+
     /// <summary>Title of the answer whether a column has changes that the file does not hold yet.</summary>
     internal const string Changed = "Changed since the last merge";
 
@@ -52,7 +55,7 @@ internal static class NativeQueries
         new(AdminNames.Columns),
         new("Unique", AdminFormat.YesNo),
         new(HasKey, AdminFormat.YesNo),
-        new("SQL"));
+        new(Statement));
 
     /// <summary>Gets the query that lists limits and names, which apply until the database is closed.</summary>
     internal static AdminQuery Settings { get; } = new(

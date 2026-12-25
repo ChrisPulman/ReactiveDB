@@ -129,7 +129,8 @@ internal sealed class ModelTranslator
             Notes.Add($"{table.Item.Name}: the trigger {trigger.Name} is not written, because its code belongs to the source.");
         }
 
-        return new(item, columns, Keys(table), ForeignKeys(table), Checks(table), Indexes(table, item)) { Comment = table.Comment };
+        var result = new TableModel(item, columns, Keys(table), ForeignKeys(table), Checks(table), []) { Comment = table.Comment };
+        return result with { Indexes = Indexes(table, result) };
     }
 
     /// <summary>Removes the endings of a data file.</summary>
@@ -407,33 +408,30 @@ internal sealed class ModelTranslator
 
     /// <summary>Converts indexes.</summary>
     /// <param name="table">Table of the source.</param>
-    /// <param name="item">Table of the target.</param>
+    /// <param name="converted">Table of the target with its columns.</param>
     /// <returns>Indexes of the target.</returns>
-    private List<IndexModel> Indexes(TableModel table, CatalogItem item)
+    private List<IndexModel> Indexes(TableModel table, TableModel converted)
     {
         var indexes = new List<IndexModel>(table.Indexes.Count);
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var column in table.Columns)
+        {
+            names[column.Name] = Name(column.Name);
+        }
+
+        var translation = new IndexTranslation(table, _target, names);
         foreach (var index in table.Indexes)
         {
-            var parts = new List<string>(index.Parts.Count);
-            foreach (var part in index.Parts)
+            if (translation.Convert(index, converted, out var problem) is not { } written)
             {
-                var column = IndexPart.Parse(part).Expression;
-                if (table.Column(column) is not null)
-                {
-                    parts.Add(Name(column));
-                }
-            }
-
-            if (parts.Count != index.Parts.Count || !string.IsNullOrWhiteSpace(index.Filter))
-            {
-                Notes.Add(Note(table, $"the index {index.Name} is not written, because it has a condition or expression."));
+                Notes.Add(Note(table, $"the index {index.Name} is not written, because {problem}."));
                 continue;
             }
 
             var name = Name(index.Name);
-            name = _indexes.Contains(name) ? Name($"{item.Name}_{name}") : name;
+            name = _indexes.Contains(name) ? Name($"{converted.Item.Name}_{name}") : name;
             _ = _indexes.Add(name);
-            indexes.Add(new(name, index.IsUnique, parts));
+            indexes.Add(written with { Name = name });
         }
 
         return indexes;
