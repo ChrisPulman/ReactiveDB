@@ -35,7 +35,7 @@ internal static class SqlAttachmentWrite
         SqlCatalogSelection? selection = null) =>
         selection is null && (bindings.Count == 0 || !sql.Contains('.'))
             ? (primary.Executor, sql)
-            : Route(SqlComments.Normalize(sql), primary, bindings, selection);
+            : Route(SqlComments.Blank(sql), primary, bindings, selection);
 
     /// <summary>Resolves the target and every referenced catalog before execution.</summary>
     /// <param name="sql">Normalized SQL.</param>

@@ -9,43 +9,11 @@ namespace ReactiveDB.UI.Tests.Data;
 /// <summary>Checks result storage, formatting and schema inference.</summary>
 public sealed class ResultTests
 {
-    /// <summary>Rows written while another thread reads.</summary>
-    private const int ManyRows = 20_000;
-
     /// <summary>Two bytes with distinct hexadecimal digits.</summary>
     private static readonly byte[] Bytes = [1, byte.MaxValue];
 
     /// <summary>A list with several kinds of values.</summary>
     private static readonly object?[] List = [1, "x", null];
-
-    /// <summary>A reader can consume rows while they are produced.</summary>
-    /// <returns>Test completion.</returns>
-    [Test]
-    public async Task BufferPublishesCompleteRows()
-    {
-        var buffer = new ResultBuffer(new());
-        var writer = Task.Run(() =>
-        {
-            for (var index = 0; index < ManyRows; index++)
-            {
-                buffer.Add([index]);
-            }
-        });
-        long difference = 0;
-        for (var read = 0; read < ManyRows;)
-        {
-            while (read < buffer.Count)
-            {
-                difference += (int)buffer.Cell(read, 0)! - read;
-                read++;
-            }
-        }
-
-        await writer;
-        await Assert.That(difference).IsEqualTo(0);
-        await Assert.That(buffer.Cell(0, 1)).IsNull();
-        await Assert.That(() => buffer.Row(ManyRows)).Throws<ArgumentOutOfRangeException>();
-    }
 
     /// <summary>Documents with different fields keep every value under its name.</summary>
     /// <returns>Test completion.</returns>

@@ -88,5 +88,5 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     /// <param name="token">Cancellation before commit.</param>
     /// <returns>Completion of the statement.</returns>
     internal async ValueTask StageAsync(DatabaseTransaction transaction, CancellationToken token) =>
-        Affected = await transaction.ExecuteCoreAsync(SqlComments.Normalize(sql), output, token).ConfigureAwait(false);
+        Affected = await transaction.ExecuteCoreAsync(SqlComments.Blank(sql), output, token).ConfigureAwait(false);
 }

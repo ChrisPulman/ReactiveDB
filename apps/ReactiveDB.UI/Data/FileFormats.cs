@@ -2,88 +2,143 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Frozen;
 using System.Globalization;
-using System.Runtime.CompilerServices;
+using ReactiveDB.UI.Data.Files;
+using ReactiveDB.UI.Data.Files.Lake;
 
 namespace ReactiveDB.UI.Data;
 
 /// <summary>Recognizes data files and exposes them through the matching adapter.</summary>
 internal static class FileFormats
 {
-    /// <summary>Length of the Arrow file signature.</summary>
-    private const int MagicLength = 6;
+    /// <summary>Extension of plain text, which is only listed in directories when it holds a table.</summary>
+    private const string TextExtension = ".txt";
 
-    /// <summary>SQL functions that read text and Parquet files.</summary>
-    private static readonly Dictionary<string, (string Function, string Name)> Functions = new(StringComparer.OrdinalIgnoreCase)
+    /// <summary>Function that reads delimited text.</summary>
+    private const string TextFunction = "read_csv_auto";
+
+    /// <summary>Function that reads JSON documents.</summary>
+    private const string JsonFunction = "read_json_auto";
+
+    /// <summary>Function that reads lines of JSON.</summary>
+    private const string LinesFunction = "read_ndjson_auto";
+
+    /// <summary>Name of the Arrow format.</summary>
+    private const string ArrowName = "Arrow";
+
+    /// <summary>Formats by extension. The function is empty when the application decodes the files.</summary>
+    private static readonly FrozenDictionary<string, (FileKind Kind, string Name, string Function)> Formats = new Dictionary<string, (FileKind Kind, string Name, string Function)>
     {
-        [".csv"] = ("read_csv_auto", "CSV"),
-        [".tsv"] = ("read_csv_auto", "TSV"),
-        [".json"] = ("read_json_auto", "JSON"),
-        [".jsonl"] = ("read_ndjson_auto", "JSON Lines"),
-        [".ndjson"] = ("read_ndjson_auto", "JSON Lines"),
-        [".parquet"] = ("read_parquet", "Parquet"),
-    };
-
-    /// <summary>Formats read through row adapters.</summary>
-    private static readonly Dictionary<string, (string Name, Func<string, CancellationToken, IAsyncEnumerable<IReadOnlyDictionary<string, object?>>> Read)> Rows =
-        new(StringComparer.OrdinalIgnoreCase)
-        {
-            [".avro"] = ("Avro", static (path, token) => ReadAsync(path, AvroFile.ReadLogicalAsync, token)),
-            [".orc"] = ("ORC", static (path, token) => ReadAsync(path, OrcFile.ReadAsync, token)),
-            [".arrow"] = ("Arrow", static (path, token) => ReadAsync(path, ReadArrow, token)),
-            [".arrows"] = ("Arrow", static (path, token) => ReadAsync(path, ReadArrow, token)),
-            [".feather"] = ("Arrow", static (path, token) => ReadAsync(path, ReadArrow, token)),
-            [".ipc"] = ("Arrow", static (path, token) => ReadAsync(path, ReadArrow, token)),
-        };
+        [".csv"] = (FileKind.Text, "CSV", TextFunction),
+        [".tsv"] = (FileKind.Text, "TSV", TextFunction),
+        [TextExtension] = (FileKind.Text, "Text", TextFunction),
+        [".json"] = (FileKind.Json, "JSON", JsonFunction),
+        [".jsonl"] = (FileKind.Json, "JSON Lines", LinesFunction),
+        [".ndjson"] = (FileKind.Json, "JSON Lines", LinesFunction),
+        [".parquet"] = (FileKind.Parquet, "Parquet", "read_parquet"),
+        [".xlsx"] = (FileKind.Excel, "Excel", string.Empty),
+        [".xlsm"] = (FileKind.Excel, "Excel", string.Empty),
+        [".avro"] = (FileKind.Avro, "Avro", string.Empty),
+        [".orc"] = (FileKind.Orc, "ORC", string.Empty),
+        [".arrow"] = (FileKind.Arrow, ArrowName, string.Empty),
+        [".arrows"] = (FileKind.Arrow, ArrowName, string.Empty),
+        [".feather"] = (FileKind.Arrow, ArrowName, string.Empty),
+        [".ipc"] = (FileKind.Arrow, ArrowName, string.Empty),
+    }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Gets the extensions of readable data files.</summary>
-    internal static IReadOnlyList<string> Extensions { get; } = [.. Functions.Keys, ".xlsx", ".xlsm", .. Rows.Keys];
-
-    /// <summary>Gets the first bytes of an Arrow file, which distinguish it from an Arrow stream.</summary>
-    private static ReadOnlySpan<byte> ArrowMagic => "ARROW1"u8;
+    internal static IReadOnlyList<string> Extensions { get; } = [.. Formats.Keys.Order(StringComparer.Ordinal), .. FileCompression.Extensions];
 
     /// <summary>Creates the SQL source for a file handled by the database engine.</summary>
-    /// <param name="path">File path.</param>
+    /// <param name="path">Path relative to the opened directory.</param>
     /// <returns>The table function call, or null for other formats.</returns>
-    internal static string? SqlSource(string path) => Functions.TryGetValue(Path.GetExtension(path), out var format)
-        ? $"{format.Function}({SqlName.Literal(Path.GetFileName(path))})"
+    internal static string? SqlSource(string path) => Formats.TryGetValue(FileCompression.DataExtension(path), out var format) && format.Function.Length != 0 && FileCompression.IsReadInPlace(path)
+        ? $"{format.Function}({FilePattern.Literal(path)})"
         : null;
 
-    /// <summary>Names the format of a file handled by the database engine.</summary>
+    /// <summary>Gets the SQL function that reads a file.</summary>
+    /// <param name="path">File path or pattern.</param>
+    /// <returns>The function, or an empty string when the application decodes the format.</returns>
+    internal static string Function(string path) => Formats.TryGetValue(FileCompression.DataExtension(path), out var format) ? format.Function : string.Empty;
+
+    /// <summary>Gets the format of a file.</summary>
+    /// <param name="path">File path or pattern.</param>
+    /// <returns>The format, or null when the extension is unknown.</returns>
+    internal static FileKind? Kind(string path) => Formats.TryGetValue(FileCompression.DataExtension(path), out var format) ? format.Kind : null;
+
+    /// <summary>Gets the name of the format of a file.</summary>
+    /// <param name="path">File path or pattern.</param>
+    /// <returns>The name, or an empty string when the extension is unknown.</returns>
+    internal static string Name(string path) => Formats.TryGetValue(FileCompression.DataExtension(path), out var format) ? format.Name : string.Empty;
+
+    /// <summary>Reports whether a file has a known format. The file is not opened.</summary>
     /// <param name="path">File path.</param>
-    /// <returns>The format name.</returns>
-    internal static string? SqlFormat(string path) => Functions.TryGetValue(Path.GetExtension(path), out var format) ? format.Name : null;
+    /// <returns>Whether it can be read.</returns>
+    internal static bool IsSupported(string path) =>
+        Kind(path) is { } kind && (kind is FileKind.Text or FileKind.Json || FileCompression.Method(path) is null);
 
-    /// <summary>Creates relations for a workbook or row file.</summary>
-    /// <param name="path">Full file path.</param>
-    /// <param name="cancellationToken">Stops discovery.</param>
-    /// <returns>One relation for each worksheet or file.</returns>
-    internal static async Task<List<FileRelation>> RelationsAsync(string path, CancellationToken cancellationToken)
+    /// <summary>Reports whether a file holds delimited text.</summary>
+    /// <param name="path">File path.</param>
+    /// <returns>Whether text options apply to it.</returns>
+    internal static bool IsText(string path) => Kind(path) is FileKind.Text;
+
+    /// <summary>Gets the extension that files read as one table have in common.</summary>
+    /// <param name="path">File path.</param>
+    /// <returns>The extension with its compression, or null when files of this format are not combined.</returns>
+    internal static string? GroupExtension(string path)
     {
-        var extension = Path.GetExtension(path);
-        var stem = SqlName.Simple(Path.GetFileNameWithoutExtension(path), "file");
-        if (Rows.TryGetValue(extension, out var format))
-        {
-            return [new(stem, format.Name, token => format.Read(path, token))];
-        }
+        var extension = FileCompression.DataExtension(path);
+        return SqlSource(path) is null || extension.Equals(TextExtension, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : path[(path.Length - extension.Length - (FileCompression.Method(path) is null ? 0 : Path.GetExtension(path).Length))..];
+    }
 
-        if (!extension.StartsWith(".xls", StringComparison.OrdinalIgnoreCase) || extension.Length != ".xlsx".Length)
+    /// <summary>Creates relations for one file.</summary>
+    /// <param name="path">Full file path.</param>
+    /// <param name="relative">Path relative to the opened directory.</param>
+    /// <param name="examine">Whether the file is opened to learn more about it.</param>
+    /// <param name="cancellationToken">Stops discovery.</param>
+    /// <returns>One relation for each worksheet, named range or file.</returns>
+    internal static async Task<IReadOnlyList<FileRelation>> RelationsAsync(string path, string relative, bool examine, CancellationToken cancellationToken)
+    {
+        if (!IsSupported(path))
         {
             return [];
         }
 
-        await using var stream = TableFiles.OpenShared(path);
-        var sheets = await ExcelWorkbook.ReadSheetNamesAsync(stream, cancellationToken).ConfigureAwait(false);
-        var names = SqlName.SimpleAll(sheets);
-        var result = new List<FileRelation>(sheets.Count);
-        for (var index = 0; index < names.Length; index++)
+        var (kind, name, _) = Formats[FileCompression.DataExtension(path)];
+        var origin = new FileOrigin(kind, path);
+        return kind switch
         {
-            var sheet = sheets[index];
-            result.Add(new(names[index], $"Excel · {sheet}", token => ExcelRows.ReadAsync(path, sheet, token)));
-        }
-
-        return result;
+            FileKind.Text => [await TextAsync(origin, relative, examine, cancellationToken).ConfigureAwait(false)],
+            FileKind.Excel => await ExcelRows.RelationsAsync(path, cancellationToken).ConfigureAwait(false),
+            FileKind.Json or FileKind.Parquet when SqlSource(relative) is { } source => [new(relative, name, source, null)
+            {
+                Origin = origin,
+                Rows = examine && kind is FileKind.Parquet ? await FileCount.ReadAsync(origin, cancellationToken).ConfigureAwait(false) : null,
+            }],
+            FileKind.Json => [FileRelation.Decoded(relative, SqlName.Simple(FileCompression.Stem(path), "file"), name, origin)],
+            _ => [FileRelation.Decoded(SqlName.Simple(FileCompression.Stem(path), "file"), name, origin)],
+        };
     }
+
+    /// <summary>Creates a relation that reads several files as one table.</summary>
+    /// <param name="group">Pattern and opened directory.</param>
+    /// <param name="files">Matching files.</param>
+    /// <param name="cancellationToken">Stops discovery.</param>
+    /// <returns>The relation, or null when the text files cannot be read in place.</returns>
+    internal static async Task<FileRelation?> GroupAsync(GroupOptions group, List<string> files, CancellationToken cancellationToken)
+    {
+        var options = group with { HasPartitions = files.Exists(file => FileGroup.Partitions(Path.GetRelativePath(group.Folder, file)).Count != 0) };
+        var isReadable = !IsText(files[0]) || (await TextSniffer.DetectAsync(files[0], cancellationToken).ConfigureAwait(false)).Options.Encoding is TextEncoding.Utf8;
+        return isReadable ? await FileGroup.CreateAsync(group.Pattern, files, options, cancellationToken).ConfigureAwait(false) : null;
+    }
+
+    /// <summary>Reports whether a directory is a Delta Lake or Apache Iceberg table.</summary>
+    /// <param name="directory">Full directory path.</param>
+    /// <returns>Whether it holds the metadata of one.</returns>
+    internal static bool IsTable(string directory) => Directory.Exists(Path.Combine(directory, DeltaLog.Folder)) || IcebergMetadataFile(directory) is not null;
 
     /// <summary>Opens a directory as a Delta Lake or Apache Iceberg table.</summary>
     /// <param name="directory">Full directory path.</param>
@@ -91,25 +146,13 @@ internal static class FileFormats
     /// <returns>The table, or null for an ordinary directory.</returns>
     internal static async Task<FileRelation?> TableAsync(string directory, CancellationToken cancellationToken)
     {
-        var name = SqlName.Simple(Path.GetFileName(directory), "table");
-        var log = Path.Combine(directory, "_delta_log");
-        if (Directory.Exists(log))
+        if (Directory.Exists(Path.Combine(directory, DeltaLog.Folder)))
         {
-            long version = -1;
-            foreach (var file in Directory.EnumerateFiles(log, "*.json"))
-            {
-                version = Math.Max(version, Number(Path.GetFileNameWithoutExtension(file)));
-            }
-
-            var files = new TableFiles(directory, string.Empty);
-            return new(name, $"Delta Lake · version {version}", token => DeltaAsync(version, files, token));
+            var name = SqlName.Simple(Path.GetFileName(directory), "table");
+            return FileRelation.Decoded(name, $"Delta Lake · version {DeltaLog.Newest(directory)}", new(FileKind.Delta, directory));
         }
 
-        var metadata = Path.Combine(directory, "metadata");
-        var latest = Directory.Exists(metadata)
-            ? Directory.EnumerateFiles(metadata, "*.metadata.json").MaxBy(static file => (Number(Path.GetFileName(file)), File.GetLastWriteTimeUtc(file)))
-            : null;
-        return latest is null ? null : await IcebergAsync(latest, cancellationToken).ConfigureAwait(false);
+        return IcebergMetadataFile(directory) is { } latest ? await IcebergAsync(latest, cancellationToken).ConfigureAwait(false) : null;
     }
 
     /// <summary>Opens an Iceberg table at one metadata version.</summary>
@@ -118,9 +161,39 @@ internal static class FileFormats
     /// <returns>The table.</returns>
     internal static async Task<FileRelation> IcebergAsync(string metadata, CancellationToken cancellationToken)
     {
-        var root = Path.GetDirectoryName(Path.GetDirectoryName(metadata)) ?? Path.GetPathRoot(metadata)!;
-        var files = new TableFiles(root, await TableFiles.IcebergLocationAsync(metadata, cancellationToken).ConfigureAwait(false));
-        return new(SqlName.Simple(Path.GetFileName(root), "table"), $"Iceberg · {Path.GetFileName(metadata)}", token => IcebergRowsAsync(metadata, files, token));
+        // A damaged file is reported at once instead of by the first query.
+        var table = await IcebergMetadata.ReadAsync(metadata, cancellationToken).ConfigureAwait(false);
+        var rows = table.Current is { } id ? table.Snapshots.Find(snapshot => snapshot.Id == id)?.Rows : 0;
+        var name = SqlName.Simple(Path.GetFileName(TableFiles.IcebergRoot(metadata)), "table");
+        return FileRelation.Decoded(name, $"Iceberg · {Path.GetFileName(metadata)}", new(FileKind.Iceberg, metadata)) with { Rows = rows };
+    }
+
+    /// <summary>Finds the newest metadata of an Iceberg table.</summary>
+    /// <param name="directory">Full directory path.</param>
+    /// <returns>The file, or null for another directory.</returns>
+    private static string? IcebergMetadataFile(string directory)
+    {
+        var metadata = Path.Combine(directory, "metadata");
+        return Directory.Exists(metadata)
+            ? Directory.EnumerateFiles(metadata, "*.metadata.json").MaxBy(static file => (Number(Path.GetFileName(file)), File.GetLastWriteTimeUtc(file)))
+            : null;
+    }
+
+    /// <summary>Creates a relation for delimited text.</summary>
+    /// <param name="origin">File.</param>
+    /// <param name="relative">Path relative to the opened directory.</param>
+    /// <param name="examine">Whether the delimiter is detected now. Otherwise every query detects it.</param>
+    /// <param name="cancellationToken">Stops the read.</param>
+    /// <returns>The relation.</returns>
+    private static async Task<FileRelation> TextAsync(FileOrigin origin, string relative, bool examine, CancellationToken cancellationToken)
+    {
+        var path = origin.Path;
+        var canBeProse = FileCompression.DataExtension(path).Equals(TextExtension, StringComparison.OrdinalIgnoreCase);
+        var (options, isTable) = examine || canBeProse || !FileCompression.IsReadInPlace(path)
+            ? await TextSniffer.DetectAsync(path, cancellationToken).ConfigureAwait(false)
+            : new(TextOptions.Default, true);
+        var text = new TextFile(FilePattern.Literal(relative), path, string.Empty, options, options) { IsTable = isTable || !canBeProse, IsExamined = examine || canBeProse };
+        return FileRelation.FromText(relative, Name(path), text, origin);
     }
 
     /// <summary>Reads the leading version number of a metadata file.</summary>
@@ -131,80 +204,5 @@ internal static class FileFormats
         var digits = name.AsSpan().TrimStart('v');
         var end = digits.IndexOfAnyExceptInRange('0', '9');
         return long.TryParse(end < 0 ? digits : digits[..end], NumberStyles.None, CultureInfo.InvariantCulture, out var version) ? version : -1;
-    }
-
-    /// <summary>Owns a file while its decoder runs.</summary>
-    /// <param name="path">File path.</param>
-    /// <param name="decode">Decoder.</param>
-    /// <param name="cancellationToken">Stops the read.</param>
-    /// <returns>Decoded rows.</returns>
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(
-        string path,
-        Func<Stream, CancellationToken, IAsyncEnumerable<IReadOnlyDictionary<string, object?>>> decode,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        await using var stream = TableFiles.OpenShared(path);
-        await foreach (var row in decode(stream, cancellationToken).ConfigureAwait(false))
-        {
-            yield return row;
-        }
-    }
-
-    /// <summary>Selects the Arrow container from its first bytes.</summary>
-    /// <param name="stream">Seekable input.</param>
-    /// <param name="cancellationToken">Stops the read.</param>
-    /// <returns>Decoded rows.</returns>
-    private static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadArrow(Stream stream, CancellationToken cancellationToken)
-    {
-        Span<byte> magic = stackalloc byte[MagicLength];
-        var count = stream.ReadAtLeast(magic, magic.Length, false);
-        stream.Position = 0;
-        return count == magic.Length && magic.SequenceEqual(ArrowMagic)
-            ? ArrowIpc.ReadFileAsync(stream, cancellationToken)
-            : ArrowIpc.ReadStreamAsync(stream, cancellationToken);
-    }
-
-    /// <summary>Reads a Delta Lake version.</summary>
-    /// <param name="version">Log version.</param>
-    /// <param name="files">Confined resolver.</param>
-    /// <param name="cancellationToken">Stops the read.</param>
-    /// <returns>Table rows.</returns>
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> DeltaAsync(
-        long version,
-        TableFiles files,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        var snapshot = await DeltaLakeSnapshot.LoadAsync(version, files.OpenAsync, cancellationToken).ConfigureAwait(false);
-        await foreach (var row in snapshot.ReadAsync(files.OpenAsync, cancellationToken).ConfigureAwait(false))
-        {
-            yield return row;
-        }
-    }
-
-    /// <summary>Reads the current Iceberg snapshot.</summary>
-    /// <param name="metadata">Metadata path.</param>
-    /// <param name="files">Confined resolver.</param>
-    /// <param name="cancellationToken">Stops the read.</param>
-    /// <returns>Table rows, or none before the first snapshot.</returns>
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> IcebergRowsAsync(
-        string metadata,
-        TableFiles files,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        IcebergSnapshot? snapshot;
-        await using (var stream = TableFiles.OpenShared(metadata))
-        {
-            snapshot = await IcebergTable.ReadSnapshotAsync(stream, null, cancellationToken).ConfigureAwait(false);
-        }
-
-        if (snapshot is null)
-        {
-            yield break;
-        }
-
-        await foreach (var row in IcebergTable.ReadAsync(snapshot, files.OpenAsync, cancellationToken).ConfigureAwait(false))
-        {
-            yield return row;
-        }
     }
 }

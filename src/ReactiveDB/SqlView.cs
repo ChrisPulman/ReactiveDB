@@ -22,7 +22,7 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
         TimeSpan.FromSeconds(1));
 
     /// <summary>Unfiltered wildcard source, resolved afresh in the caller's snapshot.</summary>
-    private readonly string _source = All.Match(definition).Groups["source"].Value;
+    private readonly string _source = All.Match(definition.TrimEnd()).Groups["source"].Value;
 
     /// <summary>Published declarations for a standalone projection with no catalog dependencies.</summary>
     private string?[]? _standaloneTypes;
@@ -211,7 +211,7 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
                 return (string?[])cached.Clone();
             }
 
-            var statement = SqlGrammar.Statement.Match(definition);
+            var statement = SqlGrammar.Match(definition);
             if (!statement.Success)
             {
                 return DescribeStandalone();

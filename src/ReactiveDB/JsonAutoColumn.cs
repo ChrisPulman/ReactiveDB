@@ -17,8 +17,17 @@ internal sealed class JsonAutoColumn(string name)
     /// <summary>Integer category.</summary>
     private const string IntegerKind = "integer";
 
+    /// <summary>Boolean category.</summary>
+    private const string BooleanKind = "boolean";
+
+    /// <summary>Text category.</summary>
+    private const string TextKind = "string";
+
     /// <summary>Sampled primitive category, or JSON for incompatible values.</summary>
     private string _kind = "null";
+
+    /// <summary>Maximum decimal scale of the sampled values.</summary>
+    private int _scale;
 
     /// <summary>Merges a sampled value into the column category.</summary>
     /// <param name="value">Sample value.</param>
@@ -30,6 +39,11 @@ internal sealed class JsonAutoColumn(string name)
             return;
         }
 
+        if (value is decimal number)
+        {
+            _scale = Math.Max(_scale, number.Scale);
+        }
+
         if (_kind == "null")
         {
             _kind = kind;
@@ -39,6 +53,17 @@ internal sealed class JsonAutoColumn(string name)
             _kind = (_kind is IntegerKind or DecimalKind) && (kind is IntegerKind or DecimalKind) ? DecimalKind : "json";
         }
     }
+
+    /// <summary>Formats the SQL type of the sampled category.</summary>
+    /// <returns>SQL type declaration.</returns>
+    internal string Declaration() => _kind switch
+    {
+        IntegerKind => "BIGINT",
+        DecimalKind => string.Create(CultureInfo.InvariantCulture, $"DECIMAL(28,{_scale})"),
+        BooleanKind => "BOOLEAN",
+        TextKind => "VARCHAR",
+        _ => "JSON",
+    };
 
     /// <summary>Applies the frozen schema to sampled and subsequent records.</summary>
     /// <param name="row">Record.</param>
@@ -87,8 +112,8 @@ internal sealed class JsonAutoColumn(string name)
         null => "null",
         long => IntegerKind,
         decimal => DecimalKind,
-        bool => "boolean",
-        string => "string",
+        bool => BooleanKind,
+        string => TextKind,
         _ => "json"
     };
 }

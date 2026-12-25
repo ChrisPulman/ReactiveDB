@@ -5,43 +5,40 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
+using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
-using ReactiveUI.Primitives;
-using ReactiveUI.Primitives.Disposables;
 
 namespace ReactiveDB.UI.Views;
 
 /// <summary>The complete interface, hosted by a window or by a single-view platform.</summary>
 internal sealed class MainView : UserControl, IAsyncDisposable
 {
-    /// <summary>Initial explorer width.</summary>
-    private const double ExplorerWidth = 290;
+    /// <summary>Smallest height of a window whose empty status bar keeps its place.</summary>
+    private const double RoomyHeight = 480;
 
-    /// <summary>Title size of the empty state.</summary>
-    private const double TitleSize = 20;
+    /// <summary>Child controls with subscriptions.</summary>
+    private readonly List<IDisposable> _owned = [];
 
-    /// <summary>Space around the toolbar.</summary>
-    private static readonly Thickness BarMargin = new(8, 6);
-
-    /// <summary>Child controls and subscriptions.</summary>
-    private readonly MultipleDisposable _owned = [];
-
-    /// <summary>User actions.</summary>
-    private readonly SourceActions _actions;
+    /// <summary>Window that delivers keys, also when nothing has the keyboard.</summary>
+    private TopLevel? _keys;
 
     /// <summary>Initializes a new instance of the <see cref="MainView"/> class.</summary>
-    /// <param name="actions">User actions.</param>
-    private MainView(SourceActions actions) => _actions = actions;
+    /// <param name="shell">Application.</param>
+    private MainView(AppShell shell) => Shell = shell;
 
-    /// <summary>Gets the user actions.</summary>
-    internal SourceActions Actions => _actions;
+    /// <summary>Gets the application.</summary>
+    internal AppShell Shell { get; }
 
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
-        await _actions.CloseAllAsync();
-        _owned.Dispose();
+        await Shell.DisposeAsync();
+        foreach (var child in _owned)
+        {
+            child.Dispose();
+        }
     }
 
     /// <summary>Creates the interface.</summary>
@@ -49,83 +46,92 @@ internal sealed class MainView : UserControl, IAsyncDisposable
     /// <returns>The view.</returns>
     internal static MainView Create(SettingsStore settings)
     {
-        var work = new WorkTracker();
-        var explorer = ExplorerView.Create();
-        var dialogs = DialogHost.Create();
-        var title = Build.Label("Open a database or data file");
-        title.FontSize = TitleSize;
-        title.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
-        var hint = Build.Label("Use New or Open above, or drop files here.", Palette.Muted);
-        hint.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center;
-        var tabs = QueryTabs.Create(title, hint);
-        var view = new MainView(new(settings, work, explorer, tabs, dialogs));
-        var status = StatusBar.Create(work);
-        var theme = ThemeSwitch.Create(settings);
-        _ = work.DisposeWith(view._owned);
-        _ = explorer.DisposeWith(view._owned);
-        _ = status.DisposeWith(view._owned);
-        _ = theme.DisposeWith(view._owned);
-        _ = explorer.Activated.Subscribe(view._actions.QueryRelation).DisposeWith(view._owned);
-        explorer.Commands = view._actions.Commands;
-
-        var body = new Grid { ColumnDefinitions = new($"{ExplorerWidth},4,*") };
-        body.Children.Add(Build.Placed(explorer, 0, 0));
-        body.Children.Add(Build.Placed(Build.Paint(new GridSplitter { ResizeDirection = GridResizeDirection.Columns }, BackgroundProperty, Palette.Line), 0, 1));
-        body.Children.Add(Build.Placed(tabs, 0, body.ColumnDefinitions.Count - 1));
+        var shell = AppShell.Create(settings);
+        var view = new MainView(shell);
+        var bar = ShellBar.Create(shell);
+        var body = ShellBody.Create(shell);
+        var status = StatusBar.Create(shell.Work, text => _ = shell.Dialogs.MessageAsync("Details", text));
+        view._owned.AddRange([bar, body, status]);
+        view.SizeChanged += (_, e) => status.KeepsPlace = e.NewSize.Height >= RoomyHeight;
         var layout = new DockPanel();
-        layout.Children.Add(Build.Docked(CreateBar(view._actions, theme), Dock.Top));
+        layout.Children.Add(Build.Docked(bar, Dock.Top));
         layout.Children.Add(Build.Docked(status, Dock.Bottom));
         layout.Children.Add(body);
         var root = new Panel();
-        root.Children.AddRange([layout, dialogs]);
+        root.Children.AddRange([layout, shell.Dialogs]);
         view.Content = root;
+        shell.Dialogs.Behind = layout;
+        shell.Dialogs.FocusFallback = shell.Pages.FocusCurrent;
+        shell.Explorer.AddHandler(GotFocusEvent, (_, _) => shell.UsesExplorer = true, handledEventsToo: true);
+        shell.Pages.AddHandler(GotFocusEvent, (_, _) => shell.UsesExplorer = shell.Pages.Current is null, handledEventsToo: true);
+
+        // An entry that kept the keyboard while the pages changed does not receive it again when it is pressed.
+        shell.Explorer.AddHandler(PointerPressedEvent, (_, _) => shell.UsesExplorer |= shell.Explorer.IsKeyboardFocusWithin, RoutingStrategies.Tunnel, true);
+        layout.AddHandler(GotFocusEvent, (_, _) => shell.Dialogs.KeepKeyboard(), handledEventsToo: true);
         view.AcceptFiles();
+        Presence.Watch(view);
         _ = Build.Paint(view, ForegroundProperty, Palette.Text);
         return Build.Paint(view, BackgroundProperty, Palette.Chrome);
     }
 
     /// <inheritdoc/>
-    protected override void OnKeyDown(KeyEventArgs e)
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        base.OnKeyDown(e);
-        if (e.Handled)
+        base.OnAttachedToVisualTree(e);
+        _keys = TopLevel.GetTopLevel(this);
+        _keys?.AddHandler(KeyDownEvent, OnFirstKey, RoutingStrategies.Tunnel);
+        _keys?.AddHandler(KeyDownEvent, OnLastKey, RoutingStrategies.Bubble);
+        _keys?.AddHandler(TextInputEvent, OnInput, RoutingStrategies.Tunnel);
+        _keys?.AddHandler(PointerPressedEvent, OnInput, RoutingStrategies.Tunnel);
+    }
+
+    /// <inheritdoc/>
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnDetachedFromVisualTree(e);
+        _keys?.RemoveHandler(KeyDownEvent, OnFirstKey);
+        _keys?.RemoveHandler(KeyDownEvent, OnLastKey);
+        _keys?.RemoveHandler(TextInputEvent, OnInput);
+        _keys?.RemoveHandler(PointerPressedEvent, OnInput);
+        _keys = null;
+    }
+
+    /// <summary>Notices that the user does something.</summary>
+    /// <param name="sender">Window.</param>
+    /// <param name="e">Text or click.</param>
+    private void OnInput(object? sender, RoutedEventArgs e)
+    {
+        // The second click of a double click belongs to the first one, which can have opened something already.
+        if (e is not PointerPressedEventArgs { ClickCount: > 1 })
+        {
+            Shell.CountInput();
+        }
+    }
+
+    /// <summary>Handles keys that work everywhere, before the focused control sees them.</summary>
+    /// <param name="sender">Window.</param>
+    /// <param name="e">Key details.</param>
+    private void OnFirstKey(object? sender, KeyEventArgs e)
+    {
+        Tips.Close(_keys);
+        Shell.CountInput();
+
+        // Shortcuts must not change the view behind a dialog.
+        e.Handled = Shell.Dialogs.IsOpen ? Shell.Dialogs.Recover(e.Key) : Shell.Commands.HandleKey(e.Key, e.KeyModifiers, true);
+    }
+
+    /// <summary>Handles keys that the focused control did not use.</summary>
+    /// <param name="sender">Window.</param>
+    /// <param name="e">Key details.</param>
+    private void OnLastKey(object? sender, KeyEventArgs e)
+    {
+        if (e.Handled || Shell.Dialogs.IsOpen)
         {
             return;
         }
 
-        var command = (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
-        e.Handled = _actions.HandleKey(e.Key, command);
-    }
-
-    /// <summary>Creates the toolbar.</summary>
-    /// <param name="actions">User actions.</param>
-    /// <param name="theme">Theme switch.</param>
-    /// <returns>The bar.</returns>
-    private static DockPanel CreateBar(SourceActions actions, ThemeSwitch theme)
-    {
-        var bar = new DockPanel { Margin = BarMargin, HorizontalSpacing = Build.Gap };
-        var right = Build.Row(theme, Build.Action("Settings", "Preferences and file association", actions.ShowSettings));
-        bar.Children.Add(Build.Docked(right, Dock.Right));
-        bar.Children.Add(Build.Row(
-            Menu("New", "Create a database", actions.NewCommands),
-            Menu("Open", "Open a database, data file or folder (Ctrl+O)", actions.OpenCommands),
-            Build.Action("Connect…", "Connect to a server or database link", () => actions.Connect(null)),
-            Build.Action("New query", "Open another editor for the selected source (Ctrl+N)", actions.NewQuery),
-            Menu("Database", "Maintenance for the selected source", actions.SelectedCommands)));
-        return bar;
-    }
-
-    /// <summary>Creates a button whose menu is built when it opens.</summary>
-    /// <param name="text">Button text.</param>
-    /// <param name="tip">Tooltip.</param>
-    /// <param name="commands">Menu contents.</param>
-    /// <returns>The button.</returns>
-    private static DropDownButton Menu(string text, string tip, Func<IReadOnlyList<Control>> commands)
-    {
-        var button = new DropDownButton { Content = text, VerticalAlignment = Avalonia.Layout.VerticalAlignment.Stretch };
-        button.Click += (_, _) => new MenuFlyout { ItemsSource = commands(), Placement = PlacementMode.BottomEdgeAlignedLeft }.ShowAt(button);
-        ToolTip.SetTip(button, tip);
-        return button;
+        var page = Shell.UsesExplorer && e.Key is not Key.Escape ? null : Shell.Pages.Current;
+        e.Handled = page?.HandleKey(e.Key, e.KeyModifiers) is true || Shell.Commands.HandleKey(e.Key, e.KeyModifiers, false);
     }
 
     /// <summary>Opens files dropped anywhere on the view.</summary>
@@ -144,7 +150,7 @@ internal sealed class MainView : UserControl, IAsyncDisposable
                 }
             }
 
-            _ = _actions.OpenPathsAsync(paths);
+            _ = Shell.DropFiles?.Invoke(paths) ?? Shell.Sources.OpenPathsAsync(paths);
         });
     }
 }

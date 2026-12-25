@@ -170,7 +170,7 @@ internal static class SqlCompound
     /// <param name="sql">Operand text.</param>
     /// <returns>The table match or an empty match.</returns>
     private static Match MatchTable(string sql) =>
-        sql.Contains("FROM", StringComparison.OrdinalIgnoreCase) ? SqlGrammar.Statement.Match(sql) : Match.Empty;
+        sql.Contains("FROM", StringComparison.OrdinalIgnoreCase) ? SqlGrammar.Match(sql) : Match.Empty;
 
     /// <summary>Resolves physical sources, generated relations and literal operands.</summary>
     /// <param name="sql">Operand text.</param>

@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 
 namespace ReactiveDB.UI.Data;
 
@@ -15,16 +14,16 @@ internal sealed class TableFiles(string root, string location)
     /// <summary>Buffer used for data files.</summary>
     private const int BufferSize = 64 * 1024;
 
-    /// <summary>Reads the original location of an Iceberg table.</summary>
-    /// <param name="metadata">Metadata JSON path.</param>
-    /// <param name="cancellationToken">Stops the read.</param>
-    /// <returns>The recorded location without a trailing separator.</returns>
-    internal static async Task<string> IcebergLocationAsync(string metadata, CancellationToken cancellationToken)
-    {
-        await using var stream = OpenShared(metadata);
-        using var document = await JsonDocument.ParseAsync(stream, default, cancellationToken).ConfigureAwait(false);
-        return document.RootElement.TryGetProperty(nameof(location), out var value) ? (value.GetString() ?? string.Empty).TrimEnd('/') : string.Empty;
-    }
+    /// <summary>Gets the directory of an Iceberg table.</summary>
+    /// <param name="metadata">Full path of its metadata JSON.</param>
+    /// <returns>The directory above the one that holds the metadata.</returns>
+    internal static string IcebergRoot(string metadata) => Path.GetDirectoryName(Path.GetDirectoryName(metadata)) ?? Path.GetPathRoot(metadata)!;
+
+    /// <summary>Creates the resolver of an Iceberg table.</summary>
+    /// <param name="metadata">Full path of its metadata JSON.</param>
+    /// <param name="location">Location in which the writer stored the table.</param>
+    /// <returns>The resolver.</returns>
+    internal static TableFiles Iceberg(string metadata, string location) => new(IcebergRoot(metadata), location);
 
     /// <summary>Opens a file for sequential reading while allowing other readers and writers.</summary>
     /// <param name="path">File path.</param>

@@ -12,6 +12,10 @@
   <ItemGroup>
     <!-- Returns unused heap memory sooner, which matters more here than collection throughput. -->
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
+    <!-- Collects short-lived objects after 16 MiB. The default is the cache size of the processor, which can be hundreds of megabytes. -->
+    <RuntimeHostConfigurationOption Include="System.GC.Gen0MaxBudget" Value="16777216" />
+    <!-- Reports compressed files that end too early. Without it, the rows up to that place would look like the whole file. -->
+    <RuntimeHostConfigurationOption Include="System.IO.Compression.UseStrictValidation" Value="true" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ReactiveDB.UI.Tests" />
@@ -38,6 +42,7 @@
     <ProjectReference Include="../../src/ReactiveDB.Avro/ReactiveDB.Avro.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.DeltaLake/ReactiveDB.DeltaLake.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Excel/ReactiveDB.Excel.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.Http/ReactiveDB.Http.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Iceberg/ReactiveDB.Iceberg.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.MySql/ReactiveDB.MySql.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.Orc/ReactiveDB.Orc.csproj" />

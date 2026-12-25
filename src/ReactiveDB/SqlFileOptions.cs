@@ -44,6 +44,9 @@ internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool Hiv
     /// <summary>Gets the inference sample size, or minus one for the entire file.</summary>
     internal int SampleSize { get; init; } = DefaultSampleSize;
 
+    /// <summary>Gets a value indicating whether the query names the inference sample size.</summary>
+    internal bool HasSampleSize { get; init; }
+
     /// <summary>Gets whether missing trailing CSV fields are padded with null.</summary>
     internal bool NullPadding { get; init; }
 
@@ -167,7 +170,7 @@ internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool Hiv
         "ESCAPE" => options with { Escape = Character(value), HasCsvOptions = true },
         "NULLSTR" => options with { NullString = Unquote(value), HasCsvOptions = true },
         "SKIP" => options with { Skip = (int)Integer(value, 0, int.MaxValue), HasCsvOptions = true },
-        "SAMPLE_SIZE" => options with { SampleSize = Sample(value), HasCsvOptions = true },
+        "SAMPLE_SIZE" => options with { SampleSize = Sample(value), HasSampleSize = true },
         _ => ApplyRecovery(options, key, value),
     };
 
@@ -208,7 +211,7 @@ internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool Hiv
     private static int Sample(string value)
     {
         var sample = (int)Integer(value, -1, int.MaxValue);
-        return sample == 0 ? throw new FormatException("CSV sample size must be positive or minus one.") : sample;
+        return sample == 0 ? throw new FormatException("The sample size must be positive or minus one.") : sample;
     }
 
     /// <summary>Reads a Boolean literal.</summary>

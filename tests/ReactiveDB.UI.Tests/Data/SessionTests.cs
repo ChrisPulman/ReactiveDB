@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.State;
 
 namespace ReactiveDB.UI.Tests.Data;
 
@@ -62,6 +63,18 @@ public sealed class SessionTests
         await Assert.That(Directory.GetFileSystemEntries(directory.Path)).IsEmpty();
     }
 
+    /// <summary>A file with the extension of SQLite that is something else is named as such, not as a data file.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task OtherFileIsNoDatabase()
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File("letter.sqlite");
+        await File.WriteAllTextAsync(path, "Dear Ana, this is only a letter with more than sixteen letters.");
+        var error = await Assert.That(() => SourceFactory.OpenPathAsync(path, CancellationToken.None)).Throws<Exception>();
+        await Assert.That(ErrorText.For(error!)).Contains("not a SQLite database");
+    }
+
     /// <summary>Commits from the session are published to live queries.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -81,6 +94,20 @@ public sealed class SessionTests
         await Assert.That(changed.Task.IsCompletedSuccessfully).IsTrue();
     }
 
+    /// <summary>Opening a database reports no change, so that live results do not run twice.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ReportsOnlyChanges()
+    {
+        await using var session = SourceFactory.CreateMemory(1);
+        var reported = new TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var subscription = session.Changes!.Subscribe(new ActionObserver(version => _ = reported.TrySetResult(version)));
+        await Task.Delay(TimeSpan.FromSeconds(1));
+        await Assert.That(reported.Task.IsCompleted).IsFalse();
+        _ = await SessionReader.TextAsync(session, Setup);
+        await Assert.That(await reported.Task.WaitAsync(TimeSpan.FromMinutes(1))).IsGreaterThan(0);
+    }
+
     /// <summary>SQLite databases are created, browsed, changed and read.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -98,8 +125,7 @@ public sealed class SessionTests
         await using var reopened = await SourceFactory.OpenPathAsync(path, CancellationToken.None);
         await Assert.That(reopened.Adapter).IsEqualTo("SQLite");
         await Assert.That(await SessionReader.TextAsync(reopened, "SELECT * FROM items ORDER BY id")).IsEqualTo(Rows);
-        var schema = (await SessionReader.ItemsAsync(reopened, null)).GetAt(0).Value;
-        var relations = await SessionReader.ItemsAsync(reopened, schema);
+        var relations = await SessionReader.ItemsAsync(reopened, null);
         await Assert.That(relations["v"].Kind).IsEqualTo(CatalogKind.View);
         var table = relations[Table];
         await Assert.That((await SessionReader.ItemsAsync(reopened, table)).Keys).Contains("name");
@@ -163,6 +189,11 @@ public sealed class SessionTests
             var text = dialect.Build(server);
             await Assert.That(text).Contains(secret);
             await Assert.That(ProviderText.WithoutSecrets(text)).DoesNotContain(secret);
+        }
+
+        foreach (var name in (string[])["PSW", "pwd", "Password", "SSL Password", "Passfile", "CertificatePassword", "Access Token"])
+        {
+            await Assert.That(ProviderText.WithoutSecrets($"{name}={secret}")).DoesNotContain(secret);
         }
 
         await Assert.That(server.Location).DoesNotContain(secret);

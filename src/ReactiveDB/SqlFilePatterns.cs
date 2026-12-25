@@ -53,7 +53,7 @@ internal static class SqlFilePatterns
 
             var separator = path.LastIndexOfAny(['/', '\\'], wildcard);
             var parent = separator < 0 ? files.Root : Path.GetFullPath(path[..(separator + 1)], files.Root);
-            _ = files.Resolve(Path.Combine(parent, ".pattern-check"));
+            _ = files.ResolveLocal(Path.Combine(parent, ".pattern-check"));
             var segments = path[(separator + 1)..].Replace('\\', '/').Split('/');
             Validate(segments);
             segments = Collapse(segments);

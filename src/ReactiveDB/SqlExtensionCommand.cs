@@ -47,7 +47,7 @@ internal sealed record SqlExtensionCommand(string Name, bool Install, bool Load,
             return false;
         }
 
-        var match = Grammar.Match(text);
+        var match = Grammar.Match(text.TrimEnd());
         if (!match.Success || (match.Groups["force"].Success && !match.Groups["install"].Success))
         {
             throw new FormatException("Malformed extension command.");

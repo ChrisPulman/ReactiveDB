@@ -187,7 +187,7 @@ internal sealed class SqlTransferOptions
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var item in Split(text))
         {
-            var match = Item.Match(item);
+            var match = Item.Match(item.TrimEnd());
             if (!match.Success)
             {
                 throw new FormatException("Malformed transfer option.");

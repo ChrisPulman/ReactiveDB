@@ -125,7 +125,7 @@ internal sealed partial class SqlSession(SqlConnectionRandom owner)
     /// <exception cref="FormatException">An empty or over-qualified path entry.</exception>
     private bool Apply(string sql, SqlDefinitions definitions)
     {
-        var match = Statement.Match(sql);
+        var match = Statement.Match(sql.TrimEnd());
         if (!match.Success)
         {
             return false;

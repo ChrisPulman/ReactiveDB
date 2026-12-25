@@ -35,6 +35,13 @@ public sealed class SqlScriptTests
     [Arguments("INSERT INTO a VALUES (1) RETURNING *", "Returning")]
     [Arguments("INSERT INTO a VALUES ('returning')", "Command")]
     [Arguments("SELECT nextval('s')", "Returning")]
+    [Arguments("SELECT nextval FROM t", "Query")]
+    [Arguments("PRAGMA create_fts_index('t', 'id', 'x')", "Command")]
+    [Arguments("PRAGMA drop_fts_index('t')", "Command")]
+    [Arguments("PRAGMA table_info('t')", "Query")]
+    [Arguments("INSERT INTO returning VALUES (1)", "Command")]
+    [Arguments("UPDATE t SET returning = 1 WHERE returning > 0", "Command")]
+    [Arguments("DELETE FROM t WHERE a = 1 RETURNING a", "Returning")]
     [Arguments("BEGIN; COMMIT", "Transaction")]
     [Arguments("CREATE TABLE a(b INTEGER)", "Command")]
     [Arguments("", "Command")]
@@ -48,6 +55,8 @@ public sealed class SqlScriptTests
     {
         await Assert.That(SqlScript.ChangesCatalog("SELECT 1; drop table a")).IsTrue();
         await Assert.That(SqlScript.ChangesCatalog("INSERT INTO a VALUES ('create')")).IsFalse();
+        await Assert.That(SqlScript.ChangesCounts("SELECT 1; insert into a VALUES (1)")).IsTrue();
+        await Assert.That(SqlScript.ChangesCounts("UPDATE a SET b = 'delete'")).IsFalse();
         await Assert.That(SqlScript.SourceName("SELECT a FROM Sheet1 LIMIT 1")).IsEqualTo("Sheet1");
         await Assert.That(SqlScript.SourceName("SELECT 1")).IsNull();
         await Assert.That(FileFunction.IsUsed("SELECT * FROM read_csv ('a')")).IsTrue();

@@ -1,6 +1,6 @@
 # Get started
 
-This chapter creates a small shop database, asks it a question and saves the answer. You need about ten minutes and no other data.
+This chapter shows the main parts of the application in about ten minutes. You look at sample data, get an answer without writing SQL, save it, and then make a database of your own.
 
 ## Start the application
 
@@ -10,93 +10,99 @@ From the source code, with the .NET 11 SDK installed, run this command in the re
 dotnet run --project apps/ReactiveDB.UI -f net11.0
 ```
 
-To get a program that you can start without the SDK, see [Create a package](../ReactiveDBUI.md#run-it).
+To get a program that starts without the SDK, see [Create a package](../ReactiveDBUI.md#run-it).
 
-![The window before anything is open](images/start.png)
+The start page asks what you would like to do. The buttons in the middle are the most common ways to begin, and the groups below them list more tasks.
 
-When it starts, the application registers itself for `.dbrx` files, so that a double-click on a database opens it. [Turn this off](window-and-keyboard.md#open-dbrx-files-with-a-double-click) if you do not want it.
+![The start page with the first steps](images/start.png)
 
-## Know the window
+When the application starts for the first time, it registers itself for `.dbrx` files, so that a double-click on a ReactiveDB database opens it. [Turn this off](window-and-keyboard.md#open-dbrx-files-with-a-double-click) if you do not want it.
 
-- The bar at the top has the menus **New**, **Open** and **Database**, and the buttons **Connect…** and **New query**. The theme buttons and **Settings** are on the right.
-- The list on the left is the **explorer**. It shows every source that is open, with its tables and columns.
-- The large area holds one tab for each query. A tab has an SQL editor above and the results below.
-- The line at the bottom shows messages and the progress of long operations.
+## Look at sample data
 
-Drag the line between two areas to make one of them larger.
+1. On the start page, select **Try sample data**.
 
-## Create a database
+   **sample shop 1** appears in the list on the left, which is called the explorer. It is a small shop with customers, orders and products. It exists only in memory, so you can change and delete everything without risk.
 
-1. Select **New** > **ReactiveDB database…**.
-2. Choose a folder, enter the name `shop` and save.
+2. Double-click **orders**.
 
-**shop.dbrx** appears in the explorer, and an editor opens beside it.
+A page opens with the rows of the table. Scroll as far as you like: rows are read when you reach them. Select a column header to sort by it, or type in **Find in all columns** to search.
 
-To try things without a file, select **New** > **In-memory database** instead. Its contents are lost when you close it.
+![The table orders opened from the explorer](images/table.png)
 
-## Create a table with some rows
-
-1. Click in the editor, press <kbd>Ctrl</kbd>+<kbd>A</kbd>, and replace the text with this script:
-
-   ```sql
-   CREATE TABLE products (
-       id INTEGER PRIMARY KEY,
-       name VARCHAR NOT NULL,
-       category VARCHAR,
-       price DECIMAL(10, 2),
-       stock INTEGER DEFAULT 0
-   );
-
-   INSERT INTO products VALUES
-       (1, 'Espresso machine', 'Kitchen', 249.00, 12),
-       (2, 'Kettle', 'Kitchen', 39.90, 40),
-       (3, 'Desk lamp', 'Office', 24.50, 65),
-       (4, 'Office chair', 'Office', 189.00, 8),
-       (5, 'Notebook', 'Office', 3.20, 500),
-       (6, 'Water bottle', 'Outdoor', 14.75, 120);
-   ```
-
-2. Press <kbd>F5</kbd> or select **Run**.
-
-The line below the results says **6 rows changed**, and **products** appears in the explorer. The rows are already saved. There is no separate save command.
-
-## Look at the table
-
-Double-click **products** in the explorer. A new tab opens and shows its rows.
-
-![The rows of the products table](images/table.png)
-
-Select the arrow beside **products** to see its columns and their types.
+The words above the rows show other sides of the same table. **Structure** lists its columns and keys, **Profile** describes its values, and **Relations** shows how it belongs to other tables. See [Tables and rows](tables.md).
 
 ## Ask a question
 
-1. Press <kbd>Ctrl</kbd>+<kbd>N</kbd> to open another editor.
-2. Click in the editor, press <kbd>Ctrl</kbd>+<kbd>A</kbd>, and enter this query. It adds up the value of the stock in each category:
+How many orders did each store have?
 
-   ```sql
-   SELECT category, count(*) AS products, sum(price * stock) AS stock_value
-   FROM products
-   GROUP BY category
-   ORDER BY stock_value DESC;
-   ```
+1. Select **orders** in the explorer, and press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Q</kbd>. You can also right-click the table and select **Ask a question**.
+2. Under **Tables**, select **+ stores**. The application knows how the two tables belong together.
+3. Under **Show**, select **Total…**. **Number of rows** is already chosen. Select **Add**.
+4. Select **Columns…**, check **stores.name**, and select **Add**.
 
-3. Press <kbd>F5</kbd>.
+The answer is at the right, and the sentence above it says what it shows. It changes with every step.
 
-The results show one row for each category, with the most valuable stock first.
+![The number of orders of each store](images/question.png)
 
-## Save the answer
+To see the SQL that the application wrote, select **Show SQL**. [Questions and guided tasks](questions-and-guided-tasks.md) explains totals, conditions, maps and tasks such as finding duplicates.
 
-1. Select **Export…**.
-2. Choose the file type **Excel workbook** and save the file.
+## See it as a chart and save it
 
-The message at the bottom names the file. You can also select cells and press <kbd>Ctrl</kbd>+<kbd>C</kbd> to paste them into a spreadsheet.
+1. Select **Chart** above the answer.
+2. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>E</kbd>.
+3. Choose **Excel workbook (.xlsx)** as the format, check the place under **Save to**, and select **Export**.
+
+When the file is ready, **Open folder** shows it in the file manager.
+
+![The same answer as a chart](images/question-chart.png)
+
+The **…** button above a chart saves it as a picture. See [Charts and dashboards](charts-and-dashboards.md) and [Move data](moving-data.md#export-rows).
+
+## Make your own database
+
+1. Select **New** > **New ReactiveDB database…**.
+2. Enter a place and a name that ends with `.dbrx`, such as `shop.dbrx`, and select **Create**.
+
+**shop.dbrx** appears in the explorer. Now add a table:
+
+1. Select **shop.dbrx**, and press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd>. The new table already has an `id` column that is numbered automatically.
+2. Enter `products` as the table name.
+3. Enter `name` as the name of the second column, and press <kbd>Enter</kbd> to add another one.
+4. Name it `price`, and press <kbd>Tab</kbd>. The type becomes `DECIMAL(18,2)`, which suits amounts of money. The arrow in this field lists other types.
+5. Select **Create table…**, read the steps, and select **Create table**.
+
+![The new table products with three columns](images/first-table.png)
+
+[Design tables and other objects](design.md) explains keys, references, checks and indexes.
+
+## Enter rows
+
+The new table is open.
+
+1. Select **Add row**.
+2. Type `Kettle`, press <kbd>Tab</kbd>, type `39.90`, and press <kbd>Tab</kbd> again to start the next row.
+3. Type more rows in the same way.
+4. Press <kbd>Ctrl</kbd>+<kbd>S</kbd>, or select the **Save** button below the rows. It also shows the number of changes.
+
+Nothing is stored before you save. Until then, <kbd>Ctrl</kbd>+<kbd>Z</kbd> takes back one step at a time, and **Database** > **Undo: …** takes back a change that you have already saved.
+
+If the rows are already in a file, do not type them. [Import the file](moving-data.md#import-a-file-into-a-new-table) instead.
 
 ## Close and return
 
-Close the window at any time. Finished changes are safe. The next time, select **Open** and choose **shop.dbrx** in the lower part of the menu.
+Close the window at any time. Saved changes are safe, and the application asks about unsaved ones. The next time, your database is in the lower part of the **Open** menu and on the start page.
+
+## Find anything
+
+Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> and type what you want to do, such as `backup` or `dark`. The list also finds tables and open pages, and shows the shortcut of each command.
 
 ## Next steps
 
-- [Open other databases and data files](opening-sources.md)
-- [Learn more about queries and results](queries.md)
-- [Bring your own data into the database](moving-data.md#import-a-data-file)
+| You want to… | Read |
+| --- | --- |
+| Open your own files, databases and servers | [Open and combine sources](opening-sources.md) |
+| Write SQL | [Queries and results](queries.md) |
+| Bring in, save and copy data | [Move data](moving-data.md) |
+| Look after a database | [Look after a database](administration.md) |
+| Look up something else | [Contents of this guide](README.md) |

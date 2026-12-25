@@ -40,7 +40,7 @@ internal sealed record SqlMacro(string Name, SqlMacroSignature[] Signatures, str
             return null;
         }
 
-        var match = Statement.Match(sql);
+        var match = Statement.Match(sql.TrimEnd());
         if (match.Success && (match.Groups["schema"].Value.Contains(SqlSchemaNames.Separator) || match.Groups["name"].Value.Contains(SqlSchemaNames.Separator)))
         {
             throw new FormatException("Macro identifiers contain a reserved separator.");

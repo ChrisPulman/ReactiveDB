@@ -82,6 +82,17 @@ public sealed class ApplicationTableEquivalenceTests
         await Assert.That(disabled.Scan.Limit).IsNull();
     }
 
+    /// <summary>A field before a line break does not request the other columns.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task Projection_LineBreakRequestsOnlySelectedColumns()
+    {
+        var result = await Execute("SELECT id\n, id AS again FROM app_equivalence() LIMIT 1", true);
+        await Assert.That(result.Values.Length).IsEqualTo(PageSize);
+        await Assert.That(HasColumn(result.Scan, 0)).IsTrue();
+        await Assert.That(HasColumn(result.Scan, 1)).IsFalse();
+    }
+
     /// <summary>Runs a public SQL query against an optionally hinted reader.</summary>
     /// <param name="sql">Query to evaluate.</param>
     /// <param name="enabled">Whether hints are enabled.</param>

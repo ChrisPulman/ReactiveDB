@@ -2,41 +2,56 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Net.Sockets;
-using System.Security.Cryptography.X509Certificates;
-using System.Text.Json;
+using System.Runtime.CompilerServices;
+using System.Security.Authentication;
+using ReactiveDB.UI.Data.Links;
+using ReactiveUI.Primitives.Signals;
 
 namespace ReactiveDB.UI.Data;
 
 /// <summary>A remote ReactiveDB link that runs operations registered by its server.</summary>
 internal sealed class LinkSession : IDataSession
 {
-    /// <summary>Connection settings.</summary>
-    private readonly LinkDetails _details;
+    /// <summary>Name of the adapter.</summary>
+    internal const string AdapterName = "Shared database";
 
-    /// <summary>Client certificate with its private key.</summary>
-    private readonly X509Certificate2 _certificate;
+    /// <summary>Text of a new editor when the server does not list its operations.</summary>
+    private const string Manual = "-- This server does not list its operations. Replace this line with the name of one.";
 
-    /// <summary>Optional private trust roots.</summary>
-    private readonly X509Certificate2Collection? _roots;
+    /// <summary>Where the server is.</summary>
+    private readonly LinkTarget _target;
+
+    /// <summary>Connection to the server.</summary>
+    private readonly LinkConnection _connection;
+
+    /// <summary>Operations offered by the server, or null when it does not list them.</summary>
+    private volatile LinkOperation[]? _operations;
+
+    /// <summary>One until the operations read while opening have been shown.</summary>
+    private int _isFresh = 1;
 
     /// <summary>Initializes a new instance of the <see cref="LinkSession"/> class.</summary>
-    /// <param name="details">Connection settings.</param>
-    private LinkSession(LinkDetails details)
+    /// <param name="target">Where the server is.</param>
+    /// <param name="connection">Owned connection.</param>
+    /// <param name="operations">Operations, or null when they are unknown.</param>
+    private LinkSession(LinkTarget target, LinkConnection connection, LinkOperation[]? operations)
     {
-        _details = details;
-        _certificate = X509CertificateLoader.LoadPkcs12FromFile(details.Certificate, details.Password);
-        _roots = details.Authority.Length == 0 ? null : [X509CertificateLoader.LoadCertificateFromFile(details.Authority)];
+        _target = target;
+        _connection = connection;
+        _operations = operations;
     }
 
     /// <inheritdoc/>
-    public string Name => _details.Host;
+    public string Name => _target.Name;
 
     /// <inheritdoc/>
-    public string Adapter => "Database link";
+    public string Adapter => AdapterName;
 
     /// <inheritdoc/>
-    public string Location => $"{_details.Host}:{_details.Port}";
+    public Schema.ISqlDialect Dialect => Schema.SqlDialects.Link;
+
+    /// <inheritdoc/>
+    public string Location => _target.Location;
 
     /// <inheritdoc/>
     public bool CanImport => false;
@@ -45,117 +60,133 @@ internal sealed class LinkSession : IDataSession
     public IObservable<long>? Changes => null;
 
     /// <inheritdoc/>
-    public string StarterSql => "-- Replace this line with the name of an operation registered by the server";
+    public string StarterSql => ListsOperations ? "-- Replace this line with the name of an operation from the explorer." : Manual;
+
+    /// <summary>Gets a value indicating whether the server listed its operations. Otherwise the user must know their names.</summary>
+    internal bool ListsOperations => _operations is not null;
+
+    /// <summary>Gets the fingerprint of the certificate that the server knows this client by.</summary>
+    internal string Fingerprint => _connection.Fingerprint;
+
+    /// <summary>Gets a value indicating whether the last request reached the server. It changes on worker threads.</summary>
+    internal StateSignal<bool> IsReachable { get; } = new(true);
 
     /// <inheritdoc/>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public IAsyncEnumerable<CatalogItem> BrowseAsync(CatalogItem? parent, CancellationToken cancellationToken) => AsyncEnumerable.Empty<CatalogItem>();
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public IQueryChannel OpenChannel() => new LinkChannel(this);
 
-    /// <inheritdoc/>
-    public async ValueTask<ExecutionResult> ExecuteAsync(string sql, CancellationToken cancellationToken)
+    /// <summary>Lists the operations. The server is asked again after the first time, so that a refresh shows what it offers now.</summary>
+    /// <param name="parent">Null for the operations. They have no entries of their own.</param>
+    /// <param name="cancellationToken">Stops the request.</param>
+    /// <returns>Explorer entries.</returns>
+    public async IAsyncEnumerable<CatalogItem> BrowseAsync(CatalogItem? parent, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        await using var client = await ConnectAsync(cancellationToken).ConfigureAwait(false);
-        var response = await client.ExecuteAsync(sql.Trim(), cancellationToken).ConfigureAwait(false);
-        using var document = JsonDocument.Parse(response);
-        if (document.RootElement.ValueKind is not JsonValueKind.Array)
+        if (parent is not null)
         {
-            return new(null, document.RootElement.GetInt64(), 1);
+            yield break;
         }
 
-        var rows = new List<IReadOnlyDictionary<string, object?>>(document.RootElement.GetArrayLength());
-        foreach (var row in document.RootElement.EnumerateArray())
+        if (Interlocked.Exchange(ref _isFresh, 0) == 0)
         {
-            var values = new Dictionary<string, object?>(StringComparer.Ordinal);
-            foreach (var property in row.EnumerateObject())
-            {
-                values[property.Name] = Value(property.Value);
-            }
-
-            rows.Add(values);
+            await ReconnectAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        return new(ResultSet.FromNamed(rows.ToAsyncEnumerable(), cancellationToken), 0, 1);
+        foreach (var operation in _operations ?? [])
+        {
+            yield return operation.Item;
+        }
     }
 
     /// <inheritdoc/>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public string SelectSql(CatalogItem relation) => StarterSql;
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask<ExecutionResult> ExecuteAsync(string sql, CancellationToken cancellationToken) => ScriptResult.RunAsync(OpenChannel(), sql, cancellationToken);
+
+    /// <summary>Gets the name of an operation, which is all that a link accepts.</summary>
+    /// <param name="relation">Operation in the explorer.</param>
+    /// <returns>Its name.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public string SelectSql(CatalogItem relation) => relation.Name;
 
     /// <inheritdoc/>
     public ValueTask<long> ImportAsync(string table, RowShape rows, IProgress<long> progress, CancellationToken cancellationToken) =>
-        throw new NotSupportedException("A database link runs only the operations registered by its server.");
+        throw new NotSupportedException("A database link runs only the operations that its server offers.");
 
     /// <inheritdoc/>
     public ValueTask DisposeAsync()
     {
-        _certificate.Dispose();
-        foreach (var root in _roots ?? [])
-        {
-            root.Dispose();
-        }
-
+        _connection.Dispose();
+        IsReachable.Dispose();
         return ValueTask.CompletedTask;
     }
 
-    /// <summary>Loads the certificates and verifies the server before the session is shown.</summary>
+    /// <summary>Connects with certificate files.</summary>
     /// <param name="details">Connection settings.</param>
     /// <param name="cancellationToken">Stops the handshake.</param>
     /// <returns>The session.</returns>
-    internal static async Task<LinkSession> OpenAsync(LinkDetails details, CancellationToken cancellationToken)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Task<LinkSession> OpenAsync(LinkDetails details, CancellationToken cancellationToken) =>
+        OpenAsync(new(details.Host, [details.Host], details.Port, CheckRevocation: details.CheckRevocation), LinkIdentity.Load(details), cancellationToken);
+
+    /// <summary>Verifies both identities and lists the operations before the session is shown.</summary>
+    /// <param name="target">Where the server is.</param>
+    /// <param name="identity">Who the client is, owned by the session from now on.</param>
+    /// <param name="cancellationToken">Stops the handshake.</param>
+    /// <returns>The session.</returns>
+    internal static async Task<LinkSession> OpenAsync(LinkTarget target, LinkIdentity identity, CancellationToken cancellationToken)
     {
-        var session = new LinkSession(details);
+        var connection = new LinkConnection(target, identity);
         try
         {
-            await using var client = await session.ConnectAsync(cancellationToken).ConfigureAwait(false);
-            return session;
+            return new(target, connection, await connection.ListAsync(cancellationToken).ConfigureAwait(false));
         }
         catch
         {
-            await session.DisposeAsync().ConfigureAwait(false);
+            connection.Dispose();
             throw;
         }
     }
 
-    /// <summary>Converts a JSON value.</summary>
-    /// <param name="value">Response value.</param>
-    /// <returns>A scalar, or the JSON text of a nested value.</returns>
-    private static object? Value(JsonElement value) => value.ValueKind switch
-    {
-        JsonValueKind.Null => null,
-        JsonValueKind.True or JsonValueKind.False => value.GetBoolean(),
-        JsonValueKind.String => value.GetString(),
-        JsonValueKind.Number => Number(value),
-        _ => value.GetRawText(),
-    };
+    /// <summary>Finds an operation that the server listed.</summary>
+    /// <param name="name">Name.</param>
+    /// <returns>The operation, or null.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal LinkOperation? Find(string name) => Array.Find(_operations ?? [], operation => operation.Name == name);
 
-    /// <summary>Selects the most precise numeric type.</summary>
-    /// <param name="value">JSON number.</param>
-    /// <returns>An integer, decimal or floating-point value.</returns>
-    private static object Number(JsonElement value)
+    /// <summary>Asks the server again what it offers, which also finds out whether it can be reached.</summary>
+    /// <param name="cancellationToken">Stops the request.</param>
+    /// <returns>Completion after the server has answered.</returns>
+    /// <exception cref="IOException">The server cannot be reached.</exception>
+    /// <exception cref="AuthenticationException">The server refused the client certificate.</exception>
+    internal async Task ReconnectAsync(CancellationToken cancellationToken)
     {
-        if (value.TryGetInt64(out var integer))
-        {
-            return integer;
-        }
-
-        return value.TryGetDecimal(out var number) ? number : value.GetDouble();
-    }
-
-    /// <summary>Opens an authenticated connection for one operation.</summary>
-    /// <param name="cancellationToken">Stops the connection.</param>
-    /// <returns>The owned client.</returns>
-    private async Task<DatabaseLinkClient> ConnectAsync(CancellationToken cancellationToken)
-    {
-        var socket = new Socket(SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
         try
         {
-            await socket.ConnectAsync(_details.Host, _details.Port, cancellationToken).ConfigureAwait(false);
-            var mode = _details.CheckRevocation ? X509RevocationMode.Online : X509RevocationMode.NoCheck;
-            return await DatabaseLinkClient.ConnectAsync(new NetworkStream(socket, true), _details.Host, _certificate, _roots, mode, cancellationToken).ConfigureAwait(false);
+            _operations = await _connection.ListAsync(cancellationToken).ConfigureAwait(false);
+            IsReachable.Value = true;
         }
-        catch
+        catch (IOException)
         {
-            socket.Dispose();
+            IsReachable.Value = false;
+            throw;
+        }
+    }
+
+    /// <summary>Runs one operation.</summary>
+    /// <param name="name">Registered name.</param>
+    /// <param name="cancellationToken">Stops waiting. The server may still finish a command.</param>
+    /// <returns>The outcome.</returns>
+    /// <exception cref="IOException">The server cannot be reached, or the connection was lost.</exception>
+    internal async Task<StatementResult> RunAsync(string name, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await _connection.RunAsync(Find(name) ?? new(name, true, null), cancellationToken).ConfigureAwait(false);
+            IsReachable.Value = true;
+            return result;
+        }
+        catch (IOException)
+        {
+            IsReachable.Value = false;
             throw;
         }
     }

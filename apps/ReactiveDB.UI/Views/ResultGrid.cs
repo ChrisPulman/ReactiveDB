@@ -3,60 +3,47 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Globalization;
-using System.Runtime.InteropServices;
 using Avalonia;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
-using Avalonia.Input;
 using Avalonia.Media;
-using ReactiveDB.UI.Data;
+using Avalonia.Threading;
+using ReactiveDB.UI.Data.Results;
+using ReactiveUI.Primitives;
 using ReactiveUI.Primitives.Signals;
 
 namespace ReactiveDB.UI.Views;
 
-/// <summary>Draws only the visible cells of a result, so its cost does not depend on the number of rows.</summary>
-internal sealed class ResultGrid : Control, IDisposable
+/// <summary>Draws only the visible cells of a row source, so its cost does not depend on the number of rows or columns.</summary>
+/// <remarks>Members take columns of the result. Only <see cref="GridRange"/> counts the positions of visible columns.</remarks>
+internal sealed partial class ResultGrid : Control, IDisposable
 {
-    /// <summary>Height of a row.</summary>
-    internal const double RowHeight = 24;
+    /// <summary>Text size before the user changes it.</summary>
+    internal const double DefaultTextSize = 12.5;
 
-    /// <summary>Height of the header.</summary>
-    internal const double HeaderHeight = 28;
+    /// <summary>Row height relative to the text size.</summary>
+    private const double RowShare = 1.92;
 
-    /// <summary>Text size.</summary>
-    private const double TextSize = 12.5;
-
-    /// <summary>Space beside cell text.</summary>
-    private const double CellPadding = 8;
+    /// <summary>Header height relative to the text size.</summary>
+    private const double HeaderShare = 2.24;
 
     /// <summary>Widest automatic column.</summary>
     private const double MaximumWidth = 340;
 
-    /// <summary>Distance from a divider that starts resizing.</summary>
-    private const double GripWidth = 5;
+    /// <summary>Widest column fitted on request.</summary>
+    private const double MaximumFit = 1600;
 
-    /// <summary>Rows measured for automatic widths.</summary>
+    /// <summary>Rows considered for an automatic width.</summary>
     private const int MeasuredRows = 40;
 
-    /// <summary>Formatted cells kept for repainting.</summary>
-    private const int CacheLimit = 4096;
-
-    /// <summary>Text shown for a missing value.</summary>
-    private const string NullText = "null";
-
-    /// <summary>Center position.</summary>
-    private const double Half = 0.5;
+    /// <summary>Longest texts measured for a width. The others are shorter and hardly ever wider.</summary>
+    private const int MeasuredTexts = 3;
 
     /// <summary>Approximate digit width relative to the text size.</summary>
     private const double DigitWidth = 0.65;
 
     /// <summary>Digits reserved for row numbers.</summary>
     private const int MinimumDigits = 2;
-
-    /// <summary>Space on both sides of a cell.</summary>
-    private const double TotalPadding = CellPadding * 2;
-
-    /// <summary>Focus outline width.</summary>
-    private const double FocusWidth = 2;
 
     /// <summary>Identifies the background.</summary>
     private static readonly StyledProperty<IBrush?> SurfaceProperty = AvaloniaProperty.Register<ResultGrid, IBrush?>(nameof(Surface));
@@ -82,14 +69,45 @@ internal sealed class ResultGrid : Control, IDisposable
     /// <summary>Identifies the selection brush.</summary>
     private static readonly StyledProperty<IBrush?> SelectionProperty = AvaloniaProperty.Register<ResultGrid, IBrush?>(nameof(Selection));
 
-    /// <summary>Column positions.</summary>
+    /// <summary>Identifies the brush of changed values.</summary>
+    private static readonly StyledProperty<IBrush?> ChangedProperty = AvaloniaProperty.Register<ResultGrid, IBrush?>(nameof(Changed));
+
+    /// <summary>Identifies the brush of new rows.</summary>
+    private static readonly StyledProperty<IBrush?> AddedProperty = AvaloniaProperty.Register<ResultGrid, IBrush?>(nameof(Added));
+
+    /// <summary>Identifies the brush of invalid values and deleted rows.</summary>
+    private static readonly StyledProperty<IBrush?> DangerProperty = AvaloniaProperty.Register<ResultGrid, IBrush?>(nameof(Danger));
+
+    /// <summary>Identifies the text size, which follows the preferences.</summary>
+    private static readonly StyledProperty<double> TextSizeProperty = AvaloniaProperty.Register<ResultGrid, double>(nameof(TextSize), DefaultTextSize);
+
+    /// <summary>Colors that follow the theme.</summary>
+    private static readonly (StyledProperty<IBrush?> Property, string Key)[] Colors =
+    [
+        (SurfaceProperty, Palette.Surface),
+        (StripeProperty, Palette.Stripe),
+        (HeaderProperty, Palette.Header),
+        (LineProperty, Palette.Line),
+        (TextProperty, Palette.Text),
+        (MutedProperty, Palette.Muted),
+        (AccentProperty, Palette.Accent),
+        (SelectionProperty, Palette.Selection),
+        (ChangedProperty, Palette.Changed),
+        (AddedProperty, Palette.Added),
+        (DangerProperty, Palette.Danger),
+    ];
+
+    /// <summary>Widths and positions of the columns.</summary>
     private readonly GridColumns _columns = new();
 
-    /// <summary>Formatted visible cells.</summary>
-    private readonly Dictionary<(int Row, int Column), FormattedText> _texts = [];
-
     /// <summary>Displayed rows.</summary>
-    private ResultBuffer? _buffer;
+    private IRowSource? _source;
+
+    /// <summary>Notifications of the displayed rows.</summary>
+    private IDisposable? _changes;
+
+    /// <summary>Column names of the present layout.</summary>
+    private string[] _names = [];
 
     /// <summary>Rows known at the latest refresh.</summary>
     private int _rows;
@@ -100,25 +118,19 @@ internal sealed class ResultGrid : Control, IDisposable
     /// <summary>Selected cells.</summary>
     private GridRange _range;
 
-    /// <summary>Column being resized, or -1.</summary>
-    private int _resizing = -1;
+    /// <summary>Position and selection to restore while the rows of a repeated query arrive, or null.</summary>
+    private (Vector Offset, GridRange Range)? _restoring;
 
-    /// <summary>Whether the pointer is extending the selection.</summary>
-    private bool _selecting;
+    /// <summary>One while a refresh waits for the interface thread.</summary>
+    private int _refreshing;
+
+    /// <summary>One when earlier rows were replaced since the latest refresh.</summary>
+    private int _replaced;
 
     /// <summary>Initializes static members of the <see cref="ResultGrid"/> class.</summary>
     static ResultGrid()
     {
-        AffectsRender<ResultGrid>(
-            SurfaceProperty,
-            StripeProperty,
-            HeaderProperty,
-            LineProperty,
-            TextProperty,
-            MutedProperty,
-            AccentProperty,
-            SelectionProperty,
-            IsFocusedProperty);
+        AffectsRender<ResultGrid>([.. Array.ConvertAll(Colors, static color => color.Property), IsFocusedProperty]);
         FocusableProperty.OverrideDefaultValue<ResultGrid>(true);
         ClipToBoundsProperty.OverrideDefaultValue<ResultGrid>(true);
     }
@@ -126,11 +138,23 @@ internal sealed class ResultGrid : Control, IDisposable
     /// <summary>Gets notifications that the extent, viewport or position changed.</summary>
     internal Signal<Vector> Scrolled { get; } = new();
 
+    /// <summary>Gets notifications that other cells are selected or the current cell moved.</summary>
+    internal Signal<GridRange> Selected { get; } = new();
+
     /// <summary>Gets cells that should be shown in full.</summary>
     internal Signal<(string Name, object? Value)> Opened { get; } = new();
 
-    /// <summary>Gets selections to copy and whether to include column names.</summary>
-    internal Signal<(GridRange Range, bool Headers)> Copying { get; } = new();
+    /// <summary>Gets the reasons why a cell cannot be shown in full now.</summary>
+    internal Signal<string> Refused { get; } = new();
+
+    /// <summary>Gets requests to copy the selection.</summary>
+    internal Signal<CopyStyle> Copying { get; } = new();
+
+    /// <summary>Gets clicks on column names, and whether the column should be added to the present order. Without a subscriber a click selects the column.</summary>
+    internal Signal<(int Column, bool Add)> HeaderPressed { get; } = new();
+
+    /// <summary>Gets requests to change a cell while <see cref="IsEditable"/> is set.</summary>
+    internal Signal<GridEdit> EditRequested { get; } = new();
 
     /// <summary>Gets the background.</summary>
     internal IBrush? Surface => GetValue(SurfaceProperty);
@@ -156,8 +180,42 @@ internal sealed class ResultGrid : Control, IDisposable
     /// <summary>Gets the selection brush.</summary>
     internal IBrush? Selection => GetValue(SelectionProperty);
 
+    /// <summary>Gets the brush of changed values.</summary>
+    internal IBrush? Changed => GetValue(ChangedProperty);
+
+    /// <summary>Gets the brush of new rows.</summary>
+    internal IBrush? Added => GetValue(AddedProperty);
+
+    /// <summary>Gets the brush of invalid values and deleted rows.</summary>
+    internal IBrush? Danger => GetValue(DangerProperty);
+
+    /// <summary>Gets the displayed rows, or null.</summary>
+    internal IRowSource? Source => _source;
+
+    /// <summary>Gets or sets the text size. Rows and columns grow with it.</summary>
+    internal double TextSize
+    {
+        get => GetValue(TextSizeProperty);
+        set => SetValue(TextSizeProperty, value);
+    }
+
+    /// <summary>Gets the height of a row.</summary>
+    internal double RowHeight => Math.Round(TextSize * RowShare);
+
+    /// <summary>Gets the height of the header.</summary>
+    internal double HeaderHeight => Math.Round(TextSize * HeaderShare);
+
     /// <summary>Gets the selected cells.</summary>
     internal GridRange Range => _range;
+
+    /// <summary>Gets the selected columns of the result in display order.</summary>
+    internal int[] SelectedColumns => ModelColumns(_range.Left, Math.Min(_range.Right, _columns.Count - 1));
+
+    /// <summary>Gets a value indicating whether nothing is selected until the user selects a cell.</summary>
+    internal bool IsReleased { get; private set; }
+
+    /// <summary>Gets the current row and column of the result, or null in an empty grid and while nothing is selected.</summary>
+    internal (int Row, int Column)? Current => _rows == 0 || _columns.Count == 0 || IsReleased ? null : (_range.Row, _columns.Model(_range.Column));
 
     /// <summary>Gets the size of the scrollable cells.</summary>
     internal Size Extent => new(_columns.Total, _rows * RowHeight);
@@ -171,55 +229,97 @@ internal sealed class ResultGrid : Control, IDisposable
         get => _offset;
         set
         {
-            var limited = new Vector(
-                Math.Clamp(value.X, 0, Math.Max(0, Extent.Width - Viewport.Width)),
-                Math.Clamp(value.Y, 0, Math.Max(0, Extent.Height - Viewport.Height)));
+            var limited = Limit(value);
             if (limited == _offset)
             {
                 return;
             }
 
             _offset = limited;
-            Scrolled.OnNext(_offset);
+            _restoring = null;
+            MeasureVisible();
+            Refresh();
+        }
+    }
+
+    /// <summary>Gets or sets the sort marks in the header.</summary>
+    internal IReadOnlyList<GridSort> Sorts
+    {
+        get;
+        set
+        {
+            field = value;
+            InvalidateVisual();
+        }
+    } = [];
+
+    /// <summary>Gets or sets the state of cells and rows with unsaved changes, or null. Call <see cref="Visual.InvalidateVisual"/> when an answer changes.</summary>
+    internal IGridMarks? Marks
+    {
+        get;
+        set
+        {
+            field = value;
             InvalidateVisual();
         }
     }
 
+    /// <summary>Gets or sets a value indicating whether the last column can use the free space beside it, for lists that end with a long text.</summary>
+    internal bool WidensLast { get; set; }
+
+    /// <summary>Gets the column layout.</summary>
+    internal GridColumns Columns => _columns;
+
     /// <summary>Gets the width of the row number area.</summary>
-    private double Gutter => (Math.Max(MinimumDigits, _rows.ToString(CultureInfo.InvariantCulture).Length) * TextSize * DigitWidth) + TotalPadding;
+    internal double Gutter { get; private set; }
+
+    /// <summary>Gets the first and last visible row. The last one is smaller when there is none.</summary>
+    internal (int First, int Last) VisibleRows =>
+        ((int)(_offset.Y / RowHeight), Math.Min(_rows - 1, (int)((_offset.Y + Viewport.Height) / RowHeight)));
+
+    /// <summary>Gets the visible columns that scroll.</summary>
+    internal GridArea ScrolledArea
+    {
+        get
+        {
+            var frozen = _columns.FrozenWidth;
+            var clip = new Rect(Gutter + frozen, HeaderHeight, Math.Max(0, Viewport.Width - frozen), Viewport.Height);
+            return new(_columns.At(_offset.X + frozen), Math.Min(_columns.Count - 1, _columns.At(_offset.X + Viewport.Width)), Gutter - _offset.X, clip);
+        }
+    }
+
+    /// <summary>Gets the columns that stay at the left.</summary>
+    internal GridArea FrozenArea => new(0, _columns.Frozen - 1, Gutter, new(Gutter, HeaderHeight, Math.Min(_columns.FrozenWidth, Viewport.Width), Viewport.Height));
+
+    /// <summary>Gets the columns that contain times.</summary>
+    internal GridMoments Moments => Painter.Moments;
+
+    /// <summary>Gets the object that draws the cells.</summary>
+    private GridPainter Painter => field ??= new(this);
 
     /// <inheritdoc/>
     public void Dispose()
     {
+        _changes?.Dispose();
+        _source = null;
+        Painter.Dispose();
         Scrolled.Dispose();
+        Selected.Dispose();
         Opened.Dispose();
+        Refused.Dispose();
         Copying.Dispose();
+        HeaderPressed.Dispose();
+        EditRequested.Dispose();
     }
 
     /// <inheritdoc/>
     public override void Render(DrawingContext context)
     {
         context.FillRectangle(Surface ?? Brushes.Transparent, new(Bounds.Size));
-        if (_buffer is not { } buffer || _columns.Count == 0)
+        if (_source is { } source && _columns.Count != 0)
         {
-            return;
+            Painter.Draw(context, source);
         }
-
-        var firstColumn = _columns.At(_offset.X);
-        var lastColumn = Math.Min(_columns.Count - 1, _columns.At(_offset.X + Viewport.Width));
-        var firstRow = (int)(_offset.Y / RowHeight);
-        var lastRow = Math.Min(_rows - 1, (int)((_offset.Y + Viewport.Height) / RowHeight));
-        if (_texts.Count > CacheLimit)
-        {
-            _texts.Clear();
-        }
-
-        for (var row = firstRow; row <= lastRow; row++)
-        {
-            DrawRow(context, buffer, row, firstColumn, lastColumn);
-        }
-
-        DrawHeader(context, buffer.Columns.Current, firstColumn, lastColumn);
     }
 
     /// <summary>Creates a grid whose colors follow the theme.</summary>
@@ -227,389 +327,275 @@ internal sealed class ResultGrid : Control, IDisposable
     internal static ResultGrid Create()
     {
         var grid = new ResultGrid();
-        _ = Build.Paint(grid, SurfaceProperty, Palette.Surface);
-        _ = Build.Paint(grid, StripeProperty, Palette.Stripe);
-        _ = Build.Paint(grid, HeaderProperty, Palette.Header);
-        _ = Build.Paint(grid, LineProperty, Palette.Line);
-        _ = Build.Paint(grid, TextProperty, Palette.Text);
-        _ = Build.Paint(grid, MutedProperty, Palette.Muted);
-        _ = Build.Paint(grid, AccentProperty, Palette.Accent);
-        _ = Build.Paint(grid, SelectionProperty, Palette.Selection);
+        foreach (var (property, key) in Colors)
+        {
+            _ = Build.Paint(grid, property, key);
+        }
+
+        _ = Build.Paint(grid, TextSizeProperty, TextSizes.Grid);
+        grid.AddHandler(ContextRequestedEvent, grid.OnContextRequested);
         return grid;
     }
 
-    /// <summary>Shows another result from its first row.</summary>
-    /// <param name="buffer">Rows, or null to clear the grid.</param>
-    internal void Show(ResultBuffer? buffer)
+    /// <summary>Shows another source.</summary>
+    /// <param name="source">Rows, or null to clear the grid. The caller keeps the ownership and disposes a source only after another one is shown.</param>
+    /// <param name="keepView">Whether to keep the position, selection and widths when the columns have the same names, as after running a query again.</param>
+    internal void Show(IRowSource? source, bool keepView = false)
     {
-        _buffer = buffer;
-        _columns.Clear();
-        _texts.Clear();
-        _range = default;
-        _offset = default;
-        _rows = 0;
+        CloseEditor();
+        _changes?.Dispose();
+        _source = source;
+        Painter.Clear();
+        IsReleased = false;
+        _restoring = (_offset, _range);
+        if (!keepView || source is null || !_names.AsSpan().SequenceEqual(source.Columns.Current))
+        {
+            ResetLayout();
+            _range = default;
+            _offset = default;
+            _restoring = null;
+            Sorts = [];
+        }
+
+        _changes = source?.Changed?.Subscribe(OnSourceChanged);
         Update();
+        Selected.OnNext(_range);
     }
 
     /// <summary>Displays rows received since the previous call.</summary>
     internal void Update()
     {
-        if (_buffer is { } buffer)
+        _rows = _source?.Count ?? 0;
+        Gutter = Math.Ceiling(Math.Max(MinimumDigits, _rows.ToString(CultureInfo.InvariantCulture).Length) * TextSize * DigitWidth) + GridPainter.TotalPadding;
+        if (_source is { } source)
         {
-            _rows = buffer.Count;
-            var names = buffer.Columns.Current;
-            for (var column = _columns.Count; column < names.Length; column++)
+            _names = source.Columns.Current;
+            for (var column = _columns.All; column < _names.Length; column++)
             {
-                _columns.Add(Measure(buffer, names[column], column));
+                _columns.Add(Math.Clamp(NameWidth(column), GridColumns.Minimum, MaximumWidth));
             }
         }
 
-        Scrolled.OnNext(_offset);
+        _columns.View = Viewport.Width;
+        var (offset, range) = _restoring ?? (_offset, _range);
+        _range = range.Within(_rows, _columns.Count);
+        _offset = Limit(offset);
+        MeasureArrived();
+        Refresh();
+    }
+
+    /// <summary>Displays received rows and selects the same cells in the rows to which they moved. A current cell in view stays in view.</summary>
+    /// <param name="range">Cells.</param>
+    internal void Follow(GridRange range)
+    {
+        var (first, last) = VisibleRows;
+        var isVisible = _range.Row >= first && _range.Row <= last;
+        Update();
+        SetRange(range.Within(_rows, _columns.Count));
+        if (isVisible)
+        {
+            Reveal();
+        }
+    }
+
+    /// <summary>Keeps the selected cells when their rows have other places. Nothing scrolls.</summary>
+    /// <param name="anchor">New place of the row where the selection began.</param>
+    /// <param name="row">New place of the current row.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Follow(int anchor, int row) => SetRange((_range with { AnchorRow = anchor, Row = row }).Within(_rows, _columns.Count));
+
+    /// <summary>Follows rows that others have moved, before <see cref="Update"/>. A grid at its top stays there, so that new rows are visible.</summary>
+    /// <param name="rows">Number of rows that arrived before the present ones.</param>
+    internal void Shift(int rows)
+    {
+        _range = new(Math.Max(0, _range.AnchorRow + rows), _range.AnchorColumn, Math.Max(0, _range.Row + rows), _range.Column);
+        if (_offset.Y > 0)
+        {
+            _offset = _offset.WithY(Math.Max(0, _offset.Y + (rows * RowHeight)));
+        }
+    }
+
+    /// <summary>Selects one cell and scrolls it into view.</summary>
+    /// <param name="row">Row.</param>
+    /// <param name="column">Column of the result.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Select(int row, int column) => Select(row, _columns.PositionOf(column), false);
+
+    /// <summary>Selects nothing, because the row that was selected does not exist any more. The next arrow key selects a cell at the same place.</summary>
+    internal void Release()
+    {
+        IsReleased = true;
         InvalidateVisual();
     }
 
     /// <summary>Selects every cell.</summary>
-    internal void SelectAll()
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void SelectAll() => SetRange(new(0, 0, Math.Max(0, _rows - 1), Math.Max(0, _columns.Count - 1)));
+
+    /// <summary>Moves the current cell to a row and scrolls it into view.</summary>
+    /// <param name="row">Zero-based row, limited to the existing ones.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void GoTo(int row) => Select(row, _range.Column, false);
+
+    /// <summary>Selects the next loaded cell that contains a text, unless the user went on to another cell or started to type while it was searched.</summary>
+    /// <param name="text">Text to find, ignoring case.</param>
+    /// <param name="forward">Whether to search towards the end. Both directions continue at the other end.</param>
+    /// <param name="cancellationToken">Stops the search.</param>
+    /// <returns>Row of the cell, or a negative number when there is none.</returns>
+    internal async Task<int> FindAsync(string text, bool forward, CancellationToken cancellationToken)
     {
-        _range = new(0, 0, Math.Max(0, _rows - 1), Math.Max(0, _columns.Count - 1));
-        InvalidateVisual();
+        if (_source is not { } source || text.Length == 0 || _rows == 0)
+        {
+            return -1;
+        }
+
+        var (before, editor) = (_range, _editor);
+        var search = new GridSearch(source, ModelColumns(0, _columns.Count - 1), text, forward);
+        var found = await Task.Run(() => search.FindAsync(before.Row, before.Column, cancellationToken), cancellationToken);
+        if (found is not { } cell || !ReferenceEquals(source, _source))
+        {
+            return -1;
+        }
+
+        if (_range == before && ReferenceEquals(_editor, editor))
+        {
+            Select(cell.Row, cell.Column, false);
+        }
+
+        return cell.Row;
     }
+
+    /// <summary>Calculates statistics of the selected cells on a worker thread.</summary>
+    /// <param name="cancellationToken">Stops the calculation.</param>
+    /// <returns>The statistics, or null in an empty grid.</returns>
+    internal async Task<GridSummary?> SummarizeAsync(CancellationToken cancellationToken)
+    {
+        if (_source is not { } source || _rows == 0)
+        {
+            return null;
+        }
+
+        var range = _range;
+        var columns = SelectedColumns;
+        return await Task.Run(() => GridSummary.ReadAsync(source, range, columns, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>Describes the selected cells for the clipboard.</summary>
+    /// <param name="style">Text format.</param>
+    /// <returns>The request, or null in an empty grid.</returns>
+    internal CopyRequest? CreateCopy(CopyStyle style) =>
+        _source is { } source && _rows != 0 ? new(source, _range.Top, _range.Bottom, SelectedColumns, style) : null;
+
+    /// <summary>Gets the top edge of a row.</summary>
+    /// <param name="row">Row.</param>
+    /// <returns>Position in the grid.</returns>
+    internal double Top(int row) => HeaderHeight + (row * RowHeight) - _offset.Y;
+
+    /// <inheritdoc/>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    protected override AutomationPeer OnCreateAutomationPeer() => new ResultGridPeer(this);
 
     /// <inheritdoc/>
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if (change.Property == TextProperty || change.Property == MutedProperty)
+        if (change.Property == TextSizeProperty)
         {
-            // Formatted text keeps its brush, so cached cells belong to the previous theme.
-            _texts.Clear();
+            ApplyTextSize();
         }
-        else if (change.Property == BoundsProperty)
-        {
-            Offset = _offset;
-            Scrolled.OnNext(_offset);
-        }
-    }
 
-    /// <inheritdoc/>
-    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
-    {
-        const double wheelRows = 3;
-        var step = (e.KeyModifiers & KeyModifiers.Shift) != 0 ? new(e.Delta.Y, 0) : e.Delta;
-        Offset -= step * (RowHeight * wheelRows);
-        e.Handled = true;
-    }
-
-    /// <inheritdoc/>
-    protected override void OnPointerPressed(PointerPressedEventArgs e)
-    {
-        base.OnPointerPressed(e);
-        _ = Focus();
-        var point = e.GetPosition(this);
-        if (!e.GetCurrentPoint(this).Properties.IsLeftButtonPressed || _columns.Count == 0)
+        if (change.Property != BoundsProperty)
         {
             return;
         }
 
-        e.Handled = true;
-        if (point.Y < HeaderHeight)
-        {
-            _resizing = GripAt(point);
-            return;
-        }
-
-        var (row, column) = CellAt(point);
-        if (e.ClickCount > 1)
-        {
-            OpenCell();
-            return;
-        }
-
-        _selecting = true;
-        Select(row, column, (e.KeyModifiers & KeyModifiers.Shift) != 0);
+        _columns.View = Viewport.Width;
+        _offset = Limit(KeepCurrent(change.GetOldValue<Rect>().Height - HeaderHeight));
+        MeasureVisible();
+        Refresh();
     }
 
-    /// <inheritdoc/>
-    protected override void OnPointerMoved(PointerEventArgs e)
+    /// <summary>Keeps the current row in view when the grid becomes lower, for example because buttons appear below it.</summary>
+    /// <param name="height">Earlier height of the rows.</param>
+    /// <returns>Position that shows the current row when it was visible before.</returns>
+    private Vector KeepCurrent(double height)
     {
-        base.OnPointerMoved(e);
-        var point = e.GetPosition(this);
-        if (_resizing >= 0)
-        {
-            _columns.Resize(_resizing, point.X - Gutter + _offset.X - _columns.Left(_resizing));
-            _texts.Clear();
-            Scrolled.OnNext(_offset);
-            InvalidateVisual();
-        }
-        else if (_selecting)
-        {
-            var (row, column) = CellAt(point);
-            Select(row, column, true);
-        }
-        else
-        {
-            Cursor = point.Y < HeaderHeight && GripAt(point) >= 0 ? new(StandardCursorType.SizeWestEast) : Cursor.Default;
-        }
-    }
-
-    /// <inheritdoc/>
-    protected override void OnPointerReleased(PointerReleasedEventArgs e)
-    {
-        base.OnPointerReleased(e);
-        _resizing = -1;
-        _selecting = false;
-    }
-
-    /// <inheritdoc/>
-    protected override void OnKeyDown(KeyEventArgs e)
-    {
-        base.OnKeyDown(e);
-        if (_rows == 0 || e.Handled)
-        {
-            return;
-        }
-
-        var command = (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
-        e.Handled = command ? RunCommand(e.Key, (e.KeyModifiers & KeyModifiers.Shift) != 0) : Move(e.Key, (e.KeyModifiers & KeyModifiers.Shift) != 0);
-    }
-
-    /// <summary>Formats text with the grid font.</summary>
-    /// <param name="text">Content.</param>
-    /// <param name="brush">Text brush.</param>
-    /// <param name="width">Available width, or infinity to measure.</param>
-    /// <returns>Single-line text.</returns>
-    private static FormattedText Layout(string text, IBrush? brush, double width)
-    {
-        var layout = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, Typeface.Default, TextSize, brush) { MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis };
-        if (double.IsFinite(width))
-        {
-            layout.MaxTextWidth = Math.Max(1, width);
-        }
-
-        return layout;
-    }
-
-    /// <summary>Handles a shortcut.</summary>
-    /// <param name="key">Pressed key.</param>
-    /// <param name="shift">Whether Shift is held.</param>
-    /// <returns>Whether the key was used.</returns>
-    private bool RunCommand(Key key, bool shift)
-    {
-        switch (key)
-        {
-            case Key.C:
-            {
-                Copying.OnNext((_range, shift));
-                return true;
-            }
-
-            case Key.A:
-            {
-                SelectAll();
-                return true;
-            }
-
-            case Key.Home:
-            {
-                Select(0, 0, shift);
-                return true;
-            }
-
-            case Key.End:
-            {
-                Select(_rows - 1, _columns.Count - 1, shift);
-                return true;
-            }
-
-            default:
-            {
-                return false;
-            }
-        }
-    }
-
-    /// <summary>Moves the current cell with the keyboard.</summary>
-    /// <param name="key">Pressed key.</param>
-    /// <param name="extend">Whether to extend the selection.</param>
-    /// <returns>Whether the key was used.</returns>
-    private bool Move(Key key, bool extend)
-    {
-        if (key is Key.Enter)
-        {
-            OpenCell();
-            return true;
-        }
-
-        var page = Math.Max(1, (int)(Viewport.Height / RowHeight) - 1);
-        (int Rows, int Columns)? step = key switch
-        {
-            Key.Up => (-1, 0),
-            Key.Down => (1, 0),
-            Key.Left => (0, -1),
-            Key.Right => (0, 1),
-            Key.PageUp => (-page, 0),
-            Key.PageDown => (page, 0),
-            Key.Home => (0, -_columns.Count),
-            Key.End => (0, _columns.Count),
-            _ => null,
-        };
-        if (step is not { } move)
-        {
-            return false;
-        }
-
-        Select(_range.Row + move.Rows, _range.Column + move.Columns, extend);
-        return true;
-    }
-
-    /// <summary>Selects a cell and scrolls it into view.</summary>
-    /// <param name="row">Requested row.</param>
-    /// <param name="column">Requested column.</param>
-    /// <param name="extend">Whether to extend the selection.</param>
-    private void Select(int row, int column, bool extend)
-    {
-        if (_rows == 0)
-        {
-            return;
-        }
-
-        _range = _range.MoveTo(Math.Clamp(row, 0, _rows - 1), Math.Clamp(column, 0, _columns.Count - 1), extend);
         var top = _range.Row * RowHeight;
-        var left = _columns.Left(_range.Column);
-        Offset = new(
-            Reveal(_offset.X, left, _columns.Width(_range.Column), Viewport.Width),
-            Reveal(_offset.Y, top, RowHeight, Viewport.Height));
-        InvalidateVisual();
-
-        static double Reveal(double offset, double start, double length, double view) =>
-            start < offset || length > view ? start : Math.Max(offset, start + length - view);
+        var wasVisible = top < _offset.Y + height && top + RowHeight > _offset.Y;
+        return wasVisible && Viewport.Height < height ? _offset.WithY(Reveal(_offset.Y, top, RowHeight, Viewport.Height)) : _offset;
     }
 
-    /// <summary>Requests the full current value.</summary>
-    private void OpenCell()
+    /// <summary>Schedules one refresh for any number of changes.</summary>
+    /// <param name="first">First changed row, or <see cref="IRowSource.Everything"/>.</param>
+    private void OnSourceChanged(int first)
     {
-        if (_buffer is { } buffer && _range.Row < _rows)
+        if (first == IRowSource.Everything)
         {
-            Opened.OnNext((buffer.Columns.Current[_range.Column], buffer.Cell(_range.Row, _range.Column)));
+            Volatile.Write(ref _replaced, 1);
+        }
+
+        if (Interlocked.Exchange(ref _refreshing, 1) == 0)
+        {
+            Dispatcher.UIThread.Post(ShowChanges);
         }
     }
 
-    /// <summary>Finds a cell.</summary>
-    /// <param name="point">Pointer position.</param>
-    /// <returns>The nearest row and column.</returns>
-    private (int Row, int Column) CellAt(Point point) =>
-        ((int)Math.Floor((point.Y - HeaderHeight + _offset.Y) / RowHeight), _columns.At(point.X - Gutter + _offset.X));
-
-    /// <summary>Finds a column divider.</summary>
-    /// <param name="point">Pointer position in the header.</param>
-    /// <returns>The column left of the divider, or -1.</returns>
-    private int GripAt(Point point)
+    /// <summary>Displays changed rows.</summary>
+    private void ShowChanges()
     {
-        var column = _columns.At(point.X - Gutter + _offset.X - GripWidth);
-        return column < _columns.Count && Math.Abs(_columns.Left(column) + _columns.Width(column) + Gutter - _offset.X - point.X) <= GripWidth ? column : -1;
-    }
-
-    /// <summary>Selects a column width from its name and first values.</summary>
-    /// <param name="buffer">Rows.</param>
-    /// <param name="name">Column name.</param>
-    /// <param name="column">Column.</param>
-    /// <returns>The width.</returns>
-    private double Measure(ResultBuffer buffer, string name, int column)
-    {
-        var header = Layout(name, null, double.PositiveInfinity);
-        header.SetFontWeight(FontWeight.SemiBold);
-        var width = header.Width;
-        for (var row = 0; row < Math.Min(_rows, MeasuredRows); row++)
+        Volatile.Write(ref _refreshing, 0);
+        if (_source is not { } source)
         {
-            width = Math.Max(width, Layout(CellText.Preview(buffer.Cell(row, column)), null, double.PositiveInfinity).Width);
+            return;
         }
 
-        return Math.Ceiling(Math.Clamp(width + TotalPadding + 1, GridColumns.Minimum, MaximumWidth));
-    }
-
-    /// <summary>Draws one row and its number.</summary>
-    /// <param name="context">Destination.</param>
-    /// <param name="buffer">Rows.</param>
-    /// <param name="row">Row.</param>
-    /// <param name="firstColumn">First visible column.</param>
-    /// <param name="lastColumn">Last visible column.</param>
-    private void DrawRow(DrawingContext context, ResultBuffer buffer, int row, int firstColumn, int lastColumn)
-    {
-        var top = HeaderHeight + (row * RowHeight) - _offset.Y;
-        if ((row & 1) != 0)
+        if (Interlocked.Exchange(ref _replaced, 0) != 0)
         {
-            context.FillRectangle(Stripe ?? Brushes.Transparent, new(0, top, Bounds.Width, RowHeight));
-        }
-
-        var cells = new Rect(Gutter, HeaderHeight, Viewport.Width, Viewport.Height);
-        using (context.PushClip(cells))
-        {
-            for (var column = firstColumn; column <= lastColumn; column++)
+            Painter.Clear();
+            if (!_names.AsSpan().SequenceEqual(source.Columns.Current))
             {
-                DrawCell(context, buffer, row, column, new(Gutter + _columns.Left(column) - _offset.X, top, _columns.Width(column), RowHeight));
+                ResetLayout();
             }
         }
 
-        var number = Layout((row + 1).ToString(CultureInfo.InvariantCulture), Muted, double.PositiveInfinity);
-        context.DrawText(number, new(Gutter - CellPadding - number.Width, top + ((RowHeight - number.Height) * Half)));
+        Update();
+        Selected.OnNext(_range);
     }
 
-    /// <summary>Draws one cell.</summary>
-    /// <param name="context">Destination.</param>
-    /// <param name="buffer">Rows.</param>
-    /// <param name="row">Row.</param>
-    /// <param name="column">Column.</param>
-    /// <param name="area">Cell area.</param>
-    private void DrawCell(DrawingContext context, ResultBuffer buffer, int row, int column, in Rect area)
+    /// <summary>Measures the text again with another size. The order and visibility of the columns stay.</summary>
+    private void ApplyTextSize()
     {
-        if (_range.Contains(row, column))
-        {
-            context.FillRectangle(Selection ?? Brushes.Transparent, area);
-        }
-
-        var value = buffer.Cell(row, column);
-        var text = CachedText(row, column, value, area.Width - TotalPadding);
-
-        var left = CellText.IsNumeric(value) ? area.Right - CellPadding - text.Width : area.X + CellPadding;
-        context.DrawText(text, new(left, area.Y + ((RowHeight - text.Height) * Half)));
-        context.FillRectangle(Line ?? Brushes.Transparent, new(area.Right - 1, area.Y, 1, RowHeight));
-        if (IsFocused && row == _range.Row && column == _range.Column)
-        {
-            context.DrawRectangle(new Pen(Accent, FocusWidth), area.Deflate(1));
-        }
+        CloseEditor();
+        Painter.Dispose();
+        _columns.Measure(column => Math.Clamp(NameWidth(column), GridColumns.Minimum, MaximumWidth));
+        Update();
     }
 
-    /// <summary>Formats a cell once while it stays visible.</summary>
-    /// <param name="row">Row.</param>
-    /// <param name="column">Column.</param>
-    /// <param name="value">Stored value.</param>
-    /// <param name="width">Text width.</param>
-    /// <returns>Formatted text.</returns>
-    private FormattedText CachedText(int row, int column, object? value, double width)
+    /// <summary>Forgets every column.</summary>
+    private void ResetLayout()
     {
-        ref var text = ref CollectionsMarshal.GetValueRefOrAddDefault(_texts, (row, column), out _);
-        return text ??= value is null ? Layout(NullText, Muted, width) : Layout(CellText.Preview(value), Text, width);
+        _columns.Clear();
+        _names = [];
     }
 
-    /// <summary>Draws the column names over the scrolled rows.</summary>
-    /// <param name="context">Destination.</param>
-    /// <param name="names">Column names.</param>
-    /// <param name="firstColumn">First visible column.</param>
-    /// <param name="lastColumn">Last visible column.</param>
-    private void DrawHeader(DrawingContext context, string[] names, int firstColumn, int lastColumn)
+    /// <summary>Limits a scroll position to the extent.</summary>
+    /// <param name="offset">Requested position.</param>
+    /// <returns>Reachable position.</returns>
+    private Vector Limit(Vector offset) => new(
+        Math.Clamp(offset.X, 0, Math.Max(0, Extent.Width - Viewport.Width)),
+        Math.Clamp(offset.Y, 0, Math.Max(0, Extent.Height - Viewport.Height)));
+
+    /// <summary>Draws the grid again and tells scroll bars about its position.</summary>
+    private void Refresh()
     {
-        context.FillRectangle(Header ?? Brushes.Transparent, new(0, 0, Bounds.Width, HeaderHeight));
-        context.FillRectangle(Line ?? Brushes.Transparent, new(0, HeaderHeight - 1, Bounds.Width, 1));
-        context.FillRectangle(Line ?? Brushes.Transparent, new(Gutter - 1, 0, 1, Bounds.Height));
-        var area = new Rect(Gutter, 0, Viewport.Width, HeaderHeight);
-        using var clip = context.PushClip(area);
-        for (var column = firstColumn; column <= lastColumn; column++)
+        // A closed view can still be resized until the window removes it.
+        if (Scrolled.IsDisposed)
         {
-            var left = Gutter + _columns.Left(column) - _offset.X;
-            var text = Layout(names[column], Text, _columns.Width(column) - TotalPadding);
-            text.SetFontWeight(FontWeight.SemiBold);
-            context.DrawText(text, new(left + CellPadding, (HeaderHeight - text.Height) * Half));
-            context.FillRectangle(Line ?? Brushes.Transparent, new(left + _columns.Width(column) - 1, 0, 1, HeaderHeight));
+            return;
         }
+
+        Scrolled.OnNext(_offset);
+        InvalidateArrange();
+        InvalidateVisual();
     }
 }

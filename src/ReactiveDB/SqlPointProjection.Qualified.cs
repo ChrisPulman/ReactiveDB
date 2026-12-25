@@ -36,7 +36,7 @@ internal static partial class SqlPointProjection
 
         if (!QualifiedStatements.TryGetValue(sql, out var point))
         {
-            var match = Qualified.Match(sql);
+            var match = Qualified.Match(sql.TrimEnd());
             if (!match.Success)
             {
                 return null;

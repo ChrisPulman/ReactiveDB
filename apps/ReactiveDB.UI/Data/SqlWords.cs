@@ -6,10 +6,14 @@ namespace ReactiveDB.UI.Data;
 
 /// <summary>Enumerates unquoted words and separators in SQL, skipping comments and quoted text.</summary>
 /// <param name="sql">Source text.</param>
-internal ref struct SqlWords(ReadOnlySpan<char> sql)
+/// <param name="symbol">One more character reported as a token of its own, or a semicolon for none.</param>
+internal ref struct SqlWords(ReadOnlySpan<char> sql, char symbol = ';')
 {
     /// <summary>Source text.</summary>
     private readonly ReadOnlySpan<char> _sql = sql;
+
+    /// <summary>Additional separator.</summary>
+    private readonly char _symbol = symbol;
 
     /// <summary>Next unread position.</summary>
     private int _position;
@@ -36,7 +40,7 @@ internal ref struct SqlWords(ReadOnlySpan<char> sql)
                 return true;
             }
 
-            if (character is ';')
+            if (character is ';' || character == _symbol)
             {
                 Take(1);
                 return true;

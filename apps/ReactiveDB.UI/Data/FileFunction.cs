@@ -15,6 +15,12 @@ internal static class FileFunction
         ],
         StringComparer.OrdinalIgnoreCase).GetAlternateLookup<ReadOnlySpan<char>>();
 
+    /// <summary>Reports whether a word names a file function.</summary>
+    /// <param name="word">Word in a query.</param>
+    /// <returns>Whether it is one of them.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static bool Contains(ReadOnlySpan<char> word) => Names.Contains(word);
+
     /// <summary>Reports whether a query calls a file function.</summary>
     /// <param name="sql">Query text.</param>
     /// <returns>Whether file access is required.</returns>

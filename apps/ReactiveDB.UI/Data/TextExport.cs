@@ -2,42 +2,58 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Collections;
 using System.Runtime.CompilerServices;
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
+using ReactiveDB.UI.Data.Transfer;
 
 namespace ReactiveDB.UI.Data;
 
-/// <summary>Writes results as text without inferring a schema.</summary>
+/// <summary>Writes rows as delimited text and JSON.</summary>
 internal static class TextExport
 {
     /// <summary>Bytes buffered before the JSON writer flushes.</summary>
     private const int FlushBytes = 32 * 1024;
 
-    /// <summary>Writes CSV with a header.</summary>
-    /// <param name="rows">Results.</param>
+    /// <summary>Encoding of text files.</summary>
+    private static readonly UTF8Encoding Utf8 = new(false);
+
+    /// <summary>Writes only the escapes that JSON needs.</summary>
+    private static readonly JsonWriterOptions Compact = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>Writes delimited text.</summary>
+    /// <param name="tables">One table.</param>
+    /// <param name="options">Options of the file.</param>
     /// <param name="stream">Destination.</param>
-    /// <param name="cancellationToken">Stops writing.</param>
-    /// <returns>Completion of writing.</returns>
-    internal static async Task CsvAsync(ResultSet rows, Stream stream, CancellationToken cancellationToken)
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>No remark.</returns>
+    internal static async Task<string?> CsvAsync(IReadOnlyList<TransferRows> tables, ExportOptions options, Stream stream, CancellationToken cancellationToken)
     {
-        await using var writer = new StreamWriter(stream, new UTF8Encoding(false), -1, true);
-        _ = await Csv.WriteAsync(CsvRowsAsync(rows, cancellationToken), writer, cancellationToken).ConfigureAwait(false);
+        var writer = new StreamWriter(stream, Utf8, FlushBytes, true);
+        await using var closing = writer.ConfigureAwait(false);
+        var format = new CsvOptions(options.Delimiter, '"', options.NullText);
+        _ = await Csv.WriteAsync(FieldsAsync(tables[0], options, cancellationToken), writer, format, cancellationToken).ConfigureAwait(false);
+        return null;
     }
 
     /// <summary>Writes one JSON array.</summary>
-    /// <param name="rows">Results.</param>
+    /// <param name="tables">One table.</param>
+    /// <param name="options">Options of the file.</param>
     /// <param name="stream">Destination.</param>
-    /// <param name="cancellationToken">Stops writing.</param>
-    /// <returns>Completion of writing.</returns>
-    internal static async Task JsonAsync(ResultSet rows, Stream stream, CancellationToken cancellationToken)
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>No remark.</returns>
+    internal static async Task<string?> JsonAsync(IReadOnlyList<TransferRows> tables, ExportOptions options, Stream stream, CancellationToken cancellationToken)
     {
-        await using var writer = new Utf8JsonWriter(stream, new() { Indented = true });
+        var writer = new Utf8JsonWriter(stream, Compact with { Indented = options.IsIndented });
+        await using var closing = writer.ConfigureAwait(false);
+        var names = tables[0].Names;
         writer.WriteStartArray();
-        await foreach (var row in rows.Rows.ConfigureAwait(false))
+        await foreach (var row in tables[0].ReadAsync(cancellationToken).ConfigureAwait(false))
         {
-            WriteRow(writer, rows.Columns.Current, row);
+            WriteRow(writer, names, row);
             if (writer.BytesPending >= FlushBytes)
             {
                 await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
@@ -46,21 +62,26 @@ internal static class TextExport
 
         writer.WriteEndArray();
         await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
+        return null;
     }
 
     /// <summary>Writes one JSON object on each line.</summary>
-    /// <param name="rows">Results.</param>
+    /// <param name="tables">One table.</param>
+    /// <param name="options">Options of the file, none of which apply.</param>
     /// <param name="stream">Destination.</param>
-    /// <param name="cancellationToken">Stops writing.</param>
-    /// <returns>Completion of writing.</returns>
-    internal static async Task JsonLinesAsync(ResultSet rows, Stream stream, CancellationToken cancellationToken)
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>No remark.</returns>
+    internal static async Task<string?> JsonLinesAsync(IReadOnlyList<TransferRows> tables, ExportOptions options, Stream stream, CancellationToken cancellationToken)
     {
-        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
-        await using var writer = new Utf8JsonWriter(buffer);
-        await foreach (var row in rows.Rows.ConfigureAwait(false))
+        _ = options;
+        var buffer = new ArrayBufferWriter<byte>();
+        var writer = new Utf8JsonWriter(buffer, Compact);
+        await using var closing = writer.ConfigureAwait(false);
+        var names = tables[0].Names;
+        await foreach (var row in tables[0].ReadAsync(cancellationToken).ConfigureAwait(false))
         {
             writer.Reset();
-            WriteRow(writer, rows.Columns.Current, row);
+            WriteRow(writer, names, row);
             await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
             buffer.GetSpan(1)[0] = (byte)'\n';
             buffer.Advance(1);
@@ -74,49 +95,14 @@ internal static class TextExport
         }
 
         await stream.WriteAsync(buffer.WrittenMemory, cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <summary>Formats CSV fields. The first row names the columns.</summary>
-    /// <param name="rows">Results.</param>
-    /// <param name="cancellationToken">Stops enumeration.</param>
-    /// <returns>Text fields.</returns>
-    /// <exception cref="FormatException">A later row introduces another column.</exception>
-    private static async IAsyncEnumerable<string?[]> CsvRowsAsync(ResultSet rows, [EnumeratorCancellation] CancellationToken cancellationToken)
-    {
-        string[]? header = null;
-        await foreach (var row in rows.Rows.WithCancellation(cancellationToken).ConfigureAwait(false))
-        {
-            if (header is null)
-            {
-                header = rows.Columns.Current;
-                yield return header;
-            }
-
-            if (row.Length > header.Length)
-            {
-                throw new FormatException("A later row introduces another column. Select the columns by name, or export JSON.");
-            }
-
-            var fields = new string?[header.Length];
-            for (var index = 0; index < row.Length; index++)
-            {
-                fields[index] = row[index] is null ? null : CellText.Format(row[index]);
-            }
-
-            yield return fields;
-        }
-
-        if (header is null && rows.Columns.Current is { Length: > 0 } names)
-        {
-            yield return names;
-        }
+        return null;
     }
 
     /// <summary>Writes one object.</summary>
-    /// <param name="writer">Destination.</param>
+    /// <param name="writer">JSON writer.</param>
     /// <param name="names">Column names.</param>
-    /// <param name="row">Values.</param>
-    private static void WriteRow(Utf8JsonWriter writer, string[] names, object?[] row)
+    /// <param name="row">Column values.</param>
+    internal static void WriteRow(Utf8JsonWriter writer, string[] names, object?[] row)
     {
         writer.WriteStartObject();
         for (var index = 0; index < row.Length; index++)
@@ -126,6 +112,31 @@ internal static class TextExport
         }
 
         writer.WriteEndObject();
+    }
+
+    /// <summary>Formats fields. The first line names the columns when this is wanted.</summary>
+    /// <param name="rows">Rows.</param>
+    /// <param name="options">Options of the file.</param>
+    /// <param name="cancellationToken">Stops the work.</param>
+    /// <returns>Fields.</returns>
+    private static async IAsyncEnumerable<string?[]> FieldsAsync(TransferRows rows, ExportOptions options, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        if (options.HasHeader && rows.Columns.Count != 0)
+        {
+            yield return rows.Names;
+        }
+
+        var cells = new TextCells(options);
+        await foreach (var row in rows.ReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            var fields = new string?[row.Length];
+            for (var index = 0; index < fields.Length; index++)
+            {
+                fields[index] = row[index] is { } value ? cells.Format(value) : null;
+            }
+
+            yield return fields;
+        }
     }
 
     /// <summary>Writes one value, preserving JSON types.</summary>
@@ -155,11 +166,17 @@ internal static class TextExport
 
             case byte[] bytes:
             {
-                writer.WriteBase64StringValue(bytes);
+                writer.WriteStringValue(TextCells.Plain(bytes));
                 break;
             }
 
             case IEnumerable<KeyValuePair<string, object?>> map:
+            {
+                WriteMap(writer, map);
+                break;
+            }
+
+            case IEnumerable<KeyValuePair<object, object?>> map:
             {
                 WriteMap(writer, map);
                 break;
@@ -186,14 +203,15 @@ internal static class TextExport
     }
 
     /// <summary>Writes nested fields.</summary>
+    /// <typeparam name="TKey">Key type.</typeparam>
     /// <param name="writer">Destination.</param>
     /// <param name="map">Fields.</param>
-    private static void WriteMap(Utf8JsonWriter writer, IEnumerable<KeyValuePair<string, object?>> map)
+    private static void WriteMap<TKey>(Utf8JsonWriter writer, IEnumerable<KeyValuePair<TKey, object?>> map)
     {
         writer.WriteStartObject();
         foreach (var (name, item) in map)
         {
-            writer.WritePropertyName(name);
+            writer.WritePropertyName(CellText.Format(name));
             WriteValue(writer, item);
         }
 
@@ -205,7 +223,7 @@ internal static class TextExport
     /// <param name="value">Scalar.</param>
     private static void WriteScalar(Utf8JsonWriter writer, object value)
     {
-        var text = CellText.Format(value);
+        var text = TextCells.Plain(value);
         if (CellText.IsNumeric(value) && char.IsAsciiDigit(text[^1]) && !text.Contains('/', StringComparison.Ordinal))
         {
             writer.WriteRawValue(text);

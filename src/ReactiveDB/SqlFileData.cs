@@ -12,6 +12,9 @@ namespace ReactiveDB;
 /// <param name="Rows">Rows in input file order.</param>
 internal sealed record SqlFileData(string[] Names, string?[] Types, IAsyncEnumerable<object?[]> Rows) : ISqlSource
 {
+    /// <summary>Gets the conversions of a completed JSON discovery, or null when the reader samples the input again.</summary>
+    internal Dictionary<string, JsonAutoColumn>? JsonColumns { get; init; }
+
     /// <inheritdoc/>
     public SqlResult Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
     {

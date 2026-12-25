@@ -239,6 +239,8 @@ static string CreateInformation(string number) => $"""
       <string>public.app-category.developer-tools</string>
       <key>NSHighResolutionCapable</key>
       <true/>
+      <key>NSLocalNetworkUsageDescription</key>
+      <string>ReactiveDB connects to database servers and shared databases in your network.</string>
       <key>NSPrincipalClass</key>
       <string>NSApplication</string>
     {DocumentTypes}

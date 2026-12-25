@@ -43,7 +43,7 @@ internal static class SqlSequenceQuery
             return null;
         }
 
-        var match = Scalar.Match(sql);
+        var match = Scalar.Match(sql.TrimEnd());
         if (!match.Success)
         {
             return null;

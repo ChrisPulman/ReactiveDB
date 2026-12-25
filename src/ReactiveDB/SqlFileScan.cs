@@ -20,9 +20,19 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
     /// <summary>Sequential input buffer size.</summary>
     private const int BufferSize = 4096;
 
+    /// <summary>Whether each line of a JSON input holds one record.</summary>
+    private readonly bool _isLineDelimited = function.StartsWith("read_ndjson", StringComparison.Ordinal);
+
     /// <summary>Gets a value indicating whether text compression is invalid for this reader.</summary>
     private bool InvalidCompression =>
         (options.Compression is not null || options.MaxDecodedBytes.HasValue) && function is "glob" or "read_parquet" or "parquet_scan";
+
+    /// <summary>Gets a value indicating whether an option that only CSV readers know was supplied to another reader.</summary>
+    private bool InvalidCsvOptions => options.HasCsvOptions && function is not ("read_csv" or "read_csv_auto");
+
+    /// <summary>Gets a value indicating whether a sample size was supplied to a reader that does not infer types from text.</summary>
+    private bool InvalidSampleSize =>
+        options.HasSampleSize && function is not ("read_csv" or "read_csv_auto" or "read_json" or "read_json_auto" or "read_ndjson" or "read_ndjson_auto");
 
     /// <summary>Resolves, samples and unifies files without retaining open handles.</summary>
     /// <param name="token">Query cancellation.</param>
@@ -62,7 +72,7 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
             throw new FormatException("Text compression requires a CSV or JSON reader.");
         }
 
-        if (options.HasCsvOptions && function is not ("read_csv" or "read_csv_auto"))
+        if (InvalidCsvOptions || InvalidSampleSize)
         {
             throw new FormatException("CSV reader options require a CSV source.");
         }
@@ -159,11 +169,11 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
         }
     }
 
-    /// <summary>Revalidates the grant on every open.</summary>
+    /// <summary>Revalidates the grant on every open. A program that has the file open for writing, such as a spreadsheet, does not prevent reading.</summary>
     /// <param name="path">Canonical file name.</param>
     /// <returns>Read-only sequential stream.</returns>
     private FileStream Open(string path) =>
-        new(files.ResolveLocal(path), FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        new(files.ResolveLocal(path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
 
     /// <summary>Opens an optional outer decoder for a text file.</summary>
     /// <param name="stream">Granted source.</param>
@@ -192,8 +202,9 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
             schemaOnly ? null : limits.CsvRejected,
             !schemaOnly && limits.CsvRejected is not null ? Relative(path) : null),
         "read_parquet" or "parquet_scan" => SqlFileParquet.ReadAsync(stream, token, sql, limits.ParquetScan),
-        "read_json_objects" or "read_ndjson_objects" => ValueTask.FromResult(SqlFileObjects.Read(stream, function == "read_ndjson_objects", token)),
-        _ => SqlFileJson.ReadAsync(stream, token, schemaOnly, function.StartsWith("read_ndjson", StringComparison.Ordinal)),
+        "read_json_objects" or "read_ndjson_objects" => ValueTask.FromResult(SqlFileObjects.Read(stream, _isLineDelimited, token)),
+        _ when schemaOnly && options.HasSampleSize => SqlFileJson.DiscoverAsync(stream, options.SampleSize, _isLineDelimited, token),
+        _ => SqlFileJson.ReadAsync(stream, token, schemaOnly, _isLineDelimited),
     };
 
     /// <summary>Validates the discovered layout before yielding any records from a reopened file.</summary>
@@ -207,7 +218,9 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
     {
         await using var stream = Open(path);
         await using var decoder = OpenDecoder(stream, path);
-        var data = await DecodeAsync(decoder ?? stream, false, path, token, decoder is null ? null : schema.Types, sql).ConfigureAwait(false);
+        var data = schema.JsonColumns is { } columns
+            ? schema with { Rows = SqlFileJson.Replay(decoder ?? stream, columns, _isLineDelimited, token) }
+            : await DecodeAsync(decoder ?? stream, false, path, token, decoder is null ? null : schema.Types, sql).ConfigureAwait(false);
         await using var rows = data.Rows.GetAsyncEnumerator(token);
         if (!SameLayout(schema, data))
         {

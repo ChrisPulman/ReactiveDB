@@ -5,10 +5,10 @@
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Controls.Shapes;
 using Avalonia.Layout;
 using Avalonia.Markup.Xaml.MarkupExtensions;
 using Avalonia.Media;
+using ReactiveDB.UI.Shell;
 
 namespace ReactiveDB.UI.Views;
 
@@ -18,14 +18,20 @@ internal static class Build
     /// <summary>Space between related controls.</summary>
     internal const double Gap = 6;
 
+    /// <summary>Heading level of a section below the title of a dialog or page.</summary>
+    internal const int SectionLevel = 2;
+
     /// <summary>Space between a label and its control.</summary>
     private const double LabelGap = 3;
 
     /// <summary>Width and height of small icons.</summary>
-    private const double IconSize = 14;
+    private const double IconSize = 16;
 
     /// <summary>Gets the font used for SQL and values.</summary>
     internal static FontFamily Monospace { get; } = new("Cascadia Code, JetBrains Mono, Consolas, Menlo, DejaVu Sans Mono, Liberation Mono, monospace");
+
+    /// <summary>Gets the font settings that show SQL as it is written, because some fonts draw two characters such as &gt;= as one symbol.</summary>
+    internal static FontFeatureCollection Exact { get; } = FontFeatureCollection.Parse("-liga, -calt");
 
     /// <summary>Binds a brush that changes with the theme.</summary>
     /// <typeparam name="T">Control type.</typeparam>
@@ -50,14 +56,24 @@ internal static class Build
         TextBlock.ForegroundProperty,
         key);
 
+    /// <summary>Creates text that wraps instead of being cut off.</summary>
+    /// <param name="text">Content.</param>
+    /// <param name="key">Palette key.</param>
+    /// <returns>The text block.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static TextBlock Text(string text, string key = Palette.Text) => Paint(
+        new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap },
+        TextBlock.ForegroundProperty,
+        key);
+
     /// <summary>Creates an icon.</summary>
     /// <param name="geometry">Shape.</param>
     /// <param name="key">Palette key.</param>
     /// <returns>The icon.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static Avalonia.Controls.Shapes.Path Icon(Geometry geometry, string key = Palette.Text) => Paint(
-        new Avalonia.Controls.Shapes.Path { Data = geometry, Width = IconSize, Height = IconSize, Stretch = Stretch.Uniform, VerticalAlignment = VerticalAlignment.Center },
-        Shape.FillProperty,
+    internal static Glyph Icon(Geometry geometry, string key = Palette.Text) => Paint(
+        new Glyph(geometry) { Width = IconSize, Height = IconSize, VerticalAlignment = VerticalAlignment.Center },
+        Glyph.FillProperty,
         key);
 
     /// <summary>Creates a text button.</summary>
@@ -68,10 +84,22 @@ internal static class Build
     internal static Button Action(string text, string tip, Action click)
     {
         var button = new Button { Content = text, VerticalAlignment = VerticalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center };
-        ToolTip.SetTip(button, tip);
+        ToolTip.SetTip(button, Gestures.Local(tip));
         button.Click += (_, _) => click();
         return button;
     }
+
+    /// <summary>Writes a text with a name for a button, a check box or a menu, where one underscore marks an access key and is not shown.</summary>
+    /// <param name="text">Text, such as "Delete order_lines".</param>
+    /// <returns>The text that shows every underscore.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static string Shown(string text) => text.Replace("_", "__", StringComparison.Ordinal);
+
+    /// <summary>Marks the button that a dialog or page is about.</summary>
+    /// <param name="button">Primary button.</param>
+    /// <param name="danger">Whether the action destroys something.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static void Emphasize(Button button, bool danger = false) => button.Classes.Add(danger ? AppStyles.Danger : AppStyles.Accent);
 
     /// <summary>Creates a borderless icon button with an accessible name.</summary>
     /// <param name="geometry">Shape.</param>
@@ -133,6 +161,20 @@ internal static class Build
         where T : Control
     {
         DockPanel.SetDock(control, dock);
+        return control;
+    }
+
+    /// <summary>Shows the tooltip above a control at the lower edge of the window, where it would otherwise cover the control.</summary>
+    /// <typeparam name="T">Control type.</typeparam>
+    /// <param name="control">Control.</param>
+    /// <returns>The same control.</returns>
+    internal static T TipAbove<T>(T control)
+        where T : Control
+    {
+        ToolTip.SetPlacement(control, PlacementMode.Top);
+
+        // The usual distance is meant for a tooltip below the pointer, and would move this one down over the control.
+        ToolTip.SetVerticalOffset(control, -Gap);
         return control;
     }
 

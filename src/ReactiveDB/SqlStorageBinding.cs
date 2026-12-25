@@ -26,7 +26,7 @@ internal static class SqlStorageBinding
     /// <exception cref="FormatException">The argument is not a valid object identifier.</exception>
     internal static ISqlSource Resolve(string name, bool detailed, Func<string, ISqlSource> resolve)
     {
-        var match = Identifier.Match(name);
+        var match = Identifier.Match(name.TrimEnd());
         if (!match.Success)
         {
             throw new FormatException("Expected one to three identifier components.");

@@ -2,34 +2,55 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using ReactiveDB.UI.Data.Transfer;
+
 namespace ReactiveDB.UI.Data;
 
 /// <summary>A file format that can store results.</summary>
 /// <param name="Name">Display name.</param>
 /// <param name="Extension">File extension including the period.</param>
-/// <param name="WriteAsync">Writes every row and leaves the stream open.</param>
-internal sealed record ExportFormat(string Name, string Extension, Func<ResultSet, Stream, CancellationToken, Task> WriteAsync)
+/// <param name="Settings">Options that the format uses.</param>
+/// <param name="WriteAsync">Writes rows to a stream and returns a remark for the user, or null.</param>
+internal sealed record ExportFormat(
+    string Name,
+    string Extension,
+    ExportSettings Settings,
+    Func<IReadOnlyList<TransferRows>, ExportOptions, Stream, CancellationToken, Task<string?>> WriteAsync)
 {
+    /// <summary>Options of delimited text.</summary>
+    private const ExportSettings Delimited =
+        ExportSettings.Delimiter | ExportSettings.Header | ExportSettings.NullText | ExportSettings.Culture | ExportSettings.Compression;
+
+    /// <summary>Gets comma-separated values.</summary>
+    internal static ExportFormat Csv { get; } = new("CSV", ".csv", Delimited, TextExport.CsvAsync);
+
     /// <summary>Gets the supported formats in display order.</summary>
     internal static IReadOnlyList<ExportFormat> All { get; } =
     [
-        new("CSV", ".csv", TextExport.CsvAsync),
-        new("JSON", ".json", TextExport.JsonAsync),
-        new("JSON Lines", ".jsonl", TextExport.JsonLinesAsync),
-        new("Excel workbook", ".xlsx", TypedExport.ExcelAsync),
-        new(nameof(Parquet), ".parquet", TypedExport.ParquetAsync),
-        new("Arrow", ".arrow", TypedExport.ArrowAsync),
-        new("Avro", ".avro", TypedExport.AvroAsync),
+        Csv,
+        new("Tab-separated text", ".tsv", Delimited & ~ExportSettings.Delimiter, static (rows, options, stream, token) =>
+            TextExport.CsvAsync(rows, options with { Delimiter = '\t' }, stream, token)),
+        new("Excel workbook", ".xlsx", ExportSettings.Header | ExportSettings.Table | ExportSettings.SeveralTables, ExcelExport.WriteAsync),
+        new("JSON", ".json", ExportSettings.Indentation | ExportSettings.Compression, TextExport.JsonAsync),
+        new("JSON Lines", ".jsonl", ExportSettings.Compression, TextExport.JsonLinesAsync),
+        new(nameof(Parquet), ".parquet", ExportSettings.Parquet | ExportSettings.Numbers, TypedExport.ParquetAsync),
+        new("ORC", ".orc", ExportSettings.Orc | ExportSettings.Numbers, TypedExport.OrcAsync),
+        new("Avro", ".avro", ExportSettings.Avro | ExportSettings.Numbers, TypedExport.AvroAsync),
+        new("Arrow", ".arrow", ExportSettings.Arrow | ExportSettings.Numbers, TypedExport.ArrowAsync),
+        new("SQL script", ".sql", ExportSettings.Script | ExportSettings.SeveralTables | ExportSettings.Compression, SqlExport.WriteAsync),
+        new("Markdown table", ".md", ExportSettings.NullText | ExportSettings.Culture, MarkupExport.MarkdownAsync),
+        new("Web page", ".html", ExportSettings.NullText | ExportSettings.Culture, MarkupExport.HtmlAsync),
     ];
 
-    /// <summary>Selects a format by file name.</summary>
-    /// <param name="path">Destination path.</param>
-    /// <returns>The format, or null.</returns>
+    /// <summary>Selects a format by file name, ignoring the extension of a compression.</summary>
+    /// <param name="path">File name.</param>
+    /// <returns>The matching format, or null.</returns>
     internal static ExportFormat? ForPath(string path)
     {
+        var extension = Files.FileCompression.DataExtension(path);
         foreach (var format in All)
         {
-            if (path.EndsWith(format.Extension, StringComparison.OrdinalIgnoreCase))
+            if (extension.Equals(format.Extension, StringComparison.OrdinalIgnoreCase))
             {
                 return format;
             }
@@ -38,28 +59,20 @@ internal sealed record ExportFormat(string Name, string Extension, Func<ResultSe
         return null;
     }
 
-    /// <summary>Writes a complete file before replacing the destination, so failures and cancellation keep the previous file.</summary>
-    /// <param name="rows">Lazy rows.</param>
+    /// <summary>Reports whether the format uses an option.</summary>
+    /// <param name="setting">Option.</param>
+    /// <returns>Whether it is used.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal bool Uses(ExportSettings setting) => (Settings & setting) != 0;
+
+    /// <summary>Writes a complete file with the usual options before replacing the destination, so failures and cancellation keep the previous file.</summary>
+    /// <param name="rows">Rows to write.</param>
     /// <param name="path">Destination path.</param>
-    /// <param name="cancellationToken">Stops the export.</param>
-    /// <returns>Completion of the export.</returns>
+    /// <param name="cancellationToken">Cancels the operation.</param>
+    /// <returns>Work that completes when the destination is replaced.</returns>
     internal async Task SaveAsync(ResultSet rows, string path, CancellationToken cancellationToken)
     {
-        const int bufferSize = 64 * 1024;
-        var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, bufferSize, FileOptions.Asynchronous))
-            {
-                await WriteAsync(rows, stream, cancellationToken).ConfigureAwait(false);
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporary, path, true);
-        }
-        finally
-        {
-            File.Delete(temporary);
-        }
+        var file = new ExportFile(path, [token => TransferSource.FromStreamAsync("results", rows, token)]);
+        _ = await ExportRun.SaveAsync(this, ExportOptions.Default, [file], true, new Progress<State.WorkProgress>(), cancellationToken).ConfigureAwait(false);
     }
 }

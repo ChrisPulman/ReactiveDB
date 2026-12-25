@@ -58,7 +58,15 @@ internal static partial class SqlTransferFiles
         foreach (var path in paths)
         {
             token.ThrowIfCancellationRequested();
-            await using var file = new FileStream(files.Resolve(path), FileMode.Open, FileAccess.Read, FileShare.Read, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+
+            // A program that has the file open for writing, such as a spreadsheet, does not prevent reading.
+            await using var file = new FileStream(
+                files.Resolve(path),
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                BufferSize,
+                FileOptions.Asynchronous | FileOptions.SequentialScan);
             await using var decoder = SqlTextCompression.Decode(file, path, SqlTextCompression.Resolve(path, options), options.MaxDecodedBytes);
             var stream = decoder ?? file;
             await using var source = options.Format switch
