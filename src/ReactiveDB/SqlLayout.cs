@@ -39,6 +39,15 @@ internal sealed class SqlLayout
     /// <param name="declaration">Column definitions and constraints.</param>
     /// <exception cref="FormatException">Missing columns or invalid key declaration.</exception>
     internal SqlLayout(string declaration)
+        : this(declaration, true)
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="SqlLayout"/> class.</summary>
+    /// <param name="declaration">Column definitions and constraints.</param>
+    /// <param name="bindGenerated">Whether macros and catalog types are available.</param>
+    /// <exception cref="FormatException">Repeated primary key.</exception>
+    internal SqlLayout(string declaration, bool bindGenerated)
     {
         using var schema = SqlStatementLimits.EnterSchema();
         Declaration = declaration;
@@ -70,7 +79,7 @@ internal sealed class SqlLayout
 
         References = references.ToArray();
         Columns = columns.ToArray();
-        _generation = columns.Exists(static column => column.GeneratedExpression is not null) ? SqlGeneration.Bind(Columns) : [];
+        _generation = bindGenerated && columns.Exists(static column => column.GeneratedExpression is not null) ? SqlGeneration.Bind(Columns) : [];
         foreach (var item in _generation)
         {
             GeneratedNames = GeneratedNames.Add(Columns[item.Position].Name);
@@ -124,6 +133,9 @@ internal sealed class SqlLayout
     /// <summary>Gets visible query accessors.</summary>
     internal OrderedDictionary<string, Func<SqlRecord, object?>> Selectors { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Gets unchecked accessors for columns that can hold a value whose codec is unavailable, or null without such columns.</summary>
+    internal Dictionary<string, Func<SqlRecord, object?>>? Stored { get; private set; }
+
     /// <summary>Gets missing-column defaults in SQL insert order.</summary>
     internal Dictionary<string, object?> Defaults { get; } = [];
 
@@ -147,7 +159,7 @@ internal sealed class SqlLayout
 
     /// <summary>Restricts physical indexes to columns with scalar key semantics.</summary>
     /// <param name="positions">Resolved key ordinals.</param>
-    /// <exception cref="FormatException">A key includes a list.</exception>
+    /// <exception cref="FormatException">A key includes a list or an extension type.</exception>
     internal void ValidateIndex(int[] positions)
     {
         foreach (var position in positions)
@@ -155,6 +167,11 @@ internal sealed class SqlLayout
             if (Columns[position].TypeName.EndsWith(']'))
             {
                 throw new FormatException("List columns cannot be indexed.");
+            }
+
+            if (Columns[position].Coded && !SqlExtensionTypes.Recovering)
+            {
+                throw new FormatException("Columns that use an extension type cannot be keys or index columns.");
             }
         }
     }
@@ -191,10 +208,11 @@ internal sealed class SqlLayout
     /// <param name="values">Owned storage in column order.</param>
     /// <param name="identity">Recovered identity of a keyless row.</param>
     /// <param name="csvRecord">Logical CSV record number, or zero outside COPY CSV.</param>
+    /// <param name="recovering">Whether the values come from a checkpoint or journal, where checks already passed.</param>
     /// <returns>Indexed record.</returns>
     /// <exception cref="FormatException">CSV conversion failed.</exception>
     /// <exception cref="InvalidOperationException">Null in a required column.</exception>
-    internal SqlRecord Build(object?[] values, long? identity, long csvRecord = 0)
+    internal SqlRecord Build(object?[] values, long? identity, long csvRecord = 0, bool recovering = false)
     {
         for (var index = 0; index < Columns.Length; index++)
         {
@@ -215,7 +233,15 @@ internal sealed class SqlLayout
             foreach (var (position, evaluate) in _generation)
             {
                 var column = Columns[position];
-                values[position] = column.ConvertValue(evaluate(input));
+                try
+                {
+                    values[position] = column.ConvertValue(evaluate(input));
+                }
+                catch (ExtensionCodecUnavailableException error) when (recovering || !column.Required)
+                {
+                    values[position] = SqlUnavailableValue.From(error);
+                }
+
                 ValidateNull(column, values[position]);
             }
         }
@@ -230,7 +256,7 @@ internal sealed class SqlLayout
         var record = new SqlRecord(key, values);
         if (_checks.Length != 0)
         {
-            Validate(record);
+            Validate(record, recovering);
         }
 
         return record;
@@ -373,6 +399,12 @@ internal sealed class SqlLayout
                 throw new FormatException($"Repeated column '{name}'.");
             }
 
+            if (Columns[index].Guarded)
+            {
+                Stored ??= CreateReaders();
+                Stored.Add(name, row => row.Values[offset]);
+            }
+
             Defaults.Add(name, Columns[index].DefaultValue);
         }
 
@@ -384,6 +416,13 @@ internal sealed class SqlLayout
 
         ValidateIndex(positions);
         return positions;
+
+        static Dictionary<string, Func<SqlRecord, object?>> CreateReaders() =>
+#if NET11_0_OR_GREATER
+            [with(StringComparer.OrdinalIgnoreCase)];
+#else
+            new(StringComparer.OrdinalIgnoreCase);
+#endif
     }
 
     /// <summary>Enforces nullability on the final converted value.</summary>
@@ -399,15 +438,28 @@ internal sealed class SqlLayout
 
     /// <summary>Evaluates the checks independently of the session time zone.</summary>
     /// <param name="record">Converted row.</param>
+    /// <param name="recovering">Whether to skip a check that needs an unavailable codec.</param>
     /// <exception cref="InvalidOperationException">The row violates a check.</exception>
-    private void Validate(SqlRecord record)
+    private void Validate(SqlRecord record, bool recovering)
     {
         using var schema = SqlStatementLimits.EnterSchema();
         foreach (var check in _checks)
         {
-            if (check(record) == false)
+            if (Test(check) == false)
             {
                 throw SqlDiagnostic.Constraint("Row violates a CHECK constraint.");
+            }
+        }
+
+        bool? Test(Func<SqlRecord, bool?> check)
+        {
+            try
+            {
+                return check(record);
+            }
+            catch (ExtensionCodecUnavailableException) when (recovering)
+            {
+                return null;
             }
         }
     }

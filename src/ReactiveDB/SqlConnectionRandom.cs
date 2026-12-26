@@ -25,8 +25,14 @@ internal sealed class SqlConnectionRandom
     /// <summary>Gets the statement limits without creating session settings.</summary>
     internal SqlStatementLimits? Limits => Volatile.Read(ref _session)?.Limits?.Begin();
 
+    /// <summary>Gets the extension types of the handle without creating settings.</summary>
+    internal SqlExtensionTypes? Types => Volatile.Read(ref _session)?.Limits?.Types;
+
     /// <summary>Gets the connection's search path without creating settings.</summary>
     internal string[] SearchPath => SqlSession.PathOf(Volatile.Read(ref _session));
+
+    /// <summary>Gets the enabled diagnostic store without initializing session state.</summary>
+    internal SqlDiagnosticLog? ActiveLog => Volatile.Read(ref _session)?.Log is { Settings.Enabled: true } log ? log : null;
 
     /// <summary>Binds an authenticated connection scalar.</summary>
     /// <typeparam name="T">Input type.</typeparam>

@@ -56,6 +56,9 @@ internal record struct SqlInferredType
     /// <summary>Logical precision of an observed extended timestamp.</summary>
     private SqlTemporalUnit? _temporalUnit;
 
+    /// <summary>Name of an observed extension type.</summary>
+    private string? _extension;
+
     /// <summary>Recursively inferred structure fields.</summary>
     private Dictionary<string, SqlInferredType>? _fields;
 
@@ -74,7 +77,7 @@ internal record struct SqlInferredType
     /// <summary>Identifies supported scalar constants without invoking deferred expressions.</summary>
     /// <param name="value">Non-null cell.</param>
     /// <returns>Whether the value has a scalar declaration.</returns>
-    internal static bool IsScalar(object value) => value is decimal or ExactDecimal or SqlExtendedTemporal or NanosecondTimestamp || Types.ContainsKey(value.GetType());
+    internal static bool IsScalar(object value) => value is decimal or ExactDecimal or ExtensionValue or SqlExtendedTemporal or NanosecondTimestamp || Types.ContainsKey(value.GetType());
 
     /// <summary>Widens integral inputs and decimals without narrowing a later row.</summary>
     /// <param name="prior">Existing type or null.</param>
@@ -180,6 +183,10 @@ internal record struct SqlInferredType
                 _ => "TIMESTAMP_NS",
             };
         }
+        else if (type == typeof(ExtensionValue))
+        {
+            scalar = _extension!;
+        }
         else if (!Types.TryGetValue(type, out scalar!))
         {
             throw new FormatException("Unsupported stored result type.");
@@ -264,6 +271,23 @@ internal record struct SqlInferredType
         {
             _scale = Math.Max(_scale, exact.Scale);
         }
+        else if (value is ExtensionValue extension)
+        {
+            ObserveExtension(extension.CodecName);
+        }
+    }
+
+    /// <summary>Retains the name of an extension type.</summary>
+    /// <param name="name">Newly observed type.</param>
+    /// <exception cref="FormatException">The values have different extension types.</exception>
+    private void ObserveExtension(string name)
+    {
+        if (_extension is not null && _extension != name)
+        {
+            throw new FormatException("Use an explicit CAST to unify incompatible extension types.");
+        }
+
+        _extension = name;
     }
 
     /// <summary>Retains the precision for timestamp values with a shared carrier.</summary>

@@ -87,7 +87,7 @@ internal sealed partial class SqlWriter<TKey, TRow>
             assignments = string.Join(", ", pairs);
         }
 
-        return Replacement(assignments, scope, target);
+        return Replacement(assignments, scope, target, static row => row);
     }
 
     /// <summary>Binds insert expressions once and supplies defaults for omitted fields.</summary>

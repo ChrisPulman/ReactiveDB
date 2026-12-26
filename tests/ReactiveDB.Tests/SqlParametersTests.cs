@@ -115,6 +115,7 @@ public class SqlParametersTests
     [Test]
     [Arguments("SELECT '")]
     [Arguments("SELECT /*")]
+    [Arguments("VALUES(?) /*")]
     [Arguments("SELECT ?;")]
     [Arguments("SELECT ?x")]
     [Arguments("SELECT x$1")]

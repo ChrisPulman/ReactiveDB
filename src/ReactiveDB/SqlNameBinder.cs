@@ -87,6 +87,7 @@ internal sealed partial class SqlNameBinder(string sql, SqlNameScope scope, SqlA
         }
 
         sql = SqlMacroExpander.Expand(SqlComments.Normalize(sql).TrimEnd(), scope.Definitions.Macros, scope.Definitions.TemporaryMacros, scope.Path);
+        sql = SqlQueryTable.Rewrite(sql);
         return new SqlNameBinder(sql, scope, route).Run();
     }
 

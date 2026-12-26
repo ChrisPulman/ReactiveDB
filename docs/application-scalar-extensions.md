@@ -36,7 +36,7 @@ await foreach (var row in database.Current.QuerySql(
 // Prints: 1, 42, 5, 6, 6
 ```
 
-`INSTALL business` records installation without exposing functions. `LOAD business` activates the selected bundle; repeated loads are idempotent. `information_schema.extensions` includes the application bundle and its installation/loading state. Selecting the same bundle in another database creates an independent activation scope. Registration is fixed at construction and is retained across that database's table snapshots. Each statement captures its visible services when it binds.
+`INSTALL business` records installation without exposing functions. `LOAD business` activates the selected bundle; repeated loads are idempotent. `information_schema.extensions` includes the application bundle and its installation/loading state. Selecting the same bundle in another database creates an independent activation scope. Registration is fixed at construction and is retained across that database's table snapshots. Each statement captures its visible services when it binds. A call to an `app_` function that no active extension provides fails with a `FormatException` that starts with `ExtensionNotBundled`.
 
 Names must start with `app_` followed by ASCII letters, digits or underscores. This namespace is reserved for application functions; built-in names cannot be replaced. Names are case-insensitive. Duplicate function names, including attempted overloads across bundles, and duplicate extension identities fail before activation. Extension identities follow the lowercase static extension identifier rules; versions are semantic versions. The built-in `spatial` identity remains reserved.
 
@@ -46,6 +46,6 @@ Typed factories use `ScalarNullHandling.Strict`. Any NULL argument skips the cal
 
 Callbacks run synchronously once per evaluated call that is not skipped by the null policy. They should be short and safe for concurrent queries. Captured state belongs to the caller and may be shared when a descriptor is reused. The span callback receives the statement cancellation token. Direct SQL queries also observe independent cancellation supplied during enumeration. Typed callbacks do not receive a token. The query pipeline checks cancellation, but cannot preempt a callback. Callback failures produce a sanitized `InvalidOperationException`, while cancellation is propagated.
 
-Application registration currently targets the in-memory `Database` constructor. It does not persist delegates, load assemblies, discover plugins, grant file access, or alter `DatabaseFile` configuration.
+Application registration currently targets the in-memory `Database` constructor. It does not persist delegates, load assemblies, discover plugins, grant file access, or alter `DatabaseFile` configuration. To store application types in a database file, use [extension codecs](ExtensionCodecs.md).
 
 The packaged consumer script `dotnet run --file scripts/TestPackageConsumer.cs -- net10.0` (or `net11.0`) copies `samples/Smoke`, restores the local package, publishes Native AOT and runs `ApplicationExtensionChecks` alongside the existing smoke checks. That consumer exercises actual SQL and verifies INSTALL visibility and isolation from unactivated or unregistered databases.

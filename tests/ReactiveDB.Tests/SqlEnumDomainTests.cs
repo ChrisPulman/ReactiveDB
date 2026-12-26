@@ -24,6 +24,8 @@ public sealed class SqlEnumDomainTests
         await Assert.That(value.Domain).IsEqualTo(domain);
         await Assert.That(value.Label).IsEqualTo("ok");
         await Assert.That(value.Code).IsEqualTo(1);
+        await Assert.That(value.ToString()).IsEqualTo("ok");
+        await Assert.That(domain.CreateValue(null).ToString()).IsEmpty();
         await Assert.That(domain.CreateValue(null).Label).IsNull();
         await Assert.That(domain.Range(domain.CreateValue(null), domain.CreateValue(null)).Count).IsEqualTo(labelCount);
         await Assert.That(domain.Range(value, value)[0]).IsEqualTo("ok");

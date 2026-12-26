@@ -18,7 +18,7 @@ internal sealed partial class SqlInformation
     /// <summary>Recognizes catalog function sources without rewriting quoted literals.</summary>
     private static readonly Regex NativeRelation = new(
         """'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|(?<prefix>\b(?:FROM|JOIN))\s+(?:reactivedb_"""
-        + @"(?<kind>tables|columns|schemas|views|constraints|indexes|dependencies|sequences|functions|prepared_statements|settings|variables|rejects|reject_scans|version|keywords|types|databases)|(?<pragma>pragma_(?:show_tables_expanded|show_tables|database_list|version|platform)))\s*\(\s*\)",
+        + @"(?<kind>tables|columns|schemas|views|constraints|indexes|dependencies|sequences|functions|prepared_statements|settings|logs|log_status|variables|rejects|reject_scans|version|keywords|types|databases)|(?<pragma>pragma_(?:show_tables_expanded|show_tables|database_list|version|platform)))\s*\(\s*\)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -41,9 +41,9 @@ internal sealed partial class SqlInformation
     /// <param name="entry">Captured entry.</param>
     /// <param name="layout">SQL layout.</param>
     /// <param name="fields">Column names.</param>
-    /// <param name="identity">Snapshot ordinal.</param>
+    /// <param name="identity">Durable table identity or snapshot-local relation identifier.</param>
     /// <returns>Table metadata.</returns>
-    private object?[] NativeTable(string name, ITableState entry, SqlLayout? layout, string[] fields, int identity)
+    private object?[] NativeTable(string name, ITableState entry, SqlLayout? layout, string[] fields, long identity)
     {
         var count = entry.RowCount;
 
@@ -54,7 +54,7 @@ internal sealed partial class SqlInformation
             layout?.CheckExpressions.Length, layout is null ? (entry as SqlView)?.Definition : $"CREATE TABLE {SqlSchemaNames.Display(name)} ({layout.Declaration})"];
     }
 
-    /// <summary>Enumerates metadata with shared snapshot ordinal object identifiers.</summary>
+    /// <summary>Enumerates metadata with shared catalog object identifiers.</summary>
     /// <param name="columns">Select columns.</param>
     /// <param name="requested">Optional exact table name.</param>
     /// <param name="token">Enumeration cancellation.</param>
@@ -89,10 +89,10 @@ internal sealed partial class SqlInformation
     /// <param name="entry">Captured entry.</param>
     /// <param name="layout">SQL layout.</param>
     /// <param name="fields">Column names.</param>
-    /// <param name="identity">Snapshot object ordinal.</param>
+    /// <param name="identity">Durable table identity or snapshot-local relation identifier.</param>
     /// <param name="token">Cancellation.</param>
     /// <returns>Column metadata.</returns>
-    private IEnumerable<object?[]> NativeColumns(string name, ITableState entry, SqlLayout? layout, string[] fields, int identity, CancellationToken token)
+    private IEnumerable<object?[]> NativeColumns(string name, ITableState entry, SqlLayout? layout, string[] fields, long identity, CancellationToken token)
     {
         var (schema, relation) = SqlSchemaNames.Split(name);
         var schemaId = SchemaId(schema);
@@ -101,10 +101,10 @@ internal sealed partial class SqlInformation
         {
             token.ThrowIfCancellationRequested();
             var column = layout?.Columns[index];
-            var type = SqlTypeInfo.Field(column, types, index);
+            var type = CatalogType(column, types, index);
             yield return [Catalog, 0, schema, schemaId, relation, identity, fields[index], index, null, false,
                 column?.DefaultLiteral, !(column?.Required == true || layout?.KeyColumns.Contains(fields[index]) == true),
-                type.Name, NativeTypeId(type.Name), null, type.Precision, type.Radix, type.Scale];
+                type.Name, CatalogTypeId(column, types, index, type), null, type.Precision, type.Radix, type.Scale];
         }
     }
 }

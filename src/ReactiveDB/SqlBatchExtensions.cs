@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using static ReactiveDB.SqlScriptSyntax;
+using Writer = System.Func<ReactiveDB.DatabaseTransaction, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask>;
 
 namespace ReactiveDB;
 
@@ -20,7 +21,7 @@ public static class SqlBatchExtensions
         public ValueTask<long> ExecuteBatchAsync(string sql, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(database);
-            return ExecuteAsync(database.WriteAsync, sql, cancellationToken);
+            return ExecuteAsync(database.WriteAsync, database.Current.Definitions, sql, cancellationToken);
         }
     }
 
@@ -35,16 +36,17 @@ public static class SqlBatchExtensions
         public ValueTask<long> ExecuteBatchAsync(string sql, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(database);
-            return ExecuteAsync(database.WriteAsync, sql, cancellationToken);
+            return ExecuteAsync(database.WriteAsync, database.Current.Definitions, sql, cancellationToken);
         }
     }
 
     /// <summary>Stages the script and publishes only successful commits.</summary>
     /// <param name="write">The atomic writer.</param>
+    /// <param name="definitions">Script catalog.</param>
     /// <param name="sql">The script.</param>
     /// <param name="token">The cancellation token.</param>
     /// <returns>The affected count.</returns>
-    private static async ValueTask<long> ExecuteAsync(Func<Func<DatabaseTransaction, CancellationToken, ValueTask>, CancellationToken, ValueTask<long>> write, string sql, CancellationToken token)
+    private static async ValueTask<long> ExecuteAsync(Func<Writer, CancellationToken, ValueTask<long>> write, SqlDefinitions definitions, string sql, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(sql);
         token.ThrowIfCancellationRequested();
@@ -92,7 +94,7 @@ public static class SqlBatchExtensions
 
         try
         {
-            SqlScriptParser.ValidateBatch(statements, token, ref ordinal);
+            SqlScriptParser.ValidateBatch(statements, definitions, token, ref ordinal);
             _ = await write(StageAsync, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException exception) when (ReferenceEquals(exception, aborted))

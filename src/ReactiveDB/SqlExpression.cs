@@ -449,6 +449,11 @@ internal sealed partial class SqlExpression<T>(
             var convert = SqlCast.Resolve(symbol);
             var literal = SqlConstants.ConvertLiteral(_current);
             Advance();
+            if (convert.Target is SqlMissingType)
+            {
+                return new SqlCastReader<T>(new SqlLiteralReader<T>(literal).Read, convert, symbol, false).Read;
+            }
+
             var value = convert(literal!) ?? throw new FormatException($"Invalid literal for {symbol}.");
             return new SqlLiteralReader<T>(value).Read;
         }
@@ -718,10 +723,16 @@ internal sealed partial class SqlExpression<T>(
             return converted;
         }
 
-        return aggregate is not null && (IsReduction(name) || upper is "PERCENTILE_CONT" or "PERCENTILE_DISC")
+        return aggregate is not null && (IsReduction(name) || IsGroupCall(upper))
             ? aggregate(ReadReduction(upper), ReadFilter())
             : ReadOrdinary(upper);
     }
+
+    /// <summary>Recognizes ordered sets and registered reductions.</summary>
+    /// <param name="name">Normalized function name.</param>
+    /// <returns>Whether to delegate to the group binder.</returns>
+    private bool IsGroupCall(string name) => name is "PERCENTILE_CONT" or "PERCENTILE_DISC"
+        || SqlStatementBindings.Capture(columns)?.Aggregates.ContainsKey(name) == true;
 
     /// <summary>Binds a name inspection without evaluating its operand.</summary>
     /// <returns>Constant VARCHAR reader.</returns>
@@ -850,6 +861,7 @@ internal sealed partial class SqlExpression<T>(
     /// <param name="name">Function identifier.</param>
     /// <param name="args">Argument readers.</param>
     /// <returns>Scalar expression.</returns>
+    /// <exception cref="FormatException">No active extension provides an extension function.</exception>
     private Func<T, object?> BindOrdinary(string name, List<Func<T, object?>> args)
     {
         const int pair = 2;
@@ -859,7 +871,13 @@ internal sealed partial class SqlExpression<T>(
             return SqlGetTypeMetadata.Binary(args[0], args[1], name, row => SqlBits.Binary(args[0](row), args[1](row), name), inspection: false);
         }
 
-        return SqlStatementBindings.Bind(name, args, columns) ?? SqlError.Bind(name, args) ?? (name == "AGE" && args.Count == 1 ? AgeToday(args[0]) : Function(name, args, columns));
+        if (SqlStatementBindings.Bind(name, args, columns) is { } service)
+        {
+            return service;
+        }
+
+        SqlStatementBindings.RequireExtension(name, columns);
+        return SqlError.Bind(name, args) ?? (name == "AGE" && args.Count == 1 ? AgeToday(args[0]) : Function(name, args, columns));
     }
 
     /// <summary>Computes age from the UTC date captured by the transaction clock.</summary>

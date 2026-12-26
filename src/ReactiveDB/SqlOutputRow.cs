@@ -19,10 +19,10 @@ internal sealed class SqlOutputRow(Dictionary<string, int> ordinals, object?[] v
     public IEnumerable<string> Keys => ordinals.Keys;
 
     /// <inheritdoc/>
-    public IEnumerable<object?> Values => values;
+    public IEnumerable<object?> Values => SqlUnavailableValue.RevealAll(values);
 
     /// <inheritdoc/>
-    public object? this[string key] => values[ordinals[key]];
+    public object? this[string key] => SqlUnavailableValue.Reveal(values[ordinals[key]]);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -32,7 +32,7 @@ internal sealed class SqlOutputRow(Dictionary<string, int> ordinals, object?[] v
     public bool TryGetValue(string key, out object? value)
     {
         var found = ordinals.TryGetValue(key, out var index);
-        value = found ? values[index] : null;
+        value = found ? SqlUnavailableValue.Reveal(values[index]) : null;
         return found;
     }
 
@@ -41,7 +41,7 @@ internal sealed class SqlOutputRow(Dictionary<string, int> ordinals, object?[] v
     {
         foreach (var (name, index) in ordinals)
         {
-            yield return new(name, values[index]);
+            yield return new(name, SqlUnavailableValue.Reveal(values[index]));
         }
     }
 

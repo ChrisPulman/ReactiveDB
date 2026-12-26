@@ -13,7 +13,8 @@ namespace ReactiveDB;
 /// <param name="readers">Field expressions.</param>
 /// <param name="read">Complete struct expression.</param>
 /// <param name="packed">Whether fields can be evaluated directly in constructor order.</param>
-internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object?>> readers, Func<T, object?> read, bool packed = false) : ISqlStruct
+/// <param name="namedType">Optional catalog declaration.</param>
+internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object?>> readers, Func<T, object?> read, bool packed = false, string? namedType = null) : ISqlStruct
 {
     /// <summary>Gets the conditional source for a field that is itself a struct.</summary>
     internal ChoiceField? Conditional => read.Target as ChoiceField;
@@ -126,7 +127,7 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
             bound.Add(readers[i].Target is ISqlStruct nested ? nested.Rebind(Field) : SqlDeclaredReader<Row>.Bind(Field, SqlCastReader<T>.TypeOf(readers[i].Target)));
         }
 
-        return new SqlStructReader<Row>(names, bound, readColumn).Read;
+        return new SqlStructReader<Row>(names, bound, readColumn, namedType: namedType).Read;
     }
 
     /// <summary>Combines direct construction with set conversion when field order is preserved.</summary>
@@ -136,7 +137,11 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
 
     /// <summary>Infers the named result type without evaluating field expressions.</summary>
     /// <returns>A declaration when all field types are known.</returns>
-    internal string? Declaration()
+    internal string? Declaration() => namedType ?? StructuralDeclaration();
+
+    /// <summary>Describes an anonymous record by its fields.</summary>
+    /// <returns>Field declaration or null for unknown fields.</returns>
+    internal string? StructuralDeclaration()
     {
         var fields = new string[names.Count];
         for (var index = 0; index < names.Count; index++)

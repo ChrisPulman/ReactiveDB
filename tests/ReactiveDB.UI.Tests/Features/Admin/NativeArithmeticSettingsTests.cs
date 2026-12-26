@@ -9,7 +9,7 @@ using ReactiveDB.UI.Shell;
 
 namespace ReactiveDB.UI.Tests.Features.Admin;
 
-/// <summary>Checks the choices and SQL used by the arithmetic settings form.</summary>
+/// <summary>Checks the choices and SQL used by the arithmetic and logging settings form.</summary>
 public sealed class NativeArithmeticSettingsTests
 {
     /// <summary>The displayed setting can be changed through its form and reset.</summary>
@@ -22,6 +22,11 @@ public sealed class NativeArithmeticSettingsTests
     [Arguments("ieee_floating_point_ops", "true", "false", "false")]
     [Arguments("integer_division", "false", "true", "true")]
     [Arguments("arithmetic_profile", "legacy", "v1", "'v1'")]
+    [Arguments("enable_logging", "false", "true", "true")]
+    [Arguments("logging_flush", "false", "true", "true")]
+    [Arguments("logging_level", "info", "debug", "'debug'")]
+    [Arguments("logging_storage", "memory", "stderr", "'stderr'")]
+    [Arguments("logging_component", "all", "query", "'query'")]
     public async Task ChoiceChangesAndResetsSetting(string name, string initial, string changed, string literal)
     {
         await using var session = SourceFactory.CreateMemory(1);

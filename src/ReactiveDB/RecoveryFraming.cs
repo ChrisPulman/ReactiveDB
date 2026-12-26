@@ -37,6 +37,18 @@ internal static class RecoveryFraming
     /// <summary>Journal carrying generated column declarations.</summary>
     internal const string DeclarationJournal = "ReactiveDB/WAL4";
 
+    /// <summary>Checkpoint carrying named type declarations.</summary>
+    internal const string TypeCheckpoint = "ReactiveDB/Checkpoint6";
+
+    /// <summary>Journal carrying named type declarations.</summary>
+    internal const string TypeJournal = "ReactiveDB/WAL5";
+
+    /// <summary>Checkpoint carrying durable SQL table identities.</summary>
+    internal const string ObjectCheckpoint = "ReactiveDB/Checkpoint7";
+
+    /// <summary>Journal carrying durable SQL table identities.</summary>
+    internal const string ObjectJournal = "ReactiveDB/WAL6";
+
     /// <summary>Prefix of versioned checkpoint tags.</summary>
     private const string CheckpointPrefix = "ReactiveDB/Checkpoint";
 
@@ -44,10 +56,10 @@ internal static class RecoveryFraming
     private const string JournalPrefix = "ReactiveDB/WAL";
 
     /// <summary>Newest readable checkpoint payload version. <c>ReactiveDB/1</c> is version 1.</summary>
-    private const int NewestCheckpoint = 5;
+    private const int NewestCheckpoint = 7;
 
     /// <summary>Newest readable journal payload version.</summary>
-    private const int NewestJournal = 4;
+    private const int NewestJournal = 6;
 
     /// <summary>Checks the header and each unique entry.</summary>
     /// <param name="root">Persisted root.</param>
@@ -64,6 +76,7 @@ internal static class RecoveryFraming
         var first = Header(root, journal, out var catalog);
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var sequences = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var types = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var index = 0;
         foreach (var entry in root.EnumerateArray())
         {
@@ -83,7 +96,12 @@ internal static class RecoveryFraming
             else if (SqlDefinitions.IsEntry(entry))
             {
                 Require(catalog);
+                ValidateTypeVersion(root[0], entry[0], journal);
                 Definition(entry);
+                if (entry[0].ValueEquals(SqlDefinitions.TypeEntry))
+                {
+                    Require(types.Add(entry[1].GetString()!));
+                }
             }
             else
             {
@@ -94,6 +112,16 @@ internal static class RecoveryFraming
 
         return first;
     }
+
+    /// <summary>Checks that named type entries use a supporting payload version.</summary>
+    /// <param name="tag">Payload format.</param>
+    /// <param name="kind">Catalog entry kind.</param>
+    /// <param name="journal">Whether the payload is a journal.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static void ValidateTypeVersion(JsonElement tag, JsonElement kind, bool journal) =>
+        Require(!kind.ValueEquals(SqlDefinitions.TypeEntry)
+            || tag.ValueEquals(journal ? TypeJournal : TypeCheckpoint)
+            || tag.ValueEquals(journal ? ObjectJournal : ObjectCheckpoint));
 
     /// <summary>Checks the format identifier and commit identifiers.</summary>
     /// <param name="root">Recovery root value.</param>
@@ -125,7 +153,9 @@ internal static class RecoveryFraming
     /// <returns>Whether the release is present.</returns>
     private static bool Zoned(JsonElement tag, bool journal) =>
         tag.ValueEquals(journal ? ZoneJournal : ZoneCheckpoint)
-        || tag.ValueEquals(journal ? DeclarationJournal : DeclarationCheckpoint);
+        || tag.ValueEquals(journal ? DeclarationJournal : DeclarationCheckpoint)
+        || tag.ValueEquals(journal ? TypeJournal : TypeCheckpoint)
+        || tag.ValueEquals(journal ? ObjectJournal : ObjectCheckpoint);
 
     /// <summary>Checks commit identifiers shared by all identity-bearing envelopes.</summary>
     /// <param name="root">Recovery payload.</param>
@@ -235,8 +265,19 @@ internal static class RecoveryFraming
     {
         const int removal = 2;
         const int addition = 3;
+        const int namedType = 4;
         var size = entry.GetArrayLength();
-        Require(size is removal or addition);
+        if (entry[0].ValueEquals(SqlDefinitions.TypeEntry) && size != removal)
+        {
+            Require(size == namedType);
+            Require(entry[3].ValueKind == JsonValueKind.String);
+            Identity(entry[2]);
+        }
+        else
+        {
+            Require(size is removal or addition);
+        }
+
         Require(!string.IsNullOrWhiteSpace(entry[1].ValueKind == JsonValueKind.String ? entry[1].GetString() : null));
         Require(size == removal || entry[removal].ValueKind == JsonValueKind.String);
     }

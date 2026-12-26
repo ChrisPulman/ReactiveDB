@@ -83,6 +83,7 @@ internal sealed partial class SqlAggregate<T>
         order = InitializeBinder(order, names, queries, out _binder);
         var keys = ResolveKeys(group, names, columns, out _sets);
         var bindings = BindKeys(keys, columns);
+        SqlStatementBindings.Capture(columns)?.Map(bindings);
         queries?.Map(bindings);
         Dictionary<(string Arguments, string? Filter, bool Weighted), int>? pairs = null;
         var reductions = new Dictionary<(string Expression, string? Filter), Func<object?[], object?>>();
@@ -127,7 +128,13 @@ internal sealed partial class SqlAggregate<T>
 
             var item = _binder.Bind(expression, columns, filter) with { FilterSql = filter };
             var read = SqlPairedStats.Supports(item.Operation) ? BindStatistic(item, expression, filter, pairs ??= []) : BindScalar(item);
-            return reductions[(expression, filter)] = SqlDeclaredReader<object?[]>.Bind(SqlVariantAggregate.Wrap(expression, read), Declaration(expression, item));
+            var result = SqlDeclaredReader<object?[]>.Bind(SqlVariantAggregate.Wrap(expression, read), Declaration(expression, item));
+            if (item.Application is not { Function.Volatility: ScalarVolatility.Volatile })
+            {
+                reductions[(expression, filter)] = result;
+            }
+
+            return result;
         }
     }
 
@@ -247,11 +254,11 @@ internal sealed partial class SqlAggregate<T>
             return [];
         }
 
-        var aliases = group.Equals("ALL", StringComparison.OrdinalIgnoreCase) ? null : new SqlGroupAlias(names, columns.ContainsKey);
+        var aliases = new SqlGroupAlias(names, columns.ContainsKey);
         if (group.Contains('('))
         {
             var positions = new Dictionary<string, int>(names.Length, StringComparer.Ordinal);
-            var grouping = new SqlGrouping(positions, aliases!.Resolve);
+            var grouping = new SqlGrouping(positions, aliases.Resolve);
             sets = grouping.Expand(group);
             return grouping.Keys;
         }
@@ -262,16 +269,17 @@ internal sealed partial class SqlAggregate<T>
             var terms = SqlGrammar.Split(group);
             for (var index = 0; index < terms.Length; index++)
             {
-                terms[index] = aliases!.Resolve(terms[index]);
+                terms[index] = aliases.Resolve(terms[index]);
             }
 
             return [.. terms];
         }
 
+        var service = SqlStatementBindings.Capture(columns);
         var keys = new List<string>();
         foreach (var name in names)
         {
-            if (SqlGrammar.HasReduction(name))
+            if (SqlGrammar.HasReduction(name) || service?.CallsAggregate(name) == true)
             {
                 continue;
             }
@@ -578,9 +586,16 @@ internal sealed partial class SqlAggregate<T>
         for (var index = 0; index < _items.Count; index++)
         {
             var item = _items[index];
-            if (item.Filter is null || item.Filter(row) == true)
+            if (item.Accepts(row))
             {
-                states[index].Add(item, row, compare, budget.Inputs?[index]);
+                if (item.Application is { } application)
+                {
+                    states[index].Update(application, row, budget.Applications!);
+                }
+                else
+                {
+                    states[index].Add(item, row, compare, budget.Inputs?[index]);
+                }
             }
         }
 
@@ -622,7 +637,7 @@ internal sealed partial class SqlAggregate<T>
     }
 
     /// <summary>Tracks the active range of one window aggregate per enumeration.</summary>
-    internal record struct Window
+    internal partial record struct Window
     {
         /// <summary>Final JSON result wrapper.</summary>
         private readonly Func<object?, object?> _json;
@@ -782,7 +797,7 @@ internal sealed partial class SqlAggregate<T>
     }
 
     /// <summary>Resolves a reduction and records whether input scanning is necessary.</summary>
-    private struct Binder
+    private partial struct Binder
     {
         /// <summary>JSON array aggregate name.</summary>
         private const string JsonArrayOperation = "JSON_GROUP_ARRAY";
@@ -801,76 +816,6 @@ internal sealed partial class SqlAggregate<T>
 
         /// <summary>Gets a value indicating whether series shortcuts are unavailable.</summary>
         internal bool RequiresScan { get; private set; }
-
-        /// <summary>Resolves an aggregate call.</summary>
-        /// <param name="expression">Trimmed projection.</param>
-        /// <param name="columns">Source bindings.</param>
-        /// <param name="filter">Optional predicate local to this reduction.</param>
-        /// <returns>Validated expression.</returns>
-        /// <exception cref="FormatException">Unsupported projection.</exception>
-        internal Projection Bind(string expression, Dictionary<string, Func<T, object?>> columns, string? filter)
-        {
-            Func<T, bool?>? predicate = null;
-            if (filter is not null)
-            {
-                RequiresScan = true;
-                predicate = new SqlPredicate<T>(new SqlExpression<T>(filter, columns, true) { Outer = Outer }, SqlComparison.Values, false).Bind();
-            }
-
-            if (expression.Contains(") WITHIN GROUP (ORDER BY ", StringComparison.Ordinal) && SqlGrammar.OrderedCall.Match(expression) is { Success: true } ordered)
-            {
-                return BindOrderedSet(ordered, columns, predicate);
-            }
-
-            var match = SqlGrammar.AggregateCall.Match(expression);
-            if (!match.Success)
-            {
-                throw new FormatException("Expected an aggregate argument.");
-            }
-
-            var operation = CanonicalReduction(match.Groups["function"].Value.ToUpperInvariant());
-            var argument = match.Groups["argument"].Value;
-            ValidateQuantifier(match, argument);
-
-            var order = SqlGrammar.SplitOrdering(ref argument);
-            var distinct = match.Groups["distinct"].Success;
-            if (IsExtrema(operation, argument))
-            {
-                RequiresScan = true;
-                return BindArgExtrema(operation, argument, columns, distinct, predicate, order, Outer);
-            }
-
-            if (operation == "LTTB")
-            {
-                RequiresScan = true;
-                return BindLttb(argument, columns, distinct, predicate, order);
-            }
-
-            if (Paired(operation, argument))
-            {
-                RequiresScan = true;
-                return BindPair(operation, argument, columns, distinct, predicate, order, Outer);
-            }
-
-            if (Collection(operation))
-            {
-                RequiresScan = true;
-                return BindCollection(operation, argument, columns, distinct, predicate, order);
-            }
-
-            if (operation == SqlBitStringAggregate.Name)
-            {
-                RequiresScan = true;
-                var parts = SqlGrammar.Split(argument);
-                var bounds = SqlBitStringAggregate.Bind<T>(parts);
-                return new(operation, Argument(parts[0], columns), distinct, predicate, bounds);
-            }
-
-            var quantile = SqlQuantile.Bind(operation, ref argument);
-            var separator = Delimiter(operation, ref argument);
-            var item = BindValue(operation, argument, columns, distinct, predicate) with { Separator = separator, Quantile = quantile };
-            return BindOrdering(item, argument, order, columns);
-        }
 
         /// <summary>Resolves aliases for the arithmetic mean.</summary>
         /// <param name="operation">Uppercase reduction name.</param>

@@ -113,7 +113,7 @@ public static partial class Parquet
     private static (string Bound, string? Function) BindParquetSource(string sql)
     {
         string? function = null;
-        var normalized = SqlComments.Normalize(sql);
+        var normalized = SqlComments.Normalize(SqlSelectAliases.Normalize(sql, CancellationToken.None));
         var tokens = ParquetTokens.Matches(normalized);
         var sources = SqlStreamScope.Sources(normalized, tokens);
         var bound = new StringBuilder(normalized.Length);

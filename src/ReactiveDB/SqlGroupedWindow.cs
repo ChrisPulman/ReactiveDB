@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
 
 namespace ReactiveDB;
 
@@ -62,6 +63,55 @@ internal sealed class SqlGroupedWindow<T>
     /// <returns>Explicit collation, when present.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal SqlCollation? Collation(string name) => _window.Collation(name);
+
+    /// <summary>Chooses the bounded path for the completed groups.</summary>
+    /// <param name="volatileProjection">Whether the query contains volatile expressions.</param>
+    /// <returns>Physical window path.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal string SpillPath(bool volatileProjection) => _window.SpillPath(volatileProjection);
+
+    /// <summary>Finishes grouping into a charged buffer and then evaluates window partitions.</summary>
+    /// <param name="source">Original input.</param>
+    /// <param name="filter">Input predicate.</param>
+    /// <param name="path">Bound window path.</param>
+    /// <param name="page">Requested ordering, page and the caller's combined cancellation token.</param>
+    /// <returns>Completed window rows.</returns>
+    /// <exception cref="InvalidOperationException">Completed groups exceed the available byte limit.</exception>
+    internal async IAsyncEnumerable<Row> EvaluateSpilled(
+        IAsyncEnumerable<T> source,
+        Func<T, bool?>? filter,
+        string path,
+        (SqlOrder[] Order, int Offset, int Limit, bool WithTies, CancellationToken Token) page)
+    {
+        var token = page.Token;
+        var resources = SqlStatementLimits.Resources!;
+        var groups = new List<Dictionary<string, object?>>();
+        long reserved = 0;
+        void Keep(Dictionary<string, object?> row)
+        {
+            var charge = SqlSortEntryCodec.EstimateCharge(SqlSortEntryCodec.GetEncodedSize(new(0, [], row)));
+            if (!resources.TryReserve(charge))
+            {
+                throw new InvalidOperationException("Completed groups exceed the query_memory_bytes limit for windows.");
+            }
+
+            reserved += charge;
+            groups.Add(row);
+        }
+
+        try
+        {
+            _ = await _aggregate.ReduceAsync(source, filter, SqlComparison.Values, token, Keep).ConfigureAwait(false);
+            await foreach (var row in _window.EvaluateSpilled(groups.ToAsyncEnumerable(), null, path, page, true).ConfigureAwait(false))
+            {
+                yield return row;
+            }
+        }
+        finally
+        {
+            resources.Release(reserved);
+        }
+    }
 
     /// <summary>Finishes HAVING before evaluating window frames and QUALIFY.</summary>
     /// <param name="source">Original rows.</param>

@@ -21,7 +21,7 @@ internal static partial class SqlComments
     /// <summary>Maximum parameter occurrences per statement.</summary>
     internal const int MaximumParameters = 65_536;
 
-    /// <summary>Applies lexical budgets and strips validated numeric separators.</summary>
+    /// <summary>Applies lexical budgets and strips validated numeric separators, and makes select-list aliases explicit.</summary>
     /// <param name="sql">Original statement or batch.</param>
     /// <param name="token">Scan cancellation.</param>
     /// <returns>Text suitable for existing parsers.</returns>
@@ -30,7 +30,7 @@ internal static partial class SqlComments
         ArgumentNullException.ThrowIfNull(sql);
         if (sql.Length <= MaximumDepth && !sql.Contains('_'))
         {
-            return sql;
+            return SqlSelectAliases.Normalize(sql, CancellationToken.None);
         }
 
         StringBuilder? result = null;
@@ -69,7 +69,7 @@ internal static partial class SqlComments
             }
         }
 
-        return result is null ? sql : result.Append(sql.AsSpan(copied)).ToString();
+        return SqlSelectAliases.Normalize(result is null ? sql : result.Append(sql.AsSpan(copied)).ToString(), token);
     }
 
     /// <summary>Locates a binding or unexpected token in the original statement.</summary>
@@ -102,6 +102,47 @@ internal static partial class SqlComments
         }
 
         return category == SqlDiagnosticCategory.Syntax ? last : (first, last.Start + last.Length - first);
+    }
+
+    /// <summary>Enumerates nonempty statements without allocating individual token strings.</summary>
+    /// <param name="sql">Original text.</param>
+    /// <returns>Source spans and statement numbers.</returns>
+    internal static IEnumerable<(int Start, int Length, int Statement)> Source(string sql)
+    {
+        var ordinal = 0;
+        var first = true;
+        for (var i = 0; i < sql.Length;)
+        {
+            if (char.IsWhiteSpace(sql[i]))
+            {
+                i++;
+                continue;
+            }
+
+            var end = CommentEnd(sql, i);
+            if (end >= 0)
+            {
+                i = end + 1;
+                continue;
+            }
+
+            if (sql[i] == ';')
+            {
+                first = true;
+                i++;
+                continue;
+            }
+
+            if (first)
+            {
+                ordinal++;
+                first = false;
+            }
+
+            var start = i;
+            i = TokenEnd(sql, start);
+            yield return (start, i - start, ordinal);
+        }
     }
 
     /// <summary>Checks a statement budget at the current token.</summary>
@@ -183,47 +224,6 @@ internal static partial class SqlComments
     /// <returns>Whether to stop at this token.</returns>
     private static bool Unexpected(ReadOnlySpan<char> text, ReadOnlySpan<char> previous) =>
         text is "@" or "!" || (previous is "," or "+" or "-" && (text is ")" or "," || text.Equals("FROM", StringComparison.OrdinalIgnoreCase)));
-
-    /// <summary>Enumerates nonempty statements without allocating individual token strings.</summary>
-    /// <param name="sql">Original text.</param>
-    /// <returns>Source spans and statement numbers.</returns>
-    private static IEnumerable<(int Start, int Length, int Statement)> Source(string sql)
-    {
-        var ordinal = 0;
-        var first = true;
-        for (var i = 0; i < sql.Length;)
-        {
-            if (char.IsWhiteSpace(sql[i]))
-            {
-                i++;
-                continue;
-            }
-
-            var end = CommentEnd(sql, i);
-            if (end >= 0)
-            {
-                i = end + 1;
-                continue;
-            }
-
-            if (sql[i] == ';')
-            {
-                first = true;
-                i++;
-                continue;
-            }
-
-            if (first)
-            {
-                ordinal++;
-                first = false;
-            }
-
-            var start = i;
-            i = TokenEnd(sql, start);
-            yield return (start, i - start, ordinal);
-        }
-    }
 
     /// <summary>Reads one original token including extended string forms.</summary>
     /// <param name="sql">Original text.</param>

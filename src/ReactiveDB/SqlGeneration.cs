@@ -43,12 +43,12 @@ internal static class SqlGeneration
             }
 
             state[position] = 1;
-            Dependencies(expression);
+            Dependencies(column, expression);
             result.Add((position, BindReader(columns, column, expression)));
             state[position] = complete;
         }
 
-        void Dependencies(string expression)
+        void Dependencies(SqlColumn column, string expression)
         {
             Validate(expression);
             var rest = expression.AsSpan().TrimStart();
@@ -57,9 +57,19 @@ internal static class SqlGeneration
                 var token = SqlScalarToken.Read(rest);
                 rest = rest[token.Length..].TrimStart();
                 var name = SqlIdentifier.Decode(token).Split('.')[0];
-                if (!rest.StartsWith("(", StringComparison.Ordinal) && names.TryGetValue(name, out var dependency))
+                if (rest.StartsWith("(", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (names.TryGetValue(name, out var dependency))
                 {
                     Visit(dependency);
+                    column.Depend(columns[dependency]);
+                }
+                else if (SqlExtensionTypes.IsName(name))
+                {
+                    column.DependOnCodec();
                 }
             }
         }

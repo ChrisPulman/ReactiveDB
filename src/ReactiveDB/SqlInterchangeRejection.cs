@@ -63,10 +63,12 @@ internal static class SqlInterchangeRejection
     /// <summary>Creates the diagnostic for an unknown table function.</summary>
     /// <param name="name">The lower-case function name.</param>
     /// <returns>A capability diagnostic for known external sources, otherwise the generic format error.</returns>
+    /// <exception cref="FormatException">The name belongs to the application namespace.</exception>
     internal static Exception TableFunction(string name)
     {
         if (!TableFunctions.TryGetValue(name, out var capability))
         {
+            RequireExtension(name, true);
             return new FormatException("Unsupported table function.");
         }
 
@@ -75,5 +77,23 @@ internal static class SqlInterchangeRejection
                 $"InterchangeUnsupported: {name} does not open paths or URLs from ordinary SQL; query local files with QueryFilesSqlAsync and a file transfer root, "
                 + "or bind a caller-supplied stream through the managed query adapter.")
             : new NotSupportedException($"ExtensionNotBundled: {name} requires the '{capability}' capability, which is not part of this build.");
+    }
+
+    /// <summary>Rejects a function from a reserved extension namespace that no active extension provides.</summary>
+    /// <param name="name">Function name.</param>
+    /// <param name="spatial">Whether the spatial extension is active.</param>
+    /// <exception cref="FormatException">The statement cannot use the function.</exception>
+    internal static void RequireExtension(string name, bool spatial)
+    {
+        if (name.StartsWith("app_", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new FormatException(
+                $"ExtensionNotBundled: no active extension provides {name}; register an extension that contains it when you create the database, then run LOAD for that extension.");
+        }
+
+        if (!spatial && name.StartsWith("ST_", StringComparison.Ordinal))
+        {
+            throw new FormatException($"ExtensionNotLoaded: {name} requires the 'spatial' extension, which is not active for this statement; run LOAD spatial first.");
+        }
     }
 }

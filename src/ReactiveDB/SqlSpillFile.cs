@@ -138,6 +138,25 @@ internal sealed class SqlSpillFile : IDisposable
         _reading = false;
     }
 
+    /// <summary>Reads with an independent cursor for interleaved replay passes.</summary>
+    /// <param name="position">Next frame offset; zero starts a validated pass.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Next validated payload, or null at the end.</returns>
+    internal byte[]? ReadBlockAt(ref long position, CancellationToken token)
+    {
+        if (position == 0)
+        {
+            Rewind();
+            position = HeaderLength;
+        }
+
+        _stream.Position = position;
+        _reading = true;
+        var block = ReadBlock(token);
+        position = _stream.Position;
+        return block;
+    }
+
     /// <summary>Reads a validated bounded block, or null at the exact end of the stream.</summary>
     /// <param name="token">Query cancellation.</param>
     /// <returns>The next payload or null at the exact file boundary.</returns>

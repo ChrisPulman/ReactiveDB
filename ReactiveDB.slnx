@@ -1,4 +1,5 @@
 <Solution>
+  <Project Path="apps/ReactiveDB.Shell/ReactiveDB.Shell.csproj" />
   <Project Path="src/ReactiveDB/ReactiveDB.csproj" />
   <Project Path="tests/ReactiveDB.Server.IntegrationTests/ReactiveDB.Server.IntegrationTests.csproj" />
   <Project Path="tests/ReactiveDB.Sqlite.IntegrationTests/ReactiveDB.Sqlite.IntegrationTests.csproj" />
@@ -6,6 +7,8 @@
   <Project Path="benchmarks/ReactiveDB.Benchmarks/ReactiveDB.Benchmarks.csproj" />
   <Project Path="benchmarks/ReactiveDB.PerformanceGate/ReactiveDB.PerformanceGate.csproj" />
   <Project Path="samples/Smoke/Smoke.csproj" />
+  <Project Path="samples/MinimalScalar/MinimalScalar.csproj" />
+  <Project Path="samples/MinimalSearch/MinimalSearch.csproj" />
   <Project Path="tests/ReactiveDB.RecoveryProbe/ReactiveDB.RecoveryProbe.csproj" />
   <Project Path="tests/ReactiveDB.StorageExchange/ReactiveDB.StorageExchange.csproj" />
   <Project Path="tests/ReactiveDB.CheckpointDrill/ReactiveDB.CheckpointDrill.csproj" />

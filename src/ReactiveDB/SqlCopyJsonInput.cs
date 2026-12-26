@@ -56,7 +56,7 @@ internal sealed class SqlCopyJsonInput
     /// <returns>Raw values for normal column conversion and constraint checks.</returns>
     internal static Func<JsonElement, object?> Bind(string type)
     {
-        type = type.Trim();
+        type = SqlNamedType.Physical(type.Trim());
         Func<JsonElement, object?> read;
         if (type.EndsWith(']') || type.StartsWith("TUPLE", StringComparison.OrdinalIgnoreCase))
         {

@@ -83,6 +83,17 @@ internal sealed class SqlWindow<T>
         _partitionOrder = Array.ConvertAll(_partition, static read => new SqlOrder(string.Empty, false, false, SqlCollatedReader<T>.Policy(read)));
     }
 
+    /// <summary>Gets whether the window only needs bounded state per retained partition row.</summary>
+    internal bool SupportsSpill => _factories.Count == 0 && _aggregates.TrueForAll(static aggregate => aggregate.SupportsWindowSpill);
+
+    /// <summary>Gets whether the partition can be reduced entirely by the integer rolling kernel.</summary>
+    internal bool SupportsInteger => _bounds is { Rows: true, Exclusion: 'N', Lower: not long.MinValue and <= 0, Upper: not long.MaxValue and >= 0 }
+        && _bounds.Upper - _bounds.Lower < Array.MaxLength && _distances is null
+        && _calls.Count == 0 && _skip is null && _aggregates.TrueForAll(static aggregate => aggregate.SupportsIntegerWindow);
+
+    /// <summary>Gets the number of non-null ordinal indexes needed for a partition.</summary>
+    internal int OrdinalIndexes => _skip?.Count ?? 0;
+
     /// <summary>Registers a scalar function or reduction for this window.</summary>
     /// <param name="name">Output label.</param>
     /// <param name="function">Function name.</param>
@@ -106,6 +117,98 @@ internal sealed class SqlWindow<T>
         }
 
         return BindScalar(name, function, arguments, columns);
+    }
+
+    /// <summary>Returns the stable partition and peer ordering for spill runs.</summary>
+    /// <returns>Sort policies in key order.</returns>
+    internal SqlOrder[] SpillOrder()
+    {
+        var order = new SqlOrder[_partition.Length + _order.Length];
+        _partitionOrder.CopyTo(order, 0);
+        for (var i = 0; i < _order.Length; i++)
+        {
+            order[_partition.Length + i] = _order[i].Order;
+        }
+
+        return order;
+    }
+
+    /// <summary>Captures partition and peer keys before the source row leaves the scan.</summary>
+    /// <param name="row">Source row.</param>
+    /// <returns>Validated sort keys.</returns>
+    internal object?[] SpillKeys(T row)
+    {
+        var keys = new object?[_partition.Length + _order.Length];
+        for (var i = 0; i < _partition.Length; i++)
+        {
+            keys[i] = _partitionOrder[i].Validate(_partition[i](row));
+        }
+
+        for (var i = 0; i < _order.Length; i++)
+        {
+            var term = _order[i];
+            keys[_partition.Length + i] = term.Order.Validate(term.Read!(row));
+        }
+
+        return keys;
+    }
+
+    /// <summary>Compares adjacent entries by partition keys alone.</summary>
+    /// <param name="left">First key tuple.</param>
+    /// <param name="right">Second key tuple.</param>
+    /// <returns>Whether both entries are in the same partition.</returns>
+    internal bool SamePartition(object?[] left, object?[] right)
+    {
+        for (var i = 0; i < _partition.Length; i++)
+        {
+            if (_partitionOrder[i].Compare(left[i], right[i]) != 0)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Evaluates a complete partition in the order established by external sorting.</summary>
+    /// <param name="rows">Rows in stable window order.</param>
+    /// <param name="results">Output rows.</param>
+    /// <param name="keys">Sort tuples in the same order.</param>
+    /// <param name="integer">Whether the binder selected the integer kernel.</param>
+    /// <param name="token">Query cancellation.</param>
+    internal void ApplySpilled(List<T> rows, List<Dictionary<string, object?>> results, List<object?[]> keys, bool integer, CancellationToken token)
+    {
+        if (integer && _aggregates.TrueForAll(aggregate => aggregate.WriteIntegerWindow(rows, results, (int)-_bounds.Lower, (int)_bounds.Upper, token)))
+        {
+            return;
+        }
+
+        var width = _partition.Length + _order.Length;
+        var flat = new object?[checked(rows.Count * width)];
+        var indices = new int[rows.Count];
+        for (var i = 0; i < rows.Count; i++)
+        {
+            token.ThrowIfCancellationRequested();
+            indices[i] = i;
+            keys[i].CopyTo(flat, i * width);
+        }
+
+        int ComparePeers(int left, int right)
+        {
+            for (var i = 0; i < _order.Length; i++)
+            {
+                var slot = _partition.Length + i;
+                var difference = _order[i].Order.Compare(flat[(left * width) + slot], flat[(right * width) + slot]);
+                if (difference != 0)
+                {
+                    return difference;
+                }
+            }
+
+            return 0;
+        }
+
+        Fill(rows, results, indices, flat, static (_, _) => 0, ComparePeers, token);
     }
 
     /// <summary>Sorts cached keys and writes results at the original row positions.</summary>

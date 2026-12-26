@@ -103,6 +103,9 @@ internal static class SqlSortEntryCodec
     /// <summary>Composite table identity tag.</summary>
     private const byte CompositeKeyTag = 31;
 
+    /// <summary>Catalog enumeration tag.</summary>
+    private const byte EnumTag = 32;
+
     /// <summary>Width of a GUID.</summary>
     private const int GuidWidth = 16;
 
@@ -449,12 +452,15 @@ internal static class SqlSortEntryCodec
             case string item:
             {
                 writer.Write(StringTag);
-                writer.Write(item.Length);
-                foreach (var codeUnit in item)
-                {
-                    writer.Write((ushort)codeUnit);
-                }
+                WriteString(writer, item);
+                return true;
+            }
 
+            case SqlEnumValue { Label: { } label } item when item.Domain.Identity != Guid.Empty:
+            {
+                writer.Write(EnumTag);
+                WriteString(writer, $"{item.Domain.Schema}.{item.Domain.Name}");
+                WriteString(writer, label);
                 return true;
             }
 
@@ -471,6 +477,18 @@ internal static class SqlSortEntryCodec
             {
                 return false;
             }
+        }
+    }
+
+    /// <summary>Writes UTF-16 code units losslessly, including isolated surrogates.</summary>
+    /// <param name="writer">Destination.</param>
+    /// <param name="value">Text.</param>
+    private static void WriteString(BinaryWriter writer, string value)
+    {
+        writer.Write(value.Length);
+        foreach (var codeUnit in value)
+        {
+            writer.Write((ushort)codeUnit);
         }
     }
 
@@ -630,6 +648,7 @@ internal static class SqlSortEntryCodec
             BitsTag => ReadBits(reader),
             CharacterTag => (char)reader.ReadUInt16(),
             CompositeKeyTag => ReadCompositeKey(reader, depth),
+            EnumTag => ReadEnum(reader),
             _ => throw new InvalidDataException("sort: unknown spill value tag."),
         };
     }
@@ -641,6 +660,13 @@ internal static class SqlSortEntryCodec
     /// <exception cref="InvalidDataException">The key components are invalid.</exception>
     private static SqlCompositeKey ReadCompositeKey(BinaryReader reader, int depth) =>
         ReadValue(reader, depth + 1) is object?[] parts ? new(parts) : throw new InvalidDataException("sort: invalid composite identity.");
+
+    /// <summary>Resolves an enumeration label in the catalog of the running statement.</summary>
+    /// <param name="reader">Source.</param>
+    /// <returns>Catalog value.</returns>
+    /// <exception cref="InvalidDataException">The type or the label is unknown.</exception>
+    private static object ReadEnum(BinaryReader reader) =>
+        SqlNamedType.Find(ReadString(reader))?.Convert(ReadString(reader)) ?? throw new InvalidDataException("sort: unknown enum value.");
 
     /// <summary>Validates a count before any allocation.</summary>
     /// <param name="reader">Source.</param>

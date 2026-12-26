@@ -27,6 +27,11 @@ internal readonly record struct SqlTypeInfo(string? Name, int? Precision = null,
     /// <returns>Catalog description.</returns>
     internal static SqlTypeInfo Describe(string declaration)
     {
+        if (SqlNamedType.Find(declaration) is { } named)
+        {
+            return new(SqlSchemaNames.Display(named.Name));
+        }
+
         if (declaration.StartsWith("MAP(", StringComparison.OrdinalIgnoreCase))
         {
             var open = declaration.IndexOf('(');
@@ -58,7 +63,7 @@ internal readonly record struct SqlTypeInfo(string? Name, int? Precision = null,
         }
 
         var start = declaration.IndexOf('[');
-        return start < 0 ? Scalar(declaration) : new($"{Scalar(declaration[..start]).Name}{declaration[start..]}");
+        return start < 0 ? Scalar(declaration) : new($"{Describe(declaration[..start]).Name}{declaration[start..]}");
     }
 
     /// <summary>Describes an integral field.</summary>

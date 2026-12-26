@@ -27,4 +27,8 @@ public sealed class SqlEnumValue
 
     /// <summary>Gets the zero-based declaration code, or null.</summary>
     public int? Code { get; }
+
+    /// <summary>Returns the label.</summary>
+    /// <returns>The label, or an empty text for a typed null.</returns>
+    public override string ToString() => Label ?? string.Empty;
 }

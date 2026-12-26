@@ -37,9 +37,22 @@ internal sealed class SqlRecursionBudget
             return;
         }
 
+        Stage();
+        rows.Add(row);
+    }
+
+    /// <summary>Charges a row staged in a spillable generation.</summary>
+    internal void Stage()
+    {
         _limits.CheckBuffer(_staged + 1L);
         _staged++;
-        rows.Add(row);
+    }
+
+    /// <summary>Charges a new distinct key retained across generations.</summary>
+    internal void Admit()
+    {
+        _limits.CheckBuffer(_history + 1L);
+        _history++;
     }
 
     /// <summary>Admits an ordinary UNION row to the history shared across generations.</summary>

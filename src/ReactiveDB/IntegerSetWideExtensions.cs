@@ -132,19 +132,7 @@ public static class IntegerSetWideExtensions
     {
         Span<ulong> bits = stackalloc ulong[IntegerSetExtensions.Capacity / IntegerBatch.BitsPerWord];
         var selected = bits[..(((length - 1) / IntegerBatch.BitsPerWord) + 1)];
-        selected.Clear();
-        var count = 0;
-        for (var row = 0; row < length; row++)
-        {
-            if (!probe.Accept(input, row + offset))
-            {
-                continue;
-            }
-
-            selected[row / IntegerBatch.BitsPerWord] |= 1UL << (row % IntegerBatch.BitsPerWord);
-            count++;
-        }
-
+        var count = probe.Select(input, offset, length, selected);
         return count == 0 ? null : new(input, offset, selected, count);
     }
 }

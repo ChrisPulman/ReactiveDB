@@ -11,6 +11,9 @@ public sealed class SqlEnumDomain
     /// <summary>Owned declaration labels.</summary>
     private readonly string[] _labels;
 
+    /// <summary>One canonical value per label for hash keys in the same snapshot.</summary>
+    private readonly Dictionary<string, SqlEnumValue> _values = [];
+
     /// <summary>Initializes a new instance of the <see cref="SqlEnumDomain"/> class.</summary>
     /// <param name="catalog">Catalog identity.</param>
     /// <param name="schema">Schema identity.</param>
@@ -57,6 +60,9 @@ public sealed class SqlEnumDomain
     /// <summary>Gets the labels in stable declaration order.</summary>
     public IReadOnlyList<string> Labels { get; }
 
+    /// <summary>Gets the persistent identity for catalog domains.</summary>
+    internal Guid Identity { get; init; }
+
     /// <summary>Creates a label value or a typed null.</summary>
     /// <param name="label">Label, or null.</param>
     /// <returns>The typed value.</returns>
@@ -92,12 +98,39 @@ public sealed class SqlEnumDomain
         return start > end ? Array.Empty<string>() : Array.AsReadOnly(_labels[start..(end + 1)]);
     }
 
+    /// <summary>Creates a domain with shared keys for one catalog snapshot.</summary>
+    /// <param name="schema">Owning schema.</param>
+    /// <param name="name">Local name.</param>
+    /// <param name="labels">Validated labels.</param>
+    /// <param name="identity">Persistent identity.</param>
+    /// <returns>Bound domain.</returns>
+    internal static SqlEnumDomain Bind(string schema, string name, string[] labels, Guid identity)
+    {
+        var domain = new SqlEnumDomain(SqlInformation.Catalog, schema, name, labels) { Identity = identity };
+        foreach (var label in labels)
+        {
+            domain._values.Add(label, new(domain, label, domain._values.Count));
+        }
+
+        return domain;
+    }
+
+    /// <summary>Converts a matching value or a label into this domain.</summary>
+    /// <param name="value">Input value.</param>
+    /// <returns>Bound value or null for failed conversion.</returns>
+    internal object? Convert(object value) => value switch
+    {
+        SqlEnumValue item when item.Domain.Identity == Identity => item,
+        string label => _values.GetValueOrDefault(label),
+        _ => null,
+    };
+
     /// <summary>Checks domain compatibility.</summary>
     /// <param name="other">Other domain.</param>
     /// <exception cref="ArgumentException">Mismatched domain.</exception>
     private void Validate(SqlEnumDomain other)
     {
-        if (Catalog != other.Catalog || Schema != other.Schema || Name != other.Name || !_labels.SequenceEqual(other._labels))
+        if (Identity != other.Identity || Catalog != other.Catalog || Schema != other.Schema || Name != other.Name || !_labels.SequenceEqual(other._labels))
         {
             throw new ArgumentException("Enum domains must match.");
         }

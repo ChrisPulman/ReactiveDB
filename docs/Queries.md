@@ -393,7 +393,7 @@ For repeated input keys, only the first proposal for a key is considered. A chan
 
 ### Returning rows from a write
 
-Use `ExecuteReturningAsync` or `ExecuteReturningSignal` on a database, file or transaction with a trailing `RETURNING` clause. Choose a wildcard, mapped columns, or scalar expressions with optional `AS` labels.
+Use `ExecuteReturningAsync` or `ExecuteReturningSignal` on a database, file or transaction with a trailing `RETURNING` clause. Choose a wildcard, mapped columns, or scalar expressions with labels. `AS` before a label is optional.
 
 ```sql
 INSERT INTO sales VALUES (7, 'East', 10.00) RETURNING *;
@@ -749,6 +749,7 @@ var byPosition = await pairs.ToArrayAsync(token); // [3, 2]
 - Use a nonrecursive `WITH` clause to define local tables in dependency order. For example, `WITH totals(region, revenue) AS (SELECT region, SUM(amount) FROM sales GROUP BY region) SELECT region FROM totals WHERE revenue > 100`. The optional column list must name every output. Names are case-insensitive and local names take precedence over catalog entries.
 - By default, each nonrecursive common table expression buffers its rows on first use within an enumeration. `AS MATERIALIZED` makes that behavior explicit. `AS NOT MATERIALIZED` allows streaming for pure definitions. Repeated references to a streamed definition need a reusable input. Concurrent enumerations have separate caches and share the captured catalog view.
 - A parenthesized query can supply either side of a `JOIN` or the source of a `SELECT`. For example, `SELECT recent.id FROM (SELECT id FROM sales ORDER BY id DESC LIMIT 10) AS recent ORDER BY recent.id` returns the ten highest identifiers in ascending order. Source nesting is limited to 64 scopes.
+- `AS` is optional before a select-list alias: `SELECT price * quantity total, count(*) "row count"`. The alias must follow a complete expression and end the item. Write `AS` when the alias is a SQL keyword such as `order`, `left`, `end`, `filter` or `at`, or an interval unit directly after an interval. Stored views and macros, and `current_query()`, show the alias with `AS`.
 - Compound queries support `UNION`, `INTERSECT` and `EXCEPT`, each with optional `ALL`. Without `ALL`, duplicates are removed and nulls compare equal. Ordinary set operators align columns by position using the first projection’s names. Wildcards on catalog tables follow `WithColumn` declaration order. Use `AS` to rename a column. `UNION [ALL] BY NAME` matches names case-insensitively, appends new columns in encounter order and fills absent fields with nulls.
 - `INTERSECT` binds more tightly than `UNION` and `EXCEPT`. Parenthesize an operand to give it its own ordering or page. A trailing `ORDER BY`, `LIMIT` or `OFFSET` applies to the combined result. For example, `SELECT id, amount AS total FROM sales UNION ALL BY NAME SELECT id FROM pending ORDER BY id LIMIT 20` gives pending rows a null total.
 - Set operators widen known numeric inputs before comparing or returning rows. For example, `SELECT 1 AS n UNION ALL SELECT i FROM range(2) t(i)` returns three `BIGINT` values. Explicit casts and declared columns contribute to the result type even when their input is empty. Numeric `VALUES` columns also use a shared type across their rows.

@@ -10,13 +10,15 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks rejection of corrupted geometry extension checkpoint envelopes.</summary>
 public sealed class GeometryStorageCorruptionTests
 {
-    /// <summary>Rejects an unknown extension or version without changing checkpoint bytes.</summary>
-    /// <param name="unknownId">Whether to corrupt the extension identifier instead of its version.</param>
+    /// <summary>Rejects an empty identifier, an invalid version or a damaged payload without changing checkpoint bytes.</summary>
+    /// <param name="from">Stored text.</param>
+    /// <param name="to">Damaged text.</param>
     /// <returns>Verification completion.</returns>
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task InvalidGeometryEnvelopeIsRejected(bool unknownId)
+    [Arguments("\"spatial.geometry\"", "\"\"")]
+    [Arguments("\"version\":1", "\"version\":0")]
+    [Arguments("\"payload\":\"", "\"payload\":\"AAAA")]
+    public async Task InvalidGeometryEnvelopeIsRejected(string from, string to)
     {
         var directory = Directory.CreateTempSubdirectory();
         var path = Path.Combine(directory.FullName, "geometry.dbrx");
@@ -36,9 +38,7 @@ public sealed class GeometryStorageCorruptionTests
             }
 
             await Assert.That(json.Contains("spatial.geometry", StringComparison.Ordinal)).IsTrue();
-            var damaged = unknownId
-                ? json.Replace("spatial.geometry", "invalid.geometry", StringComparison.Ordinal)
-                : json.Replace("\"version\":1", "\"version\":2", StringComparison.Ordinal);
+            var damaged = json.Replace(from, to, StringComparison.Ordinal);
             await Assert.That(damaged).IsNotEqualTo(json);
             var payload = Encoding.UTF8.GetBytes(damaged);
             byte[] image = [.. SHA256.HashData(payload), .. payload];

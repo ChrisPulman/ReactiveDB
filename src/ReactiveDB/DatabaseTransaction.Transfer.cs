@@ -30,8 +30,9 @@ public sealed partial class DatabaseTransaction
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Rows transferred.</returns>
     /// <exception cref="NotSupportedException">The host has not granted a file root, or the path is remote or uses an unsupported wildcard.</exception>
-    private ValueTask<long> TransferAsync(string sql, CancellationToken token)
+    private async ValueTask<long> TransferAsync(string sql, CancellationToken token)
     {
+        using var typeScope = SqlNamedType.Enter(_definitions);
         if (Files is not { } files)
         {
             throw SqlInterchangeRejection.Statement(sql);
@@ -42,27 +43,27 @@ public sealed partial class DatabaseTransaction
         if (groups["direction"].ValueSpan.Equals("FROM", StringComparison.OrdinalIgnoreCase))
         {
             var paths = files.ResolveInputs(SqlTransfer.PathsOf(groups), token);
-            return CopyFromAsync(groups["table"].Value, columns, paths, SqlTransferOptions.ParseInputs(groups[OptionsGroup].Value, paths), token);
+            return await CopyFromAsync(groups["table"].Value, columns, paths, SqlTransferOptions.ParseInputs(groups[OptionsGroup].Value, paths), token).ConfigureAwait(false);
         }
 
         var text = SqlTransfer.PathOf(groups);
         var path = files.Resolve(text);
         if (groups["export"].Success)
         {
-            return ExportAsync(path, SqlTransferOptions.Parse(groups[OptionsGroup].Value, null, SqlTransferOptions.Export), token);
+            return await ExportAsync(path, SqlTransferOptions.Parse(groups[OptionsGroup].Value, null, SqlTransferOptions.Export), token).ConfigureAwait(false);
         }
 
         if (!groups["direction"].Success)
         {
-            return ImportAsync(path, token);
+            return await ImportAsync(path, token).ConfigureAwait(false);
         }
 
         var options = SqlTransferOptions.Parse(groups[OptionsGroup].Value, text, SqlTransferOptions.CopyTo);
         var query = groups["query"].Success ? groups["query"].Value : $"SELECT {(columns is null ? "*" : string.Join(", ", columns))} FROM {groups["table"].Value}";
         var source = BindSql(query, token);
         return options.Append || options.PartitionBy.Length != 0
-            ? SqlTransferFiles.WriteDirectoryAsync(source, files, path, options, token)
-            : SqlTransferFiles.WriteAsync(source, path, options, token);
+            ? await SqlTransferFiles.WriteDirectoryAsync(source, files, path, options, token).ConfigureAwait(false)
+            : await SqlTransferFiles.WriteAsync(source, path, options, token).ConfigureAwait(false);
     }
 
     /// <summary>Loads all sources through the INSERT path so defaults, constraints and statement atomicity apply.</summary>
@@ -75,6 +76,7 @@ public sealed partial class DatabaseTransaction
     /// <exception cref="FormatException">The target is not an SQL table, or a value cannot be converted.</exception>
     private async ValueTask<long> CopyFromAsync(string name, string[]? columns, string[] paths, SqlTransferOptions options, CancellationToken token)
     {
+        using var typeScope = SqlNamedType.Enter(_definitions);
         var table = Resolve(name) as SqlTable ?? throw new FormatException("COPY FROM requires an SQL table.");
         var targets = columns ?? TransferColumns(table);
         var command = SqlCommand.Parse($"INSERT INTO {name} ({string.Join(", ", targets)}) SELECT * FROM copy_input", false);
@@ -90,12 +92,13 @@ public sealed partial class DatabaseTransaction
     /// <exception cref="IOException">The destination already exists.</exception>
     private async ValueTask<long> ExportAsync(string directory, SqlTransferOptions options, CancellationToken token)
     {
+        using var typeScope = SqlNamedType.Enter(_definitions);
         if (Path.Exists(directory))
         {
             throw new IOException("The export directory already exists.");
         }
 
-        var plan = SqlExportPlan.Create(_originals.SetItems(_writes), Relations, Sequences, definition => BindSql(definition, token).Names, options.Format);
+        var plan = SqlExportPlan.Create(_originals.SetItems(_writes), Relations, Sequences, _definitions.Types, definition => BindSql(definition, token).Names, options.Format);
         var staging = $"{directory}.{Guid.NewGuid():N}.tmp";
         _ = Directory.CreateDirectory(staging);
         try

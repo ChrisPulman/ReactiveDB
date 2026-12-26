@@ -27,6 +27,9 @@ internal sealed partial class SqlSession(SqlConnectionRandom owner)
     /// <summary>Gets the ordered search path.</summary>
     internal string[] Path => Volatile.Read(ref _path);
 
+    /// <summary>Gets this handle's diagnostic store.</summary>
+    internal SqlDiagnosticLog Log { get; } = new();
+
     /// <summary>Gets the search path of settings that may not exist yet.</summary>
     /// <param name="session">Settings, or null when none were created.</param>
     /// <returns>The ordered search path.</returns>

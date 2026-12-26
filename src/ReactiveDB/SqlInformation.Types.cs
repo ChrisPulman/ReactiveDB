@@ -92,12 +92,48 @@ internal sealed partial class SqlInformation
     /// <summary>Enumerates supported type definitions.</summary>
     /// <param name="token">Enumeration cancellation.</param>
     /// <returns>Type metadata rows.</returns>
-    private static IEnumerable<object?[]> TypesRows(CancellationToken token)
+    private IEnumerable<object?[]> TypesRows(CancellationToken token)
     {
         for (var index = 0; index < NativeTypeRows.Length; index++)
         {
             token.ThrowIfCancellationRequested();
             yield return (object?[])NativeTypeRows[index].Clone();
         }
+
+        string[] names = [.. definitions.Types.Keys];
+        Array.Sort(names, StringComparer.Ordinal);
+        foreach (var name in names)
+        {
+            token.ThrowIfCancellationRequested();
+            var type = definitions.Types[name];
+            yield return [SqlSchemaNames.Display(type.Name), type.Id, type.Labels.Length == 0 ? "alias" : "enum", null, Array.Empty<string>(), type.Definition];
+        }
+    }
+
+    /// <summary>Describes named columns without treating their names as built-in types.</summary>
+    /// <param name="column">Declared table column.</param>
+    /// <param name="types">View column types.</param>
+    /// <param name="index">Column ordinal.</param>
+    /// <returns>Named or built-in type metadata.</returns>
+    private SqlTypeInfo CatalogType(SqlColumn? column, string?[]? types, int index)
+    {
+        var declaration = column?.TypeName ?? types?[index];
+        return declaration is not null && definitions.Types.TryGetValue(SqlNamedType.Key(declaration), out var named)
+            ? new(SqlSchemaNames.Display(named.Name))
+            : SqlTypeInfo.Field(column, types, index);
+    }
+
+    /// <summary>Resolves built-in and persistent named type identities.</summary>
+    /// <param name="column">Declared table column.</param>
+    /// <param name="types">View column types.</param>
+    /// <param name="index">Column ordinal.</param>
+    /// <param name="type">Described type.</param>
+    /// <returns>A persistent named identity or built-in identifier.</returns>
+    private object? CatalogTypeId(SqlColumn? column, string?[]? types, int index, in SqlTypeInfo type)
+    {
+        var declaration = column?.TypeName ?? types?[index];
+        return declaration is not null && definitions.Types.TryGetValue(SqlNamedType.Key(declaration), out var named)
+            ? named.Id
+            : NativeTypeId(type.Name);
     }
 }

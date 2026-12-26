@@ -35,6 +35,13 @@ public sealed class Database : ISqlReturningExecutor
     public Database(IEnumerable<ApplicationScalarExtension> extensions, IEnumerable<ApplicationTableExtension> tables) =>
         _current = new(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase)) { Extensions = DatabaseExtensionFactory.Create(extensions, tables) };
 
+    /// <summary>Initializes a new instance of the <see cref="Database"/> class with application functions.</summary>
+    /// <param name="extensions">Statically rooted scalar bundles.</param>
+    /// <param name="tables">Statically rooted table bundles.</param>
+    /// <param name="aggregates">Statically rooted aggregate bundles activated with SQL LOAD.</param>
+    public Database(IEnumerable<ApplicationScalarExtension> extensions, IEnumerable<ApplicationTableExtension> tables, IEnumerable<ApplicationAggregateExtension> aggregates) =>
+        _current = new(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase)) { Extensions = DatabaseExtensionFactory.Create(extensions, tables, aggregates) };
+
     /// <summary>Gets a consistent catalog for repeatable reads.</summary>
     public DatabaseSnapshot Current => Volatile.Read(ref _current);
 
@@ -66,7 +73,7 @@ public sealed class Database : ISqlReturningExecutor
         }
         catch (Exception error)
         {
-            SqlDiagnostic.Attach(error, original);
+            SqlDiagnostic.Attach(error, original, sql);
             throw;
         }
     }
@@ -116,7 +123,7 @@ public sealed class Database : ISqlReturningExecutor
         }
         catch (Exception error)
         {
-            SqlDiagnostic.Attach(error, original);
+            SqlDiagnostic.Attach(error, original, sql);
             throw;
         }
     }

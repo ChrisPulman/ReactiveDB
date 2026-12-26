@@ -21,10 +21,10 @@ public sealed class CatalogFormatGateTests
     private const string SchemaEntry = "[\"\\u0000schema\",\"s\",\"s\"]";
 
     /// <summary>Checkpoint format for new writes.</summary>
-    private const string CurrentCheckpoint = "ReactiveDB/Checkpoint4";
+    private const string CurrentCheckpoint = "ReactiveDB/Checkpoint7";
 
     /// <summary>Journal format for new writes.</summary>
-    private const string CurrentJournal = "ReactiveDB/WAL3";
+    private const string CurrentJournal = "ReactiveDB/WAL6";
 
     /// <summary>Pinned timezone database release in new headers.</summary>
     private const string ZoneVersion = "2025b";
@@ -74,7 +74,7 @@ public sealed class CatalogFormatGateTests
             await Assert.That(await TagAsync(path)).IsEqualTo(CurrentCheckpoint);
             _ = await database.ExecuteSqlAsync(create, token);
             _ = await database.ExecuteSqlAsync("INSERT INTO t VALUES (1)", token);
-            await Assert.That(await SegmentsAsync(path)).IsEqualTo("ReactiveDB/WAL3,ReactiveDB/WAL3");
+            await Assert.That(await SegmentsAsync(path)).IsEqualTo("ReactiveDB/WAL6,ReactiveDB/WAL6");
             await database.CheckpointAsync(token);
         }
 
@@ -85,7 +85,7 @@ public sealed class CatalogFormatGateTests
             await Assert.That(reopened.Current.Definitions.IsEmpty).IsFalse();
             _ = await reopened.ExecuteSqlAsync(drop, token);
             _ = await reopened.ExecuteSqlAsync("INSERT INTO t VALUES (2)", token);
-            await Assert.That(await SegmentsAsync(path)).IsEqualTo("ReactiveDB/WAL3,ReactiveDB/WAL3");
+            await Assert.That(await SegmentsAsync(path)).IsEqualTo("ReactiveDB/WAL6,ReactiveDB/WAL6");
             await reopened.CheckpointAsync(token);
         }
 
@@ -130,13 +130,13 @@ public sealed class CatalogFormatGateTests
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments(
-        $"[\"ReactiveDB/Checkpoint6\",1,\"{Identity}\"]",
+        $"[\"ReactiveDB/Checkpoint8\",1,\"{Identity}\"]",
         false,
-        "Trying to read a ReactiveDB checkpoint with format version 6, but this version of ReactiveDB can only read checkpoint versions 1 to 5.")]
+        "Trying to read a ReactiveDB checkpoint with format version 8, but this version of ReactiveDB can only read checkpoint versions 1 to 7.")]
     [Arguments(
-        $"[\"ReactiveDB/WAL5\",1,\"{Parent}\",\"{Identity}\"]",
+        $"[\"ReactiveDB/WAL7\",1,\"{Parent}\",\"{Identity}\"]",
         true,
-        "Trying to read a ReactiveDB journal segment with format version 5, but this version of ReactiveDB can only read journal segment versions 1 to 4.")]
+        "Trying to read a ReactiveDB journal segment with format version 7, but this version of ReactiveDB can only read journal segment versions 1 to 6.")]
     [Arguments("[\"ReactiveDB/Checkpoint1\",1]", false, "Malformed recovery payload.")]
     [Arguments("[\"ReactiveDB/Checkpoint-4\",1]", false, "Malformed recovery payload.")]
     [Arguments("[\"ReactiveDB/WAL\",1]", true, "Malformed recovery payload.")]
@@ -157,7 +157,7 @@ public sealed class CatalogFormatGateTests
         var payload = "[\"ReactiveDB/Checkpoint9\",1,\"00000000-0000-0000-0000-000000000001\"]"u8.ToArray();
         await File.WriteAllBytesAsync(path, [.. SHA256.HashData(payload), .. payload]);
         var error = await Assert.That(async () => { await using var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None); }).Throws<InvalidDataException>();
-        await Assert.That(error!.Message).Contains("format version 9").And.Contains("versions 1 to 5");
+        await Assert.That(error!.Message).Contains("format version 9").And.Contains("versions 1 to 7");
     });
 
     /// <summary>Schema and macro entries are valid only in the gated payload versions.</summary>

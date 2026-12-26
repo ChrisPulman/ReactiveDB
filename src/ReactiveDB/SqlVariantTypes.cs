@@ -44,7 +44,7 @@ internal static class SqlVariantTypes
         decimal or ExactDecimal => "DECIMAL",
         string => "VARCHAR",
         bool => "BOOLEAN",
-        ManagedGeometry => SqlExtensionStorage.Geometry.Name,
+        ManagedGeometry or SqlUnavailableValue => SqlExtensionStorage.Geometry.Name,
         Blob => "BLOB",
         BitString => "BIT",
         SqlExtendedTemporal temporal => SqlVariantTemporal.Category(temporal),

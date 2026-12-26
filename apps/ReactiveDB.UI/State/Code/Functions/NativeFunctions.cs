@@ -698,6 +698,8 @@ internal static class NativeFunctions
         reactivedb_variables() -> TABLE|Lists the values stored with SET VARIABLE.|SELECT * FROM reactivedb_variables()
         reactivedb_rejects() -> TABLE|Lists the records that read_csv left out with store_rejects = true. RESET REJECTS clears the list.|SELECT * FROM reactivedb_rejects()
         reactivedb_reject_scans() -> TABLE|Lists the files with stored rejects, their read options and the number of records left out.|SELECT * FROM reactivedb_reject_scans()
+        reactivedb_logs() -> TABLE|Lists the stored log entries. SET enable_logging = true starts the log.|SELECT * FROM reactivedb_logs()
+        reactivedb_log_status() -> TABLE|Shows the state of the log and how many entries it dropped.|SELECT * FROM reactivedb_log_status()
         reactivedb_dependencies() -> TABLE|Lists which objects need others.|SELECT * FROM reactivedb_dependencies()
         reactivedb_prepared_statements() -> TABLE|Lists the statements stored with PREPARE.|SELECT * FROM reactivedb_prepared_statements()
         reactivedb_keywords() -> TABLE|Lists the words with a meaning in SQL.|SELECT * FROM reactivedb_keywords()

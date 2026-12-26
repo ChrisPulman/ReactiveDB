@@ -86,6 +86,11 @@ internal sealed partial class SqlInformation(
         }
 
         var name = source[(source.IndexOf('.') + 1)..].ToUpperInvariant();
+        if (name == "REACTIVEDB_FUNCTIONS")
+        {
+            return FunctionsMetadata.Bind(FunctionsRows(catalog.Bindings, cancellationToken), statement, cancellationToken);
+        }
+
         if (name is "PRAGMA_DATABASE_SIZE" or "PRAGMA_METADATA_INFO" or "STORAGE_BYTES")
         {
             return StorageReport(name, statement, cancellationToken);
@@ -120,7 +125,7 @@ internal sealed partial class SqlInformation(
             var types = new string?[columns.Length];
             for (var index = 0; index < columns.Length; index++)
             {
-                types[index] = SqlTypeInfo.Field(layout?.Columns[index], declared, index).Name;
+                types[index] = CatalogType(layout?.Columns[index], declared, index).Name;
             }
 
             var (schema, table) = SqlSchemaNames.Split(name);
@@ -230,7 +235,7 @@ internal sealed partial class SqlInformation(
             foreach (var field in entry.ColumnNames)
             {
                 var column = layout?.Columns[ordinal];
-                var type = SqlTypeInfo.Field(column, types, ordinal);
+                var type = CatalogType(column, types, ordinal);
                 var required = column is not null && (column.Required || layout!.KeyColumns.Contains(field));
                 ordinal++;
                 yield return

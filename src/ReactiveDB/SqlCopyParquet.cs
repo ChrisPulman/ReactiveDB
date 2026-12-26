@@ -76,6 +76,11 @@ internal static class SqlCopyParquet
     private static ParquetField? Field(string name, string type)
     {
         type = type.Trim();
+        if (SqlNamedType.Find(type) is { } named)
+        {
+            type = named.Underlying;
+        }
+
         if (type.EndsWith(']'))
         {
             return Field("element", type[..type.LastIndexOf('[')]) is { } element ? ParquetField.List(name, element) : null;
@@ -220,6 +225,7 @@ internal static class SqlCopyParquet
     /// <exception cref="FormatException">The value is infinite, outside the calendar range or the end of a day.</exception>
     private static object? Physical(object? value) => value switch
     {
+        SqlEnumValue enumeration => enumeration.Label,
         Blob blob => blob.Bytes.ToArray(),
         SqlExtendedTemporal { Unit: not SqlTemporalUnit.Date, IsInfinite: false } time => new NanosecondTimestamp(time.Nanoseconds, time.IsAware),
         SqlExtendedTemporal or SqlEndOfDay => throw new FormatException("The temporal value has no Parquet representation."),

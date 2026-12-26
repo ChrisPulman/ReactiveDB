@@ -18,6 +18,9 @@ public sealed class Variant : IEquatable<Variant>
     /// <summary>Gets the stored value category, including VARIANT_NULL for a nested null.</summary>
     public string Type => SqlVariantTypes.Category(Value);
 
+    /// <summary>Gets a nested value whose codec is unavailable, or null when the whole tree can be read.</summary>
+    internal SqlUnavailableValue? Unavailable { get; private init; }
+
     /// <summary>Copies a supported SQL value and recursively detaches mutable containers.</summary>
     /// <param name="value">Scalar, list, string-keyed object or embedded null.</param>
     /// <returns>The immutable variant.</returns>
@@ -39,4 +42,11 @@ public sealed class Variant : IEquatable<Variant>
     /// <param name="value">Frozen value.</param>
     /// <returns>The projected node.</returns>
     internal static Variant FromFrozen(object? value) => new(value);
+
+    /// <summary>Creates a stored tree that cannot be read completely.</summary>
+    /// <param name="value">Frozen value.</param>
+    /// <param name="missing">Nested value without a codec.</param>
+    /// <returns>A variant that only storage can use.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Variant FromUnavailable(object? value, SqlUnavailableValue missing) => new(value) { Unavailable = missing };
 }

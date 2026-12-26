@@ -400,6 +400,11 @@ internal sealed partial class SqlVectorizedPlan
             }
 
             var column = _layout.Columns[offset];
+            if (column.Guarded)
+            {
+                return null;
+            }
+
             return text ? ComparableKind(column, integer) : Kind(column, integer);
         }
 

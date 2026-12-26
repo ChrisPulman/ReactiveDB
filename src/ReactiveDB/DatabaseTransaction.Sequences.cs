@@ -139,9 +139,11 @@ public sealed partial class DatabaseTransaction
                 }
 
                 var before = Sequences;
-                return before.IsEmpty
+                var affected = before.IsEmpty
                     ? await ExecuteStatementAsync(sql, output, cancellationToken).ConfigureAwait(false)
                     : await GuardAsync(before, sql, output, cancellationToken).ConfigureAwait(false);
+                Basis.RandomState.ActiveLog?.Completed(Started, "transaction", "statement");
+                return affected;
             }
             finally
             {
@@ -150,7 +152,7 @@ public sealed partial class DatabaseTransaction
         }
         catch (Exception error)
         {
-            SqlDiagnostic.Attach(error, original);
+            SqlDiagnostic.Attach(error, original, sql);
             throw;
         }
     }

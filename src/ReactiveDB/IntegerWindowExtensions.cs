@@ -59,29 +59,88 @@ public static class IntegerWindowExtensions
             {
                 var pending = 0;
                 var output = 0;
-                for (var index = 0; index < batch.Count; index++)
-                {
-                    buffer.Add(Value(batch, index));
-                    pending++;
-                    if (pending <= following)
-                    {
-                        continue;
-                    }
-
-                    destination[output] = Take(ref buffer, preceding, ref pending);
-                    output++;
-                }
-
-                while (pending > 0)
-                {
-                    destination[output] = Take(ref buffer, preceding, ref pending);
-                    output++;
-                }
+                Append(batch, preceding, following, destination, ref buffer, ref pending, ref output);
+                Finish(preceding, destination, ref buffer, ref pending, output);
             }
             finally
             {
                 buffer.Dispose();
             }
+        }
+    }
+
+    /// <summary>Evaluates a sorted partition of integers in contiguous batches.</summary>
+    /// <param name="values">Sorted integer column.</param>
+    extension(ReadOnlyMemory<int> values)
+    {
+        /// <summary>Writes windows without resetting frame state at a batch boundary.</summary>
+        /// <param name="validity">One bit per non-null input.</param>
+        /// <param name="preceding">Maximum preceding rows.</param>
+        /// <param name="following">Maximum following rows.</param>
+        /// <param name="destination">Complete partition results.</param>
+        /// <param name="token">Partition cancellation.</param>
+        internal void WritePartitionWindows(ReadOnlyMemory<ulong> validity, int preceding, int following, Span<IntegerWindow> destination, CancellationToken token)
+        {
+            var buffer = new IntegerWindowBuffer(Math.Min(Width(preceding, following), values.Length));
+            try
+            {
+                var pending = 0;
+                var output = 0;
+                var start = 0;
+                while (start < values.Length)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var count = Math.Min(IntegerBatch.BitsPerWord, values.Length - start);
+                    var batch = new IntegerBatch(values.Slice(start, count), validity.Slice(start / IntegerBatch.BitsPerWord, 1), null);
+                    Append(batch, preceding, following, destination, ref buffer, ref pending, ref output);
+                    start += count;
+                }
+
+                Finish(preceding, destination, ref buffer, ref pending, output);
+            }
+            finally
+            {
+                buffer.Dispose();
+            }
+        }
+    }
+
+    /// <summary>Processes a borrowed batch into the shared rolling frame.</summary>
+    /// <param name="batch">Next input batch.</param>
+    /// <param name="preceding">Maximum preceding rows.</param>
+    /// <param name="following">Maximum following rows.</param>
+    /// <param name="destination">Partition results.</param>
+    /// <param name="buffer">Rolling frame.</param>
+    /// <param name="pending">Pending input rows.</param>
+    /// <param name="output">Next output index.</param>
+    private static void Append(in IntegerBatch batch, int preceding, int following, Span<IntegerWindow> destination, ref IntegerWindowBuffer buffer, ref int pending, ref int output)
+    {
+        for (var index = 0; index < batch.Count; index++)
+        {
+            buffer.Add(Value(batch, index));
+            pending++;
+            if (pending <= following)
+            {
+                continue;
+            }
+
+            destination[output] = Take(ref buffer, preceding, ref pending);
+            output++;
+        }
+    }
+
+    /// <summary>Completes the tail with less than the requested following lookahead.</summary>
+    /// <param name="preceding">Maximum preceding rows.</param>
+    /// <param name="destination">Partition results.</param>
+    /// <param name="buffer">Rolling frame.</param>
+    /// <param name="pending">Pending input rows.</param>
+    /// <param name="output">Next output index.</param>
+    private static void Finish(int preceding, Span<IntegerWindow> destination, ref IntegerWindowBuffer buffer, ref int pending, int output)
+    {
+        while (pending > 0)
+        {
+            destination[output] = Take(ref buffer, preceding, ref pending);
+            output++;
         }
     }
 

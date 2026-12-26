@@ -41,7 +41,7 @@ public sealed class ZoneMetadataJournalTests
             var payload = Encoding.UTF8.GetString(original, SHA256.HashSizeInBytes, original.Length - SHA256.HashSizeInBytes);
             using (var json = JsonDocument.Parse(payload))
             {
-                await Assert.That(json.RootElement[0].GetString()).IsEqualTo("ReactiveDB/WAL3");
+                await Assert.That(json.RootElement[0].GetString()).IsEqualTo("ReactiveDB/WAL6");
                 await Assert.That(json.RootElement[ReleaseIndex].GetString()).IsEqualTo(release);
             }
 

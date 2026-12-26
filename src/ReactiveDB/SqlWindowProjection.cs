@@ -8,7 +8,7 @@ namespace ReactiveDB;
 
 /// <summary>Bound window functions and scalar outputs.</summary>
 /// <typeparam name="T">Input row.</typeparam>
-internal sealed class SqlWindowProjection<T>
+internal sealed partial class SqlWindowProjection<T>
 {
     /// <summary>Output labels.</summary>
     private readonly string[] _names;

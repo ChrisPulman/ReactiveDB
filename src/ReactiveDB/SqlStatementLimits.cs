@@ -60,6 +60,9 @@ internal sealed record SqlStatementLimits
     /// <summary>Gets the cumulative logical byte limit.</summary>
     internal int Bytes { get; init; } = 268_435_456;
 
+    /// <summary>Gets the extension types known to the handle, or null when it has none.</summary>
+    internal SqlExtensionTypes? Types { get; init; }
+
     /// <summary>Evaluates stored schema text in UTC with default arithmetic, so reopening a file gives the same result.</summary>
     /// <returns>Scope that keeps the other limits.</returns>
     internal static Scope EnterSchema()
@@ -75,6 +78,12 @@ internal sealed record SqlStatementLimits
                 StrictArithmetic = Default.StrictArithmetic,
             });
     }
+
+    /// <summary>Accepts unregistered extension types while checking syntax. Execution still requires their codecs.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <returns>Scope that is unchanged when the text cannot name an extension type.</returns>
+    internal static Scope EnterParse(string sql) =>
+        SqlExtensionTypes.Occurs(sql) ? new SqlExtensionTypes(SqlExtensionTypes.None).Enter() : new(Ambient.Value);
 
     /// <summary>Captures the zone offset for one statement.</summary>
     /// <returns>Limits for the statement.</returns>

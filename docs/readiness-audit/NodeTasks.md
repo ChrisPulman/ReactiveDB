@@ -23,12 +23,13 @@ To issue a task, send the node: "Read `docs/readiness-audit/NodeTasks.md`. Follo
 
 ## Status
 
-Complete: S1, T1, V1 and X1 in [#788](https://github.com/ChrisPulman/ReactiveDB/pull/788). S2, S3, S9, X2 and X3 in [#790](https://github.com/ChrisPulman/ReactiveDB/pull/790). S4, S5, S8, T2, V2 and X4 in [#792](https://github.com/ChrisPulman/ReactiveDB/pull/792). S6, T3, T4, V4, X5 and X6 in the pull request that follows it, together with parts of two tasks:
+Complete: S1, T1, V1 and X1 in [#788](https://github.com/ChrisPulman/ReactiveDB/pull/788). S2, S3, S9, X2 and X3 in [#790](https://github.com/ChrisPulman/ReactiveDB/pull/790). S4, S5, S8, T2, V2 and X4 in [#792](https://github.com/ChrisPulman/ReactiveDB/pull/792). S6, T3, T4, V4, X5 and X6 in [#793](https://github.com/ChrisPulman/ReactiveDB/pull/793). S7, S11, T5, V5, X7 and X8 in the pull request that follows it, together with parts of three tasks:
 
-- S7: generated columns are complete. `CREATE TYPE` (DDL-13) remains.
-- V3: inner and left joins on one integer key are complete. Other keys, payloads and join kinds, parallel probes and repartitioning remain, and V7 covers them.
+- S10: the shell, the bounded log, the resource functions and stable table identifiers are complete. The operational drills (OPS-12) moved to S12.
+- V3: inner and left joins on one integer key are complete. V7 covers the other joins.
+- V6: recursion without `USING KEY` is complete. Keyed state moved to V8.
 
-D1 and D3 follow the proposals below.
+D1 and D3 follow the proposals below. The maintainer confirmed D2 and D4 on 26 December 2026.
 
 ## Order
 
@@ -45,7 +46,7 @@ Each node works down its own column. The tasks in one row can run together. Merg
 | 7 | S7 | T5 | V7 | X7 |
 | 8 | S10 | R1 | Review R1 | X8 |
 
-X9 to X14 follow when their decisions are made. F1 is last.
+X9 to X14 are in scope. Only the Arrow C stream is optional. F1 is last.
 
 ## SQL conformance (R14, #331)
 
@@ -61,6 +62,8 @@ X9 to X14 follow when their decisions are made. F1 is last.
 | S8 | Extend settings with scope, reset and `TimeZone`. `SqlSession.Limits.cs`, `SqlInformation.Settings.cs`. | S2 | OPS-05. An invalid value keeps the old value. No setting is accepted without an effect. |
 | S9 | Complete the function catalog. About 85 to 90 names from the specification are not in the signature files, including `concat`, `typeof` and `row_number`. `SqlSignatures*.cs`. | T1 | A test proves that each callable name is listed with arity, return type and volatility. |
 | S11 | Accept a select-list alias without `AS`, such as `SELECT a + b total FROM t`. It fails today with "Unexpected token". | S1 | Works for expressions, calls, windows, subqueries and quoted names, also in views and `CREATE TABLE AS`. A reserved word still ends the expression. Ambiguous text keeps its current meaning. |
+| S12 | Finish OPS-12: the operational drill matrix with validation after reopen, a diagnostic bundle in one command, and statement correlation, timeout and shutdown events in the log. | S10 | Each drill runs on every CI platform, reopens the file and compares its content. The bundle contains no statement text, values or secrets. |
+| S13 | Accept quoted table and column names in DDL and DML (IO-11), and the table aliases that fail today: `DELETE FROM t x`, `FROM t "x"` and `INSERT INTO t x`. Also accept `ORDER BY` on a group key that the result renames or leaves out (`SELECT p AS v FROM t GROUP BY p ORDER BY p`), and name the missing table when a query reads one. | S11 | Quoted names with spaces, dots, keywords and case work in tables, keys, indexes, views, COPY, EXPORT and IMPORT, and survive reopen. |
 | S10 | Add the administration surface: diagnostics log, resource functions and a command-line shell. Specification 20.6, 20.7 and 23.4. | S2, S8, V2, D3 | OPS-04, 08, 09, 10 and 12. A recreated table gets a new identifier. The shell publishes and runs with Native AOT on both targets. |
 
 ## Types and functions (R15, #332)
@@ -83,7 +86,8 @@ X9 to X14 follow when their decisions are made. F1 is last.
 | V4 | Spill grouped aggregates, `DISTINCT` and set operations. | V2 | Results and duplicate counts match the row engine under forced spill. Aggregates that cannot spill say so. AGGREGATE-10: approximate aggregates have seeded and merge-order tests. |
 | V5 | Lower SQL windows and set operations to the existing integer batch code, with window spill. `IntegerWindowExtensions.cs`, `SqlIntegerSet.cs`. | V4 | Peers and frames are correct across batch and spill boundaries. All six set forms match the row engine. |
 | V6 | Give recursive queries batch execution and physical byte limits. `SqlRecursion.cs`. | V4, S6 | Termination, `USING KEY`, limits, cancellation and spill match the row engine. |
-| V7 | Cover the remaining sources, types and expressions, including files, views, CTEs, derived tables, decimals, wide integers and collations. Include the joins that V3 left. Then qualify R18. | V3, V5, V6 | Every matrix row is batched or has a tested fallback. DOUBLE results match the row engine. Record allocations, peak bytes, spill and cancellation latency on both targets. |
+| V8 | Spill the state of `USING KEY` recursion. `SqlRecursion.cs`, `SqlRecursiveSpillState.cs`. | V6 | Replacement order, convergence and limits match the row engine under forced spill. |
+| V7 | Cover the remaining sources, types and expressions, including files, views, CTEs, derived tables, decimals, wide integers and collations. Include the joins that V3 left. Then qualify R18. | V3, V5, V6, V8 | Every matrix row is batched or has a tested fallback. DOUBLE results match the row engine. Record allocations, peak bytes, spill and cancellation latency on both targets. |
 
 ## Interchange and extensions (R19, #336)
 
@@ -109,13 +113,13 @@ X9 to X14 follow when their decisions are made. F1 is last.
 | ID | Work | After | Accepted when |
 | --- | --- | --- | --- |
 | R1 | Reconcile all inventories and the audits with the evidence. `R09-R16.md` still lists completed work as gaps. | All S, T, V and X1 to X8 | No criterion is without a passing test or an approved limit. |
-| F1 | Complete #342: review R01 to R24 again on the merged code, including clean checkout, packages, upgrade, crash drills and all 12 CI lanes. | R1 and the decided X tasks | All gates pass on one revision. Known limits are published. Then close #331, #332, #335, #336 and #342. |
+| F1 | Complete #342: review R01 to R24 again on the merged code, including clean checkout, packages, upgrade, crash drills and all 12 CI lanes. | R1 and X9 to X14 | All gates pass on one revision. Known limits are published. Then close #331, #332, #335, #336 and #342. |
 
-## Decisions for the maintainer
+## Maintainer decisions
 
-| ID | Question | Blocks | Proposal |
+| ID | Question | Applies to | Decision or proposal |
 | --- | --- | --- | --- |
 | D1 | Are extension codecs and aggregate functions public API? | T5, X7 | Yes, with explicit registration and an API review. |
-| D2 | Are X9 to X14 in scope? On 19 December these areas were recorded as known limits. The later request asks for full parity. | X9 to X14 | Include X9 to X13. Keep the Arrow C stream optional. |
+| D2 | Are X9 to X14 in scope? On 19 December these areas were recorded as known limits. The later request asks for full parity. | X9 to X14 | Approved. Include X9 to X14. Only the Arrow C stream is optional. |
 | D3 | Does the shell belong to R14? | S10 | Keep it in R14, as a separate project. |
-| D4 | Must one transaction write to several attached databases? It is rejected today, and specification 06.3 allows that until a coordinator exists. | R1 | Document it as a limit. |
+| D4 | Must one transaction write to several attached databases? It is rejected today, and specification 06.3 allows that until a coordinator exists. | R1 | Approved limit. A transaction can write to only one database. See [Attachments](../Attachments.md). |

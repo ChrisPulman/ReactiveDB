@@ -14,7 +14,7 @@ internal sealed partial class SqlStatementBindings
         ImmutableDictionary.Create<string, ApplicationTableFunction>(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Gets a value indicating whether expressions require scalar services.</summary>
-    internal bool HasScalars => _spatial || !_functions.IsEmpty;
+    internal bool HasScalars => _spatial || !_functions.IsEmpty || !Aggregates.IsEmpty;
 
     /// <summary>Creates the activation for a table bundle.</summary>
     /// <param name="functions">Validated registration snapshot.</param>
@@ -27,5 +27,6 @@ internal sealed partial class SqlStatementBindings
     /// <param name="right">New bundle.</param>
     /// <returns>Combined registrations.</returns>
     private static SqlStatementBindings Merge(SqlStatementBindings left, SqlStatementBindings right) =>
-        new(left._spatial || right._spatial, left._functions.AddRange(right._functions)) { Tables = left.Tables.AddRange(right.Tables) };
+        new(left._spatial || right._spatial, left._functions.AddRange(right._functions))
+        { Tables = left.Tables.AddRange(right.Tables), Aggregates = left.Aggregates.AddRange(right.Aggregates) };
 }

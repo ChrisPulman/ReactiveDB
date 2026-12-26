@@ -82,8 +82,14 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(sql);
-        return SqlPointProjection.Reuse(this, sql, cancellationToken) ?? BindQuery(sql, cancellationToken);
+        return RandomState.ActiveLog is { } log && !sql.Contains("reactivedb_log", StringComparison.OrdinalIgnoreCase)
+            ? ObserveQuery(log, sql, cancellationToken)
+            : SqlPointProjection.Reuse(this, sql, cancellationToken) ?? BindQuery(sql, cancellationToken);
     }
+
+    /// <summary>Grants the owning session access to a dedicated diagnostic directory. SQL cannot select a directory.</summary>
+    /// <param name="directory">Host-selected directory for rotating log files.</param>
+    public void SetLogDirectory(string directory) => Session.Log.Directory = Path.GetFullPath(directory);
 
     /// <summary>Opens an independent copy sharing the immutable index. Writes to this copy are local.</summary>
     /// <typeparam name="TKey">Primary key type.</typeparam>
@@ -130,7 +136,7 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
             sql = SqlComments.Prepare(sql, token);
             using var budget = new SqlStatementLimits.Scope(RandomState.Limits);
             var rows = SqlPointProjection.BindQualified(route, sql, token) ?? QuerySqlCore(sql, token, route);
-            return SqlPointProjection.WithDiagnostics(original, budget.Capture(SqlQueryScope.Apply(sql, rows, Extensions, token)));
+            return SqlPointProjection.WithDiagnostics(original, budget.Capture(SqlQueryScope.Apply(sql, rows, Extensions, token, route)));
         }
         catch (Exception error)
         {
@@ -168,15 +174,21 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     /// <param name="sql">SQL statement.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <param name="route">Optional catalog bindings.</param>
+    /// <param name="context">Optional diagnostic statement identity.</param>
     /// <returns>Query rows.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySqlCore(string sql, CancellationToken cancellationToken, SqlAttachmentRoute? route = null)
+    private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySqlCore(
+        string sql,
+        CancellationToken cancellationToken,
+        SqlAttachmentRoute? route = null,
+        SqlTransactionContext? context = null)
     {
         if (route?.Discover(sql, cancellationToken) is { } discovery)
         {
             return discovery.Rows;
         }
 
+        using var types = SqlNamedType.Enter(Definitions);
         sql = SqlNameBinder.Bind(sql, new(Definitions, route?.Path ?? SearchPath, this, HasTemporary), route);
         if (SqlPointProjection.Bind(this, sql, cancellationToken) is { } point)
         {
@@ -184,20 +196,37 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
         }
 
         var capture = Extensions?.CaptureStatement();
-        return SqlSequenceQuery.Evaluate(sql, Sequences, null, cancellationToken) is { } row
+        var rows = SqlSequenceQuery.Evaluate(sql, Sequences, null, cancellationToken) is { } row
             ? SqlSequenceQuery.Result(row).Rows
             : CatalogQuery.Execute(
                 sql,
-                new(route is null ? CaptureSource(capture) : route.Wrap(CaptureSource(capture, route)), 0, Random: RandomState, Bindings: capture?.Bindings),
+                new(route is null ? CaptureSource(capture) : route.Wrap(CaptureSource(capture, route)), 0, context, RandomState, capture?.Bindings),
                 cancellationToken,
                 SqlSequenceBindings.Bind(sql, Sequences, null, RandomState)).Rows;
+        return CaptureTypes(rows);
     }
+
+    /// <summary>Wraps streams requiring deferred catalog lookup.</summary>
+    /// <param name="rows">Query stream.</param>
+    /// <returns>Scoped rows.</returns>
+    private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> CaptureTypes(IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows) =>
+        Definitions.Types.IsEmpty ? rows : new SqlNamedRows(rows, Definitions);
+
+    /// <summary>Creates a diagnostic observer only when enabled.</summary>
+    /// <param name="log">Session log.</param>
+    /// <param name="sql">Statement to observe.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Observed rows.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ObserveQuery(SqlDiagnosticLog log, string sql, CancellationToken token) =>
+        log.Observe(sql, context => BindQuery(sql, token, context), RandomState.Limits, token);
 
     /// <summary>Applies statement budgets and attaches diagnostics to general query plans.</summary>
     /// <param name="sql">Original SQL.</param>
     /// <param name="cancellationToken">Statement cancellation.</param>
+    /// <param name="context">Optional diagnostic statement identity.</param>
     /// <returns>Bound query rows.</returns>
-    private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> BindQuery(string sql, CancellationToken cancellationToken)
+    private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> BindQuery(string sql, CancellationToken cancellationToken, SqlTransactionContext? context = null)
     {
         var original = sql;
         try
@@ -206,7 +235,7 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
             using var budget = new SqlStatementLimits.Scope(RandomState.Limits);
             return SqlPointProjection.WithDiagnostics(original, budget.Capture(SqlSession.IsExecute(sql) ? Session.Execute(sql, cancellationToken).Query(this, cancellationToken) : SqlQueryScope.Apply(
                 sql,
-                QueryMetrics.Enabled ? QueryMetrics.Observe(QuerySqlCore(sql, cancellationToken), cancellationToken) : QuerySqlCore(sql, cancellationToken),
+                QueryMetrics.Enabled ? QueryMetrics.Observe(QuerySqlCore(sql, cancellationToken, context: context), cancellationToken) : QuerySqlCore(sql, cancellationToken, context: context),
                 Extensions,
                 cancellationToken)));
         }

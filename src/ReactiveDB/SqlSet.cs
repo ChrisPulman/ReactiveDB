@@ -10,6 +10,9 @@ namespace ReactiveDB;
 /// <summary>Aligns query projections before applying a set or multiset operation.</summary>
 internal static class SqlSet
 {
+    /// <summary>EXPLAIN field describing set execution.</summary>
+    private const string ExecutionField = "set_execution";
+
     /// <summary>Combines two operands without enumerating either during binding.</summary>
     /// <param name="left">Left input.</param>
     /// <param name="right">Right input.</param>
@@ -49,19 +52,17 @@ internal static class SqlSet
         var kind = SqlIntegerSet.Resolve(operation, all);
         if (kind == IntegerSetOperation.UnionAll)
         {
+            SqlExplain.Field(ExecutionField, "streaming concatenation");
             return new(names, first.Concat(second), plan.Origin);
         }
 
         if (SqlStatementLimits.Active.QueryMemoryBytes < long.MaxValue)
         {
+            SqlExplain.Field(ExecutionField, "budgeted spill");
             return new(names, SqlBudgetedSet.Run(plan, names, kind, cancellationToken), plan.Origin);
         }
 
-        var comparer = new RowComparer(names, plan.Origin.Collations);
-        var rows = SqlVectorization.Enabled && SqlIntegerSet.Supports(names, plan.Origin.CastTypes)
-            ? SqlIntegerSet.Execute(first, second, names, kind, comparer, cancellationToken)
-            : CombineRows(plan, kind, comparer, cancellationToken);
-        return new(names, rows, plan.Origin);
+        return new(names, UnlimitedSet(plan, names, kind, cancellationToken), plan.Origin);
     }
 
     /// <summary>Renames or pads one input stream.</summary>
@@ -97,6 +98,31 @@ internal static class SqlSet
     /// <returns>Aligned rows.</returns>
     internal static IAsyncEnumerable<Row> Align(SqlResult source, string[] names, bool byName, CancellationToken cancellationToken) =>
         source.Names.AsSpan().SequenceEqual(names) ? source.Rows : Remap(source.Rows, names, byName ? names : source.Names, cancellationToken);
+
+    /// <summary>Chooses the integer or general row path when a byte limit is absent.</summary>
+    /// <param name="plan">Aligned operands.</param>
+    /// <param name="names">Output column names.</param>
+    /// <param name="kind">Set operation.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Rows in encounter order.</returns>
+    private static IAsyncEnumerable<Row> UnlimitedSet(SqlSetPlan plan, string[] names, IntegerSetOperation kind, CancellationToken token)
+    {
+        var comparer = new RowComparer(names, plan.Origin.Collations);
+        if (!SqlVectorization.Enabled || !SqlIntegerSet.Supports(names, plan.Origin.CastTypes))
+        {
+            SqlExplain.Field(ExecutionField, "row");
+            return CombineRows(plan, kind, comparer, token);
+        }
+
+        if (SqlStatementLimits.Active.BufferRows != int.MaxValue)
+        {
+            SqlExplain.Field(ExecutionField, "integer row");
+            return SqlIntegerSet.Execute(plan.First, plan.Second, names, kind, comparer, token);
+        }
+
+        SqlExplain.Field(ExecutionField, "integer batch");
+        return SqlIntegerSetBatch.Execute(plan.First, plan.Second, names, kind, comparer, token);
+    }
 
     /// <summary>Combines aligned row streams after the concatenation and typed fast paths.</summary>
     /// <param name="plan">Operands with common column names and conversions.</param>

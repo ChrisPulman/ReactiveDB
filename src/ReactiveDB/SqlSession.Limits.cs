@@ -12,12 +12,16 @@ namespace ReactiveDB;
 /// <summary>Statement settings owned by one database handle.</summary>
 internal sealed partial class SqlSession
 {
+    /// <summary>Maximum retained diagnostic entries.</summary>
+    private const int MaximumLogCapacity = 65_536;
+
     /// <summary>Optional scope before a setting name.</summary>
     private const string ScopePattern = @"(?:(?<scope>SESSION|GLOBAL)\s+)?";
 
     /// <summary>Supported setting names.</summary>
     private const string SettingName = "(?<name>bignum_max_digits|buffer_max_rows|memory_limit|query_memory_bytes|query_spill_bytes|query_spill_directory"
-        + "|recursive_max_iterations|recursive_max_rows|recursive_max_bytes|timezone|ieee_floating_point_ops|integer_division|arithmetic_profile)";
+        + "|recursive_max_iterations|recursive_max_rows|recursive_max_bytes|timezone|ieee_floating_point_ops|integer_division|arithmetic_profile"
+        + "|enable_logging|logging_capacity|logging_level|logging_storage|logging_component|logging_flush)";
 
     /// <summary>Recognizes complete setting commands.</summary>
     private static readonly Regex SettingStatement = new(
@@ -34,6 +38,11 @@ internal sealed partial class SqlSession
 
     /// <summary>Gets the current overrides, or null for defaults.</summary>
     internal SqlStatementLimits? Limits => Volatile.Read(ref _limits);
+
+    /// <summary>Publishes the extension types of this handle. Setting commands keep them.</summary>
+    /// <param name="types">Registered and stored types.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void UseTypes(SqlExtensionTypes types) => Update(limits => limits with { Types = types });
 
     /// <summary>Rejects a scope that has no effect on an embedded handle.</summary>
     /// <param name="match">Matched setting command.</param>
@@ -71,7 +80,7 @@ internal sealed partial class SqlSession
     /// <summary>Identifies settings that hold a 32-bit integer.</summary>
     /// <param name="name">Setting name.</param>
     /// <returns>Whether the setting has no text form.</returns>
-    private static bool IsCount(string name) => name.StartsWith("RECURSIVE_", StringComparison.Ordinal) || name is "BIGNUM_MAX_DIGITS" or "BUFFER_MAX_ROWS";
+    private static bool IsCount(string name) => name.StartsWith("RECURSIVE_", StringComparison.Ordinal) || name is "BIGNUM_MAX_DIGITS" or "BUFFER_MAX_ROWS" or "LOGGING_CAPACITY";
 
     /// <summary>Validates an absolute directory path.</summary>
     /// <param name="path">Requested path.</param>
@@ -118,6 +127,23 @@ internal sealed partial class SqlSession
         _ => throw new FormatException("arithmetic_profile requires 'legacy' or 'v1'."),
     };
 
+    /// <summary>Reads a supported diagnostic log option.</summary>
+    /// <param name="name">Setting name.</param>
+    /// <param name="value">Option text.</param>
+    /// <returns>Canonical option text.</returns>
+    /// <exception cref="FormatException">The option is unsupported.</exception>
+    private static string ReadLogOption(string name, string value)
+    {
+        var option = value.ToLowerInvariant();
+        var valid = name switch
+        {
+            "LOGGING_LEVEL" => option is "debug" or "info" or "error",
+            "LOGGING_STORAGE" => option is "memory" or "stderr" or "file",
+            _ => option is "all" or "query" or "transaction" or "storage",
+        };
+        return valid ? option : throw new FormatException($"Invalid value for {name}: '{value}'.");
+    }
+
     /// <summary>Applies one setting without changing other overrides.</summary>
     /// <param name="sql">Complete statement text.</param>
     /// <returns>Whether the statement set or reset a setting.</returns>
@@ -143,6 +169,12 @@ internal sealed partial class SqlSession
     /// <param name="value">Value, or null to reset.</param>
     private void ApplySetting(string name, string? value)
     {
+        if (name.StartsWith("LOGGING_", StringComparison.Ordinal) || name == "ENABLE_LOGGING")
+        {
+            ApplyLogSetting(name, value);
+            return;
+        }
+
         switch (name)
         {
             case "MEMORY_LIMIT" or "QUERY_MEMORY_BYTES":
@@ -176,6 +208,64 @@ internal sealed partial class SqlSession
             default:
                 {
                     ApplyArithmeticSetting(name, value);
+                    break;
+                }
+        }
+    }
+
+    /// <summary>Validates and publishes a diagnostic log setting.</summary>
+    /// <param name="name">Setting name.</param>
+    /// <param name="value">Value, or null to reset.</param>
+    /// <exception cref="FormatException">The value is invalid.</exception>
+    private void ApplyLogSetting(string name, string? value)
+    {
+        var defaults = SqlLogSettings.Default;
+        switch (name)
+        {
+            case "ENABLE_LOGGING":
+                {
+                    var enabled = value is null ? defaults.Enabled : ReadBoolean(name, value);
+                    Log.Configure(settings => settings with { Enabled = enabled });
+                    break;
+                }
+
+            case "LOGGING_CAPACITY":
+                {
+                    var capacity = value is null ? defaults.Capacity : ReadCount(name, value);
+                    if (capacity > MaximumLogCapacity)
+                    {
+                        throw new FormatException("logging_capacity requires an integer between 1 and 65536.");
+                    }
+
+                    Log.Configure(settings => settings with { Capacity = capacity });
+                    break;
+                }
+
+            case "LOGGING_LEVEL":
+                {
+                    var level = value is null ? defaults.Level : ReadLogOption(name, value);
+                    Log.Configure(settings => settings with { Level = level });
+                    break;
+                }
+
+            case "LOGGING_STORAGE":
+                {
+                    var storage = value is null ? defaults.Storage : ReadLogOption(name, value);
+                    Log.Configure(settings => settings with { Storage = storage });
+                    break;
+                }
+
+            case "LOGGING_COMPONENT":
+                {
+                    var component = value is null ? defaults.Component : ReadLogOption(name, value);
+                    Log.Configure(settings => settings with { Component = component });
+                    break;
+                }
+
+            default:
+                {
+                    var flush = value is null ? defaults.Flush : ReadBoolean(name, value);
+                    Log.Configure(settings => settings with { Flush = flush });
                     break;
                 }
         }

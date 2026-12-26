@@ -13,9 +13,10 @@ internal sealed partial class SqlInformation
         + "varargs macro_definition has_side_effects internal function_oid examples stability categories temporary");
 
     /// <summary>Enumerates built-ins and every captured macro overload.</summary>
+    /// <param name="bindings">Captured application functions.</param>
     /// <param name="token">Enumeration cancellation.</param>
     /// <returns>Function metadata records.</returns>
-    private IEnumerable<object?[]> FunctionsRows(CancellationToken token)
+    private IEnumerable<object?[]> FunctionsRows(SqlStatementBindings? bindings, CancellationToken token)
     {
         foreach (var row in SqlBuiltInFunctions.Rows(token))
         {
@@ -31,6 +32,26 @@ internal sealed partial class SqlInformation
         foreach (var row in MacroFunctionRows(true, token))
         {
             yield return row;
+        }
+
+        if (bindings is not null)
+        {
+            foreach (var function in bindings.Aggregates.Values)
+            {
+                token.ThrowIfCancellationRequested();
+                var types = new string[function.ArgumentTypes.Count];
+                var parameters = new string[types.Length];
+                for (var i = 0; i < types.Length; i++)
+                {
+                    types[i] = SqlApplicationScalar.Declaration(function.ArgumentTypes[i]);
+                    parameters[i] = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"arg{i + 1}");
+                }
+
+                yield return [Catalog, 0, Schema, function.Name, null, "aggregate", null, null, null,
+                    SqlApplicationScalar.Declaration(function.ReturnType), Array.AsReadOnly(parameters), Array.AsReadOnly(types),
+                    null, null, function.Volatility == ScalarVolatility.Volatile, false, null, null,
+                    SqlSignatureRegistry.Stability(function.Volatility), null, false];
+            }
         }
     }
 

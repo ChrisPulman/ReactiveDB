@@ -12,7 +12,7 @@ internal sealed class SqlColumn
 {
     /// <summary>One identifier, a scalar or list type, and optional column constraints.</summary>
     private static readonly Regex Declaration = new(
-        @"\A(?<name>\w+)\s+(?<type>(?i:(?:TIME|TIMESTAMP)\s+WITH\s+TIME\s+ZONE)|\w+)(?:\s*\(\s*(?<width>\d+)(?:\s*,\s*(?<scale>\d+))?\s*\))?(?<lists>(?:\[\s*\d*\s*\])*)(?<rest>(?:\s+[\s\S]*)?)\z",
+        @"\A(?<name>\w+)\s+(?<type>(?i:(?:TIME|TIMESTAMP)\s+WITH\s+TIME\s+ZONE)|\w+(?:\.\w+)?)(?:\s*\(\s*(?<width>\d+)(?:\s*,\s*(?<scale>\d+))?\s*\))?(?<lists>(?:\[\s*\d*\s*\])*)(?<rest>(?:\s+[\s\S]*)?)\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -70,6 +70,7 @@ internal sealed class SqlColumn
         Name = match.Groups["name"].Value;
         TypeName = original[match.Groups["type"].Index..(original.Length - match.Groups["rest"].Length)];
         _convert = BindConversion(composite, match.Groups, depth);
+        (Coded, Guarded) = CodecNeeds(TypeName);
         var rest = match.Groups["rest"].Value;
         var hasDefault = false;
         while (rest.Length != 0)
@@ -136,6 +137,12 @@ internal sealed class SqlColumn
     /// <summary>Gets a value indicating whether a separate unique index is required.</summary>
     internal bool Unique { get; }
 
+    /// <summary>Gets a value indicating whether values depend on an application codec, so they cannot be index keys.</summary>
+    internal bool Coded { get; private set; }
+
+    /// <summary>Gets a value indicating whether a stored cell can hold a value whose codec is unavailable.</summary>
+    internal bool Guarded { get; private set; }
+
     /// <summary>Gets the original literal, including escaping, for schema changes.</summary>
     internal string? DefaultLiteral { get; }
 
@@ -144,6 +151,9 @@ internal sealed class SqlColumn
 
     /// <summary>Gets the named field schema for a direct struct column.</summary>
     internal SqlStructType? Structure => _convert.Target as SqlStructType;
+
+    /// <summary>Gets the bound conversion for use by named declarations.</summary>
+    internal Func<object, object?> Conversion => _convert;
 
     /// <summary>Recognizes character types that accept a non-enforcing length annotation.</summary>
     /// <param name="name">Type name from the declaration.</param>
@@ -196,6 +206,22 @@ internal sealed class SqlColumn
         var result = new SqlColumn($"{Name} {typeName}", [], []);
         TypeName = result.TypeName;
         _convert = result._convert;
+        Depend(result);
+    }
+
+    /// <summary>Inherits the codec requirements of an input to the generation expression.</summary>
+    /// <param name="input">Input column.</param>
+    internal void Depend(SqlColumn input)
+    {
+        Coded |= input.Coded;
+        Guarded |= input.Guarded;
+    }
+
+    /// <summary>Records an extension type named in the generation expression.</summary>
+    internal void DependOnCodec()
+    {
+        Coded = true;
+        Guarded = true;
     }
 
     /// <summary>Applies the declared type to a non-null input.</summary>
@@ -208,8 +234,13 @@ internal sealed class SqlColumn
     /// <summary>Preserves scalar declarations and struct fields in a table selector.</summary>
     /// <param name="read">Cell reader.</param>
     /// <returns>Selector carrying the declared column type.</returns>
-    internal Func<SqlRecord, object?> BindField(Func<SqlRecord, object?> read) =>
-        Structure is { } type ? type.Bind(read) : SqlDeclaredReader<SqlRecord>.Bind(read, TypeName);
+    internal Func<SqlRecord, object?> BindField(Func<SqlRecord, object?> read)
+    {
+        var cell = Guarded ? row => SqlUnavailableValue.Require(read(row)) : read;
+        return Structure is { } type
+            ? type.Bind(cell, namedType: SqlNamedType.Find(TypeName)?.Name)
+            : SqlDeclaredReader<SqlRecord>.Bind(cell, TypeName);
+    }
 
     /// <summary>Converts an equality literal only when storage equality preserves matching candidates.</summary>
     /// <param name="literal">SQL literal.</param>
@@ -240,6 +271,23 @@ internal sealed class SqlColumn
     /// <param name="type">Scalar type name.</param>
     /// <returns>Whether every stored value is null or the CLR type of <paramref name="type"/>.</returns>
     internal bool Stores(string type) => _convert == SqlCast.Resolve(type);
+
+    /// <summary>Finds the codec requirements of a type, including those of the named types in it.</summary>
+    /// <param name="type">Validated type declaration.</param>
+    /// <returns>Whether values depend on a codec, and whether a stored cell can lack one.</returns>
+    private static (bool Coded, bool Guarded) CodecNeeds(string type)
+    {
+        var (coded, guarded) = SqlNamedType.CodecNeeds(type);
+        return (coded || SqlExtensionTypes.Declares(type), guarded || MayLackCodec(type));
+    }
+
+    /// <summary>Checks whether a type can store a versioned extension value at any depth.</summary>
+    /// <param name="type">Validated type declaration.</param>
+    /// <returns>Whether a cell can need a codec.</returns>
+    private static bool MayLackCodec(string type) =>
+        SqlExtensionTypes.Declares(type)
+        || type.Contains(SqlExtensionStorage.Geometry.Name, StringComparison.OrdinalIgnoreCase)
+        || type.Contains(SqlVariantTypes.Declaration, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Accepts each attribute at most once.</summary>
     /// <param name="group">Recognized attribute.</param>
@@ -311,10 +359,25 @@ internal sealed class SqlColumn
         {
             var value = SqlConstants.ReadList(rest.AsSpan(literal.Index), out var text);
             length = literal.Index + text.Length;
-            return (text, ConvertValue(value));
+            return (text, ConvertDefault(value));
         }
 
         var sequence = part.Groups["sequence"];
-        return (literal.Value, sequence.Success ? new SqlSequenceCall(sequence.Value) : ConvertValue(SqlConstants.ConvertLiteral(literal.ValueSpan)));
+        return (literal.Value, sequence.Success ? new SqlSequenceCall(sequence.Value) : ConvertDefault(SqlConstants.ConvertLiteral(literal.ValueSpan)));
+    }
+
+    /// <summary>Converts a default, or keeps it for a later attempt when its codec is not registered.</summary>
+    /// <param name="value">Default literal.</param>
+    /// <returns>Converted or original value.</returns>
+    private object? ConvertDefault(object? value)
+    {
+        try
+        {
+            return ConvertValue(value);
+        }
+        catch (ExtensionCodecUnavailableException)
+        {
+            return value;
+        }
     }
 }
