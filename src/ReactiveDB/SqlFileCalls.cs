@@ -10,10 +10,14 @@ namespace ReactiveDB;
 /// <summary>Identifies file table calls and binds each to a private statement-local name.</summary>
 internal static class SqlFileCalls
 {
+    /// <summary>Supported source names shared by the source recognizer and catalog audit.</summary>
+    internal const string FunctionNames = "read_csv|read_csv_auto|read_json|read_json_auto|read_json_objects|read_ndjson|read_ndjson_auto|read_ndjson_objects|"
+        + "read_parquet|parquet_scan|parquet_file_metadata|parquet_metadata|parquet_schema|parquet_kv_metadata|"
+        + "read_text|read_blob|glob";
+
     /// <summary>Finds supported source calls outside quoted tokens.</summary>
     private static readonly Regex Source = new(
-        "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|\\[(?:[^\\]]|\\]\\])*\\]|"
-        + "\\b(?:FROM|JOIN)\\s+(?<name>read_csv(?:_auto)?|read_json(?:_auto|_objects)?|read_ndjson(?:_auto|_objects)?|read_parquet|parquet_scan|read_text|read_blob|glob)\\s*\\(",
+        $$$"""'(?:[^']|'')*'|"(?:[^"]|"")*"|\x60(?:[^\x60]|\x60\x60)*\x60|\[(?:[^\]]|\]\])*\]|\b(?:FROM|JOIN)\s+(?<name>{{{FunctionNames}}})\s*\(""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -47,11 +51,11 @@ internal static class SqlFileCalls
 
             var open = match.Index + match.Length - 1;
             var close = SqlNesting.Close(input.AsSpan(), open + 1);
-            var wholeFile = name.ValueSpan.Equals("read_text", StringComparison.OrdinalIgnoreCase)
-                || name.ValueSpan.Equals("read_blob", StringComparison.OrdinalIgnoreCase);
-            var options = SqlFileOptions.Parse(input[(open + 1)..close], !wholeFile);
+            var function = name.Value.ToLowerInvariant();
+            var hasOptions = function is not ("read_text" or "read_blob") && !SqlFileParquetMetadata.Contains(function);
+            var options = SqlFileOptions.Parse(input[(open + 1)..close], hasOptions);
             var key = NextKey(input, sources, reserved);
-            sources.Add(key, (name.Value.ToLowerInvariant(), options));
+            sources.Add(key, (function, options));
             output ??= new(input.Length);
             _ = output.Append(input, consumed, name.Index - consumed).Append(key);
             consumed = close + 1 + AppendAlias(output, input[(close + 1)..], name.Value, ref aliases);

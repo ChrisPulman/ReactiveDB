@@ -15,6 +15,9 @@ public sealed class BoundSqlParameters
     /// <summary>Execution context local typed bindings.</summary>
     private static readonly AsyncLocal<object?[]?> Current = new();
 
+    /// <summary>Template before rewriting parameters.</summary>
+    private readonly string _source;
+
     /// <summary>Canonical SQL with positional placeholders.</summary>
     private readonly string _sql;
 
@@ -22,10 +25,12 @@ public sealed class BoundSqlParameters
     private readonly object?[] _values;
 
     /// <summary>Initializes a new instance of the <see cref="BoundSqlParameters"/> class.</summary>
+    /// <param name="source">Original SQL.</param>
     /// <param name="sql">Canonical SQL.</param>
     /// <param name="values">Owned binding array.</param>
-    internal BoundSqlParameters(string sql, object?[] values)
+    internal BoundSqlParameters(string source, string sql, object?[] values)
     {
+        _source = source;
         _sql = sql;
         _values = values;
     }
@@ -81,6 +86,11 @@ public sealed class BoundSqlParameters
         {
             return await executor.ExecuteSqlAsync(_sql, cancellationToken).ConfigureAwait(false);
         }
+        catch (Exception error)
+        {
+            SqlDiagnostic.Rebase(error, _source);
+            throw;
+        }
         finally
         {
             Current.Value = previous;
@@ -115,6 +125,11 @@ public sealed class BoundSqlParameters
         {
             return await transaction.ExecuteCoreAsync(_sql, output, token).ConfigureAwait(false);
         }
+        catch (Exception error)
+        {
+            SqlDiagnostic.Rebase(error, _source);
+            throw;
+        }
         finally
         {
             Current.Value = previous;
@@ -133,6 +148,11 @@ public sealed class BoundSqlParameters
         try
         {
             enumerator = query(_sql, cancellationToken).GetAsyncEnumerator(cancellationToken);
+        }
+        catch (Exception error)
+        {
+            SqlDiagnostic.Rebase(error, _source);
+            throw;
         }
         finally
         {
@@ -171,6 +191,11 @@ public sealed class BoundSqlParameters
         try
         {
             return await enumerator.MoveNextAsync().ConfigureAwait(false);
+        }
+        catch (Exception error)
+        {
+            SqlDiagnostic.Rebase(error, _source);
+            throw;
         }
         finally
         {

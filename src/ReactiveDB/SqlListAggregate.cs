@@ -16,6 +16,9 @@ internal static class SqlListAggregate
     /// <summary>String aggregation operation.</summary>
     private const string Join = "STRING_AGG";
 
+    /// <summary>Prefix used by the scalar list reduction binder.</summary>
+    private const string Prefix = "LIST_";
+
     /// <summary>Case-insensitive SQL names mapped to their canonical operations.</summary>
     private static readonly FrozenDictionary<string, string> Operations = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
@@ -79,6 +82,23 @@ internal static class SqlListAggregate
     /// <summary>Named list reduction functions.</summary>
     private static readonly FrozenSet<string> NamedFunctions = new[] { "LIST_AGGREGATE", "LIST_AGGR", "ARRAY_AGGREGATE", "ARRAY_AGGR" }.ToFrozenSet(StringComparer.Ordinal);
 
+    /// <summary>Gets the names accepted by the named and short-form reduction tables.</summary>
+    internal static IEnumerable<string> FunctionNames
+    {
+        get
+        {
+            foreach (var name in NamedFunctions)
+            {
+                yield return name;
+            }
+
+            foreach (var operation in Operations.Keys)
+            {
+                yield return Prefix + operation;
+            }
+        }
+    }
+
     /// <summary>Binds short forms once and resolves named aggregates at evaluation time.</summary>
     /// <typeparam name="T">Row type.</typeparam>
     /// <param name="name">Scalar function.</param>
@@ -105,8 +125,7 @@ internal static class SqlListAggregate
             return Declare(args, Direct(args, "MAD"), "MAD", named: false);
         }
 
-        const string prefix = "LIST_";
-        return name == "LIST_COUNT" || !name.StartsWith(prefix, StringComparison.Ordinal) || !Operations.TryGetValue(name[prefix.Length..], out var operation)
+        return name == "LIST_COUNT" || !name.StartsWith(Prefix, StringComparison.Ordinal) || !Operations.TryGetValue(name[Prefix.Length..], out var operation)
             ? null
             : Declare(args, Direct(args, operation), operation, named: false);
     }

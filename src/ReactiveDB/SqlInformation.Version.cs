@@ -25,14 +25,19 @@ internal sealed partial class SqlInformation
             : (information, null);
     }
 
+    /// <summary>Reads the same assembly identity for scalar and table queries.</summary>
+    /// <returns>Version and optional source revision.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static (string? Version, string? Revision) BuildVersion() =>
+        ParseVersion(typeof(SqlInformation).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>());
+
     /// <summary>Returns the library version, source revision when available, and runtime identifier.</summary>
     /// <param name="token">Enumeration cancellation.</param>
     /// <returns>A single version record.</returns>
     private static IEnumerable<object?[]> VersionRows(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var information = typeof(SqlInformation).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
-        var (version, revision) = ParseVersion(information);
+        var (version, revision) = BuildVersion();
         yield return [version, revision, RuntimeInformation.RuntimeIdentifier];
     }
 

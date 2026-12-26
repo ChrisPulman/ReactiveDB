@@ -534,7 +534,7 @@ recovery. Remote file providers remain open.
 
 ### Local SQL file queries (R19)
 
-[File queries](SqlFileQueries.md) expose local CSV, JSON, NDJSON and Parquet sources through an explicit directory grant. Queries support joins, ordered path lists, glob expansion, by-name unions and Hive partition columns. Schema discovery samples CSV and JSON inputs. File contents remain external to transaction snapshots. IO-10 remains open for broader scan options and optimizations.
+[File queries](SqlFileQueries.md) expose local CSV, JSON, NDJSON and Parquet sources through an explicit directory grant. Queries support joins, ordered path lists, glob expansion, by-name unions and Hive partition columns. Schema discovery samples CSV and JSON inputs. File contents remain external to transaction snapshots. Partition columns can have declared types, and files that the `WHERE` clause excludes by partition value are not opened. Parquet metadata functions describe local files from their footers without decoding data pages. IO-10 remains open for broader scan options and optimizations.
 
 ### Delta Lake transaction history (R19)
 

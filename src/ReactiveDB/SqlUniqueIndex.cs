@@ -172,7 +172,7 @@ internal sealed class SqlUniqueIndex
             token.ThrowIfCancellationRequested();
             if (after.TryGetValue(key, out var proposed) && Key(proposed) is { } uniqueKey && !builder.TryAdd(uniqueKey, key))
             {
-                throw new InvalidOperationException($"Duplicate value for UNIQUE ({string.Join(", ", Names)}).");
+                throw SqlDiagnostic.Constraint($"Duplicate value for UNIQUE ({string.Join(", ", Names)}).");
             }
         }
 

@@ -10,6 +10,9 @@ namespace ReactiveDB;
 /// <typeparam name="T">Input row type.</typeparam>
 internal sealed partial class SqlAggregate<T>
 {
+    /// <summary>Arithmetic mean reduction.</summary>
+    private const string AverageOperation = "AVG";
+
     /// <summary>First value including nulls.</summary>
     private const string FirstOperation = "FIRST";
 
@@ -317,7 +320,7 @@ internal sealed partial class SqlAggregate<T>
         _ when state.Selected is SqlMoments moments => moments.Result(item.Operation, state.Count),
         SqlDecimalAverage.Name => ((SqlDecimalAverage)state.Selected!).Result(state.Count),
         "SUM" => state.Sum.Value,
-        "AVG" => state.Sum.Average(state.Count),
+        AverageOperation => state.Sum.Average(state.Count),
         ListOperation => ((List<object?>)state.Selected!).AsReadOnly(),
         _ => state.Selected,
     };
@@ -822,7 +825,7 @@ internal sealed partial class SqlAggregate<T>
                 throw new FormatException("Expected an aggregate argument.");
             }
 
-            var operation = match.Groups["function"].Value.ToUpperInvariant();
+            var operation = CanonicalReduction(match.Groups["function"].Value.ToUpperInvariant());
             var argument = match.Groups["argument"].Value;
             ValidateQuantifier(match, argument);
 
@@ -865,6 +868,12 @@ internal sealed partial class SqlAggregate<T>
             var item = BindValue(operation, argument, columns, distinct, predicate) with { Separator = separator, Quantile = quantile };
             return BindOrdering(item, argument, order, columns);
         }
+
+        /// <summary>Resolves aliases for the arithmetic mean.</summary>
+        /// <param name="operation">Uppercase reduction name.</param>
+        /// <returns>Canonical operation name.</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private static string CanonicalReduction(string operation) => operation == "MEAN" ? AverageOperation : operation;
 
         /// <summary>Routes associated extrema and ranked ordinary extrema to bounded selection.</summary>
         /// <param name="operation">Aggregate name.</param>
@@ -1461,7 +1470,7 @@ internal sealed partial class SqlAggregate<T>
 
                 _ = builder.Append(SqlMath.Text(value));
             }
-            else if (operation is "SUM" or "AVG")
+            else if (operation is "SUM" or AverageOperation)
             {
                 _sum.Add(value!, false);
             }

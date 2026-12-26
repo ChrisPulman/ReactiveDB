@@ -34,17 +34,27 @@ public static class SqlExtensions
         /// <exception cref="FormatException">Unsupported syntax or duplicate projection.</exception>
         public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, IReadOnlyDictionary<string, Func<T, object?>> columns, CancellationToken cancellationToken)
         {
-            ArgumentNullException.ThrowIfNull(source);
-            return SqlScope.Execute(sql, BindStream, cancellationToken).Rows;
-
-            SqlResult BindStream(Match statement)
+            var original = sql;
+            try
             {
-                if (statement.Groups["right"].Success)
-                {
-                    throw new FormatException("JOIN requires a database catalog.");
-                }
+                sql = SqlComments.Prepare(sql, cancellationToken);
+                ArgumentNullException.ThrowIfNull(source);
+                return new SqlDiagnosticRows(original, SqlScope.Execute(sql, BindStream, cancellationToken).Rows);
 
-                return Bind(source, statement, columns, cancellationToken);
+                SqlResult BindStream(Match statement)
+                {
+                    if (statement.Groups["right"].Success)
+                    {
+                        throw new FormatException("JOIN requires a database catalog.");
+                    }
+
+                    return Bind(source, statement, columns, cancellationToken);
+                }
+            }
+            catch (Exception error)
+            {
+                SqlDiagnostic.Attach(error, original);
+                throw;
             }
         }
     }
@@ -180,7 +190,6 @@ public static class SqlExtensions
             ArgumentNullException.ThrowIfNull(columns);
             _mapping = new(columns, StringComparer.OrdinalIgnoreCase);
             ValidateColumns(_mapping);
-
             var selected = SqlGrammar.Projection(match, out var distinct);
             _names = SqlProjection.Bind(match, selected, columns, _mapping, visible);
             var expansion = new SqlColumns(new(visible ?? columns.Keys, _mapping.Keys, visible is not null));

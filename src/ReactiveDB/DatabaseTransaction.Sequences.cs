@@ -67,29 +67,39 @@ public sealed partial class DatabaseTransaction
     /// <returns>Affected rows.</returns>
     internal async ValueTask<long> ExecuteCoreAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
     {
-        using var budget = new SqlStatementLimits.Scope(Basis.RandomState.Limits);
-        if (SqlSession.IsExecute(sql))
-        {
-            return await Basis.Session.Execute(sql, cancellationToken).ExecutePreparedAsync(this, output, cancellationToken).ConfigureAwait(false);
-        }
-
-        var transaction = Started;
-        Started = transaction.Statement(sql, SqlSequenceBindings.UsesConnection(sql) ? Basis.RandomState : null);
+        var original = sql;
         try
         {
-            if (await Basis.Session.TryApplyQueryVariableAsync(sql, this, cancellationToken).ConfigureAwait(false))
+            sql = SqlComments.Prepare(sql, cancellationToken);
+            using var budget = new SqlStatementLimits.Scope(Basis.RandomState.Limits);
+            if (SqlSession.IsExecute(sql))
             {
-                return 0;
+                return await Basis.Session.Execute(sql, cancellationToken).ExecutePreparedAsync(this, output, cancellationToken).ConfigureAwait(false);
             }
 
-            var before = Sequences;
-            return before.IsEmpty
-                ? await ExecuteStatementAsync(sql, output, cancellationToken).ConfigureAwait(false)
-                : await GuardAsync(before, sql, output, cancellationToken).ConfigureAwait(false);
+            var transaction = Started;
+            Started = transaction.Statement(sql, SqlSequenceBindings.UsesConnection(sql) ? Basis.RandomState : null);
+            try
+            {
+                if (await Basis.Session.TryApplyQueryVariableAsync(sql, this, cancellationToken).ConfigureAwait(false))
+                {
+                    return 0;
+                }
+
+                var before = Sequences;
+                return before.IsEmpty
+                    ? await ExecuteStatementAsync(sql, output, cancellationToken).ConfigureAwait(false)
+                    : await GuardAsync(before, sql, output, cancellationToken).ConfigureAwait(false);
+            }
+            finally
+            {
+                Started = transaction;
+            }
         }
-        finally
+        catch (Exception error)
         {
-            Started = transaction;
+            SqlDiagnostic.Attach(error, original);
+            throw;
         }
     }
 

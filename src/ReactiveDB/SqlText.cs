@@ -85,7 +85,7 @@ internal static class SqlText
     /// <param name="args">Bound arguments.</param>
     /// <returns>A bound operation or null.</returns>
     private static Func<T, object?>? BindOther<T>(string name, List<Func<T, object?>> args) =>
-        SqlLike.Bind(name, args) ?? BindPosition(name, args) ?? SqlJsonCompact.Bind(name, args) ?? SqlEditDistance.Bind(name, args) ?? SqlRegex.Bind(name, args)
+        SqlLike.Bind(name, args) ?? BindPosition(name, args) ?? BindReplace(name, args) ?? SqlJsonCompact.Bind(name, args) ?? SqlEditDistance.Bind(name, args) ?? SqlRegex.Bind(name, args)
         ?? SqlBlob.Bind(name, args) ?? SqlTextSplit.Bind(name, args) ?? SqlTextSlice.Bind(name, args) ?? SqlByteSize.Bind(name, args);
 
     /// <summary>Binds one-based Unicode scalar positions.</summary>
@@ -96,7 +96,7 @@ internal static class SqlText
     /// <exception cref="FormatException">Invalid argument count.</exception>
     private static Func<T, object?>? BindPosition<T>(string name, List<Func<T, object?>> args)
     {
-        if (name is not ("INSTR" or "STRPOS"))
+        if (name is not ("INSTR" or "STRPOS" or "POSITION"))
         {
             return null;
         }
@@ -106,8 +106,47 @@ internal static class SqlText
             throw new FormatException($"{name} requires two arguments.");
         }
 
-        return row => args[0](row) is { } text && args[1](row) is { } part
-            ? Position(SqlMath.Text(text)!, SqlMath.Text(part)!)
-            : null;
+        return SqlDeclaredReader<T>.Bind(
+            row => args[0](row) is { } text && args[1](row) is { } part ? Position(SqlMath.Text(text)!, SqlMath.Text(part)!) : null,
+            "INTEGER");
+    }
+
+    /// <summary>Binds literal, ordinal, non-overlapping replacement.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="name">Uppercase function name.</param>
+    /// <param name="args">Bound expressions.</param>
+    /// <returns>A VARCHAR reader or null for another function.</returns>
+    /// <exception cref="FormatException">Invalid argument count.</exception>
+    private static Func<T, object?>? BindReplace<T>(string name, List<Func<T, object?>> args)
+    {
+        if (name != "REPLACE")
+        {
+            return null;
+        }
+
+        const int arity = 3;
+        if (args.Count != arity)
+        {
+            throw new FormatException("REPLACE requires three arguments.");
+        }
+
+        return SqlDeclaredReader<T>.Bind(row => Replace(args[0](row), args[1](row), args[2](row)), "VARCHAR");
+    }
+
+    /// <summary>Replaces literal matches while preserving an empty needle and propagating nulls.</summary>
+    /// <param name="source">Input text.</param>
+    /// <param name="search">Literal needle.</param>
+    /// <param name="replacement">Replacement text.</param>
+    /// <returns>Updated text or SQL null.</returns>
+    private static string? Replace(object? source, object? search, object? replacement)
+    {
+        if (source is null || search is null || replacement is null)
+        {
+            return null;
+        }
+
+        var text = SqlMath.Text(source)!;
+        var needle = SqlMath.Text(search)!;
+        return needle.Length == 0 ? text : text.Replace(needle, SqlMath.Text(replacement)!, StringComparison.Ordinal);
     }
 }

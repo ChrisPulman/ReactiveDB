@@ -66,9 +66,9 @@ The review found these gaps. [NodeTasks.md](NodeTasks.md) now lists each one in 
 
 | Gap | Criteria | Current behavior | Task |
 | --- | --- | --- | --- |
-| G1 | SQLFRONT-05 | `SELECT 1_000 + 2` fails with `FormatException`. The number token ends before the underscore. | S2 |
-| G2 | SQLFRONT-10 | An ambiguous `id` fails with `Unknown mapped column 'id'`. The message does not say that the name is ambiguous or list the candidates. | S2 |
-| G3 | SQLFRONT-11, 13 and 14 | A script returns one affected-row count and no query results. Statements run in turn before later statements are parsed. | S3 |
+| G1 | SQLFRONT-05 | Resolved. Separators between digits are accepted in every process culture. A misplaced separator reports `SQL_LEX_NUMBER` at its position. | S2 |
+| G2 | SQLFRONT-10 | Resolved. An ambiguous column reports `SQL_BIND_AMBIGUOUS` and lists the qualified candidates. | S2 |
+| G3 | SQLFRONT-11, 13 and 14 | Resolved. `ExecuteScriptAsync` checks the syntax of the whole script first and returns ordered results. Transactions stay open across calls. | S3 |
 | G4 | AGGREGATE-08 and 10 | A window in a grouped query fails with `Apply windows to grouped results through a derived table.` The derived-table form works. `SqlWindowFrameTests.RejectsInvalidWindow` must change with the fix. | S5 |
 | G5 | AGGREGATE-10 | Approximate aggregates have fixed-input accuracy tests, but no seeded distribution or merge-order tests. No merge operation was found. | V4 |
 | G6 | OPS-04 | `table_oid` is a position in the sorted catalog. A table that is dropped and created again gets the same value. | S10 |

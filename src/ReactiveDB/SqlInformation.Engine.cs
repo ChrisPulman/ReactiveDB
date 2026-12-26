@@ -31,6 +31,9 @@ internal sealed partial class SqlInformation
     /// <summary>Read-only catalog entry points using the current capture and connection.</summary>
     private static readonly Dictionary<string, Func<SqlInformation, SqlConnectionRandom?, Match, CancellationToken, SqlResult>> EngineSources = CreateEngineSources();
 
+    /// <summary>Gets the names that dispatch to engine metadata sources.</summary>
+    internal static IEnumerable<string> EngineFunctionNames => EngineSources.Keys;
+
     /// <summary>Gets the connection-local catalog bindings captured for a discovery query.</summary>
     internal SqlAttachmentRoute? Discovery { get; init; }
 

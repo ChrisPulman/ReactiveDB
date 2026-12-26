@@ -15,14 +15,14 @@ public sealed class SignatureVariadicTests
         var db = new Database();
         var token = CancellationToken.None;
         var rows = await db.Current.QuerySql(
-            "SELECT function_name, varargs, parameters FROM reactivedb_functions() WHERE function_name IN ('concat', 'concat_ws', 'json_array', 'json_object') ORDER BY function_name",
+            "SELECT function_name, varargs, parameters FROM reactivedb_functions() WHERE function_name IN ('concat', 'concat_ws', 'json_array', 'json_object') ORDER BY function_name, varargs",
             token).ToArrayAsync(token);
-        const int expectedCount = 4;
+        const int expectedCount = 5;
         await Assert.That(rows.Length).IsEqualTo(expectedCount);
-        int[] required = [1, 2, 0, 0];
+        int[] required = [1, 1, 2, 0, 0];
         for (var index = 0; index < rows.Length; index++)
         {
-            await Assert.That(rows[index]["varargs"]).IsEqualTo("ANY");
+            await Assert.That(rows[index]["varargs"]).IsEqualTo(index == 1 ? "ANY[]" : "ANY");
             await Assert.That(((System.Collections.ICollection)rows[index]["parameters"]!).Count).IsEqualTo(required[index]);
         }
     }

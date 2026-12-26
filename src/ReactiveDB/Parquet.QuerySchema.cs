@@ -89,7 +89,7 @@ public static partial class Parquet
     /// <param name="source">The stream.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <returns>The metadata rows.</returns>
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> SchemaQueryRows(Stream source, [EnumeratorCancellation] CancellationToken cancellationToken)
+    internal static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> SchemaQueryRows(Stream source, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var rows = await ReadSchemaAsync(source, cancellationToken).ConfigureAwait(false);
         long index = 0;

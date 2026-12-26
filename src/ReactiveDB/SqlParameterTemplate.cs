@@ -10,6 +10,9 @@ namespace ReactiveDB;
 [System.Diagnostics.DebuggerDisplay("{_sql}")]
 public sealed class SqlParameterTemplate
 {
+    /// <summary>Original source for diagnostics.</summary>
+    private readonly string _source;
+
     /// <summary>Canonical SQL.</summary>
     private readonly string _sql;
 
@@ -23,11 +26,22 @@ public sealed class SqlParameterTemplate
     /// <param name="sql">Statement template.</param>
     internal SqlParameterTemplate(string sql)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(sql);
-        var lexer = new SqlParameterLexer(sql);
-        _sql = lexer.Read();
-        _names = lexer.GetNames();
-        _named = lexer.Named;
+        var original = sql;
+        try
+        {
+            sql = SqlComments.Prepare(sql, CancellationToken.None);
+            ArgumentException.ThrowIfNullOrWhiteSpace(sql);
+            var lexer = new SqlParameterLexer(sql);
+            _source = original;
+            _sql = lexer.Read();
+            _names = lexer.GetNames();
+            _named = lexer.Named;
+        }
+        catch (Exception error)
+        {
+            SqlDiagnostic.Attach(error, original);
+            throw;
+        }
     }
 
     /// <summary>Gets a value indicating whether named arguments are required.</summary>
@@ -92,7 +106,7 @@ public sealed class SqlParameterTemplate
             ordered[index] = values[position] is { } value ? types[position].Convert(value) : null;
         }
 
-        return new(_sql, ordered);
+        return new(_source, _sql, ordered);
     }
 
     /// <summary>Checks binding count and style.</summary>
@@ -122,6 +136,6 @@ public sealed class SqlParameterTemplate
             }
         }
 
-        return new(_sql, values);
+        return new(_source, _sql, values);
     }
 }

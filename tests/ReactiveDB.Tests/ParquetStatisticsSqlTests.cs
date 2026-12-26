@@ -164,6 +164,22 @@ public sealed class ParquetStatisticsSqlTests
         await Assert.That(row[MinimumValueColumn]).IsEqualTo(length == 1 && value < Wire2 ? (object)(value == 1) : null);
     }
 
+    /// <summary>Creates a file whose only column has a binary or text minimum.</summary>
+    /// <param name="minimum">Stored bound.</param>
+    /// <param name="text">Whether the column is annotated as text.</param>
+    /// <returns>File content.</returns>
+    internal static byte[] BinaryBounds(byte[] minimum, bool text)
+    {
+        var field = new Dictionary<int, object> { [1] = Wire6, [Wire4] = "x"u8.ToArray() };
+        if (text)
+        {
+            field[Wire6] = 0;
+        }
+
+        using var stream = Fixture(new() { [Wire6] = minimum }, field);
+        return stream.ToArray();
+    }
+
     /// <summary>Builds an independent compact footer with opaque page bytes.</summary>
     /// <param name="statistics">Optional statistics fields.</param>
     /// <param name="field">Optional schema field.</param>

@@ -13,13 +13,13 @@ internal static class SqlFileMetadata
     /// <param name="data">File schema and rows.</param>
     /// <param name="relativePath">Root-relative path with forward-slash separators.</param>
     /// <param name="options">File scan options.</param>
+    /// <param name="fields">Partition values of the file, or null when partitions are not requested.</param>
     /// <param name="token">Execution cancellation.</param>
     /// <returns>The original data when no metadata is present, or an extended relation.</returns>
     /// <exception cref="FormatException">A metadata name collides with another column.</exception>
-    internal static SqlFileData Append(SqlFileData data, string relativePath, SqlFileOptions options, CancellationToken token)
+    internal static SqlFileData Append(SqlFileData data, string relativePath, SqlFileOptions options, Dictionary<string, object?>? fields, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var fields = options.HivePartitioning ? SqlFilePartitions.Read(relativePath) : null;
         var count = (options.Filename is null ? 0 : 1) + (fields?.Count ?? 0);
         if (count == 0)
         {
@@ -35,20 +35,20 @@ internal static class SqlFileMetadata
         var index = 0;
         if (options.Filename is { } filename)
         {
-            Add(filename, relativePath);
+            Add(filename, relativePath, "VARCHAR");
         }
 
         if (fields is not null)
         {
             foreach (var (name, value) in fields)
             {
-                Add(name, value);
+                Add(name, value, SqlFilePartitions.Declaration(name, options.HiveTypes));
             }
         }
 
         return new(names, types, AppendRows(data.Rows, values, token));
 
-        void Add(string name, string? value)
+        void Add(string name, object? value, string type)
         {
             if (!seen.Add(name))
             {
@@ -56,7 +56,7 @@ internal static class SqlFileMetadata
             }
 
             names[data.Names.Length + index] = name;
-            types[data.Names.Length + index] = "VARCHAR";
+            types[data.Names.Length + index] = type;
             values[index] = value;
             index++;
         }

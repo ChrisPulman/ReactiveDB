@@ -1,0 +1,140 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using Control = ReactiveDB.SqlScriptSyntax.TransactionControl;
+using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
+
+namespace ReactiveDB;
+
+/// <summary>Serializes SQL transaction control with connection writes.</summary>
+public sealed partial class DatabaseConnection
+{
+    /// <summary>Private staging area until commit or disposal.</summary>
+    private volatile SqlConnectionTransaction? _transaction;
+
+    /// <summary>Gets a value indicating whether the connection owns an active or failed transaction.</summary>
+    public bool InTransaction => _transaction is not null;
+
+    /// <summary>Rejects overlap without waiting on a callback running on this connection.</summary>
+    /// <exception cref="InvalidOperationException">Another operation is running.</exception>
+    private void Enter()
+    {
+        if (!_gate.Reader.TryRead(out _))
+        {
+            throw new InvalidOperationException("A connection operation is already in progress.");
+        }
+    }
+
+    /// <summary>Waits for earlier operations in autocommit mode, and rejects overlap inside a transaction.</summary>
+    /// <param name="token">Cancellation while waiting.</param>
+    /// <returns>Completion once the connection is owned.</returns>
+    /// <exception cref="InvalidOperationException">Another operation of the open transaction is running.</exception>
+    private async ValueTask EnterAsync(CancellationToken token)
+    {
+        if (InTransaction)
+        {
+            Enter();
+            return;
+        }
+
+        _ = await _gate.Reader.ReadAsync(token).ConfigureAwait(false);
+    }
+
+    /// <summary>Protects the selected database and attachment set.</summary>
+    /// <exception cref="InvalidOperationException">A transaction is already open.</exception>
+    private void RequireIdle()
+    {
+        if (InTransaction)
+        {
+            throw new InvalidOperationException("A transaction is already open.");
+        }
+    }
+
+    /// <summary>Executes one control or command under the connection gate.</summary>
+    /// <param name="sql">Prepared text.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Affected rows.</returns>
+    /// <exception cref="InvalidOperationException">Transaction state prohibits the command.</exception>
+    /// <exception cref="ArgumentException">Invalid control syntax.</exception>
+    private async ValueTask<long> ExecuteLockedAsync(string sql, CancellationToken token)
+    {
+        var state = State;
+        var (control, name) = SqlScriptSyntax.GetTransactionControl(SqlComments.Normalize(sql).Trim().TrimEnd(';').TrimEnd());
+        if (control == Control.None)
+        {
+            if (SqlCatalogSelection.Parse(sql, _primary, state.Bindings, state.Selection) is { } selection)
+            {
+                RequireIdle();
+                _state = new(state.Bindings, selection);
+                return 0;
+            }
+
+            var (executor, statement) = BindWrite(sql, state);
+            return await executor.ExecuteSqlAsync(statement, token).ConfigureAwait(false);
+        }
+
+        if (control == Control.Invalid)
+        {
+            throw new ArgumentException("Invalid transaction control.", nameof(sql));
+        }
+
+        if (control == Control.Begin)
+        {
+            RequireIdle();
+            if (state.Selection is not null)
+            {
+                throw new InvalidOperationException("Explicit transactions require the default catalog and schema.");
+            }
+
+            _transaction = new(_primary.Executor, _primary.Current);
+            return 0;
+        }
+
+        var active = _transaction ?? throw new InvalidOperationException("No transaction is open.");
+        if (control == Control.Commit)
+        {
+            await active.CommitAsync(token).ConfigureAwait(false);
+        }
+        else if (control != Control.Rollback)
+        {
+            active.ChangeSavepoint(control, name);
+            return 0;
+        }
+
+        _transaction = null;
+        return 0;
+    }
+
+    /// <summary>Routes mutations through the private writer when a transaction is open.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <param name="state">Captured catalog.</param>
+    /// <returns>Destination and rewritten statement.</returns>
+    /// <exception cref="InvalidOperationException">An attached write would escape the transaction.</exception>
+    private (ISqlReturningExecutor Executor, string Statement) BindWrite(string sql, CatalogState state)
+    {
+        var (executor, statement) = SqlAttachmentWrite.Bind(sql, _primary, state.Bindings, state.Selection);
+        if (_transaction is { } active)
+        {
+            active.RequireActive();
+            if (executor != _primary.Executor)
+            {
+                throw new InvalidOperationException("A transaction cannot write to another catalog.");
+            }
+
+            return (active, statement);
+        }
+
+        return (executor, statement);
+    }
+
+    /// <summary>Executes one projected mutation.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Projected rows.</returns>
+    private ValueTask<IReadOnlyList<Row>> ReturningLockedAsync(string sql, CancellationToken token)
+    {
+        var (executor, statement) = BindWrite(sql, State);
+        return executor.ExecuteReturningAsync(statement, token);
+    }
+}

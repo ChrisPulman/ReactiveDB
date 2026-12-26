@@ -40,8 +40,25 @@ internal sealed class SqlSignatureRegistry
         registry.Add("json_array json_object", CatalogScalar, "JSON", [], "ANY");
         registry.Add("concat", CatalogScalar, "VARCHAR", ["value:ANY"], "ANY");
         registry.Add("concat_ws", CatalogScalar, "VARCHAR", ["separator:VARCHAR", "value:ANY"], "ANY");
+        SqlSignaturesWindows.Register(registry);
+        SqlSignaturesContext.Register(registry);
+        SqlSignaturesMiscellaneous.Register(registry);
+        SqlSignaturesReductions.Register(registry);
+        SqlSignaturesSources.Register(registry);
+        SqlSignaturesSpatial.Register(registry);
+        registry.Add("concat", CatalogScalar, "ANY[]", ["list:ANY[]"], "ANY[]");
         return registry._rows;
     }
+
+    /// <summary>Spells the SQL catalog stability labels.</summary>
+    /// <param name="volatility">Result stability.</param>
+    /// <returns>SQL metadata label.</returns>
+    internal static string Stability(ScalarVolatility volatility) => volatility switch
+    {
+        ScalarVolatility.Stable => "STABLE",
+        ScalarVolatility.Volatile => "VOLATILE",
+        _ => "IMMUTABLE",
+    };
 
     /// <summary>Registers scalar aliases with one shared signature.</summary>
     /// <param name="names">Space-separated names.</param>
@@ -67,13 +84,30 @@ internal sealed class SqlSignatureRegistry
     internal void Table(string names, string result, params ReadOnlySpan<string> parameters) =>
         Add(names, "table", result, parameters);
 
-    /// <summary>Builds each alias from a single parameter declaration.</summary>
-    /// <param name="names">Function names.</param>
+    /// <summary>Registers window functions with one shared signature.</summary>
+    /// <param name="names">Space-separated names.</param>
+    /// <param name="result">SQL return type.</param>
+    /// <param name="parameters">Named SQL types.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Window(string names, string result, params ReadOnlySpan<string> parameters) =>
+        Add(names, "window", result, parameters);
+
+    /// <summary>Registers a function with variable arity or context-dependent behavior.</summary>
+    /// <param name="names">Space-separated names.</param>
     /// <param name="kind">Function category.</param>
-    /// <param name="result">Return type.</param>
-    /// <param name="parameters">Parameter names and SQL types.</param>
+    /// <param name="result">SQL return type.</param>
+    /// <param name="parameters">Required named SQL types.</param>
     /// <param name="varargs">Repeated type after the required parameters.</param>
-    private void Add(string names, string kind, string result, ReadOnlySpan<string> parameters, string? varargs = null)
+    /// <param name="volatility">Result stability.</param>
+    /// <param name="sideEffects">Whether evaluation has side effects.</param>
+    internal void Add(
+        string names,
+        string kind,
+        string result,
+        ReadOnlySpan<string> parameters,
+        string? varargs = null,
+        ScalarVolatility volatility = ScalarVolatility.Immutable,
+        bool sideEffects = false)
     {
         var labels = new string[parameters.Length];
         var types = new string[parameters.Length];
@@ -90,7 +124,7 @@ internal sealed class SqlSignatureRegistry
         foreach (var name in names.Split(' '))
         {
             _rows.Add([SqlInformation.Catalog, 0, SqlInformation.Schema, name, null, kind, null, null, null, result,
-                arguments, declarations, varargs, null, false, true, FirstIdentity - _rows.Count, null, null, null, false]);
+                arguments, declarations, varargs, null, sideEffects, true, FirstIdentity - _rows.Count, null, Stability(volatility), null, false]);
         }
     }
 }

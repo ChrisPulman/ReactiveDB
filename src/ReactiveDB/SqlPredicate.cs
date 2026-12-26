@@ -116,7 +116,7 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
         _remaining--;
         if (_remaining < 0)
         {
-            throw new FormatException("SQL predicate is too complex.");
+            throw new FormatException("SQL predicate is too complex.") { Data = { [nameof(SqlDiagnosticCategory.ResourceLimit)] = true } };
         }
 
         if (Take("NOT"))

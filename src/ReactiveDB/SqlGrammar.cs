@@ -28,7 +28,7 @@ internal static class SqlGrammar
     internal const string ReductionNames = "variant_group_array|variant_group_object|"
         + "json_group_structure|json_group_array|json_group_object|histogram_exact|histogram|approx_top_k|approx_count_distinct|"
         + "decimal_average|entropy|fsum|sumkahan|kahan_sum|favg|geomean|geometric_mean|countif|count_if|count|sum|sum_no_overflow|"
-        + "avg|product|min|max|median|mad|mode|first|arbitrary|last|any_value|"
+        + "avg|mean|product|min|max|median|mad|mode|first|arbitrary|last|any_value|"
         + "lttb|list|array_agg|bool_and|bool_or|bitstring_agg|bit_and|bit_or|bit_xor|string_agg|group_concat|listagg";
 
     /// <summary>All reductions, including sample and population statistics.</summary>
@@ -115,13 +115,14 @@ internal static class SqlGrammar
 
     /// <summary>Matches an entire scalar constant.</summary>
     internal static readonly Regex ScalarLiteral = new(
-        @"\A(?:\$[1-9]\d*\b|" + SqlStringLiteral.Pattern + @"|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|NULL|TRUE|FALSE)\z",
+        @"\A(?:\$[1-9]\d*\b|" + SqlStringLiteral.Pattern + @"|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|NULL|TRUE|FALSE)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
     /// <summary>Matches a single scalar token, leaving unary signs to the parser.</summary>
     internal static readonly Regex ScalarToken = new(
-        """\A(?:"(?:[^"]|"")*"|[$@]\d+\$|\$[1-9]\d*\b|""" + SqlStringLiteral.Pattern + """|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|\w+(?:\.\w+)*|::|<<|>>|<->|<=>|&&|@>|<@|~~~|\*\*|//|\|\||<>|!=|>=|<=|\S)""",
+        """\A(?:"(?:[^"]|"")*"|[$@]\d+\$|\$[1-9]\d*\b|""" + SqlStringLiteral.Pattern
+        + """|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|\w+(?:\.\w+)*|::|<<|>>|<->|<=>|&&|@>|<@|~~~|\*\*|//|\|\||<>|!=|>=|<=|\S)""",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 

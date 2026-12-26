@@ -117,11 +117,11 @@ internal static class SqlBuiltInFunctions
     {
         foreach (var name in new[] { "current_schema", "current_database", "current_catalog" })
         {
-            yield return Row(identity, name, ScalarKind, TextType, [], []);
+            yield return Row(identity, name, ScalarKind, TextType, [], [], ScalarVolatility.Stable);
             identity--;
         }
 
-        yield return Row(identity, "current_setting", ScalarKind, TextType, ["setting_name"], [TextType]);
+        yield return Row(identity, "current_setting", ScalarKind, TextType, ["setting_name"], [TextType], ScalarVolatility.Stable);
         identity--;
         foreach (var suffix in new[]
         {
@@ -129,7 +129,7 @@ internal static class SqlBuiltInFunctions
             "functions", "prepared_statements", "settings", "variables", "version", "keywords", "types", "databases",
         })
         {
-            yield return Row(identity, $"reactivedb_{suffix}", "table", "TABLE", [], []);
+            yield return Row(identity, $"reactivedb_{suffix}", "table", "TABLE", [], [], ScalarVolatility.Stable);
             identity--;
         }
 
@@ -162,8 +162,9 @@ internal static class SqlBuiltInFunctions
     /// <param name="result">Result type.</param>
     /// <param name="parameters">Parameter names.</param>
     /// <param name="types">Parameter types.</param>
+    /// <param name="volatility">Result stability.</param>
     /// <returns>Catalog row.</returns>
-    private static object?[] Row(int identity, string name, string kind, string result, string[] parameters, string[] types) =>
+    private static object?[] Row(int identity, string name, string kind, string result, string[] parameters, string[] types, ScalarVolatility volatility = ScalarVolatility.Immutable) =>
         [SqlInformation.Catalog, 0, SqlInformation.Schema, name, null, kind, null, null, null, result,
-            Array.AsReadOnly(parameters), Array.AsReadOnly(types), null, null, false, true, identity, null, null, null, false];
+            Array.AsReadOnly(parameters), Array.AsReadOnly(types), null, null, false, true, identity, null, SqlSignatureRegistry.Stability(volatility), null, false];
 }

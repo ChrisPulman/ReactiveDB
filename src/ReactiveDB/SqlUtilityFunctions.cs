@@ -12,6 +12,9 @@ internal static class SqlUtilityFunctions
     /// <summary>Longest delay accepted by one <c>sleep_ms</c> call.</summary>
     internal const long MaximumSleep = 60_000;
 
+    /// <summary>String function result declaration.</summary>
+    private const string TextType = "VARCHAR";
+
     /// <summary>Arity of a two-argument function.</summary>
     private const int Pair = 2;
 
@@ -26,9 +29,9 @@ internal static class SqlUtilityFunctions
     /// <exception cref="FormatException">Wrong arity.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
-        if (name == "TIMEZONE_VERSION")
+        if (name is "TIMEZONE_VERSION" or "VERSION")
         {
-            return TimezoneVersion<T>(args.Count);
+            return Version<T>(name, args.Count);
         }
 
         var arity = name switch
@@ -53,23 +56,25 @@ internal static class SqlUtilityFunctions
             "ICU_SORT_KEY" => SqlDeclaredReader<T>.Bind(row => SortKey(args[0](row), args[1](row)), "BLOB"),
             "SLEEP_MS" => SqlDeclaredReader<T>.Bind(row => Sleep(args[0](row)), "NULL"),
             "GET_BLOCK_SIZE" => SqlDeclaredReader<T>.Bind(row => BlockSize(args[0](row)), "BIGINT"),
-            _ => SqlDeclaredReader<T>.Bind(static _ => throw new UnauthorizedAccessException("GETENV is available only to an explicitly enabled shell, not to database sessions."), "VARCHAR"),
+            _ => SqlDeclaredReader<T>.Bind(static _ => throw new UnauthorizedAccessException("GETENV is available only to an explicitly enabled shell, not to database sessions."), TextType),
         };
     }
 
-    /// <summary>Binds the pinned timezone catalog release without evaluating row expressions.</summary>
+    /// <summary>Binds a version from the engine or the pinned timezone catalog.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="name">Requested version.</param>
     /// <param name="arity">Number of supplied arguments.</param>
     /// <returns>A declared VARCHAR reader for the timezone release.</returns>
     /// <exception cref="FormatException">An argument was supplied.</exception>
-    private static Func<T, object?> TimezoneVersion<T>(int arity)
+    private static Func<T, object?> Version<T>(string name, int arity)
     {
         if (arity != 0)
         {
-            throw new FormatException("TIMEZONE_VERSION requires no arguments.");
+            throw new FormatException($"{name} requires no arguments.");
         }
 
-        return SqlDeclaredReader<T>.Bind(static _ => SqlZoneRules.Version, "VARCHAR");
+        var identity = name == "VERSION" ? SqlInformation.BuildVersion().Version : SqlZoneRules.Version;
+        return SqlDeclaredReader<T>.Bind(_ => identity, TextType);
     }
 
     /// <summary>Describes what binding knows about an expression; fields that require data are null.</summary>

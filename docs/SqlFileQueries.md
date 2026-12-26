@@ -44,6 +44,7 @@ File sources are available in `FROM` and `JOIN`, including queries with CTEs:
 | `read_ndjson`, `read_ndjson_auto` | newline-delimited JSON |
 | `read_json_objects`, `read_ndjson_objects` | Complete JSON values in a single `json` column |
 | `read_parquet`, `parquet_scan` | Parquet |
+| `parquet_file_metadata`, `parquet_metadata`, `parquet_schema`, `parquet_kv_metadata` | [Parquet metadata](#parquet-metadata) without reading data |
 | `read_text`, `read_blob` | One row containing the complete file and metadata |
 | `glob` | Matching file paths in the `file` column |
 
@@ -158,6 +159,63 @@ SELECT region, filename, amount
 FROM read_parquet('sales/**/*.parquet', hive_partitioning=true, filename=true);
 ```
 
+Partition columns are text unless you declare a type. Use `hive_types` to
+declare one for each partition that needs it. It requires
+`hive_partitioning=true`. An unknown partition name or a value that does not
+match its type raises `FormatException` before any file is opened.
+
+```sql
+SELECT region, amount
+FROM read_parquet(
+    'sales/**/*.parquet',
+    hive_partitioning=true,
+    hive_types={'year':'INTEGER','day':'DATE'})
+WHERE year = 2026 AND amount > 100;
+```
+
+## Partition skipping
+
+A file is not opened when its partition values prove that no row can pass the
+`WHERE` clause. In the example above, a file below `year=2025` stays closed.
+This applies to all table readers and needs no option.
+
+The proof uses the comparison rules of the query, with `AND`, `OR`, `NOT` and
+nulls. These conditions can decide a file when they only read partition columns
+and constants: comparisons, `IN`, `BETWEEN`, `IS NULL`, `IS DISTINCT FROM`,
+`LIKE`, `ILIKE`, `GLOB`, arithmetic and `CAST` to a scalar type. All other
+conditions, such as function calls, subqueries, `CASE` and filename tests, count
+as unknown. A file with an unknown result is always read.
+
+| Statement | Files are skipped |
+| --- | --- |
+| One source | Yes, for qualified and unqualified partition names. |
+| Inner or cross join | Yes, for partition names qualified with the alias of the file source. |
+| `LEFT`, `SEMI` or `ANTI` join | Yes, when the file source is the first source. The name must be qualified. |
+| `RIGHT`, `FULL`, `NATURAL`, `ASOF` or `POSITIONAL` join | No |
+| Set operation, sample, pivot, or a file source inside a subquery or common table expression | No |
+
+A partition that some input paths do not have never skips a file, because the
+other files can store a column with that name.
+
+### How skipped schemas are checked
+
+- The path of every file is checked. Invalid partition names, values that do
+  not match `hive_types`, and partition names that differ between files fail,
+  even for a skipped file.
+- Without `union_by_name`, the stored columns of a skipped file are not
+  checked, because the file is not opened. It is treated as if it has the
+  columns of the first file that is read. A different column list, an
+  incompatible type or damaged content is reported only by a query that reads
+  the file. Column types are combined from the files that are read, so a wider
+  type in a skipped file does not change the result type.
+- With `union_by_name=true`, the result columns depend on every file. Each
+  skipped file is opened once to read its columns, but its rows are not read.
+- When every file is skipped, the first file is opened to supply the columns of
+  the empty result.
+
+Rejected-record callbacks and row errors of a skipped file are not raised, and a
+random function in the `WHERE` clause runs for fewer rows.
+
 Discovery is bounded and files are reopened for streaming. Inferred-column JSON
 sampling uses up to 128 records. Set `sample_size` for another number of
 records, or to `-1` for the whole file when a field can first appear in a late
@@ -208,7 +266,49 @@ await foreach (var row in database.QueryFilesSqlAsync(sql, options, Cancellation
 
 The example assumes the files contain a compatible physical signed integer `id` column. The full SQL predicate still runs on rows from retained groups. Missing, unusable or inconclusive optional metadata retains the affected group unless another safe condition excludes it. Bloom filters may produce false positives, so a retained group does not imply a match.
 
-Pruning is conservative. Complex query shapes retain all row groups, and unsupported predicates do not supply a pruning proof. If the physical column names, order or types differ across files, pruning is disabled for the scan to avoid changing union or conversion semantics. Matching physical schemas may still use pruning when filename or Hive partition columns are requested, but only physical data-column predicates are pruning keys. File discovery, root restrictions and the lack of snapshot isolation described above still apply.
+Pruning is conservative. Complex query shapes retain all row groups, and unsupported predicates do not supply a pruning proof. If the physical column names, order or types differ across files, pruning is disabled for the scan to avoid changing union or conversion semantics. Matching physical schemas may still use pruning when filename or Hive partition columns are requested. Partition columns skip complete files as described in [partition skipping](#partition-skipping), and only physical data-column predicates select row groups. File discovery, root restrictions and the lack of snapshot isolation described above still apply.
+
+## Parquet metadata
+
+Four functions describe Parquet files from their footers. Data pages are never
+decoded, so the functions also work when the pages of a file are damaged.
+
+| Function | One row for each | Columns after `file_name` |
+| --- | --- | --- |
+| `parquet_file_metadata` | File | `created_by`, `num_rows`, `num_row_groups`, `format_version`, `num_columns` |
+| `parquet_metadata` | Column chunk | `row_group_id`, `path_in_schema`, `column_id`, `encodings`, statistics, `compression`, `num_values`, `data_page_offset`, `dictionary_page_offset`, `total_compressed_size`, `total_uncompressed_size` |
+| `parquet_schema` | Schema node, including the root | `name`, `type`, `type_length`, `repetition_type`, `num_children`, `converted_type`, `scale`, `precision`, `field_id`, `logical_type`, `sql_type`, `column_id`, `field_path` |
+| `parquet_kv_metadata` | Key-value entry | `key`, `value`, `ordinal` |
+
+```sql
+SELECT file_name, num_rows FROM parquet_file_metadata('sales/**/*.parquet');
+SELECT name, sql_type FROM parquet_schema('sales/2026.parquet');
+SELECT * FROM parquet_kv_metadata('sales/2026.parquet') ORDER BY ordinal;
+```
+
+The functions accept a path, a list or a pattern under the same root rules as
+the readers, but no named options. Rows follow the order of the files and, in
+each file, the order of the footer. `file_name` is relative to the root.
+
+The column types are fixed:
+
+- Counts, sizes, positions and codec identifiers are `BIGINT`.
+- `stats_min`, `stats_max`, `stats_min_value` and `stats_max_value` are
+  `VARCHAR`, because each column of a file can have another type. Cast them to
+  compare numbers, for example `CAST(stats_max_value AS BIGINT)`. Binary bounds
+  are escaped. The matching `_raw` columns hold the stored bytes as `BLOB`.
+- `key` and `value` are `BLOB`. Repeated keys are kept, and `ordinal` is the
+  position of an entry in the footer, starting at zero.
+- `field_path` is `VARCHAR[]` without the root.
+
+A statistic that the file does not store is NULL. A bound that cannot be decoded
+is NULL as text, but its bytes are still available. An invalid footer raises
+`FormatException`, and an encrypted file raises `NotSupportedException`.
+
+The same functions over a caller-owned stream, such as
+`parquet_metadata('input')`, are described in
+[Query Parquet metadata](parquet-metadata-query.md). There, bounds keep their CLR
+type, and `SELECT *` leaves out `ordinal`.
 
 ## Complete files and JSON values
 

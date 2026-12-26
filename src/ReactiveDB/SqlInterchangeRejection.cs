@@ -71,7 +71,9 @@ internal static class SqlInterchangeRejection
         }
 
         return capability.Length == 0
-            ? new NotSupportedException($"InterchangeUnsupported: {name} does not open paths or URLs from SQL; bind a caller-supplied stream through the managed query adapter.")
+            ? new NotSupportedException(
+                $"InterchangeUnsupported: {name} does not open paths or URLs from ordinary SQL; query local files with QueryFilesSqlAsync and a file transfer root, "
+                + "or bind a caller-supplied stream through the managed query adapter.")
             : new NotSupportedException($"ExtensionNotBundled: {name} requires the '{capability}' capability, which is not part of this build.");
     }
 }

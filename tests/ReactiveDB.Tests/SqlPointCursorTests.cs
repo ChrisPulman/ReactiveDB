@@ -66,7 +66,9 @@ public sealed class SqlPointCursorTests
         await source.CancelAsync();
         var canceled = cancelFirst ? first : second;
         var live = cancelFirst ? second : first;
-        await Assert.That(async () => await canceled.MoveNextAsync()).Throws<OperationCanceledException>();
+        var error = await Assert.That(async () => await canceled.MoveNextAsync()).Throws<OperationCanceledException>();
+        await Assert.That(SqlDiagnostic.Get(error!)!.Category).IsEqualTo(SqlDiagnosticCategory.Cancellation);
+        await Assert.That(SqlDiagnostic.Get(error!)!.Length).IsEqualTo(Query.Length);
         await Assert.That(await live.MoveNextAsync()).IsTrue();
         await Assert.That(live.Current["id"]).IsEqualTo(ExistingKey);
         await Assert.That(await live.MoveNextAsync()).IsFalse();
@@ -104,6 +106,36 @@ public sealed class SqlPointCursorTests
         await read.DisposeAsync();
         await Assert.That(await read.MoveNextAsync()).IsFalse();
         await Assert.That((await query.SingleAsync())["id"]).IsEqualTo(ExistingKey);
+    }
+
+    /// <summary>Cached point syntax still respects plan capture and changes to the name scope.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task CachedQueriesRespectResolution()
+    {
+        var database = await CreateAsync();
+        var snapshot = database.Current;
+        await Assert.That((await snapshot.QuerySql(Query, default).SingleAsync())["label"]).IsEqualTo("one");
+        await Assert.That(SqlPointProjection.Reuse(snapshot, Query, default) is not null).IsTrue();
+        var reused = SqlPointProjection.Reuse(snapshot, Query, default);
+        await Assert.That(reused is not null).IsTrue();
+        _ = SqlExplain.Bind(
+            "EXPLAIN SELECT * FROM points",
+            name =>
+            {
+                reused = SqlPointProjection.Reuse(snapshot, Query, default);
+                return snapshot.ResolveSource(name);
+            },
+            0,
+            null,
+            default,
+            default);
+        await Assert.That(reused is null).IsTrue();
+        _ = await database.ExecuteSqlAsync("CREATE SCHEMA extra", default);
+        await Assert.That(SqlPointProjection.Reuse(database.Current, Query, default) is null).IsTrue();
+        await Assert.That(await database.Current.QuerySql(Query, default).CountAsync()).IsEqualTo(1);
+        _ = await database.ExecuteSqlAsync("SET search_path = 'extra,main'", default);
+        await Assert.That(SqlPointProjection.Reuse(snapshot, Query, default) is null).IsTrue();
     }
 
     /// <summary>Creates the SQL primary-key fixture.</summary>
