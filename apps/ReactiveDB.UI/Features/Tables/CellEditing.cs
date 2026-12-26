@@ -166,7 +166,7 @@ internal sealed class CellEditing(AppShell shell, TableRows rows, RowActions act
             _asking--;
         }
 
-        _ = grid.Focus();
+        ReturnKeyboard();
     }
 
     /// <summary>Chooses the row of another table to which a value refers.</summary>
@@ -203,7 +203,16 @@ internal sealed class CellEditing(AppShell shell, TableRows rows, RowActions act
             _asking--;
         }
 
-        _ = IsOpen ? _input!.Editor.Focus() : grid.Focus();
+        ReturnKeyboard();
+    }
+
+    /// <summary>Returns the keyboard to the cell after a dialog. It stays in a field of the form, in the conditions or wherever else the user works.</summary>
+    private void ReturnKeyboard()
+    {
+        if (FocusFinder.Current(grid) is null || FocusFinder.IsWithin(grid))
+        {
+            _ = IsOpen ? _input!.Editor.Focus() : grid.Focus();
+        }
     }
 
     /// <summary>Writes the chosen row of another table.</summary>

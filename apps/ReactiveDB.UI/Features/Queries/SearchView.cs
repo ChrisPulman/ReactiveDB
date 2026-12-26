@@ -36,6 +36,9 @@ internal sealed class SearchView<T> : UserControl, IDisposable
     /// <summary>Texts of the view.</summary>
     private readonly SearchTexts _texts;
 
+    /// <summary>Gets what identifies an entry.</summary>
+    private readonly Func<T, object> _keyOf;
+
     /// <summary>Rates how an entry matches a text. Zero is the best.</summary>
     private readonly Func<T, string, int> _rate;
 
@@ -48,6 +51,9 @@ internal sealed class SearchView<T> : UserControl, IDisposable
     /// <summary>Found entries.</summary>
     private readonly ListBox _list = Build.Paint(new ListBox(), BackgroundProperty, Palette.Surface);
 
+    /// <summary>Keeps the chosen entry when the list changes.</summary>
+    private readonly EntryList<T> _found;
+
     /// <summary>Number of found entries.</summary>
     private readonly TextBlock _count = Build.Label(string.Empty, Palette.Muted);
 
@@ -57,20 +63,29 @@ internal sealed class SearchView<T> : UserControl, IDisposable
     /// <summary>Every entry.</summary>
     private IReadOnlyList<T> _items = [];
 
+    /// <summary>Entry that is explained, or null.</summary>
+    private T? _explained;
+
+    /// <summary>Whether the dialog has ended. A change of the entries can arrive later.</summary>
+    private bool _isClosed;
+
     /// <summary>Initializes a new instance of the <see cref="SearchView{T}"/> class.</summary>
     /// <param name="texts">Texts of the view.</param>
+    /// <param name="keyOf">Gets what identifies an entry.</param>
     /// <param name="rate">Rates how an entry matches a text, from zero for the best match to <see cref="NoMatch"/>.</param>
     /// <param name="explain">Creates the explanation of an entry.</param>
-    private SearchView(SearchTexts texts, Func<T, string, int> rate, Func<T, IReadOnlyList<Control>> explain)
+    private SearchView(SearchTexts texts, Func<T, object> keyOf, Func<T, string, int> rate, Func<T, IReadOnlyList<Control>> explain)
     {
         _texts = texts;
+        _keyOf = keyOf;
         _rate = rate;
         _explain = explain;
         _search = new() { PlaceholderText = texts.Hint };
+        _found = EntryList<T>.Create(_list, keyOf, Explain, OnFilled);
     }
 
     /// <summary>Gets the selected entry, or null.</summary>
-    internal T? Selected => _list.SelectedItem as T;
+    internal T? Selected => _found.Chosen;
 
     /// <summary>Gets a signal that tells whether an entry is selected.</summary>
     internal StateSignal<bool> IsSelected { get; } = new(false);
@@ -79,25 +94,28 @@ internal sealed class SearchView<T> : UserControl, IDisposable
     internal Action? Changed { get; set; }
 
     /// <inheritdoc/>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public void Dispose() => IsSelected.Dispose();
+    public void Dispose()
+    {
+        _isClosed = true;
+        IsSelected.Dispose();
+    }
 
     /// <summary>Creates the view.</summary>
     /// <param name="texts">Texts of the view.</param>
+    /// <param name="keyOf">Gets what identifies an entry when the entries have changed.</param>
     /// <param name="rate">Rates how an entry matches a text, from zero for the best match to <see cref="NoMatch"/>.</param>
     /// <param name="row">Creates the line of an entry.</param>
     /// <param name="explain">Creates the explanation of an entry.</param>
     /// <returns>The view without entries.</returns>
-    internal static SearchView<T> Create(SearchTexts texts, Func<T, string, int> rate, Func<T, Control> row, Func<T, IReadOnlyList<Control>> explain)
+    internal static SearchView<T> Create(SearchTexts texts, Func<T, object> keyOf, Func<T, string, int> rate, Func<T, Control> row, Func<T, IReadOnlyList<Control>> explain)
     {
         const int rows = 2;
-        var view = new SearchView<T>(texts, rate, explain);
+        var view = new SearchView<T>(texts, keyOf, rate, explain);
         AutomationProperties.SetName(view._search, texts.Search);
         AutomationProperties.SetName(view._list, texts.List);
         AutomationProperties.SetLiveSetting(view._count, AutomationLiveSetting.Polite);
         view._list.ItemTemplate = new FuncDataTemplate<T>((item, _) => item is null ? new Panel() : row(item));
-        view._list.SelectionChanged += (_, _) => view.Explain();
-        view._search.TextChanged += (_, _) => view.Search(0);
+        view._search.TextChanged += (_, _) => view.ShowBest();
         view._search.KeyDown += (_, e) => view.OnSearchKey(e);
         var scroll = new ScrollViewer { Content = view._details };
         var layout = new Grid { ColumnDefinitions = new("2*,3*"), RowDefinitions = new("Auto,*,Auto"), RowSpacing = Build.Gap, Height = LargestHeight };
@@ -107,15 +125,60 @@ internal sealed class SearchView<T> : UserControl, IDisposable
         return view;
     }
 
-    /// <summary>Changes the entries and keeps the selected place.</summary>
+    /// <summary>Changes the entries. The selected one stays selected at its new place, and no other one replaces it when it is gone.</summary>
     /// <param name="items">Entries, the most important one first.</param>
-    /// <param name="text">New searched text, or null to keep it.</param>
-    internal void Show(IReadOnlyList<T> items, string? text = null)
+    internal void Show(IReadOnlyList<T> items)
     {
-        var place = Math.Max(0, _list.SelectedIndex);
         _items = items;
-        _search.Text = text ?? _search.Text;
-        Search(place);
+        Search();
+    }
+
+    /// <summary>Changes the entries for another search and selects the best one.</summary>
+    /// <param name="items">Entries, the most important one first.</param>
+    /// <param name="text">Searched text.</param>
+    internal void Show(IReadOnlyList<T> items, string text)
+    {
+        _items = items;
+        _search.Text = text;
+        ShowBest();
+    }
+
+    /// <summary>Changes the entries because the user wants to see others. The selected one stays when it is among them.</summary>
+    /// <param name="items">Entries, the most important one first.</param>
+    internal void Offer(IReadOnlyList<T> items)
+    {
+        Show(items);
+        if (_found.IsLost)
+        {
+            Select(0);
+        }
+    }
+
+    /// <summary>Goes on to the next entry before the user removes one, so that several can be removed one after another.</summary>
+    /// <param name="entry">Entry that is removed.</param>
+    internal void Leave(T entry)
+    {
+        if (Selected is not { } selected || !_keyOf(selected).Equals(_keyOf(entry)))
+        {
+            return;
+        }
+
+        var place = _list.SelectedIndex;
+        Select(place + 1 < _found.Entries.Count ? place + 1 : place - 1);
+    }
+
+    /// <summary>Changes the entries after the user has given another name to one. The new one is selected, unless the user has gone on to another entry.</summary>
+    /// <param name="items">Entries, the most important one first.</param>
+    /// <param name="earlier">Entry before the change.</param>
+    /// <param name="entry">Entry with the new name.</param>
+    internal void Follow(IReadOnlyList<T> items, T earlier, T entry)
+    {
+        var isWanted = Selected is not { } selected || _keyOf(selected).Equals(_keyOf(earlier));
+        Show(items);
+        if (isWanted && _found.IndexOf(_keyOf(entry)) is >= 0 and var index)
+        {
+            Select(index);
+        }
     }
 
     /// <summary>Moves the keyboard to the search.</summary>
@@ -137,9 +200,23 @@ internal sealed class SearchView<T> : UserControl, IDisposable
         return base.MeasureOverride(availableSize);
     }
 
+    /// <summary>Shows the entries that match the searched text and selects the best one.</summary>
+    private void ShowBest()
+    {
+        Search();
+        Select(0);
+    }
+
+    /// <summary>Selects an entry for the user.</summary>
+    /// <param name="index">Its position, or a negative number for none.</param>
+    private void Select(int index)
+    {
+        _found.Select(Math.Clamp(index, -1, _found.Entries.Count - 1));
+        Explain();
+    }
+
     /// <summary>Shows the entries that match the searched text, the best one first.</summary>
-    /// <param name="place">Entry to select.</param>
-    private void Search(int place)
+    private void Search()
     {
         var text = _search.Text?.Trim() ?? string.Empty;
         var found = new List<T>();
@@ -154,9 +231,20 @@ internal sealed class SearchView<T> : UserControl, IDisposable
             }
         }
 
-        _list.ItemsSource = found;
-        _list.SelectedIndex = Math.Min(place, found.Count - 1);
-        _count.Text = StatusText.Count(found.Count, _texts.Unit);
+        _found.Fill(found);
+    }
+
+    /// <summary>Follows other entries. A list that had none selects its first one.</summary>
+    private void OnFilled()
+    {
+        var count = _found.Entries.Count;
+        _count.Text = StatusText.Count(count, _texts.Unit);
+        if (count == 0 || (Selected is null && !_found.IsLost))
+        {
+            Select(0);
+            return;
+        }
+
         Explain();
     }
 
@@ -183,16 +271,28 @@ internal sealed class SearchView<T> : UserControl, IDisposable
     /// <summary>Explains the selected entry.</summary>
     private void Explain()
     {
-        IsSelected.Value = Selected is not null;
+        if (_isClosed)
+        {
+            return;
+        }
+
+        var selected = Selected;
+        IsSelected.Value = selected is not null;
         Changed?.Invoke();
+        if (selected is not null && selected.Equals(_explained))
+        {
+            // The user can be reading it or copying a part of it.
+            return;
+        }
+
+        _explained = selected;
         _details.Children.Clear();
-        if (Selected is { } selected)
+        if (selected is not null)
         {
             _details.Children.AddRange(_explain(selected));
+            return;
         }
-        else
-        {
-            _details.Children.Add(Build.Text(_texts.Missing, Palette.Muted));
-        }
+
+        _details.Children.Add(Build.Text(_found.IsLost ? $"This {_texts.Unit} is no longer in the list. Choose another one." : _texts.Missing, Palette.Muted));
     }
 }

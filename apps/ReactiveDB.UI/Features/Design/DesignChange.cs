@@ -97,13 +97,21 @@ internal static class DesignChange
     /// <param name="session">Source.</param>
     /// <param name="before">Changed entry, or null for a new one.</param>
     /// <param name="after">Entry with its new name, or null when it was removed.</param>
-    /// <param name="keep">Section that made the change, or null.</param>
+    /// <param name="part">Part of the entry before and after it got another name, or null.</param>
     /// <returns>Completion of the refresh.</returns>
-    internal static async Task ShowAsync(AppShell shell, IDataSession session, CatalogItem? before, CatalogItem? after, ISection? keep = null)
+    internal static async Task ShowAsync(AppShell shell, IDataSession session, CatalogItem? before, CatalogItem? after, (CatalogItem Before, CatalogItem After)? part = null)
     {
-        var following = before is null ? Task.CompletedTask : FollowAsync(shell, session, before, after, keep);
+        if ((part?.Before ?? before) is { } old && (part?.After ?? after) is { } renamed && !DesignCatalog.IsSame(old, renamed))
+        {
+            shell.Explorer.Rename(session, old, renamed);
+        }
+
+        // The pages of the part come first, because the entry would read them again with the old name.
+        var followingPart = part is { } names ? FollowAsync(shell, session, names.Before, names.After) : Task.CompletedTask;
+        var following = before is null ? Task.CompletedTask : FollowAsync(shell, session, before, after);
         await shell.RefreshAsync(session);
         await following;
+        await followingPart;
     }
 
     /// <summary>Shows a change that affected many entries. The pages start again at once, and those of tables that no longer exist close.</summary>

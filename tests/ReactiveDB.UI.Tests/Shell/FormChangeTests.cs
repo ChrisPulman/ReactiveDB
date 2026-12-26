@@ -81,6 +81,30 @@ public sealed class FormChangeTests
         }
     });
 
+    /// <summary>A suggestion that arrives in the field with the keyboard is replaced by what the user types.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task TypedTextReplacesTheSuggestion() => Interface.RunAsync(static async view =>
+    {
+        const string typed = "x";
+        var arrived = new TaskCompletionSource<IReadOnlyList<FormChoice>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        FormField[] fields =
+        [
+            FormField.Text(Name, NameLabel) with { Suggest = static values => values.Text(Columns) },
+            FormField.EditableChoice(Columns, ColumnsLabel) with { Load = (_, _) => arrived.Task },
+        ];
+        var shown = FormDialog.ShowAsync(view.Shell, new("Key", Create, fields));
+        var field = Interface.Find<TextBox>(view.Shell.Dialogs, static box => Avalonia.Automation.AutomationProperties.GetName(box) == NameLabel);
+        await Assert.That(field.Focus()).IsTrue();
+        arrived.SetResult([new(Orders) { IsChecked = true }]);
+        await Interface.UntilAsync(() => field.Text == Orders);
+        await Assert.That(field.IsFocused).IsTrue();
+        Interface.Type(view, typed);
+        Interface.Click(view.Shell.Dialogs, Create);
+        await Assert.That((await shown)!.Text(Name)).IsEqualTo(typed);
+    });
+
     /// <summary>The only value that a source offers is entered already, but it does not replace typed text.</summary>
     /// <param name="typed">Text of the field before the values arrive.</param>
     /// <param name="expected">Text afterwards.</param>

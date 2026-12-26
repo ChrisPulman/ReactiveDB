@@ -71,6 +71,9 @@ internal sealed class StartPage : UserControl
     /// <summary>Creates the buttons again.</summary>
     private readonly Rebuilder _buttons;
 
+    /// <summary>Ignores a click that was meant for a recent source that has just moved.</summary>
+    private readonly AimGuard _aim;
+
     /// <summary>Subscriptions while the page is on the screen.</summary>
     private MultipleDisposable? _subscriptions;
 
@@ -83,6 +86,14 @@ internal sealed class StartPage : UserControl
     {
         _shell = shell;
         _buttons = Rebuilder.Create(this);
+        _aim = AimGuard.Create(this);
+    }
+
+    /// <summary>Gets or sets the time that people need to notice that a recent source has moved.</summary>
+    internal TimeSpan ReactionTime
+    {
+        get => _aim.ReactionTime;
+        set => _aim.ReactionTime = value;
     }
 
     /// <summary>Creates the page.</summary>
@@ -211,8 +222,15 @@ internal sealed class StartPage : UserControl
     /// <summary>Creates the content again. The user stays at the same button.</summary>
     private void Refresh()
     {
+        var earlier = _recent;
         _recent = _shell.Settings.State.Value.Recent;
         _buttons.Run(CreateContent);
+
+        // A source that has opened late takes the first place. Whoever removes one after the other needs no pause.
+        if (earlier is not null && !ReferenceEquals(earlier, _recent) && _recent.Count >= earlier.Count)
+        {
+            _aim.Renew();
+        }
     }
 
     /// <summary>Creates the content.</summary>

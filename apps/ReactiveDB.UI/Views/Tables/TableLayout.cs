@@ -192,23 +192,33 @@ internal sealed class TableLayout : UserControl
         Divide();
     }
 
+    /// <summary>Shows or hides the button that stops a slow source.</summary>
+    /// <param name="isShown">Whether the source is slow.</param>
+    internal void ShowCancel(bool isShown)
+    {
+        var hadKeyboard = FocusFinder.IsWithin(this);
+        Cancel.IsVisible = isShown;
+        KeepKeyboard(hadKeyboard);
+    }
+
     /// <summary>Shows a message in place of rows.</summary>
     /// <param name="text">Message, or null to remove it.</param>
     /// <param name="actions">Buttons.</param>
     internal void ShowNote(string? text, params ReadOnlySpan<Control> actions)
     {
+        var hadKeyboard = FocusFinder.IsWithin(this);
         _note.IsVisible = text is not null;
-        if (text is null || (_noteText.Text == text && _noteActions.Children.Count == actions.Length))
+        if (text is not null && (_noteText.Text != text || _noteActions.Children.Count != actions.Length))
         {
-            return;
+            _noteText.Text = text;
+            _noteActions.Children.Clear();
+            foreach (var action in actions)
+            {
+                _noteActions.Children.Add(action);
+            }
         }
 
-        _noteText.Text = text;
-        _noteActions.Children.Clear();
-        foreach (var action in actions)
-        {
-            _noteActions.Children.Add(action);
-        }
+        KeepKeyboard(hadKeyboard);
     }
 
     /// <summary>Explains a failure in place of the rows.</summary>
@@ -216,6 +226,7 @@ internal sealed class TableLayout : UserControl
     /// <param name="actions">Buttons.</param>
     internal void ShowError(ErrorDetails? details, params ReadOnlySpan<Control> actions)
     {
+        var hadKeyboard = FocusFinder.IsWithin(this);
         _failure.IsVisible = details is not null;
         if (details is not null)
         {
@@ -228,6 +239,34 @@ internal sealed class TableLayout : UserControl
         }
 
         Divide();
+        KeepKeyboard(hadKeyboard);
+    }
+
+    /// <summary>
+    /// Gives the keyboard to what is visible now, when the part that had it is gone: to the first action after a failure, to the form that takes the place of the rows, or to the rows.
+    /// </summary>
+    /// <param name="hadKeyboard">Whether the keyboard was in the view before the change.</param>
+    private void KeepKeyboard(bool hadKeyboard)
+    {
+        if (!hadKeyboard || FocusFinder.IsWithin(this))
+        {
+            return;
+        }
+
+        if (_failure.IsVisible)
+        {
+            // The actions join the window during layout.
+            UpdateLayout();
+            _ = FocusFinder.Focus(_errorActions) || FocusFinder.Focus(_failure);
+        }
+        else if (ShowsOnlyForm)
+        {
+            Form.FocusField(Panel.Grid.Current?.Column ?? -1);
+        }
+        else
+        {
+            _ = Panel.Grid.Focus();
+        }
     }
 
     /// <summary>Arranges the rows above a notice that appears. The row below the pointer stays there, although rows at the end go out of view.</summary>
@@ -257,20 +296,7 @@ internal sealed class TableLayout : UserControl
         _splitter.IsVisible = splits;
         Form.IsVisible = hasForm;
         Resize(splits, replaces);
-        if (!focused || FocusFinder.IsWithin(this))
-        {
-            return;
-        }
-
-        // The part that had the keyboard was replaced by the other one.
-        if (replaces)
-        {
-            Form.FocusField(Panel.Grid.Current?.Column ?? -1);
-        }
-        else
-        {
-            _ = Panel.Grid.Focus();
-        }
+        KeepKeyboard(focused);
     }
 
     /// <summary>Changes the widths of the grid and the form, and remembers them while both are visible.</summary>

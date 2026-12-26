@@ -31,6 +31,9 @@ internal sealed class NamedPlace
     /// <summary>How the keyboard came to the control.</summary>
     private readonly NavigationMethod _method;
 
+    /// <summary>Text of an input, or of a control whose text can only be copied, with its selection, or null for other controls.</summary>
+    private readonly (string? Text, int Start, int End)? _typed;
+
     /// <summary>Initializes a new instance of the <see cref="NamedPlace"/> class.</summary>
     /// <param name="area">Area with the controls.</param>
     /// <param name="control">Control with the keyboard.</param>
@@ -38,9 +41,15 @@ internal sealed class NamedPlace
     {
         _area = area;
         _control = control;
-        _name = NameOf(control);
+        _name = NameWithin(control);
         _index = Math.Max(0, Controls().IndexOf(control));
         _method = control.Classes.Contains(FocusMark) ? NavigationMethod.Tab : NavigationMethod.Unspecified;
+        _typed = control switch
+        {
+            TextBox box => (box.Text, box.SelectionStart, box.SelectionEnd),
+            SelectableTextBlock text => (text.Text, text.SelectionStart, text.SelectionEnd),
+            _ => null,
+        };
     }
 
     /// <summary>Remembers the place of the keyboard.</summary>
@@ -59,7 +68,7 @@ internal sealed class NamedPlace
         _ => null,
     };
 
-    /// <summary>Gives the keyboard back to the same control, else to the one with the same name, else to the nearest one that remains.</summary>
+    /// <summary>Gives the keyboard back to the same control, else to the one with the same name, else to the nearest one that remains. The same text stays selected for copying.</summary>
     /// <returns>Whether a control of the area has the keyboard now.</returns>
     internal bool Return()
     {
@@ -69,12 +78,44 @@ internal sealed class NamedPlace
         }
 
         var controls = Controls();
-        return controls.Count != 0 && controls[Find(controls)].Focus(_method);
+        return controls.Count != 0 && Enter(controls[Find(controls)]);
     }
 
     /// <summary>Gives the keyboard to the control with the same name in an area that shows the same content now, or to the area itself.</summary>
     /// <param name="area">Area, such as another row of a list.</param>
-    internal void ReturnTo(InputElement area) => _ = (ReferenceEquals(_control, _area) ? area : FindSame(area) ?? area).Focus(_method);
+    internal void ReturnTo(InputElement area) => _ = Enter(ReferenceEquals(_control, _area) ? area : FindSame(area) ?? area);
+
+    /// <summary>Gets the name of a control, or the name of the control to which an inner input belongs, such as the text of a list that can be typed.</summary>
+    /// <param name="control">Control.</param>
+    /// <returns>The name, or null.</returns>
+    private static string? NameWithin(InputElement control) => NameOf(control) ?? (control.TemplatedParent is InputElement owner ? NameOf(owner) : null);
+
+    /// <summary>Gives the keyboard to a control. The same text also gets the same selection, so that the user can go on typing or copy it.</summary>
+    /// <param name="control">Control.</param>
+    /// <returns>Whether it has the keyboard now.</returns>
+    private bool Enter(InputElement control)
+    {
+        if (!control.Focus(_method))
+        {
+            return false;
+        }
+
+        if (_typed is not { } typed)
+        {
+            return true;
+        }
+
+        if (control is TextBox box && box.Text == typed.Text)
+        {
+            (box.SelectionStart, box.SelectionEnd) = (typed.Start, typed.End);
+        }
+        else if (control is SelectableTextBlock text && text.Text == typed.Text)
+        {
+            (text.SelectionStart, text.SelectionEnd) = (typed.Start, typed.End);
+        }
+
+        return true;
+    }
 
     /// <summary>Finds the control with the same kind and name in another area.</summary>
     /// <param name="area">Area.</param>
@@ -114,7 +155,7 @@ internal sealed class NamedPlace
     /// <summary>Tells whether a control has the same kind and name.</summary>
     /// <param name="control">Control.</param>
     /// <returns>Whether it can take the place.</returns>
-    private bool IsSame(InputElement control) => _name is not null && control.GetType() == _control.GetType() && NameOf(control) == _name;
+    private bool IsSame(InputElement control) => _name is not null && control.GetType() == _control.GetType() && NameWithin(control) == _name;
 
     /// <summary>Lists the controls that accept the keyboard.</summary>
     /// <returns>The controls in their order.</returns>

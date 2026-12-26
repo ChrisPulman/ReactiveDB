@@ -39,9 +39,6 @@ internal sealed class MapPane : UserControl, IDisposable
     /// <summary>Space around the texts.</summary>
     private static readonly Avalonia.Thickness Space = new(10, 6);
 
-    /// <summary>Shown rows.</summary>
-    private readonly ResultContext _context;
-
     /// <summary>Stops the read when the view is removed.</summary>
     private readonly CancellationTokenSource _closing = new();
 
@@ -56,6 +53,12 @@ internal sealed class MapPane : UserControl, IDisposable
 
     /// <summary>Columns with the shapes.</summary>
     private readonly ComboBox _columns = new();
+
+    /// <summary>Shown rows.</summary>
+    private ResultContext _context;
+
+    /// <summary>Columns whose shapes are visible, or null before the first ones.</summary>
+    private MapColumns? _drawn;
 
     /// <summary>Initializes a new instance of the <see cref="MapPane"/> class.</summary>
     /// <param name="context">Rows.</param>
@@ -124,6 +127,31 @@ internal sealed class MapPane : UserControl, IDisposable
         return pane;
     }
 
+    /// <summary>Shows the rows of a repeated query. The chosen columns, the visible part and the selected shape stay.</summary>
+    /// <param name="context">Rows with the same column names.</param>
+    internal void Update(ResultContext context)
+    {
+        _context = context;
+        var (columns, present, chosen) = (Find(context), (IReadOnlyList<MapColumns>)_columns.ItemsSource!, _columns.SelectedItem as MapColumns);
+        var (isSame, selected) = (present.Count == columns.Count, 0);
+        for (var index = 0; index < columns.Count; index++)
+        {
+            isSame &= index < present.Count && columns[index] == present[index];
+            selected = columns[index] == chosen ? index : selected;
+        }
+
+        if (isSame)
+        {
+            Read();
+            return;
+        }
+
+        // The new choice starts the read.
+        _columns.ItemsSource = columns;
+        _columns.IsVisible = columns.Count > 1;
+        _columns.SelectedIndex = selected;
+    }
+
     /// <summary>Finds the columns with positions.</summary>
     /// <param name="context">Rows.</param>
     /// <returns>The columns.</returns>
@@ -142,16 +170,17 @@ internal sealed class MapPane : UserControl, IDisposable
             return;
         }
 
-        var token = _closing.Token;
+        var (token, context) = (_closing.Token, _context);
         try
         {
-            var layer = await Task.Run(() => MapLayer.ReadAsync(_context.Rows, columns, token), token);
-            if (token.IsCancellationRequested || !ReferenceEquals(columns, _columns.SelectedItem))
+            var layer = await Task.Run(() => MapLayer.ReadAsync(context.Rows, columns, token), token);
+            if (token.IsCancellationRequested || !IsPresent())
             {
                 return;
             }
 
-            _map.Show(layer);
+            _map.Show(layer, columns == _drawn);
+            _drawn = columns;
             _summary.Text = _context.IsTruncated ? $"{MapText.Summary(layer)} The result has more rows than were read." : MapText.Summary(layer);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -160,11 +189,13 @@ internal sealed class MapPane : UserControl, IDisposable
         }
         catch (Exception error)
         {
-            if (ReferenceEquals(columns, _columns.SelectedItem))
+            if (IsPresent())
             {
                 _summary.Text = State.ErrorText.For(error);
             }
         }
+
+        bool IsPresent() => ReferenceEquals(columns, _columns.SelectedItem) && ReferenceEquals(context, _context);
     }
 
     /// <summary>Shows the values of the selected shape.</summary>

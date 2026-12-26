@@ -6,6 +6,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
 using ReactiveDB.UI.Data;
@@ -22,6 +23,9 @@ internal sealed class AnswerView : UserControl, IAsyncDisposable
     /// <summary>Largest number of lines of the meaning. The tooltip has all of it.</summary>
     private const int MeaningLines = 3;
 
+    /// <summary>Smallest height of the status, so that the rows do not move when the button beside it appears.</summary>
+    private const double StatusHeight = 30;
+
     /// <summary>Quiet period before changed choices are answered.</summary>
     private static readonly TimeSpan Pause = TimeSpan.FromMilliseconds(250);
 
@@ -35,7 +39,7 @@ internal sealed class AnswerView : UserControl, IAsyncDisposable
     private static readonly Thickness BarMargin = new(8, 6);
 
     /// <summary>Space around the status.</summary>
-    private static readonly Thickness StatusMargin = new(12, 5);
+    private static readonly Thickness StatusMargin = new(12, 1);
 
     /// <summary>Execution scope of the page.</summary>
     private readonly IQueryChannel _channel;
@@ -71,8 +75,11 @@ internal sealed class AnswerView : UserControl, IAsyncDisposable
     /// <summary>Updates the status while a query runs.</summary>
     private readonly DispatcherTimer _refresh = new() { Interval = RefreshInterval };
 
-    /// <summary>Stops a query.</summary>
+    /// <summary>Stops a query. It is after the status, so that neither the actions nor the text move when it appears or disappears.</summary>
     private readonly Button _cancel;
+
+    /// <summary>Waits while this button is held down.</summary>
+    private readonly PressGuard _guard;
 
     /// <summary>Query to run next, or null.</summary>
     private string? _wanted;
@@ -102,10 +109,14 @@ internal sealed class AnswerView : UserControl, IAsyncDisposable
         _limit = limit;
         Results = results;
         _cancel = Build.Action("Cancel", "Stop the running query (Esc)", () => _ = Cancel());
+        _guard = PressGuard.Create(_cancel);
     }
 
     /// <summary>Gets or sets the action called after the latest query has ended.</summary>
     internal Action<QueryRun>? Answered { get; set; }
+
+    /// <summary>Gets or sets the action that moves the keyboard to the choices, when nothing in this view accepts it any more.</summary>
+    internal Action? Leave { get; set; }
 
     /// <summary>Gets the rows of the answer.</summary>
     internal ResultView Results { get; }
@@ -173,10 +184,12 @@ internal sealed class AnswerView : UserControl, IAsyncDisposable
         var show = new ToggleButton { Content = "Show SQL" };
         ToolTip.SetTip(show, "Show the SQL that produces the answer");
         show.IsCheckedChanged += (_, _) => view._sql.IsVisible = show.IsChecked is true;
-        view.Actions.Children.AddRange([show, view._cancel]);
+        view.Actions.Children.Add(show);
 
-        var status = new DockPanel { Margin = StatusMargin, HorizontalSpacing = Build.Gap };
-        status.Children.AddRange([Build.Docked(view.Results.Panel.Summary, Dock.Right), view._status]);
+        view._status.VerticalAlignment = VerticalAlignment.Center;
+        view.Results.Panel.Summary.VerticalAlignment = VerticalAlignment.Center;
+        var status = new DockPanel { Margin = StatusMargin, MinHeight = StatusHeight, HorizontalSpacing = Build.Gap };
+        status.Children.AddRange([Build.Docked(view.Results.Panel.Summary, Dock.Right), Build.Docked(view._cancel, Dock.Right), view._status]);
         var line = Build.Paint(new Border { Child = view._sql, BorderThickness = new(0, 1, 0, 1) }, Border.BorderBrushProperty, Palette.Line);
         line[!IsVisibleProperty] = view._sql[!IsVisibleProperty];
         var layout = new DockPanel();
@@ -238,7 +251,7 @@ internal sealed class AnswerView : UserControl, IAsyncDisposable
         _meaning.Text = meaning;
         Sql = string.Empty;
         _sql.Text = string.Empty;
-        Actions.IsVisible = false;
+        KeepKeyboard(() => Actions.IsVisible = false);
         Clear(hint);
     }
 
@@ -247,7 +260,7 @@ internal sealed class AnswerView : UserControl, IAsyncDisposable
     internal void Explain(string text)
     {
         _status.Text = string.Empty;
-        Results.ShowMessage(text);
+        KeepKeyboard(() => Results.ShowMessage(text));
     }
 
     /// <summary>Runs the latest query at once, even when its rows are already visible.</summary>
@@ -277,12 +290,39 @@ internal sealed class AnswerView : UserControl, IAsyncDisposable
         return true;
     }
 
+    /// <summary>Changes what is visible. When the control with the keyboard cannot be used any more, the rows have it next, or the text that explains why there are none, or the choices.</summary>
+    /// <param name="change">Change.</param>
+    internal void KeepKeyboard(Action change)
+    {
+        var hadKeyboard = FocusFinder.IsWithin(this);
+        change();
+        if (!hadKeyboard || FocusFinder.Current(this) is not (null or TopLevel))
+        {
+            return;
+        }
+
+        UpdateLayout();
+        if (!(Results.Grid.IsEffectivelyVisible && Results.Grid.Focus()) && !FocusFinder.Focus(Results) && !FocusFinder.Focus(this))
+        {
+            Leave?.Invoke();
+        }
+    }
+
     /// <summary>Reports whether two answers have the same columns, so that widths and the selected view can stay.</summary>
     /// <param name="run">New answer.</param>
     /// <param name="previous">Earlier answer, or null.</param>
     /// <returns>Whether the names are equal.</returns>
     private static bool HasSameColumns(QueryRun run, QueryRun? previous) =>
         previous?.Rows is { } old && run.Rows is { } rows && rows.Columns.Current.AsSpan().SequenceEqual(old.Columns.Current);
+
+    /// <summary>Hides the button that stops a query, unless another query has started.</summary>
+    private void HideCancel()
+    {
+        if (!_isBusy)
+        {
+            KeepKeyboard(() => _cancel.IsVisible = false);
+        }
+    }
 
     /// <summary>Waits until the user starts a query that can take a while.</summary>
     /// <param name="changed">Whether the visible rows belong to another query.</param>
@@ -335,8 +375,8 @@ internal sealed class AnswerView : UserControl, IAsyncDisposable
         finally
         {
             _refresh.Stop();
-            _cancel.IsVisible = false;
             _isBusy = false;
+            _guard.Run(HideCancel);
         }
     }
 
@@ -361,7 +401,7 @@ internal sealed class AnswerView : UserControl, IAsyncDisposable
                 return;
             }
 
-            ShowOutcome(run);
+            KeepKeyboard(() => ShowOutcome(run));
             Answered?.Invoke(run);
         }
         catch (Exception error)

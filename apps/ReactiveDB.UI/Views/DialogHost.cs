@@ -27,6 +27,9 @@ internal sealed class DialogHost : Panel
     /// <summary>Tells whether the user has continued with something else since a dialog was asked for.</summary>
     private readonly UserSteps _steps;
 
+    /// <summary>Ignores a key that was meant for a dialog that has just closed.</summary>
+    private readonly KeyGuard _keys;
+
     /// <summary>Whether the window closes, so that nobody can use what an action has opened.</summary>
     private bool _isEnding;
 
@@ -38,7 +41,11 @@ internal sealed class DialogHost : Panel
 
     /// <summary>Initializes a new instance of the <see cref="DialogHost"/> class.</summary>
     /// <param name="steps">Keys and clicks of the user.</param>
-    private DialogHost(UserSteps steps) => _steps = steps;
+    private DialogHost(UserSteps steps)
+    {
+        _steps = steps;
+        _keys = KeyGuard.Create(this);
+    }
 
     /// <summary>Gets a value indicating whether a dialog is open.</summary>
     internal bool IsOpen => _layers.Count != 0;
@@ -51,6 +58,13 @@ internal sealed class DialogHost : Panel
 
     /// <summary>Gets or sets the action that receives the failure of an action whose dialog is closed.</summary>
     internal Action<Exception>? Report { get; set; }
+
+    /// <summary>Gets or sets the time that people need to notice that a dialog has closed by itself.</summary>
+    internal TimeSpan ReactionTime
+    {
+        get => _keys.ReactionTime;
+        set => _keys.ReactionTime = value;
+    }
 
     /// <summary>Gets the running actions of the dialogs.</summary>
     internal IReadOnlyList<WorkItem> Running
@@ -162,6 +176,10 @@ internal sealed class DialogHost : Panel
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void Dismiss() => Top?.Dismiss();
 
+    /// <summary>Moves the keyboard to the closing button of the topmost dialog, when the control that had it is gone and no other one may take the next key.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void FocusClose() => Top?.FocusClose();
+
     /// <summary>Waits until no dialog is open, for work that would change the view behind it.</summary>
     /// <returns>Completion after the last dialog was closed.</returns>
     internal async Task WhenClosedAsync()
@@ -231,6 +249,16 @@ internal sealed class DialogHost : Panel
         layer.SetActive(true);
         layer.FocusFirst();
         await layer.Closed;
+
+        // The next press of an impatient user must neither change the page nor close a message that follows.
+        if (layer.IsPressedAgain)
+        {
+            _keys.Renew();
+        }
+        else
+        {
+            _keys.IgnoreHeld();
+        }
 
         // The answer is a step of the user. What follows it can take the keyboard again.
         _steps.Continue();

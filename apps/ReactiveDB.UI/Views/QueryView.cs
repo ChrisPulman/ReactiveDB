@@ -67,6 +67,9 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
     /// <summary>Ends questions of the application when the view closes.</summary>
     private readonly CancellationTokenSource _ending = new();
 
+    /// <summary>Ignores a key that was meant for a button or for rows that have just disappeared.</summary>
+    private readonly KeyGuard _keys;
+
     /// <summary>Text of the current or latest execution.</summary>
     private QueryScript _script = new(string.Empty, -1);
 
@@ -113,6 +116,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         _marker = CodeStatementMarker.Create(_code.Editor);
         Assistant = CodeAssistant.Create(_code.Editor, session, () => Schema);
         _code.AddPopups(Assistant.Views);
+        _keys = KeyGuard.Create(this);
     }
 
     /// <summary>Gets the data source.</summary>
@@ -123,6 +127,13 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
 
     /// <summary>Gets the help while SQL is written.</summary>
     internal CodeAssistant Assistant { get; }
+
+    /// <summary>Gets or sets the time that people need to notice that the keyboard has moved away from a button that cannot be used any more.</summary>
+    internal TimeSpan ReactionTime
+    {
+        get => _keys.ReactionTime;
+        set => _keys.ReactionTime = value;
+    }
 
     /// <summary>Gets the results.</summary>
     internal ResultView Results { get; }
@@ -484,6 +495,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         _stopping = stopping;
         _preparing = _actions.Steps?.Course;
         Bar.SetPreparing(true);
+        QueryScript? ready = null;
         try
         {
             var preparing = _actions.Prepare?.Invoke(this, script) ?? Task.FromResult<QueryScript?>(script);
@@ -492,7 +504,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
                 _status.Text = "Checking the script…";
             }
 
-            var ready = await preparing;
+            ready = await preparing;
             if (ready is not null && !stopping.IsCancellationRequested)
             {
                 await MakeRoomAsync(token);
@@ -504,13 +516,14 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         }
         catch (Exception error)
         {
+            ready = null;
             _status.Text = $"{NotStarted}. {ErrorText.For(error)}";
             return null;
         }
         finally
         {
             _stopping = null;
-            Bar.SetPreparing(false);
+            Bar.SetPreparing(ready is not null);
             if (stopping.IsCancellationRequested)
             {
                 KeepKeyboard();
@@ -559,7 +572,10 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         _repeating = repeating;
         _changed = false;
         Mark(script);
+
+        // Cancel stays usable from the first check to the end of the script, so that a press on it is not lost when the script starts.
         Bar.SetRunning(true, repeating);
+        Bar.SetPreparing(false);
         Transaction.View.IsEnabled = repeating && Transaction.View.IsEnabled;
         KeepKeyboard();
         ShowProgress();
@@ -575,13 +591,16 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         Editor.Ran = Place(script) is { } start ? new(Editor.Buffer.Text.Position(start), Editor.Buffer.Text.Position(start + script.Sql.Length)) : null;
     }
 
-    /// <summary>Moves the keyboard to the editor when the button that had it cannot be used any more.</summary>
+    /// <summary>Moves the keyboard to the editor when the button that had it cannot be used any more. A key that was meant for the button does not replace the selected text there.</summary>
     private void KeepKeyboard()
     {
-        if (TopLevel.GetTopLevel(this) is not null && FocusFinder.Current(this) is null)
+        if (TopLevel.GetTopLevel(this) is null || FocusFinder.Current(this) is not null)
         {
-            FocusEditor();
+            return;
         }
+
+        _keys.Renew();
+        FocusEditor();
     }
 
     /// <summary>Removes marks that no longer belong to the text.</summary>
@@ -637,7 +656,11 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         }
 
         _timer.Stop();
-        Bar.SetRunning(false);
+        if (Bar.End(run.Phase.Value is RunPhase.Canceled))
+        {
+            _keys.Renew();
+        }
+
         if (ReferenceEquals(run, _replaced))
         {
             _replaced = null;
@@ -668,6 +691,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         else if (run.Outcomes.Count == 0)
         {
             Results.ShowMessage(_status.Text);
+            KeepKeyboard();
         }
 
         // Only ReactiveDB lists exact numbers of rows. The estimates of servers do not follow each change.
@@ -751,6 +775,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         var script = _script;
         Editor.Error = FindMistake(script, details);
         Results.ShowError(details, details.Position < 0 || script.Origin < 0 ? null : () => SelectMistake(script, details));
+        KeepKeyboard();
     }
 
     /// <summary>Finds a mistake in the editor. The script can have moved, but not changed, since it ran.</summary>
@@ -829,6 +854,9 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         Results.Opacity = 1;
         Results.Parameters = _script.Parameters;
         Results.Show(run.Outcomes, replaced is null || replaced.Sql == run.Sql);
+
+        // The keyboard can have been in rows that are not shown any more.
+        KeepKeyboard();
         if (replaced is not null)
         {
             _ = replaced.DisposeAsync().AsTask();

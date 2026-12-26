@@ -94,6 +94,16 @@ internal sealed class QueryBar : WrapPanel
         _cancel.IsEnabled = running || _isPreparing;
     }
 
+    /// <summary>Offers to run a query again after the present one has ended. The keyboard moves from Cancel to the button that starts a query, unless the user has pressed Cancel.</summary>
+    /// <param name="isCanceled">Whether the user has stopped the query.</param>
+    /// <returns>Whether the keyboard has moved.</returns>
+    internal bool End(bool isCanceled)
+    {
+        var moves = _cancel.IsFocused && !isCanceled;
+        SetRunning(false);
+        return moves && !_cancel.IsEnabled && _run.Focus();
+    }
+
     /// <summary>Offers to cancel a script before it starts.</summary>
     /// <param name="preparing">Whether a script is prepared.</param>
     internal void SetPreparing(bool preparing)

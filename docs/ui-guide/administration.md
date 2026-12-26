@@ -57,7 +57,7 @@ Data files, such as CSV or Parquet, have only the overview, with the size, forma
 - Press <kbd>Enter</kbd> on a row to run its main action, such as **Open table**.
 - Press <kbd>F6</kbd> to move between the explorer, the actions, and the list.
 
-Lists that change all the time have a check box such as **Every 5 s**. The list is read again at that interval while you can see it. Clear the check box to stop this.
+Lists that change all the time have a check box such as **Every 5 s**. The list is read again at that interval while you can see it. Clear the check box to stop this. When a list cannot be read again, the rows of the last time stay below the message, and your selected row stays selected.
 
 ## Copy a report
 

@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using ReactiveDB.UI.Data.Results;
@@ -45,6 +46,12 @@ internal sealed class TileBody : Panel, IDisposable
 
     /// <summary>Grid, or null.</summary>
     private GridPanel? _grid;
+
+    /// <summary>Whether the user has chosen the selected cells. Otherwise the first row stays selected, whichever it is.</summary>
+    private bool _isChosen;
+
+    /// <summary>Number of selections in the grid when its rows were shown.</summary>
+    private int _selections;
 
     /// <summary>Initializes a new instance of the <see cref="TileBody"/> class.</summary>
     /// <param name="kind">How the rows are shown.</param>
@@ -139,6 +146,7 @@ internal sealed class TileBody : Panel, IDisposable
             default:
             {
                 _grid = GridPanel.Create(report);
+                _grid.Grid.AddHandler(PointerPressedEvent, (_, _) => _isChosen = true, RoutingStrategies.Bubble, true);
                 Children.Add(_grid);
                 break;
             }
@@ -149,17 +157,26 @@ internal sealed class TileBody : Panel, IDisposable
     /// <param name="result">Rows.</param>
     private void ShowRows(TileResult result)
     {
-        if (_rows is { } rows && rows.Columns.Current.AsSpan().SequenceEqual(result.Columns))
+        var (grid, earlier) = (Grid!, _rows);
+        if (earlier is null || !earlier.Columns.Current.AsSpan().SequenceEqual(result.Columns))
         {
-            rows.Replace(result.Rows);
-            Grid!.Update();
-            return;
+            _rows = new(result.Columns);
+            _rows.Replace(result.Rows);
+            grid.Show(_rows);
+            earlier?.Dispose();
+            _isChosen = false;
+        }
+        else if (_isChosen || grid.Selections != _selections)
+        {
+            _isChosen = true;
+            TileRows.Replace(grid, earlier, result.Rows);
+        }
+        else
+        {
+            earlier.Replace(result.Rows);
+            grid.Update();
         }
 
-        var earlier = _rows;
-        _rows = new(result.Columns);
-        _rows.Replace(result.Rows);
-        Grid!.Show(_rows);
-        earlier?.Dispose();
+        _selections = grid.Selections;
     }
 }

@@ -3,10 +3,10 @@
 // See the LICENSE file in the project root for full license information.
 
 using Avalonia.Automation;
-using Avalonia.Collections;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Threading;
 using ReactiveDB.UI.Data.Hub;
@@ -29,11 +29,11 @@ internal sealed class CombinedSection : ISection
     /// <summary>Shared parts of the application.</summary>
     private readonly AppShell _shell;
 
-    /// <summary>Listed tables.</summary>
-    private readonly AvaloniaList<HubTable> _tables = [];
-
     /// <summary>Virtualized list.</summary>
     private readonly ListBox _list = new() { BorderThickness = default, Background = Brushes.Transparent };
+
+    /// <summary>Listed tables. A table that was only renamed is still the same one.</summary>
+    private readonly EntryList<HubTable> _tables;
 
     /// <summary>Follows the queries.</summary>
     private readonly IDisposable _reads;
@@ -49,6 +49,7 @@ internal sealed class CombinedSection : ISection
         _hub = hub;
         _shell = shell;
         View = new DockPanel { Margin = new(Edge), VerticalSpacing = Edge };
+        _tables = EntryList<HubTable>.Create(_list, static table => (table.Source, table.Origin.Item), static () => { }, OnFilled);
         _reads = hub.Reads.Subscribe(_ => Dispatcher.UIThread.Post(Refresh));
         _updates = hub.Updates.Subscribe(_ => Dispatcher.UIThread.Post(Refresh));
     }
@@ -91,11 +92,12 @@ internal sealed class CombinedSection : ISection
     {
         var section = new CombinedSection(hub, shell);
         AutomationProperties.SetName(section._list, "Combined tables");
-        section._list.ItemsSource = section._tables;
         section._list.ItemTemplate = new FuncDataTemplate<HubTable>((table, _) => table is null ? new Panel() : CreateRow(hub, table));
-        section._list.ContainerPrepared += (_, e) => AutomationProperties.SetName(e.Container, $"{section._tables[e.Index].Name}, {Describe(hub, section._tables[e.Index])}");
+        section._list.ContainerPrepared += (_, e) => section.SetName(e.Container, section._tables.Entries[e.Index]);
         section._list.DoubleTapped += (_, _) => section.Open();
-        section._list.KeyDown += (_, e) => e.Handled = e.Key is Key.Enter && section.Open();
+
+        // The list would use the Enter key to select the current row again.
+        section._list.AddHandler(InputElement.KeyDownEvent, (_, e) => e.Handled = e.Key is Key.Enter && section.Open(), RoutingStrategies.Tunnel);
         var explanation = Build.Text("Write one query with any of these names. Rows stay in their sources, and a query reads only the columns and rows that it needs.", Palette.Muted);
         var button = Build.Action("Choose tables…", "Add, remove and rename the tables", () => _ = shell.Commands.RunAsync(shell.Commands.Find(change)!, new(shell, hub)));
         button.HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Left;
@@ -157,17 +159,36 @@ internal sealed class CombinedSection : ISection
         return true;
     }
 
+    /// <summary>Names a row for assistive technology.</summary>
+    /// <param name="container">Row.</param>
+    /// <param name="table">Its table.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void SetName(Control container, HubTable table) => AutomationProperties.SetName(container, $"{table.Name}, {Describe(_hub, table)}");
+
     /// <summary>Lists the current tables with their row counts.</summary>
-    private void Refresh()
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void Refresh() => _tables.Fill(_hub.Tables);
+
+    /// <summary>Selects the first table of a new list, and writes the row counts of the visible rows, because a row stays with its table.</summary>
+    private void OnFilled()
     {
-        var selected = _list.SelectedIndex;
-        var hadFocus = _list.IsKeyboardFocusWithin;
-        _tables.Clear();
-        _tables.AddRange(_hub.Tables);
-        _list.SelectedIndex = Math.Min(Math.Max(selected, 0), _tables.Count - 1);
-        if (hadFocus)
+        if (_tables is { Chosen: null, IsLost: false, Entries.Count: > 0 })
         {
-            Focus();
+            _tables.Select(0);
+        }
+
+        foreach (var container in _list.GetRealizedContainers())
+        {
+            if (_list.ItemFromContainer(container) is not HubTable table)
+            {
+                continue;
+            }
+
+            SetName(container, table);
+            if (container is ListBoxItem { Presenter.Child: StackPanel { Children: [.., TextBlock detail] } })
+            {
+                detail.Text = Describe(_hub, table);
+            }
         }
     }
 }

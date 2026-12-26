@@ -124,6 +124,7 @@ internal sealed class SavedQueries(AppShell shell, QueryPages pages, StoredList<
     {
         using var view = SearchView<SavedQuery>.Create(
             new("Search saved queries", "Name, folder or SQL", Heading, "query", "No query was found. Open an editor and select \"Save as a named query…\" to store one."),
+            static query => query.Path.ToUpperInvariant(),
             Rate,
             static query => SearchRow.Create(query.Name, query.Folder),
             Explain);
@@ -136,8 +137,8 @@ internal sealed class SavedQueries(AppShell shell, QueryPages pages, StoredList<
                 _ = OpenAsync(query, null);
             }
         });
-        var rename = Build.Action("Rename…", "Change the name or folder of the selected query", () => _ = RenameAsync(view.Selected));
-        var delete = Build.Action("Delete…", "Delete the selected query", () => _ = DeleteAsync(view.Selected));
+        var rename = Build.Action("Rename…", "Change the name or folder of the selected query", () => _ = RenameAsync(view.Selected, Follow));
+        var delete = Build.Action("Delete…", "Delete the selected query", () => _ = DeleteAsync(view.Selected, view.Leave));
         using var changes = list.Changed.Subscribe(_ => Dispatcher.UIThread.Post(Fill));
         var isRun = await shell.Dialogs.ShowAsync(
             Heading,
@@ -151,6 +152,8 @@ internal sealed class SavedQueries(AppShell shell, QueryPages pages, StoredList<
         }
 
         void Fill() => view.Show(list.Items);
+
+        void Follow(SavedQuery earlier, SavedQuery renamed) => view.Follow(list.Items, earlier, renamed);
     }
 
     /// <summary>Creates the section of the start page, which is hidden while nothing is stored.</summary>
@@ -163,6 +166,7 @@ internal sealed class SavedQueries(AppShell shell, QueryPages pages, StoredList<
         AutomationProperties.SetHeadingLevel(title, Build.SectionLevel);
         var section = new StackPanel { Spacing = Build.Gap };
         section.Children.AddRange([title, actions]);
+        var buttons = Rebuilder.Create(actions);
         IDisposable? changes = null;
         section.AttachedToVisualTree += (_, _) =>
         {
@@ -173,7 +177,9 @@ internal sealed class SavedQueries(AppShell shell, QueryPages pages, StoredList<
         Fill();
         return section;
 
-        void Fill()
+        void Fill() => buttons.Run(Create);
+
+        void Create()
         {
             var queries = list.Items;
             section.IsVisible = queries.Count != 0;
@@ -351,10 +357,11 @@ internal sealed class SavedQueries(AppShell shell, QueryPages pages, StoredList<
         return true;
     }
 
-    /// <summary>Changes the name and folder of a query.</summary>
+    /// <summary>Changes the name and folder of the selected query, which stays selected.</summary>
     /// <param name="query">Stored query, or null.</param>
+    /// <param name="follow">Selects the renamed query instead of the earlier one.</param>
     /// <returns>Completion of the change.</returns>
-    private async Task RenameAsync(SavedQuery? query)
+    private async Task RenameAsync(SavedQuery? query, Action<SavedQuery, SavedQuery> follow)
     {
         if (query is null || await AskAsync($"Rename {query.Path}", "Rename", query, query) is not { } renamed)
         {
@@ -371,18 +378,22 @@ internal sealed class SavedQueries(AppShell shell, QueryPages pages, StoredList<
             editor.Stored = renamed;
             editor.Title.Value = editor.Title.Value with { Text = renamed.Name };
         }
+
+        follow(query, renamed);
     }
 
-    /// <summary>Deletes a query after asking.</summary>
+    /// <summary>Deletes the selected query after asking, and goes on to the next one.</summary>
     /// <param name="query">Stored query, or null.</param>
+    /// <param name="leave">Selects the next query.</param>
     /// <returns>Completion of the deletion.</returns>
-    private async Task DeleteAsync(SavedQuery? query)
+    private async Task DeleteAsync(SavedQuery? query, Action<SavedQuery> leave)
     {
         if (query is null || !await shell.Dialogs.ConfirmAsync($"Delete the query {query.Path}?", "This deletes its text for ever. No table is changed.", "Delete query", true))
         {
             return;
         }
 
+        leave(query);
         await list.UpdateAsync(queries =>
         {
             var kept = new List<SavedQuery>(queries);

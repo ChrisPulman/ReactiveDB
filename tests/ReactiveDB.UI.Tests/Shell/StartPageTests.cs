@@ -63,6 +63,23 @@ public sealed class StartPageTests
         await Interface.UntilAsync(() => FindOrNull(view, Second) is not null && FindOrNull(view, First) is null);
     });
 
+    /// <summary>A click does not reach the recent file that has just come under the pointer, because another source has opened, and a later click does.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task EarlyClickReachesNoOtherFile() => Interface.RunAsync(static settings => settings with { Recent = [File(FirstName)] }, static async (_, view) =>
+    {
+        const string remove = "Remove first.db from this list";
+        var (page, settings) = (Interface.Find<StartPage>(view), view.Shell.Settings);
+        page.ReactionTime = TimeSpan.FromHours(1);
+        settings.Update(static settings => settings.WithRecent(File(SecondName)));
+        Interface.Click(view, remove);
+        await Assert.That(settings.State.Value.Recent.Count).IsEqualTo(1 + 1);
+        page.ReactionTime = TimeSpan.Zero;
+        Interface.Click(view, remove);
+        await Assert.That(settings.State.Value.Recent.Count).IsEqualTo(1);
+    });
+
     /// <summary>Creates a recent file.</summary>
     /// <param name="name">Name without extension.</param>
     /// <returns>The file, which does not exist.</returns>

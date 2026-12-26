@@ -36,6 +36,9 @@ internal static class LakeTables
     /// <summary>Rows of the data file.</summary>
     private const int Rows = 5;
 
+    /// <summary>Directory with the versions of a Delta Lake table.</summary>
+    private const string LogFolder = "_delta_log";
+
     /// <summary>Directory with the metadata.</summary>
     private const string Metadata = "metadata";
 
@@ -113,6 +116,20 @@ internal static class LakeTables
             $$$$"""{"metaData":{"id":"x","name":"orders","format":{"provider":"parquet","options":{}},"schemaString":"{{{{text.Trim()}}}}","partitionColumns":["region"],"configuration":{}}}""";
     }
 
+    /// <summary>Adds a version that changes no file, as another program does.</summary>
+    /// <param name="directory">Table directory.</param>
+    /// <param name="version">Number after the newest version.</param>
+    /// <returns>Completion of the write.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Task AddVersionAsync(string directory, long version) => WriteLogAsync(directory, version);
+
+    /// <summary>Gets the file that describes a version, which another program can delete.</summary>
+    /// <param name="directory">Table directory.</param>
+    /// <param name="version">Number.</param>
+    /// <returns>Full path.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static string LogFile(string directory, long version) => Path.Combine(directory, LogFolder, $"{version:D20}.json");
+
     /// <summary>Writes one version.</summary>
     /// <param name="directory">Table directory.</param>
     /// <param name="version">Number.</param>
@@ -120,14 +137,14 @@ internal static class LakeTables
     /// <returns>Completion of the write.</returns>
     private static async Task WriteLogAsync(string directory, long version, params string[] actions)
     {
-        var log = Directory.CreateDirectory(Path.Combine(directory, "_delta_log")).FullName;
+        _ = Directory.CreateDirectory(Path.Combine(directory, LogFolder));
         var text = new StringBuilder($$$$"""{"commitInfo":{"timestamp":{{{{Start + (version * Day)}}}},"operation":"WRITE","operationParameters":{"mode":"Append"}}}""");
         foreach (var action in actions)
         {
             _ = text.Append('\n').Append(action);
         }
 
-        await File.WriteAllTextAsync(Path.Combine(log, $"{version:D20}.json"), text.Append('\n').ToString());
+        await File.WriteAllTextAsync(LogFile(directory, version), text.Append('\n').ToString());
     }
 
     /// <summary>Writes a Parquet file with one row.</summary>

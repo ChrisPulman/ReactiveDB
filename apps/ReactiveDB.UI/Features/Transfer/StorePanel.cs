@@ -53,6 +53,9 @@ internal sealed class StorePanel : UserControl, IDisposable
     /// <summary>Existing table that was described last, or null.</summary>
     private CatalogItem? _described;
 
+    /// <summary>What identifies the source of the rows, or null when there is only one.</summary>
+    private object? _source;
+
     /// <summary>Rows to store, or null until they are read.</summary>
     private RawRows? _rows;
 
@@ -128,11 +131,13 @@ internal sealed class StorePanel : UserControl, IDisposable
     /// <summary>Reads other rows.</summary>
     /// <param name="open">Reads the first rows on a worker thread.</param>
     /// <param name="culture">Way of writing dates and numbers, or null to detect it.</param>
+    /// <param name="source">What identifies the source, or null when there is only one. While it is the same, what the user changed in the list of columns stays.</param>
     /// <param name="isSame">Whether the rows are the same as before.</param>
-    internal void Load(Func<CancellationToken, Task<RawRows>> open, ImportCulture? culture, bool isSame = false)
+    internal void Load(Func<CancellationToken, Task<RawRows>> open, ImportCulture? culture, object? source = null, bool isSame = false)
     {
         _open = open;
         _wanted = culture;
+        _source = source;
         _ = ReadAsync(isSame ? _rows : null);
     }
 
@@ -143,13 +148,30 @@ internal sealed class StorePanel : UserControl, IDisposable
     internal void Tell(string text, bool isProblem = false) => _preview.Tell(text, isProblem);
 
     /// <summary>Forgets the rows and stops reading them, because others are being chosen.</summary>
-    internal void Stop()
+    /// <param name="keepsColumns">Whether the source stays the same, so that the list of columns can still be used.</param>
+    internal void Stop(bool keepsColumns)
     {
         _reading.Cancel();
         _converting.Cancel();
         Ready.Value = false;
         _open = null;
         _rows = null;
+        _mapping.IsEnabled = keepsColumns;
+    }
+
+    /// <summary>Tells that the rows cannot be read with the present options. The columns of the same source stay, because the user is about to correct the option.</summary>
+    /// <param name="text">What is wrong.</param>
+    /// <param name="source">What identifies the source.</param>
+    internal void Refuse(string text, object? source)
+    {
+        if (!_mapping.Shows(source))
+        {
+            Clear(text, true);
+            return;
+        }
+
+        Stop(true);
+        _preview.Tell(text, true);
     }
 
     /// <summary>Removes the rows.</summary>
@@ -157,7 +179,7 @@ internal sealed class StorePanel : UserControl, IDisposable
     /// <param name="isProblem">Whether something is wrong.</param>
     internal void Clear(string text, bool isProblem)
     {
-        Stop();
+        Stop(true);
         _mapping.Clear();
         _preview.Show(null, null);
         _preview.Tell(text, isProblem);
@@ -252,7 +274,7 @@ internal sealed class StorePanel : UserControl, IDisposable
         Ready.Value = false;
         _preview.Tell("Reading…");
         var values = _destination.Values;
-        var (session, culture) = (_session, _wanted);
+        var (session, culture, source) = (_session, _wanted, _source);
         var table = _described = ImportForms.IsExisting(values) ? ImportForms.ItemOf(values) : null;
         try
         {
@@ -278,7 +300,8 @@ internal sealed class StorePanel : UserControl, IDisposable
             }
 
             (_rows, _table, _culture) = (answer.Rows, answer.Table, answer.Culture);
-            _mapping.Show(answer.Columns, answer.Rows, answer.Table, session.Dialect.Types);
+            _mapping.Show(answer.Columns, answer.Rows, answer.Table, session.Dialect.Types, source);
+            _mapping.IsEnabled = true;
             _destination.Refresh();
             Ready.Value = true;
             await ConvertAsync();

@@ -153,16 +153,26 @@ internal sealed class MapView : Control
         return view;
     }
 
-    /// <summary>Shows other shapes, all of them at once.</summary>
+    /// <summary>Shows other shapes.</summary>
     /// <param name="layer">Shapes.</param>
-    internal void Show(MapLayer layer)
+    /// <param name="keepsView">Whether they come from the same query as the present ones, so that the visible part and the selected shape stay. Otherwise all of them are visible.</param>
+    internal void Show(MapLayer layer, bool keepsView = false)
     {
+        var (chosen, isWhole) = (keepsView ? Selected : null, !keepsView || _isWhole);
+        Select(-1);
         Layer = layer;
         _drawing = null;
         _pointed = -1;
         ToolTip.SetTip(this, null);
-        Select(-1);
-        ShowAll();
+        Select(chosen is null ? -1 : IndexOf(chosen));
+        if (isWhole)
+        {
+            ShowAll();
+        }
+        else
+        {
+            InvalidateVisual();
+        }
     }
 
     /// <summary>Shows every shape.</summary>
@@ -308,6 +318,24 @@ internal sealed class MapView : Control
         base.OnPointerExited(e);
         _pointed = -1;
         ToolTip.SetTip(this, null);
+    }
+
+    /// <summary>Finds a shape again after its query was repeated.</summary>
+    /// <param name="shape">Earlier shape.</param>
+    /// <returns>Index of the shape at the same positions, or a negative number. When several rows have these positions, the same row is preferred.</returns>
+    private int IndexOf(MapShape shape)
+    {
+        var found = -1;
+        for (var index = 0; index < Layer.Shapes.Count; index++)
+        {
+            var candidate = Layer.Shapes[index];
+            if (candidate.Points.AsSpan().SequenceEqual(shape.Points) && (found < 0 || candidate.Row == shape.Row))
+            {
+                found = index;
+            }
+        }
+
+        return found;
     }
 
     /// <summary>Selects a shape.</summary>

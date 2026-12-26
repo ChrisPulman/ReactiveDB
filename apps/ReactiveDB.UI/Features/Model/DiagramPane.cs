@@ -61,8 +61,11 @@ internal sealed class DiagramPane : UserControl, IDisposable
     /// <summary>What the arrangement that runs does at its end, or null when none runs.</summary>
     private (CatalogItem? Selected, bool KeepView)? _pending;
 
-    /// <summary>One when the source changed since the tables were read.</summary>
+    /// <summary>One when the source changed since the tables were read, or when they could not be read again.</summary>
     private int _stale;
+
+    /// <summary>Whether the latest read failed. The keyboard alone does not start another one then, because it returns to the diagram again and again.</summary>
+    private bool _hasFailed;
 
     /// <summary>Initializes a new instance of the <see cref="DiagramPane"/> class.</summary>
     /// <param name="subject">What the diagram is about.</param>
@@ -243,6 +246,7 @@ internal sealed class DiagramPane : UserControl, IDisposable
 
         var token = Start(ref _reading);
         Volatile.Write(ref _stale, 0);
+        _hasFailed = false;
         if (Canvas.Scene is null)
         {
             _message.ShowLoading("Reading the tables…", Cancel);
@@ -266,11 +270,22 @@ internal sealed class DiagramPane : UserControl, IDisposable
         }
         catch (Exception error)
         {
-            // Otherwise another read replaced this one, or the diagram was closed.
-            if (!token.IsCancellationRequested)
+            // Another read replaced this one, or the diagram was closed.
+            if (token.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (Canvas.Scene is null)
             {
                 _message.ShowError(error, () => _ = LoadAsync());
+                return;
             }
+
+            // The user may be working in the diagram, so it stays. It is read again with F5, after the next change and when its page is shown again.
+            _hasFailed = true;
+            Volatile.Write(ref _stale, 1);
+            Subject.Shell.Work.Report(error);
         }
     }
 
@@ -280,7 +295,7 @@ internal sealed class DiagramPane : UserControl, IDisposable
         base.OnGotFocus(e);
 
         // A page that is shown again gives the keyboard back to its last control. A click may start to move a table, and then the others stay where they are.
-        if (e.NavigationMethod is not NavigationMethod.Pointer)
+        if (e.NavigationMethod is not NavigationMethod.Pointer && !_hasFailed)
         {
             Refresh();
         }
@@ -499,7 +514,7 @@ internal sealed class DiagramPane : UserControl, IDisposable
         }
     }
 
-    /// <summary>Counts the displayed tables.</summary>
+    /// <summary>Counts the displayed tables. The diagram takes the keyboard from a button that disappears.</summary>
     /// <param name="graph">All tables.</param>
     /// <param name="scene">Displayed tables.</param>
     private void Describe(ModelGraph graph, DiagramScene scene)
@@ -511,6 +526,7 @@ internal sealed class DiagramPane : UserControl, IDisposable
             : StatusText.Count(scene.Boxes.Count, "table");
         _status.Text = $"{tables}, {StatusText.Count(scene.Lines.Count, "relation")}";
         _all.Content = $"Show all {total.ToString("N0", CultureInfo.CurrentCulture)}";
+        var losesFocus = (hidden <= 0 && FocusFinder.IsWithin(_all)) || (scene.Boxes.Count != 0 && FocusFinder.IsWithin(_message));
         _all.IsVisible = hidden > 0;
         Search.Refresh();
         if (scene.Boxes.Count != 0)
@@ -524,6 +540,11 @@ internal sealed class DiagramPane : UserControl, IDisposable
         else
         {
             _message.ShowText("No table is chosen.", "Choose tables…", "Choose the tables of the diagram", () => _ = ChooseAsync());
+        }
+
+        if (losesFocus)
+        {
+            FocusCanvas();
         }
     }
 

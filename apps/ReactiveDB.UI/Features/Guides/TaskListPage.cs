@@ -60,8 +60,16 @@ internal sealed class TaskListPage : IPage
     public void Focus() => _list.FocusSearch();
 
     /// <summary>Reads the tasks and questions again.</summary>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal void Refresh() => _list.Refresh();
+    /// <param name="deleted">What identifies the entry that the user has deleted, or null. The next one is selected then.</param>
+    internal void Refresh(object? deleted)
+    {
+        if (deleted is not null)
+        {
+            _list.Leave(deleted);
+        }
+
+        _list.Refresh();
+    }
 
     /// <summary>Shows every entry for a new search.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]

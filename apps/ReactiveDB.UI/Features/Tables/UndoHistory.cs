@@ -2,10 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
-using Avalonia.Automation;
 using Avalonia.Controls;
-using Avalonia.Layout;
 using Avalonia.Threading;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Editing;
@@ -24,9 +21,6 @@ internal static class UndoHistory
 {
     /// <summary>Tells that there is nothing to take back.</summary>
     internal const string Nothing = "There is no saved change to undo.";
-
-    /// <summary>Space between two entries.</summary>
-    private const double EntryGap = 10;
 
     /// <summary>Gets the saved changes of the database that a command acts on.</summary>
     /// <param name="target">Source or table.</param>
@@ -75,12 +69,11 @@ internal static class UndoHistory
         }
 
         UndoEntry? chosen = null;
-        var list = new StackPanel { Spacing = EntryGap };
-        AutomationProperties.SetName(list, "Saved changes, newest first");
-        var body = new StackPanel { Spacing = EntryGap };
-        body.Children.AddRange([Build.Text("Changes that this application saved in the last 30 minutes, newest first. Undoing one can be undone again.", Palette.Muted), list]);
-        using var following = log.Entries.ObserveOn(AvaloniaScheduler.For(Dispatcher.UIThread)).Subscribe(Fill);
-        Fill(log.Entries.Value);
+        var list = UndoList.Create(Choose, target.Shell.Dialogs.FocusClose);
+        var body = new StackPanel { Spacing = UndoList.Gap };
+        body.Children.AddRange([Build.Text("Changes that this application saved in the last 30 minutes, newest first. Undoing one can be undone again.", Palette.Muted), list.View]);
+        using var following = log.Entries.ObserveOn(AvaloniaScheduler.For(Dispatcher.UIThread)).Subscribe(list.Show);
+        list.Show(log.Entries.Value);
         _ = await target.Shell.Dialogs.ShowAsync("Undo history", body, null, null, new() { IsWide = true });
         if (chosen is not null)
         {
@@ -92,39 +85,6 @@ internal static class UndoHistory
             chosen = entry;
             target.Shell.Dialogs.Dismiss();
         }
-
-        void Fill(IReadOnlyList<UndoEntry> entries)
-        {
-            list.Children.Clear();
-            foreach (var entry in entries)
-            {
-                list.Children.Add(CreateEntry(entry, () => Choose(entry)));
-            }
-
-            if (entries.Count == 0)
-            {
-                list.Children.Add(Build.Text("Nothing was changed yet."));
-            }
-        }
-    }
-
-    /// <summary>Creates the line of a change.</summary>
-    /// <param name="entry">Change.</param>
-    /// <param name="undo">Takes it back.</param>
-    /// <returns>The line.</returns>
-    private static DockPanel CreateEntry(UndoEntry entry, Action undo)
-    {
-        var action = Build.Action(entry.IsUndo ? "Repeat" : "Undo", entry.Refusal ?? entry.Title, undo);
-        action.IsEnabled = entry.Refusal is null;
-        action.VerticalAlignment = VerticalAlignment.Center;
-        AutomationProperties.SetName(action, entry.Title);
-        var time = entry.Time.ToLocalTime().ToString("T", CultureInfo.CurrentCulture);
-        var texts = new StackPanel();
-        texts.Children.AddRange([Build.Text(entry.IsUndo ? $"Undone: {entry.Description}" : entry.Description), Build.Text(entry.Refusal is null ? time : $"{time}. {entry.Refusal}", Palette.Muted)]);
-        var line = new DockPanel { HorizontalSpacing = EntryGap };
-        line.Children.Add(Build.Docked(action, Dock.Right));
-        line.Children.Add(texts);
-        return line;
     }
 
     /// <summary>Takes a change back.</summary>

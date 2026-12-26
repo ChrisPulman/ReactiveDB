@@ -256,6 +256,27 @@ public sealed class StructureTests
         });
     }
 
+    /// <summary>Verifies that a statement that creates no trigger stays in its form with the reason.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task UnusableTriggersAreExplained() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        const string statement = "SELECT 1";
+        const string script = "CREATE TABLE shops(id INTEGER PRIMARY KEY, name TEXT); CREATE TRIGGER noted AFTER DELETE ON shops BEGIN DELETE FROM shops WHERE id = old.id + 1; END;";
+        var session = await SourceFactory.OpenSqliteAsync(directory.File("shop.sqlite"), true, CancellationToken.None);
+        _ = await session.ExecuteAsync(script, CancellationToken.None);
+        await DesignWindow.AddAsync(view, session);
+        var designer = await DesignWindow.OpenStructureAsync(view, session, "shops", null);
+        designer.Open(new(DesignPart.Triggers, 0));
+        var dialog = await DesignWindow.DialogAsync(view);
+        FormKeys.Enter(view, "Statement", statement);
+        Interface.Click(dialog, "Apply");
+        await Interface.UntilAsync(() => DesignWindow.Texts(dialog).Contains("The statement has to start with CREATE TRIGGER.", StringComparison.Ordinal));
+        await Assert.That(Interface.Find<TextBox>(dialog, static box => AutomationProperties.GetName(box) == "Statement").Text).IsEqualTo(statement);
+        await Assert.That(designer.Design.IsChanged).IsFalse();
+    });
+
     /// <summary>Verifies that the Enter key runs reviewed changes that keep all data, and that nothing else is needed.</summary>
     /// <returns>Completion of the test.</returns>
     [Test]

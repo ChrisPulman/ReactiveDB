@@ -150,14 +150,20 @@ internal sealed class LinkTable : UserControl, IDisposable
         }
     }
 
-    /// <summary>Enables the actions that apply to the selected row.</summary>
+    /// <summary>Enables the actions that apply to the selected row. When the button with the keyboard cannot be used any more, the rows receive the keyboard.</summary>
     internal void UpdateActions()
     {
         var row = Selected;
+        var used = FocusFinder.IsWithin(_buttons) ? FocusFinder.Current(_buttons) : null;
         foreach (var (action, button) in _actions)
         {
             button.IsEnabled = action.IsReady(row);
             button.Content = row >= 0 && action.TextFor is { } text ? text(row) : action.Text;
+        }
+
+        if (used is { IsEffectivelyEnabled: false })
+        {
+            _ = Grid.Focus();
         }
     }
 

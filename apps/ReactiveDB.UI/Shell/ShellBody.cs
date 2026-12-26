@@ -105,7 +105,8 @@ internal sealed class ShellBody : UserControl, IDisposable
         body.Content = body._grid;
         _ = shell.Pages.Activated.Subscribe(page =>
         {
-            if (page is not null)
+            // The user can work in the explorer while a page becomes active by itself.
+            if (page is not null && !(shell.Pages.IsQuiet && FocusFinder.IsWithin(body._side)))
             {
                 body.HideFlyout();
             }

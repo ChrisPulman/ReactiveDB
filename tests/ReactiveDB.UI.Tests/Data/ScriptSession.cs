@@ -34,7 +34,10 @@ internal sealed class ScriptSession(Func<string, IEnumerable<StatementResult>> a
     public string StarterSql => "SELECT 1";
 
     /// <inheritdoc/>
-    public ISqlDialect Dialect => SqlDialects.Native;
+    public ISqlDialect Dialect { get; init; } = SqlDialects.Native;
+
+    /// <inheritdoc/>
+    public ISchemaCatalog? Catalog { get; init; }
 
     /// <summary>Gets the channels opened by editors.</summary>
     internal List<ScriptChannel> Channels { get; } = [];

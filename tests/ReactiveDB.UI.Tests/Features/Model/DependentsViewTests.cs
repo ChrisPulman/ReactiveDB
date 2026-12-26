@@ -62,4 +62,41 @@ public sealed class DependentsViewTests
         Interface.Press(view, PhysicalKey.Escape);
         await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
     });
+
+    /// <summary>An answer that arrives after the user went on to a button leaves the keyboard there, and otherwise it goes to the new list.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateAnswersLeaveTheKeyboard() => Interface.RunAsync(static async view =>
+    {
+        var session = await DesignWindow.OpenHeldAsync(view, Script);
+        await DesignWindow.RunAsync(view, ModelFeature.Uses, session, new(CatalogKind.Table, "people", DesignWindow.Schema));
+        var dialog = await DesignWindow.DialogAsync(view);
+        var list = Interface.Find<ListBox>(dialog);
+        var follow = Interface.Find<Button>(dialog, static button => Interface.NameOf(button) == "What uses this one?");
+        await Assert.That(follow.Focus()).IsTrue();
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => DesignWindow.Texts(dialog).Contains(Followed, StringComparison.Ordinal));
+        await Assert.That(list.IsKeyboardFocusWithin).IsTrue();
+        Interface.Press(view, PhysicalKey.ArrowLeft, RawInputModifiers.Alt);
+        await Assert.That(DesignWindow.Texts(dialog)).Contains(Uses);
+
+        var reading = session.Hold(nameof(ISchemaCatalog.DependentsAsync));
+        Interface.Press(view, PhysicalKey.ArrowRight, RawInputModifiers.Alt);
+        await Interface.UntilAsync(() => reading.IsReached);
+        var cancel = Interface.Find<Button>(dialog, static button => Interface.NameOf(button) == "Cancel");
+        while (!cancel.IsFocused)
+        {
+            var before = Interface.Focused(view);
+            Interface.Press(view, PhysicalKey.Tab);
+            await Assert.That(Interface.Focused(view)).IsNotSameReferenceAs(before);
+        }
+
+        reading.Open();
+        await Interface.UntilAsync(() => DesignWindow.Texts(dialog).Contains(Followed, StringComparison.Ordinal));
+        await Assert.That(cancel.IsFocused).IsTrue();
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
+        await Assert.That(view.Shell.Pages.Items).IsEmpty();
+    });
 }

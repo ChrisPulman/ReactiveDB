@@ -16,6 +16,7 @@ using ReactiveDB.UI.Tests.Features.Tables;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
 using ReactiveDB.UI.Views.Transfer;
+using ReactiveUI.Primitives;
 
 namespace ReactiveDB.UI.Tests.Features.Transfer;
 
@@ -43,11 +44,20 @@ public sealed class ImportDialogTests
     /// <summary>Button that starts the import.</summary>
     private const string Import = "Import";
 
+    /// <summary>Text of a file with one row.</summary>
+    private const string Towns = "id,city\n1,Bern\n";
+
     /// <summary>Beginning of the text without a file.</summary>
     private const string Empty = "Choose a file";
 
     /// <summary>Title of the preview of one row.</summary>
     private const string OneRow = "1 row as it will be stored";
+
+    /// <summary>Name of a file with one row.</summary>
+    private const string FileName = "one.csv";
+
+    /// <summary>Text with one row, whose fields are separated by a semicolon.</summary>
+    private const string OnePen = "id;name\n1;Pen\n";
 
     /// <summary>Existing table with its rows.</summary>
     private const string ItemsSql = "CREATE TABLE items (id INTEGER PRIMARY KEY, name VARCHAR); INSERT INTO items VALUES (1, 'one'), (2, 'two');";
@@ -96,9 +106,9 @@ public sealed class ImportDialogTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task OtherFileForgetsTheRows() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        var (one, two) = (directory.File("one.csv"), directory.File("two.csv"));
-        await File.WriteAllTextAsync(one, "id;name\n1;Pen\n");
-        await File.WriteAllTextAsync(two, "id;name\n5;Ink\n6;Cap\n");
+        var (one, two) = (directory.File(FileName), directory.File("two.csv"));
+        await File.WriteAllTextAsync(one, OnePen);
+        await File.WriteAllTextAsync(two, "id,name\n5,Ink\n6,Cap\n");
         var (_, command) = await OpenAsync(view, null);
         FormKeys.Enter(view, Paths, one);
         await Interface.UntilAsync(() => FormKeys.Shows(view, OneRow));
@@ -155,8 +165,8 @@ public sealed class ImportDialogTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task OtherPathStopsReading(string name) => Interface.RunWithFilesAsync(async (view, directory) =>
     {
-        var path = directory.File("one.csv");
-        await File.WriteAllTextAsync(path, "id;name\n1;Pen\n");
+        var path = directory.File(FileName);
+        await File.WriteAllTextAsync(path, OnePen);
         var (_, command) = await OpenAsync(view, null);
         FormKeys.Enter(view, Paths, path);
         await Interface.UntilAsync(() => FormKeys.Shows(view, OneRow));
@@ -251,7 +261,10 @@ public sealed class ImportDialogTests
         await Interface.UntilAsync(() => page.Texts(name) == "one two");
     });
 
-    /// <summary>The dialog shows what belongs to the latest input: a typed path replaces pasted text, and a wrong path or option removes the earlier columns.</summary>
+    /// <summary>
+    /// The dialog shows what belongs to the latest input: a typed path replaces pasted text, and a wrong path removes the earlier columns.
+    /// While an option is incomplete, the columns stay, but nothing can be imported.
+    /// </summary>
     /// <returns>Completion of the test.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -259,7 +272,7 @@ public sealed class ImportDialogTests
     {
         const string firstName = "Name for first";
         var path = directory.File("towns.csv");
-        await File.WriteAllTextAsync(path, "id,city\n1,Bern\n");
+        await File.WriteAllTextAsync(path, Towns);
         var (_, command) = await OpenAsync(view, null);
         Interface.Press(view, PhysicalKey.Tab);
         await Assert.That(Interface.NameOf((Button)Interface.Focused(view)!)).IsEqualTo("Files…");
@@ -272,9 +285,12 @@ public sealed class ImportDialogTests
         await Assert.That(Has(view, Pasted)).IsFalse();
         FormKeys.Enter(view, Delimiter, ",;");
         await Interface.UntilAsync(() => FormKeys.Shows(view, "Enter one character between the fields, or Tab."));
-        await Assert.That(Has(view, CityName)).IsFalse();
+        var store = Interface.Find<StorePanel>(view.Shell.Dialogs);
+        await Assert.That(Has(view, CityName)).IsTrue();
+        await Assert.That(store.Ready.Value || HasRows(store)).IsFalse();
         FormKeys.Enter(view, Delimiter, ",");
-        await Interface.UntilAsync(() => Has(view, CityName));
+        await Interface.UntilAsync(() => store.Ready.Value && HasRows(store));
+        await Assert.That(Has(view, CityName)).IsTrue();
         FormKeys.Enter(view, Paths, directory.File("missing.csv"));
         await Interface.UntilAsync(() => FormKeys.Shows(view, "does not exist."));
         await Assert.That(Has(view, CityName)).IsFalse();
@@ -286,6 +302,97 @@ public sealed class ImportDialogTests
         await command;
     });
 
+    /// <summary>A column name that is being typed stays with the keyboard when another option reads the rows again. A half typed delimiter does not remove it either.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ChangedColumnsStay() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        const string start = "to";
+        const string name = "town";
+        var path = directory.File("cities.csv");
+        await File.WriteAllTextAsync(path, "id;city;people\n1;Bern;134000\n");
+        var (_, command) = await OpenAsync(view, null);
+        FormKeys.Enter(view, Paths, path);
+        await Interface.UntilAsync(() => Has(view, CityName));
+        var store = Interface.Find<StorePanel>(view.Shell.Dialogs);
+        FormKeys.Toggle(view, "More options");
+        var arrivals = 0;
+        using var ready = store.Ready.Subscribe(isReady => arrivals += isReady ? 1 : 0);
+        FormKeys.Choose(view, "Dates and numbers", ImportCulture.All[0].Name);
+        FormKeys.Enter(view, CityName, start);
+        var field = Interface.Focused(view);
+        await Interface.UntilAsync(() => arrivals > 1);
+        await Assert.That(Interface.Focused(view)).IsSameReferenceAs(field);
+        Interface.Type(view, "wn");
+        await Assert.That(((TextBox)field!).Text).IsEqualTo(name);
+        FormKeys.Enter(view, Delimiter, ";,");
+        await Interface.UntilAsync(() => !store.Ready.Value);
+        FormKeys.Enter(view, Delimiter, ";");
+        await Interface.UntilAsync(() => store.Ready.Value && HasRows(store));
+        var columns = store.CreatePlan().Columns;
+        await Assert.That(string.Join(' ', Array.ConvertAll([.. columns], static column => column.Name))).IsEqualTo($"id {name} people");
+        Interface.Press(view, PhysicalKey.Escape);
+        await command;
+    });
+
+    /// <summary>When the file is gone, the list of columns is empty. A name that is being typed there goes to no other field.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LostFileKeepsTheKeyboard() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        var path = directory.File("cities.csv");
+        await File.WriteAllTextAsync(path, "id;city\n1;Bern\n");
+        var (_, command) = await OpenAsync(view, null);
+        FormKeys.Enter(view, Paths, path);
+        await Interface.UntilAsync(() => Has(view, CityName));
+        FormKeys.Enter(view, CityName, "to");
+
+        // The keyboard stays in the name while another character makes the dialog read the file again.
+        File.Delete(path);
+        DelimiterOf(view).Text = ",";
+        await Interface.UntilAsync(() => !Has(view, CityName));
+        var store = Interface.Find<StorePanel>(view.Shell.Dialogs);
+        await Assert.That(FocusFinder.IsWithin(store)).IsTrue();
+        Interface.Press(view, PhysicalKey.W);
+        Interface.Type(view, "wn");
+        await Assert.That(Interface.Find<TextBox>(view.Shell.Dialogs, static box => AutomationProperties.GetName(box) == Paths).Text).IsEqualTo(path);
+        Interface.Press(view, PhysicalKey.Escape);
+        await command;
+    });
+
+    /// <summary>An option that the user changes while another file is opened counts for that file, and its field keeps the keyboard.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task OptionsForTheNextFileStay() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        const string sign = "|";
+        var (one, two) = (directory.File(FileName), directory.File("two.csv"));
+        await File.WriteAllTextAsync(one, OnePen);
+        await File.WriteAllTextAsync(two, "id;part|city\n5;1|Bern\n6;2|Zug\n");
+        var (_, command) = await OpenAsync(view, null);
+        FormKeys.Enter(view, Paths, one);
+        var store = Interface.Find<StorePanel>(view.Shell.Dialogs);
+        await Interface.UntilAsync(() => store.Ready.Value && HasRows(store));
+        var path = Interface.Find<TextBox>(view.Shell.Dialogs, static box => AutomationProperties.GetName(box) == Paths);
+        var delimiter = DelimiterOf(view);
+
+        // The other file needs this thread to arrive. So the option is changed before, however slow the computer is.
+        path.Text = two;
+        path.RaiseEvent(new TextChangedEventArgs(TextBox.TextChangedEvent));
+        delimiter.Text = sign;
+        _ = Interface.Find<TextBox>(delimiter).Focus();
+        await Interface.UntilAsync(() => store.Ready.Value && HasRows(store));
+        await Assert.That(DelimiterOf(view)).IsNotSameReferenceAs(delimiter);
+        await Assert.That(DelimiterOf(view).Text).IsEqualTo(sign);
+        await Assert.That(DelimiterOf(view).IsKeyboardFocusWithin).IsTrue();
+        await Assert.That(Has(view, CityName)).IsTrue();
+        Interface.Press(view, PhysicalKey.Escape);
+        await command;
+    });
+
     /// <summary>The table of the chosen schema opens after the import, although another schema has one with the same name.</summary>
     /// <returns>Completion of the test.</returns>
     [Test]
@@ -293,7 +400,7 @@ public sealed class ImportDialogTests
     public Task TableOfTheSchemaOpens() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
         var path = directory.File("items.csv");
-        await File.WriteAllTextAsync(path, "id,city\n1,Bern\n");
+        await File.WriteAllTextAsync(path, Towns);
         var (session, command) = await OpenAsync(view, null);
         _ = await session.ExecuteAsync("CREATE SCHEMA other", CancellationToken.None);
         FormKeys.Enter(view, Paths, path);
@@ -302,6 +409,32 @@ public sealed class ImportDialogTests
         Interface.Click(view.Shell.Dialogs, Import);
         await command;
         await Assert.That(view.Shell.Pages.Current!.Item!.Schema).IsEqualTo("other");
+    });
+
+    /// <summary>An import into a source whose entries are hidden in the explorer opens the same page as the table in the explorer.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task CollapsedSourceOpensTheTable() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        const string name = "towns";
+        var path = directory.File($"{name}.csv");
+        await File.WriteAllTextAsync(path, Towns);
+        var (session, command) = await OpenAsync(view, null);
+        var (shell, explorer) = (view.Shell, view.Shell.Explorer);
+        await explorer.ToggleAsync(explorer.Nodes[0]);
+        await Assert.That(explorer.Nodes.Count).IsEqualTo(1);
+        FormKeys.Enter(view, Paths, path);
+        await Interface.UntilAsync(() => Has(view, CityName));
+        Interface.Click(shell.Dialogs, Import);
+        await command;
+        var page = shell.Pages.Current!;
+        await Assert.That(page.Item!.Name).IsEqualTo(name);
+        await Assert.That(explorer.Nodes.Count).IsEqualTo(1);
+        await explorer.ToggleAsync(explorer.Nodes[0]);
+        await Interface.UntilAsync(() => explorer.FindTable(session, name) is not null);
+        await shell.OpenAsync(session, explorer.FindTable(session, name));
+        await Assert.That(shell.Pages.Current).IsSameReferenceAs(page);
     });
 
     /// <summary>Offers to import a dropped file into the selected database, or to open it.</summary>
@@ -344,6 +477,12 @@ public sealed class ImportDialogTests
         await Interface.UntilAsync(() => FormKeys.Shows(view, Empty));
         return (session, command);
     }
+
+    /// <summary>Finds the choice of the character between the fields.</summary>
+    /// <param name="view">Main view.</param>
+    /// <returns>The input.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static ComboBox DelimiterOf(MainView view) => Interface.Find<ComboBox>(view.Shell.Dialogs, static box => AutomationProperties.GetName(box) == Delimiter);
 
     /// <summary>Reports whether the dialog would store rows.</summary>
     /// <param name="store">Destination of the rows.</param>

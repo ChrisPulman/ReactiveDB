@@ -61,6 +61,23 @@ public sealed class QueryRunTests
         await Interface.UntilAsync(() => window.Shows(NotStarted));
     });
 
+    /// <summary>The form of a parameter that had no value the last time takes the keyboard too, so that no key goes to the script behind it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task MissingValueTakesTheKeyboard() => QueryWindow.RunAsync(Items, static async window =>
+    {
+        const string type = "Type of $id";
+        window.Press("SELECT $id", PhysicalKey.F5);
+        await Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen);
+        Input<ComboBox>(window, type).SelectedIndex = (int)UI.State.Code.ParameterType.Null;
+        await window.AnswerAsync("Run");
+        _ = await window.FinishAsync();
+        Interface.Press(window.View, PhysicalKey.F5);
+        await Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen);
+        await Assert.That(Interface.Focused(window.View)).IsSameReferenceAs(Input<ComboBox>(window, type));
+    });
+
     /// <summary>The explorer shows the number of rows after a script added or deleted some.</summary>
     /// <returns>Test completion.</returns>
     [Test]

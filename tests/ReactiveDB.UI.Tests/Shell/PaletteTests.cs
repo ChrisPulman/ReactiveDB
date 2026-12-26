@@ -3,7 +3,10 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Runtime.CompilerServices;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Layout;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.Tests.Features.Transfer;
@@ -27,8 +30,74 @@ public sealed class PaletteTests
     /// <summary>Text that only the slow search finds.</summary>
     private const string Rare = "zebra";
 
+    /// <summary>Entry that contains the shared word.</summary>
+    private const string Usual = "orders one";
+
+    /// <summary>Longer entry that contains the shared word.</summary>
+    private const string Weaker = "orders of today";
+
     /// <summary>Text shown while nothing was found yet.</summary>
     private const string Searching = "Searching…";
+
+    /// <summary>Enter chooses the entry that the user has seen marked, when the results of a slow search took its place only a moment before. A later Enter chooses the best match.</summary>
+    /// <param name="isEarly">Whether nobody can have noticed the results yet.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task EnterMeansTheEntryThatWasSeen(bool isEarly) => Interface.RunAsync(async view =>
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var chosen = CommandPalette.ChooseAsync(view.Shell, Title, [Entry(Weaker)], async (text, _) =>
+        {
+            await gate.Task;
+            return [Entry(text)];
+        });
+        var list = Interface.Find<PaletteView>(view);
+        list.ReactionTime = isEarly ? TimeSpan.FromHours(1) : TimeSpan.Zero;
+        Interface.Type(view, Shared);
+        var seen = list.Shown[0];
+        gate.SetResult();
+        await Interface.UntilAsync(() => list.Shown.Count == 1 + 1);
+        var best = list.Shown[0];
+        await Assert.That(best.Title).IsEqualTo(Shared);
+        Interface.Press(view, PhysicalKey.Enter);
+        await Assert.That(await chosen).IsSameReferenceAs(isEarly ? seen : best);
+    });
+
+    /// <summary>A click chooses the row that was pressed, although better matches arrive before the release.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task PressedRowIsChosen() => Interface.RunAsync(static async view =>
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var search = Task.CompletedTask;
+        var chosen = CommandPalette.ChooseAsync(view.Shell, Title, [Entry(Weaker)], (_, _) =>
+        {
+            var found = FindAsync();
+            search = found;
+            return found;
+        });
+        var list = Interface.Find<PaletteView>(view);
+        Interface.Type(view, Shared);
+        var seen = list.Shown[0];
+        await Interface.UntilAsync(() => !search.IsCompleted);
+        var mouse = HeldMouse.Press(Interface.Find<ListBoxItem>(list));
+        gate.SetResult();
+        await Interface.UntilAsync(() => search.IsCompleted);
+        await Task.Yield();
+        mouse.Release();
+        await Interface.UntilAsync(() => chosen.IsCompleted);
+        await Assert.That(await chosen).IsSameReferenceAs(seen);
+
+        async Task<IReadOnlyList<PaletteEntry>> FindAsync()
+        {
+            await gate.Task;
+            return [Entry(Shared)];
+        }
+    });
 
     /// <summary>Late results do not move the selection away from the choice that the user has selected with the arrow keys.</summary>
     /// <returns>Test completion.</returns>
@@ -38,7 +107,7 @@ public sealed class PaletteTests
     {
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var isSearching = false;
-        var chosen = CommandPalette.ChooseAsync(view.Shell, Title, [Entry("orders one"), Entry("orders two"), Entry("orders three")], async (text, _) =>
+        var chosen = CommandPalette.ChooseAsync(view.Shell, Title, [Entry(Usual), Entry("orders two"), Entry("orders three")], async (text, _) =>
         {
             isSearching = true;
             await gate.Task;
@@ -57,6 +126,88 @@ public sealed class PaletteTests
         await Assert.That(await chosen).IsSameReferenceAs(expected);
     });
 
+    /// <summary>The marked choice in the list keeps the keyboard when late results move it, and the next key works.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task LateResultsKeepTheKeyboard() => Interface.RunAsync(static async view =>
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var chosen = CommandPalette.ChooseAsync(view.Shell, Title, [Entry(Usual), Entry("orders two"), Entry("orders three")], async (text, _) =>
+        {
+            await gate.Task;
+            return [Entry(text)];
+        });
+        var list = Interface.Find<PaletteView>(view);
+        list.ReactionTime = TimeSpan.FromHours(1);
+        Interface.Type(view, Shared);
+        Interface.Draw();
+        await Assert.That(Interface.Find<ListBoxItem>(list).Focus()).IsTrue();
+        Interface.Press(view, PhysicalKey.ArrowDown);
+        var expected = list.Shown[1];
+        gate.SetResult();
+        await Interface.UntilAsync(() => list.Shown.Count == 4);
+        await Assert.That(Interface.Focused(view)?.DataContext).IsSameReferenceAs(expected);
+        Interface.Press(view, PhysicalKey.Enter);
+        await Assert.That(await chosen).IsSameReferenceAs(expected);
+    });
+
+    /// <summary>A click right after late results came does not choose the one that took the place of an earlier row, and a later click does. Results below the earlier rows disturb nobody.</summary>
+    /// <param name="moves">Whether the results take the place of the earlier row.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task EarlyClickChoosesNoOtherRow(bool moves) => Interface.RunAsync(async view =>
+    {
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var chosen = CommandPalette.ChooseAsync(view.Shell, Title, [Entry(moves ? Weaker : Shared)], async (_, _) =>
+        {
+            await gate.Task;
+            return [Entry(moves ? Shared : Weaker)];
+        });
+        var list = Interface.Find<PaletteView>(view);
+        list.ReactionTime = TimeSpan.FromHours(1);
+        Interface.Type(view, Shared);
+        gate.SetResult();
+        await Interface.UntilAsync(() => list.Shown.Count == 1 + 1);
+        var first = list.Shown[0];
+        await Assert.That(first.Title).IsEqualTo(Shared);
+        var closed = Interface.Find<DialogLayer>(view).Closed;
+        Interface.Click(Interface.Find<ListBoxItem>(list));
+        await Assert.That(closed.IsCompleted).IsEqualTo(!moves);
+        if (moves)
+        {
+            list.ReactionTime = TimeSpan.Zero;
+            Interface.Click(Interface.Find<ListBoxItem>(list));
+        }
+
+        await Assert.That(await chosen).IsSameReferenceAs(first);
+    });
+
+    /// <summary>A click on the scroll bar of the list chooses nothing.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ScrollBarChoosesNothing() => Interface.RunAsync(static async view =>
+    {
+        const int many = 100;
+        var entries = new PaletteEntry[many];
+        for (var index = 0; index < many; index++)
+        {
+            entries[index] = Entry($"orders {index}");
+        }
+
+        var chosen = CommandPalette.ChooseAsync(view.Shell, Title, entries);
+        Interface.Draw();
+        var list = Interface.Find<PaletteView>(view);
+        Interface.Click(Interface.Find<ScrollBar>(list, static bar => bar is { Orientation: Orientation.Vertical, IsEffectivelyVisible: true }));
+        await Assert.That(Interface.Find<DialogLayer>(view).Closed.IsCompleted).IsFalse();
+        view.Shell.Dialogs.Dismiss();
+        await Assert.That(await chosen).IsNull();
+    });
+
     /// <summary>The list does not say that nothing matches while a search still runs.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -65,7 +216,7 @@ public sealed class PaletteTests
     {
         const string nothing = "Nothing matches.";
         var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var chosen = CommandPalette.ChooseAsync(view.Shell, Title, [Entry("orders one")], async (_, _) =>
+        var chosen = CommandPalette.ChooseAsync(view.Shell, Title, [Entry(Usual)], async (_, _) =>
         {
             await gate.Task;
             return [];

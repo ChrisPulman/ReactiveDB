@@ -29,6 +29,9 @@ internal sealed record ObjectForm(IDataSession Session, string Title, string Act
     /// <summary>Gets the function that names the entry after the change. The entry keeps its name by default.</summary>
     internal Func<FormValues, CatalogItem?>? After { get; init; }
 
+    /// <summary>Gets the function that names a part of the changed entry before and after the change, or null when no part gets another name.</summary>
+    internal Func<FormValues, (CatalogItem Before, CatalogItem After)>? RenamedPart { get; init; }
+
     /// <summary>Gets the function that writes what happened.</summary>
     internal Func<FormValues, string> Done { get; init; } = static _ => "Done.";
 
@@ -58,7 +61,7 @@ internal sealed record ObjectForm(IDataSession Session, string Title, string Act
         }
 
         var after = After is null ? Before : After(values);
-        await DesignChange.ShowAsync(shell, Session, Before, after);
+        await DesignChange.ShowAsync(shell, Session, Before, after, RenamedPart?.Invoke(values));
         shell.Work.Report(Done(values));
         return after;
     }

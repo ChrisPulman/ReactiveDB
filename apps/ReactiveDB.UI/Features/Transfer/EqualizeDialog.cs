@@ -31,9 +31,9 @@ internal static class EqualizeDialog
     /// <param name="shell">Application.</param>
     /// <param name="store">All differences.</param>
     /// <param name="rows">Shown differences.</param>
-    /// <param name="selection">Selected rows of the list.</param>
+    /// <param name="selection">Selected rows of the list, or null when nothing is selected.</param>
     /// <returns>Whether a table was changed.</returns>
-    internal static async Task<bool> RunAsync(AppShell shell, DifferenceStore store, DifferenceRows rows, GridRange selection)
+    internal static async Task<bool> RunAsync(AppShell shell, DifferenceStore store, DifferenceRows rows, GridRange? selection)
     {
         var sides = SidesOf(store.Plan);
         if (sides.Length == 0)
@@ -43,11 +43,12 @@ internal static class EqualizeDialog
             return false;
         }
 
-        var selected = Math.Min(selection.Bottom, rows.Count - 1) - selection.Top + 1;
+        var all = new FormChoice($"All {rows.Count:N0} in the list", false);
+        var (from, to) = selection is { } chosen ? (chosen.Top, Math.Min(chosen.Bottom, rows.Count - 1) + 1) : (0, 0);
         FormField[] fields =
         [
             FormField.Choice(Side, "Table to change", sides) with { Help = "It receives the rows and values of the other side." },
-            FormField.Choice(Scope, "Differences", new($"All {rows.Count:N0} in the list", false), new($"Only the {StatusText.Rows(selected)} selected", true)),
+            FormField.Choice(Scope, "Differences", to > from ? [all, new($"Only the {StatusText.Rows(to - from)} selected", true)] : [all]),
             FormField.Choice(Script, "How", new("Change the table now, in one transaction", false), new("Write a script and change nothing", true)),
         ];
         if (await FormDialog.ShowAsync(shell, new("Make the tables equal", "Continue", fields)) is not { } values)
@@ -55,7 +56,7 @@ internal static class EqualizeDialog
             return false;
         }
 
-        var range = values.Flag(Scope) ? (From: selection.Top, To: selection.Top + selected) : (From: 0, To: rows.Count);
+        var range = values.Flag(Scope) ? (From: from, To: to) : (From: 0, To: rows.Count);
         if (range.To - range.From > MaximumChanges)
         {
             const string advice = "Select fewer rows, or replace the rows of the whole table with \"Copy to…\".";

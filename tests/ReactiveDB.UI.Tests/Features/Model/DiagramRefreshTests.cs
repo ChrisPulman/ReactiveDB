@@ -9,6 +9,7 @@ using Avalonia.Input;
 using ReactiveDB.UI.Features;
 using ReactiveDB.UI.Features.Model;
 using ReactiveDB.UI.Shell;
+using ReactiveDB.UI.State;
 using ReactiveDB.UI.Tests.Data;
 using ReactiveDB.UI.Tests.Features.Design;
 using ReactiveDB.UI.Tests.Views;
@@ -50,6 +51,12 @@ public sealed class DiagramRefreshTests
 
     /// <summary>Number of tables after the change.</summary>
     private const int After = 4;
+
+    /// <summary>Failure of a read.</summary>
+    private const string Failure = "The connection is gone.";
+
+    /// <summary>Button that is only shown instead of a diagram.</summary>
+    private const string Retry = "Try again";
 
     /// <summary>Tables that are left without the stores.</summary>
     private const string Rest = "customers,orders";
@@ -303,6 +310,81 @@ public sealed class DiagramRefreshTests
         await Assert.That((relating.IsCompletedSuccessfully, reading.IsReached)).IsEqualTo((true, false));
     });
 
+    /// <summary>A read that nobody asked for leaves the diagram when it fails. The keyboard does not start the next one, but the page and the next change do.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task FailuresLeaveTheDiagram() => Interface.RunAsync(static async view =>
+    {
+        var (session, pane) = await OpenAsync(view);
+        var page = view.Shell.Pages.Current!;
+        pane.FocusCanvas();
+        pane.Canvas.Select(DiagramProbe.Find(pane.Canvas, Orders));
+        var reading = session.Hold(nameof(session.DatabaseModelAsync));
+        await AddAccountsAsync(view, session);
+        await Interface.UntilAsync(() => reading.IsReached);
+        view.Shell.Work.Report(string.Empty);
+        reading.Fail(new InputException(Failure));
+        await Interface.ReportsAsync(view.Shell.Work, Failure);
+        await Assert.That(DesignWindow.Texts(pane)).DoesNotContain(Retry);
+        await Assert.That((pane.Canvas.IsFocused, pane.Canvas.Selected?.Title)).IsEqualTo((true, Orders));
+
+        reading = session.Hold(nameof(session.DatabaseModelAsync));
+        Interface.Press(view, PhysicalKey.F, RawInputModifiers.Control);
+        Interface.Press(view, PhysicalKey.Escape);
+        await Assert.That((pane.Canvas.IsFocused, reading.IsReached)).IsEqualTo((true, false));
+        page.Focus();
+        await Interface.UntilAsync(() => reading.IsReached);
+        reading.Open();
+        await Interface.UntilAsync(() => DiagramProbe.Titles(pane.Canvas) is All);
+        await Assert.That(pane.Canvas.Selected?.Title).IsEqualTo(Orders);
+    });
+
+    /// <summary>The diagram takes the keyboard from a button that disappears when its tables are shown.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task DiagramTakesTheKeyboard() => Interface.RunAsync(static async view =>
+    {
+        var (session, pane, reading) = await OpenUnreadAsync(view);
+        reading.Fail(new InputException(Failure));
+        await Interface.UntilAsync(() => DesignWindow.Texts(pane).Contains(Retry, StringComparison.Ordinal));
+        session.Hold(nameof(session.DatabaseModelAsync)).Open();
+        await Assert.That(Button(pane, Retry).Focus()).IsTrue();
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => pane.Canvas.Scene is not null);
+        await Assert.That(pane.Canvas.IsFocused).IsTrue();
+
+        pane.Hide(DiagramProbe.Find(pane.Canvas, Stores).Model.Item);
+        await Interface.UntilAsync(() => pane.Canvas.Scene!.Boxes.Count == Before - 1);
+        await Assert.That(Button(pane, "Show all 3").Focus()).IsTrue();
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => pane.Canvas.Scene!.Boxes.Count == Before);
+        await Assert.That(pane.Canvas.IsFocused).IsTrue();
+    });
+
+    /// <summary>The current result of a search is the same table after a new table has been found before it, and there is none when this table is gone.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task SearchStaysAtItsTable() => Interface.RunAsync(static async view =>
+    {
+        const string text = "ers";
+        var (session, pane) = await OpenAsync(view);
+        Interface.Press(view, PhysicalKey.F, RawInputModifiers.Control);
+        Interface.Type(view, text);
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => pane.Canvas.Selected?.Title is Customers);
+        await Assert.That(DesignWindow.Texts(pane)).Contains("customers, 1 of 2 tables");
+        await ChangeAsync(view, session, "CREATE TABLE buyers (id INTEGER PRIMARY KEY)");
+        await Interface.UntilAsync(() => DiagramProbe.Titles(pane.Canvas) is "buyers,customers,orders,stores");
+        await Assert.That((pane.Canvas.Selected?.Title, DesignWindow.Texts(pane).Contains("customers, 2 of 3 tables", StringComparison.Ordinal))).IsEqualTo((Customers, true));
+
+        await ChangeAsync(view, session, "DROP TABLE orders; DROP TABLE customers");
+        await Interface.UntilAsync(() => DiagramProbe.Titles(pane.Canvas) is "buyers,stores");
+        await Assert.That(DesignWindow.Texts(pane)).Contains("1 found");
+    });
+
     /// <summary>Opens the diagram of a source whose requests can be stopped.</summary>
     /// <param name="view">Main view.</param>
     /// <returns>The source and its diagram.</returns>
@@ -328,11 +410,26 @@ public sealed class DiagramRefreshTests
     /// <param name="view">Main view.</param>
     /// <param name="session">Source.</param>
     /// <returns>Completion of the change. The diagram is still read then.</returns>
-    private static async Task AddAccountsAsync(MainView view, HeldSession session)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static Task AddAccountsAsync(MainView view, HeldSession session) => ChangeAsync(view, session, Accounts);
+
+    /// <summary>Changes the source and lets the application follow.</summary>
+    /// <param name="view">Main view.</param>
+    /// <param name="session">Source.</param>
+    /// <param name="sql">Statements.</param>
+    /// <returns>Completion of the change. The diagram is still read then.</returns>
+    private static async Task ChangeAsync(MainView view, HeldSession session, string sql)
     {
-        _ = await session.ExecuteAsync(Accounts, CancellationToken.None);
+        _ = await session.ExecuteAsync(sql, CancellationToken.None);
         await view.Shell.RefreshAsync(session);
     }
+
+    /// <summary>Finds a button.</summary>
+    /// <param name="pane">Diagram.</param>
+    /// <param name="name">Text.</param>
+    /// <returns>The button.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static Button Button(DiagramPane pane, string name) => Interface.Find<Button>(pane, button => Interface.NameOf(button) == name);
 
     /// <summary>Drags a table and keeps the button pressed.</summary>
     /// <param name="canvas">Diagram.</param>

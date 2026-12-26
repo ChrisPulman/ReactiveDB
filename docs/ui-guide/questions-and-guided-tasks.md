@@ -111,7 +111,7 @@ A saved question keeps the choices and not the rows. It shows the current data e
 
 To open it, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>G</kbd> and type a part of its name. You can also right-click a source and select **Queries** > **Open saved question…**. A question works with every source that has the same tables and columns.
 
-To delete it, select the cross beside it in the same list. With the keyboard, press <kbd>Tab</kbd> to go to the entry, and then <kbd>Delete</kbd>.
+To delete it, select the cross beside it in the same list. With the keyboard, press <kbd>Tab</kbd> to go to the entry, and then <kbd>Delete</kbd>. The next entry is selected afterwards, so that you can delete several questions one after another.
 
 ## Save an answer as a view
 

@@ -65,12 +65,12 @@ internal sealed class DiagramSearch : UserControl
         _input.SelectAll();
     }
 
-    /// <summary>Searches again after the diagram changed, and stays at the latest result.</summary>
+    /// <summary>Searches again after the diagram changed, and stays at the latest result while it is still one.</summary>
     internal void Refresh()
     {
-        var position = _current;
+        var item = _current < 0 ? null : _graph!.Tables[_found[_current]].Item;
         Search();
-        if (position >= 0 && position < _found.Count)
+        if (item is not null && _found.IndexOf(_graph!.Find(item)) is >= 0 and var position)
         {
             Describe(position);
         }

@@ -4,6 +4,7 @@
 
 using Avalonia;
 using Avalonia.Headless;
+using ReactiveDB.UI.Views;
 
 namespace ReactiveDB.UI.Tests.Views;
 
@@ -12,7 +13,10 @@ internal static class TestApplication
 {
     /// <summary>Configures the application. The headless session finds this method by its name.</summary>
     /// <returns>The builder.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static AppBuilder BuildAvaloniaApp() =>
-        AppBuilder.Configure<App>().UseSkia().UseHarfBuzz().UseHeadless(new() { UseHeadlessDrawing = false }).WithInterFont();
+    internal static AppBuilder BuildAvaloniaApp()
+    {
+        // A test clicks as soon as it sees a button. Tests of the pause after a change set their own.
+        AimGuard.UsualReaction = TimeSpan.Zero;
+        return AppBuilder.Configure<App>().UseSkia().UseHarfBuzz().UseHeadless(new() { UseHeadlessDrawing = false }).WithInterFont();
+    }
 }

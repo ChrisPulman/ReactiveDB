@@ -15,6 +15,7 @@ using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Transfer;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
+using ReactiveDB.UI.State.Design;
 using ReactiveUI.Primitives.Signals;
 
 namespace ReactiveDB.UI.Views;
@@ -38,7 +39,7 @@ internal sealed class ExplorerView : UserControl, IDisposable
     private static readonly TimeSpan TypingPause = TimeSpan.FromSeconds(1);
 
     /// <summary>Open sources.</summary>
-    private readonly ExplorerTree _tree = new();
+    private readonly ExplorerTree _tree;
 
     /// <summary>Search results.</summary>
     private readonly AvaloniaList<ExplorerNode> _found = [];
@@ -79,8 +80,14 @@ internal sealed class ExplorerView : UserControl, IDisposable
     /// <summary>Press that can become a drag.</summary>
     private PointerPressedEventArgs? _pressed;
 
+    /// <summary>Whether Shift+F10 is held. Its menu opens when F10 is released, even when Shift was released before.</summary>
+    private bool _opensMenu;
+
+    /// <summary>Entry that got another name after the catalog was read, or null. Its row still has the old name.</summary>
+    private (IDataSession Session, CatalogItem Before, CatalogItem After)? _renamed;
+
     /// <summary>Initializes a new instance of the <see cref="ExplorerView"/> class.</summary>
-    private ExplorerView() => _clear = Build.IconAction(Icons.Close, "Clear the search", ClearSearch);
+    private ExplorerView() => (_tree, _clear) = (new(KeepRow), Build.IconAction(Icons.Close, "Clear the search", ClearSearch));
 
     /// <summary>Gets entries opened with Enter or a double-click that are not containers.</summary>
     internal Signal<ExplorerNode> Activated { get; } = new();
@@ -142,15 +149,17 @@ internal sealed class ExplorerView : UserControl, IDisposable
 
     /// <summary>Adds an open source, reads its first level and scrolls to it, because other sources can fill the list.</summary>
     /// <param name="session">Open source.</param>
-    /// <param name="isBusy">Whether the user has continued with something else while the source was opened. What is typed or selected here then stays.</param>
+    /// <param name="isBusy">Whether the user has continued with something else while the source was opened. The search, the marked entry and the scroll position then stay.</param>
     /// <returns>Completion of the first read.</returns>
     internal async Task AddAsync(IDataSession session, bool isBusy = false)
     {
-        if (isBusy && FocusFinder.IsWithin(this))
+        if (isBusy)
         {
             var added = _tree.Add(session);
             if (!IsSearching)
             {
+                // Commands need a source, and the first one takes the place of nothing.
+                _list.SelectedItem ??= added;
                 Arrange();
             }
 
@@ -225,38 +234,53 @@ internal sealed class ExplorerView : UserControl, IDisposable
         return null;
     }
 
-    /// <summary>Removes a source.</summary>
+    /// <summary>Removes a source. The typed text and the matches in other sources stay, because closing can take a while.</summary>
     /// <param name="session">Source being closed.</param>
     internal void Remove(IDataSession session)
     {
-        ClearSearch();
+        var (place, focused) = (_tree.Root(session) is { } root ? _tree.Nodes.IndexOf(root) : 0, FocusFinder.IsWithin(_list));
         _tree.Remove(session);
-        Arrange();
+        _renamed = ReferenceEquals(_renamed?.Session, session) ? null : _renamed;
+        if (_tree.Nodes.Count == 0)
+        {
+            ClearSearch();
+        }
+        else if (IsSearching)
+        {
+            place = Math.Max(0, _list.SelectedIndex);
+            RemoveFound(session);
+        }
+
+        if (!focused || _list.SelectedItem is not null)
+        {
+            return;
+        }
+
+        // The keyboard moves to the next source, or to the next match.
+        _list.SelectedIndex = Math.Min(place, _list.ItemCount - 1);
+        if (!IsSearching && _tree.Nodes.Count != 0)
+        {
+            _list.SelectedItem = _tree.Root(((ExplorerNode)_list.SelectedItem!).Session);
+        }
+
+        _ = FocusList();
     }
+
+    /// <summary>Lets the row of an entry with another name stand for the new name until the catalog is read again. If it is still selected then, the new row is selected.</summary>
+    /// <param name="session">Source.</param>
+    /// <param name="before">Entry with its old name.</param>
+    /// <param name="after">Entry with its new name.</param>
+    internal void Rename(IDataSession session, CatalogItem before, CatalogItem after) => _renamed = (session, before, after);
 
     /// <summary>Reads a changed catalog again and keeps expansion, selection and scroll position.</summary>
     /// <param name="session">Changed source.</param>
     /// <returns>Completion of the read.</returns>
     internal async Task RefreshAsync(IDataSession session)
     {
-        ExplorerNode? selected = null;
-        var (index, focused) = (-1, false);
-        await _tree.RefreshAsync(session, () =>
+        await _tree.RefreshAsync(session);
+        if (_renamed is { } renamed && _tree.Find(renamed.Session, renamed.Before) is null)
         {
-            // The user can select another entry or start to type while a slow catalog is read.
-            selected = IsSearching ? null : Selected;
-            (index, focused) = (_list.SelectedIndex, FocusFinder.IsWithin(_list));
-        });
-        if (selected is null || IsSearching || _tree.Nodes.Contains(selected))
-        {
-            return;
-        }
-
-        var node = _tree.Find(selected.Path) ?? (_tree.Nodes.Count == 0 ? null : _tree.Nodes[Math.Min(index, _tree.Nodes.Count - 1)]);
-        _list.SelectedItem = node;
-        if (focused)
-        {
-            _ = FocusList();
+            _renamed = null;
         }
     }
 
@@ -276,7 +300,7 @@ internal sealed class ExplorerView : UserControl, IDisposable
             return;
         }
 
-        if ((_tree.Find(session, item) ?? _tree.Root(session)) is not { } node)
+        if ((_tree.Find(session, item) ?? FindRenamed(session, item) ?? _tree.Root(session)) is not { } node)
         {
             return;
         }
@@ -316,6 +340,48 @@ internal sealed class ExplorerView : UserControl, IDisposable
         ShowTree();
     }
 
+    /// <summary>Changes the rows below an entry. When the marked row disappears, the one that takes its place is marked and receives the keyboard.</summary>
+    /// <param name="parent">Entry above the changed rows.</param>
+    /// <param name="change">Changes the rows.</param>
+    private void KeepRow(ExplorerNode parent, Action change)
+    {
+        // The user can select another entry or start to type while a slow catalog is read, so this looks at the last moment.
+        var (row, index, focused) = (IsSearching ? null : _list.SelectedItem as ExplorerNode, _list.SelectedIndex, FocusFinder.IsWithin(_list));
+        var successor = NewName(row);
+        change();
+        if (row is null || _tree.Nodes.Contains(row))
+        {
+            return;
+        }
+
+        _list.SelectedItem = (successor is null ? null : _tree.Find(row.Session, successor)) ?? (row.Role is NodeRole.Entry ? _tree.Find(row.Session, row.Path) : null) ?? _tree.Near(parent, index);
+        if (focused)
+        {
+            _ = FocusList();
+        }
+    }
+
+    /// <summary>Gets the entry with its new name that a row stands for.</summary>
+    /// <param name="node">Row, or null.</param>
+    /// <returns>The entry, or null when the row has the present name.</returns>
+    private CatalogItem? NewName(ExplorerNode? node) => node is not null && _renamed is { } names && _tree.Find(names.Session, names.Before) == node ? names.After : null;
+
+    /// <summary>Finds the row that still has the old name of an entry, or of the table or schema that contains the entry.</summary>
+    /// <param name="session">Source.</param>
+    /// <param name="item">Entry with its new name, or null for the source.</param>
+    /// <returns>The row, or null.</returns>
+    private ExplorerNode? FindRenamed(IDataSession session, CatalogItem? item)
+    {
+        if (item is null || _renamed is not { } renamed || !ReferenceEquals(renamed.Session, session))
+        {
+            return null;
+        }
+
+        var after = renamed.After;
+        var isInside = after.Kind is CatalogKind.Schema ? item.Schema == after.Name : after.IsRelation && item.Owner == after.Name && item.Schema == after.Schema;
+        return isInside || DesignCatalog.IsSame(item, after) ? _tree.Find(session, renamed.Before) : null;
+    }
+
     /// <summary>Connects the list to its events.</summary>
     private void ConnectList()
     {
@@ -326,12 +392,13 @@ internal sealed class ExplorerView : UserControl, IDisposable
         _list.ItemTemplate = new FuncDataTemplate<ExplorerNode>((_, _) => ExplorerRow.Create(node => _ = _tree.ToggleAsync(node), Retry), true);
         _list.DoubleTapped += (_, e) =>
         {
-            if ((e.Source as Control)?.DataContext is ExplorerNode)
+            if ((e.Source as Control)?.DataContext is ExplorerNode tapped)
             {
-                Activate();
+                Activate(tapped);
             }
         };
         _list.AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
+        _list.AddHandler(KeyUpEvent, OnKeyReleased, RoutingStrategies.Tunnel);
         _list.AddHandler(TextInputEvent, OnTyped, RoutingStrategies.Tunnel);
         _list.AddHandler(PointerPressedEvent, (_, e) => _pressed = e.GetCurrentPoint(_list).Properties.IsLeftButtonPressed ? e : null, RoutingStrategies.Tunnel);
         _list.AddHandler(PointerReleasedEvent, (_, _) => _pressed = null, RoutingStrategies.Tunnel);
@@ -415,18 +482,43 @@ internal sealed class ExplorerView : UserControl, IDisposable
         _foundText = text;
         _list.ItemsSource = _found;
         _list.SelectedIndex = found.Count == 0 ? -1 : Math.Max(0, found.FindIndex(node => node.Path == chosen?.Path && ReferenceEquals(node.Session, chosen.Session)));
-        Arrange();
-        _message.Text = found.Count switch
-        {
-            0 => $"No table or column contains \"{text}\".",
-            1 => "1 match",
-            >= SearchLimit => $"First {found.Count:N0} matches. Type more letters to find others.",
-            _ => $"{found.Count:N0} matches",
-        };
+        ShowCount();
         if (focused)
         {
             _ = FocusList();
         }
+    }
+
+    /// <summary>Displays the number of matches.</summary>
+    private void ShowCount()
+    {
+        Arrange();
+        _message.Text = _found.Count switch
+        {
+            0 => $"No table or column contains \"{_foundText}\".",
+            1 => "1 match",
+            >= SearchLimit => $"First {_found.Count:N0} matches. Type more letters to find others.",
+            _ => $"{_found.Count:N0} matches",
+        };
+    }
+
+    /// <summary>Removes the matches of a source that closes.</summary>
+    /// <param name="session">Source.</param>
+    private void RemoveFound(IDataSession session)
+    {
+        for (var index = _found.Count - 1; index >= 0; index--)
+        {
+            var node = _found[index];
+            if (!ReferenceEquals(node.Session, session))
+            {
+                continue;
+            }
+
+            _found.RemoveAt(index);
+            node.Dispose();
+        }
+
+        ShowCount();
     }
 
     /// <summary>Lists the entries whose names contain the typed text.</summary>
@@ -478,17 +570,39 @@ internal sealed class ExplorerView : UserControl, IDisposable
         foreach (var session in roots)
         {
             var limit = SearchLimit - found.Count;
-            var items = Search?.Invoke(session) is { } search
-                ? await Task.Run(() => search(text, limit, cancellationToken).Take(limit).ToListAsync(cancellationToken).AsTask(), cancellationToken)
-                : FindRead(session, text, limit);
-            foreach (var item in items)
+            foreach (var item in await FindAsync(session, text, limit, cancellationToken))
             {
                 var place = item.Owner ?? item.Schema;
                 found.Add(new(session, item, 0) { Context = place is null ? session.Name : $"in {place}, {session.Name}" });
             }
         }
 
+        // A source can close while the next one is searched.
+        _ = found.RemoveAll(node => _tree.Root(node.Session) is null);
         return found;
+    }
+
+    /// <summary>Searches one source.</summary>
+    /// <param name="session">Source.</param>
+    /// <param name="text">Text that names must contain.</param>
+    /// <param name="limit">Largest number of results.</param>
+    /// <param name="cancellationToken">Stops the search.</param>
+    /// <returns>Matching entries, or none when the source closes during the search.</returns>
+    private async Task<List<CatalogItem>> FindAsync(IDataSession session, string text, int limit, CancellationToken cancellationToken)
+    {
+        if (Search?.Invoke(session) is not { } search)
+        {
+            return FindRead(session, text, limit);
+        }
+
+        try
+        {
+            return await Task.Run(() => search(text, limit, cancellationToken).Take(limit).ToListAsync(cancellationToken).AsTask(), cancellationToken);
+        }
+        catch (Exception) when (_tree.Root(session) is null)
+        {
+            return [];
+        }
     }
 
     /// <summary>Searches the entries that were already read.</summary>
@@ -559,23 +673,28 @@ internal sealed class ExplorerView : UserControl, IDisposable
             _finding = FindAsync();
         }
 
+        var isListed = _finding.IsCompleted;
         await _finding;
-        if (request == _openings && IsSearching && _foundText == text && text == _search.Text?.Trim())
+        if (request != _openings || !IsSearching || _foundText != text || text != _search.Text?.Trim() || _found.Count == 0)
         {
-            Activate();
-        }
-    }
-
-    /// <summary>Opens the selected entry, or toggles a container.</summary>
-    private void Activate()
-    {
-        if (_list.SelectedItem is ExplorerNode { Role: NodeRole.Failure } failure)
-        {
-            Retry(failure);
             return;
         }
 
-        if (Selected is not { } node)
+        // The user can have moved to another match while a slow source was searched. The key was pressed for the best one.
+        Activate(isListed ? _list.SelectedItem as ExplorerNode : _found[0]);
+    }
+
+    /// <summary>Opens an entry, or toggles a container.</summary>
+    /// <param name="node">Row, or null when none is marked.</param>
+    private void Activate(ExplorerNode? node)
+    {
+        if (node is { Role: NodeRole.Failure })
+        {
+            Retry(node);
+            return;
+        }
+
+        if (node is not { Role: NodeRole.Entry })
         {
             return;
         }
@@ -599,7 +718,9 @@ internal sealed class ExplorerView : UserControl, IDisposable
             return;
         }
 
+        // The failure disappears at once, together with the button.
         _list.SelectedItem = parent;
+        _ = FocusList();
         _ = _tree.ExpandAsync(parent);
     }
 
@@ -608,6 +729,8 @@ internal sealed class ExplorerView : UserControl, IDisposable
     /// <param name="e">Key details.</param>
     private void OnKey(object? sender, KeyEventArgs e)
     {
+        // Avalonia knows Shift+F10 only on Windows.
+        _opensMenu = e is { Key: Key.F10, KeyModifiers: KeyModifiers.Shift };
         if (e.KeyModifiers != KeyModifiers.None || _list.SelectedItem is not ExplorerNode node)
         {
             return;
@@ -617,7 +740,7 @@ internal sealed class ExplorerView : UserControl, IDisposable
         {
             case Key.Enter:
             {
-                Activate();
+                Activate(node);
                 break;
             }
 
@@ -646,6 +769,20 @@ internal sealed class ExplorerView : UserControl, IDisposable
         }
 
         e.Handled = true;
+    }
+
+    /// <summary>Opens the menu of the marked entry when F10 is released after Shift+F10. The key is used then, so that no second menu opens where Avalonia knows it as well.</summary>
+    /// <param name="sender">List.</param>
+    /// <param name="e">Key details.</param>
+    private void OnKeyReleased(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is not Key.F10 || !_opensMenu)
+        {
+            return;
+        }
+
+        _opensMenu = false;
+        e.Handled = OpenMenu(false);
     }
 
     /// <summary>Expands an entry or moves to its first child, or collapses it or moves to its parent.</summary>
@@ -763,9 +900,17 @@ internal sealed class ExplorerView : UserControl, IDisposable
             _ = _list.ContainerFromItem(pointed)?.Focus();
         }
 
+        e.Handled |= OpenMenu(byPointer);
+    }
+
+    /// <summary>Opens the actions of the marked entry.</summary>
+    /// <param name="byPointer">Whether the menu opens at the pointer, instead of below the row.</param>
+    /// <returns>Whether the entry has actions.</returns>
+    private bool OpenMenu(bool byPointer)
+    {
         if (Selected is not { } node || Commands?.Invoke(node) is not { Count: > 0 } commands)
         {
-            return;
+            return false;
         }
 
         var menu = new MenuFlyout { ItemsSource = commands };
@@ -779,6 +924,6 @@ internal sealed class ExplorerView : UserControl, IDisposable
             menu.ShowAt(row);
         }
 
-        e.Handled = true;
+        return true;
     }
 }

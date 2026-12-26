@@ -190,7 +190,7 @@ internal sealed class AppShell : IAsyncDisposable
             return Commands.RunAsync(command, target);
         }
 
-        if (Explorer.IsSearching)
+        if (Explorer.IsSearching && !Steps.IsLate)
         {
             Explorer.ClearSearch();
             Explorer.Select(session, item);
@@ -203,10 +203,11 @@ internal sealed class AppShell : IAsyncDisposable
     /// <param name="session">Source.</param>
     /// <param name="item">Table or view.</param>
     /// <param name="section">Identity of the section to show, or null.</param>
+    /// <param name="activates">Whether the page becomes visible and takes the keyboard. Otherwise, only its tab appears.</param>
     /// <returns>The page, or null when no section can show this table.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal SectionPage? OpenTable(IDataSession session, CatalogItem item, string? section = null) =>
-        SectionPage.Open(TablesFeature.Kind, new(this, session, item), TableSections, section);
+    internal SectionPage? OpenTable(IDataSession session, CatalogItem item, string? section = null, bool activates = true) =>
+        SectionPage.Open(TablesFeature.Kind, new(this, session, item), TableSections, section, activates);
 
     /// <summary>Opens the page of a source, or shows it when it is already open.</summary>
     /// <param name="session">Source.</param>
@@ -336,13 +337,14 @@ internal sealed class AppShell : IAsyncDisposable
         }
     }
 
-    /// <summary>Selects the source of an activated page without moving the keyboard.</summary>
+    /// <summary>Selects the source of an activated page without moving the keyboard. The explorer keeps its marked entry when the user works there and the page became active by itself.</summary>
     /// <param name="page">Page, or null when none is open.</param>
     private void OnActivated(IPage? page)
     {
-        UsesExplorer = page is null;
+        var keeps = page is not null && Pages.IsQuiet && FocusFinder.IsWithin(Explorer);
+        UsesExplorer = keeps || page is null;
         MissingFiles.Show();
-        if (page is { Session: { } session })
+        if (!keeps && page is { Session: { } session })
         {
             Explorer.Select(session, page.Item);
         }

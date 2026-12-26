@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Diagnostics;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Collections;
 using Avalonia.Controls;
@@ -9,6 +11,7 @@ using Avalonia.Controls.Templates;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using ReactiveDB.UI.Views;
 
 namespace ReactiveDB.UI.Shell;
@@ -29,7 +32,7 @@ internal sealed class PaletteView : UserControl, IDisposable
     private const int PageRows = 10;
 
     /// <summary>Space above and below a row.</summary>
-    private static readonly Avalonia.Thickness RowMargin = new(0, 2);
+    private static readonly Thickness RowMargin = new(0, 2);
 
     /// <summary>Quiet period before slower sources are searched.</summary>
     private static readonly TimeSpan SearchDelay = TimeSpan.FromMilliseconds(150);
@@ -58,11 +61,20 @@ internal sealed class PaletteView : UserControl, IDisposable
     /// <summary>Waits until typing pauses.</summary>
     private readonly DispatcherTimer _timer = new() { Interval = SearchDelay };
 
+    /// <summary>Leaves the rows alone while one of them is pressed.</summary>
+    private readonly PressGuard _presses;
+
+    /// <summary>Ignores a click that was meant for a row that has just moved.</summary>
+    private readonly AimGuard _aim;
+
     /// <summary>Stops a search for more choices.</summary>
     private CancellationTokenSource? _searching;
 
     /// <summary>Whether the user has asked for the best match before anything was found.</summary>
     private bool _isWanted;
+
+    /// <summary>Choice that was marked until the results of a search took its place, and the time of this.</summary>
+    private (PaletteEntry? Entry, long Time) _replaced;
 
     /// <summary>Initializes a new instance of the <see cref="PaletteView"/> class.</summary>
     /// <param name="placeholder">What can be found.</param>
@@ -79,10 +91,18 @@ internal sealed class PaletteView : UserControl, IDisposable
         _more = more;
         _choose = choose;
         _search = new() { PlaceholderText = placeholder };
+        (_presses, _aim) = (PressGuard.Create(_list), AimGuard.Create(_list));
     }
 
     /// <summary>Gets the listed choices.</summary>
     internal IReadOnlyList<PaletteEntry> Shown => _shown;
+
+    /// <summary>Gets or sets the time that people need to notice that another choice is marked. Until then, Enter means the earlier one.</summary>
+    internal TimeSpan ReactionTime
+    {
+        get => _aim.ReactionTime;
+        set => _aim.ReactionTime = value;
+    }
 
     /// <inheritdoc/>
     public void Dispose()
@@ -111,7 +131,10 @@ internal sealed class PaletteView : UserControl, IDisposable
         view._list.Classes.Add(AppStyles.Dense);
         view._list.ItemsSource = view._shown;
         view._list.ItemTemplate = new FuncDataTemplate<PaletteEntry>(static (entry, _) => entry is null ? new Panel() : CreateRow(entry));
-        view._list.Tapped += (_, _) => view.Choose();
+
+        // Whoever clicks again because an early click was ignored has clicked twice.
+        view._list.Tapped += view.OnTapped;
+        view._list.DoubleTapped += view.OnTapped;
         view._search.TextChanged += (_, _) => view.OnTextChanged();
         view._search.AddHandler(KeyDownEvent, view.OnKey, RoutingStrategies.Tunnel);
         view._list.AddHandler(KeyDownEvent, view.OnListKey, RoutingStrategies.Tunnel);
@@ -150,6 +173,7 @@ internal sealed class PaletteView : UserControl, IDisposable
     private void OnTextChanged()
     {
         _isWanted = false;
+        _replaced = default;
         _searching?.Cancel();
         Show([]);
         _timer.Stop();
@@ -213,27 +237,86 @@ internal sealed class PaletteView : UserControl, IDisposable
         }
 
         _empty.Text = NoMatch;
-        if (found.Count == 0)
+        if (found.Count != 0)
+        {
+            _presses.Run(() => ShowResults(found, cancellationToken));
+        }
+    }
+
+    /// <summary>Lists the results of a search among the choices that are known at once.</summary>
+    /// <param name="found">Results.</param>
+    /// <param name="cancellationToken">Canceled when they are out of date.</param>
+    private void ShowResults(IReadOnlyList<PaletteEntry> found, CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
         {
             return;
         }
 
         // The user can have moved to another choice than the best match already.
-        var chosen = _list.SelectedIndex > 0 ? _list.SelectedItem as PaletteEntry : null;
+        var marked = _list.SelectedItem as PaletteEntry;
+        var hasMoved = _list.SelectedIndex > 0;
+        PaletteEntry[] earlier = [.. _shown];
+        var place = FocusFinder.IsWithin(_list) ? FocusPlace.Of(_list) : null;
         Show(found);
         if (_isWanted)
         {
-            Choose();
+            Choose(_list.SelectedItem as PaletteEntry);
             return;
         }
 
-        if (chosen is null || _shown.IndexOf(chosen) is not (var index and >= 0))
+        if (HasOtherRows(earlier))
         {
+            _aim.Renew();
+        }
+
+        Mark(marked, hasMoved);
+        if (place?.Return() is false)
+        {
+            _ = _search.Focus();
+        }
+    }
+
+    /// <summary>Marks the choice of the user again. Otherwise the best match is marked, and the earlier one is remembered for a key that is on its way.</summary>
+    /// <param name="marked">Choice that was marked before the results came, or null.</param>
+    /// <param name="hasMoved">Whether the user has moved to it.</param>
+    private void Mark(PaletteEntry? marked, bool hasMoved)
+    {
+        if (hasMoved && _shown.IndexOf(marked!) is var index and >= 0)
+        {
+            _list.SelectedIndex = index;
+            _list.ScrollIntoView(index);
             return;
         }
 
-        _list.SelectedIndex = index;
-        _list.ScrollIntoView(index);
+        _replaced = ReferenceEquals(marked, _list.SelectedItem) ? default : (marked, Stopwatch.GetTimestamp());
+    }
+
+    /// <summary>Uses the row that was clicked. The scroll bar belongs to the list, too, and chooses nothing.</summary>
+    /// <param name="sender">List.</param>
+    /// <param name="e">Pointer details.</param>
+    private void OnTapped(object? sender, TappedEventArgs e)
+    {
+        if ((e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(true)?.DataContext is PaletteEntry entry)
+        {
+            Choose(entry);
+        }
+    }
+
+    /// <summary>Tells whether results took the place of a row. Those below the earlier rows move nothing.</summary>
+    /// <param name="earlier">Earlier rows.</param>
+    /// <returns>Whether a click can meet another row.</returns>
+    private bool HasOtherRows(PaletteEntry[] earlier)
+    {
+        for (var index = 0; index < earlier.Length; index++)
+        {
+            if (index >= _shown.Count || !ReferenceEquals(earlier[index], _shown[index]))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Runs a search.</summary>
@@ -252,10 +335,16 @@ internal sealed class PaletteView : UserControl, IDisposable
         }
     }
 
-    /// <summary>Reports the selected choice. While nothing is listed, the best match is chosen as soon as the search has found it.</summary>
-    private void Choose()
+    /// <summary>Reports the choice that Enter means. This is the one that the user has seen marked when another one took its place only a moment ago.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private void ChooseMarked() =>
+        Choose(_replaced.Entry is { } seen && Stopwatch.GetElapsedTime(_replaced.Time) < ReactionTime ? seen : _list.SelectedItem as PaletteEntry);
+
+    /// <summary>Reports a choice. While nothing is listed, the best match is chosen as soon as the search has found it.</summary>
+    /// <param name="entry">Choice, or null when nothing is listed.</param>
+    private void Choose(PaletteEntry? entry)
     {
-        if (_list.SelectedItem is PaletteEntry entry)
+        if (entry is not null)
         {
             _choose(entry);
             return;
@@ -279,7 +368,7 @@ internal sealed class PaletteView : UserControl, IDisposable
         }
 
         e.Handled = true;
-        Choose();
+        ChooseMarked();
     }
 
     /// <summary>Moves through the list and accepts a choice.</summary>
@@ -297,7 +386,7 @@ internal sealed class PaletteView : UserControl, IDisposable
         };
         if (e.Key is Key.Enter)
         {
-            Choose();
+            ChooseMarked();
         }
         else if (offset == 0)
         {
@@ -305,6 +394,7 @@ internal sealed class PaletteView : UserControl, IDisposable
         }
         else if (_shown.Count != 0)
         {
+            _replaced = default;
             _list.SelectedIndex = Math.Clamp(_list.SelectedIndex + offset, 0, _shown.Count - 1);
         }
 

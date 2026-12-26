@@ -10,4 +10,8 @@ namespace ReactiveDB.UI.Views;
 /// <param name="Title">Short name, such as Chart.</param>
 /// <param name="Applies">Tells whether the view can show a result.</param>
 /// <param name="Create">Creates the view when it is selected. A view that implements <see cref="IDisposable"/> is disposed when it is removed.</param>
-internal sealed record ResultPane(string Title, Func<ResultContext, bool> Applies, Func<ResultContext, Control> Create);
+internal sealed record ResultPane(string Title, Func<ResultContext, bool> Applies, Func<ResultContext, Control> Create)
+{
+    /// <summary>Gets the action that shows the rows of a repeated query in the present view, so that the user can go on in it, or null for a view that is created again.</summary>
+    internal Action<Control, ResultContext>? Update { get; init; }
+}

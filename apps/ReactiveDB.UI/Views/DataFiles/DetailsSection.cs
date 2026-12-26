@@ -73,9 +73,6 @@ internal sealed class DetailsSection : ISection
     /// <summary>Grid with the rows.</summary>
     private readonly GridPanel _panel;
 
-    /// <summary>Rows in the grid.</summary>
-    private readonly RowList _rows = new();
-
     /// <summary>Command buttons with the title of the only list that shows them, or null.</summary>
     private readonly List<(Button Button, AppCommand Command, string? List)> _buttons = [];
 
@@ -84,6 +81,9 @@ internal sealed class DetailsSection : ISection
 
     /// <summary>Subscriptions to the grid and the session.</summary>
     private readonly MultipleDisposable _subscriptions = [];
+
+    /// <summary>Rows in the grid.</summary>
+    private RowList _rows = new();
 
     /// <summary>Stops the present read.</summary>
     private CancellationTokenSource? _loading;
@@ -206,8 +206,10 @@ internal sealed class DetailsSection : ISection
         AutomationProperties.SetLiveSetting(_note, AutomationLiveSetting.Polite);
         _bar.Children.Add(_selector);
         _bar.Children.Add(_openState);
-        _bar.Children.Add(_stop);
         CreateCommands();
+
+        // This button comes and goes, so it is the last one and moves no other.
+        _bar.Children.Add(_stop);
         _openState.IsVisible = false;
         _stop.IsVisible = false;
         _note.VerticalAlignment = VerticalAlignment.Center;
@@ -278,6 +280,7 @@ internal sealed class DetailsSection : ISection
     /// <summary>Reads the file again.</summary>
     private void Reload()
     {
+        _report = null;
         Stop();
         _ = LoadAsync();
     }
@@ -291,18 +294,19 @@ internal sealed class DetailsSection : ISection
             return;
         }
 
-        _report = null;
         if (_isVisible)
         {
             Reload();
+            return;
         }
+
+        _report = null;
     }
 
     /// <summary>Reads the description of the file.</summary>
     /// <returns>Completion of the update.</returns>
     private async Task LoadAsync()
     {
-        var title = _list?.Title ?? FileReport.OverviewTitle;
         var session = _session;
         var item = _context.Item!;
         var report = await RunAsync(async (_, token) =>
@@ -312,15 +316,44 @@ internal sealed class DetailsSection : ISection
         });
         if (report is null)
         {
+            if (_loading is null && _list is not null && _panel.IsVisible)
+            {
+                // The user stopped the read, and the rows of the earlier list are still there.
+                Mark(Current);
+            }
+
             return;
         }
 
         _report = report;
-        _isFilling = true;
-        _selector.ItemsSource = Array.ConvertAll(report.All, static list => list.Title);
-        _selector.SelectedIndex = Math.Max(0, Array.FindIndex(report.All, list => list.Title == title));
-        _isFilling = false;
+        ShowTitles(Array.ConvertAll(report.All, static list => list.Title));
         await ShowAsync(_selector.SelectedIndex);
+    }
+
+    /// <summary>Fills the selector. The list that the user has chosen last stays chosen, also when that happened during the read.</summary>
+    /// <param name="titles">Titles of the lists.</param>
+    private void ShowTitles(string[] titles)
+    {
+        // An open selector keeps its entries under the pointer when they are the same.
+        if (_selector.ItemsSource is string[] present && present.AsSpan().SequenceEqual(titles))
+        {
+            return;
+        }
+
+        var title = _selector.SelectedItem as string ?? FileReport.OverviewTitle;
+        _isFilling = true;
+        _selector.ItemsSource = titles;
+        _isFilling = false;
+        Mark(title);
+    }
+
+    /// <summary>Selects a title in the selector. Its list is shown already, or will be shown by the caller.</summary>
+    /// <param name="title">Title. The first one takes its place when it is not there.</param>
+    private void Mark(string title)
+    {
+        _isFilling = true;
+        _selector.SelectedIndex = Math.Max(0, _selector.Items.IndexOf(title));
+        _isFilling = false;
     }
 
     /// <summary>Runs a read on a worker and shows its progress and errors. A newer read replaces it.</summary>
@@ -340,7 +373,8 @@ internal sealed class DetailsSection : ISection
         var progress = new Progress<string>(text => ShowNote(_loading == loading ? text : Note));
         try
         {
-            var result = await Task.Run(() => read(progress, token), token);
+            // A small file can be read before this thread waits. The caller goes on first all the same, so a read never ends in the middle of the event that started it.
+            var result = await Task.Run(() => read(progress, token), token).ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.ForceYielding);
             return token.IsCancellationRequested ? null : result;
         }
         catch (Exception) when (token.IsCancellationRequested)
@@ -352,11 +386,7 @@ internal sealed class DetailsSection : ISection
         catch (Exception error)
         {
             ShowNote(string.Empty);
-            _rows.Replace([], []);
-            _panel.IsVisible = false;
-            _error.Show(ErrorText.Describe(error, null), null);
-            _error.IsVisible = true;
-            UpdateCommands();
+            ShowError(error);
             return null;
         }
         finally
@@ -367,7 +397,29 @@ internal sealed class DetailsSection : ISection
                 loading.Dispose();
             }
 
+            var hadKeyboard = FocusFinder.IsWithin(_stop);
             _stop.IsVisible = _loading is not null;
+            if (hadKeyboard && !_stop.IsVisible)
+            {
+                // A key that comes a moment late would open the selected version of a lake table in the grid. In the selector it changes nothing.
+                _ = _selector.Focus();
+            }
+        }
+    }
+
+    /// <summary>Explains why a list could not be read. It takes the place of the rows.</summary>
+    /// <param name="error">Reason.</param>
+    private void ShowError(Exception error)
+    {
+        var hadKeyboard = FocusFinder.IsWithin(_panel);
+        _rows.Replace([], []);
+        _panel.IsVisible = false;
+        _error.Show(ErrorText.Describe(error, null), null);
+        _error.IsVisible = true;
+        UpdateCommands();
+        if (hadKeyboard)
+        {
+            Focus();
         }
     }
 
@@ -384,8 +436,13 @@ internal sealed class DetailsSection : ISection
         var list = report.All[index];
         if (list.Load is { } load)
         {
-            _list = list;
-            _rows.Replace([], []);
+            // Rows that are only read again stay until the new ones are known.
+            if (Current != list.Title)
+            {
+                _list = list;
+                _rows.Replace([], []);
+            }
+
             if (await RunAsync(load) is not { } complete)
             {
                 return;
@@ -395,18 +452,109 @@ internal sealed class DetailsSection : ISection
             list = complete;
         }
 
-        _list = list;
-        _sort = null;
-        _order = [];
+        ShowList(list);
+    }
+
+    /// <summary>Shows a list whose rows are known. When the button with the keyboard does not suit it any more, the selector receives the keyboard.</summary>
+    /// <param name="list">List with its rows.</param>
+    private void ShowList(FileList list)
+    {
         _panel.IsVisible = true;
         _error.IsVisible = false;
-        _panel.Grid.Sorts = [];
-        _rows.Replace(list.Columns, list.Rows);
+        var used = FocusFinder.IsWithin(_bar) ? FocusFinder.Current(_bar) : null;
+        ShowRows(list);
         ShowNote(list.Note.Length != 0 || list.Rows.Length != 0 ? list.Note : "There is nothing to show.");
         _openState.IsVisible = list.Points.Count != 0;
         UpdateCommands();
         OnRow();
+        if (used is { IsEffectivelyEnabled: false } or { IsEffectivelyVisible: false })
+        {
+            _ = _selector.Focus();
+        }
     }
+
+    /// <summary>Puts a list into the grid. One that was read again keeps its order and its selected rows, because their actions must not apply to other rows.</summary>
+    /// <param name="list">List with its rows.</param>
+    private void ShowRows(FileList list)
+    {
+        var earlier = Current == list.Title && _rows.Count != 0 ? _list : null;
+        var (anchor, selected) = earlier is null ? (-1, -1) : SelectedIn(list, earlier);
+        _sort = earlier is null ? null : SortIn(list, earlier);
+        _list = list;
+        _order = OrderOf(list);
+        var rows = new RowList(list.Columns);
+        rows.Replace(Sorted(list));
+        _panel.Grid.Show(rows, earlier is not null);
+        _rows.Dispose();
+        _rows = rows;
+        _panel.Grid.Sorts = _sort is { } sort ? [sort] : [];
+        if (earlier is null)
+        {
+            return;
+        }
+
+        if (selected < 0)
+        {
+            _panel.Grid.Release();
+            return;
+        }
+
+        _panel.Grid.Follow(RowOf(anchor), RowOf(selected));
+    }
+
+    /// <summary>Finds the selected rows in a list that was read again.</summary>
+    /// <param name="list">List with its rows.</param>
+    /// <param name="earlier">The same list as it is shown now.</param>
+    /// <returns>Positions of the first selected and of the current row in the list. They are minus one when the current row is gone.</returns>
+    private (int Anchor, int Row) SelectedIn(FileList list, FileList earlier)
+    {
+        if (_panel.Grid.Current is not { } cell)
+        {
+            return (-1, -1);
+        }
+
+        var row = list.Find(earlier, PlaceOf(cell.Row));
+        var anchor = row < 0 ? -1 : list.Find(earlier, PlaceOf(_panel.Grid.Range.AnchorRow));
+        return (anchor < 0 ? row : anchor, row);
+    }
+
+    /// <summary>Finds the sorted column in a list that was read again.</summary>
+    /// <param name="list">List with its rows.</param>
+    /// <param name="earlier">The same list as it is shown now.</param>
+    /// <returns>The order, or null for the one of the file.</returns>
+    private GridSort? SortIn(FileList list, FileList earlier)
+    {
+        if (_sort is not { } sort)
+        {
+            return null;
+        }
+
+        var column = Array.IndexOf(list.Columns, earlier.Columns[sort.Column]);
+        return column < 0 ? null : new(column, sort.Descending);
+    }
+
+    /// <summary>Finds the row of the list that the grid shows at a place.</summary>
+    /// <param name="row">Row of the grid.</param>
+    /// <returns>Position in the list.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private int PlaceOf(int row) => _order.Length == 0 ? row : _order[row];
+
+    /// <summary>Finds the row of the grid that shows a row of the list.</summary>
+    /// <param name="place">Position in the list.</param>
+    /// <returns>Row of the grid.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private int RowOf(int place) => _order.Length == 0 ? place : Array.IndexOf(_order, place);
+
+    /// <summary>Orders the rows of a list by the sorted column.</summary>
+    /// <param name="list">List.</param>
+    /// <returns>Positions of the rows, or nothing for the original order.</returns>
+    private int[] OrderOf(FileList list) =>
+        _sort is { } sort ? ValueOrder.Sort(Array.ConvertAll(list.Rows, row => ValueOrder.Key(row[sort.Column])), sort.Descending, CancellationToken.None) : [];
+
+    /// <summary>Lists the rows in the present order.</summary>
+    /// <param name="list">List.</param>
+    /// <returns>The rows.</returns>
+    private object?[][] Sorted(FileList list) => _order.Length == 0 ? list.Rows : Array.ConvertAll(_order, index => list.Rows[index]);
 
     /// <summary>Shows the progress or a remark, or hides its line.</summary>
     /// <param name="text">Text, or nothing.</param>
@@ -416,11 +564,17 @@ internal sealed class DetailsSection : ISection
         _note.IsVisible = text.Length != 0;
     }
 
-    /// <summary>Shows the selected list.</summary>
+    /// <summary>Shows the selected list. While the file is being read again, that read shows it at its end.</summary>
     private void OnSelector()
     {
-        if (_isFilling)
+        if (_isFilling || (_report is null && _loading is not null))
         {
+            return;
+        }
+
+        if (_report is null)
+        {
+            _ = LoadAsync();
             return;
         }
 
@@ -454,9 +608,9 @@ internal sealed class DetailsSection : ISection
             { } sort when sort.Column == column => new(column, true),
             _ => new(column, false),
         };
-        _order = _sort is { } order ? ValueOrder.Sort(Array.ConvertAll(list.Rows, row => ValueOrder.Key(row[column])), order.Descending, CancellationToken.None) : [];
+        _order = OrderOf(list);
         _panel.Grid.Sorts = _sort is { } shown ? [shown] : [];
-        _rows.Replace(_order.Length == 0 ? list.Rows : Array.ConvertAll(_order, index => list.Rows[index]));
+        _rows.Replace(Sorted(list));
     }
 
     /// <summary>Opens the selected state of a lake table.</summary>
@@ -468,10 +622,9 @@ internal sealed class DetailsSection : ISection
             return;
         }
 
-        var index = _order.Length == 0 ? cell.Row : _order[cell.Row];
         try
         {
-            await _open(new(_context.Shell, _session, _context.Item), list.Points[index]);
+            await _open(new(_context.Shell, _session, _context.Item), list.Points[PlaceOf(cell.Row)]);
         }
         catch (Exception error)
         {

@@ -31,45 +31,22 @@ internal static class RenameForm
             IsRequired = true,
             Validate = values => Name(values) == item.Name ? $"{item.Name} is the present name. Enter another one." : null,
         };
-        var name = item.Name;
-        var form = new ObjectForm(session, $"Rename {DesignText.Kind(item)} {item.Name}", "Rename", [field], Write)
+        var form = new ObjectForm(session, $"Rename {DesignText.Kind(item)} {item.Name}", "Rename", [field], values => plan.Write(Name(values)))
         {
             Text = $"{rows}{plan.Warning}".TrimEnd(),
             Before = isPart ? plan.Table!.Item : item,
-            After = values => isPart ? plan.Table!.Item : item with { Name = Name(values) },
+            After = values => isPart ? plan.Table!.Item : Renamed(values),
+            RenamedPart = isPart ? values => (item, Renamed(values)) : null,
             Done = values => $"Renamed {item.Name} to {Name(values)}.",
         };
-        var isSelected = IsSelected(shell, session, item);
-        if (await form.ShowAsync(shell) is null)
-        {
-            return;
-        }
+        _ = await form.ShowAsync(shell);
 
-        var renamed = item with { Name = name, Schema = item.Kind is CatalogKind.Schema ? name : item.Schema };
-        if (isPart)
+        CatalogItem Renamed(FormValues values)
         {
-            await DesignChange.FollowAsync(shell, session, item, renamed);
-        }
-
-        if (isSelected)
-        {
-            shell.Explorer.Select(session, renamed);
-        }
-
-        IReadOnlyList<DesignStep> Write(FormValues values)
-        {
-            name = Name(values);
-            return plan.Write(name);
+            var name = Name(values);
+            return item with { Name = name, Schema = item.Kind is CatalogKind.Schema ? name : item.Schema };
         }
     }
-
-    /// <summary>Reports whether an entry is selected in the explorer.</summary>
-    /// <param name="shell">Application.</param>
-    /// <param name="session">Source.</param>
-    /// <param name="item">Entry.</param>
-    /// <returns>Whether it is.</returns>
-    private static bool IsSelected(AppShell shell, IDataSession session, CatalogItem item) =>
-        shell.Explorer.Selected is { Item: { } selected } node && ReferenceEquals(node.Session, session) && DesignCatalog.IsSame(selected, item);
 
     /// <summary>Reads the new name.</summary>
     /// <param name="values">Answers.</param>

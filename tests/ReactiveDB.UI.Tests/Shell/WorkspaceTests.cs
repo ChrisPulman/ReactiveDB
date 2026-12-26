@@ -85,6 +85,28 @@ public sealed class WorkspaceTests
         await Assert.That(pages.Start.IsEffectivelyVisible).IsTrue();
     });
 
+    /// <summary>A click does not close the tab that has just come under the pointer, because a page before it has closed by itself, and a later click does.</summary>
+    /// <param name="button">Mouse button: the left one on the Close button, or the middle one on the tab.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(MouseButton.Left)]
+    [Arguments(MouseButton.Middle)]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task EarlyClickClosesNoOtherTab(MouseButton button) => Interface.RunAsync(async view =>
+    {
+        var pages = Open(view);
+        var strip = Interface.Find<PageStrip>(view);
+        strip.ReactionTime = TimeSpan.FromHours(1);
+        await Assert.That(await pages.CloseAsync(pages.Items[0])).IsTrue();
+        Click();
+        await Assert.That(Names(pages)).IsEqualTo("second third");
+        strip.ReactionTime = TimeSpan.Zero;
+        Click();
+        await Assert.That(Names(pages)).IsEqualTo(Third);
+
+        void Click() => Interface.Click(button is MouseButton.Left ? Interface.Find<Button>(Tab(view, Second)) : Tab(view, Second), button);
+    });
+
     /// <summary>A page that asks about unsaved work can stay open.</summary>
     /// <returns>Test completion.</returns>
     [Test]

@@ -41,9 +41,6 @@ internal sealed class ChartPane : DockPanel, IDisposable
     /// <summary>Application that shows the result.</summary>
     private readonly AppShell _shell;
 
-    /// <summary>Drawn result.</summary>
-    private readonly ResultContext _context;
-
     /// <summary>Settings of earlier charts.</summary>
     private readonly ChartMemory _memory;
 
@@ -68,8 +65,14 @@ internal sealed class ChartPane : DockPanel, IDisposable
     /// <summary>Menu with the settings.</summary>
     private readonly Flyout _flyout = new() { Placement = PlacementMode.BottomEdgeAlignedLeft };
 
+    /// <summary>Drawn result.</summary>
+    private ResultContext _context;
+
     /// <summary>Rows that the application has received.</summary>
-    private readonly ChartSource _received;
+    private ChartSource _received;
+
+    /// <summary>Whether the rows have changed while all of them were being read, so that they are read once more.</summary>
+    private bool _isOutdated;
 
     /// <summary>Rows of the chart.</summary>
     private ChartSource _source;
@@ -82,6 +85,9 @@ internal sealed class ChartPane : DockPanel, IDisposable
 
     /// <summary>Settings of the chart, or null.</summary>
     private ChartSettings? _settings;
+
+    /// <summary>Part of the axis that the next chart shows, or null for all of it. It is another one than the visible part while a changed setting is calculated.</summary>
+    private ChartRange? _range;
 
     /// <summary>Initializes a new instance of the <see cref="ChartPane"/> class.</summary>
     /// <param name="shell">Application.</param>
@@ -109,8 +115,11 @@ internal sealed class ChartPane : DockPanel, IDisposable
     internal ChartSettings? Settings => _settings;
 
     /// <inheritdoc/>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public void Dispose() => _work.Dispose();
+    public void Dispose()
+    {
+        _isOutdated = false;
+        _work.Dispose();
+    }
 
     /// <summary>Creates the view of a result.</summary>
     /// <param name="shell">Application.</param>
@@ -123,6 +132,32 @@ internal sealed class ChartPane : DockPanel, IDisposable
         pane.Arrange();
         _ = pane.StartAsync();
         return pane;
+    }
+
+    /// <summary>Draws the rows of a repeated query. The settings, open lists, the selected mark and the visible part stay.</summary>
+    /// <param name="context">Result with the same columns. All rows, or a part of the axis, were chosen for one query only.</param>
+    internal void Update(ResultContext context)
+    {
+        var (earlier, isRepeated) = (_received, context.Sql == _context.Sql);
+        var isAll = isRepeated && !ReferenceEquals(_source, earlier);
+        (_context, _received) = (context, ChartSource.Of(context.Rows));
+        _drawn = isRepeated && !ReferenceEquals(_drawn, earlier) ? _drawn : _received;
+        _range = isRepeated ? _range : null;
+        if (isAll && _work.IsBusy)
+        {
+            // Reading all rows can take longer than the time until the next change, and would never end if it started again each time.
+            _isOutdated = true;
+            return;
+        }
+
+        if (!isAll)
+        {
+            _source = _received;
+            _isOutdated = false;
+            _all.IsVisible = OffersAll();
+        }
+
+        _ = StartAsync();
     }
 
     /// <summary>Copies the chart as a picture.</summary>
@@ -178,7 +213,8 @@ internal sealed class ChartPane : DockPanel, IDisposable
         _settings = settings;
         _memory.Keep(_context.Session, _context.Columns.Current, settings);
         _options.Show(settings, _columns);
-        return DrawAsync(null);
+        _range = null;
+        return DrawAsync();
     }
 
     /// <inheritdoc/>
@@ -203,22 +239,28 @@ internal sealed class ChartPane : DockPanel, IDisposable
         Children.Add(Build.Docked(bar, Dock.Top));
         Children.Add(Build.Docked(_work, Dock.Bottom));
         Children.Add(View);
-        _all.IsVisible = _context.IsTruncated && SafeQuery.Applies(_context.Session, _context.Sql);
+        _all.IsVisible = OffersAll();
         _reset.IsVisible = false;
         _options.Changed = settings => _ = ApplyAsync(settings);
         View.RangeChanged = range =>
         {
             _reset.IsVisible = range is not null;
+            _range = range;
 
-            // More detail exists only when the marks combine many rows.
-            if (View.Model is { IsCondensed: true })
+            // More detail exists only when the marks combine many rows. A chart that is on its way would show the earlier part.
+            if (View.Model is { IsCondensed: true } || _work.IsBusy)
             {
-                _ = DrawAsync(range);
+                _ = DrawAsync();
             }
         };
         SizeChanged += (_, _) => Fit();
         Fit();
     }
+
+    /// <summary>Tells whether the query has more rows than the application has received, and can run again.</summary>
+    /// <returns>Whether to offer all rows.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private bool OffersAll() => _context.IsTruncated && SafeQuery.Applies(_context.Session, _context.Sql);
 
     /// <summary>Places the settings beside the chart when there is space, otherwise in a menu.</summary>
     private void Fit()
@@ -296,7 +338,7 @@ internal sealed class ChartPane : DockPanel, IDisposable
         _source = ChartSource.Of(_source.Names, _context.Session, _context.Sql);
         _ = View.Focus();
         _all.IsVisible = false;
-        _ = DrawAsync(View.Range);
+        _ = DrawAsync();
     }
 
     /// <summary>Shows the whole axis. The button disappears, so the keyboard moves to the chart first.</summary>
@@ -306,14 +348,15 @@ internal sealed class ChartPane : DockPanel, IDisposable
         View.Zoom(null);
     }
 
-    /// <summary>Learns the columns and draws the first chart.</summary>
+    /// <summary>Learns the columns and draws the chart. The settings of the present chart stay when they fit.</summary>
     /// <returns>A task that completes when the chart is visible.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private Task StartAsync() => RunAsync(async (progress, token) =>
     {
         var source = _source;
         var columns = await Task.Run(() => ChartProbe.ReadAsync(source.Names, source.Rows(token), token), token);
-        var known = _memory.Find(_context.Session, source.Names);
+        token.ThrowIfCancellationRequested();
+        var known = _settings ?? _memory.Find(_context.Session, source.Names);
         _columns = columns;
         _settings = known?.Fits(columns) == true ? known : ChartAdvisor.Suggest(columns);
         if (_settings is not { } settings)
@@ -322,14 +365,13 @@ internal sealed class ChartPane : DockPanel, IDisposable
             return;
         }
 
-        _options.Show(settings, columns);
-        await BuildAsync(settings, null, progress, token);
+        _options.Show(settings, _columns);
+        await BuildAsync(settings, progress, token);
     });
 
-    /// <summary>Draws the chart with the present settings.</summary>
-    /// <param name="range">Visible part, or null for all of it.</param>
+    /// <summary>Draws the wanted part of the chart with the present settings.</summary>
     /// <returns>A task that completes when the chart is visible.</returns>
-    private Task DrawAsync(ChartRange? range) => _settings is { } settings ? RunAsync((progress, token) => BuildAsync(settings, range, progress, token)) : Task.CompletedTask;
+    private Task DrawAsync() => _settings is { } settings ? RunAsync((progress, token) => BuildAsync(settings, progress, token)) : Task.CompletedTask;
 
     /// <summary>Runs a calculation. When it is stopped or fails, the earlier chart stays and all rows can be read again.</summary>
     /// <param name="work">Calculation.</param>
@@ -337,24 +379,36 @@ internal sealed class ChartPane : DockPanel, IDisposable
     private async Task RunAsync(Func<IProgress<WorkProgress>, CancellationToken, Task> work)
     {
         await _work.RunAsync(work);
-        if (_work.IsBusy || ReferenceEquals(_drawn, _source))
+        if (_work.IsBusy)
         {
             return;
         }
 
-        _source = _drawn;
-        _all.IsVisible = true;
+        _range = View.Range;
+        if (!ReferenceEquals(_drawn, _source))
+        {
+            _source = _drawn;
+            _all.IsVisible = true;
+        }
+
+        // Whoever stops the read of all rows does not want the next one. The received rows are drawn at once.
+        var isOutdated = _isOutdated && (!_work.IsStopped || ReferenceEquals(_source, _received));
+        _isOutdated = false;
+        if (isOutdated)
+        {
+            await StartAsync();
+        }
     }
 
     /// <summary>Computes the chart on a worker thread and shows it.</summary>
     /// <param name="settings">Settings.</param>
-    /// <param name="range">Visible part, or null for all of it.</param>
     /// <param name="progress">Receives the number of rows.</param>
     /// <param name="cancellationToken">Stops the calculation.</param>
     /// <returns>A task that completes when the chart is visible.</returns>
-    private async Task BuildAsync(ChartSettings settings, ChartRange? range, IProgress<WorkProgress> progress, CancellationToken cancellationToken)
+    private async Task BuildAsync(ChartSettings settings, IProgress<WorkProgress> progress, CancellationToken cancellationToken)
     {
-        var source = _source;
+        // A change of the part, of the settings or of the rows starts another calculation.
+        var (source, range) = (_source, _range);
         var request = new ChartRequest(source.Rows, _columns, settings) { Range = range, Progress = new RowProgress(progress) };
         var model = await Task.Run(() => ChartBuilder.BuildAsync(request, cancellationToken), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();

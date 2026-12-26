@@ -116,6 +116,12 @@ public sealed class ObjectPageTests
         await Interface.UntilAsync(() => Fact(page, "Next value: 2") is not null);
         _ = await session.ExecuteAsync("DROP TABLE visits; DROP SEQUENCE tickets", CancellationToken.None);
         Interface.Press(view, PhysicalKey.F5);
+        await Interface.ReportsAsync(view.Shell.Work, $"'{Tickets}' no longer exists.");
+        await Assert.That(Fact(page, "Next value: 2")).IsNotNull();
+
+        // A page that opens now has nothing else to show.
+        await Assert.That(await view.Shell.Pages.CloseAsync(view.Shell.Pages.Current!)).IsTrue();
+        await view.Shell.OpenAsync(session, Item(CatalogKind.Sequence, Tickets));
         await Interface.UntilAsync(() => view.Shell.Pages.Current is { } current && DesignWindow.Texts(current.View).Contains("Try again", StringComparison.Ordinal));
     });
 

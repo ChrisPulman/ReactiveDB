@@ -33,6 +33,9 @@ public sealed class QueryViewTests
     /// <summary>Script that reads rows and therefore can be repeated.</summary>
     private const string Read = "SELECT price FROM items";
 
+    /// <summary>Title of another view of the rows.</summary>
+    private const string Other = "Other";
+
     /// <summary>Column names of the prepared rows.</summary>
     private const string Columns = "id,name";
 
@@ -151,6 +154,26 @@ public sealed class QueryViewTests
         await Assert.That(window.Editor.Results.Grid.Source!.Row(0)).IsNotNull();
     });
 
+    /// <summary>The keyboard stays in another view of the rows when the query runs again and the view is created again.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task OtherViewKeepsTheKeyboard() => EditorWindow.RunAsync(
+        Answer,
+        static async window =>
+        {
+            const string second = "Second";
+            await window.ExecuteAsync(Read);
+            window.Choose(Other);
+            await Assert.That(Interface.Find<Button>(window.Editor, static button => button.Content is second).Focus()).IsTrue();
+            Interface.Find<ToggleSwitch>(window.Editor).IsChecked = true;
+            var before = window.Editor.Results.Grid.Source;
+            window.Session.Change();
+            await Interface.UntilAsync(() => !ReferenceEquals(before, window.Editor.Results.Grid.Source) && !window.Editor.Bar.IsRunning);
+            await Assert.That((Interface.Focused(window.Editor) as Button)?.Content).IsEqualTo(second);
+        },
+        new ResultPane(Other, static context => context.Rows.Count != 0, static _ => new StackPanel { Children = { new Button { Content = "First" }, new Button { Content = "Second" } } }));
+
     /// <summary>Other views are offered for finished results they apply to, and released when the result changes.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -165,7 +188,7 @@ public sealed class QueryViewTests
                 await Assert.That(window.Panes).IsEmpty();
                 await window.ExecuteAsync(Single);
                 await Assert.That(window.Panes).IsEqualTo("Grid;Other");
-                window.Choose("Other");
+                window.Choose(Other);
                 await Assert.That(created[0].IsEffectivelyVisible).IsTrue();
                 await Assert.That(window.Editor.Results.Grid.IsEffectivelyVisible).IsFalse();
                 await Assert.That(window.Editor.Results.Panel.Summary.IsVisible).IsFalse();
@@ -175,7 +198,7 @@ public sealed class QueryViewTests
                 await Assert.That(created[0].IsDisposed).IsTrue();
                 await Assert.That(created.Count).IsEqualTo(1);
             },
-            new ResultPane("Other", static context => context.Rows.Count != 0 && context.Columns.Current.Length == 1 + 1, Create));
+            new ResultPane(Other, static context => context.Rows.Count != 0 && context.Columns.Current.Length == 1 + 1, Create));
 
         OtherView Create(ResultContext context)
         {

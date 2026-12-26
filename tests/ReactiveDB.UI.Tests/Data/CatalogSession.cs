@@ -35,13 +35,16 @@ internal sealed class CatalogSession(Func<Task<IReadOnlyList<TableModel>>> read)
     /// <inheritdoc/>
     public ISchemaCatalog Catalog => this;
 
+    /// <summary>Gets the schemas of the source.</summary>
+    internal IReadOnlyList<CatalogItem> Schemas { get; init; } = [];
+
     /// <inheritdoc/>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public ValueTask<IReadOnlyList<TableModel>> DatabaseModelAsync(CatalogItem? scope, IProgress<long>? progress, CancellationToken cancellationToken) => new(read());
 
     /// <inheritdoc/>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public IAsyncEnumerable<CatalogItem> BrowseAsync(CatalogItem? parent, CancellationToken cancellationToken) => AsyncEnumerable.Empty<CatalogItem>();
+    public IAsyncEnumerable<CatalogItem> BrowseAsync(CatalogItem? parent, CancellationToken cancellationToken) => Schemas.ToAsyncEnumerable();
 
     /// <inheritdoc/>
     public ValueTask<TableModel> DescribeAsync(CatalogItem relation, CancellationToken cancellationToken) => throw new NotSupportedException();

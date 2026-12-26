@@ -9,6 +9,9 @@ namespace ReactiveDB.UI.Views.Admin;
 /// <summary>Runs what the user selects in a part of an overview.</summary>
 internal interface IOverviewActions
 {
+    /// <summary>Gives the keyboard to the first command of the page.</summary>
+    void Focus();
+
     /// <summary>Shows a complete list in its section.</summary>
     /// <param name="report">Identity of the list.</param>
     void ShowReport(string report);

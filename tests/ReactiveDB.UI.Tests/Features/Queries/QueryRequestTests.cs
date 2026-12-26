@@ -5,8 +5,11 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Threading;
+using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Schema;
+using ReactiveDB.UI.Features.Queries;
 using ReactiveDB.UI.State;
+using ReactiveDB.UI.State.Code;
 using ReactiveDB.UI.Tests.Data;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveUI.Primitives;
@@ -280,6 +283,108 @@ public sealed class QueryRequestTests
         await Assert.That(await window.ExecuteAsync(Things)).IsEqualTo("five");
     });
 
+    /// <summary>The list stays on the last schema when two are chosen one after another, and never shows the first one again.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public async Task LastSchemaStays()
+    {
+        const string later = "later";
+        const string usual = "public";
+        CatalogItem[] schemas = [new(CatalogKind.Schema, later), new(CatalogKind.Schema, Other), new(CatalogKind.Schema, usual)];
+        var (current, reads) = (usual, 0);
+        var answers = new HeldAnswers(Read);
+        var catalog = new CatalogSession(static () => Task.FromResult<IReadOnlyList<TableModel>>([])) { Schemas = schemas };
+        var session = new ScriptSession(answers.Answer) { Dialect = SqlDialects.PostgreSql, Catalog = catalog };
+        await QueryWindow.RunAsync(session, async window =>
+        {
+            var input = Find(window);
+            await Interface.UntilAsync(() => input.IsVisible && usual.Equals(input.SelectedItem));
+            var before = Volatile.Read(ref reads);
+            answers.Hold();
+            answers.Release(EditorScope.Use(session, CodeLanguage.PostgreSql, schemas[1]));
+            input.SelectedItem = Other;
+
+            // The first schema is selected, and the source is asked whether it is.
+            await Interface.UntilAsync(() => Volatile.Read(ref reads) > before);
+            var shown = new List<object?>();
+            input.SelectedItem = later;
+            input.SelectionChanged += (_, _) => shown.Add(input.SelectedItem);
+            answers.Release();
+            await Interface.UntilAsync(() => window.Query is { Schema: later, IsBusy: false });
+            await Assert.That(input.SelectedItem).IsEqualTo(later);
+            await Assert.That(shown).IsEmpty();
+        });
+
+        string Read(string sql)
+        {
+            if (sql == EditorScope.Current(CodeLanguage.PostgreSql))
+            {
+                _ = Interlocked.Increment(ref reads);
+                return current;
+            }
+
+            // Every choice names the usual schema too, after the chosen one.
+            current = Array.Find(schemas, schema => sql.Contains(schema.Name, StringComparison.Ordinal))!.Name;
+            return current;
+        }
+    }
+
+    /// <summary>A chosen schema that waits for the source stays in the list when this one is read again, and does not return to the earlier one.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public async Task WaitingSchemaStaysInAnotherList()
+    {
+        const string usual = "public";
+        List<CatalogItem> schemas = [new(CatalogKind.Schema, Other), new(CatalogKind.Schema, usual)];
+        var current = usual;
+        var answers = new HeldAnswers(sql => sql == EditorScope.Current(CodeLanguage.PostgreSql) ? current : current = Other);
+        var catalog = new CatalogSession(static () => Task.FromResult<IReadOnlyList<TableModel>>([])) { Schemas = schemas };
+        var session = new ScriptSession(answers.Answer) { Dialect = SqlDialects.PostgreSql, Catalog = catalog };
+        await QueryWindow.RunAsync(session, async window =>
+        {
+            var input = Find(window);
+            await Interface.UntilAsync(() => input.IsVisible && usual.Equals(input.SelectedItem));
+            answers.Hold();
+            input.SelectedItem = Other;
+            await Interface.UntilAsync(() => window.Query.IsBusy);
+            schemas.Add(new(CatalogKind.Schema, "added"));
+            await window.Shell.RefreshAsync(session);
+            await Interface.UntilAsync(() => input.ItemCount == schemas.Count);
+            await Assert.That(input.SelectedItem).IsEqualTo(Other);
+            answers.Release();
+            await Interface.UntilAsync(() => window.Query is { Schema: Other, IsBusy: false });
+            await Assert.That(input.SelectedItem).IsEqualTo(Other);
+        });
+    }
+
+    /// <summary>The schemas that a script has changed wait until the open list is closed, so that the user can finish a choice in it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task OpenListOfSchemasStays() => QueryWindow.RunAsync(Schemas, static async window =>
+    {
+        const int earlier = 2;
+        var input = Find(window);
+        await Interface.UntilAsync(() => input.IsVisible && input.SelectedIndex >= 0);
+        input.IsDropDownOpen = true;
+        window.View.UpdateLayout();
+        await Assert.That(input.ContainerFromItem(Other)!.Focus()).IsTrue();
+        var session = window.Query.Session;
+        _ = await session.ExecuteAsync("CREATE SCHEMA added", CancellationToken.None);
+        await window.Shell.RefreshAsync(session);
+
+        // The list waits for the same names, and it began first.
+        await Assert.That((await SourceNames.Of(session).ReadAsync()).Schemas.Count).IsGreaterThan(earlier);
+        Dispatcher.UIThread.RunJobs();
+        await Assert.That(input.IsDropDownOpen).IsTrue();
+        await Assert.That((Interface.Focused(window.View) as ComboBoxItem)?.Content).IsEqualTo(Other);
+        Interface.Press(Interface.Focused(window.View)!, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => window.Query is { Schema: Other, IsBusy: false } && input.ItemCount > earlier);
+        await Assert.That(input.SelectedItem).IsEqualTo(Other);
+    });
+
     /// <summary>An editor closes while a chosen schema still waits for its script.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -293,12 +398,18 @@ public sealed class QueryRequestTests
         await Assert.That(await closing).IsTrue();
     });
 
+    /// <summary>Finds the list of schemas.</summary>
+    /// <param name="window">Application.</param>
+    /// <returns>The list, which can still be empty.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static ComboBox Find(QueryWindow window) => Interface.Find<ComboBox>(window.Query, static input => Avalonia.Automation.AutomationProperties.GetName(input) == "Schema");
+
     /// <summary>Starts a query that does not end, and chooses another schema.</summary>
     /// <param name="window">Application.</param>
     /// <returns>The list of schemas.</returns>
     private static async Task<ComboBox> ChooseAsync(QueryWindow window)
     {
-        var input = Interface.Find<ComboBox>(window.Query, static input => Avalonia.Automation.AutomationProperties.GetName(input) == "Schema");
+        var input = Find(window);
         await Interface.UntilAsync(() => input.IsVisible && input.SelectedIndex >= 0);
         window.Press(Endless, PhysicalKey.F5);
         await Interface.UntilAsync(() => window.Query.Bar.IsRunning);

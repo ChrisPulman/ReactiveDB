@@ -10,7 +10,8 @@ using ReactiveDB.UI.State;
 namespace ReactiveDB.UI.Views;
 
 /// <summary>Holds the visible entries of all open sources. Children are read when an entry is expanded and forgotten when it is collapsed.</summary>
-internal sealed class ExplorerTree : IDisposable
+/// <param name="change">Runs each change of the rows below an entry, so that the marked row and the keyboard can stay. It receives the entry and the change.</param>
+internal sealed class ExplorerTree(Action<ExplorerNode, Action> change) : IDisposable
 {
     /// <summary>Text shown while children are being read.</summary>
     private const string LoadingText = "Loading…";
@@ -106,14 +107,15 @@ internal sealed class ExplorerTree : IDisposable
         return null;
     }
 
-    /// <summary>Finds an entry by its path.</summary>
+    /// <summary>Finds an entry of a source by its path. Two connections to the same place have the same paths.</summary>
+    /// <param name="session">Open source.</param>
     /// <param name="path">Path of an entry.</param>
     /// <returns>The entry, or null.</returns>
-    internal ExplorerNode? Find(string path)
+    internal ExplorerNode? Find(IDataSession session, string path)
     {
         foreach (var node in Nodes)
         {
-            if (node.Role is NodeRole.Entry && node.Path == path)
+            if (node.Role is NodeRole.Entry && ReferenceEquals(node.Session, session) && node.Path == path)
             {
                 return node;
             }
@@ -136,6 +138,16 @@ internal sealed class ExplorerTree : IDisposable
         }
 
         return null;
+    }
+
+    /// <summary>Finds the entry at a place below another one.</summary>
+    /// <param name="parent">Visible entry.</param>
+    /// <param name="index">Place in the list.</param>
+    /// <returns>The entry at this place, or else the last one below the parent. A parent without entries is returned itself.</returns>
+    internal ExplorerNode Near(ExplorerNode parent, int index)
+    {
+        var start = Nodes.IndexOf(parent) + 1;
+        return Nodes[Math.Clamp(index, start - 1, End(start, parent.Depth) - 1)];
     }
 
     /// <summary>Expands or collapses an entry.</summary>
@@ -169,30 +181,45 @@ internal sealed class ExplorerTree : IDisposable
     /// <param name="node">Entry.</param>
     internal void Collapse(ExplorerNode node)
     {
-        RemoveChildren(node);
+        Fill(node, []);
         node.State.Value = NodeState.Collapsed;
     }
 
-    /// <summary>Reads a changed catalog again. Only rows that differ are replaced, so expansion, selection and scroll position stay.</summary>
+    /// <summary>Reads a changed catalog again. Only rows that differ are replaced, so expansion, selection and scroll position stay. A collapsed source is read when the user expands it.</summary>
     /// <param name="session">Changed source.</param>
-    /// <param name="replacing">Called after the read, directly before entries are replaced.</param>
     /// <returns>Completion of the read.</returns>
-    internal async Task RefreshAsync(IDataSession session, Action replacing)
+    internal async Task RefreshAsync(IDataSession session)
     {
         if (Root(session) is not { } root)
         {
             return;
         }
 
-        if (root.State.Value is NodeState.Loading)
+        switch (root.State.Value)
         {
-            // This read can have passed the place of the change already.
-            await root.Reading;
-        }
-        else if (root.State.Value is not NodeState.Expanded)
-        {
-            await ExpandAsync(root);
-            return;
+            case NodeState.Collapsed:
+            {
+                ShowFacts(root);
+                return;
+            }
+
+            case NodeState.Failed:
+            {
+                await ExpandAsync(root);
+                return;
+            }
+
+            case NodeState.Loading:
+            {
+                // This read can have passed the place of the change already.
+                await root.Reading;
+                break;
+            }
+
+            default:
+            {
+                break;
+            }
         }
 
         _refreshes++;
@@ -205,12 +232,17 @@ internal sealed class ExplorerTree : IDisposable
         }
 
         root.Refresh = refresh;
-        replacing();
-        Replace(root, children);
+        Fill(root, children);
+        ShowFacts(root);
+    }
 
-        // The row of the source stays. A new state makes it show changed facts, such as a protection from changes.
+    /// <summary>Makes the row of a source show changed facts, such as a protection from changes. The row itself stays, and only a new state changes it.</summary>
+    /// <param name="root">Source.</param>
+    private static void ShowFacts(ExplorerNode root)
+    {
+        var state = root.State.Value;
         root.State.Value = NodeState.Loading;
-        root.State.Value = NodeState.Expanded;
+        root.State.Value = state;
     }
 
     /// <summary>Selects the entries that open together with their parent.</summary>
@@ -293,7 +325,7 @@ internal sealed class ExplorerTree : IDisposable
     /// <returns>Completion of the read.</returns>
     private async Task ShowChildrenAsync(ExplorerNode node)
     {
-        RemoveChildren(node);
+        Fill(node, []);
         node.Error = null;
         node.State.Value = NodeState.Loading;
         var reading = Task.Run(() => ReadAsync(node, null, _closing.Token));
@@ -322,8 +354,7 @@ internal sealed class ExplorerTree : IDisposable
             return;
         }
 
-        RemoveChildren(node);
-        Nodes.InsertRange(Nodes.IndexOf(node) + 1, children);
+        Fill(node, children);
         node.State.Value = state;
     }
 
@@ -375,13 +406,24 @@ internal sealed class ExplorerTree : IDisposable
         return expanded;
     }
 
-    /// <summary>Replaces the rows below a source that differ from the rows just read.</summary>
-    /// <param name="root">Source.</param>
-    /// <param name="children">Rows just read.</param>
-    private void Replace(ExplorerNode root, List<ExplorerNode> children)
+    /// <summary>Shows other rows below an entry. The marked row and the keyboard stay, or move to the row that takes the place.</summary>
+    /// <param name="node">Entry, which can have been removed meanwhile.</param>
+    /// <param name="children">Rows to show.</param>
+    private void Fill(ExplorerNode node, List<ExplorerNode> children)
     {
-        var start = Nodes.IndexOf(root) + 1;
-        var count = End(start, root.Depth) - start;
+        if (Nodes.Contains(node))
+        {
+            change(node, () => Replace(node, children));
+        }
+    }
+
+    /// <summary>Replaces the rows below an entry that differ from other ones.</summary>
+    /// <param name="node">Visible entry.</param>
+    /// <param name="children">Rows to show.</param>
+    private void Replace(ExplorerNode node, List<ExplorerNode> children)
+    {
+        var start = Nodes.IndexOf(node) + 1;
+        var count = End(start, node.Depth) - start;
         var head = 0;
         while (head < count && head < children.Count && Nodes[start + head].IsSame(children[head]))
         {
@@ -416,22 +458,5 @@ internal sealed class ExplorerTree : IDisposable
         }
 
         return end;
-    }
-
-    /// <summary>Removes the rows below an entry.</summary>
-    /// <param name="node">Entry.</param>
-    private void RemoveChildren(ExplorerNode node)
-    {
-        var start = Nodes.IndexOf(node) + 1;
-        var end = start == 0 ? 0 : End(start, node.Depth);
-        for (var index = start; index < end; index++)
-        {
-            Nodes[index].Dispose();
-        }
-
-        if (end > start)
-        {
-            Nodes.RemoveRange(start, end - start);
-        }
     }
 }

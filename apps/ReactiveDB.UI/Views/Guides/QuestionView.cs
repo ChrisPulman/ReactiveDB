@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
+using Avalonia.LogicalTree;
 using Avalonia.Media;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Guides;
@@ -49,8 +50,14 @@ internal sealed class QuestionView : UserControl
     /// <summary>Scrolls the sections.</summary>
     private readonly ScrollViewer _scroll = new() { HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
 
+    /// <summary>Creates the parts again, unless the user holds one down or has its list open.</summary>
+    private readonly PressGuard _guard;
+
     /// <summary>Displayed question.</summary>
     private Question _question = new([]);
+
+    /// <summary>Tables that are suggested for the question.</summary>
+    private IReadOnlyList<RelationHint> _hints = [];
 
     /// <summary>List of tables while none was chosen.</summary>
     private SearchList? _chooser;
@@ -60,7 +67,11 @@ internal sealed class QuestionView : UserControl
 
     /// <summary>Initializes a new instance of the <see cref="QuestionView"/> class.</summary>
     /// <param name="editor">Changes the question.</param>
-    private QuestionView(IQuestionEditor editor) => _editor = editor;
+    private QuestionView(IQuestionEditor editor)
+    {
+        _editor = editor;
+        _guard = PressGuard.Create(this);
+    }
 
     /// <summary>Creates the view.</summary>
     /// <param name="editor">Changes the question.</param>
@@ -73,11 +84,12 @@ internal sealed class QuestionView : UserControl
         return view;
     }
 
-    /// <summary>Shows a question. The keyboard stays on the same part, or moves to the button that adds a part when it was removed.</summary>
+    /// <summary>Shows a question. The parts of the same question stay as they are. The keyboard stays on the same part, or moves to the button that adds a part when it was removed.</summary>
     /// <param name="question">Question.</param>
     /// <param name="database">Every table of the source.</param>
     internal void Show(Question question, IReadOnlyList<TableModel> database)
     {
+        var isSame = ReferenceEquals(question, _question);
         _question = question;
         if (question.Tables.Count == 0)
         {
@@ -85,21 +97,18 @@ internal sealed class QuestionView : UserControl
             return;
         }
 
-        var owned = FocusFinder.IsWithin(this);
-        var focused = owned ? (FocusFinder.Current(this) as Control)?.Tag as string : null;
-        var started = _chooser is not null || !ReferenceEquals(Content, _scroll);
-        _chooser = null;
-        Padding = default;
-        Content = _scroll;
-        _sections.Children.Clear();
-        _sections.Children.AddRange([CreateTables(database), CreateFields(), CreateFilters(), CreateOrder()]);
-        if (!owned && (!started || FocusFinder.Current(this) is not null))
+        var hints = RelationHints.Find(question, database);
+        isSame &= HasHints(hints);
+        _hints = hints;
+        if (!ReferenceEquals(Content, _scroll))
         {
-            return;
+            _chooser = null;
+            _guard.RunNow(() => ShowParts(true));
         }
-
-        UpdateLayout();
-        _ = Find(focused ?? FirstMark)?.Focus(NavigationMethod.Tab);
+        else if (!isSame)
+        {
+            _guard.Run(() => ShowParts(false));
+        }
     }
 
     /// <summary>Explains why the tables cannot be listed.</summary>
@@ -122,6 +131,24 @@ internal sealed class QuestionView : UserControl
 
         // The view keeps the keyboard itself while the tables are read.
         _ = (Find(FirstMark) ?? this).Focus(NavigationMethod.Tab);
+    }
+
+    /// <summary>Compares two tables with their connections.</summary>
+    /// <param name="earlier">First table.</param>
+    /// <param name="later">Second table.</param>
+    /// <returns>Whether both are the same.</returns>
+    private static bool AreSame(QuestionTable earlier, QuestionTable later)
+    {
+        for (var index = 0; index < later.Links.Count && later.Links.Count == earlier.Links.Count; index++)
+        {
+            if (earlier.Links[index] != later.Links[index])
+            {
+                return false;
+            }
+        }
+
+        // The records compare their lists by reference.
+        return later.Links.Count == earlier.Links.Count && earlier with { Links = later.Links } == later;
     }
 
     /// <summary>Creates a section.</summary>
@@ -218,7 +245,7 @@ internal sealed class QuestionView : UserControl
 
         if (_chooser is { } visible)
         {
-            Renew(visible);
+            visible.Refresh();
             return;
         }
 
@@ -240,20 +267,60 @@ internal sealed class QuestionView : UserControl
         _chooser.FocusSearch();
     }
 
-    /// <summary>Offers changed tables in the visible list. The searched text, the selected table and the keyboard stay.</summary>
-    /// <param name="chooser">Visible list.</param>
-    private void Renew(SearchList chooser)
+    /// <summary>Creates the parts of the present question.</summary>
+    /// <param name="isFirst">Whether something else was visible before, so that the keyboard starts here when nothing has it.</param>
+    private void ShowParts(bool isFirst)
     {
-        var focused = FocusFinder.IsWithin(chooser);
-        var selected = chooser.Selected is TableModel { Item: var item } ? RelationHints.Model(new(string.Empty, item.Name, item.Schema, item.Database), _offered) : null;
-        chooser.Refresh();
-        chooser.Selected = selected ?? chooser.Selected;
-        UpdateLayout();
-        if (focused && !FocusFinder.IsWithin(chooser))
+        if (_question.Tables.Count == 0)
         {
-            // The row that had the keyboard was replaced.
-            chooser.FocusSearch();
+            // The list of tables is visible since then.
+            return;
         }
+
+        var owned = FocusFinder.IsWithin(this);
+        var focused = owned ? FindMark() : null;
+        Padding = default;
+        Content = _scroll;
+        _sections.Children.Clear();
+        _sections.Children.AddRange([CreateTables(), CreateFields(), CreateFilters(), CreateOrder()]);
+        if (!owned && (!isFirst || FocusFinder.Current(this) is not null))
+        {
+            return;
+        }
+
+        UpdateLayout();
+        _ = Find(focused ?? FirstMark)?.Focus(NavigationMethod.Tab);
+    }
+
+    /// <summary>Tells whether tables are suggested already, with the same connections.</summary>
+    /// <param name="hints">Suggestions.</param>
+    /// <returns>Whether the visible suggestions are right.</returns>
+    private bool HasHints(IReadOnlyList<RelationHint> hints)
+    {
+        for (var index = 0; index < hints.Count && hints.Count == _hints.Count; index++)
+        {
+            if (!AreSame(_hints[index].Table, hints[index].Table))
+            {
+                return false;
+            }
+        }
+
+        return hints.Count == _hints.Count;
+    }
+
+    /// <summary>Finds the mark of the part that has the keyboard. An entry of an open list belongs to the part of the list.</summary>
+    /// <returns>The mark, or null.</returns>
+    private string? FindMark()
+    {
+        for (ILogical? element = FocusFinder.Current(this); element is not null && !ReferenceEquals(element, this); element = element.LogicalParent)
+        {
+            if (element is Control { Tag: string mark })
+            {
+                return mark;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Finds a marked control, or the button that adds a part to its section when it is gone.</summary>
@@ -274,9 +341,8 @@ internal sealed class QuestionView : UserControl
     }
 
     /// <summary>Creates the section with the tables and their suggestions.</summary>
-    /// <param name="database">Every table of the source.</param>
     /// <returns>The section.</returns>
-    private StackPanel CreateTables(IReadOnlyList<TableModel> database)
+    private StackPanel CreateTables()
     {
         var rows = new List<Control>();
         for (var index = 0; index < _question.Tables.Count; index++)
@@ -284,10 +350,9 @@ internal sealed class QuestionView : UserControl
             rows.Add(CreateTable(_question.Tables[index], index));
         }
 
-        var hints = RelationHints.Find(_question, database);
-        for (var index = 0; index < Math.Min(hints.Count, VisibleHints); index++)
+        for (var index = 0; index < Math.Min(_hints.Count, VisibleHints); index++)
         {
-            rows.Add(CreateHint(hints[index], index));
+            rows.Add(CreateHint(_hints[index], index));
         }
 
         rows.Add(Wrap(Tagged(Build.Action("Other table…", "Add any table and choose the columns that connect it", _editor.Join), "table:add")));

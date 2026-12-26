@@ -223,6 +223,7 @@ internal sealed class QuestionPage : IPage, IRowsOwner, IQuestionEditor
             page._answer.Actions.Children.Add(Build.Action("Save as view", "Keep the question in the database, where it can be used like a table", () => _ = page.SaveViewAsync()));
         }
 
+        page._answer.Leave = page.Focus;
         page._answer.Wait("Ask a question", "Choose a table to begin. The answer appears here while you build the question.");
         if (saved is not null)
         {
@@ -350,7 +351,12 @@ internal sealed class QuestionPage : IPage, IRowsOwner, IQuestionEditor
         }
         catch (Exception error)
         {
-            _choices.ShowProblem(error);
+            if (_database.Count == 0)
+            {
+                // Without tables there are no choices. Those of an earlier read stay usable.
+                _choices.ShowProblem(error);
+            }
+
             _shell.Work.Report(error);
         }
     }

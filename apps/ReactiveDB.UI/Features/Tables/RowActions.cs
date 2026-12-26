@@ -33,6 +33,9 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
     /// <summary>Gets a value indicating whether complete rows are selected.</summary>
     internal bool SelectsRows => grid.Current is not null && grid.Columns.Count > 1 && grid.Range is { Left: 0 } range && range.Right == grid.Columns.Count - 1;
 
+    /// <summary>Gets a value indicating whether the user has continued with something else since the present work was asked for.</summary>
+    internal bool IsLate => shell.Steps.IsLate;
+
     /// <summary>Gets the first selected row and the number of rows.</summary>
     private (int First, int Count) Selected => (grid.Range.Top, grid.Range.Bottom - grid.Range.Top + 1);
 
@@ -223,14 +226,17 @@ internal sealed class RowActions(AppShell shell, TableRows rows, ResultGrid grid
         shell.Work.Report(Describe(outcome));
     }
 
-    /// <summary>Moves to a cell, also in a row that was added just now.</summary>
+    /// <summary>Moves to a cell, also in a row that was added just now. The keyboard stays where it is when the user has gone on meanwhile.</summary>
     /// <param name="row">Row.</param>
     /// <param name="column">Column of the table, or -1 for the first one that can be edited.</param>
     internal void Show(int row, int column = -1)
     {
         grid.Update();
         grid.Select(row, column < 0 ? FirstEditable() : column);
-        focus(grid.Current?.Column ?? -1);
+        if (!IsLate)
+        {
+            focus(grid.Current?.Column ?? -1);
+        }
     }
 
     /// <summary>Writes a value for every cell of a selection.</summary>

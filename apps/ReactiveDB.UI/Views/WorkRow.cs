@@ -29,21 +29,22 @@ internal sealed class WorkRow : UserControl
     /// <summary>Stops the operation.</summary>
     private readonly Button _cancel;
 
-    /// <summary>Displayed operation.</summary>
-    private WorkItem? _item;
-
     /// <summary>Initializes a new instance of the <see cref="WorkRow"/> class.</summary>
-    private WorkRow() => _cancel = Build.TipAbove(Build.Action("Cancel", "Stop this operation", () =>
-    {
-        _item?.Cancel();
-        Update();
-    }));
+    /// <param name="cancel">Stops the displayed operation.</param>
+    private WorkRow(Action<WorkRow> cancel) => _cancel = Build.TipAbove(Build.Action("Cancel", "Stop this operation", () => cancel(this)));
+
+    /// <summary>Gets the displayed operation, or null before the first one.</summary>
+    internal WorkItem? Item { get; private set; }
+
+    /// <summary>Gets a value indicating whether the pointer or the keyboard is on the Cancel button.</summary>
+    internal bool IsAimedAt => _cancel.IsPointerOver || _cancel.IsFocused;
 
     /// <summary>Creates a row.</summary>
+    /// <param name="cancel">Stops the displayed operation. The caller then shows it again.</param>
     /// <returns>The row, which shows nothing before <see cref="Show"/>.</returns>
-    internal static WorkRow Create()
+    internal static WorkRow Create(Action<WorkRow> cancel)
     {
-        var row = new WorkRow();
+        var row = new WorkRow(cancel);
         row._text.MaxWidth = TextWidth;
         var layout = new DockPanel { HorizontalSpacing = Build.Gap };
         layout.Children.Add(Build.Docked(row._cancel, Dock.Right));
@@ -58,18 +59,7 @@ internal sealed class WorkRow : UserControl
     /// <param name="item">Operation.</param>
     internal void Show(WorkItem item)
     {
-        _item = item;
-        Update();
-    }
-
-    /// <summary>Writes the progress.</summary>
-    private void Update()
-    {
-        if (_item is not { } item)
-        {
-            return;
-        }
-
+        Item = item;
         var progress = item.Progress;
         var name = item.IsCanceling ? $"Canceling: {item.Text}" : item.Text;
         _text.Text = name;

@@ -131,6 +131,57 @@ internal static class ChartInfo
         }
     }
 
+    /// <summary>Finds the mark of the same group, moment or number in a chart of other rows.</summary>
+    /// <param name="earlier">Chart with the mark.</param>
+    /// <param name="hit">Mark.</param>
+    /// <param name="model">Chart of the other rows.</param>
+    /// <returns>The mark, or null when nothing has the same place or the chart shows something else.</returns>
+    internal static ChartHit? Find(ChartModel earlier, ChartHit hit, ChartModel model)
+    {
+        if (earlier.Settings.Kind != model.Settings.Kind || earlier.X.Title != model.X.Title)
+        {
+            return null;
+        }
+
+        var present = earlier.Series[hit.Series];
+        var series = Array.FindIndex(model.Series, other => other.Name == present.Name);
+        var index = series < 0 ? -1 : IndexOf(earlier, hit, model, model.Series[series].Points);
+        return index < 0 ? null : new(series, index);
+    }
+
+    /// <summary>Finds the mark at the place of an earlier one. When there are several, the one with the nearest position in the series counts.</summary>
+    /// <param name="earlier">Chart with the mark.</param>
+    /// <param name="hit">Mark.</param>
+    /// <param name="model">Chart of the other rows.</param>
+    /// <param name="points">Marks of its series with the same name.</param>
+    /// <returns>The position, or a negative number.</returns>
+    private static int IndexOf(ChartModel earlier, ChartHit hit, ChartModel model, ChartPoint[] points)
+    {
+        // Cells and dots have a place on both axes.
+        var isFlat = model.Settings.Kind is not (ChartKind.HeatMap or ChartKind.Scatter);
+        var place = earlier.Series[hit.Series].Points[hit.Index];
+        var found = -1;
+        for (var index = 0; index < points.Length; index++)
+        {
+            var isSame = IsSame(earlier.X, place.X, model.X, points[index].X) && (isFlat || IsSame(earlier.Y, place.Y, model.Y, points[index].Y));
+            if (isSame && (found < 0 || Math.Abs(index - hit.Index) < Math.Abs(found - hit.Index)))
+            {
+                found = index;
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>Compares places on the axes of two charts. A group can have another position.</summary>
+    /// <param name="earlier">Axis of the first chart.</param>
+    /// <param name="first">Place on the axis of the first chart.</param>
+    /// <param name="later">Axis of the second chart.</param>
+    /// <param name="second">Place on the axis of the second chart.</param>
+    /// <returns>Whether both mean the same.</returns>
+    private static bool IsSame(ChartAxis earlier, double first, ChartAxis later, double second) =>
+        earlier.Kind == later.Kind && (later.Kind is AxisKind.Category ? ChartTicks.Text(earlier, first) == ChartTicks.Text(later, second) : Math.Abs(first - second) <= double.Epsilon);
+
     /// <summary>Lists the marks with a value.</summary>
     /// <param name="model">Chart.</param>
     /// <returns>Marks in the order of the series.</returns>

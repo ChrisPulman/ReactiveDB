@@ -249,6 +249,51 @@ public sealed class ObjectTests
         await Interface.UntilAsync(() => view.Shell.Explorer.Selected?.Name == "zz_clients");
     });
 
+    /// <summary>Verifies that an entry that the user selects while the catalog is read after a new name stays selected.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RenamedTablesLeaveTheSelection() => Interface.RunAsync(static async view =>
+    {
+        const string orders = "orders";
+        var session = await DesignWindow.OpenHeldAsync(view, Script);
+        await Interface.UntilAsync(() => Find(view, Customers) is not null);
+        view.Shell.Explorer.Select(session, Find(view, Customers)!.Item!);
+        await DesignWindow.RunAsync(view, CommandIds.Rename, session, Find(view, Customers)!.Item!);
+        _ = await DesignWindow.DialogAsync(view);
+        Interface.Type(view, Clients);
+        var listing = session.Hold(nameof(ISchemaCatalog.BrowseAsync));
+        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.UntilAsync(() => listing.IsReached && !view.Shell.Dialogs.IsOpen);
+        view.Shell.Explorer.Select(session, Find(view, orders)!.Item!);
+        listing.Open();
+        await Interface.ReportsAsync(view.Shell.Work, "Renamed customers to clients.");
+        await Assert.That(Find(view, Clients)).IsNotNull();
+        await Assert.That(view.Shell.Explorer.Selected?.Name).IsEqualTo(orders);
+    });
+
+    /// <summary>Verifies that a renamed table stays selected in the explorer when its page opens again, and that a renamed index does.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RenamedEntriesWithPagesStaySelected() => Interface.RunAsync(static async view =>
+    {
+        const string index = "customers_city_idx";
+        const string renamed = "city_idx";
+        var session = await DesignWindow.OpenAsync(view, $"{Script}; CREATE INDEX {index} ON customers(city)");
+        _ = await DesignWindow.OpenStructureAsync(view, session, Customers);
+        await Interface.UntilAsync(() => view.Shell.Explorer.Selected?.Name == Customers);
+        await RenameAsync(view, session, Clients);
+        await Assert.That((view.Shell.Pages.Current?.Item?.Name, view.Shell.Explorer.Selected?.Name)).IsEqualTo((Clients, Clients));
+
+        await view.Shell.Explorer.ToggleAsync(Find(view, Clients)!);
+        await view.Shell.Explorer.ToggleAsync(Find(view, "Indexes")!);
+        view.Shell.Explorer.Select(session, Find(view, index)!.Item!);
+        await view.Shell.OpenAsync(session, Find(view, index)!.Item!);
+        await RenameAsync(view, session, renamed);
+        await Assert.That((view.Shell.Pages.Current?.Item?.Name, view.Shell.Explorer.Selected?.Name)).IsEqualTo((renamed, renamed));
+    });
+
     /// <summary>Verifies that the menu of a page with the rows of a query has one command for a view and one for a table.</summary>
     /// <returns>Completion of the test.</returns>
     [Test]
@@ -461,6 +506,21 @@ public sealed class ObjectTests
     /// <returns>The entry.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static CatalogItem Item(CatalogKind kind, string name) => new(kind, name, DesignWindow.Schema);
+
+    /// <summary>Gives the selected entry of the explorer another name.</summary>
+    /// <param name="view">Main view.</param>
+    /// <param name="session">Source.</param>
+    /// <param name="name">New name.</param>
+    /// <returns>Completion when everything shows the name.</returns>
+    private static async Task RenameAsync(MainView view, IDataSession session, string name)
+    {
+        await DesignWindow.RunAsync(view, CommandIds.Rename, session, view.Shell.Explorer.Selected!.Item!);
+        _ = await DesignWindow.DialogAsync(view);
+        Interface.Type(view, name);
+        await DesignWindow.AcceptAsync(view, "Rename");
+        await Interface.ReportsAsync(view.Shell.Work, $" to {name}.");
+        await Interface.UntilAsync(() => view.Shell.Pages.Current?.Item?.Name == name);
+    }
 
     /// <summary>Finds an entry of the explorer.</summary>
     /// <param name="view">Main view.</param>

@@ -78,6 +78,16 @@ internal static class ImportForms
         return new(string.Empty, string.Empty, item.Text is { } text ? TextFields(text) : cells) { Changed = changed };
     }
 
+    /// <summary>Starts a form with the options that the user has already changed.</summary>
+    /// <param name="spec">Form with the suggested options.</param>
+    /// <param name="before">Options of the earlier form before the changes.</param>
+    /// <param name="after">Options of the earlier form.</param>
+    /// <returns>Form in which only the changed options differ.</returns>
+    internal static FormSpec Keep(FormSpec spec, FormValues before, FormValues after) => spec with
+    {
+        Fields = Array.ConvertAll([.. spec.Fields], field => Equals(before[field.Id], after[field.Id]) ? field : field with { Default = after[field.Id] }),
+    };
+
     /// <summary>Gets how rows are read.</summary>
     /// <param name="item">Selected rows.</param>
     /// <param name="values">Values of the form.</param>

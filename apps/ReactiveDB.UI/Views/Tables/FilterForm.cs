@@ -38,7 +38,7 @@ internal sealed class FilterForm : UserControl
     private readonly TextBlock _error = Build.Text(string.Empty, Palette.Danger);
 
     /// <summary>Rows whose columns are offered.</summary>
-    private readonly TableRows _rows;
+    private TableRows _rows;
 
     /// <summary>Comparisons in the list.</summary>
     private List<FilterOperator> _offered = [];
@@ -56,13 +56,7 @@ internal sealed class FilterForm : UserControl
         _rows = rows;
         _check = check;
         _apply = apply;
-        var names = new List<string>(rows.Columns);
-        for (var index = 0; index < rows.Columns; index++)
-        {
-            names.Add(rows.Table.Columns[index].Name);
-        }
-
-        _columns = ColumnBox.Create(names, column, position => ShowColumn(position, null));
+        _columns = ColumnBox.Create(NamesOf(rows), column, position => ShowColumn(position, null));
     }
 
     /// <summary>Creates the form.</summary>
@@ -95,12 +89,59 @@ internal sealed class FilterForm : UserControl
         return form;
     }
 
+    /// <summary>
+    /// Goes on with the same table after its structure changed. What the user typed and chose stays, and so does the keyboard. New inputs appear only when the column accepts other values now.
+    /// </summary>
+    /// <param name="rows">Rows whose columns are offered.</param>
+    internal void Use(TableRows rows)
+    {
+        var (earlier, before) = (_rows, _column);
+        _rows = rows;
+        _columns.Offer(NamesOf(rows));
+        var column = rows.IndexOf(_columns.Text);
+        if (column < 0 || (before >= 0 && HaveSameValues(earlier, before, rows, column)))
+        {
+            _column = column;
+            return;
+        }
+
+        var place = NamedPlace.Of(this);
+        _column = -1;
+        ShowColumn(column, null);
+        UpdateLayout();
+        _ = place?.Return();
+    }
+
     /// <summary>Moves the keyboard to the first value, or to the comparison when there is none.</summary>
     internal void FocusValue()
     {
         UpdateLayout();
         _ = (_values.First ?? _operators).Focus(NavigationMethod.Tab);
     }
+
+    /// <summary>Lists the names of the columns that can be used.</summary>
+    /// <param name="rows">Rows.</param>
+    /// <returns>Names in the order of the table.</returns>
+    private static List<string> NamesOf(TableRows rows)
+    {
+        var names = new List<string>(rows.Columns);
+        for (var index = 0; index < rows.Columns; index++)
+        {
+            names.Add(rows.Table.Columns[index].Name);
+        }
+
+        return names;
+    }
+
+    /// <summary>Tells whether two columns accept the same values, so that the inputs of one also suit the other.</summary>
+    /// <param name="earlier">Earlier rows.</param>
+    /// <param name="before">Earlier column.</param>
+    /// <param name="rows">Present rows.</param>
+    /// <param name="column">Present column.</param>
+    /// <returns>Whether their rules and their accepted values are the same.</returns>
+    private static bool HaveSameValues(TableRows earlier, int before, TableRows rows, int column) =>
+        earlier.Format(before) with { Choices = [] } == rows.Format(column) with { Choices = [] }
+        && earlier.Choices(before).SequenceEqual(rows.Choices(column));
 
     /// <summary>Applies the condition with Ctrl+Enter wherever the keyboard is, and with Enter also from a closed list, which would open.</summary>
     /// <param name="sender">Form.</param>

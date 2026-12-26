@@ -9,6 +9,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
+using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Guides;
 using ReactiveDB.UI.Features.Queries;
 using ReactiveDB.UI.State;
@@ -97,6 +98,38 @@ public sealed class MapPaneTests
         await Assert.That(map.Selected).IsNull();
     });
 
+    /// <summary>The same map shows the rows of a repeated query, with the chosen column, the visible part and the selected shape.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task RepeatedQueryKeepsTheView() => Interface.RunAsync(static async view =>
+    {
+        const string places = """
+            CREATE TABLE places AS SELECT 'tree' AS name, 'POINT (1 1)' AS first, 'POINT (5 5)' AS second UNION ALL SELECT 'path', 'POINT (2 2)', 'LINESTRING (0 0, 20 20)'
+            """;
+        var session = await GuidePages.OpenSampleAsync(view);
+        _ = await session.ExecuteAsync(places, CancellationToken.None);
+        var pane = await OpenAsync(view, session, "SELECT * FROM places ORDER BY name DESC");
+        var map = pane.Map;
+        var columns = Interface.Find<ComboBox>(pane);
+        columns.SelectedIndex = 1;
+        await pane.Ready;
+        await Assert.That(FocusFinder.Focus(map)).IsTrue();
+        Interface.Press(view, PhysicalKey.PageDown);
+        await Assert.That(GuidePages.Texts(pane)).Contains("name: tree");
+        Interface.Press(view, PhysicalKey.Equal);
+        Interface.Press(view, PhysicalKey.ArrowRight);
+        var (count, camera) = (map.Layer.Shapes.Count, map.Camera);
+        Interface.Find<ToggleSwitch>(view, static live => live.IsEffectivelyVisible).IsChecked = true;
+        _ = await session.ExecuteAsync("INSERT INTO places VALUES ('wall', 'POINT (3 3)', 'POINT (7 7)')", CancellationToken.None);
+        await Interface.UntilAsync(() => map.Layer.Shapes.Count > count);
+        await Assert.That(Interface.Find<MapPane>(view)).IsSameReferenceAs(pane);
+        await Assert.That(columns.SelectedIndex).IsEqualTo(1);
+        await Assert.That(map.Camera).IsEqualTo(camera);
+        await Assert.That(GuidePages.Texts(pane)).Contains("name: tree");
+        await Assert.That(FocusFinder.IsWithin(map)).IsTrue();
+    });
+
     /// <summary>A result without positions has no map, and a closed page releases its shapes.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -136,9 +169,16 @@ public sealed class MapPaneTests
     /// <param name="view">Main view.</param>
     /// <param name="sql">Query.</param>
     /// <returns>The map with its shapes.</returns>
-    private static async Task<MapPane> OpenAsync(MainView view, string sql)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static async Task<MapPane> OpenAsync(MainView view, string sql) => await OpenAsync(view, await GuidePages.OpenSampleAsync(view), sql);
+
+    /// <summary>Opens the map of a query.</summary>
+    /// <param name="view">Main view.</param>
+    /// <param name="session">Source.</param>
+    /// <param name="sql">Query.</param>
+    /// <returns>The map with its shapes.</returns>
+    private static async Task<MapPane> OpenAsync(MainView view, IDataSession session, string sql)
     {
-        var session = await GuidePages.OpenSampleAsync(view);
         view.Shell.OpenEditor!(session, sql, "Places");
         Interface.Press(view, PhysicalKey.F5);
         TabStripItem? tab = null;

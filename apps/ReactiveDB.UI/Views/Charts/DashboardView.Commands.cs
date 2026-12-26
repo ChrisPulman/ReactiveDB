@@ -60,8 +60,10 @@ internal sealed partial class DashboardView
             return;
         }
 
-        await StoreAsync(Dashboard.Without(tile.Id), null);
+        // The tile disappears at once. The user can be somewhere else when the file is written.
+        var saving = StoreAsync(Dashboard.Without(tile.Id), null);
         FocusTiles();
+        await saving;
     }
 
     /// <summary>Opens the query of a tile in an editor.</summary>

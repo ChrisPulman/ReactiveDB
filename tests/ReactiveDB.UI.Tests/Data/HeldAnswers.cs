@@ -8,7 +8,8 @@ using ReactiveDB.UI.Data;
 namespace ReactiveDB.UI.Tests.Data;
 
 /// <summary>Answers every script with one row, which can be held back until a check allows it.</summary>
-internal sealed class HeldAnswers
+/// <param name="read">Returns the value of the row when a script starts, or null for the script itself.</param>
+internal sealed class HeldAnswers(Func<string, string>? read = null)
 {
     /// <summary>Lets the rows pass once it is completed.</summary>
     private TaskCompletionSource? _gate;
@@ -31,23 +32,23 @@ internal sealed class HeldAnswers
     internal void Release(string sql) => _free = sql;
 
     /// <summary>Creates the outcome of a script.</summary>
-    /// <param name="sql">Script, which is also the value of its row.</param>
+    /// <param name="sql">Script.</param>
     /// <returns>One result.</returns>
     internal IEnumerable<StatementResult> Answer(string sql)
     {
         var columns = new ColumnNames();
         columns.Set(["script"]);
-        return [new(sql, new(columns, ReadAsync(sql, sql == _free || _gate is null ? Task.CompletedTask : _gate.Task)), 0)];
+        return [new(sql, new(columns, ReadAsync(read?.Invoke(sql) ?? sql, sql == _free || _gate is null ? Task.CompletedTask : _gate.Task)), 0)];
     }
 
     /// <summary>Reads the row of a script.</summary>
-    /// <param name="sql">Script.</param>
+    /// <param name="value">Value of the row.</param>
     /// <param name="gate">Completes when the row can pass.</param>
     /// <param name="cancellationToken">Stops the script.</param>
     /// <returns>The row.</returns>
-    private static async IAsyncEnumerable<object?[]> ReadAsync(string sql, Task gate, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    private static async IAsyncEnumerable<object?[]> ReadAsync(string value, Task gate, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        yield return [sql];
+        yield return [value];
     }
 }

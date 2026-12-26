@@ -153,8 +153,9 @@ internal sealed class SectionPage : IPage, IRowsOwner
     /// <param name="target">Table and its source, or only the source.</param>
     /// <param name="sections">Every registered section of this kind of page.</param>
     /// <param name="id">Section to show, or null for the first one or the one that is already visible.</param>
+    /// <param name="activates">Whether the page becomes visible and takes the keyboard. Otherwise, only its tab appears.</param>
     /// <returns>The page, or null when no section applies.</returns>
-    internal static SectionPage? Open(string kind, CommandTarget target, List<PageSection> sections, string? id)
+    internal static SectionPage? Open(string kind, CommandTarget target, List<PageSection> sections, string? id, bool activates = true)
     {
         var available = sections.FindAll(section => section.Applies(target));
         if (available.Count == 0)
@@ -165,15 +166,15 @@ internal sealed class SectionPage : IPage, IRowsOwner
         available.Sort(static (left, right) => left.Order.CompareTo(right.Order));
         var (shell, session, item) = (target.Shell, target.Source, target.Item);
         var key = PageKey.Of(kind, session, item);
-        var page = shell.Pages.Open(key, () => new SectionPage(shell, session, item, key, [.. available]), session);
+        var page = shell.Pages.Open(key, () => new SectionPage(shell, session, item, key, [.. available]), session, activates);
         if (id is not null)
         {
-            page.Go(id);
+            page.Go(id, activates);
         }
 
         if (page._current < 0)
         {
-            page.Select(0, !shell.Steps.IsLate);
+            page.Select(0, activates && !shell.Steps.IsLate);
         }
 
         return page;
@@ -181,14 +182,8 @@ internal sealed class SectionPage : IPage, IRowsOwner
 
     /// <summary>Shows a section by its identity, unless the user has continued in another one meanwhile.</summary>
     /// <param name="id">Section identity.</param>
-    internal void Go(string id)
-    {
-        var index = Array.FindIndex(_sections, section => section.Id == id);
-        if (index >= 0 && !IsBusy)
-        {
-            Select(index, !_context.Shell.Steps.IsLate);
-        }
-    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Go(string id) => Go(id, true);
 
     /// <summary>Shows the first section.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -248,6 +243,18 @@ internal sealed class SectionPage : IPage, IRowsOwner
         }
 
         Update();
+    }
+
+    /// <summary>Shows a section, unless an operation is running.</summary>
+    /// <param name="id">Section identity.</param>
+    /// <param name="focus">Whether the keyboard moves to the section.</param>
+    private void Go(string id, bool focus)
+    {
+        var index = Array.FindIndex(_sections, section => section.Id == id);
+        if (index >= 0 && !IsBusy)
+        {
+            Select(index, focus && !_context.Shell.Steps.IsLate);
+        }
     }
 
     /// <summary>Creates the switch and the area of the sections.</summary>

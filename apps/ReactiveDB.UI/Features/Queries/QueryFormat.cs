@@ -11,7 +11,8 @@ namespace ReactiveDB.UI.Features.Queries;
 
 /// <summary>Arranges the SQL of an editor over lines.</summary>
 /// <param name="work">Receives the result.</param>
-internal sealed class QueryFormat(WorkTracker work)
+/// <param name="steps">Knows whether the user has continued with something else.</param>
+internal sealed class QueryFormat(WorkTracker work, UserSteps steps)
 {
     /// <summary>Longest text that is arranged without leaving the interface thread.</summary>
     private const int DirectLength = 50_000;
@@ -48,6 +49,9 @@ internal sealed class QueryFormat(WorkTracker work)
         var written = selection.IsEmpty ? SqlFormatter.Written(text, buffer.Text.Offset(selection.Caret)) : 0;
         buffer.Replace(start, end, arranged);
         buffer.Selection = selection.IsEmpty ? new(buffer.Text.Position(SqlFormatter.Place(arranged, written))) : new(start, buffer.Caret);
-        view.FocusEditor();
+        if (!steps.IsLate)
+        {
+            view.FocusEditor();
+        }
     }
 }

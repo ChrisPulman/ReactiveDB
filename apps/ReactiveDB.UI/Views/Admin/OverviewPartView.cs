@@ -75,6 +75,9 @@ internal sealed class OverviewPartView : UserControl
     /// <summary>Progress, failure or facts.</summary>
     private readonly StackPanel _body = new() { Spacing = LineGap };
 
+    /// <summary>Creates the content again after a read.</summary>
+    private readonly Rebuilder _content;
+
     /// <summary>Initializes a new instance of the <see cref="OverviewPartView"/> class.</summary>
     /// <param name="part">Part.</param>
     /// <param name="actions">Runs what the user selects.</param>
@@ -82,6 +85,7 @@ internal sealed class OverviewPartView : UserControl
     {
         _part = part;
         _actions = actions;
+        _content = Rebuilder.Create(_body, Leave);
     }
 
     /// <summary>Gets a value indicating whether the user sees the full width.</summary>
@@ -124,7 +128,7 @@ internal sealed class OverviewPartView : UserControl
         {
             var content = await Task.Run(() => _part.Load(cancellationToken), cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            Show(content);
+            _content.Run(() => Show(content));
         }
         catch (Exception) when (cancellationToken.IsCancellationRequested)
         {
@@ -133,10 +137,13 @@ internal sealed class OverviewPartView : UserControl
         }
         catch (Exception error)
         {
-            var panel = new ErrorPanel { Margin = new(-FramePadding.Left, 0) };
-            panel.Show(ErrorText.Describe(error, null), null);
-            _body.Children.Clear();
-            _body.Children.Add(panel);
+            _content.Run(() =>
+            {
+                var panel = new ErrorPanel { Margin = new(-FramePadding.Left, 0) };
+                panel.Show(ErrorText.Describe(error, null), null);
+                _body.Children.Clear();
+                _body.Children.Add(panel);
+            });
         }
     }
 
@@ -252,6 +259,15 @@ internal sealed class OverviewPartView : UserControl
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static string TextOf(AdminRow row, int column) => AdminText.Format(column < row.Values.Length ? row.Values[column] : null, row.Table.Columns[column].Format);
 
+    /// <summary>Gives the keyboard to the button of the part, or to the page, because the content has nothing to press any more.</summary>
+    private void Leave()
+    {
+        if (!FocusFinder.Focus(this))
+        {
+            _actions.Focus();
+        }
+    }
+
     /// <summary>Shows content.</summary>
     /// <param name="content">Content.</param>
     private void Show(OverviewContent content)
@@ -321,7 +337,14 @@ internal sealed class OverviewPartView : UserControl
             return Build.Action(title, title, () => _actions.RunCommand(finding.Command));
         }
 
-        return finding.Report.Length == 0 ? null : Build.Action("Show", "Show the complete list", () => _actions.ShowReport(finding.Report));
+        if (finding.Report.Length == 0)
+        {
+            return null;
+        }
+
+        var show = Build.Action("Show", "Show the complete list", () => _actions.ShowReport(finding.Report));
+        AutomationProperties.SetName(show, $"Show: {finding.Title}");
+        return show;
     }
 
     /// <summary>Creates the small list. The first column opens a row.</summary>

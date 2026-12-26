@@ -4,6 +4,7 @@
 
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Threading;
 using ReactiveDB.UI.State;
@@ -37,7 +38,7 @@ internal sealed class WorkLine : DockPanel, IDisposable
     /// <summary>Latest progress.</summary>
     private string _progress = Waiting;
 
-    /// <summary>Whether the keyboard was in the view when the calculation started.</summary>
+    /// <summary>Whether the keyboard was in the view when something was focused for the last time.</summary>
     private bool _hadKeyboard;
 
     /// <summary>Initializes a new instance of the <see cref="WorkLine"/> class.</summary>
@@ -60,6 +61,9 @@ internal sealed class WorkLine : DockPanel, IDisposable
     /// <summary>Gets a value indicating whether a calculation runs.</summary>
     internal bool IsBusy => _work is not null;
 
+    /// <summary>Gets a value indicating whether the user has stopped the latest calculation.</summary>
+    internal bool IsStopped { get; private set; }
+
     /// <inheritdoc/>
     public void Dispose()
     {
@@ -78,6 +82,9 @@ internal sealed class WorkLine : DockPanel, IDisposable
         line._note.FontSize = ChartFont.Small;
         line._note.VerticalAlignment = VerticalAlignment.Center;
         line._cancel.IsVisible = false;
+
+        // A calculation can start before the view is visible, and the user comes into it while it runs.
+        view.AddHandler(GotFocusEvent, (_, _) => line._hadKeyboard = true, RoutingStrategies.Bubble, true);
         AutomationProperties.SetLiveSetting(line._note, AutomationLiveSetting.Polite);
         line.Children.Add(Build.Docked(line._cancel, Dock.Right));
         line.Children.Add(line._note);
@@ -100,7 +107,7 @@ internal sealed class WorkLine : DockPanel, IDisposable
         var earlier = _work;
         var source = new CancellationTokenSource();
         var token = source.Token;
-        _work = source;
+        (_work, IsStopped) = (source, false);
         _progress = Waiting;
         _hadKeyboard = FocusFinder.IsWithin(_view) || (_hadKeyboard && earlier is not null);
         using var late = DispatcherTimer.RunOnce(() => Announce(source), Patience);
@@ -134,7 +141,9 @@ internal sealed class WorkLine : DockPanel, IDisposable
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
             // A newer calculation writes its own sentence.
-            Text = ReferenceEquals(_work, source) ? "Canceled." : Text;
+            var isLatest = ReferenceEquals(_work, source);
+            IsStopped |= isLatest;
+            Text = isLatest ? "Canceled." : Text;
         }
         catch (Exception exception)
         {
@@ -174,10 +183,16 @@ internal sealed class WorkLine : DockPanel, IDisposable
         KeepKeyboard();
     }
 
-    /// <summary>Moves the keyboard to the content when the focused control has disappeared, for example the button that started the calculation.</summary>
+    /// <summary>Moves the keyboard to the content when the focused control has disappeared, for example the button that started or stopped the calculation.</summary>
     private void KeepKeyboard()
     {
-        if (_hadKeyboard && FocusFinder.Current(_view) is (null or TopLevel))
+        if (FocusFinder.Current(_view) is not (null or TopLevel))
+        {
+            _hadKeyboard = FocusFinder.IsWithin(_view);
+            return;
+        }
+
+        if (_hadKeyboard)
         {
             _focus();
         }

@@ -20,6 +20,7 @@ internal static class FunctionReference
     {
         var view = SearchView<CodeFunction>.Create(
             new("Search functions", "Name or description", "Functions", "function", "No function matches the search."),
+            static function => function,
             Rate,
             static function => SearchRow.Create(function.Name, function.Category, true),
             Explain);

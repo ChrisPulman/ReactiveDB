@@ -240,7 +240,7 @@ In other sources, change the values back by hand. Use **Preview SQL** before you
 
 Press <kbd>F5</kbd> or select **Refresh** to read the rows again. Your conditions and unsaved changes stay.
 
-The row that you selected stays selected, also when it has another place now. What you are typing in it stays too. If somebody deleted the row, nothing is selected, and a message says so. A change that you made to it is kept, and you are asked about it when you save. In a very long table, a row can also move so far that it is not found again. Then nothing is selected either, and you find the row with a condition.
+The row that you selected stays selected, also when it has another place now or when the table has another column. What you are typing in it stays too. If somebody deleted the row or removed the selected column, nothing is selected, and a message says so. A change that you made to a deleted row is kept, and you are asked about it when you save. In a very long table, a row can also move so far that it is not found again. Then nothing is selected either, and you find the row with a condition.
 
 Several selected rows stay selected when they are still together. If another row came between them or one of them was deleted, only the current row stays selected, and a message says so.
 

@@ -28,7 +28,7 @@ internal readonly record struct QueryAnswer(object? Value, string? Problem)
                     continue;
                 }
 
-                await foreach (var row in rows.Rows.ConfigureAwait(false))
+                await foreach (var row in rows.Rows.WithCancellation(cancellationToken).ConfigureAwait(false))
                 {
                     value ??= row[0];
                 }

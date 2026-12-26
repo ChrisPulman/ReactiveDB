@@ -203,9 +203,9 @@ internal sealed class NewTablePage : IPage
 
     /// <summary>Asks for the details of a part.</summary>
     /// <param name="line">Place of the part.</param>
-    /// <returns>Completion of the dialog.</returns>
+    /// <returns>Place of the part after the dialog.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private Task EditAsync(DesignLine line) => DesignDialogs.EditAsync(_shell, Session, _designer.Design, line);
+    private Task<DesignLine?> EditAsync(DesignLine line) => DesignDialogs.EditAsync(_shell, Session, _designer.Design, line);
 
     /// <summary>Shows the statements and creates the table. One review is open at a time.</summary>
     /// <returns>Completion of the review.</returns>

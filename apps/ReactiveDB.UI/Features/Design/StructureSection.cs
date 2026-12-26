@@ -48,7 +48,7 @@ internal sealed class StructureSection : ISection
         _context = context;
         _item = item;
         _review = new(Shell.Steps);
-        _panel = new("Reading the structure…", (_, token) => Session.DescribeAsync(_item, token).AsTask(), ShowTable);
+        _panel = new("Reading the structure…", (_, token) => Session.DescribeAsync(_item, token).AsTask(), ShowTable, Shell.Work.Report);
     }
 
     /// <inheritdoc/>
@@ -119,9 +119,11 @@ internal sealed class StructureSection : ISection
     private static bool IsSame(TableModel left, TableModel right) => left.Definition is not null && left.Definition == right.Definition && left.Columns.Count == right.Columns.Count;
 
     /// <summary>Takes over a newer reading of the stored table. Changes that are not stored stay.</summary>
-    /// <param name="design">Design.</param>
+    /// <param name="designer">Designer.</param>
     /// <param name="table">Definition in the source.</param>
-    private static void Take(TableDesign design, TableModel table)
+    /// <returns>Completion when the designer shows it.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static Task TakeAsync(TableDesigner designer, TableModel table) => designer.RenewAsync(design =>
     {
         if (design.IsChanged)
         {
@@ -131,7 +133,7 @@ internal sealed class StructureSection : ISection
         {
             design.Load(table);
         }
-    }
+    });
 
     /// <summary>Shows a stored definition. Changes that were made in the meantime stay.</summary>
     /// <param name="table">Definition.</param>
@@ -140,11 +142,13 @@ internal sealed class StructureSection : ISection
     {
         if (_designer is { } current)
         {
-            if (!IsChanged && (current.Design.Stored is not { } stored || !IsSame(stored, table)))
+            _ = current.RenewAsync(design =>
             {
-                current.Design.Load(table);
-            }
-
+                if (!design.IsChanged && (design.Stored is not { } stored || !IsSame(stored, table)))
+                {
+                    design.Load(table);
+                }
+            });
             return current;
         }
 
@@ -163,8 +167,9 @@ internal sealed class StructureSection : ISection
 
     /// <summary>Asks for the details of a part.</summary>
     /// <param name="line">Place of the part.</param>
-    /// <returns>Completion of the dialog.</returns>
-    private Task EditAsync(DesignLine line) => _designer is { } designer ? DesignDialogs.EditAsync(Shell, Session, designer.Design, line) : Task.CompletedTask;
+    /// <returns>Place of the part after the dialog.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private Task<DesignLine?> EditAsync(DesignLine line) => DesignDialogs.EditAsync(Shell, Session, _designer!.Design, line);
 
     /// <summary>
     /// Shows the statements of the changes and runs them. One review is open at a time.
@@ -222,7 +227,7 @@ internal sealed class StructureSection : ISection
         }
         else
         {
-            Take(design, stored);
+            await TakeAsync(designer, stored);
         }
 
         var isOutdated = true;
@@ -239,7 +244,7 @@ internal sealed class StructureSection : ISection
             });
             if (_wasShown)
             {
-                await FinishAsync(design, requested, isDone);
+                await FinishAsync(designer, requested, isDone);
                 return;
             }
 
@@ -280,7 +285,7 @@ internal sealed class StructureSection : ISection
                 return (requested, plan);
             }
 
-            design.Load(stored);
+            designer.Renew(() => design.Load(stored));
             Shell.Work.Report($"{_item.Name} already has this structure.");
             return null;
         }
@@ -301,24 +306,25 @@ internal sealed class StructureSection : ISection
     }
 
     /// <summary>Reads the structure again after a review. Changes that did not succeed or that are made in the meantime stay in the design.</summary>
-    /// <param name="design">Design.</param>
+    /// <param name="designer">Designer.</param>
     /// <param name="requested">Table that the steps create.</param>
     /// <param name="done">Whether every step succeeded.</param>
     /// <returns>Completion of the work.</returns>
-    private async Task FinishAsync(TableDesign design, TableModel requested, bool done)
+    private async Task FinishAsync(TableDesigner designer, TableModel requested, bool done)
     {
+        var design = designer.Design;
         var following = Task.CompletedTask;
         if (done)
         {
             // The steps succeeded, even when the structure cannot be read at the moment, for example after a lost connection.
             var ran = DesignEdits.WithoutBlanks(requested);
-            design.Load(ran with { Columns = SqlList.Map(ran.Columns, static column => column with { Original = column.Name }) });
+            designer.Renew(() => design.Load(ran with { Columns = SqlList.Map(ran.Columns, static column => column with { Original = column.Name }) }));
             following = DesignChange.FollowAsync(Shell, Session, _item, _item, this);
         }
 
         if (await ReadAsync() is { } table && (done || !IsSame(design.Stored!, table)))
         {
-            Take(design, table);
+            await TakeAsync(designer, table);
         }
 
         if (!done)

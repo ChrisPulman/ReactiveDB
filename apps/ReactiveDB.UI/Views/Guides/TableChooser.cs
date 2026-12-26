@@ -19,8 +19,18 @@ internal static class TableChooser
     /// <param name="choose">Called with the chosen table.</param>
     /// <returns>The control.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static SearchList Create(Func<IReadOnlyList<TableModel>> tables, Action<TableModel> choose) =>
-        SearchList.Create("Find a table", "Tables", static item => CreateRow((TableModel)item), pattern => Find(tables(), pattern), item => choose((TableModel)item));
+    internal static SearchList Create(Func<IReadOnlyList<TableModel>> tables, Action<TableModel> choose) => SearchList.Create(
+        "Find a table",
+        "Tables",
+        static item => KeyOf(((TableModel)item).Item),
+        static item => CreateRow((TableModel)item),
+        pattern => Find(tables(), pattern),
+        item => choose((TableModel)item));
+
+    /// <summary>Gets what identifies a table when the tables are read again.</summary>
+    /// <param name="item">Table or view.</param>
+    /// <returns>Its complete name.</returns>
+    private static object KeyOf(CatalogItem item) => (item.Database, item.Schema, item.Name);
 
     /// <summary>Creates the row of a table.</summary>
     /// <param name="table">Table or view.</param>

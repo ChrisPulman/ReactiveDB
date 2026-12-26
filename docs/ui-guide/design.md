@@ -90,7 +90,7 @@ More commands are in the **…** menu of each column:
 
 In the list of columns, press <kbd>Enter</kbd> to go to the next column. After the last one, a new column starts. Press <kbd>Up</kbd> or <kbd>Down</kbd> to go to another column.
 
-If somebody else changes the same table in the meantime, your changes stay on the page, and the window with the steps tells you about it. Press <kbd>F5</kbd> to read a structure again while you have no changes of your own.
+If somebody else changes the same table in the meantime, your changes stay on the page, and the window with the steps tells you about it. Press <kbd>F5</kbd> to read a structure again while you have no changes of your own. When that is not possible, the structure stays as it is, and the message at the bottom gives the reason.
 
 ![The structure of the table orders with its columns, key, and references](images/table-structure.png)
 

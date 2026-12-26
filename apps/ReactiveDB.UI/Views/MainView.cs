@@ -53,7 +53,7 @@ internal sealed class MainView : UserControl, IAsyncDisposable
         var view = new MainView(shell);
         var bar = ShellBar.Create(shell);
         var body = ShellBody.Create(shell);
-        var status = StatusBar.Create(shell.Work, text => _ = shell.Dialogs.MessageAsync("Details", text));
+        var status = StatusBar.Create(shell.Work, text => _ = shell.Dialogs.MessageAsync("Details", text), shell.Pages.FocusCurrent);
         view._owned.AddRange([bar, body, status]);
         view.SizeChanged += (_, e) => status.KeepsPlace = e.NewSize.Height >= RoomyHeight;
         var layout = new DockPanel();
