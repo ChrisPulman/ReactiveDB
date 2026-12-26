@@ -8,7 +8,7 @@ namespace ReactiveDB.Tests;
 public sealed class IeeeCatalogTests
 {
     /// <summary>Expected number of unary overloads.</summary>
-    private const int Overloads = 2;
+    private const int Overloads = 4;
 
     /// <summary>Expected number of binary floating-point combinations.</summary>
     private const int BinaryOverloads = 4;
@@ -53,8 +53,11 @@ public sealed class IeeeCatalogTests
             return;
         }
 
-        await CheckAsync(rows[0], DoubleType, null, "BOOLEAN");
-        await CheckAsync(rows[1], FloatType, null, "BOOLEAN");
+        const string boolean = "BOOLEAN";
+        await CheckAsync(rows[0], "BIGNUM", null, boolean);
+        await CheckAsync(rows[1], DoubleType, null, boolean);
+        await CheckAsync(rows[Third], FloatType, null, boolean);
+        await CheckAsync(rows[Fourth], "UHUGEINT", null, boolean);
     }
 
     /// <summary>Checks an overload's argument and return declarations.</summary>

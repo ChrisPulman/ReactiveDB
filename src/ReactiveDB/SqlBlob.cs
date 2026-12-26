@@ -62,7 +62,7 @@ internal static class SqlBlob
             throw new FormatException("Binary conversion requires one argument.");
         }
 
-        return row => args[0](row) is { } value ? operation(value) : null;
+        return SqlProjectionReader<T>.Bind(row => args[0](row) is { } value ? operation(value) : null, name is "MD5" or "SHA256" ? "VARCHAR" : null);
     }
 
     /// <summary>Validates a binary operand.</summary>

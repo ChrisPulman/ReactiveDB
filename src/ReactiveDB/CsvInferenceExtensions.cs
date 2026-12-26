@@ -54,7 +54,7 @@ public static partial class CsvQueryExtensions
         var masked = Mask(sql);
         var auto = AutoSource.Match(masked);
         var binding = CsvReaderBinding.Parse(sql, auto.Success ? auto : Source.Match(masked));
-        var prefix = await Sample(reader, token).ConfigureAwait(false);
+        var prefix = await CsvAutoReplayReader.Sample(reader, token).ConfigureAwait(false);
         var options = DetectDialect(prefix, out _, binding);
         var schema = binding.Columns;
         var header = binding.Header;

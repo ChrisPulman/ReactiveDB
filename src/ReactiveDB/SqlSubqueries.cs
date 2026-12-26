@@ -75,6 +75,12 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         return null;
     }
 
+    /// <summary>Looks up a captured application table registration.</summary>
+    /// <param name="name">Registered function name.</param>
+    /// <returns>The captured registration, if present.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal ApplicationTableFunction? Table(string name) => bindings?.Tables.GetValueOrDefault(name);
+
     /// <summary>Registers a derived input that needs the current left row.</summary>
     /// <param name="name">Generated relation name.</param>
     /// <param name="correlation">Input references.</param>

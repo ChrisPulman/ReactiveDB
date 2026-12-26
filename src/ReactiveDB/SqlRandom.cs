@@ -40,5 +40,5 @@ internal static class SqlRandom
     /// <typeparam name="T">Row type.</typeparam>
     /// <param name="count">Argument count.</param>
     /// <returns>Generator, or null for an invalid arity.</returns>
-    internal static Func<T, object?>? Bind<T>(int count) => count == 0 ? static _ => new SqlSampleRandom(null).NextDouble() : null;
+    internal static Func<T, object?>? Bind<T>(int count) => count == 0 ? SqlProjectionReader<T>.Bind(static _ => new SqlSampleRandom(null).NextDouble(), "DOUBLE") : null;
 }

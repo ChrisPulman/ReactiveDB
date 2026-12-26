@@ -36,7 +36,7 @@ internal static class SqlCalendarLabels
     /// <exception cref="FormatException">The input is not a date or timestamp.</exception>
     internal static int DaysInMonth(object value)
     {
-        var date = value is DateTimeOffset instant ? DateOnly.FromDateTime(instant.UtcDateTime) : Date(value);
+        var date = Date(value);
         return DateTime.DaysInMonth(date.Year, date.Month);
     }
 
@@ -44,10 +44,11 @@ internal static class SqlCalendarLabels
     /// <param name="value">Input value.</param>
     /// <returns>Calendar date.</returns>
     /// <exception cref="FormatException">The input is not a date or timestamp.</exception>
-    private static DateOnly Date(object value) => value switch
+    private static DateOnly Date(object value) => SqlSessionZone.Civil(value) switch
     {
         DateOnly date => date,
-        DateTime instant => DateOnly.FromDateTime(instant),
+        DateTime local => DateOnly.FromDateTime(local),
+        DateTimeOffset instant => DateOnly.FromDateTime(instant.UtcDateTime),
         _ => throw new FormatException("Expected a date or timestamp."),
     };
 }

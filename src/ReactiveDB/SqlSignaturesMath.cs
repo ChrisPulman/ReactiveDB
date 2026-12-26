@@ -33,10 +33,32 @@ internal static class SqlSignaturesMath
         registry.Scalar("round trunc", Any, Value);
         registry.Scalar("round trunc round_even round_bankers roundbankers", Any, Value, "precision:INTEGER");
         registry.Scalar("even", Any, Value);
+        foreach (var type in new[] { "TINYINT", "SMALLINT", "UTINYINT", "USMALLINT", "UINTEGER", "UBIGINT", "HUGEINT", "UHUGEINT", "BIGNUM", "FLOAT" })
+        {
+            var result = UnaryResult("abs", type);
+            registry.Scalar("abs ceil ceiling floor", result, $"value:{type}");
+        }
+
+        foreach (var type in new[] { "UHUGEINT", "BIGNUM" })
+        {
+            registry.Scalar("isfinite isinf isnan signbit", "BOOLEAN", $"value:{type}");
+        }
+
         registry.Scalar("sign", "TINYINT", Value);
         registry.Scalar("add subtract multiply divide mod fdiv fmod", Any, Left, Right);
         registry.Scalar("factorial", Any, Value);
         registry.Scalar("binom", Any, "n:ANY", "k:ANY");
         registry.Scalar("gcd greatest_common_divisor lcm least_common_multiple", Any, Left, Right);
     }
+
+    /// <summary>Matches the numeric carriers of absolute value and directional rounding.</summary>
+    /// <param name="name">Function name.</param>
+    /// <param name="type">Argument type.</param>
+    /// <returns>Catalog return type.</returns>
+    internal static string UnaryResult(string name, string type) => type switch
+    {
+        "TINYINT" or "SMALLINT" or "UTINYINT" or "USMALLINT" or "UINTEGER" => Floating,
+        "INTEGER" when name != "abs" => Floating,
+        _ => type,
+    };
 }

@@ -7,6 +7,46 @@ namespace ReactiveDB.Tests;
 /// <summary>Compares SQL catalog metadata with the binders that own public names.</summary>
 public sealed class SqlFunctionCatalogTests
 {
+    /// <summary>Return Column.</summary>
+    private const string ReturnColumn = "return_type";
+
+    /// <summary>Checks numeric catalog entries against bound null operands.</summary>
+    /// <param name="function">Scalar function.</param>
+    /// <param name="type">Input declaration.</param>
+    /// <param name="expected">Expected result.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("abs", "UBIGINT", "UBIGINT")]
+    [Arguments("ceil", "INTEGER", "DOUBLE")]
+    [Arguments("ceiling", "SMALLINT", "DOUBLE")]
+    [Arguments("floor", "FLOAT", "FLOAT")]
+    [Arguments("signbit", "BIGNUM", "BOOLEAN")]
+    [Arguments("isfinite", "UHUGEINT", "BOOLEAN")]
+    [Arguments("bit_count", "HUGEINT", "SMALLINT")]
+    public async Task NumericOverloads(string function, string type, string expected)
+    {
+        var snapshot = new Database().Current;
+        var token = CancellationToken.None;
+        var rows = await snapshot.QuerySql($"SELECT parameter_types, return_type FROM reactivedb_functions() WHERE function_name = '{function}'", token).ToArrayAsync();
+        var found = false;
+        foreach (var row in rows)
+        {
+            if (((IReadOnlyList<string>)row["parameter_types"]!)[0] != type)
+            {
+                continue;
+            }
+
+            await Assert.That(found).IsFalse();
+            await Assert.That(row[ReturnColumn]).IsEqualTo(expected);
+            found = true;
+        }
+
+        await Assert.That(found).IsTrue();
+        var result = await snapshot.QuerySql($"SELECT typeof({function}(NULL::{type})) AS kind", token).SingleAsync();
+        await Assert.That(result["kind"]).IsEqualTo(expected);
+        await Assert.That(async () => await snapshot.QuerySql($"SELECT {function}()", token).ToArrayAsync()).Throws<FormatException>();
+    }
+
     /// <summary>Checks each live dispatch entry and every published built-in signature.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -28,7 +68,7 @@ public sealed class SqlFunctionCatalogTests
             await CheckSignature(row, name);
             if (kind == scalar && SqlSpatialDeclaration.Functions.TryGetValue(name.ToUpperInvariant(), out var spatialType))
             {
-                await Assert.That(row["return_type"]).IsEqualTo(spatialType).Because(name);
+                await Assert.That(row[ReturnColumn]).IsEqualTo(spatialType).Because(name);
             }
         }
 
@@ -141,7 +181,7 @@ public sealed class SqlFunctionCatalogTests
             await Assert.That(string.IsNullOrWhiteSpace(type)).IsFalse().Because(name);
         }
 
-        await Assert.That(string.IsNullOrWhiteSpace(row["return_type"] as string)).IsFalse().Because(name);
+        await Assert.That(string.IsNullOrWhiteSpace(row[ReturnColumn] as string)).IsFalse().Because(name);
         await Assert.That(row["stability"] is "IMMUTABLE" or "STABLE" or "VOLATILE").IsTrue().Because(name);
         await Assert.That(row["varargs"] is null or string { Length: > 0 }).IsTrue().Because(name);
         await Assert.That(row["has_side_effects"] is bool).IsTrue().Because(name);

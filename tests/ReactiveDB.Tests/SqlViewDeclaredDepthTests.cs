@@ -72,7 +72,6 @@ public sealed class SqlViewDeclaredDepthTests
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments("SELECT * FROM range(1)")]
-    [Arguments("SELECT * FROM base_rows a JOIN base_rows b ON a.value = b.value")]
     public async Task UnsupportedSourcesSkipResolution(string definition)
     {
         var view = new SqlView(definition, [ColumnName]);

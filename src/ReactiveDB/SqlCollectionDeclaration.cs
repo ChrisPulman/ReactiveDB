@@ -9,6 +9,9 @@ namespace ReactiveDB;
 /// <summary>Derives collection result types from bound operands without reading a row.</summary>
 internal static class SqlCollectionDeclaration
 {
+    /// <summary>Signed integer declaration.</summary>
+    private const string IntegerType = "INTEGER";
+
     /// <summary>Unary results that retain a fixed declaration inside and outside collection lambdas.</summary>
     private static readonly FrozenDictionary<string, string> Unary = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -62,9 +65,22 @@ internal static class SqlCollectionDeclaration
     internal static string? UnaryType<T>(string name, Func<T, object?> read)
     {
         var fixedType = UnaryType(name);
-        return fixedType is not null || name is not ("ABS" or "CEIL" or "CEILING" or "FLOOR" or "EVEN")
+        return fixedType is not null || (name != "ABS" && !IsDirectional(name))
             ? fixedType
             : PreservedType(name, SqlCast.ScalarDeclaration(read));
+    }
+
+    /// <summary>Preserves existing coercion rules while exposing additional result types to projections.</summary>
+    /// <typeparam name="T">Source row type.</typeparam>
+    /// <param name="name">Normalized function name.</param>
+    /// <param name="read">Operand reader.</param>
+    /// <param name="operation">Scalar kernel.</param>
+    /// <returns>Null-propagating scalar reader.</returns>
+    internal static Func<T, object?> BindUnary<T>(string name, Func<T, object?> read, Func<object, object> operation)
+    {
+        Func<T, object?> evaluate = row => read(row) is { } value ? operation(value) : null;
+        var type = UnaryType(name, read);
+        return type is null ? SqlProjectionReader<T>.Bind(evaluate, ProjectedType(name, read)) : SqlDeclaredReader<T>.Bind(evaluate, type);
     }
 
     /// <summary>Removes only the outer dimension, retaining nested element metadata.</summary>
@@ -102,12 +118,59 @@ internal static class SqlCollectionDeclaration
         return type[^suffixLength] == '[' ? type : string.Concat(type.AsSpan(0, type.LastIndexOf('[')), "[]");
     }
 
+    /// <summary>Resolves width-sensitive and fixed scalar projections.</summary>
+    /// <typeparam name="T">Source row.</typeparam>
+    /// <param name="name">Function name.</param>
+    /// <param name="read">Bound operand.</param>
+    /// <returns>The projected type where statically known.</returns>
+    private static string? ProjectedType<T>(string name, Func<T, object?> read) =>
+        name switch
+        {
+            _ when IsDirectional(name) => NumericType(name, SqlCast.ScalarDeclaration(read)),
+            "SIGN" => "TINYINT",
+            "UUID_EXTRACT_VERSION" => IntegerType,
+            "BIT_COUNT" => CountType(SqlCast.ScalarDeclaration(read)),
+            "ABS" when read.Target is not SqlLiteralReader<T> { Value: decimal } => NumericType(name, SqlCast.ScalarDeclaration(read)),
+            _ => null,
+        };
+
+    /// <summary>Recognizes operations that round to an integral value.</summary>
+    /// <param name="name">Normalized function name.</param>
+    /// <returns>Whether directional rounding applies.</returns>
+    private static bool IsDirectional(string name) => name is "CEIL" or "CEILING" or "FLOOR" or "EVEN";
+
+    /// <summary>Resolves numeric results outside the preserved domains.</summary>
+    /// <param name="name">Function name.</param>
+    /// <param name="type">Input declaration.</param>
+    /// <returns>The numeric result declaration.</returns>
+    private static string? NumericType(string name, string? type)
+    {
+        if (type == "UBIGINT" || SqlFinite.IsFloating(type))
+        {
+            return type;
+        }
+
+        return SqlIntegerMath.KnownInteger(type) ? "DOUBLE" : SqlPrecision.DecimalResult(type, name == "ABS");
+    }
+
+    /// <summary>Resolves the population count carrier.</summary>
+    /// <param name="type">Operand declaration.</param>
+    /// <returns>Count declaration.</returns>
+    private static string? CountType(string? type) =>
+        type switch
+        {
+            "BIT" => "BIGINT",
+            "HUGEINT" or "UHUGEINT" => "SMALLINT",
+            "BIGNUM" => IntegerType,
+            var input => SqlIntegerMath.KnownInteger(input) ? "TINYINT" : null,
+        };
+
     /// <summary>Returns the declaration when the operation preserves the numeric carrier.</summary>
     /// <param name="name">Normalized operation.</param>
     /// <param name="type">Declared input.</param>
     /// <returns>Preserved declaration if known.</returns>
     private static string? PreservedType(string name, string? type) =>
-        type is "UHUGEINT" or "BIGNUM" or "BIGINT" or "HUGEINT" || (name == "ABS" ? type == "INTEGER" : type == "UBIGINT")
+        type is "UHUGEINT" or "BIGNUM" or "BIGINT" or "HUGEINT" || (name == "ABS" ? type == IntegerType : type == "UBIGINT")
             || ((name is "ABS" or "EVEN") && SqlFinite.IsFloating(type))
             ? type
             : null;

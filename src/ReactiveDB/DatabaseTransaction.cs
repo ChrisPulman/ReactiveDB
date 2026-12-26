@@ -220,7 +220,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
             if (!command.Groups[Optional].Success || Contains(name))
             {
                 RequireTable(name);
-                Drop(name);
+                DropRelation(name, command.Groups["cascade"].Success, cancellationToken);
             }
 
             return new(0L);
@@ -394,9 +394,13 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
             }
 
             _writes.Add(destination.Value, current);
+            Drop(name);
+        }
+        else
+        {
+            DropRelation(name, groups["cascade"].Success, token);
         }
 
-        Drop(name);
         return 0L;
     }
 

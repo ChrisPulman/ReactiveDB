@@ -19,23 +19,31 @@ public sealed class SqlNativeSettingsTests
     public async Task Defaults()
     {
         const string integer = "INTEGER";
+        const string varchar = "VARCHAR";
         const int bytes = 268_435_456;
         const int iterations = 1_000_000;
         const int rows = 10_000_000;
         await GroupingAssertions.CheckAsync(
             "SELECT name, value, input_type, scope, default_value FROM reactivedb_settings() ORDER BY name",
             [
+                ["TimeZone", "UTC", varchar, Scope, "UTC"],
                 ["bignum_max_digits", DefaultDigits, integer, Scope, DefaultDigits],
                 ["buffer_max_rows", int.MaxValue, integer, Scope, int.MaxValue],
+                ["query_memory_bytes", long.MaxValue, "BIGINT", Scope, long.MaxValue],
+                ["query_spill_bytes", 1L << 30, "BIGINT", Scope, 1L << 30],
+                ["query_spill_directory", Path.GetTempPath(), varchar, Scope, Path.GetTempPath()],
                 ["recursive_max_bytes", bytes, integer, Scope, bytes],
                 ["recursive_max_iterations", iterations, integer, Scope, iterations],
                 ["recursive_max_rows", rows, integer, Scope, rows],
-                ["schema", "main", "VARCHAR", Scope, "main"],
-                ["search_path", "main", "VARCHAR", Scope, "main"],
+                ["schema", "main", varchar, Scope, "main"],
+                ["search_path", "main", varchar, Scope, "main"],
             ]);
         await GroupingAssertions.CheckAsync(
             "SELECT current_setting('schema'), current_setting('SEARCH_PATH'), current_setting('BIGNUM_MAX_DIGITS'), current_setting(NULL)",
             [["main", "main", DefaultDigits, null]]);
+        await GroupingAssertions.CheckAsync(
+            "SELECT current_setting('recursive_max_bytes'), current_setting('recursive_max_iterations')",
+            [[bytes, iterations]]);
     }
 
     /// <summary>Rejects missing and extra setting names.</summary>
@@ -53,6 +61,11 @@ public sealed class SqlNativeSettingsTests
     [Test]
     [Arguments("bignum_max_digitx")]
     [Arguments("buffer_max_rowx")]
+    [Arguments("query_memory_bytex")]
+    [Arguments("query_spill_bytex")]
+    [Arguments("query_spill_directorx")]
+    [Arguments("xignum_max_digits")]
+    [Arguments("xuery_memory_bytes")]
     [Arguments("recursive_max_bytex")]
     [Arguments("recursive_max_iterationx")]
     [Arguments("recursive_max_rowx")]

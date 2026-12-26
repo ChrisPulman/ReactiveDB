@@ -81,18 +81,27 @@ public sealed class CsvOptions
     /// <summary>Gets the escape character used inside quoted fields.</summary>
     public char Escape { get; }
 
+    /// <summary>Gets the character that starts a comment outside quoted fields, or null when comments are data.</summary>
+    internal char? Comment { get; private init; }
+
     /// <summary>Validates SQL syntax using the same dialect rules as the managed API.</summary>
     /// <param name="delimiter">Field separator.</param>
     /// <param name="quote">Quoting character.</param>
     /// <param name="nullString">Unquoted null marker.</param>
     /// <param name="escape">Escape inside quoted fields.</param>
+    /// <param name="comment">Optional character that starts a comment.</param>
     /// <returns>Validated SQL options.</returns>
     /// <exception cref="FormatException">Conflicting dialect options.</exception>
-    internal static CsvOptions FromSql(char delimiter, char quote, string nullString, char escape)
+    internal static CsvOptions FromSql(char delimiter, char quote, string nullString, char escape, char? comment = null)
     {
+        if (comment is { } mark && (Invalid(mark, delimiter) || mark == quote || mark == escape || nullString.Contains(mark)))
+        {
+            throw new FormatException("The CSV comment character conflicts with the delimiter, quote, escape or null marker.");
+        }
+
         try
         {
-            return new(delimiter, quote, nullString, escape);
+            return new(delimiter, quote, nullString, escape) { Comment = comment };
         }
         catch (ArgumentException error)
         {

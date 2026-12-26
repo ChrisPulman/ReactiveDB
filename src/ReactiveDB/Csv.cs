@@ -202,7 +202,7 @@ public static class Csv
 
     /// <summary>Maintains quoting and line state across input buffers.</summary>
     /// <param name="options">CSV dialect.</param>
-    private sealed class Parser(CsvOptions options)
+    internal sealed class Parser(CsvOptions options)
     {
         /// <summary>Columns in the unfinished record.</summary>
         private readonly List<string?> _fields = [];
@@ -222,13 +222,19 @@ public static class Csv
         /// <summary>Whether the previous line ending may continue with LF.</summary>
         private bool _afterReturn;
 
+        /// <summary>Whether the rest of the line is a comment.</summary>
+        private bool _commented;
+
         /// <summary>One-based record number for malformed input diagnostics.</summary>
         private long _record = 1;
+
+        /// <summary>Gets the number of completed fields that were quoted.</summary>
+        internal int QuotedFields { get; private set; }
 
         /// <summary>Consumes one character.</summary>
         /// <param name="character">Next input.</param>
         /// <returns>A complete record or null.</returns>
-        public string?[]? Push(char character)
+        internal string?[]? Push(char character)
         {
             if (_afterReturn)
             {
@@ -274,7 +280,7 @@ public static class Csv
         /// <summary>Checks field termination at end of input.</summary>
         /// <returns>The last record if the stream ended between line terminators.</returns>
         /// <exception cref="FormatException">An open quoted field reached the end of input.</exception>
-        public string?[]? Finish()
+        internal string?[]? Finish()
         {
             if (_quoted)
             {
@@ -290,6 +296,11 @@ public static class Csv
         /// <exception cref="FormatException">Unexpected text or quote in a field.</exception>
         private string?[]? Outside(char character)
         {
+            if (_commented)
+            {
+                return character is '\r' or '\n' ? EndComment(character) : null;
+            }
+
             switch (character)
             {
                 case var delimiter when delimiter == options.Delimiter:
@@ -325,6 +336,12 @@ public static class Csv
                         break;
                 }
 
+                case var comment when comment == options.Comment:
+                {
+                        BeginComment();
+                        break;
+                }
+
                 default:
                 {
                         if (_closed)
@@ -340,6 +357,26 @@ public static class Csv
             return null;
         }
 
+        /// <summary>Starts a comment, discarding indentation when nothing else precedes it on the line.</summary>
+        private void BeginComment()
+        {
+            _commented = true;
+            if (_fields.Count == 0 && !_closed && string.IsNullOrWhiteSpace(_text.ToString()))
+            {
+                _ = _text.Clear();
+            }
+        }
+
+        /// <summary>Ends a comment at its line terminator.</summary>
+        /// <param name="terminator">CR or LF.</param>
+        /// <returns>The record before the comment, or null when the line holds only a comment.</returns>
+        private string?[]? EndComment(char terminator)
+        {
+            _commented = false;
+            _afterReturn = terminator == '\r';
+            return Finish();
+        }
+
         /// <summary>Identifies the logical record and field containing malformed data.</summary>
         /// <param name="reason">Description of the invalid quoting.</param>
         /// <returns>A format exception with one-based record and field numbers.</returns>
@@ -350,6 +387,7 @@ public static class Csv
         private void Field()
         {
             var text = _text.ToString();
+            QuotedFields += _closed ? 1 : 0;
             _fields.Add(!_closed && text.Equals(options.NullString, StringComparison.Ordinal) ? null : text);
             _ = _text.Clear();
             _closed = false;

@@ -30,15 +30,15 @@ internal static class SqlTemporal
     /// <summary>Extracts a time of day.</summary>
     /// <param name="value">Input scalar.</param>
     /// <returns>Time of day or null.</returns>
-    internal static object? Time(object value) => value switch
+    internal static object? Time(object value) => SqlSessionZone.Civil(value) switch
     {
-        SqlEndOfDay => value,
+        SqlEndOfDay boundary => boundary,
         TimeOnly time => MicroClock(time.Ticks),
         TimeWithOffset clock => clock.LocalMicroseconds == TimeSpan.MicrosecondsPerDay ? default(SqlEndOfDay) : new TimeOnly(clock.LocalMicroseconds * TimeSpan.TicksPerMicrosecond),
-        string boundary when boundary.Trim() == "24:00:00" => default(SqlEndOfDay),
+        string text when text.Trim() == "24:00:00" => default(SqlEndOfDay),
         DateTime instant => MicroClock(TimeOnly.FromDateTime(instant).Ticks),
         DateTimeOffset instant => MicroClock(TimeOnly.FromDateTime(instant.UtcDateTime).Ticks),
-        SqlExtendedTemporal { Unit: not SqlTemporalUnit.Date, IsInfinite: false } or NanosecondTimestamp => ExtendedClock(value),
+        (SqlExtendedTemporal { Unit: not SqlTemporalUnit.Date, IsInfinite: false } or NanosecondTimestamp) and var clock => ExtendedClock(clock),
         string text when TimeOnly.TryParseExact(text.Trim(), Times, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) => parsed,
         _ => null,
     };
@@ -49,10 +49,15 @@ internal static class SqlTemporal
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static object? Timestamp(object value) => SqlTemporalParse.Convert(value, SqlTemporalUnit.Microsecond);
 
-    /// <summary>Formats dates, times and timestamps in invariant SQL notation.</summary>
+    /// <summary>Formats dates, times and timestamps in invariant SQL notation, showing instants in the session time zone.</summary>
     /// <param name="value">Input scalar.</param>
     /// <returns>Formatted text.</returns>
-    internal static string? Format(object value) => value switch
+    internal static string? Format(object value) => SqlSessionZone.For(value) is { } zone ? zone.Format(value) : Canonical(value);
+
+    /// <summary>Formats values for storage, where instants always use UTC.</summary>
+    /// <param name="value">Input scalar.</param>
+    /// <returns>Formatted text.</returns>
+    internal static string? Canonical(object value) => value switch
     {
         SqlEndOfDay boundary => boundary.ToString(),
         TimeWithOffset clock => clock.ToString(),
@@ -61,8 +66,8 @@ internal static class SqlTemporal
         DateTime instant => instant.ToString(Combined, CultureInfo.InvariantCulture),
         DateTimeOffset instant => instant.ToUniversalTime().ToString($"{Combined}zzz", CultureInfo.InvariantCulture),
         SqlExtendedTemporal temporal => temporal.ToString(),
-        NanosecondTimestamp temporal when SqlTemporalParse.Convert(temporal, SqlTemporalUnit.Nanosecond) is SqlExtendedTemporal exact =>
-            exact.ToString() + (temporal.IsAdjustedToUtc ? "+00:00" : string.Empty),
+        NanosecondTimestamp { NanosecondsSinceUnixEpoch: var nanos } temporal when nanos > long.MinValue && nanos < long.MaxValue =>
+            new SqlExtendedTemporal((long)nanos, SqlTemporalUnit.Nanosecond) + (temporal.IsAdjustedToUtc ? "+00:00" : string.Empty),
         _ => SqlMath.Text(value),
     };
 

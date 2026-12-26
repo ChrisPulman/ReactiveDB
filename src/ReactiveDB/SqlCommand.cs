@@ -31,11 +31,14 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
         + @"|DELETE\s+FROM\s+(?:" + Destination + @"(?:\s+USING\s+(?<using>" + Expression + @"+?)|\s+WHERE\s+(?<filter>" + Expression + "+?))"
         + @"|(?<table>\w+)(?:\s+AS\s+(?<alias>\w+))?))";
 
+    /// <summary>Shared table and view removal options.</summary>
+    private const string DropTarget = @"\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+)(?:\s+(?:(?<cascade>CASCADE)|RESTRICT))?";
+
     /// <summary>Read-only catalog definitions with optional column lists.</summary>
     private const string ViewStatement =
         @"(?<create>CREATE)\s+(?:OR\s+(?<replace>REPLACE)\s+)?(?<view>VIEW)\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?<table>\w+)"
         + @"(?:\s*\(\s*(?<labels>\w+(?:\s*,\s*\w+)*)\s*\))?\s+AS\s+(?<query>" + Expression + "+)"
-        + @"|(?<drop>DROP)\s+(?<view>VIEW)\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+)"
+        + @"|(?<drop>DROP)\s+(?<view>VIEW)" + DropTarget
         + @"|ALTER\s+(?<view>VIEW)\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+)\s+RENAME\s+TO\s+(?<destination>\w+)";
 
     /// <summary>Named integer counters.</summary>
@@ -55,7 +58,7 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     /// <summary>Single-statement write grammar shared by in-memory and durable transactions.</summary>
     private static readonly Regex Statement = new(
         @"\A\s*(?:(?<mutation>" + Mutation + ")|" + IndexStatement + "|" + Alteration + "|" + ViewStatement + "|" + SequenceStatement
-        + @"|TRUNCATE(?:\s+TABLE)?\s+(?<table>\w+)|(?<drop>DROP)\s+TABLE\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+))\s*;?\s*\z",
+        + @"|TRUNCATE(?:\s+TABLE)?\s+(?<table>\w+)|(?<drop>DROP)\s+TABLE" + DropTarget + @")\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 

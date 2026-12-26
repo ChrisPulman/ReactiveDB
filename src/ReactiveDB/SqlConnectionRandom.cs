@@ -23,7 +23,7 @@ internal sealed class SqlConnectionRandom
     internal SqlSession Session => Volatile.Read(ref _session) ?? LazyInitializer.EnsureInitialized(ref _session, CreateSession);
 
     /// <summary>Gets the statement limits without creating session settings.</summary>
-    internal SqlStatementLimits? Limits => Volatile.Read(ref _session)?.Limits;
+    internal SqlStatementLimits? Limits => Volatile.Read(ref _session)?.Limits?.Begin();
 
     /// <summary>Gets the connection's search path without creating settings.</summary>
     internal string[] SearchPath => SqlSession.PathOf(Volatile.Read(ref _session));

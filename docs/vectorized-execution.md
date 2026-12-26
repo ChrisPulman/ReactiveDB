@@ -59,7 +59,7 @@ The "SQL lowering" column says whether the SQL engine actually routes queries to
 | Group keys | Typed tuple hashing and per-group reduction slots | Row engine | Mixed nullable direct integer, DOUBLE, Boolean, VARCHAR, TEXT, DATE and unzoned TIMESTAMP keys, plus supported computed integer/DOUBLE terms | `SqlVectorizedV1Tests`, `SqlVectorizedEquivalenceTests`, `SqlTemporalReductionTests` | `SqlVectorizedKeyCancellationTests` | `SqlGroupKeyBenchmarks` |
 | Aggregate: all other functions, other `DISTINCT`, unsupported `FILTER` predicates, ordered aggregates, grouping sets, unsupported grouping keys | None | Row engine (`SqlAggregate`, `SqlSum`, `SqlGrouping`) | n/a | Row engine suites | Row engine suites | n/a |
 | Join (hash, nested loop, lateral, ASOF, positional, outer) | None | Row engine (`JoinExtensions`, `SqlJoinChain`, `SqlAsOfJoin`) | n/a | `JoinTests`, `JoinOuterTests`, `SqlJoinChainTests` | `JoinCancellationTests` | `JoinBenchmarks` |
-| Direct-column ordering | Stable bounded heap or in-memory sort fed by typed scan batches | Row engine | Mixed integer, DOUBLE, Boolean, binary text, DATE and unzoned TIMESTAMP keys with independent directions and null placement | `SqlVectorizedV1Tests`, `SqlVectorizedFullSortTests`, `SqlTemporalOrderingTests` | `SqlVectorizedSortCancellationTests` | `SqlVectorizedTopOrderBenchmarks`, `SqlVectorizedTelemetryBenchmarks` |
+| Direct-column ordering | Stable bounded heap or in-memory sort fed by typed scan batches. With a finite query byte budget, full sorts use an external merge in the row engine | Row engine | Mixed integer, DOUBLE, Boolean, binary text, DATE and unzoned TIMESTAMP keys with independent directions and null placement | `SqlVectorizedV1Tests`, `SqlVectorizedFullSortTests`, `SqlTemporalOrderingTests` | `SqlVectorizedSortCancellationTests` | `SqlVectorizedTopOrderBenchmarks`, `SqlVectorizedTelemetryBenchmarks` |
 | Other sort and top-N | None | Row engine (`SqlOrder`, `SqlTopK`, `SqlGroupTopN`, bounded heap in `SqlExtensions`) | n/a | `SortKeyTests`, `GroupedTopNTests` | `GroupedTopNTests` | `OrderBenchmarks`, `GroupedTopNBenchmarks` |
 | Limit / offset / fetch | Bounded direct scan pages, ordered heaps or sort followed by paging | Row engine (`OffsetExtensions`, `SqlOffsetParts`) | Batches when the underlying scan and order bind. Percent and tie semantics depend on the page shape below | `SqlVectorizedV1Tests`, `SqlVectorizedPercentOrderTests`, `SqlVectorizedTiesTests` | `PercentLimitTests` | `PercentLimitBenchmarks`, `FetchTiesBenchmarks` |
 | DISTINCT and DISTINCT ON | Typed sets before projection or ordered peer selection | Row engine | Eligible unordered and ordered direct-table shapes with integral, DOUBLE, Boolean, binary text or temporal distinct keys. Ordered shapes also require eligible sort terms | `SqlIntegerDistinctIntegrationTests`, `SqlIntegerDistinctPageTests`, `SqlTemporalOrderingTests` | `IntegerSetDistinctCancellationTests` | `IntegerSetDistinctSqlBenchmarks`, `DistinctOnBenchmarks` |
@@ -88,7 +88,7 @@ Every operator checks the token before each batch, and inside a batch before eve
 - A canceled consumer token linked through `GetAsyncEnumerator` throws.
 - Early disposal releases the source without draining it.
 
-Spill-merge cancellation remains open in V2.
+`SqlExternalSortTests` and `SqlExternalSortMergeTests` cover cancellation while sorted runs are written and merged.
 
 ## Allocation
 
@@ -178,7 +178,7 @@ one lane at a time. DOUBLE division uses SIMD when available in vector mode.
 The validity bitmap tracks nulls and a separate error bitmap defers overflow
 until a selected row or an ordering comparison needs that result.
 
-A bounded, non-percent `LIMIT` or `FETCH` without `WITH TIES` uses a heap when `limit + offset` is less than `int.MaxValue`. EXPLAIN reports `top n`. Unbounded ordering, `WITH TIES`, and bounds where `limit + offset` is at least `int.MaxValue` use an in-memory sort, reported as `sort`. Ordered percentages strictly between 0% and 100% sort in memory before applying the percentage. A 0% limit exits without scanning and 100% uses the unbounded path. The full sort retains rows in memory and can therefore grow with the input.
+A bounded, non-percent `LIMIT` or `FETCH` without `WITH TIES` uses a heap when `limit + offset` is less than `int.MaxValue`. EXPLAIN reports `top n`. Unbounded ordering, `WITH TIES`, and bounds where `limit + offset` is at least `int.MaxValue` use an in-memory sort, reported as `sort`. Ordered percentages strictly between 0% and 100% sort in memory before applying the percentage. A 0% limit exits without scanning and 100% uses the unbounded path. The full sort retains rows in memory and can therefore grow with the input. A finite `query_memory_bytes` makes a full `ORDER BY` or `WITH TIES` use a stable external merge instead, reported as `spill-capable`.
 
 ### DOUBLE semantics
 
@@ -205,11 +205,12 @@ Read the `explain_value` for `explain_key = 'vectorized'`. The binder emits stag
 
 For example, `scan, filter, aggregate filter, computed input, grouped aggregate` identifies an eligible grouped query with a statement filter, an aggregate-local filter and computed inputs. `EXPLAIN ANALYZE` adds `vectorized_batches` for a lowered plan, including `0` for empty input. The counter counts non-empty physical batches, including batches whose filter selects no rows.
 
-### V1 differential evidence
+### Differential evidence
 
 | Criterion | Tests and observable results |
 | --- | --- |
 | OPTIMIZER-07 | `VectorRepresentationTests` checks the SQL row reference and scalar/vector kernels at capacities 1, 2 and 2048 across flat, constant and dictionary encodings. It checks NULL validity, filtering, repeated physical indices and invalid representations. |
+| OPTIMIZER-11 and 13 | `SqlExternalSortTests` sorts 100,000 rows under a 256 KiB budget and checks spill diagnostics, statement and consumer cancellation, and that reservations and files reach zero after disposal, quota failure and corrupt spill data. |
 | OPTIMIZER-15 | `SqlVectorizedV1Tests.NullableTuplesKeepCountsAndDistinctValues` asserts the specification's four typed groups and the empty result. `MixedGroupReductionsRetainTheFilteredTail` uses BIGINT, VARCHAR and INTEGER keys with a repeated key term and selects one row from each of two full batches and a one-row tail. `SqlVectorizedGroupPairsTests`, `SqlVectorizedWideKeysTests`, `SqlVectorizedMixedKeysTests` and `SqlVectorizedEmptyKeysTests` cover reordered, wider and all-null keys and an empty selection. |
 | OPTIMIZER-16 | `SqlVectorizedV1Tests` compares mixed-key integral, text and DOUBLE reductions, duplicate and NULL inputs, NaN, both infinities, decimal accumulation overflow and finite inputs outside decimal range. The error fixture checks that an aggregate-local filter excludes the failing value while `COUNT(d)` still counts it. `SqlVectorizedEquivalenceTests` binds supported computed and DOUBLE keys, and checks that collated and grouping-set keys, `SUM(DISTINCT ...)` and `MEDIAN` report `none`. `SqlVectorizedExecutionTests` and `SqlVectorizedDoubleCancellationTests` cover cancellation. |
 | OPTIMIZER-17 | `SqlVectorizedV1Tests.MixedOrderKeepsCrossBatchPeers` checks typed results, stable peers and full-tuple ties for mixed INTEGER, BIGINT, DOUBLE, VARCHAR and TEXT terms with explicit direction and null placement. It checks the `int.MaxValue` boundary, percentage pages and zero source reads at 0%. `MixedOrderWithCollationFallsBack` checks the row plan on the same fixture. `SqlVectorizedTiesTests`, `SqlVectorizedFullSortTests`, `SqlVectorizedPercentOrderTests` and `SqlVectorizedSortFallbackTests` exercise empty input, additional page shapes and unsupported sort terms. |

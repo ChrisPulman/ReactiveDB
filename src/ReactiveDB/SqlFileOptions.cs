@@ -15,7 +15,7 @@ namespace ReactiveDB;
 /// <param name="Header">Whether CSV input has a header.</param>
 /// <param name="AllVarchar">Whether CSV columns use text types.</param>
 /// <param name="Delimiter">CSV field delimiter.</param>
-internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool HivePartitioning, bool UnionByName, bool Header, bool AllVarchar, char Delimiter)
+internal sealed partial record SqlFileOptions(string[] Paths, string? Filename, bool HivePartitioning, bool UnionByName, bool Header, bool AllVarchar, char Delimiter)
 {
     /// <summary>Default bounded CSV sample row count.</summary>
     private const int DefaultSampleSize = 256;
@@ -107,7 +107,7 @@ internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool Hiv
             result = Apply(result, key, parts[index][(assignment + 1)..].Trim());
         }
 
-        return result;
+        return Complete(result, seen);
     }
 
     /// <summary>Reads one literal path or a nonempty list of literal paths.</summary>
@@ -189,7 +189,7 @@ internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool Hiv
         "NULL_PADDING" => options with { NullPadding = Boolean(value), HasCsvOptions = true },
         "IGNORE_ERRORS" => options with { IgnoreErrors = Boolean(value), HasCsvOptions = true },
         "REJECTS_LIMIT" => options with { RejectsLimit = Integer(value, 0, long.MaxValue), HasCsvOptions = true },
-        _ => throw new FormatException("Unknown file reader option."),
+        _ => ApplySchema(options, key, value),
     };
 
     /// <summary>Reads a strictly integral, unquoted invariant option.</summary>

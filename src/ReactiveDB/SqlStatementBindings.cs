@@ -134,6 +134,22 @@ internal sealed partial class SqlStatementBindings
         return service._spatial ? BindSpatial(name, args) : null;
     }
 
+    /// <summary>Checks for registered calls still awaiting lateral binding after literal scans were captured.</summary>
+    /// <param name="sql">Rewritten SQL.</param>
+    /// <returns>Whether a table registration is still needed.</returns>
+    internal bool CallsTable(string sql)
+    {
+        for (var match = Calls.Match(sql); match.Success; match = match.NextMatch())
+        {
+            if (Tables.ContainsKey(match.Groups["function"].Value))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Checks whether ordering must retain the generated projection.</summary>
     /// <param name="expression">Unbound projection expression.</param>
     /// <returns>Whether a registered volatile function is present.</returns>
@@ -171,7 +187,7 @@ internal sealed partial class SqlStatementBindings
     internal SqlStatementBindings? For(string sql) =>
         Search is not null
         || (_spatial && sql.Contains(SpatialPrefix, StringComparison.OrdinalIgnoreCase))
-        || (!_functions.IsEmpty && sql.Contains(ApplicationPrefix, StringComparison.OrdinalIgnoreCase))
+        || ((!_functions.IsEmpty || !Tables.IsEmpty) && sql.Contains(ApplicationPrefix, StringComparison.OrdinalIgnoreCase))
             ? this
             : null;
 

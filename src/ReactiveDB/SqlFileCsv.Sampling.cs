@@ -10,7 +10,7 @@ internal static partial class SqlFileCsv
     /// <summary>Infers declarations from accepted records at the current parser position.</summary>
     /// <param name="cursor">Parser positioned on the first record after skipped rows.</param>
     /// <param name="first">Current record, used as data when there is no header.</param>
-    /// <param name="width">Expected field count.</param>
+    /// <param name="sample">Inference state for the expected columns.</param>
     /// <param name="options">CSV sampling and width policies.</param>
     /// <param name="prefix">Optional bounded prefix retained for replay.</param>
     /// <param name="token">Inference cancellation.</param>
@@ -20,18 +20,16 @@ internal static partial class SqlFileCsv
     private static async ValueTask<string?[]> InferStreamAsync(
         IAsyncEnumerator<string?[]> cursor,
         string?[] first,
-        int width,
+        TypeSample sample,
         SqlFileOptions options,
         List<string?[]>? prefix,
         CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var types = new string?[width];
-        var wide = new bool[width];
         var accepted = 0L;
         if (!options.Header)
         {
-            accepted += Observe(first, width, options, types, wide);
+            accepted += sample.Observe(first);
         }
 
         while (options.SampleSize < 0 || accepted < options.SampleSize)
@@ -44,43 +42,123 @@ internal static partial class SqlFileCsv
 
             token.ThrowIfCancellationRequested();
             prefix?.Add(cursor.Current);
-            accepted += Observe(cursor.Current, width, options, types, wide);
+            accepted += sample.Observe(cursor.Current);
         }
 
-        for (var index = 0; index < width; index++)
-        {
-            types[index] ??= Varchar;
-        }
-
-        return types;
+        return sample.Resolve();
     }
 
-    /// <summary>Normalizes and adds one accepted row to per-column inference state.</summary>
-    /// <param name="source">Unnormalized record.</param>
-    /// <param name="width">Expected field count.</param>
-    /// <param name="options">CSV width and inference policies.</param>
-    /// <param name="types">Accumulated column types.</param>
-    /// <param name="wide">Columns containing integers unsafe to represent as doubles.</param>
-    /// <returns>One for an accepted row, or zero when skipped.</returns>
-    private static int Observe(string?[] source, int width, SqlFileOptions options, string?[] types, bool[] wide)
-    {
-        var row = Normalize(source, width, options);
-        if (row is null)
-        {
-            return 0;
-        }
+    /// <summary>Finds the columns that keep the null marker as text.</summary>
+    /// <param name="names">Column names.</param>
+    /// <param name="options">CSV null rules.</param>
+    /// <returns>One flag for each column.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static bool[] Forced(string[] names, SqlFileOptions options) =>
+        Array.ConvertAll(names, name => options.ForceNotNull.Contains(name, StringComparer.OrdinalIgnoreCase));
 
-        for (var index = 0; index < width; index++)
+    /// <summary>Eliminates column types that a sampled record contradicts.</summary>
+    /// <param name="options">CSV width and inference policies.</param>
+    /// <param name="forced">Columns that keep the null marker as text.</param>
+    private sealed class TypeSample(SqlFileOptions options, bool[] forced)
+    {
+        /// <summary>Inference state by column.</summary>
+        private readonly Candidate[] _columns = CreateColumns(options, forced.Length);
+
+        /// <summary>Normalizes and adds one accepted row.</summary>
+        /// <param name="source">Unnormalized record.</param>
+        /// <returns>One for an accepted row, or zero when skipped.</returns>
+        internal int Observe(string?[] source)
         {
-            if (row[index] is not { } text)
+            var row = Normalize(source, _columns.Length, options);
+            if (row is null)
             {
-                continue;
+                return 0;
             }
 
-            var type = Merge(types[index], Kind(text, ref wide[index]));
-            types[index] = type == Double && wide[index] ? Varchar : type;
+            for (var index = 0; index < row.Length; index++)
+            {
+                // Padding adds missing fields, which stay null even in a column that keeps its null markers.
+                var marker = forced[index] && index < source.Length ? options.NullString : null;
+                if ((row[index] ?? marker) is { } text)
+                {
+                    _columns[index].Add(text);
+                }
+            }
+
+            return 1;
         }
 
-        return 1;
+        /// <summary>Selects the type of every column.</summary>
+        /// <returns>Inferred declarations.</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal string?[] Resolve() => Array.ConvertAll(_columns, static column => column.Select());
+
+        /// <summary>Starts each column with every configured layout.</summary>
+        /// <param name="options">Configured layouts.</param>
+        /// <param name="width">Number of columns.</param>
+        /// <returns>Initial state.</returns>
+        private static Candidate[] CreateColumns(SqlFileOptions options, int width)
+        {
+            var columns = new Candidate[width];
+            for (var index = 0; index < width; index++)
+            {
+                columns[index] = new(options.DateFormat, options.TimestampFormat, options.TimestampFormat is not null);
+            }
+
+            return columns;
+        }
+    }
+
+    /// <summary>Remaining types of one sampled column.</summary>
+    /// <param name="dates">Configured date layout.</param>
+    /// <param name="timestamps">Configured timestamp layout.</param>
+    /// <param name="replacesDefault">Whether the default timestamp layouts are off.</param>
+    private sealed class Candidate(SqlDateLayout? dates, SqlDateLayout? timestamps, bool replacesDefault)
+    {
+        /// <summary>Common type of the default formats, or null before the first value.</summary>
+        private string? _type;
+
+        /// <summary>Whether the column has an integer that a double cannot represent.</summary>
+        private bool _isWide;
+
+        /// <summary>Date layout that matches every value so far.</summary>
+        private SqlDateLayout? _date = dates;
+
+        /// <summary>Timestamp layout that matches every value so far.</summary>
+        private SqlDateLayout? _timestamp = timestamps;
+
+        /// <summary>Eliminates the types that a value contradicts.</summary>
+        /// <param name="text">Field text.</param>
+        internal void Add(string text)
+        {
+            var type = Merge(_type, Kind(text, ref _isWide));
+            _type = type == Double && _isWide ? Varchar : type;
+            if (_date?.Read(text) is null)
+            {
+                _date = null;
+            }
+
+            if (_timestamp?.Read(text) is null)
+            {
+                _timestamp = null;
+            }
+        }
+
+        /// <summary>Selects the remaining type, preferring the configured layouts.</summary>
+        /// <returns>SQL declaration.</returns>
+        internal string Select()
+        {
+            if (_type is null)
+            {
+                return Varchar;
+            }
+
+            if (_date is not null)
+            {
+                return DateType;
+            }
+
+            return _timestamp?.Type ?? (_type == TimestampType && replacesDefault ? Varchar : _type);
+        }
     }
 }

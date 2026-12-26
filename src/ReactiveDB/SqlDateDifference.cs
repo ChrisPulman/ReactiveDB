@@ -135,8 +135,7 @@ internal static class SqlDateDifference
             return null;
         }
 
-        var a = Nanoseconds(start, unit == Unit.Nanosecond);
-        var b = Nanoseconds(end, unit == Unit.Nanosecond);
+        var (a, b) = Timeline(unit, start, end);
         if (unit <= Unit.Month)
         {
             return Calendar(a, b, unit, complete);
@@ -159,6 +158,24 @@ internal static class SqlDateDifference
             _ => 1,
         };
         return checked((long)(complete ? (b - a) / scale : SqlExtendedTemporal.FloorDivide(b, scale) - SqlExtendedTemporal.FloorDivide(a, scale)));
+    }
+
+    /// <summary>Places both values on the timeline that the unit counts.</summary>
+    /// <param name="unit">Counted unit.</param>
+    /// <param name="start">First finite value.</param>
+    /// <param name="end">Second finite value.</param>
+    /// <returns>Comparable nanoseconds.</returns>
+    /// <remarks>Days and larger units follow the session calendar. Clock units count elapsed time on the clock grid of the first value.</remarks>
+    private static (Int128 Start, Int128 End) Timeline(Unit unit, object start, object end)
+    {
+        var exact = unit == Unit.Nanosecond;
+        if (unit <= Unit.Day || SqlSessionZone.IsInstant(start) != SqlSessionZone.IsInstant(end))
+        {
+            return (Nanoseconds(SqlSessionZone.Civil(start), exact), Nanoseconds(SqlSessionZone.Civil(end), exact));
+        }
+
+        var grid = SqlSessionZone.For(start)?.Offset(start) ?? 0;
+        return (Nanoseconds(start, exact) + grid, Nanoseconds(end, exact) + grid);
     }
 
     /// <summary>Resolves the unit and rejects incompatible operands.</summary>

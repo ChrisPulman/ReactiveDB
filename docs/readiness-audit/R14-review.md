@@ -69,13 +69,13 @@ The review found these gaps. [NodeTasks.md](NodeTasks.md) now lists each one in 
 | G1 | SQLFRONT-05 | Resolved. Separators between digits are accepted in every process culture. A misplaced separator reports `SQL_LEX_NUMBER` at its position. | S2 |
 | G2 | SQLFRONT-10 | Resolved. An ambiguous column reports `SQL_BIND_AMBIGUOUS` and lists the qualified candidates. | S2 |
 | G3 | SQLFRONT-11, 13 and 14 | Resolved. `ExecuteScriptAsync` checks the syntax of the whole script first and returns ordered results. Transactions stay open across calls. | S3 |
-| G4 | AGGREGATE-08 and 10 | A window in a grouped query fails with `Apply windows to grouped results through a derived table.` The derived-table form works. `SqlWindowFrameTests.RejectsInvalidWindow` must change with the fix. | S5 |
+| G4 | AGGREGATE-08 and 10 | Resolved. Windows, ranking and `QUALIFY` work over grouped results. | S5 |
 | G5 | AGGREGATE-10 | Approximate aggregates have fixed-input accuracy tests, but no seeded distribution or merge-order tests. No merge operation was found. | V4 |
 | G6 | OPS-04 | `table_oid` is a position in the sorted catalog. A table that is dropped and created again gets the same value. | S10 |
 
-### Defect for S5
+### Macro scope
 
-DDL-12b fails for a caller column that has the name of an inner variable. After `CREATE MACRO m(items, y) AS [x + y FOR x IN items]`, the query `SELECT m([1,2], x) FROM (VALUES (10)) q(x)` returns `[2,4]`. The correct result is `[11,12]`. The qualified argument `q.x` gives the correct result. S5 lists DDL-12b in its acceptance.
+S5 corrected DDL-12b. A caller column keeps its value when an inner variable, lambda parameter or nested macro binding has the same name.
 
 ### Behavior outside the numbered criteria
 

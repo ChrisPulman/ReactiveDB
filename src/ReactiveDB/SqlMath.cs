@@ -56,6 +56,8 @@ internal static class SqlMath
     /// <returns>Negated value.</returns>
     internal static object? Negate(object? value) => value switch
     {
+        sbyte number when number != sbyte.MinValue => (object)(sbyte)-number,
+        short number when number != short.MinValue => (object)(short)-number,
         Interval interval => SqlIntervalScale.Negate(interval),
         ExactDecimal number => new ExactDecimal(-number.Coefficient, number.Scale),
         float number => (object)BitConverter.Int32BitsToSingle(BitConverter.SingleToInt32Bits(number) ^ int.MinValue),
@@ -67,7 +69,15 @@ internal static class SqlMath
     /// <param name="value">Input scalar.</param>
     /// <returns>Text representation.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static string? Text(object? value) => Convert.ToString(value, CultureInfo.InvariantCulture);
+    internal static string? Text(object? value)
+    {
+        if (value is null or string)
+        {
+            return (string?)value ?? string.Empty;
+        }
+
+        return SqlSessionZone.For(value) is { } zone ? zone.Text(value) : Convert.ToString(value, CultureInfo.InvariantCulture);
+    }
 
     /// <summary>Recognizes known scalar operands whose concatenation produces text.</summary>
     /// <param name="declaration">Known operand declaration.</param>

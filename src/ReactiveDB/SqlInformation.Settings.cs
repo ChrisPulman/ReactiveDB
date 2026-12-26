@@ -28,19 +28,37 @@ internal sealed partial class SqlInformation
             throw new FormatException("CURRENT_SETTING requires a string name.");
         }
 
-        var limits = session.Limits ?? SqlStatementLimits.Default;
-        return key.ToUpperInvariant() switch
+        return Setting(session, session.Limits ?? SqlStatementLimits.Default, key);
+    }
+
+    /// <summary>Reads a setting by name.</summary>
+    /// <param name="session">Current session.</param>
+    /// <param name="limits">Effective settings.</param>
+    /// <param name="key">Setting name.</param>
+    /// <returns>Effective setting.</returns>
+    /// <exception cref="KeyNotFoundException">The setting is unknown.</exception>
+    private static object Setting(SqlSession session, SqlStatementLimits limits, string key) =>
+        key.ToUpperInvariant() switch
         {
             "BIGNUM_MAX_DIGITS" => limits.BigNumber?.Digits ?? SqlBigNumber.MaximumDigits,
             "BUFFER_MAX_ROWS" => limits.BufferRows,
+            "MEMORY_LIMIT" or "QUERY_MEMORY_BYTES" => limits.QueryMemoryBytes,
+            "QUERY_SPILL_BYTES" => limits.QuerySpillBytes,
+            "QUERY_SPILL_DIRECTORY" => limits.QuerySpillDirectory ?? Path.GetTempPath(),
             "RECURSIVE_MAX_BYTES" => limits.Bytes,
             "RECURSIVE_MAX_ITERATIONS" => limits.Iterations,
             "RECURSIVE_MAX_ROWS" => limits.Rows,
             "SCHEMA" => session.Path[0],
             "SEARCH_PATH" => string.Join(", ", session.Path),
+            "TIMEZONE" => TimeZone(limits),
             _ => throw new KeyNotFoundException($"Unknown session setting '{key}'."),
         };
-    }
+
+    /// <summary>Reads the effective zone name.</summary>
+    /// <param name="limits">Effective settings.</param>
+    /// <returns>IANA identifier.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string TimeZone(SqlStatementLimits limits) => limits.TimeZone?.Name ?? SqlSessionZone.Default;
 
     /// <summary>Enumerates settings implemented by the session.</summary>
     /// <param name="session">Current session.</param>
@@ -50,6 +68,7 @@ internal sealed partial class SqlInformation
     {
         token.ThrowIfCancellationRequested();
         const string integer = "INTEGER";
+        const string varchar = "VARCHAR";
         const string scope = "SESSION";
         var limits = session.Limits ?? SqlStatementLimits.Default;
         var path = session.Path;
@@ -57,11 +76,15 @@ internal sealed partial class SqlInformation
         [
             ["bignum_max_digits", limits.BigNumber?.Digits ?? SqlBigNumber.MaximumDigits, "Maximum digits allowed for BIGNUM values.", integer, scope, SqlBigNumber.MaximumDigits],
             ["buffer_max_rows", limits.BufferRows, "Maximum retained rows per supported sort, sample, window or percentage page.", integer, scope, SqlStatementLimits.Default.BufferRows],
+            ["query_memory_bytes", limits.QueryMemoryBytes, "Retained byte budget for spill-capable operators. Alias: memory_limit.", "BIGINT", scope, SqlStatementLimits.Default.QueryMemoryBytes],
+            ["query_spill_bytes", limits.QuerySpillBytes, "Maximum live temporary file bytes per query enumeration.", "BIGINT", scope, SqlStatementLimits.Default.QuerySpillBytes],
+            ["query_spill_directory", limits.QuerySpillDirectory ?? Path.GetTempPath(), "Directory for temporary query files.", varchar, scope, Path.GetTempPath()],
             ["recursive_max_bytes", limits.Bytes, "Maximum cumulative logical bytes in a recursive query.", integer, scope, SqlStatementLimits.Default.Bytes],
             ["recursive_max_iterations", limits.Iterations, "Maximum recursive generation after the anchor.", integer, scope, SqlStatementLimits.Default.Iterations],
             ["recursive_max_rows", limits.Rows, "Maximum candidate rows in a recursive query.", integer, scope, SqlStatementLimits.Default.Rows],
-            ["schema", path[0], "Schema used for unqualified creations.", "VARCHAR", scope, Schema],
-            ["search_path", string.Join(", ", path), "Ordered schemas used for unqualified lookup.", "VARCHAR", scope, Schema],
+            ["schema", path[0], "Schema used for unqualified creations.", varchar, scope, Schema],
+            ["search_path", string.Join(", ", path), "Ordered schemas used for unqualified lookup.", varchar, scope, Schema],
+            ["TimeZone", TimeZone(limits), "IANA time zone for conversions of instants to local time.", varchar, scope, SqlSessionZone.Default],
         ];
     }
 }

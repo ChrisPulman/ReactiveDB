@@ -161,7 +161,7 @@ internal static class SqlTemporalConstructor
 
         return values.Length == ZonedParts
             ? SqlTimezone.Convert(values[TimestampParts], SqlExtendedTemporal.Finite(local, SqlTemporalUnit.Microsecond))
-            : SqlExtendedTemporal.Finite(local, SqlTemporalUnit.Instant);
+            : SqlExtendedTemporal.Finite(SqlSessionZone.Resolve(local), SqlTemporalUnit.Instant);
     }
 
     /// <summary>Builds dates from parts, a named structure or days since the epoch.</summary>

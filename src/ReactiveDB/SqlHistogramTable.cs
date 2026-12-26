@@ -12,6 +12,9 @@ namespace ReactiveDB;
 /// <summary>Builds table histograms using the shared aggregate counters.</summary>
 internal static class SqlHistogramTable
 {
+    /// <summary>Source name capture.</summary>
+    private const string SourceName = "table";
+
     /// <summary>Minimum arguments.</summary>
     private const int MinimumArguments = 2;
 
@@ -57,15 +60,23 @@ internal static class SqlHistogramTable
     /// <param name="queries">Subqueries.</param>
     /// <param name="token">Cancellation.</param>
     /// <returns>Source.</returns>
-    internal static SqlResult Source(Match statement, Func<Match, SqlResult> bind, SqlSubqueries? queries, CancellationToken token) => Applies(statement)
-        ? Bind(statement, bind, queries, token)
-        : SqlSeries.Bind(statement, false, statement, token, queries);
+    internal static SqlResult Source(Match statement, Func<Match, SqlResult> bind, SqlSubqueries? queries, CancellationToken token)
+    {
+        if (Applies(statement))
+        {
+            return Bind(statement, bind, queries, token);
+        }
+
+        return queries?.Table(statement.Groups[SourceName].Value) is { } application
+            ? SqlApplicationLateral.Bind(application, statement, statement, queries, token)
+            : SqlSeries.Bind(statement, false, statement, token, queries);
+    }
 
     /// <summary>Recognizes supported table sources.</summary>
     /// <param name="statement">Parsed selection.</param>
     /// <returns>Whether this source is a histogram.</returns>
     internal static bool Applies(Match statement) => statement.Groups["args"].Success
-        && statement.Groups["table"].Value.ToUpperInvariant() is "HISTOGRAM" or "HISTOGRAM_VALUES";
+        && statement.Groups[SourceName].Value.ToUpperInvariant() is "HISTOGRAM" or "HISTOGRAM_VALUES";
 
     /// <summary>Binds source names using the enclosing query scope.</summary>
     /// <param name="statement">Selection.</param>
@@ -163,7 +174,7 @@ internal static class SqlHistogramTable
             state!.Add(value);
         }
 
-        var visual = statement.Groups["table"].Value.Equals("histogram", StringComparison.OrdinalIgnoreCase);
+        var visual = statement.Groups[SourceName].Value.Equals("histogram", StringComparison.OrdinalIgnoreCase);
         var names = visual ? VisualNames : ValueNames;
         var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
         foreach (var name in names)

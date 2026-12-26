@@ -178,9 +178,24 @@ internal readonly record struct SqlExtendedTemporal(long Count, SqlTemporalUnit 
             throw new InvalidOperationException("Cannot compare aware and unzoned temporal values without a cast.");
         }
 
+        Align(ref left, ref right);
         var a = InfinitySign(left);
         var b = InfinitySign(right);
         return a == 0 && b == 0 ? EpochNanoseconds(left).CompareTo(EpochNanoseconds(right)) : a.CompareTo(b);
+    }
+
+    /// <summary>Moves a UTC clock to session wall time when the other operand is unzoned.</summary>
+    /// <param name="left">First operand.</param>
+    /// <param name="right">Second operand.</param>
+    internal static void Align(ref object left, ref object right)
+    {
+        if (left is DateTime { Kind: DateTimeKind.Utc } == right is DateTime { Kind: DateTimeKind.Utc })
+        {
+            return;
+        }
+
+        left = SqlSessionZone.Civil(left);
+        right = SqlSessionZone.Civil(right);
     }
 
     /// <summary>Hashes the same canonical temporal value used for comparison.</summary>
@@ -189,7 +204,7 @@ internal readonly record struct SqlExtendedTemporal(long Count, SqlTemporalUnit 
     internal static int Hash(object value)
     {
         var infinity = InfinitySign(value);
-        return infinity == 0 ? HashCode.Combine(Aware(value), EpochNanoseconds(value)) : HashCode.Combine(Aware(value), infinity);
+        return infinity == 0 ? HashCode.Combine(Aware(value), EpochNanoseconds(value is DateTime ? SqlSessionZone.Civil(value) : value)) : HashCode.Combine(Aware(value), infinity);
     }
 
     /// <summary>Uses the narrower calendar field type when it can represent the result.</summary>

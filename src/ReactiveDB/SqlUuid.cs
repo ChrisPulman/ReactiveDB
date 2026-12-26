@@ -23,15 +23,15 @@ internal static class SqlUuid
 
         if (name is "UUID" or "UUIDV4" or "GEN_RANDOM_UUID" && args.Count == 0)
         {
-            return static _ => Guid.NewGuid();
+            return SqlProjectionReader<T>.Bind(static _ => Guid.NewGuid(), "UUID");
         }
 
         if (name == "UUIDV7" && args.Count == 0)
         {
-            return static _ => Guid.CreateVersion7();
+            return SqlProjectionReader<T>.Bind(static _ => Guid.CreateVersion7(), "UUID");
         }
 
-        return name == "UUID_EXTRACT_TIMESTAMP" && args.Count == 1 ? row => Timestamp(args[0](row)) : null;
+        return name == "UUID_EXTRACT_TIMESTAMP" && args.Count == 1 ? SqlProjectionReader<T>.Bind(row => Timestamp(args[0](row)), "TIMESTAMPTZ") : null;
     }
 
     /// <summary>Reads the UUID version nibble.</summary>

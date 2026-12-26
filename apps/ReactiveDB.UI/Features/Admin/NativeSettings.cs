@@ -34,6 +34,8 @@ internal static class NativeSettings
     [
         ("bignum_max_digits", LargestDigits, "Most digits of a BIGNUM value. A lower limit protects against very slow calculations."),
         ("buffer_max_rows", int.MaxValue, "Most rows that one step of a query, such as sorting, may keep in memory before it stops with an error."),
+        ("query_memory_bytes", long.MaxValue, "Most bytes that sorting in one query may keep in memory. A lower limit moves the rest to temporary files."),
+        ("query_spill_bytes", long.MaxValue, "Most bytes of temporary files that one query may use before it stops with an error."),
         ("recursive_max_bytes", long.MaxValue, "Most bytes that a recursive query (WITH RECURSIVE) may collect before it stops with an error."),
         ("recursive_max_iterations", int.MaxValue, "Most rounds of a recursive query before it stops with an error."),
         ("recursive_max_rows", int.MaxValue, "Most rows that a recursive query may collect before it stops with an error."),
@@ -98,6 +100,8 @@ internal static class NativeSettings
         {
             SchemaSetting => "Schema that receives a new table when its name has no schema.",
             PathSetting => "Schemas that are searched for a table without a schema, separated by commas. The first match wins.",
+            "TimeZone" => "Time zone for times with a time zone, such as Europe/London. Stored values do not change.",
+            "query_spill_directory" => "Folder for the temporary files of large queries. It needs a complete path.",
             _ => null,
         };
     }

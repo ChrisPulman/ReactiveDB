@@ -37,11 +37,12 @@ internal static class SqlTemporalBins
 
         if (nice)
         {
-            var rounded = SqlEquiCalendar.Rounded(lower, upper, count);
+            var zone = SqlSessionZone.For(maximum);
+            var rounded = SqlEquiCalendar.Rounded(Timestamp(SqlSessionZone.Civil(minimum)), Timestamp(SqlSessionZone.Civil(maximum)), count);
             var dates = new object?[rounded.Length];
             for (var i = 0; i < dates.Length; i++)
             {
-                dates[i] = ConvertBoundary(rounded[i], maximum);
+                dates[i] = zone?.Restore(rounded[i], maximum) ?? ConvertBoundary(rounded[i], maximum);
             }
 
             return Array.AsReadOnly(dates);

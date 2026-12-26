@@ -104,6 +104,13 @@ internal sealed class SqlZoneRules
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static SqlZoneRules? Find(string name) => Table.Value.Zones.GetValueOrDefault(name)?.Rules;
 
+    /// <summary>Finds the canonical spelling of a zone or link.</summary>
+    /// <param name="name">IANA identifier, matched without regard to case.</param>
+    /// <returns>Listed identifier, or null for an unknown name.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static string? Canonical(string name) =>
+        Array.Find(Table.Value.Names, candidate => candidate.Equals(name, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Looks up an input field without allocating a zone name.</summary>
     /// <param name="name">Timezone identifier.</param>
     /// <returns>Rules or null for an unknown zone.</returns>

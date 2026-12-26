@@ -200,7 +200,7 @@ internal sealed partial class SqlExpression<T>(
         const int pair = 2;
         if (args.Count == 1 && SqlUnaryFunctions.Unary.TryGetValue(name, out var unary))
         {
-            return SqlDeclaredReader<T>.Bind(row => args[0](row) is { } value ? unary(value) : null, SqlCollectionDeclaration.UnaryType(name, args[0]));
+            return SqlCollectionDeclaration.BindUnary(name, args[0], unary);
         }
 
         return name switch
@@ -302,7 +302,7 @@ internal sealed partial class SqlExpression<T>(
         }
 
         var test = new SqlPredicate<T>(this, SqlComparison.Values, true).Disjunction(first);
-        return row => SqlComparison.Box(test(row));
+        return SqlProjectionReader<T>.Bind(row => SqlComparison.Box(test(row)), "BOOLEAN");
     }
 
     /// <summary>Applies operator precedence and left associativity.</summary>
@@ -844,7 +844,7 @@ internal sealed partial class SqlExpression<T>(
         EnsureConstant(name == "AGE" && args.Count == 1);
         if (name == "XOR" && args.Count == pair)
         {
-            return row => SqlBits.Binary(args[0](row), args[1](row), name);
+            return SqlGetTypeMetadata.Binary(args[0], args[1], name, row => SqlBits.Binary(args[0](row), args[1](row), name), inspection: false);
         }
 
         return SqlStatementBindings.Bind(name, args, columns) ?? SqlError.Bind(name, args) ?? (name == "AGE" && args.Count == 1 ? AgeToday(args[0]) : Function(name, args, columns));

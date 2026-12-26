@@ -11,6 +11,9 @@ namespace ReactiveDB;
 /// <param name="operation">SQL operator spelling.</param>
 internal sealed class SqlBinaryReader<T>(Func<T, object?> left, Func<T, object?> right, string operation)
 {
+    /// <summary>Gets or sets the projection type without obscuring operands from batch planning.</summary>
+    internal string? ResultType { get; set; }
+
     /// <summary>Gets the left operand reader.</summary>
     internal Func<T, object?> Left { get; } = left;
 

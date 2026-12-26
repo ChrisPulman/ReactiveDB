@@ -54,7 +54,7 @@ internal sealed class SqlDateParse
         string? declaration = null;
         if (args[1].Target is SqlLiteralReader<T> { Value: string format })
         {
-            declaration = SqlDateZone.Directive(format) >= 0 ? "TIMESTAMPTZ" : Declaration(format);
+            declaration = DeclaredType(format);
         }
         else if (args[1].Target is SqlDeclaredReader<T> { Constant: IList formats })
         {
@@ -63,6 +63,19 @@ internal sealed class SqlDateParse
 
         return SqlDeclaredReader<T>.Bind(row => parser.Parse(args[0](row), args[1](row), tolerant), declaration);
     }
+
+    /// <summary>Selects the declared type of a constant layout.</summary>
+    /// <param name="format">Layout.</param>
+    /// <returns>TIMESTAMPTZ when the layout reads a zone, TIMESTAMP_NS when it reads nanoseconds, otherwise TIMESTAMP.</returns>
+    internal static string DeclaredType(string format) => SqlDateZone.Directive(format) >= 0 ? "TIMESTAMPTZ" : Declaration(format);
+
+    /// <summary>Reads text with one layout.</summary>
+    /// <param name="text">Input.</param>
+    /// <param name="format">SQL layout.</param>
+    /// <returns>Timestamp, or null when the text does not match.</returns>
+    /// <exception cref="FormatException">The layout is invalid.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal object? TryRead(string text, string format) => Finish(text, format, true);
 
     /// <summary>Translates supported codes while escaping literal text.</summary>
     /// <param name="format">SQL layout.</param>
@@ -237,14 +250,14 @@ internal sealed class SqlDateParse
         return parsed ? value : null;
     }
 
-    /// <summary>Promotes an unzoned successful format-list result to the UTC timeline.</summary>
+    /// <summary>Resolves an unzoned successful format-list result in the session time zone.</summary>
     /// <param name="value">Successful timestamp.</param>
     /// <returns>Timestamp with exact original precision.</returns>
     private static object Promote(object value) => value switch
     {
-        SqlExtendedTemporal { Unit: SqlTemporalUnit.Nanosecond } nanos => new NanosecondTimestamp(nanos.Nanoseconds, true),
-        SqlExtendedTemporal { Unit: SqlTemporalUnit.Microsecond } micros => SqlExtendedTemporal.FromCount(micros.Count, SqlTemporalUnit.Instant),
-        DateTime timestamp => new DateTimeOffset(DateTime.SpecifyKind(timestamp, DateTimeKind.Utc)),
+        SqlExtendedTemporal { Unit: SqlTemporalUnit.Nanosecond } nanos => new NanosecondTimestamp(SqlSessionZone.Resolve(nanos.Nanoseconds), true),
+        SqlExtendedTemporal { Unit: SqlTemporalUnit.Microsecond } or DateTime =>
+            SqlExtendedTemporal.Finite(SqlSessionZone.Resolve(SqlExtendedTemporal.EpochNanoseconds(value)), SqlTemporalUnit.Instant),
         _ => value,
     };
 

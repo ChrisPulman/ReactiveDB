@@ -37,6 +37,7 @@ internal sealed class SqlLayout
     /// <exception cref="FormatException">Missing columns or invalid key declaration.</exception>
     internal SqlLayout(string declaration)
     {
+        using var schema = SqlStatementLimits.EnterSchema();
         Declaration = declaration;
         var columns = new List<SqlColumn>();
         var keys = new List<string>();
@@ -190,12 +191,9 @@ internal sealed class SqlLayout
         };
 
         var record = new SqlRecord(key, values);
-        foreach (var check in _checks)
+        if (_checks.Length != 0)
         {
-            if (check(record) == false)
-            {
-                throw SqlDiagnostic.Constraint("Row violates a CHECK constraint.");
-            }
+            Validate(record);
         }
 
         return record;
@@ -349,5 +347,20 @@ internal sealed class SqlLayout
 
         ValidateIndex(positions);
         return positions;
+    }
+
+    /// <summary>Evaluates the checks independently of the session time zone.</summary>
+    /// <param name="record">Converted row.</param>
+    /// <exception cref="InvalidOperationException">The row violates a check.</exception>
+    private void Validate(SqlRecord record)
+    {
+        using var schema = SqlStatementLimits.EnterSchema();
+        foreach (var check in _checks)
+        {
+            if (check(record) == false)
+            {
+                throw SqlDiagnostic.Constraint("Row violates a CHECK constraint.");
+            }
+        }
     }
 }

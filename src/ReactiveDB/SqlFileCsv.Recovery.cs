@@ -43,35 +43,35 @@ internal static partial class SqlFileCsv
 
     /// <summary>Converts one normalized record while preserving null fields.</summary>
     /// <param name="row">Parsed record.</param>
-    /// <param name="types">Inferred SQL declarations.</param>
-    /// <param name="declared">Optional explicit converters.</param>
+    /// <param name="fields">Bound column conversions.</param>
     /// <param name="options">Recovery policy.</param>
     /// <param name="reject">One-based rejection metadata when skipped.</param>
     /// <param name="record">Logical record number.</param>
     /// <returns>Converted fields, or null when rejected.</returns>
-    private static object?[]? Project(string?[] row, string?[] types, SqlColumn[]? declared, SqlFileOptions options, out CsvReject? reject, long record)
+    private static object?[]? Project(string?[] row, Field[] fields, SqlFileOptions options, out CsvReject? reject, long record)
     {
         reject = null;
-        var normalized = Normalize(row, types.Length, options);
+        var normalized = Normalize(row, fields.Length, options);
         if (normalized is null)
         {
-            reject = row.Length > types.Length
-                ? new(record, types.Length + 1, CsvRejectReason.TooManyFields)
+            reject = row.Length > fields.Length
+                ? new(record, fields.Length + 1, CsvRejectReason.TooManyFields)
                 : new(record, row.Length + 1, CsvRejectReason.TooFewFields);
             return null;
         }
 
-        var values = new object?[types.Length];
+        var values = new object?[fields.Length];
         for (var index = 0; index < values.Length; index++)
         {
-            if (normalized[index] is not { } text)
+            // Padding adds missing fields, which stay null even in a column that keeps its null markers.
+            if ((normalized[index] ?? (fields[index].Forced && index < row.Length ? options.NullString : null)) is not { } text)
             {
                 continue;
             }
 
             try
             {
-                values[index] = ConvertField(text, types[index], declared?[index]);
+                values[index] = fields[index].Convert(text);
             }
             catch (Exception exception) when (options.IgnoreErrors && RecoverableConversion(exception))
             {

@@ -65,13 +65,65 @@ public sealed partial class DatabaseTransaction
     /// <param name="output">Projected rows.</param>
     /// <param name="cancellationToken">Statement cancellation.</param>
     /// <returns>Affected rows.</returns>
-    internal async ValueTask<long> ExecuteCoreAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
+    internal ValueTask<long> ExecuteCoreAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
+    {
+        var limits = Basis.RandomState.Limits;
+        return limits is { QueryMemoryBytes: < long.MaxValue }
+            ? ExecuteBudgetedAsync(limits, sql, output, cancellationToken)
+            : ExecuteStatementCoreAsync(limits, sql, output, cancellationToken);
+    }
+
+    /// <summary>Finishes a sequence query within the current transaction.</summary>
+    /// <param name="result">Bound query.</param>
+    /// <param name="output">Statement result buffer.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Number of rows produced.</returns>
+    private static async ValueTask<long> CollectRowsAsync(SqlResult result, List<IReadOnlyDictionary<string, object?>> output, CancellationToken token)
+    {
+        await using var cursor = result.Rows.GetAsyncEnumerator(token);
+        while (await cursor.MoveNextAsync().ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            output.Add(cursor.Current);
+        }
+
+        return output.Count;
+    }
+
+    /// <summary>Shares one account across the operators of a byte-budgeted statement.</summary>
+    /// <param name="limits">Captured statement limits.</param>
+    /// <param name="sql">Write statement.</param>
+    /// <param name="output">Projected rows.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Affected rows.</returns>
+    private async ValueTask<long> ExecuteBudgetedAsync(
+        SqlStatementLimits limits,
+        string sql,
+        List<IReadOnlyDictionary<string, object?>>? output,
+        CancellationToken token)
+    {
+        using var account = limits.CreateAccount();
+        using var registration = new SqlStatementLimits.AccountScope(account);
+        return await ExecuteStatementCoreAsync(limits, sql, output, token).ConfigureAwait(false);
+    }
+
+    /// <summary>Normalizes, binds and executes a transaction statement.</summary>
+    /// <param name="limits">Captured statement limits.</param>
+    /// <param name="sql">Write statement.</param>
+    /// <param name="output">Projected rows.</param>
+    /// <param name="cancellationToken">Statement cancellation.</param>
+    /// <returns>Affected rows.</returns>
+    private async ValueTask<long> ExecuteStatementCoreAsync(
+        SqlStatementLimits? limits,
+        string sql,
+        List<IReadOnlyDictionary<string, object?>>? output,
+        CancellationToken cancellationToken)
     {
         var original = sql;
         try
         {
             sql = SqlComments.Prepare(sql, cancellationToken);
-            using var budget = new SqlStatementLimits.Scope(Basis.RandomState.Limits);
+            using var budget = new SqlStatementLimits.Scope(limits);
             if (SqlSession.IsExecute(sql))
             {
                 return await Basis.Session.Execute(sql, cancellationToken).ExecutePreparedAsync(this, output, cancellationToken).ConfigureAwait(false);
@@ -101,23 +153,6 @@ public sealed partial class DatabaseTransaction
             SqlDiagnostic.Attach(error, original);
             throw;
         }
-    }
-
-    /// <summary>Finishes a sequence query within the current transaction.</summary>
-    /// <param name="result">Bound query.</param>
-    /// <param name="output">Statement result buffer.</param>
-    /// <param name="token">Statement cancellation.</param>
-    /// <returns>Number of rows produced.</returns>
-    private static async ValueTask<long> CollectRowsAsync(SqlResult result, List<IReadOnlyDictionary<string, object?>> output, CancellationToken token)
-    {
-        await using var cursor = result.Rows.GetAsyncEnumerator(token);
-        while (await cursor.MoveNextAsync().ConfigureAwait(false))
-        {
-            token.ThrowIfCancellationRequested();
-            output.Add(cursor.Current);
-        }
-
-        return output.Count;
     }
 
     /// <summary>Binds a WITH prefix once before dispatching the outer operation.</summary>

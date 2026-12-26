@@ -41,7 +41,7 @@ internal sealed partial class SqlExpression<T>
             {
                 var operand = value;
                 Advance();
-                value = row => SqlIntegerMath.Factorial(operand(row));
+                value = SqlProjectionReader<T>.Bind(row => SqlIntegerMath.Factorial(operand(row)), SqlIntegerMath.ResultType("FACTORIAL", [operand]));
                 continue;
             }
 

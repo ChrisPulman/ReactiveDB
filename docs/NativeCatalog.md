@@ -54,7 +54,7 @@ WHERE function_name = 'calculate';
 
 ## Current schema and search path
 
-`current_setting` accepts the setting names `schema` and `search_path` to inspect the current handle.
+`current_setting` accepts the setting names `schema` and `search_path` to inspect the current handle. [Session settings](SessionSettings.md) describes the other names, scope and reset.
 
 ```sql
 SELECT current_setting('schema') AS active_schema;

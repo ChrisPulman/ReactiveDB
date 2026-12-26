@@ -112,6 +112,12 @@ public static class SqlExtensions
         /// <summary>HAVING capture group name.</summary>
         private const string HavingGroup = "having";
 
+        /// <summary>WINDOW capture group name.</summary>
+        private const string WindowsGroup = "windows";
+
+        /// <summary>QUALIFY capture group name.</summary>
+        private const string QualifyGroup = "qualify";
+
         /// <summary>Shared scalar result layout.</summary>
         private readonly SqlRowProjector<T> _projector;
 
@@ -123,6 +129,9 @@ public static class SqlExtensions
 
         /// <summary>Optional window projection.</summary>
         private readonly SqlWindowProjection<T>? _window;
+
+        /// <summary>Windows evaluated after grouped reduction.</summary>
+        private readonly SqlGroupedWindow<T>? _groupedWindow;
 
         /// <summary>Asynchronous input supplied by the caller.</summary>
         private readonly IAsyncEnumerable<T> _source;
@@ -147,6 +156,9 @@ public static class SqlExtensions
 
         /// <summary>Whether sorting needs the generated fields before pagination.</summary>
         private readonly bool _orderedProjection;
+
+        /// <summary>Whether this ordinary full sort uses the query byte budget.</summary>
+        private readonly bool _budgetedOrder;
 
         /// <summary>Streaming allowance before any percentage calculation, independent of buffer indexing.</summary>
         private readonly long _streamLimit;
@@ -207,12 +219,11 @@ public static class SqlExtensions
             var order = match.Groups["order"].Value;
             var group = match.Groups["group"].Value;
             var grouped = IsGrouped(selected, group, match.Groups[HavingGroup].Value);
-            var definitions = SqlWindowNames.Parse(match.Groups["windows"].Value);
-            var qualify = match.Groups["qualify"].Value;
+            _ = SqlWindowNames.Parse(match.Groups[WindowsGroup].Value);
+            var qualify = match.Groups[QualifyGroup].Value;
             if (Array.Exists(_names, SqlWindowExpressions.Contains))
             {
-                _window = BindWindow(grouped, qualify, order, definitions, queries, distinct is not null);
-                (_order, CastTypes) = (_window.Order, _window.Declarations);
+                (_groupedWindow, _window, _order, CastTypes) = BindWindows(match, queries, distinct is not null, grouped);
             }
             else if (qualify.Length != 0)
             {
@@ -240,7 +251,7 @@ public static class SqlExtensions
                 (_pipeline, _vectorized) = BindOutputDistinct(layout, keys, scanColumns, match.Groups[FilterGroup].Value, queries);
             }
 
-            _vectorized = VectorizeSelect(layout, match);
+            (_budgetedOrder, _vectorized) = BindExecution(layout, match);
         }
 
         /// <summary>Gets projected column names, including aggregate aliases.</summary>
@@ -262,7 +273,13 @@ public static class SqlExtensions
         private int PageLimit => _withTies ? int.MaxValue : BoundedLimit;
 
         /// <summary>Gets a value indicating whether results require a buffered projection.</summary>
-        private bool RequiresMaterialization => _window is not null || _aggregate is not null;
+        private bool RequiresMaterialization => _window is not null || _groupedWindow is not null || _aggregate is not null;
+
+        /// <summary>Gets whether grouping is required before projection.</summary>
+        private bool HasGroups => _aggregate is not null || _groupedWindow is not null;
+
+        /// <summary>Gets whether window evaluation is required.</summary>
+        private bool HasWindows => _window is not null || _groupedWindow is not null;
 
         /// <summary>Enumerates projected rows.</summary>
         /// <param name="cancellationToken">The cancellationToken value.</param>
@@ -270,8 +287,13 @@ public static class SqlExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IAsyncEnumerable<Row> Core(CancellationToken cancellationToken)
         {
-            SqlExplain.Plan(_names, _batchFiltered || _filter is not null, _order.Length, BoundedLimit, _offset, _aggregate is not null, _window is not null);
+            SqlExplain.Plan(_names, _batchFiltered || _filter is not null, _order.Length, BoundedLimit, _offset, HasGroups, HasWindows);
             SqlExplain.Vectorized(_vectorized);
+            if (_budgetedOrder)
+            {
+                SqlExplain.Field("sort", "spill-capable");
+            }
+
             if (_pipeline is null && _percent is null && _order.Length == 0 && !RequiresMaterialization)
             {
                 _token = cancellationToken;
@@ -325,7 +347,7 @@ public static class SqlExtensions
         /// <returns>Whether to group.</returns>
         private bool IsGrouped(string selected, string group, string having)
         {
-            var aggregate = selected != "*" && Array.Exists(_names, static name => SqlGrammar.HasReduction(name) && !SqlWindowExpressions.Contains(name));
+            var aggregate = selected != "*" && Array.Exists(_names, SqlWindowExpressions.HasReduction);
             return aggregate || group.Length > 0 || having.Length > 0;
         }
 
@@ -454,6 +476,11 @@ public static class SqlExtensions
         /// <returns>The output's policy, or null when it is not collated.</returns>
         private SqlCollation? Collation(string name)
         {
+            if (_groupedWindow is not null)
+            {
+                return _groupedWindow.Collation(name);
+            }
+
             if (_window is not null)
             {
                 return _window.Collation(name);
@@ -483,6 +510,11 @@ public static class SqlExtensions
         /// <returns>Projected results.</returns>
         private IAsyncEnumerable<Row> Scan(SqlRowProjector<T> projector, Func<object, object?>?[]? conversions, CancellationToken cancellationToken)
         {
+            if (_budgetedOrder)
+            {
+                return BudgetedOrder(projector, conversions, cancellationToken);
+            }
+
             if (BoundedLimit == 0 || RequiresMaterialization || (_order.Length != 0 && _vectorized is null))
             {
                 return BufferedRows(cancellationToken);
@@ -583,6 +615,52 @@ public static class SqlExtensions
             }
         }
 
+        /// <summary>Orders a byte-budgeted scan with the shared SQL order and projection bindings.</summary>
+        /// <param name="projector">Bound output projection.</param>
+        /// <param name="conversions">Optional set operand conversions.</param>
+        /// <param name="token">Statement and enumeration cancellation.</param>
+        /// <returns>Projected rows in stable SQL order.</returns>
+        private async IAsyncEnumerable<Row> BudgetedOrder(
+            SqlRowProjector<T> projector,
+            Func<object, object?>?[]? conversions,
+            [EnumeratorCancellation] CancellationToken token)
+        {
+            var sort = new SqlExternalSort(SqlStatementLimits.Resources!, _order, SqlStatementLimits.Active.BufferRows);
+            await foreach (var entry in sort.PageAsync(SortInput((projector, token)), _offset, BoundedLimit, _withTies, token).ConfigureAwait(false))
+            {
+                yield return _orderedProjection ? (Row)entry.Payload! : projector.ProjectScan((T)entry.Payload!, conversions);
+            }
+        }
+
+        /// <summary>Evaluates ordering keys once and preserves the source row for projection.</summary>
+        /// <param name="input">Bound output projection and the cursor's already combined cancellation token.</param>
+        /// <returns>Matching rows and their evaluated ordering keys.</returns>
+        private async IAsyncEnumerable<SqlSortEntry> SortInput((SqlRowProjector<T> Projector, CancellationToken Token) input)
+        {
+            var (projector, token) = input;
+            var selectors = Array.ConvertAll(_order, key => _mapping[key.Name]);
+            long position = 0;
+            await foreach (var item in _source.WithCancellation(token).ConfigureAwait(false))
+            {
+                token.ThrowIfCancellationRequested();
+                if (!Matches(item))
+                {
+                    continue;
+                }
+
+                var output = _orderedProjection ? projector.Project(item) : null;
+                var keys = new object?[selectors.Length];
+                for (var index = 0; index < selectors.Length; index++)
+                {
+                    var raw = output is not null && output.TryGetValue(_order[index].Name, out var cached) ? cached : selectors[index](item);
+                    keys[index] = _order[index].Validate(raw);
+                }
+
+                yield return new(position, keys, output is null ? item : output);
+                position++;
+            }
+        }
+
         /// <summary>Appends a row of sort values or reuses a discarded row's space.</summary>
         /// <param name="keys">Flat sort buffer.</param>
         /// <param name="slot">Start of the key block.</param>
@@ -679,10 +757,43 @@ public static class SqlExtensions
         /// <summary>Builds grouped or windowed output.</summary>
         /// <param name="token">Cancellation.</param>
         /// <returns>Rows before final sorting.</returns>
-        private ValueTask<List<Dictionary<string, object?>>> MaterializeAsync(CancellationToken token) =>
-            _window is not null
+        private ValueTask<List<Dictionary<string, object?>>> MaterializeAsync(CancellationToken token)
+        {
+            if (_groupedWindow is not null)
+            {
+                return _groupedWindow.EvaluateAsync(_source, _filter, token);
+            }
+
+            return _window is not null
                 ? _window.EvaluateAsync(_source, _filter, token)
                 : _aggregate!.ReduceAsync(_source, _filter, SqlComparison.Values, token);
+        }
+
+        /// <summary>Binds windows against source rows or completed groups.</summary>
+        /// <param name="match">Parsed statement.</param>
+        /// <param name="queries">Subquery bindings.</param>
+        /// <param name="distinct">Require visible ordering.</param>
+        /// <param name="grouped">Whether grouping precedes windows.</param>
+        /// <returns>Bound stages, output ordering and declared types.</returns>
+        private (SqlGroupedWindow<T>? Grouped, SqlWindowProjection<T>? Window, SqlOrder[] Order, string?[]? Types)
+            BindWindows(Match match, SqlSubqueries? queries, bool distinct, bool grouped)
+        {
+            if (grouped)
+            {
+                var window = new SqlGroupedWindow<T>(_names, _mapping, match, queries, distinct);
+                return (window, null, window.Order, window.Declarations);
+            }
+
+            var projection = new SqlWindowProjection<T>(
+                _names,
+                _mapping,
+                match.Groups[QualifyGroup].Value,
+                match.Groups["order"].Value,
+                SqlWindowNames.Parse(match.Groups[WindowsGroup].Value),
+                queries,
+                distinct);
+            return (null, projection, projection.Order, projection.Declarations);
+        }
 
         /// <summary>Retains only the ordered aggregate page prefix while groups finish.</summary>
         /// <param name="token">Cancellation.</param>
@@ -697,25 +808,6 @@ public static class SqlExtensions
             var top = new SqlGroupTopN(_order, PageLimit, _offset, token);
             _ = await _aggregate.ReduceAsync(_source, _filter, SqlComparison.Values, token, top.Add).ConfigureAwait(false);
             return top.Finish();
-        }
-
-        /// <summary>Binds window projections.</summary>
-        /// <param name="grouped">Whether grouping was requested.</param>
-        /// <param name="qualify">Post-window predicate.</param>
-        /// <param name="order">Final ordering.</param>
-        /// <param name="definitions">Named window specifications.</param>
-        /// <param name="queries">Bound subquery values.</param>
-        /// <param name="distinct">Require visible ordering.</param>
-        /// <returns>Projection and expanded labels.</returns>
-        /// <exception cref="FormatException">Conflicting grouping.</exception>
-        private SqlWindowProjection<T> BindWindow(bool grouped, string qualify, string order, Dictionary<string, string>? definitions, SqlSubqueries? queries, bool distinct)
-        {
-            if (grouped)
-            {
-                throw new FormatException("Apply windows to grouped results through a derived table.");
-            }
-
-            return new(_names, _mapping, qualify, order, definitions, queries, distinct);
         }
 
         /// <summary>Orders grouped outputs and applies the requested page bounds.</summary>
@@ -866,6 +958,18 @@ public static class SqlExtensions
         /// <param name="row">The row value.</param>
         /// <returns>The query operation result.</returns>
         private bool Matches(T row) => _filter is null || _filter(row) == true;
+
+        /// <summary>Determines whether to bind the spill-capable full sort.</summary>
+        /// <returns>Whether the statement has a finite byte budget and needs a complete sort.</returns>
+        private bool UsesBudgetedOrder() => _order.Length != 0 && BoundedLimit != 0 && _pipeline is null && !RequiresMaterialization
+            && (_withTies || (long)BoundedLimit + _offset >= int.MaxValue) && SqlStatementLimits.Active.QueryMemoryBytes != long.MaxValue;
+
+        /// <summary>Chooses between the bounded external sort and the ordinary scan plans.</summary>
+        /// <param name="layout">Optional directly scanned layout.</param>
+        /// <param name="match">Parsed statement.</param>
+        /// <returns>External sort selection and optional vector plan.</returns>
+        private (bool BudgetedOrder, SqlVectorizedPlan? Vectorized) BindExecution(SqlLayout? layout, Match match) =>
+            UsesBudgetedOrder() ? (true, null) : (false, VectorizeSelect(layout, match));
 
         /// <summary>Caches keys in a flat buffer. For a bounded page the worst retained key owns the next reusable slot.</summary>
         /// <param name="outputs">Optional retained projections.</param>

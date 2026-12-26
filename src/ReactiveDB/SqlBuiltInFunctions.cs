@@ -67,7 +67,8 @@ internal static class SqlBuiltInFunctions
         {
             foreach (var name in new[] { "abs", "ceil", "ceiling", "floor" })
             {
-                yield return Row(identity, name, ScalarKind, type, [ValueParameter], [type]);
+                var result = SqlSignaturesMath.UnaryResult(name, type);
+                yield return Row(identity, name, ScalarKind, result, [ValueParameter], [type]);
                 identity--;
             }
         }

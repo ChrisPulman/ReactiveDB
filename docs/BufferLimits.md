@@ -56,4 +56,14 @@ A recursive UNION ALL that produces a single row per generation can run for many
 
 Each operator applies the limit independently. A bound query retains the setting across deferred enumeration and replay. Other sessions keep their own settings. Bernoulli and system sampling stream decisions without retaining an input buffer.
 
-This is a row count. Row widths, temporary workspaces, vector batches, join metadata, specialized states such as approximate sketches and other operators can add memory. This setting does not cap total process memory or spill to disk.
+This is a row count. Row widths, temporary workspaces, vector batches, join metadata, specialized states such as approximate sketches and other operators can add memory. This setting does not cap total process memory or cause an operator to spill.
+
+## Temporary storage for ORDER BY
+
+Set `query_memory_bytes` to a positive 64-bit byte count to enable bounded sorting for ordinary SELECT queries that require a complete sort, including `FETCH … WITH TIES`. `memory_limit` is an [alias](SessionSettings.md#byte-sizes), and sizes such as `'128MB'` are accepted. The default is `9223372036854775807`, which keeps the original in-memory plans. The byte budget accounts for retained sort entries and merge workspace using conservative estimates. `buffer_max_rows` still applies as a separate limit. A sort entry too large for the merge workspace fails with a resource error.
+
+`query_spill_bytes` sets the maximum live spill file bytes per enumeration and defaults to 1 GiB. `query_spill_directory` takes a quoted absolute path and defaults to the operating system's temporary directory. A query creates its own temporary directory only when writing a run. On Linux and macOS, only the current user can read it. On Windows it inherits the access rules of the configured directory, and each file is opened exclusively and deleted when it closes. Both settings are captured with the statement. `RESET` restores each default.
+
+Runs carry an ownership header and checksums. The sorter reads at most two runs at once during merge and deletes temporary files when the consumer finishes or disposes the enumeration, including after cancellation or a read or write failure. The byte budget applies to spill-capable sort work, independent of the process's total memory use. It does not include the 4 KiB buffer of each open run.
+
+`EXPLAIN` labels the selected sort `spill-capable`. With a finite byte budget, `EXPLAIN ANALYZE` reports `peak_reserved_bytes` and `spill_bytes_written`. Spill traffic counts all completed writes, including intermediate merges. Arbitrary application objects require a supported encoding to participate in a byte-budgeted full sort.

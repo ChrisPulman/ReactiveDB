@@ -29,7 +29,36 @@ internal static class VectorizedSortChecks
 
         return await VerifyQueryAsync(database, $"{Ordered} LIMIT 2 OFFSET 1", TopPlan, [Two, Three]).ConfigureAwait(false)
             && await VerifyQueryAsync(database, Ordered, SortPlan, [Four, Two, Three, One, Five, Six]).ConfigureAwait(false)
-            && await VerifyQueryAsync(database, $"{Ordered} FETCH FIRST 2 ROWS WITH TIES", SortPlan, [Four, Two, Three]).ConfigureAwait(false);
+            && await VerifyQueryAsync(database, $"{Ordered} FETCH FIRST 2 ROWS WITH TIES", SortPlan, [Four, Two, Three]).ConfigureAwait(false)
+            && await VerifySpillAsync(database).ConfigureAwait(false);
+    }
+
+    /// <summary>Sorts a generated series under a budget that forces temporary runs.</summary>
+    /// <param name="database">Application database.</param>
+    /// <returns>Whether every result survived spill in the requested order.</returns>
+    private static async Task<bool> VerifySpillAsync(Database database)
+    {
+        const long count = 512;
+        var token = CancellationToken.None;
+        _ = await database.ExecuteSqlAsync("SET query_memory_bytes = 32768", token).ConfigureAwait(false);
+        try
+        {
+            var expected = count;
+            await foreach (var row in database.Current.QuerySql("SELECT i FROM range(512) t(i) ORDER BY i DESC", token).ConfigureAwait(false))
+            {
+                expected--;
+                if (row["i"] is not long value || value != expected)
+                {
+                    return false;
+                }
+            }
+
+            return expected == 0;
+        }
+        finally
+        {
+            _ = await database.ExecuteSqlAsync("RESET query_memory_bytes", token).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Checks the physical plan and ordered identifiers for a query.</summary>

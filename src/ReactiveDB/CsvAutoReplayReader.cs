@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
+
 namespace ReactiveDB;
 
 /// <summary>Replays sampled text before continuing a caller-owned reader.</summary>
@@ -25,5 +27,35 @@ internal sealed class CsvAutoReplayReader(string prefix, TextReader source) : Te
         }
 
         return source.ReadAsync(buffer, cancellationToken);
+    }
+
+    /// <summary>Reads a bounded sample.</summary>
+    /// <param name="reader">Input.</param>
+    /// <param name="token">Cancellation.</param>
+    /// <returns>Sample text.</returns>
+    internal static async Task<string> Sample(TextReader reader, CancellationToken token)
+    {
+        const int sampleLimit = 65_536;
+        var sample = ArrayPool<char>.Shared.Rent(sampleLimit);
+        try
+        {
+            var count = 0;
+            while (count < sampleLimit)
+            {
+                var read = await reader.ReadAsync(sample.AsMemory(count, sampleLimit - count), token).ConfigureAwait(false);
+                if (read == 0)
+                {
+                    break;
+                }
+
+                count += read;
+            }
+
+            return new(sample, 0, count);
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(sample);
+        }
     }
 }

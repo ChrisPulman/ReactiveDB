@@ -40,7 +40,24 @@ internal static class SqlPrecision
             _ => throw new FormatException("Invalid numeric precision function arity."),
         };
         var declaration = SqlCast.ScalarDeclaration(args[0]);
-        return SqlDeclaredReader<T>.Bind(read, ResultType(declaration, mode));
+        var result = ResultType(declaration, mode);
+        return result is null ? SqlProjectionReader<T>.Bind(read, DecimalResult(declaration, mode == MidpointRounding.ToZero)) : SqlDeclaredReader<T>.Bind(read, result);
+    }
+
+    /// <summary>Retains the input scale and allows a carry when rounding can increase the integral width.</summary>
+    /// <param name="type">Input declaration.</param>
+    /// <param name="preserve">Whether the operation cannot increase the magnitude.</param>
+    /// <returns>Fixed point declaration when known.</returns>
+    internal static string? DecimalResult(string? type, bool preserve)
+    {
+        if (type is null || !SqlGetTypeMetadata.IsDecimal(type))
+        {
+            return null;
+        }
+
+        var input = SqlTypeInfo.Describe(type);
+        var width = Math.Min(SqlExactDecimal.MaximumPrecision, input.Precision!.Value + 1);
+        return preserve ? input.Name : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"DECIMAL({width},{input.Scale})");
     }
 
     /// <summary>Matches the integral promotions used by the rounding operation even for missing inputs.</summary>

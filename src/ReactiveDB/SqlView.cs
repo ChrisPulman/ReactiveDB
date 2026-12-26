@@ -179,6 +179,24 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
         writer.WriteEndArray();
     }
 
+    /// <summary>Resolves the catalog declarations for a joined source.</summary>
+    /// <param name="name">Source name.</param>
+    /// <param name="resolve">Owning relation lookup.</param>
+    /// <param name="active">Current expansion path.</param>
+    /// <returns>Names and declarations, or null for unsupported sources.</returns>
+    private static (string[] Names, string?[] Types)? ResolveJoinTypes(string name, Func<string, ISqlSource?> resolve, HashSet<SqlView> active)
+    {
+        var dependency = resolve(name);
+        if (dependency is SqlTable joinedTable)
+        {
+            return (Array.ConvertAll(joinedTable.Layout.Columns, static column => column.Name), Array.ConvertAll(joinedTable.Layout.Columns, static column => (string?)column.TypeName));
+        }
+
+        return dependency is SqlView joinedView && joinedView.DeclaredTypes(resolve, active) is { } declarations
+            ? ((string[])[.. ((ITableState)joinedView).ColumnNames], declarations)
+            : null;
+    }
+
     /// <summary>Caches only catalog-independent declarations and keeps the returned array private to the caller.</summary>
     /// <returns>Standalone field types or null for unsupported definitions.</returns>
     private string?[]? DescribeStandalone()
@@ -206,36 +224,46 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
 
         try
         {
-            if (Volatile.Read(ref _standaloneTypes) is { } cached)
-            {
-                return (string?[])cached.Clone();
-            }
-
-            var statement = SqlGrammar.Match(definition);
-            if (!statement.Success)
-            {
-                return DescribeStandalone();
-            }
-
-            if (statement.Groups["args"].Success || statement.Groups["right"].Success)
-            {
-                return null;
-            }
-
-            var source = resolve(statement.Groups["table"].Value);
-            if (source is SqlTable table)
-            {
-                return SqlTableSource.DeclaredTypes(names.Length, new(table.Layout, statement), describeView: true);
-            }
-
-            return source is SqlView view && view.DeclaredTypes(resolve, active) is { } types
-                ? SqlViewTypes.Project(names.Length, statement, ((ITableState)view).ColumnNames, types)
-                : null;
+            return Volatile.Read(ref _standaloneTypes) is { } cached ? (string?[])cached.Clone() : DescribeSource(resolve, active);
         }
         finally
         {
             _ = active.Remove(this);
         }
+    }
+
+    /// <summary>Projects a single source or a chain of declared join inputs.</summary>
+    /// <param name="resolve">Catalog lookup.</param>
+    /// <param name="active">Current view path.</param>
+    /// <returns>Resolved declarations when available.</returns>
+    private string?[]? DescribeSource(Func<string, ISqlSource?> resolve, HashSet<SqlView> active)
+    {
+        var joins = SqlJoinChain.Locate(definition);
+        var statement = SqlGrammar.Match(joins is null ? definition : definition[..joins[1]]);
+        if (!statement.Success)
+        {
+            return DescribeStandalone();
+        }
+
+        if (statement.Groups["args"].Success)
+        {
+            return null;
+        }
+
+        if (statement.Groups["right"].Success)
+        {
+            return SqlViewJoinTypes.Project(definition, statement, joins, names.Length, name => ResolveJoinTypes(name, resolve, active));
+        }
+
+        var source = resolve(statement.Groups["table"].Value);
+        if (source is SqlTable table)
+        {
+            return SqlTableSource.DeclaredTypes(names.Length, new(table.Layout, statement), describeView: true);
+        }
+
+        return source is SqlView view && view.DeclaredTypes(resolve, active) is { } types
+            ? SqlViewTypes.Project(names.Length, statement, ((ITableState)view).ColumnNames, types)
+            : null;
     }
 
     /// <summary>Binds consumers after the view's complete output metadata is available.</summary>

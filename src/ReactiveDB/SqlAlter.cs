@@ -51,6 +51,21 @@ internal sealed class SqlAlter
         Destination = Parts[RenameGroup].Success && !Parts["column"].Success ? Parts[RenameGroup].Value : name;
     }
 
+    /// <summary>Initializes a new instance of the <see cref="SqlAlter"/> class for a cascading parent drop.</summary>
+    /// <param name="parent">Parent whose references are being removed.</param>
+    /// <param name="transaction">Staged catalog.</param>
+    internal SqlAlter(string parent, DatabaseTransaction transaction)
+    {
+        Transaction = transaction;
+        Parts = Match.Empty.Groups;
+        Source = parent;
+        Destination = parent;
+        RemovedParent = parent;
+    }
+
+    /// <summary>Gets the parent being dropped, if this edit removes references.</summary>
+    internal string? RemovedParent { get; }
+
     /// <summary>Gets the transaction providing defaults.</summary>
     internal DatabaseTransaction Transaction { get; }
 

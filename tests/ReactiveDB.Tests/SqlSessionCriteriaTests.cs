@@ -86,9 +86,13 @@ public sealed class SqlSessionCriteriaTests
     }
 
     /// <summary>AGGREGATE-10 observes one complete result after a transaction changes several rows.</summary>
+    /// <param name="query">Direct or derived grouped query.</param>
     /// <returns>Completion.</returns>
     [Test]
-    public async Task ObservedLeadersMatchBatch()
+    [Arguments(Leaders)]
+    [Arguments("SELECT region, category, sum(v) AS total, row_number() OVER (PARTITION BY region ORDER BY sum(v) DESC, category) AS position "
+        + "FROM sales GROUP BY ALL QUALIFY position = 1 ORDER BY region")]
+    public async Task ObservedLeadersMatchBatch(string query)
     {
         const string updated = "n|b|8|1;s|b|7|1";
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
@@ -99,22 +103,55 @@ public sealed class SqlSessionCriteriaTests
         await using var watch = database.WatchAsync(deadline.Token).GetAsyncEnumerator();
         await Assert.That(await watch.MoveNextAsync()).IsTrue();
         var before = watch.Current;
-        await Assert.That(await SqlCriterionRows.ReadAsync(before, Leaders)).IsEqualTo("n|a|5|1;s|b|7|1");
+        await Assert.That(await SqlCriterionRows.ReadAsync(before, query)).IsEqualTo("n|a|5|1;s|b|7|1");
         _ = await database.ExecuteBatchAsync("BEGIN; UPDATE sales SET v = 6 WHERE region = 'n' AND category = 'b'; UPDATE sales SET v = 8 WHERE v = 6; COMMIT", deadline.Token);
         await Assert.That(await watch.MoveNextAsync()).IsTrue();
         await Assert.That(watch.Current.Version).IsEqualTo(before.Version + 1);
-        await Assert.That(await SqlCriterionRows.ReadAsync(watch.Current, Leaders)).IsEqualTo(updated);
-        var observed = await database.ObserveQuery(Leaders, deadline.Token).Take(1).CollectArrayAsync();
+        await Assert.That(await SqlCriterionRows.ReadAsync(watch.Current, query)).IsEqualTo(updated);
+        var observed = await database.ObserveQuery(query, deadline.Token).Take(1).CollectArrayAsync();
 
         // Observed rows are immutable dictionaries, which do not keep the projection order.
         var cells = observed[0].Rows.Select(static row => $"{row["region"]}|{row["category"]}|{row["total"]}|{row["position"]}");
         await Assert.That(string.Join(';', cells)).IsEqualTo(updated);
     }
 
+    /// <summary>AGGREGATE-10 ranks completed groups after an external sort and releases all runs.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ObservedLeadersAfterSpilledInput()
+    {
+        const string query = "SELECT region, category, sum(v) AS total, row_number() OVER (PARTITION BY region ORDER BY sum(v) DESC, category) AS position "
+            + "FROM (SELECT region, category, v FROM sales ORDER BY v DESC) ordered_sales GROUP BY ALL QUALIFY position = 1 ORDER BY region";
+        using var root = new TransferRoot();
+        var database = root.Database;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        var token = deadline.Token;
+        var path = root.Path.Replace("'", "''", StringComparison.Ordinal);
+        _ = await database.ExecuteBatchAsync(
+            "CREATE TABLE sales (region VARCHAR, category VARCHAR, v INTEGER); INSERT INTO sales VALUES ('n','a',2),('n','a',3),('n','b',4),('s','b',7); "
+            + "INSERT INTO sales SELECT 'n','a',0 FROM range(512); SET query_memory_bytes = 32768;",
+            token);
+        _ = await database.ExecuteSqlAsync($"SET query_spill_directory = '{path}'", token);
+        await Assert.That(await SqlCriterionRows.ReadAsync(database.Current, query)).IsEqualTo("n|a|5|1;s|b|7|1");
+        var plan = await database.Current.QuerySql($"EXPLAIN ANALYZE {query}", token).ToArrayAsync();
+        var written = Array.Find(plan, static row => Equals(row["explain_key"], "spill_bytes_written"))!;
+        await Assert.That(Convert.ToInt64(written["explain_value"], System.Globalization.CultureInfo.InvariantCulture)).IsGreaterThan(0L);
+        _ = await database.ExecuteBatchAsync("BEGIN; UPDATE sales SET v = 8 WHERE region = 'n' AND category = 'b'; COMMIT", token);
+        var observed = await database.ObserveQuery(query, token).Take(1).CollectArrayAsync();
+        var cells = observed[0].Rows.Select(static row => $"{row["region"]}|{row["category"]}|{row["total"]}|{row["position"]}");
+        var batch = await SqlCriterionRows.ReadAsync(database.Current, query);
+        await Assert.That(batch).IsEqualTo("n|b|8|1;s|b|7|1");
+        await Assert.That(string.Join(';', cells)).IsEqualTo(batch);
+        await Assert.That(Directory.GetFileSystemEntries(root.Path)).IsEmpty();
+    }
+
     /// <summary>AGGREGATE-10 stops a window while its ordering keys are being evaluated.</summary>
+    /// <param name="grouping">Optional grouping stage.</param>
     /// <returns>Completion.</returns>
     [Test]
-    public async Task WindowOrderingObservesCancellation()
+    [Arguments("")]
+    [Arguments(" GROUP BY i")]
+    public async Task WindowOrderingObservesCancellation(string grouping)
     {
         const int stop = 3;
         var calls = 0;
@@ -135,7 +172,7 @@ public sealed class SqlSessionCriteriaTests
         var database = new Database([new ApplicationScalarExtension("stopper", "1.0.0", [function])]);
         _ = await database.ExecuteSqlAsync("LOAD stopper", CancellationToken.None);
         await Assert.That(async () => await database.Current.QuerySql(
-            "SELECT i, row_number() OVER (ORDER BY app_stop(i) DESC) AS p FROM range(10) r(i)",
+            $"SELECT i, row_number() OVER (ORDER BY app_stop(i) DESC) AS p FROM range(10) r(i){grouping}",
             cancellation.Token).ToArrayAsync()).Throws<OperationCanceledException>();
         await Assert.That(calls).IsEqualTo(stop);
     }

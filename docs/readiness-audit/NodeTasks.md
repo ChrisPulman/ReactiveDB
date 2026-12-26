@@ -21,6 +21,10 @@ To issue a task, send the node: "Read `docs/readiness-audit/NodeTasks.md`. Follo
 11. Do not commit, push, switch branches or open PRs.
 12. Report the behavior added, criteria covered, test counts and coverage for each target, Native AOT result, checks you did not run, and open questions.
 
+## Status
+
+Complete: S1, T1, V1 and X1 in [#788](https://github.com/ChrisPulman/ReactiveDB/pull/788). S2, S3, S9, X2 and X3 in [#790](https://github.com/ChrisPulman/ReactiveDB/pull/790). S4, S5, S8, T2, V2 and X4 are in the next pull request.
+
 ## Order
 
 Each node works down its own column. The tasks in one row can run together. Merge and run the full gates after each row.

@@ -60,7 +60,7 @@ internal static class SqlIsoCalendar
             throw new FormatException("Calendar extraction requires one operand.");
         }
 
-        return row => args[0](row) is { } value ? Evaluate(name, value, false) : null;
+        return row => args[0](row) is { } value ? Evaluate(name, SqlSessionZone.Civil(value), false) : null;
     }
 
     /// <summary>Extracts a calendar unit or truncates to a supported ISO boundary.</summary>

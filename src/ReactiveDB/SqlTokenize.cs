@@ -10,7 +10,8 @@ namespace ReactiveDB;
 
 /// <summary>Streams lexical SQL tokens without parsing or executing their contents.</summary>
 /// <param name="text">Original SQL text.</param>
-internal sealed class SqlTokenize(string text) : IAsyncEnumerable<(long Start, string Category, string Word)>
+/// <param name="read">Optional text reader for a dependent scan.</param>
+internal sealed class SqlTokenize(string text, Func<string>? read = null) : IAsyncEnumerable<(long Start, string Category, string Word)>
 {
     /// <summary>Lexical forms in longest-match order, retaining otherwise unknown characters.</summary>
     private static readonly Regex Tokens = new(
@@ -38,13 +39,13 @@ internal sealed class SqlTokenize(string text) : IAsyncEnumerable<(long Start, s
         + "BIGINT VARCHAR DOUBLE DECIMAL DATE TIMESTAMP INTERVAL").Split(' ').ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Gets the grammar words recognized by lexical tokenization.</summary>
-    internal static IEnumerable<string> RecognizedKeywords => Keywords;
+    internal static FrozenSet<string> RecognizedKeywords => Keywords;
 
     /// <inheritdoc/>
     public async IAsyncEnumerator<(long Start, string Category, string Word)> GetAsyncEnumerator(CancellationToken cancellationToken)
     {
         await Task.CompletedTask.ConfigureAwait(false);
-        foreach (var item in ReadTokens(cancellationToken))
+        foreach (var item in (read is null ? this : new SqlTokenize(read())).ReadTokens(cancellationToken))
         {
             yield return item;
         }
@@ -62,7 +63,8 @@ internal sealed class SqlTokenize(string text) : IAsyncEnumerable<(long Start, s
     {
         const int columnCount = 3;
         var groups = statement.Groups;
-        var value = ReadArgument(groups[right ? "rightArgs" : "args"].Value);
+        var arguments = groups[right ? "rightArgs" : "args"].Value;
+        var read = BindArgument(arguments, queries?.Outer);
         var alias = groups[right ? "rightColumn" : "column"].Value;
         var names = alias.Length == 0 ? ["start", "token_type", "word"] : SqlGrammar.Split(alias);
         if (names.Length != columnCount || names.ToFrozenSet(StringComparer.OrdinalIgnoreCase).Count != columnCount
@@ -77,7 +79,7 @@ internal sealed class SqlTokenize(string text) : IAsyncEnumerable<(long Start, s
             [names[1]] = SqlDeclaredReader<(long Start, string Category, string Word)>.Bind(static row => row.Category, "VARCHAR"),
             [names[2]] = SqlDeclaredReader<(long Start, string Category, string Word)>.Bind(static row => row.Word, "VARCHAR"),
         };
-        return SqlExtensions.Bind(new SqlTokenize(value), projection, columns, token, queries: queries);
+        return SqlExtensions.Bind(new SqlTokenize(string.Empty, read), projection, columns, token, queries: queries);
     }
 
     /// <summary>Reads the shared lexical stream synchronously.</summary>
@@ -121,6 +123,34 @@ internal sealed class SqlTokenize(string text) : IAsyncEnumerable<(long Start, s
             offset += Encoding.UTF8.GetByteCount(word);
             position += word.Length;
         }
+    }
+
+    /// <summary>Captures constant text or binds a reader against the preceding row.</summary>
+    /// <param name="arguments">Call argument text.</param>
+    /// <param name="outer">Optional preceding row scope.</param>
+    /// <returns>The text reader.</returns>
+    /// <exception cref="FormatException">The argument is not one text expression.</exception>
+    private static Func<string> BindArgument(string arguments, SqlCorrelation? outer)
+    {
+        if (outer is null)
+        {
+            var constant = ReadArgument(arguments);
+            return () => constant;
+        }
+
+        var terms = SqlGrammar.Split(arguments);
+        if (terms.Length != 1)
+        {
+            throw new FormatException("sql_tokenize requires exactly one text argument.");
+        }
+
+        var evaluate = new SqlExpression<int>(terms[0], [], predicate: true) { Outer = outer }.Bind();
+        return () => evaluate(0) switch
+        {
+            null => string.Empty,
+            string value => value,
+            _ => throw new FormatException("sql_tokenize requires text or NULL."),
+        };
     }
 
     /// <summary>Validates and evaluates the single constant text argument.</summary>

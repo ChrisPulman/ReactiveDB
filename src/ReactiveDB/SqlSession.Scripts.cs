@@ -27,7 +27,9 @@ internal sealed partial class SqlSession
             _ = SqlScriptParser.Parse(body);
         }
 
-        return match.Success || VariableStatement.IsMatch(sql) || LimitStatement.IsMatch(sql) || Statement.IsMatch(sql)
+        RequireSession(SettingStatement.Match(sql));
+        RequireSession(Statement.Match(sql));
+        return match.Success || VariableStatement.IsMatch(sql) || SettingStatement.IsMatch(sql) || Statement.IsMatch(sql)
             ? SqlScriptKind.Command
             : throw new FormatException("Invalid session statement.");
     }

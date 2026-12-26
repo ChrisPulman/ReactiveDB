@@ -9,13 +9,20 @@ namespace ReactiveDB;
 /// <summary>Exposes a bound application scan to the ordinary relational pipeline.</summary>
 /// <param name="function">Captured table registration.</param>
 /// <param name="arguments">Validated literal arguments.</param>
-internal sealed class SqlApplicationTableSource(ApplicationTableFunction function, object?[] arguments) : ISqlSource
+/// <param name="readArguments">Optional arguments evaluated for each dependent scan.</param>
+internal sealed class SqlApplicationTableSource(ApplicationTableFunction function, object?[] arguments, Func<object?[]>? readArguments = null) : ISqlSource
 {
     /// <inheritdoc/>
     public SqlResult Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
     {
         var scan = SqlApplicationPushdown.Plan(statement, function, arguments);
         var selectors = new Dictionary<string, Func<object?[], object?>>(StringComparer.OrdinalIgnoreCase);
+        var aliases = readArguments is not null && statement.Groups["column"].Success ? SqlGrammar.Split(statement.Groups["column"].Value) : [];
+        if (aliases.Length != 0 && aliases.Length != function.Columns.Count)
+        {
+            throw new FormatException("Application table column alias count does not match its declaration.");
+        }
+
         foreach (var column in function.Columns)
         {
             var position = selectors.Count;
@@ -28,9 +35,12 @@ internal sealed class SqlApplicationTableSource(ApplicationTableFunction functio
                 TypeCode.Double => "DOUBLE",
                 _ => "VARCHAR",
             };
-            selectors.Add(column.Name, SqlDeclaredReader<object?[]>.Bind(row => row[position], declaration));
+            selectors.Add(aliases.Length == 0 ? column.Name : aliases[position], SqlDeclaredReader<object?[]>.Bind(row => row[position], declaration));
         }
 
-        return SqlExtensions.Bind(SqlApplicationRows.Read(function, scan, cancellationToken), statement, selectors, cancellationToken);
+        var rows = SqlApplicationRows.Read(function, scan, readArguments is null ? null : Read, cancellationToken);
+        return SqlExtensions.Bind(rows, statement, selectors, cancellationToken);
+
+        ApplicationTableScan Read() => SqlApplicationPushdown.Plan(statement, function, readArguments!());
     }
 }

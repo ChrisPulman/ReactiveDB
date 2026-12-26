@@ -39,7 +39,7 @@ internal static class SqlApplicationTables
         }
 
         (sql, resolve) = Prepare(sql, resolve, bindings.Tables);
-        return (sql, resolve, bindings.HasScalars ? bindings : null);
+        return (sql, resolve, bindings.HasScalars || bindings.CallsTable(sql) ? bindings : null);
     }
 
     /// <summary>Rewrites registered calls and captures a distinct source for each occurrence.</summary>
@@ -73,7 +73,16 @@ internal static class SqlApplicationTables
 
             var open = match.Index + match.Length - 1;
             var close = SqlNesting.Close(sql.AsSpan(), open + 1);
-            var arguments = SqlApplicationArguments.Parse(sql[(open + 1)..close], function.ArgumentTypes);
+            object?[] arguments;
+            try
+            {
+                arguments = SqlApplicationArguments.Parse(sql[(open + 1)..close], function.ArgumentTypes);
+            }
+            catch (FormatException) when (SqlSeries.UsesScalarArguments(sql[(open + 1)..close]))
+            {
+                continue;
+            }
+
             sources ??= SqlSession.CreateRegistry<ISqlSource>();
             output ??= new();
             var key = NextKey(sql, sources);
