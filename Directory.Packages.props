@@ -7,7 +7,7 @@
   <ItemGroup>
     <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <PackageVersion Include="Microsoft.Data.SqlClient" Version="8.0.0" />
-    <PackageVersion Include="MySqlConnector" Version="3.0.0" />
+    <PackageVersion Include="MySqlConnector" Version="3.1.0" />
     <PackageVersion Include="Npgsql" Version="11.0.0" />
     <PackageVersion Include="ReactiveUI.Primitives" Version="$(PrimitivesVersion)" />
     <PackageVersion Include="ReactiveUI.Primitives.Async" Version="$(PrimitivesVersion)" />
