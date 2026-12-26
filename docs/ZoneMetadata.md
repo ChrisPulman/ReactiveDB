@@ -9,8 +9,9 @@ SELECT timezone_version();
 -- '2025b'
 ```
 
-Newly serialized checkpoint payloads use `ReactiveDB/Checkpoint4`, and newly
-serialized journal records use `ReactiveDB/WAL3`. Each records the embedded
+Ordinary checkpoints use `ReactiveDB/Checkpoint4` and journal records use
+`ReactiveDB/WAL3`. [Generated columns](GeneratedColumns.md) select
+`ReactiveDB/Checkpoint5` and `ReactiveDB/WAL4`. Each records the embedded
 release as a string after its commit identity GUID fields and before its
 entries. This includes backups created by serializing a snapshot. A byte-copy backup
 retains the original payload and its version.

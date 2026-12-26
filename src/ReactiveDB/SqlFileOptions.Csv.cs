@@ -49,6 +49,11 @@ internal sealed partial record SqlFileOptions
             throw new FormatException("The columns option already declares every name and type. Remove names and types.");
         }
 
+        if (options.StoreRejects && !options.IgnoreErrors)
+        {
+            throw new FormatException("The store_rejects option requires ignore_errors=true.");
+        }
+
         return options with { HasHeader = seen.Contains("HEADER"), HasDelimiter = seen.Contains("DELIM"), HasQuote = seen.Contains("QUOTE") };
     }
 

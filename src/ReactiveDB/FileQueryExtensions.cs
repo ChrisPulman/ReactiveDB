@@ -140,6 +140,7 @@ public static class FileQueryExtensions
             throw new FormatException("A file query requires a file table function.");
         }
 
+        SqlRejectQuery? rejects = null;
         var sources = new Dictionary<string, ISqlSource>(calls.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var (name, call) in calls)
         {
@@ -147,7 +148,8 @@ public static class FileQueryExtensions
                 ? SqlFilePredicate.Normalize(statement, name)
                 : string.Empty;
             var partitions = call.Options.HivePartitioning ? SqlPartitionFilter.Create(snapshot.BindNames(statement), name) : null;
-            var scan = new SqlFileScan(files, call.Function, call.Options, options, predicate, partitions);
+            var stored = call.Options.StoreRejects ? rejects ??= snapshot.Session.Rejects.BeginQuery() : null;
+            var scan = new SqlFileScan(files, call.Function, call.Options, options, predicate, partitions) { Rejects = stored };
             sources.Add(name, await scan.BindAsync(token).ConfigureAwait(false));
         }
 

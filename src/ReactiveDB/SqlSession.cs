@@ -65,7 +65,7 @@ internal sealed partial class SqlSession(SqlConnectionRandom owner)
         }
 
         using var budget = new SqlStatementLimits.Scope(Limits?.Begin());
-        return TryApplySetting(sql) || TryApplyVariable(sql) || Apply(sql, definitions);
+        return TryApplySetting(sql) || TryApplyVariable(sql) || TryResetRejects(sql) || Apply(sql, definitions);
     }
 
     /// <summary>Resolves one optionally catalog-qualified schema.</summary>

@@ -10,6 +10,12 @@ namespace ReactiveDB;
 /// <summary>Applies SQL scalar arithmetic with null propagation and numeric promotion.</summary>
 internal static class SqlMath
 {
+    /// <summary>Operands calculated as INTEGER.</summary>
+    private static readonly string[] IntegerOperands = ["TINYINT", "SMALLINT", "INTEGER", "UTINYINT", "USMALLINT"];
+
+    /// <summary>Operands calculated as BIGINT.</summary>
+    private static readonly string[] BigintOperands = ["BIGINT", "UINTEGER"];
+
     /// <summary>Combines two scalar operands.</summary>
     /// <param name="left">Left value.</param>
     /// <param name="right">Right value.</param>
@@ -49,6 +55,32 @@ internal static class SqlMath
         return leftPolicy is null && rightPolicy is null
             ? declared
             : SqlCollatedReader<T>.Attach(declared, SqlCollation.Resolve(leftPolicy, rightPolicy));
+    }
+
+    /// <summary>Gets the declaration that matches the width chosen for integer arithmetic.</summary>
+    /// <param name="left">First operand declaration.</param>
+    /// <param name="right">Second operand declaration.</param>
+    /// <returns>INTEGER or BIGINT, or null when another numeric domain can apply.</returns>
+    internal static string? IntegralType(string? left, string? right)
+    {
+        var first = Width(left);
+        var second = Width(right);
+        if (first is null || second is null)
+        {
+            return null;
+        }
+
+        return first == second ? first : "BIGINT";
+
+        static string? Width(string? type)
+        {
+            if (Array.IndexOf(IntegerOperands, type) >= 0)
+            {
+                return "INTEGER";
+            }
+
+            return Array.IndexOf(BigintOperands, type) >= 0 ? "BIGINT" : null;
+        }
     }
 
     /// <summary>Negates an interval or a numeric value, preserving nulls.</summary>

@@ -9,17 +9,17 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks recursive policy initialization and positional inheritance.</summary>
 public sealed class QueryRecursivePolicyTests
 {
-    /// <summary>Leaves an anchor with no metadata unannotated while retaining its rows.</summary>
+    /// <summary>Preserves rows and unknown types when normalizing an unannotated anchor.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task Anchor_WithoutOrigin_PreservesRowsAndHasNoOrigin()
+    public async Task Anchor_WithoutOrigin_PreservesRowsAndUnknownType()
     {
         var rows = Array.Empty<IReadOnlyDictionary<string, object?>>().ToAsyncEnumerable();
         var seed = new SqlResult(["value"], rows);
-        var result = SqlRecursivePolicy.Anchor(seed);
-        await Assert.That(result.Origin).IsNull();
-        await Assert.That(result.Rows).IsSameReferenceAs(rows);
-        await Assert.That(result.Names).IsSameReferenceAs(seed.Names);
+        var result = new SqlSetPlan(seed, seed, seed.Names, false, CancellationToken.None);
+        await Assert.That(result.Origin.CastTypes![0]).IsNull();
+        await Assert.That(result.Origin.Collations).IsNull();
+        await Assert.That(result.First).IsSameReferenceAs(rows);
     }
 
     /// <summary>Adds a new positional policy without changing an existing policy or its original array.</summary>
@@ -34,11 +34,12 @@ public sealed class QueryRecursivePolicyTests
         var seed = new SqlResult(["a", "b"], rows, new SqlOrigin(null, Match.Empty) { Collations = original });
         var step = new SqlResult(["a", "b"], rows, new SqlOrigin(null, Match.Empty) { Collations = [null, second] });
 
-        await Assert.That(SqlRecursivePolicy.Merge(ref seed, step)).IsTrue();
+        seed = seed with { Origin = new SqlSetPlan(seed, step, seed.Names, false, CancellationToken.None).Origin };
         await Assert.That(seed.Origin!.Collations![0]).IsSameReferenceAs(first);
         await Assert.That(seed.Origin.Collations[1]).IsSameReferenceAs(second);
         await Assert.That(original[0]).IsSameReferenceAs(first);
         await Assert.That(original[1]).IsNull();
-        await Assert.That(SqlRecursivePolicy.Merge(ref seed, step)).IsFalse();
+        var again = new SqlSetPlan(seed, step, seed.Names, false, CancellationToken.None);
+        await Assert.That(SqlRecursiveResolution.Same(seed.Origin, again.Origin, seed.Names.Length)).IsTrue();
     }
 }

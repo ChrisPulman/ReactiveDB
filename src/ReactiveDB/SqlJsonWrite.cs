@@ -166,13 +166,23 @@ internal static class SqlJsonWrite
     /// <returns>Whether invalid.</returns>
     private static bool InvalidCount(string name, int count) => name == ObjectFunction ? count % PairSize != 0 : name != ArrayFunction && count != 1;
 
+    /// <summary>Unwraps carriers that write as their text or stored payload.</summary>
+    /// <param name="value">SQL value.</param>
+    /// <returns>Value to write.</returns>
+    private static object? Plain(object? value) => value switch
+    {
+        TimeWithOffset clock => clock.ToString(),
+        Variant variant => variant.Value,
+        _ => value,
+    };
+
     /// <summary>Writes a supported SQL value.</summary>
     /// <param name="writer">JSON writer.</param>
     /// <param name="value">SQL value.</param>
     /// <exception cref="FormatException">Unsupported value.</exception>
     private static void Write(Utf8JsonWriter writer, object? value)
     {
-        value = value is TimeWithOffset clock ? clock.ToString() : value;
+        value = Plain(value);
         switch (value)
         {
             case null:

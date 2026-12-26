@@ -8,7 +8,7 @@ namespace ReactiveDB;
 internal static class SqlFilePartitions
 {
     /// <summary>Conventional Hive representation of a null partition value.</summary>
-    private const string NullPartition = "__HIVE_DEFAULT_PARTITION__";
+    internal const string NullPartition = "__HIVE_DEFAULT_PARTITION__";
 
     /// <summary>Extracts partition fields from directory components, excluding the file name.</summary>
     /// <param name="relativePath">Root-relative file path with forward-slash separators.</param>
@@ -57,8 +57,8 @@ internal static class SqlFilePartitions
             throw new FormatException("Partition keys cannot be empty.");
         }
 
-        var decoded = Uri.UnescapeDataString(segment[(separator + 1)..]);
-        var value = decoded.Equals(NullPartition, StringComparison.Ordinal) ? null : Convert(key, decoded, types);
+        var raw = segment[(separator + 1)..];
+        var value = raw.SequenceEqual(NullPartition) ? null : Convert(key, Uri.UnescapeDataString(raw), types);
         if (!result.TryAdd(key, value))
         {
             throw new FormatException("Partition keys cannot be duplicated.");

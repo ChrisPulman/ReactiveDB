@@ -49,13 +49,6 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
         return BindValue(name, kind, args, columns, outer);
     }
 
-    /// <summary>Retains a result declaration only when its optional default agrees.</summary>
-    /// <param name="declaration">Value reader declaration.</param>
-    /// <param name="fallback">Optional default reader.</param>
-    /// <returns>The safe declaration, or null for inference.</returns>
-    internal static string? CompatibleDeclaration(string? declaration, Func<T, object?>? fallback) =>
-        fallback is null || string.Equals(declaration, SqlCastReader<T>.TypeOf(fallback.Target), StringComparison.OrdinalIgnoreCase) ? declaration : null;
-
     /// <summary>Resolves value and offset expressions.</summary>
     /// <param name="name">Alias.</param>
     /// <param name="kind">Normalized identifier.</param>
@@ -74,12 +67,13 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
             var offset = args.Length == 1 ? null : new SqlExpression<T>(args[1], columns) { Outer = outer }.Bind();
             var direction = kind == SqlWindowOperation.Lag ? -1 : 1;
             var fallback = args.Length == maxArguments ? new SqlExpression<T>(args[^1], columns) { Outer = outer }.Bind() : null;
+            var shared = SqlNavigationDefault<T>.Bind(ref read, ref fallback);
             return new(name, f =>
             {
                 var distance = offset is null ? 1 : SqlWindowOffset.Read(offset(f.At(f.Position)));
                 var target = (long)f.Position + ((long)direction * distance);
                 return target >= f.Start && target < f.End ? read(f.At((int)target)) : fallback?.Invoke(f.At(f.Position));
-            }) { Declaration = CompatibleDeclaration(declaration, fallback) };
+            }) { Declaration = shared };
         }
 
         if (kind == SqlWindowOperation.NthValue && args.Length == 2)

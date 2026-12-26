@@ -7,6 +7,9 @@ namespace ReactiveDB;
 /// <summary>Describes effective session settings.</summary>
 internal sealed partial class SqlInformation
 {
+    /// <summary>Default arithmetic compatibility profile.</summary>
+    private const string LegacyProfile = "legacy";
+
     /// <summary>Session setting fields.</summary>
     private static readonly SqlMetadata SettingsMetadata = new("name value description input_type scope default_value");
 
@@ -40,6 +43,9 @@ internal sealed partial class SqlInformation
     private static object Setting(SqlSession session, SqlStatementLimits limits, string key) =>
         key.ToUpperInvariant() switch
         {
+            "ARITHMETIC_PROFILE" => limits.StrictArithmetic ? "v1" : LegacyProfile,
+            "IEEE_FLOATING_POINT_OPS" => limits.IeeeFloatingPointOps,
+            "INTEGER_DIVISION" => limits.IntegerDivision,
             "BIGNUM_MAX_DIGITS" => limits.BigNumber?.Digits ?? SqlBigNumber.MaximumDigits,
             "BUFFER_MAX_ROWS" => limits.BufferRows,
             "MEMORY_LIMIT" or "QUERY_MEMORY_BYTES" => limits.QueryMemoryBytes,
@@ -74,6 +80,9 @@ internal sealed partial class SqlInformation
         var path = session.Path;
         return
         [
+            ["arithmetic_profile", limits.StrictArithmetic ? "v1" : LegacyProfile, "Arithmetic compatibility profile: legacy or v1.", varchar, scope, LegacyProfile],
+            ["ieee_floating_point_ops", limits.IeeeFloatingPointOps, "Use IEEE infinity and NaN for floating-point division by zero.", "BOOLEAN", scope, true],
+            ["integer_division", limits.IntegerDivision, "Truncate division of integral operands to an integer.", "BOOLEAN", scope, false],
             ["bignum_max_digits", limits.BigNumber?.Digits ?? SqlBigNumber.MaximumDigits, "Maximum digits allowed for BIGNUM values.", integer, scope, SqlBigNumber.MaximumDigits],
             ["buffer_max_rows", limits.BufferRows, "Maximum retained rows per supported sort, sample, window or percentage page.", integer, scope, SqlStatementLimits.Default.BufferRows],
             ["query_memory_bytes", limits.QueryMemoryBytes, "Retained byte budget for spill-capable operators. Alias: memory_limit.", "BIGINT", scope, SqlStatementLimits.Default.QueryMemoryBytes],

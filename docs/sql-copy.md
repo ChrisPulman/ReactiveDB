@@ -34,7 +34,7 @@ COPY items FROM ['a.csv', 'sub/part-?.csv'];
 
 COPY returns the number of rows transferred. The format comes from `FORMAT csv|json|parquet` or, if absent, from the extension (`.csv`, `.json`, `.jsonl`, `.ndjson`, `.parquet`). Options are checked before any data is read or written.
 
-Only `COPY FROM` accepts a list of paths or leaf-name glob patterns. List entries are expanded in order, including repeated paths. Each glob matches nonrecursively, with ordinal case-sensitive matching and ordinal sorting. A glob with no matches in an existing directory raises `FileNotFoundException`. Invalid syntax raises `FormatException`. Without `FORMAT`, the first expanded path determines the format and mixed inferred formats raise `FormatException`. An explicit `FORMAT` applies to every file. `COPY TO`, database transfer paths and SQL table readers do not accept lists or globs.
+Only `COPY FROM` accepts a list of paths or leaf-name glob patterns. List entries are expanded in order, including repeated paths. Each glob matches nonrecursively, with ordinal case-sensitive matching and ordinal sorting. A glob with no matches in an existing directory raises `FileNotFoundException`. Invalid syntax raises `FormatException`. Without `FORMAT`, the first expanded path determines the format and mixed inferred formats raise `FormatException`. An explicit `FORMAT` applies to every file. `COPY TO` and database transfer paths do not accept lists or globs. [File queries](SqlFileQueries.md) support recursive globs and lists.
 
 | Option | Applies to | Default |
 | --- | --- | --- |
@@ -48,15 +48,34 @@ Only `COPY FROM` accepts a list of paths or leaf-name glob patterns. List entrie
 | `MAX_DECODED_BYTES` | Compressed CSV and JSON, `FROM` only | 1 GiB per input file |
 | `COMPRESSION` | Parquet, `TO` only | `uncompressed`; also `snappy`, `gzip`, `brotli`, `lz4`, `zstd` |
 | `OVERWRITE` | `TO` only | `false` |
+| `PARTITION_BY (column, ...)` | `TO` only | No partitioning |
+| `APPEND` | `TO` only | `false` |
+
+### Directory output
+
+```sql
+COPY items TO 'parts' (FORMAT parquet, PARTITION_BY (label));
+COPY (SELECT id, label FROM items WHERE id > 100) TO 'parts'
+    (FORMAT parquet, PARTITION_BY (label), APPEND);
+SELECT id, label FROM read_parquet('parts/**/*.parquet', hive_partitioning=true);
+```
+
+`PARTITION_BY` or `APPEND true` makes the destination a directory, even when its name has a file extension. Extensionless directory names default to CSV. A regular file at that path always fails. Without either option, the existing single-file behavior applies.
+
+Partition keys are distinct output column names in directory order. At least one data column must remain. COPY groups rows under the session's `buffer_max_rows` limit and writes one file per group, omitting the keys. An empty partitioned result produces an empty directory. Keys and canonical scalar values use UTF-8 percent escapes except for lowercase ASCII letters and digits. This keeps case variants distinct on case-insensitive filesystems. Empty text gives `key=`. Only the unescaped `__HIVE_DEFAULT_PARTITION__` means null. Use `hive_types` for typed values. Filesystem length limits still apply.
+
+`APPEND` creates the directory if missing. For an existing directory it adds a uniquely named batch subdirectory in one rename. It never modifies existing files, checks their schemas or removes duplicates. Use compatible schemas and a recursive glob to read every batch. CSV and JSON files compressed with gzip or Zstandard have an additional `.gz` or `.zst` suffix.
+
+By default an existing directory fails. **Partitioned `OVERWRITE true` replaces the entire destination directory, including previous batches.** Use a dedicated directory. Overwrite rejects links and read-only entries in the old dataset and conflicts with `APPEND true`. COPY stages the new dataset beside the destination, checks cancellation before publication and restores the old directory if the replacement rename fails. Replacement uses two renames, so concurrent readers can see a gap. File operations are outside database rollback.
 
 ### Writing
 
 - `COPY TO` reads one consistent snapshot. Through `Database.ExecuteSqlAsync` it commits no new version.
-- Output is staged beside the destination and published by rename only after it is complete. An existing destination fails with `IOException` unless `OVERWRITE true` is set.
+- Single-file output is staged beside the destination and published by rename only after it is complete. An existing file fails with `IOException` unless `OVERWRITE true` is set.
 - CSV writes each value as its `CAST(... AS VARCHAR)` text. By default, an unquoted empty field is SQL null and `""` is empty text. Use the same marker on export and import, for example `COPY items TO 'items.csv' (NULL 'NA')` and `COPY items FROM 'items.csv' (NULL 'NA')`. A quoted `"NA"` stays literal text. Markers cannot contain delimiters, quotes or line breaks.
 - JSON writes booleans, strings, integers, exact decimals and finite floating-point values natively. Wide integer and decimal values retain their digits as JSON numbers. NaN, infinity, dates, timestamps, UUIDs and BLOBs are written as their `CAST(... AS VARCHAR)` text. SQL null is JSON `null`.
-- Parquet keeps the declared SQL type of each column, including empty and all-null columns. BOOLEAN, 8- to 64-bit integers, REAL, DOUBLE, DECIMAL, VARCHAR, BLOB, UUID, DATE, TIME, TIMESTAMP, `TIMESTAMP_MS`, `TIMESTAMP_NS`, TIMESTAMP WITH TIME ZONE, lists, structs and maps are supported at any nesting level. `TIMESTAMP_S` is stored in milliseconds, JSON as VARCHAR and a fixed array as a list. Rows are streamed when every column has a declared type.
-- An expression without a declared type gets the common type of all its values, or INTEGER if it has none. This buffers the rows, subject to [`buffer_max_rows`](BufferLimits.md). Add a `CAST` to declare the type and stream.
+- Parquet keeps the declared SQL type of each column, including empty and all-null columns. BOOLEAN, 8- to 64-bit integers, REAL, DOUBLE, DECIMAL, VARCHAR, BLOB, UUID, DATE, TIME, TIMESTAMP, `TIMESTAMP_MS`, `TIMESTAMP_NS`, TIMESTAMP WITH TIME ZONE, lists, structs and maps are supported at any nesting level. `TIMESTAMP_S` is stored in milliseconds, JSON as VARCHAR and a fixed array as a list. Unpartitioned output streams when every column has a declared type.
+- An expression without a declared type gets the common type of all its values, or INTEGER if it has none. This buffers the rows, subject to [`buffer_max_rows`](BufferLimits.md). Add a `CAST` to declare the type and stream unpartitioned output.
 - HUGEINT, UHUGEINT, BIGNUM, INTERVAL, TIME WITH TIME ZONE, BIT, VARIANT, GEOMETRY, tuples and unions raise `NotSupportedException` before Parquet output starts. A sum declared as HUGEINT is accepted when its computed value fits a stored type. Infinite timestamps, dates outside years 1 to 9999 and the time `24:00:00` raise it while writing. An existing destination is kept in both cases.
 - JSON writes lists, arrays, tuples, structs, tagged unions and maps recursively. See [nested JSON COPY](NestedJsonCopy.md) for shapes, map key restrictions and typed import. CSV does not support list, struct or map values.
 

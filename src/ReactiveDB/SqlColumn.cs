@@ -23,8 +23,20 @@ internal sealed class SqlColumn
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
+    /// <summary>Beginning of a virtual column constraint.</summary>
+    private static readonly Regex Generation = new(
+        @"\A\s+GENERATED\s+ALWAYS\s+AS\s*\(",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Optional storage mode following the balanced expression.</summary>
+    private static readonly Regex Storage = new(
+        @"\A\s+(?:VIRTUAL|(?<stored>STORED))\b",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
     /// <summary>Bound converter for the declared type.</summary>
-    private readonly Func<object, object?> _convert;
+    private Func<object, object?> _convert;
 
     /// <summary>Initializes a new instance of the <see cref="SqlColumn"/> class.</summary>
     /// <param name="text">Column declaration.</param>
@@ -107,7 +119,13 @@ internal sealed class SqlColumn
     internal string Name { get; }
 
     /// <summary>Gets the type including precision and scale without source constraints.</summary>
-    internal string TypeName { get; }
+    internal string TypeName { get; private set; }
+
+    /// <summary>Gets the expression evaluated for each logical row.</summary>
+    internal string? GeneratedExpression { get; private init; }
+
+    /// <summary>Gets a value indicating whether the generation expression supplies the type.</summary>
+    internal bool Inferred { get; private init; }
 
     /// <summary>Gets a value indicating whether this column declares a primary key.</summary>
     internal bool Primary { get; }
@@ -132,6 +150,53 @@ internal sealed class SqlColumn
     /// <returns>Whether the type accepts a length.</returns>
     internal static bool SupportsCharacterLength(string name) =>
         name.Equals("CHAR", StringComparison.OrdinalIgnoreCase) || name.Equals("VARCHAR", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Separates a virtual expression from a top-level table declaration.</summary>
+    /// <param name="text">Table field.</param>
+    /// <param name="checks">Checks to bind.</param>
+    /// <param name="references">References to bind.</param>
+    /// <returns>Column with its expression retained for dependency binding.</returns>
+    /// <exception cref="FormatException">Invalid virtual field declaration.</exception>
+    internal static SqlColumn TableField(string text, List<string> checks, List<SqlReference> references)
+    {
+        if (!text.Contains("GENERATED", StringComparison.OrdinalIgnoreCase))
+        {
+            return new(text, checks, references);
+        }
+
+        var scalar = text;
+        _ = SqlMapType.TakeComposite(ref scalar, 0, false);
+        var parts = Declaration.Match(scalar).Groups;
+        var inferred = parts["type"].Value.Equals("GENERATED", StringComparison.OrdinalIgnoreCase);
+        var start = inferred ? parts["name"].Length : text.Length - parts["rest"].Length;
+        var generation = Generation.Match(text[start..]);
+        if (!generation.Success)
+        {
+            return new(text, checks, references);
+        }
+
+        var open = start + generation.Length;
+        var close = SqlNesting.Close(text, open);
+        var tail = text[(close + 1)..];
+        var mode = Storage.Match(tail);
+        if (mode.Groups["stored"].Success)
+        {
+            throw new FormatException("STORED generated columns are not supported.");
+        }
+
+        var declaration = text[..start] + (inferred ? " INTEGER" : string.Empty) + tail[mode.Length..];
+        var column = new SqlColumn(declaration, checks, references) { GeneratedExpression = text[open..close], Inferred = inferred };
+        return column.DefaultLiteral is null ? column : throw new FormatException("Generated columns cannot have a default.");
+    }
+
+    /// <summary>Completes binding once all input types are known.</summary>
+    /// <param name="typeName">Expression result declaration.</param>
+    internal void Infer(string typeName)
+    {
+        var result = new SqlColumn($"{Name} {typeName}", [], []);
+        TypeName = result.TypeName;
+        _convert = result._convert;
+    }
 
     /// <summary>Applies the declared type to a non-null input.</summary>
     /// <param name="value">Proposed value.</param>

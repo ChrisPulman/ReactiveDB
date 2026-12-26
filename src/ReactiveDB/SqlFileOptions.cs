@@ -56,6 +56,9 @@ internal sealed partial record SqlFileOptions(string[] Paths, string? Filename, 
     /// <summary>Gets the allowed rejection count, with zero indicating no limit.</summary>
     internal long RejectsLimit { get; init; }
 
+    /// <summary>Gets a value indicating whether rejected records are stored in the session.</summary>
+    internal bool StoreRejects { get; init; }
+
     /// <summary>Gets explicit CSV column names and type declarations, if supplied.</summary>
     internal Dictionary<string, string>? Columns { get; init; }
 
@@ -189,6 +192,7 @@ internal sealed partial record SqlFileOptions(string[] Paths, string? Filename, 
         "NULL_PADDING" => options with { NullPadding = Boolean(value), HasCsvOptions = true },
         "IGNORE_ERRORS" => options with { IgnoreErrors = Boolean(value), HasCsvOptions = true },
         "REJECTS_LIMIT" => options with { RejectsLimit = Integer(value, 0, long.MaxValue), HasCsvOptions = true },
+        "STORE_REJECTS" => options with { StoreRejects = Boolean(value), HasCsvOptions = true },
         _ => ApplySchema(options, key, value),
     };
 

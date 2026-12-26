@@ -44,7 +44,7 @@ internal static class SqlTableStorage
         {
             writer.WriteStringValue(table.Layout.Declaration);
             writer.WriteNumberValue(state.Version);
-            WriteRows(writer, state.Rows.Values, hidden, token);
+            WriteRows(writer, state.Rows.Values, table.Layout, hidden, token);
             if (table.Indexes.Length != table.Layout.EmptyIndexes.Length || table.Lookups.Length != 0 || table.FullText is not null)
             {
                 WriteIndexes(writer, table);
@@ -63,7 +63,7 @@ internal static class SqlTableStorage
             token.ThrowIfCancellationRequested();
             if (state.Rows.TryGetValue(pair.Key, out var row))
             {
-                WriteRow(writer, row, hidden);
+                WriteRow(writer, row, table.Layout, hidden);
             }
             else if (before.TryGetValue(pair.Key, out var old))
             {
@@ -72,7 +72,7 @@ internal static class SqlTableStorage
         }
 
         writer.WriteEndArray();
-        WriteRows(writer, removed, hidden, token);
+        WriteRows(writer, removed, table.Layout, hidden, token);
         if (staged!.IndexesChanged)
         {
             WriteIndexes(writer, table);
@@ -253,15 +253,16 @@ internal static class SqlTableStorage
     /// <summary>Writes a batch in declaration order.</summary>
     /// <param name="writer">Record destination.</param>
     /// <param name="rows">Records to encode.</param>
+    /// <param name="layout">Bound declaration identifying generated cells.</param>
     /// <param name="hidden">Include the identity for a keyless row.</param>
     /// <param name="token">Serialization cancellation.</param>
-    private static void WriteRows(Utf8JsonWriter writer, IEnumerable<SqlRecord> rows, bool hidden, CancellationToken token)
+    private static void WriteRows(Utf8JsonWriter writer, IEnumerable<SqlRecord> rows, SqlLayout layout, bool hidden, CancellationToken token)
     {
         writer.WriteStartArray();
         foreach (var row in rows)
         {
             token.ThrowIfCancellationRequested();
-            WriteRow(writer, row, hidden);
+            WriteRow(writer, row, layout, hidden);
         }
 
         writer.WriteEndArray();
@@ -475,8 +476,9 @@ internal static class SqlTableStorage
     /// <summary>Encodes the identity and all cells of a single row.</summary>
     /// <param name="writer">Destination.</param>
     /// <param name="row">Record to persist.</param>
+    /// <param name="layout">Bound declaration identifying generated cells.</param>
     /// <param name="hidden">Include the identity for a keyless row.</param>
-    private static void WriteRow(Utf8JsonWriter writer, SqlRecord row, bool hidden)
+    private static void WriteRow(Utf8JsonWriter writer, SqlRecord row, SqlLayout layout, bool hidden)
     {
         writer.WriteStartArray();
         if (hidden)
@@ -484,9 +486,12 @@ internal static class SqlTableStorage
             writer.WriteNumberValue((long)row.Key);
         }
 
-        foreach (var value in row.Values)
+        for (var index = 0; index < layout.Columns.Length; index++)
         {
-            WriteCell(writer, value);
+            if (layout.Columns[index].GeneratedExpression is null)
+            {
+                WriteCell(writer, row.Values[index]);
+            }
         }
 
         writer.WriteEndArray();
@@ -501,7 +506,7 @@ internal static class SqlTableStorage
     {
         var hidden = layout.KeyColumns.IsEmpty;
         var values = new object?[layout.Columns.Length];
-        if (item.GetArrayLength() != values.Length + (hidden ? 1 : 0))
+        if (item.GetArrayLength() != layout.StoredWidth + (hidden ? 1 : 0))
         {
             throw new InvalidDataException("Stored row width does not match its table declaration.");
         }
@@ -516,6 +521,11 @@ internal static class SqlTableStorage
 
         for (var index = 0; index < values.Length; index++)
         {
+            if (layout.Columns[index].GeneratedExpression is not null)
+            {
+                continue;
+            }
+
             _ = cells.MoveNext();
             values[index] = ReadCell(cells.Current);
         }

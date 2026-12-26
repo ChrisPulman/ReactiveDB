@@ -27,6 +27,8 @@ The accepted IDs are 1, 2 and 4. ID 2 has a null name because `null_padding=true
 
 Each report is `CsvReject(long RecordNumber, int FieldNumber, CsvRejectReason Reason)`. Record and field numbers are one-based. Record numbers count logical CSV records, including a header when present. Embedded line breaks inside quoted fields do not increment them. The field identifies the first missing, extra or unconvertible field. Reasons are `TooFewFields`, `TooManyFields` and `Conversion`. Reports contain only positions and reasons. The observer runs synchronously during enumeration. If it throws, enumeration stops.
 
+These readers over `'input'` do not support `store_rejects`, because they have no database handle. File queries can store their rejects in [reject tables](SqlFileQueries.md#reject-tables) and query them with SQL.
+
 Automatic inference uses a bounded sample of 65,536 characters. The first record sets the inferred width. With padding enabled, present cells of shorter sampled rows contribute to type inference. Once inference finishes, later conversion failures follow the same recovery rules as declared columns. Declare types explicitly when a malformed value in the sample could cause a numeric column to be inferred as text.
 
 Recovery applies only to row width and conversion errors. Malformed quoting remains fatal, including unterminated quotes and invalid characters after a closing quote. Cancellation and other failures still propagate. Query enumeration may already have yielded valid rows before a later fatal error. The caller owns the reader and must dispose it.

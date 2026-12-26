@@ -9,10 +9,14 @@ namespace ReactiveDB;
 
 /// <summary>Marks a changing recursive input whose contents are stable for one generation only.</summary>
 /// <param name="rows">Rows retained by the recursive operator.</param>
-internal sealed class SqlRecursiveRows(List<Row> rows) : IAsyncEnumerable<Row>
+/// <param name="mutual">Whether this input participates in a multi-member cycle.</param>
+internal sealed class SqlRecursiveRows(List<Row> rows, bool mutual = false) : IAsyncEnumerable<Row>
 {
     /// <summary>Current row stream.</summary>
     private readonly IAsyncEnumerable<Row> _source = rows.ToAsyncEnumerable();
+
+    /// <summary>Gets a value indicating whether arithmetic declarations must propagate between members.</summary>
+    internal bool Mutual { get; } = mutual;
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

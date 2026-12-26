@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Compares SQL catalog metadata with the binders that own public names.</summary>
 public sealed class SqlFunctionCatalogTests
 {
+    /// <summary>Parameter declarations.</summary>
+    private const string ParameterTypes = "parameter_types";
+
     /// <summary>Return Column.</summary>
     private const string ReturnColumn = "return_type";
 
@@ -31,7 +34,7 @@ public sealed class SqlFunctionCatalogTests
         var found = false;
         foreach (var row in rows)
         {
-            if (((IReadOnlyList<string>)row["parameter_types"]!)[0] != type)
+            if (((IReadOnlyList<string>)row[ParameterTypes]!)[0] != type)
             {
                 continue;
             }
@@ -153,6 +156,23 @@ public sealed class SqlFunctionCatalogTests
         await Assert.That(async () => await snapshot.QuerySql("SELECT version(1)", token).ToArrayAsync(token)).Throws<FormatException>();
     }
 
+    /// <summary>Maintenance names advertise only their zero and one argument call signatures.</summary>
+    /// <param name="name">Procedure name.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("checkpoint")]
+    [Arguments("force_checkpoint")]
+    public async Task CheckpointSignatures(string name)
+    {
+        const int overloads = 2;
+        var rows = await new Database().Current.QuerySql(
+            $"SELECT parameter_types FROM reactivedb_functions() WHERE function_name = '{name}' AND function_type = 'call' AND return_type = 'VOID' AND stability = 'VOLATILE' AND has_side_effects",
+            default).ToArrayAsync();
+        await Assert.That(rows.Length).IsEqualTo(overloads);
+        await Assert.That((IReadOnlyList<string>)rows[0][ParameterTypes]!).IsEmpty();
+        await Assert.That(((IReadOnlyList<string>)rows[1][ParameterTypes]!)[0]).IsEqualTo("VARCHAR");
+    }
+
     /// <summary>Checks that an unavailable SQL name neither binds nor advertises a signature.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -161,7 +181,7 @@ public sealed class SqlFunctionCatalogTests
         var snapshot = new Database().Current;
         var token = CancellationToken.None;
         var rows = await snapshot.QuerySql(
-            "SELECT function_name FROM reactivedb_functions() WHERE function_name IN ('checkpoint', 'force_checkpoint', 'getenv')",
+            "SELECT function_name FROM reactivedb_functions() WHERE function_name = 'getenv'",
             token).ToArrayAsync(token);
         await Assert.That(rows).IsEmpty();
         await Assert.That(async () => await snapshot.QuerySql("SELECT force_checkpoint()", token).ToArrayAsync(token)).Throws<FormatException>();
@@ -174,7 +194,7 @@ public sealed class SqlFunctionCatalogTests
     private static async Task CheckSignature(IReadOnlyDictionary<string, object?> row, string name)
     {
         var parameters = (IReadOnlyList<string>)row["parameters"]!;
-        var types = (IReadOnlyList<string>)row["parameter_types"]!;
+        var types = (IReadOnlyList<string>)row[ParameterTypes]!;
         await Assert.That(types.Count).IsEqualTo(parameters.Count).Because(name);
         foreach (var type in types)
         {

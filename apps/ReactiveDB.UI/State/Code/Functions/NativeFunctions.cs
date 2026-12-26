@@ -9,6 +9,9 @@ internal static class NativeFunctions
 {
     /// <summary>Descriptions, divided by lines that name a category.</summary>
     internal const string Text = """
+        #Administration
+        checkpoint([database])|Writes a checkpoint of the selected database, or of the named database.|CALL checkpoint()
+        force_checkpoint([database])|Forces a checkpoint of the selected database, or of the named database.|CALL force_checkpoint()
         #Window
         row_number() -> BIGINT|Numbers the rows of a window from 1.|SELECT v, row_number() OVER (ORDER BY v) AS n FROM (VALUES (3), (1)) t(v)
         rank() -> BIGINT|Ranks rows with gaps after equal values.|SELECT v, rank() OVER (ORDER BY v) AS n FROM (VALUES (1), (1), (2)) t(v)
@@ -693,6 +696,8 @@ internal static class NativeFunctions
         reactivedb_functions() -> TABLE|Lists the functions.|SELECT * FROM reactivedb_functions()
         reactivedb_settings() -> TABLE|Lists the settings with their values.|SELECT * FROM reactivedb_settings()
         reactivedb_variables() -> TABLE|Lists the values stored with SET VARIABLE.|SELECT * FROM reactivedb_variables()
+        reactivedb_rejects() -> TABLE|Lists the records that read_csv left out with store_rejects = true. RESET REJECTS clears the list.|SELECT * FROM reactivedb_rejects()
+        reactivedb_reject_scans() -> TABLE|Lists the files with stored rejects, their read options and the number of records left out.|SELECT * FROM reactivedb_reject_scans()
         reactivedb_dependencies() -> TABLE|Lists which objects need others.|SELECT * FROM reactivedb_dependencies()
         reactivedb_prepared_statements() -> TABLE|Lists the statements stored with PREPARE.|SELECT * FROM reactivedb_prepared_statements()
         reactivedb_keywords() -> TABLE|Lists the words with a meaning in SQL.|SELECT * FROM reactivedb_keywords()

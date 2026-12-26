@@ -18,7 +18,7 @@ internal sealed partial class SqlInformation
     /// <summary>Recognizes catalog function sources without rewriting quoted literals.</summary>
     private static readonly Regex NativeRelation = new(
         """'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|(?<prefix>\b(?:FROM|JOIN))\s+(?:reactivedb_"""
-        + @"(?<kind>tables|columns|schemas|views|constraints|indexes|dependencies|sequences|functions|prepared_statements|settings|variables|version|keywords|types|databases)|(?<pragma>pragma_(?:show_tables_expanded|show_tables|database_list|version|platform)))\s*\(\s*\)",
+        + @"(?<kind>tables|columns|schemas|views|constraints|indexes|dependencies|sequences|functions|prepared_statements|settings|variables|rejects|reject_scans|version|keywords|types|databases)|(?<pragma>pragma_(?:show_tables_expanded|show_tables|database_list|version|platform)))\s*\(\s*\)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 

@@ -37,7 +37,24 @@ A repeated local time uses the later occurrence. A skipped local time uses the o
 
 The `timezone`, `timezone_hour` and `timezone_minute` parts of an instant return its offset. In `strftime`, `%z` writes the offset, and `%Z` writes the zone name. `%Z` is empty in UTC.
 
+## Division and remainder
+
+`ieee_floating_point_ops` defaults to `true`. Ordinary `/` produces signed infinity or NaN for a zero divisor. Set it to `false` for a division-by-zero error instead. This also affects floating operands of `//`, `divide`, `%` and `mod`, and the floating functions `fdiv` and `fmod`.
+
+`integer_division` defaults to `false`. When enabled, numeric `/` binds as `//`, including its result type and zero rules. Two integers truncate toward zero. Fractional operands still give a floating quotient. Interval scaling is unchanged. Both switches accept `TRUE` and `FALSE`, including quoted values, without regard to case.
+
+`arithmetic_profile` defaults to `legacy`, preserving the existing null results for `5 // 0` and `5 % 0`. In `v1`, zero divisors raise errors for all `//` and `divide` calls and for exact `%` and `mod`. Floating remainders still follow the IEEE switch. Nulls propagate in every mode. `TRY` turns arithmetic errors into nulls and leaves binding errors visible.
+
+```sql
+SET ieee_floating_point_ops = FALSE;
+SET SESSION integer_division TO TRUE;
+SET arithmetic_profile = 'v1';
+RESET arithmetic_profile;
+```
+
 ## When a change takes effect
+
+Stored `DEFAULT`, `CHECK` and generated column expressions use the default arithmetic settings so that recovery gives the same behavior.
 
 | Object | Zone and limits in use |
 | --- | --- |

@@ -79,6 +79,11 @@ internal static class NativeStatement
         }
 
         var verb = words.Current;
+        if (IsCheckpointCall(words))
+        {
+            return NativeRoute.Maintenance;
+        }
+
         if (Verbs.TryGetValue(verb, out var route))
         {
             return route switch
@@ -294,4 +299,11 @@ internal static class NativeStatement
 
         return false;
     }
+
+    /// <summary>Recognizes maintenance calls without consuming tokens from other statements.</summary>
+    /// <param name="words">Cursor at the statement verb.</param>
+    /// <returns>Whether the call belongs to maintenance.</returns>
+    private static bool IsCheckpointCall(SqlWords words) =>
+        words.Current.Equals("CALL", StringComparison.OrdinalIgnoreCase) && words.MoveNext()
+        && (words.Current.Equals("checkpoint", StringComparison.OrdinalIgnoreCase) || words.Current.Equals("force_checkpoint", StringComparison.OrdinalIgnoreCase));
 }

@@ -39,6 +39,15 @@ internal sealed record SqlStatementLimits
     /// <summary>Gets the session time zone, or null for UTC.</summary>
     internal SqlSessionZone? TimeZone { get; init; }
 
+    /// <summary>Gets whether floating-point division uses IEEE infinity and NaN results.</summary>
+    internal bool IeeeFloatingPointOps { get; init; } = true;
+
+    /// <summary>Gets whether division of integral operands truncates to an integer.</summary>
+    internal bool IntegerDivision { get; init; }
+
+    /// <summary>Gets whether integer division and remainder use the v1 arithmetic rules.</summary>
+    internal bool StrictArithmetic { get; init; }
+
     /// <summary>Gets the maximum retained rows per supported buffering operator.</summary>
     internal int BufferRows { get; init; } = int.MaxValue;
 
@@ -51,12 +60,20 @@ internal sealed record SqlStatementLimits
     /// <summary>Gets the cumulative logical byte limit.</summary>
     internal int Bytes { get; init; } = 268_435_456;
 
-    /// <summary>Evaluates stored schema text in UTC, so that reopening a file gives the same result.</summary>
+    /// <summary>Evaluates stored schema text in UTC with default arithmetic, so reopening a file gives the same result.</summary>
     /// <returns>Scope that keeps the other limits.</returns>
     internal static Scope EnterSchema()
     {
         var limits = Ambient.Value;
-        return new(limits?.TimeZone is null ? limits : limits with { TimeZone = null });
+        return limits is null or { TimeZone: null, IeeeFloatingPointOps: true, IntegerDivision: false, StrictArithmetic: false }
+            ? new(limits)
+            : new(limits with
+            {
+                TimeZone = null,
+                IeeeFloatingPointOps = Default.IeeeFloatingPointOps,
+                IntegerDivision = Default.IntegerDivision,
+                StrictArithmetic = Default.StrictArithmetic,
+            });
     }
 
     /// <summary>Captures the zone offset for one statement.</summary>

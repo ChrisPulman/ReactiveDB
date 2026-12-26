@@ -17,7 +17,7 @@ internal sealed partial class SqlSession
 
     /// <summary>Supported setting names.</summary>
     private const string SettingName = "(?<name>bignum_max_digits|buffer_max_rows|memory_limit|query_memory_bytes|query_spill_bytes|query_spill_directory"
-        + "|recursive_max_iterations|recursive_max_rows|recursive_max_bytes|timezone)";
+        + "|recursive_max_iterations|recursive_max_rows|recursive_max_bytes|timezone|ieee_floating_point_ops|integer_division|arithmetic_profile)";
 
     /// <summary>Recognizes complete setting commands.</summary>
     private static readonly Regex SettingStatement = new(
@@ -98,6 +98,26 @@ internal sealed partial class SqlSession
             : value;
     }
 
+    /// <summary>Reads a boolean without accepting numeric or unknown aliases.</summary>
+    /// <param name="name">Setting name.</param>
+    /// <param name="text">Boolean text.</param>
+    /// <returns>Validated boolean.</returns>
+    /// <exception cref="FormatException">The value is not true or false.</exception>
+    private static bool ReadBoolean(string name, string text) => bool.TryParse(text, out var value)
+        ? value
+        : throw new FormatException($"{name} requires TRUE or FALSE.");
+
+    /// <summary>Reads the compatibility profile.</summary>
+    /// <param name="text">Profile name.</param>
+    /// <returns>Whether v1 rules apply.</returns>
+    /// <exception cref="FormatException">The profile is unsupported.</exception>
+    private static bool ReadArithmeticProfile(string text) => text.ToUpperInvariant() switch
+    {
+        "LEGACY" => false,
+        "V1" => true,
+        _ => throw new FormatException("arithmetic_profile requires 'legacy' or 'v1'."),
+    };
+
     /// <summary>Applies one setting without changing other overrides.</summary>
     /// <param name="sql">Complete statement text.</param>
     /// <returns>Whether the statement set or reset a setting.</returns>
@@ -114,6 +134,15 @@ internal sealed partial class SqlSession
         var name = match.Groups["name"].Value.ToUpperInvariant();
         var input = match.Groups["value"];
         var value = input.Success ? SettingValue(name, input.Value.TrimEnd().TrimEnd(';').Trim()) : null;
+        ApplySetting(name, value);
+        return true;
+    }
+
+    /// <summary>Applies a validated setting name and its optional value.</summary>
+    /// <param name="name">Setting name.</param>
+    /// <param name="value">Value, or null to reset.</param>
+    private void ApplySetting(string name, string? value)
+    {
         switch (name)
         {
             case "MEMORY_LIMIT" or "QUERY_MEMORY_BYTES":
@@ -146,12 +175,46 @@ internal sealed partial class SqlSession
 
             default:
                 {
+                    ApplyArithmeticSetting(name, value);
+                    break;
+                }
+        }
+    }
+
+    /// <summary>Applies arithmetic overrides or delegates a count setting.</summary>
+    /// <param name="name">Setting name.</param>
+    /// <param name="value">Value, or null to reset.</param>
+    private void ApplyArithmeticSetting(string name, string? value)
+    {
+        switch (name)
+        {
+            case "IEEE_FLOATING_POINT_OPS":
+                {
+                    var enabled = value is null ? SqlStatementLimits.Default.IeeeFloatingPointOps : ReadBoolean(name, value);
+                    Update(limits => limits with { IeeeFloatingPointOps = enabled });
+                    break;
+                }
+
+            case "INTEGER_DIVISION":
+                {
+                    var enabled = value is null ? SqlStatementLimits.Default.IntegerDivision : ReadBoolean(name, value);
+                    Update(limits => limits with { IntegerDivision = enabled });
+                    break;
+                }
+
+            case "ARITHMETIC_PROFILE":
+                {
+                    var strict = value is null ? SqlStatementLimits.Default.StrictArithmetic : ReadArithmeticProfile(value);
+                    Update(limits => limits with { StrictArithmetic = strict });
+                    break;
+                }
+
+            default:
+                {
                     SetLimit(name, value is null ? 0 : ReadCount(name, value));
                     break;
                 }
         }
-
-        return true;
     }
 
     /// <summary>Evaluates a setting once and returns its text.</summary>

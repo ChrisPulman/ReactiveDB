@@ -37,6 +37,9 @@ internal sealed partial class SqlComputedBatch : IDisposable
     /// <summary>Deferred arithmetic failures, allocated only if an active lane overflows.</summary>
     private ulong[]? _errors;
 
+    /// <summary>Deferred division failures for observed result lanes.</summary>
+    private ulong[]? _divisionErrors;
+
     /// <summary>Initializes a new instance of the <see cref="SqlComputedBatch"/> class.</summary>
     /// <param name="steps">Operand and operator descriptors.</param>
     /// <param name="outputs">Result indices.</param>
@@ -122,6 +125,7 @@ internal sealed partial class SqlComputedBatch : IDisposable
     internal void Evaluate(SqlVectorizedScan scan, CancellationToken token)
     {
         _errors.AsSpan().Clear();
+        _divisionErrors.AsSpan().Clear();
         var count = scan.Count;
         for (var index = 0; index < _steps.Count; index++)
         {
@@ -142,11 +146,11 @@ internal sealed partial class SqlComputedBatch : IDisposable
 
             if (step.Kind == SqlVectorizedKind.Double)
             {
-                Floating(step, values, mask);
+                Floating(index, step, values, mask);
             }
             else if (step.Kind is null)
             {
-                Decimals(step, count, mask);
+                Decimals(index, step, count, mask);
             }
             else if (step.Operation is "//" or "%")
             {
@@ -155,6 +159,11 @@ internal sealed partial class SqlComputedBatch : IDisposable
             else
             {
                 Integers(index, step, values, mask);
+            }
+
+            if (_divisionErrors is not null)
+            {
+                Propagate(_divisionErrors, index, step);
             }
 
             if (_errors is not null)
@@ -196,10 +205,16 @@ internal sealed partial class SqlComputedBatch : IDisposable
     /// <param name="physical">Physical source row position.</param>
     /// <returns>Whether the computed value is non-null.</returns>
     /// <exception cref="OverflowException">The requested expression exceeded its signed range.</exception>
+    /// <exception cref="DivideByZeroException">The requested expression divided by zero under its arithmetic settings.</exception>
     private bool IsValid(int step, int physical)
     {
         var word = (step * Words) + (physical / VectorColumns.BitsPerWord);
         var bit = 1UL << (physical % VectorColumns.BitsPerWord);
+        if (_divisionErrors is not null && (_divisionErrors[word] & bit) != 0)
+        {
+            throw new DivideByZeroException();
+        }
+
         if (_errors is not null && (_errors[word] & bit) != 0)
         {
             throw new OverflowException();

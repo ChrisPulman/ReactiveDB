@@ -26,6 +26,9 @@ internal static class NativeSettings
     /// <summary>Field of the new value.</summary>
     private const string ValueField = "value";
 
+    /// <summary>Label for an editable setting.</summary>
+    private const string NewValueLabel = "New value";
+
     /// <summary>Largest number of digits that the engine accepts.</summary>
     private const int LargestDigits = 100_000;
 
@@ -78,6 +81,65 @@ internal static class NativeSettings
         return new([new(AdminNames.Name), new(AdminNames.Value)], [.. facts.ConvertAll(static fact => new object?[] { fact.Name, fact.Value })]);
     }
 
+    /// <summary>Creates the input for a setting.</summary>
+    /// <param name="row">Setting.</param>
+    /// <param name="name">Name.</param>
+    /// <returns>The field.</returns>
+    internal static FormField CreateField(AdminRow row, string name)
+    {
+        var value = row.Text(AdminNames.Value);
+        if (name == WorkingFolder)
+        {
+            return FormField.Folder(ValueField, "Folder") with { Default = value, IsRequired = true };
+        }
+
+        var help = $"The default is {row.Text(AdminNames.Default)}.";
+        if (name is "ieee_floating_point_ops" or "integer_division")
+        {
+            return FormField.Choice(ValueField, NewValueLabel, new("On", "true"), new("Off", "false")) with
+            {
+                Default = value.ToLowerInvariant(),
+                IsRequired = true,
+                Help = help,
+            };
+        }
+
+        if (name == "arithmetic_profile")
+        {
+            return FormField.Choice(ValueField, NewValueLabel, new("Legacy", "legacy"), new("Version 1", "v1")) with
+            {
+                Default = value.ToLowerInvariant(),
+                IsRequired = true,
+                Help = help,
+            };
+        }
+
+        var position = Array.FindIndex(Numbers, number => number.Name == name);
+        if (position < 0)
+        {
+            return FormField.Text(ValueField, NewValueLabel, value) with { IsRequired = true, Help = help };
+        }
+
+        var present = decimal.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : 1;
+        return FormField.Number(ValueField, NewValueLabel, present) with { IsWhole = true, IsRequired = true, Minimum = 1, Maximum = Numbers[position].Maximum, Help = help };
+    }
+
+    /// <summary>Writes a value for SET.</summary>
+    /// <param name="name">Setting.</param>
+    /// <param name="values">Form values.</param>
+    /// <returns>A number or a quoted text.</returns>
+    internal static string Literal(string name, FormValues values)
+    {
+        if (name is "ieee_floating_point_ops" or "integer_division")
+        {
+            return values.Text(ValueField);
+        }
+
+        return Array.Exists(Numbers, number => number.Name == name)
+            ? values.Whole(ValueField).ToString(CultureInfo.InvariantCulture)
+            : SqlDialects.Native.Literal(values.Text(ValueField).Trim());
+    }
+
     /// <summary>Selects the folder that a database starts with.</summary>
     /// <param name="session">Source.</param>
     /// <returns>The folder of the file, or null for a database in memory.</returns>
@@ -101,6 +163,9 @@ internal static class NativeSettings
             SchemaSetting => "Schema that receives a new table when its name has no schema.",
             PathSetting => "Schemas that are searched for a table without a schema, separated by commas. The first match wins.",
             "TimeZone" => "Time zone for times with a time zone, such as Europe/London. Stored values do not change.",
+            "ieee_floating_point_ops" => "Use IEEE floating-point results for division by zero when enabled; otherwise division by zero raises an error.",
+            "integer_division" => "Use integer division for / when both operands are integers.",
+            "arithmetic_profile" => "The legacy profile keeps the existing arithmetic behavior. The v1 profile rejects zero divisors for // and for % on exact numbers.",
             "query_spill_directory" => "Folder for the temporary files of large queries. It needs a complete path.",
             _ => null,
         };
@@ -149,37 +214,6 @@ internal static class NativeSettings
         target.Shell.Work.Report($"{name} has its default value again.");
         target.Refresh();
     }
-
-    /// <summary>Creates the input for a setting.</summary>
-    /// <param name="row">Setting.</param>
-    /// <param name="name">Name.</param>
-    /// <returns>The field.</returns>
-    private static FormField CreateField(AdminRow row, string name)
-    {
-        var value = row.Text(AdminNames.Value);
-        if (name == WorkingFolder)
-        {
-            return FormField.Folder(ValueField, "Folder") with { Default = value, IsRequired = true };
-        }
-
-        var help = $"The default is {row.Text(AdminNames.Default)}.";
-        var position = Array.FindIndex(Numbers, number => number.Name == name);
-        if (position < 0)
-        {
-            return FormField.Text(ValueField, "New value", value) with { IsRequired = true, Help = help };
-        }
-
-        var present = decimal.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) ? parsed : 1;
-        return FormField.Number(ValueField, "New value", present) with { IsWhole = true, IsRequired = true, Minimum = 1, Maximum = Numbers[position].Maximum, Help = help };
-    }
-
-    /// <summary>Writes a value for SET.</summary>
-    /// <param name="name">Setting.</param>
-    /// <param name="values">Form values.</param>
-    /// <returns>A number or a quoted text.</returns>
-    private static string Literal(string name, FormValues values) => Array.Exists(Numbers, number => number.Name == name)
-        ? values.Whole(ValueField).ToString(CultureInfo.InvariantCulture)
-        : SqlDialects.Native.Literal(values.Text(ValueField).Trim());
 
     /// <summary>Changes the folder for file queries.</summary>
     /// <param name="session">Source.</param>

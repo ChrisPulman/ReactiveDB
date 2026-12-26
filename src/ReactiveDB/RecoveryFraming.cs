@@ -31,6 +31,12 @@ internal static class RecoveryFraming
     /// <summary>Journal with the embedded time zone release after the commit identities.</summary>
     internal const string ZoneJournal = "ReactiveDB/WAL3";
 
+    /// <summary>Checkpoint carrying generated column declarations.</summary>
+    internal const string DeclarationCheckpoint = "ReactiveDB/Checkpoint5";
+
+    /// <summary>Journal carrying generated column declarations.</summary>
+    internal const string DeclarationJournal = "ReactiveDB/WAL4";
+
     /// <summary>Prefix of versioned checkpoint tags.</summary>
     private const string CheckpointPrefix = "ReactiveDB/Checkpoint";
 
@@ -38,10 +44,10 @@ internal static class RecoveryFraming
     private const string JournalPrefix = "ReactiveDB/WAL";
 
     /// <summary>Newest readable checkpoint payload version. <c>ReactiveDB/1</c> is version 1.</summary>
-    private const int NewestCheckpoint = 4;
+    private const int NewestCheckpoint = 5;
 
     /// <summary>Newest readable journal payload version.</summary>
-    private const int NewestJournal = 3;
+    private const int NewestJournal = 4;
 
     /// <summary>Checks the header and each unique entry.</summary>
     /// <param name="root">Persisted root.</param>
@@ -97,7 +103,7 @@ internal static class RecoveryFraming
     private static int Header(JsonElement root, bool journal, out bool catalog)
     {
         const int legacy = 2;
-        var zoned = root[0].ValueEquals(journal ? ZoneJournal : ZoneCheckpoint);
+        var zoned = Zoned(root[0], journal);
         catalog = zoned || root[0].ValueEquals(journal ? CatalogJournal : CatalogCheckpoint);
         if (!journal && root[0].ValueEquals(LegacyCheckpoint))
         {
@@ -112,6 +118,14 @@ internal static class RecoveryFraming
         var first = ValidateIdentities(root, journal);
         return zoned ? ValidateRelease(root, first) : first;
     }
+
+    /// <summary>Recognizes payloads carrying a zone release.</summary>
+    /// <param name="tag">Format name.</param>
+    /// <param name="journal">Whether the payload is a journal.</param>
+    /// <returns>Whether the release is present.</returns>
+    private static bool Zoned(JsonElement tag, bool journal) =>
+        tag.ValueEquals(journal ? ZoneJournal : ZoneCheckpoint)
+        || tag.ValueEquals(journal ? DeclarationJournal : DeclarationCheckpoint);
 
     /// <summary>Checks commit identifiers shared by all identity-bearing envelopes.</summary>
     /// <param name="root">Recovery payload.</param>

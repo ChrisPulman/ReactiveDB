@@ -29,6 +29,9 @@ internal sealed class SqlLayout
     /// <summary>Index components in declaration order.</summary>
     private readonly int[] _keys;
 
+    /// <summary>Virtual fields in dependency order.</summary>
+    private readonly (int Position, Func<SqlRecord, object?> Evaluate)[] _generation;
+
     /// <summary>Sequence shared across forks so concurrent candidates never reuse a hidden identity.</summary>
     private long _identity;
 
@@ -51,7 +54,7 @@ internal sealed class SqlLayout
                 continue;
             }
 
-            var column = new SqlColumn(field, checks, references);
+            var column = SqlColumn.TableField(field, checks, references);
             if (column.Unique)
             {
                 unique.Add([column.Name]);
@@ -67,6 +70,12 @@ internal sealed class SqlLayout
 
         References = references.ToArray();
         Columns = columns.ToArray();
+        _generation = columns.Exists(static column => column.GeneratedExpression is not null) ? SqlGeneration.Bind(Columns) : [];
+        foreach (var item in _generation)
+        {
+            GeneratedNames = GeneratedNames.Add(Columns[item.Position].Name);
+        }
+
         KeyColumns = ImmutableHashSet.CreateRange(StringComparer.OrdinalIgnoreCase, keys);
         if (KeyColumns.Count != keys.Count)
         {
@@ -99,6 +108,15 @@ internal sealed class SqlLayout
 
     /// <summary>Gets columns in storage order.</summary>
     internal SqlColumn[] Columns { get; }
+
+    /// <summary>Gets the number of cells persisted for each row.</summary>
+    internal int StoredWidth => Columns.Length - _generation.Length;
+
+    /// <summary>Gets the set of computed names for assignment binding.</summary>
+    internal ImmutableHashSet<string> GeneratedNames { get; } = ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Gets a value indicating whether the logical row includes virtual fields.</summary>
+    internal bool HasGenerated => _generation.Length != 0;
 
     /// <summary>Gets the names accepted by ON CONFLICT.</summary>
     internal ImmutableHashSet<string> KeyColumns { get; }
@@ -157,6 +175,11 @@ internal sealed class SqlLayout
         for (var index = 0; index < values.Length; index++)
         {
             var column = Columns[index];
+            if (column.GeneratedExpression is not null)
+            {
+                continue;
+            }
+
             var field = input[column.Name];
             values[index] = SqlSequenceCall.Resolve(ReferenceEquals(field, SqlWriteValue.Default) ? column.DefaultValue : field, transaction);
         }
@@ -176,10 +199,24 @@ internal sealed class SqlLayout
         for (var index = 0; index < Columns.Length; index++)
         {
             var column = Columns[index];
-            values[index] = csvRecord == 0 ? column.ConvertValue(values[index]) : ConvertCsv(column, values[index], csvRecord);
-            if (values[index] is null && (column.Required || KeyColumns.Contains(column.Name)))
+            if (column.GeneratedExpression is not null)
             {
-                throw SqlDiagnostic.Constraint($"Column '{column.Name}' cannot be null.");
+                continue;
+            }
+
+            values[index] = csvRecord == 0 ? column.ConvertValue(values[index]) : ConvertCsv(column, values[index], csvRecord);
+            ValidateNull(column, values[index]);
+        }
+
+        if (HasGenerated)
+        {
+            using var schema = SqlStatementLimits.EnterSchema();
+            var input = new SqlRecord(this, values);
+            foreach (var (position, evaluate) in _generation)
+            {
+                var column = Columns[position];
+                values[position] = column.ConvertValue(evaluate(input));
+                ValidateNull(column, values[position]);
             }
         }
 
@@ -347,6 +384,17 @@ internal sealed class SqlLayout
 
         ValidateIndex(positions);
         return positions;
+    }
+
+    /// <summary>Enforces nullability on the final converted value.</summary>
+    /// <param name="column">Destination column.</param>
+    /// <param name="value">Converted value.</param>
+    private void ValidateNull(SqlColumn column, object? value)
+    {
+        if (value is null && (column.Required || KeyColumns.Contains(column.Name)))
+        {
+            throw SqlDiagnostic.Constraint($"Column '{column.Name}' cannot be null.");
+        }
     }
 
     /// <summary>Evaluates the checks independently of the session time zone.</summary>

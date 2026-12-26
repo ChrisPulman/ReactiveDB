@@ -30,6 +30,9 @@ internal sealed class SqlFileScan(
     /// <summary>Whether each line of a JSON input holds one record.</summary>
     private readonly bool _isLineDelimited = function.StartsWith("read_ndjson", StringComparison.Ordinal);
 
+    /// <summary>Gets the recorder for rejected records, or null when the query does not store them.</summary>
+    internal SqlRejectQuery? Rejects { get; init; }
+
     /// <summary>Gets a value indicating whether text compression is invalid for this reader.</summary>
     private bool InvalidCompression =>
         (options.Compression is not null || options.MaxDecodedBytes.HasValue) && function is "glob" or "read_parquet" or "parquet_scan";
@@ -322,7 +325,8 @@ internal sealed class SqlFileScan(
             token,
             schemaOnly,
             schemaOnly ? null : limits.CsvRejected,
-            !schemaOnly && limits.CsvRejected is not null ? Relative(path) : null),
+            schemaOnly ? null : Relative(path),
+            schemaOnly ? null : Rejects),
         "read_parquet" or "parquet_scan" => SqlFileParquet.ReadAsync(stream, token, sql, limits.ParquetScan),
         "read_json_objects" or "read_ndjson_objects" => ValueTask.FromResult(SqlFileObjects.Read(stream, _isLineDelimited, token)),
         _ when schemaOnly && options.HasSampleSize => SqlFileJson.DiscoverAsync(stream, options.SampleSize, _isLineDelimited, token),

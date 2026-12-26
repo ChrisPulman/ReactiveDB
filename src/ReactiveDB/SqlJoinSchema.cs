@@ -137,7 +137,7 @@ internal sealed class SqlJoinSchema
             {
                 DeclareColumn($"{_right}.{name}", type);
                 var first = SqlTypeInspection.Declaration(Scope[name]);
-                var common = SqlSetType.Common(first, type);
+                var common = SqlSetType.Common(first, type) ?? SqlVariantTypes.Either(first, type);
                 if (first is not null && type is not null && common is null)
                 {
                     throw new ArgumentException("USING requires compatible column types.", nameof(shared));

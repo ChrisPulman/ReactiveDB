@@ -6,7 +6,6 @@ using System.Buffers;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Microsoft.Win32.SafeHandles;
 
@@ -18,12 +17,6 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
 {
     /// <summary>Size of the managed output buffer.</summary>
     private const int BufferSize = 4096;
-
-    /// <summary>Recognizes complete checkpoint statements without consuming other SQL.</summary>
-    private static readonly Regex CheckpointStatement = new(
-        @"\A\s*(?:FORCE\s+)?CHECKPOINT\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
 
     /// <summary>Serializes file replacement and handle release only.</summary>
     private readonly Lock _gate = new();
@@ -166,8 +159,9 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
             sql = SqlComments.Prepare(sql, cancellationToken);
             ArgumentNullException.ThrowIfNull(sql);
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
-            if (CheckpointStatement.IsMatch(sql))
+            if (SqlCheckpoint.TryParse(sql, out var catalog))
             {
+                SqlCheckpoint.ValidateCatalog(catalog);
                 await CheckpointAsync(cancellationToken).ConfigureAwait(false);
                 return 0;
             }

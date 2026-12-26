@@ -10,6 +10,15 @@ namespace ReactiveDB;
 /// <summary>Identifies frozen variant values and describes their immediate shape.</summary>
 internal static class SqlVariantTypes
 {
+    /// <summary>Declaration that holds any supported value when the type depends on the row.</summary>
+    internal const string Declaration = "VARIANT";
+
+    /// <summary>Keeps the variant type when another alternative has any other type.</summary>
+    /// <param name="left">First declaration, if known.</param>
+    /// <param name="right">Second declaration, if known.</param>
+    /// <returns>The variant declaration, or null when neither side is a variant.</returns>
+    internal static string? Either(string? left, string? right) => left == Declaration || right == Declaration ? Declaration : null;
+
     /// <summary>Gets the SQL category of a frozen variant value.</summary>
     /// <param name="value">The frozen value.</param>
     /// <returns>The category name.</returns>

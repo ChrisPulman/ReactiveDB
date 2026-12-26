@@ -161,25 +161,32 @@ public sealed partial class DatabaseTransaction
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Number of affected rows.</returns>
     /// <exception cref="FormatException">The body is not a row mutation or returning sequence query.</exception>
-    private ValueTask<long> ExecuteWithAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken token)
+    private async ValueTask<long> ExecuteWithAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken token)
     {
         var scope = WriteScope(sql, token);
-        var body = scope.OpenWrite();
-        if (output is not null && SqlSequenceQuery.IsSelection(body))
+        try
         {
-            return scope.HasSequences
-                ? CollectRowsAsync(scope.Input(body), output, token)
-                : throw new FormatException("Use QuerySql for ordinary queries.");
-        }
+            var body = scope.OpenWrite();
+            if (output is not null && SqlSequenceQuery.IsSelection(body))
+            {
+                return scope.HasSequences
+                    ? await CollectRowsAsync(scope.Input(body), output, token).ConfigureAwait(false)
+                    : throw new FormatException("Use QuerySql for ordinary queries.");
+            }
 
-        var command = SqlCommand.Parse(body, output is not null);
-        if (!command.Groups["mutation"].Success)
+            var command = SqlCommand.Parse(body, output is not null);
+            if (!command.Groups["mutation"].Success)
+            {
+                throw new FormatException("Expected a row mutation after WITH.");
+            }
+
+            var destination = Writable(command.Groups[SqlCommand.TableGroup].Value);
+            return await destination.ExecuteAsync(command, new(this, scope), output, token).ConfigureAwait(false);
+        }
+        finally
         {
-            throw new FormatException("Expected a row mutation after WITH.");
+            await scope.CloseAsync().ConfigureAwait(false);
         }
-
-        var destination = Writable(command.Groups[SqlCommand.TableGroup].Value);
-        return destination.ExecuteAsync(command, new(this, scope), output, token);
     }
 
     /// <summary>Materializes a counter query before committing the transaction.</summary>

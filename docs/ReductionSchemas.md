@@ -28,7 +28,7 @@ In this example `total` is `DECIMAL(38,2)`, `pulse_total` is `HUGEINT`, `average
 
 When the argument declaration is known, value-preserving aggregates such as `MIN`, `MAX`, `FIRST`, `LAST`, `ANY_VALUE` and `MODE` retain it. `LIST` and `ARRAY_AGG` retain it as the element type of an array declaration. These rules also apply when those aggregates use `OVER`.
 
-Ranking functions `ROW_NUMBER`, `RANK`, `DENSE_RANK` and `NTILE` declare `BIGINT`. `PERCENT_RANK` and `CUME_DIST` declare `DOUBLE`. Navigation functions such as `FIRST_VALUE`, `LAST_VALUE` and `NTH_VALUE` retain a known argument declaration. `LAG` and `LEAD` retain it when there is no default or when the default has the same known declaration. A different or unknown default can leave the output declaration unknown.
+Ranking functions `ROW_NUMBER`, `RANK`, `DENSE_RANK` and `NTILE` declare `BIGINT`. `PERCENT_RANK` and `CUME_DIST` declare `DOUBLE`. Navigation functions such as `FIRST_VALUE`, `LAST_VALUE` and `NTH_VALUE` retain a known argument declaration. `LAG` and `LEAD` retain it when there is no default. With a default, both sources share one declaration, as described in [mixed navigation defaults](#mixed-navigation-defaults).
 
 ```sql
 CREATE TABLE windowed_measurements AS
@@ -42,6 +42,37 @@ DESCRIBE windowed_measurements;
 ```
 
 The declared types of `running_total`, `sequence_number`, `previous_amount` and `pulse_history` are `DECIMAL(38,2)`, `BIGINT`, `DECIMAL(9,2)` and `BIGINT[]` respectively. The window frame and null handling still determine the values in each row.
+
+## Mixed navigation defaults
+
+`LAG(value, distance, default)` and `LEAD` choose the result type when the query is bound. The type is the same for empty, all-null and populated inputs. The same rule applies with `IGNORE NULLS` and with an argument `ORDER BY`.
+
+| Value and default | Declared type |
+| --- | --- |
+| Same type, or either is an untyped `NULL` | The known type |
+| Integers of different widths | The wider integer |
+| Integer or decimal with a decimal | A decimal that holds every whole digit and the larger scale |
+| Any number with `FLOAT` or `DOUBLE` | The floating type |
+| `BOOLEAN` with a number | The number type |
+| `DATE` with `TIMESTAMP` | `TIMESTAMP` |
+| Lists, maps, structs and unions of the types above | The same shape with widened elements. Struct fields are combined, and fixed arrays of different lengths become a list. |
+| A text literal that converts to the value type | The value type |
+| Any other combination, or an operand without a known type | `VARIANT` |
+
+The engine converts both sources to a shared type. With `VARIANT`, a direct query returns each source value unchanged. `HUGEINT`, `UHUGEINT` and `BIGNUM` use `VARIANT` with a decimal default because `DECIMAL(38,s)` cannot hold every value.
+
+```sql
+CREATE TABLE defaults AS
+SELECT LAG(pulses, 1, 0) OVER (ORDER BY device) AS previous_pulses,
+       LAG(device, 1, 0.5) OVER (ORDER BY device) AS previous_device,
+       LAG(device, 1, 'none') OVER (ORDER BY device) AS previous_or_text
+FROM measurements;
+DESCRIBE defaults;
+```
+
+The columns are `BIGINT`, `DECIMAL(28,1)` and `VARIANT`. Cast the value to `VARCHAR` to get a text column instead of `VARIANT`.
+
+The sum, difference and product of integers up to 64 bits have a known type here. Cast other arithmetic operands to keep a specific type.
 
 ## Declarations and expression values
 

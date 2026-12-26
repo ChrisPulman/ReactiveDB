@@ -65,8 +65,28 @@ internal sealed partial class NativeCommands(NativeStore store, NativeAttachment
     /// <param name="cancellationToken">Stops the command.</param>
     /// <returns>Its outcome.</returns>
     /// <exception cref="InvalidOperationException">The command names several databases.</exception>
+    /// <exception cref="FormatException">The checkpoint call has invalid arguments.</exception>
     internal async ValueTask<StatementResult> MaintainAsync(string sql, CancellationToken cancellationToken)
     {
+        if (NativeStatement.StartsWith(sql, "CALL"))
+        {
+            var match = CheckpointCallSyntax().Match(NativeStatement.WithoutComments(sql));
+            if (!match.Success)
+            {
+                throw new FormatException("Write CALL checkpoint() or CALL force_checkpoint(), optionally with a database name in quotes.");
+            }
+
+            var catalog = match.Groups["catalog"].Success ? match.Groups["catalog"].Value.Replace("''", "'", StringComparison.Ordinal) : selection.Scope.Catalog;
+            if (string.Equals(catalog, NativeScope.PrimaryCatalog, StringComparison.OrdinalIgnoreCase))
+            {
+                catalog = null;
+            }
+
+            var targetStore = attachments.Writable(catalog);
+            var affected = await targetStore.Writer.RunAsync(token => selection.Connection.ExecuteSqlAsync(sql, token), cancellationToken).ConfigureAwait(false);
+            return new(sql, null, affected, "Merged the change log into the database file.");
+        }
+
         // These commands do not accept comments before their first word.
         var (_, target) = await selection.BindAsync(NativeStatement.FromFirstWord(sql), cancellationToken).ConfigureAwait(false);
         if (target is null)
@@ -82,6 +102,11 @@ internal sealed partial class NativeCommands(NativeStore store, NativeAttachment
         await NativeMaintenance.CheckpointAsync(attachments.Writable(target.Catalog), null, cancellationToken).ConfigureAwait(false);
         return new(sql, null, 0, "Merged the change log into the database file.");
     }
+
+    /// <summary>Matches a checkpoint call with an optional database name.</summary>
+    /// <returns>The expression.</returns>
+    [GeneratedRegex(@"\ACALL\s+(?:force_)?checkpoint\s*\(\s*(?:'(?<catalog>(?:[^']|'')*)')?\s*\)\s*\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CheckpointCallSyntax();
 
     /// <summary>Matches an attachment statement.</summary>
     /// <returns>The expression.</returns>

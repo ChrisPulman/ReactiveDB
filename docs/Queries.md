@@ -901,6 +901,8 @@ The result is 1, 2, 3 and 4. The edge from 3 back to 1 cannot restart the cycle 
 
 The two operands must have the same width. Columns match by position. Put the recursive reference in the final operand and place ordering and paging in the outer query.
 
+When the seed or step contains a volatile operation, references share the generated rows within one execution under either materialization directive. An unkeyed scan buffers only the prefix produced so far. A later scan can replay that prefix and request more rows. Enumerating the query again starts a fresh execution.
+
 For [mutually recursive definitions](MutualRecursion.md), each step reads the previous generation of every relation it references. A step can read the accumulated rows of a keyed member with `recurring.name`. All members finish reading before any keyed changes become visible. The cycle stops when all members produce no new working rows. A `WITH RECURSIVE` definition can also depend on a helper declared later in the same clause.
 
 ### Keyed recursion
@@ -940,7 +942,7 @@ WITH RECURSIVE t(id, v, previous) USING KEY (id, SUM(v)) AS (
 TABLE t;
 ```
 
-The final row has `id = 1`, `v = 10` and `previous = 6`. A keyed definition shares its completed result by default. Specify `AS NOT MATERIALIZED` to evaluate independent scans. You can feed the final rows into [a write](#named-queries-in-writes) by replacing `TABLE t` with `INSERT INTO totals SELECT * FROM t` for a compatible destination.
+The final row has `id = 1`, `v = 10` and `previous = 6`. A keyed definition shares its completed result by default. Specify `AS NOT MATERIALIZED` to evaluate independent scans of a pure definition. You can feed the final rows into [a write](#named-queries-in-writes) by replacing `TABLE t` with `INSERT INTO totals SELECT * FROM t` for a compatible destination.
 
 ## Lists and UNNEST
 

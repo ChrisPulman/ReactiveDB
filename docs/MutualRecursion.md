@@ -24,6 +24,10 @@ SELECT id, v FROM a;
 -- (1, 3)
 ```
 
-Keyed results are materialized by default. With `AS NOT MATERIALIZED`, each scan runs the cycle independently and returns the final keyed rows. Use a reduction such as `USING KEY (id, MIN(v))` to retain the smallest value seen for each key.
+Each member reconciles its seed and step columns by position using the common types and collations of a set operation. A wider declaration can propagate through several members before any rows are read. Both operands convert to the resolved types before duplicate detection or keyed replacement. A value that overflows its common numeric type raises `OverflowException`.
+
+Keyed results are materialized by default. In a pure cycle, `AS NOT MATERIALIZED` lets each scan run independently and return the final keyed rows. Use a reduction such as `USING KEY (id, MIN(v))` to retain the smallest value seen for each key.
+
+If any member uses a volatile operation such as `nextval`, all members share one execution, including under `AS NOT MATERIALIZED`. Each scan replays its member's accepted rows and resumes the cycle only when it needs more. A streaming limit can stop partway through a generation. Reading a keyed result still requires convergence.
 
 Use terminating steps for keyed results, materialized results and writes. When reading a streaming unkeyed member, an outer `LIMIT` can stop the recursion once enough rows arrive. Re-enumerating a query evaluates it again from its seeds. Cancelling one reader leaves other readers independent.

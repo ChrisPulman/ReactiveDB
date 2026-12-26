@@ -18,8 +18,9 @@ internal static class SqlDecimalMath
     /// <param name="operation">Bound decimal operator: addition, subtraction, multiplication or remainder.</param>
     /// <param name="precision">Result precision.</param>
     /// <param name="scale">Result scale or null to derive it from operand values.</param>
-    /// <returns>Exact result, propagating SQL nulls and null remainders of zero divisors.</returns>
-    internal static object? Binary(object? left, object? right, string operation, int precision = SqlExactDecimal.MaximumPrecision, int? scale = null)
+    /// <param name="strict">Whether a zero remainder divisor raises an error.</param>
+    /// <returns>Exact result, propagating SQL nulls.</returns>
+    internal static object? Binary(object? left, object? right, string operation, int precision = SqlExactDecimal.MaximumPrecision, int? scale = null, bool strict = false)
     {
         if (left is null || right is null)
         {
@@ -41,7 +42,7 @@ internal static class SqlDecimalMath
         {
             "+" => Result(a + b),
             "-" => Result(a - b),
-            _ => b.IsZero ? null : Result(a % b),
+            _ => b.IsZero && !strict ? null : Result(a % b),
         };
 
         object Result(BigInteger coefficient) =>

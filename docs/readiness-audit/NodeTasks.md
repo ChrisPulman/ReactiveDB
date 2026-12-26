@@ -23,7 +23,12 @@ To issue a task, send the node: "Read `docs/readiness-audit/NodeTasks.md`. Follo
 
 ## Status
 
-Complete: S1, T1, V1 and X1 in [#788](https://github.com/ChrisPulman/ReactiveDB/pull/788). S2, S3, S9, X2 and X3 in [#790](https://github.com/ChrisPulman/ReactiveDB/pull/790). S4, S5, S8, T2, V2 and X4 are in the next pull request.
+Complete: S1, T1, V1 and X1 in [#788](https://github.com/ChrisPulman/ReactiveDB/pull/788). S2, S3, S9, X2 and X3 in [#790](https://github.com/ChrisPulman/ReactiveDB/pull/790). S4, S5, S8, T2, V2 and X4 in [#792](https://github.com/ChrisPulman/ReactiveDB/pull/792). S6, T3, T4, V4, X5 and X6 in the pull request that follows it, together with parts of two tasks:
+
+- S7: generated columns are complete. `CREATE TYPE` (DDL-13) remains.
+- V3: inner and left joins on one integer key are complete. Other keys, payloads and join kinds, parallel probes and repartitioning remain, and V7 covers them.
+
+D1 and D3 follow the proposals below.
 
 ## Order
 
@@ -55,6 +60,7 @@ X9 to X14 follow when their decisions are made. F1 is last.
 | S7 | Add generated columns and `CREATE TYPE`. Neither exists natively. Specification 06.5 and 06.11. | S4 | DDL-08 and 13. Cycles are rejected. Unsupported `STORED` fails clearly. Both recover from journal and checkpoint. |
 | S8 | Extend settings with scope, reset and `TimeZone`. `SqlSession.Limits.cs`, `SqlInformation.Settings.cs`. | S2 | OPS-05. An invalid value keeps the old value. No setting is accepted without an effect. |
 | S9 | Complete the function catalog. About 85 to 90 names from the specification are not in the signature files, including `concat`, `typeof` and `row_number`. `SqlSignatures*.cs`. | T1 | A test proves that each callable name is listed with arity, return type and volatility. |
+| S11 | Accept a select-list alias without `AS`, such as `SELECT a + b total FROM t`. It fails today with "Unexpected token". | S1 | Works for expressions, calls, windows, subqueries and quoted names, also in views and `CREATE TABLE AS`. A reserved word still ends the expression. Ambiguous text keeps its current meaning. |
 | S10 | Add the administration surface: diagnostics log, resource functions and a command-line shell. Specification 20.6, 20.7 and 23.4. | S2, S8, V2, D3 | OPS-04, 08, 09, 10 and 12. A recreated table gets a new identifier. The shell publishes and runs with Native AOT on both targets. |
 
 ## Types and functions (R15, #332)
@@ -77,7 +83,7 @@ X9 to X14 follow when their decisions are made. F1 is last.
 | V4 | Spill grouped aggregates, `DISTINCT` and set operations. | V2 | Results and duplicate counts match the row engine under forced spill. Aggregates that cannot spill say so. AGGREGATE-10: approximate aggregates have seeded and merge-order tests. |
 | V5 | Lower SQL windows and set operations to the existing integer batch code, with window spill. `IntegerWindowExtensions.cs`, `SqlIntegerSet.cs`. | V4 | Peers and frames are correct across batch and spill boundaries. All six set forms match the row engine. |
 | V6 | Give recursive queries batch execution and physical byte limits. `SqlRecursion.cs`. | V4, S6 | Termination, `USING KEY`, limits, cancellation and spill match the row engine. |
-| V7 | Cover the remaining sources, types and expressions, including files, views, CTEs, derived tables, decimals, wide integers and collations. Then qualify R18. | V3, V5, V6 | Every matrix row is batched or has a tested fallback. DOUBLE results match the row engine. Record allocations, peak bytes, spill and cancellation latency on both targets. |
+| V7 | Cover the remaining sources, types and expressions, including files, views, CTEs, derived tables, decimals, wide integers and collations. Include the joins that V3 left. Then qualify R18. | V3, V5, V6 | Every matrix row is batched or has a tested fallback. DOUBLE results match the row engine. Record allocations, peak bytes, spill and cancellation latency on both targets. |
 
 ## Interchange and extensions (R19, #336)
 

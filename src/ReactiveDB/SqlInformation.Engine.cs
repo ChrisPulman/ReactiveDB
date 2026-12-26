@@ -53,6 +53,8 @@ internal sealed partial class SqlInformation
         ["REACTIVEDB_PREPARED_STATEMENTS"] = static (_, owner, statement, token) => PreparedStatementsMetadata.Bind(PreparedStatementsRows(owner!.Session, token), statement, token),
         ["REACTIVEDB_SETTINGS"] = static (_, owner, statement, token) => SettingsMetadata.Bind(SettingsRows(owner!.Session, token), statement, token),
         ["REACTIVEDB_VARIABLES"] = static (_, owner, statement, token) => VariablesMetadata.Bind(VariablesRows(owner!.Session, token), statement, token),
+        ["REACTIVEDB_REJECTS"] = static (_, owner, statement, token) => RejectsMetadata.Bind(owner!.Session.Rejects.Rejects(token), statement, token),
+        ["REACTIVEDB_REJECT_SCANS"] = static (_, owner, statement, token) => RejectScansMetadata.Bind(owner!.Session.Rejects.Scans(token), statement, token),
         ["REACTIVEDB_VERSION"] = static (_, _, statement, token) => VersionMetadata.Bind(VersionRows(token), statement, token),
         ["REACTIVEDB_KEYWORDS"] = static (_, _, statement, token) => KeywordsMetadata.Bind(KeywordsRows(token), statement, token),
         ["REACTIVEDB_TYPES"] = static (_, _, statement, token) => TypesMetadata.Bind(TypesRows(token), statement, token),

@@ -181,8 +181,9 @@ internal static class SqlGetTypeMetadata
         }
 
         var result = SqlTypeInfo.Describe(declaration);
+        var strict = SqlStatementLimits.Active.StrictArithmetic;
         return IsWideDecimal(result) || IsWideDecimal(SqlTypeInfo.Describe(first)) || IsWideDecimal(SqlTypeInfo.Describe(second))
-            ? row => SqlDecimalMath.Binary(left(row), right(row), operation, result.Precision!.Value, result.Scale)
+            ? row => SqlDecimalMath.Binary(left(row), right(row), operation, result.Precision!.Value, result.Scale, strict)
             : reader;
 
         static bool IsWideDecimal(in SqlTypeInfo type) => type.Radix == DecimalRadix && type.Precision > SqlExactDecimal.ClrScale;

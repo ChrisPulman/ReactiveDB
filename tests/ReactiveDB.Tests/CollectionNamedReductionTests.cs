@@ -70,10 +70,10 @@ public sealed class CollectionNamedReductionTests
         await Assert.That(SqlTypeInspection.Declaration(read!)).IsEqualTo(expected);
     }
 
-    /// <summary>Leaves dynamic operation names and unknown input types undeclared.</summary>
+    /// <summary>Declares a variant for a dynamic operation name and leaves an unknown element type undeclared.</summary>
     /// <returns>Test completion.</returns>
     [Test]
-    public async Task DynamicAndUnknownInputsRemainUndeclared()
+    public async Task DynamicNameDeclaresVariant()
     {
         Func<int, object?> dynamicName = static _ => throw new InvalidOperationException();
         Func<int, object?> unknownList = static _ => throw new InvalidOperationException();
@@ -81,7 +81,7 @@ public sealed class CollectionNamedReductionTests
         var unknown = SqlListAggregate.Bind(Named, [unknownList, new SqlLiteralReader<int>("min").Read]);
         await Assert.That(dynamic).IsNotNull();
         await Assert.That(unknown).IsNotNull();
-        await Assert.That(SqlTypeInspection.Declaration(dynamic!)).IsNull();
+        await Assert.That(SqlTypeInspection.Declaration(dynamic!)).IsEqualTo("VARIANT");
         await Assert.That(SqlTypeInspection.Declaration(unknown!)).IsNull();
     }
 

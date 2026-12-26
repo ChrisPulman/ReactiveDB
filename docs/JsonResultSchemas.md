@@ -13,7 +13,7 @@ DESCRIBE readings;
 
 The empty table has a column named `reading` of type `STRUCT(device VARCHAR, samples DOUBLE[])`. A JSON string in the schema names a SQL type. A single-element array describes a list. An object describes ordered fields. Field lookup in the input document is case-sensitive. Missing fields and JSON nulls become SQL nulls.
 
-`JSON_TRANSFORM` and `FROM_JSON` return null for a failed scalar conversion. Their `_STRICT` variants raise an error. Malformed documents and unsupported target types are errors when evaluated. SQL null inputs short-circuit conversion. A schema expression that varies by row is evaluated for each row. Empty objects and object keys outside the SQL field-name grammar can still be converted as values, but do not supply a static record declaration.
+`JSON_TRANSFORM` and `FROM_JSON` return null for a failed scalar conversion. Their `_STRICT` variants raise an error. Malformed documents and unsupported target types are errors when evaluated. SQL null inputs short-circuit conversion. A schema expression that is not a literal is evaluated for each row and declares `VARIANT`. A literal schema also declares `VARIANT` when it is invalid, or when it has an empty object or an object key outside the SQL field-name grammar.
 
 ## Choosing a result type
 
@@ -28,7 +28,11 @@ The empty table has a column named `reading` of type `STRUCT(device VARCHAR, sam
 | `JSON_EXTRACT`, `JSON_VALUE` | `JSON` for a single selection |
 | `JSON_EXTRACT_STRING`, `JSON_EXISTS` | `VARCHAR` and `BOOLEAN` respectively for a single selection |
 
-A list of paths adds a list dimension. For extraction and key enumeration, a wildcard also adds a dimension. For example, `JSON_KEYS(payload, '$[*]')` produces `VARCHAR[][]`. A list containing only wildcard paths adds both dimensions. Mixed literal path lists use value inference. For paths supplied by a column, extraction uses the path column's scalar or list declaration. Key enumeration leaves the result shape to runtime inference. Use a literal path when you need the wildcard dimension declared on an empty result.
+A list of paths adds a list dimension. For extraction and key enumeration, a wildcard also adds a dimension. For example, `JSON_KEYS(payload, '$[*]')` produces `VARCHAR[][]`. A list containing only wildcard paths adds both dimensions. A literal list that mixes plain and wildcard paths declares `VARIANT[]`, or `VARIANT[][]` for key enumeration.
+
+For paths supplied by a column, extraction uses the path column's scalar or list declaration. Storing a row whose path has a wildcard is then an error. Key enumeration declares `VARIANT[]` for a text path column and `VARIANT[][]` for a list of paths, so both shapes can be stored. Use a literal path to get the exact dimensions.
+
+A stored `VARIANT` cannot hold a map, an `INTERVAL` or a `TIME WITH TIME ZONE`. Use a literal schema for an `INTERVAL` target.
 
 ## Embedding documents
 

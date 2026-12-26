@@ -47,5 +47,8 @@ As with [grouped reductions](ReductionSchemas.md), the CLR value exposed by
 a direct query can be a decimal even when the stored column is HUGEINT or
 DOUBLE. Materializing the result applies the destination conversion. Use an
 explicit decimal cast for a mean that needs a fixed scale.
-When the operation name varies by row or the element type is unknown, the
-engine keeps the general evaluator and infers the result from observed values.
+When the operation name is not a literal, the result is declared
+[`VARIANT`](CollectionDeclarations.md#aggregate-names-that-vary-by-row). When the
+element type is unknown, the engine keeps the general evaluator and infers the
+result from observed values, except for operations with a fixed result such as
+`count` and `string_agg`.

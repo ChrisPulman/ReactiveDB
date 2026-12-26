@@ -32,6 +32,8 @@ internal static class SqlSignaturesContext
         registry.Add("nextval", scalar, BigInt, ["sequence:VARCHAR"], volatility: volatileResult, sideEffects: true);
         registry.Add("currval", scalar, BigInt, ["sequence:VARCHAR"], volatility: volatileResult);
         registry.Add("sleep_ms", scalar, "NULL", ["milliseconds:BIGINT"], volatility: volatileResult, sideEffects: true);
+        registry.Add("checkpoint force_checkpoint", "call", "VOID", [], volatility: volatileResult, sideEffects: true);
+        registry.Add("checkpoint force_checkpoint", "call", "VOID", ["database:VARCHAR"], volatility: volatileResult, sideEffects: true);
         registry.Add("get_block_size", scalar, BigInt, ["database:VARCHAR"], volatility: stable);
         registry.Add(
             "reactivedb_pragma_database_list reactivedb_pragma_show_tables "

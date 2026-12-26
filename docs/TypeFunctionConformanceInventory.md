@@ -27,7 +27,7 @@ The [acceptance criteria](#acceptance-criteria) map all 88 specification IDs to 
 | R15-TEMPORAL-BUCKET | 13.6 | `time_bucket` on BC and post-9999 values, infinities and nanosecond timestamps, with month and fixed-width buckets. [Named zones](TimeBucketZones.md) use an IANA local calendar grid. |
 | R15-TEMPORAL-SERIES | 13.9, TIME-12/13 | Timestamp `generate_series` and `range` across the 9999/10000 boundary, BC dates and nanosecond steps, as tables and lists. |
 | R15-ZONE | 10.5, 13.8, TIME-11 | Named zones and links from the embedded IANA `2025b` database: full history, northern and southern daylight rules, half-hour changes, a skipped date, folds, gaps, extended years and recovered results. |
-| R15-UTILITY | 11.7, 23.4 | `icu_sort_key`, `stats`, `sleep_ms` and `get_block_size` contracts. |
+| R15-UTILITY | 11.7, 23.4 | `icu_sort_key`, `stats`, `sleep_ms` and `get_block_size` contracts. `CALL checkpoint([VARCHAR])` and `CALL force_checkpoint([VARCHAR])` publish committed state. `SqlCheckpointCallTests` covers memory handles, transaction rejection, pinned snapshots and journal replay. |
 | R15-RECOVERY-NUMERIC | 10.2, 10.7, TYPES-16 | SQL nulls and representative values for integer widths through signed 128-bit and unsigned 64-bit, exact 38-digit decimal, floating-point, and Boolean. |
 | R15-RECOVERY-SCALAR | 10.2.2, 10.7, TYPES-12/16 | UTF-8 text, non-enforcing text length annotations, empty binary, and canonical UUID. |
 | R15-RECOVERY-TEMPORAL | 10.5, 10.7, 13.2, TIME-16 | Dates including BC, local and offset clocks, naive and aware timestamps including nanoseconds, and signed interval components. |
@@ -138,7 +138,7 @@ arity errors still identify the first missing or extra slot.
 
 ## Collection projections
 
-[Collection result declarations](CollectionDeclarations.md) describe element and shape propagation through ordering, selection, concatenation, map lookup, lambdas and list reductions. `CollectionPipelineTests` checks the combined projection against empty and null rows. `CollectionDeclarationRecoveryTests` checks stored declarations and values after both journal replay and checkpoint recovery. `CollectionNumericReductionTests` covers typed numeric list totals and means, empty inputs, null elements, journal replay and checkpoint recovery. Dynamic operation names still use value inference.
+[Collection result declarations](CollectionDeclarations.md) describe element and shape propagation through ordering, selection, concatenation, map lookup, lambdas and list reductions. `CollectionPipelineTests` checks the combined projection against empty and null rows. `CollectionDeclarationRecoveryTests` checks stored declarations and values after both journal replay and checkpoint recovery. `CollectionNumericReductionTests` covers typed numeric list totals and means, empty inputs, null elements, journal replay and checkpoint recovery. Dynamic operation names declare `VARIANT`. `DynamicResultTypeTests` checks empty, all-null and populated inputs, journal replay and checkpoint recovery.
 
 ## Empty reduction schemas
 
@@ -151,8 +151,10 @@ numeric inputs. Direct window reductions retain these declarations as well.
 limits. `NumericReductionTypeTests`, `WindowReductionTypeTests` and
 `ReductionRecoveryTests` provide the corresponding CTAS and recovery evidence;
 `WindowNavigationTypeTests` and `WindowRankingTypeTests` cover navigation and
-ranking declarations. Expressions without a bound declaration, incompatible
-navigation defaults and dynamic JSON schemas can still use value inference.
+ranking declarations. Mixed navigation defaults declare a shared type or `VARIANT`
+(`NavigationDefaultTypeTests`). Dynamic JSON schemas declare `VARIANT`
+(`DynamicResultTypeTests`). Expressions without a bound declaration can still
+use value inference.
 
 [JSON result schemas](JsonResultSchemas.md) covers grouped and window JSON
 documents, inspection and extraction types, and nested literal transformations.
@@ -179,7 +181,7 @@ The 88 rows below follow the specification in order. Each § links to the exact 
 
 Run `dotnet run --file scripts/TestPackageConsumer.cs -- net10.0` and repeat with `net11.0`. The [package gate](../scripts/TestPackageConsumer.cs#L186) verifies the installed package bytes and runs the published native executable.
 
-Two implementation dependencies remain. [S7](readiness-audit/NodeTasks.md#sql-conformance-r14-331) owns catalog-defined enums and aliases through `CREATE TYPE`. [T5](readiness-audit/NodeTasks.md#types-and-functions-r15-332) owns external codecs and deferred failure when a codec is missing. The consumer currently checks rejection of an unknown codec on open, matching [InvalidGeometryEnvelopeIsRejected](../tests/ReactiveDB.Tests/GeometryStorageCorruptionTests.cs#L19). Reading the catalog first and failing only on value access remains open.
+Two implementation dependencies remain. [S7](readiness-audit/NodeTasks.md#sql-conformance-r14-331) owns catalog-defined enums, named structural types and aliases through `CREATE TYPE`, including persistent identity, label ordering, conversion, comparison and dependencies. [T5](readiness-audit/NodeTasks.md#types-and-functions-r15-332) owns external codecs and deferred failure when a codec is missing. The consumer currently checks rejection of an unknown codec on open, matching [InvalidGeometryEnvelopeIsRejected](../tests/ReactiveDB.Tests/GeometryStorageCorruptionTests.cs#L19). Reading the catalog first and failing only on value access remains open.
 
 ### Types and conversions
 
@@ -207,7 +209,7 @@ Two implementation dependencies remain. [S7](readiness-audit/NodeTasks.md#sql-co
 | Criterion | Required behavior | Evidence and remaining work |
 | --- | --- | --- |
 | MATH-01 | [§](../TechnicalSpecification.md#L2107) `SELECT 5/2, -7//2, -7%2, pow(3,4)` yields `2.5, -3, -1, 81.0`, with the last result DOUBLE. | [Examples](../tests/ReactiveDB.Tests/TypeAcceptanceTests.cs#L38). |
-| MATH-02 | [§](../TechnicalSpecification.md#L2108) `SELECT TRY(5//0), TRY(5%0), NULL+1` yields three nulls. `SELECT 1.0/0.0` yields positive infinity under default IEEE mode. | [Examples](../tests/ReactiveDB.Tests/TypeAcceptanceTests.cs#L38) checks the default mode. [T4](readiness-audit/NodeTasks.md#types-and-functions-r15-332) covers mode selection. |
+| MATH-02 | [§](../TechnicalSpecification.md#L2108) `SELECT TRY(5//0), TRY(5%0), NULL+1` yields three nulls. `SELECT 1.0/0.0` yields positive infinity under default IEEE mode. | [Examples](../tests/ReactiveDB.Tests/TypeAcceptanceTests.cs#L38) checks the default mode. [`DivisionModeTests`](../tests/ReactiveDB.Tests/DivisionModeTests.cs) checks the arithmetic modes, zero-divisor errors, `TRY`, bound settings and schema recovery. [`BatchArithmeticSettingTests`](../tests/ReactiveDB.Tests/BatchArithmeticSettingTests.cs) checks that row, scalar batch and vector execution agree. |
 | MATH-03 | [§](../TechnicalSpecification.md#L2109) `SELECT round(2.5,0), round(-2.5,0), round_even(2.5,0), round(125,-1)` yields `3, -3, 2, 130`. | [DecimalPolicies](../tests/ReactiveDB.Tests/PrecisionTests.cs#L13). [AliasAndTies](../tests/ReactiveDB.Tests/RoundBankersTests.cs#L13). [ExtremeScales](../tests/ReactiveDB.Tests/PrecisionTests.cs#L95). [PrecisionByInputType](../tests/ReactiveDB.Tests/NumericUnaryMatrixTests.cs), [ExactMidpointVectors](../tests/ReactiveDB.Tests/NumericUnaryMatrixTests.cs), [CheckedOverflow](../tests/ReactiveDB.Tests/NumericUnaryMatrixTests.cs) cover null, empty and overflow by input type. |
 | MATH-04 | [§](../TechnicalSpecification.md#L2110) `SELECT factorial(0), factorial(5), gcd(-12,18), lcm(0,7), binom(5,2)` yields `1,120,6,0,10`. `factorial(34)` overflows. | [Functions](../tests/ReactiveDB.Tests/IntegerMathTests.cs#L13). [Invalid](../tests/ReactiveDB.Tests/IntegerMathTests.cs#L32). [Coefficients](../tests/ReactiveDB.Tests/BinomialTests.cs#L15). [ExactAcceptanceVectors](../tests/ReactiveDB.Tests/NumericIntegerMatrixTests.cs), [IntegralInputs](../tests/ReactiveDB.Tests/NumericIntegerMatrixTests.cs), [CheckedOverflow](../tests/ReactiveDB.Tests/NumericIntegerMatrixTests.cs) cover the exact vector and every integral input type. |
 | MATH-05 | [§](../TechnicalSpecification.md#L2111) `SELECT cbrt(-8), sqrt(9), log(100), log2(8), ln(1)` yields `-2,3,2,3,0` within the documented floating tolerance. | [Values](../tests/ReactiveDB.Tests/LogarithmsTests.cs#L13). [FloatingSignatures](../tests/ReactiveDB.Tests/SignatureMathTests.cs#L21). [CombinedRootsAndLogs](../tests/ReactiveDB.Tests/NumericDivisionMatrixTests.cs), [NumericInputs](../tests/ReactiveDB.Tests/NumericDivisionMatrixTests.cs) cover the combined vector at an absolute tolerance of 1e-12, and each input type. |

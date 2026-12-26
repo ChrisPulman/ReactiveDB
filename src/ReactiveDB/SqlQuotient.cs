@@ -74,20 +74,42 @@ internal static class SqlQuotient
         if (name is not (Divide or "MOD"))
         {
             var type = FloatingType(SqlCast.ScalarDeclaration(args[0]), SqlCast.ScalarDeclaration(args[1]));
-            return SqlDeclaredReader<T>.Bind(row => Evaluate(name, args[0](row), args[1](row)), type);
+            var limits = SqlStatementLimits.Active;
+            return SqlDeclaredReader<T>.Bind(row => Evaluate(name, args[0](row), args[1](row), limits), type);
         }
 
         var expression = new SqlBinaryReader<T>(args[0], args[1], name == Divide ? "//" : "%");
         return SqlGetTypeMetadata.Binary(args[0], args[1], expression.Operation, expression.ReadQuotient, inspection: false);
     }
 
+    /// <summary>Checks zero divisors in the numeric domain selected for the operation.</summary>
+    /// <param name="name">Operator or floating function.</param>
+    /// <param name="left">Dividend.</param>
+    /// <param name="right">Divisor.</param>
+    /// <param name="limits">Settings at binding.</param>
+    /// <exception cref="DivideByZeroException">The selected mode rejects the divisor.</exception>
+    internal static void Validate(string name, object left, object right, SqlStatementLimits limits)
+    {
+        var reject = name switch
+        {
+            "//" when limits.StrictArithmetic => true,
+            "//" or "%" when left is not (float or double) && right is not (float or double) => limits.StrictArithmetic,
+            _ => !limits.IeeeFloatingPointOps,
+        };
+        if (reject && SqlWideMath.ToDouble(right) == 0)
+        {
+            throw new DivideByZeroException();
+        }
+    }
+
     /// <summary>Computes the selected quotient or remainder.</summary>
     /// <param name="name">Binary operator or floating function name.</param>
     /// <param name="left">Dividend.</param>
     /// <param name="right">Divisor.</param>
+    /// <param name="limits">Settings at binding.</param>
     /// <returns>Computed numeric value.</returns>
     /// <exception cref="FormatException">An operand is not numeric.</exception>
-    internal static object? Evaluate(string name, object? left, object? right)
+    internal static object? Evaluate(string name, object? left, object? right, SqlStatementLimits limits)
     {
         if (left is null || right is null)
         {
@@ -99,6 +121,7 @@ internal static class SqlQuotient
             throw new FormatException("Quotients require numeric arguments.");
         }
 
+        Validate(name, left, right, limits);
         return name is "//" or "%" ? SqlMath.Binary(left, right, name) : Floating(name, left, right);
     }
 

@@ -134,8 +134,8 @@ internal sealed partial class SqlVectorizedPlan
 
         var kind = Promote(_steps![left].Kind, _steps[right].Kind, expression.Operation);
         return kind is null
-            ? BindFixed(expression.Operation, left, right, declared)
-            : AddStep(new(expression.Operation, left, right, kind, 0));
+            ? BindFixed(expression.Operation, left, right, declared, expression.Limits)
+            : AddStep(new(expression.Operation, left, right, kind, 0, StrictArithmetic: expression.Limits.StrictArithmetic, IeeeFloatingPointOps: expression.Limits.IeeeFloatingPointOps));
     }
 
     /// <summary>Binds declared arithmetic only when the result can be represented exactly.</summary>
@@ -143,8 +143,9 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="left">Left instruction.</param>
     /// <param name="right">Right instruction.</param>
     /// <param name="declared">Whether the binder verified the fixed-point operands.</param>
+    /// <param name="limits">Arithmetic settings captured during binding.</param>
     /// <returns>Instruction index or minus one to use the row evaluator.</returns>
-    private int BindFixed(string operation, int left, int right, bool declared)
+    private int BindFixed(string operation, int left, int right, bool declared, SqlStatementLimits limits)
     {
         if (!declared)
         {
@@ -153,7 +154,7 @@ internal sealed partial class SqlVectorizedPlan
 
         if (operation == "//")
         {
-            return AddStep(new(operation, left, right, SqlVectorizedKind.Double, 0));
+            return AddStep(new(operation, left, right, SqlVectorizedKind.Double, 0, StrictArithmetic: limits.StrictArithmetic, IeeeFloatingPointOps: limits.IeeeFloatingPointOps));
         }
 
         var shape = SqlFixedCalculation.Bind(_steps![left], _steps[right], operation, _fixedSlots);
@@ -163,7 +164,7 @@ internal sealed partial class SqlVectorizedPlan
         }
 
         _fixedSlots++;
-        return AddStep(new(operation, left, right, null, 0, Fixed: shape));
+        return AddStep(new(operation, left, right, null, 0, Fixed: shape, StrictArithmetic: limits.StrictArithmetic, IeeeFloatingPointOps: limits.IeeeFloatingPointOps));
     }
 
     /// <summary>Resolves a child expression, a numeric literal or a verified stored selector.</summary>
@@ -239,6 +240,8 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="Literal">Numeric constant converted once at bind time.</param>
     /// <param name="Integer">Exact integer literal value.</param>
     /// <param name="Fixed">Optional exact decimal literal or computed layout.</param>
+    /// <param name="StrictArithmetic">Whether zero exact divisors fail.</param>
+    /// <param name="IeeeFloatingPointOps">Whether floating division uses IEEE zero behavior.</param>
     internal readonly record struct Calculation(
         string? Operation,
         int Left,
@@ -246,7 +249,9 @@ internal sealed partial class SqlVectorizedPlan
         SqlVectorizedKind? Kind,
         double Literal,
         long Integer = 0,
-        SqlFixedCalculation? Fixed = null)
+        SqlFixedCalculation? Fixed = null,
+        bool StrictArithmetic = false,
+        bool IeeeFloatingPointOps = true)
     {
         /// <summary>Gets the comparison domain of the leading key word.</summary>
         internal SqlVectorizedKind KeyKind => Kind ?? SqlVectorizedKind.Int64;

@@ -97,7 +97,7 @@ internal sealed class SqlSchemaText(SqlLayout layout, SqlAlter edit, bool local)
     /// <returns>Column declaration.</returns>
     private string Describe(SqlColumn column, bool selected)
     {
-        var type = column.TypeName;
+        var type = column.Inferred ? string.Empty : column.TypeName;
         var required = column.Required;
         var literal = column.DefaultLiteral;
         if (selected)
@@ -121,7 +121,21 @@ internal sealed class SqlSchemaText(SqlLayout layout, SqlAlter edit, bool local)
 
         var suffix = required ? " NOT NULL" : string.Empty;
         var value = literal is null ? string.Empty : $" DEFAULT {literal}";
-        return $"{Local(column.Name)} {type}{suffix}{value}";
+        return $"{Local(column.Name)} {type}{Generation(column.GeneratedExpression)}{suffix}{value}";
+    }
+
+    /// <summary>Preserves the generation clause across layout reconstruction.</summary>
+    /// <param name="expression">Original expression.</param>
+    /// <returns>Clause with any renamed fields.</returns>
+    private string Generation(string? expression)
+    {
+        if (expression is null)
+        {
+            return string.Empty;
+        }
+
+        var text = local && edit.Parts["rename"].Success ? Tokens.Replace(expression, token => edit.Rename(token.Value)) : expression;
+        return $" GENERATED ALWAYS AS ({text}) VIRTUAL";
     }
 
     /// <summary>Resolves a name belonging to the current table.</summary>

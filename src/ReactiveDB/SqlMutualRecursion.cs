@@ -21,6 +21,12 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
     /// <returns>Stream of accepted rows.</returns>
     internal SqlResult Read(int index) => plans[index].Seed with { Rows = Enumerate(index, token) };
 
+    /// <summary>Runs all members once, routing output to the corresponding replay buffer.</summary>
+    /// <param name="replay">Shared output of this component.</param>
+    /// <returns>Interleaved member rows.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal IAsyncEnumerable<Row> Share(SqlRecursiveReplay replay) => Enumerate(-1, token, replay);
+
     /// <summary>Validates step widths and connects each step to the previous generation.</summary>
     /// <param name="plans">Component execution plans.</param>
     /// <param name="bind">Step binder.</param>
@@ -29,21 +35,30 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
     /// <exception cref="FormatException">Mismatched projection widths.</exception>
     private static Member[] Create(Plan[] plans, Func<Member[], SqlResult[]> bind, CancellationToken token)
     {
+        var attempt = 0;
         while (true)
         {
+            SqlRecursiveResolution.CheckAttempt(attempt);
+            attempt++;
             var members = Array.ConvertAll(plans, static plan => new Member(plan));
             var steps = bind(members);
             var changed = false;
             for (var i = 0; i < steps.Length; i++)
             {
                 var seed = plans[i].Seed;
-                if (!SqlRecursivePolicy.Merge(ref seed, steps[i]))
+                if (steps[i].Names.Length != seed.Names.Length)
                 {
-                    continue;
+                    throw new FormatException("Recursive operands must project the same number of columns.");
                 }
 
-                plans[i] = plans[i] with { Seed = seed };
-                changed = true;
+                var common = new SqlSetPlan(seed, steps[i], seed.Names, false, token);
+                if (!SqlRecursiveResolution.Same(seed.Origin!, common.Origin, seed.Names.Length))
+                {
+                    plans[i] = plans[i] with { Seed = seed with { Origin = common.Origin } };
+                    changed = true;
+                }
+
+                members[i].Step = common.Second;
             }
 
             if (changed)
@@ -53,7 +68,8 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
 
             for (var i = 0; i < steps.Length; i++)
             {
-                members[i].Step = SqlSet.Align(steps[i], plans[i].Seed.Names, false, token);
+                var seed = plans[i].Seed;
+                members[i].Input = new SqlSetPlan(plans[i].Anchor, seed, seed.Names, false, token).First;
             }
 
             return members;
@@ -77,11 +93,55 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
         return active;
     }
 
+    /// <summary>Routes output to a single scan or the shared producer.</summary>
+    /// <param name="member">Member emitting a row.</param>
+    /// <param name="index">Requested member.</param>
+    /// <param name="replay">Optional shared producer.</param>
+    /// <returns>Whether to emit this member.</returns>
+    private static bool Select(int member, int index, SqlRecursiveReplay? replay)
+    {
+        if (replay is null)
+        {
+            return member == index;
+        }
+
+        replay.Member = member;
+        return true;
+    }
+
+    /// <summary>Publishes final keyed rows in member order.</summary>
+    /// <param name="members">Component state.</param>
+    /// <param name="index">Requested member.</param>
+    /// <param name="replay">Optional shared producer.</param>
+    /// <param name="budget">Component budget.</param>
+    /// <param name="cancellationToken">Reader cancellation.</param>
+    /// <returns>Selected keyed results.</returns>
+    private static IEnumerable<Row> FinalRows(Member[] members, int index, SqlRecursiveReplay? replay, SqlRecursionBudget budget, CancellationToken cancellationToken)
+    {
+        for (var i = 0; i < members.Length; i++)
+        {
+            if (SelectedIndex(i) is not { } result)
+            {
+                continue;
+            }
+
+            result.Publish(null, budget, cancellationToken);
+            foreach (var row in result.Rows)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return row;
+            }
+        }
+
+        SqlRecursiveIndex? SelectedIndex(int member) => Select(member, index, replay) ? members[member].Index : null;
+    }
+
     /// <summary>Advances the entire component only after every input has been consumed.</summary>
     /// <param name="index">Requested member.</param>
     /// <param name="cancellationToken">Reader cancellation.</param>
+    /// <param name="replay">Optional shared output.</param>
     /// <returns>Rows in generation order.</returns>
-    private async IAsyncEnumerable<Row> Enumerate(int index, [EnumeratorCancellation] CancellationToken cancellationToken)
+    private async IAsyncEnumerable<Row> Enumerate(int index, [EnumeratorCancellation] CancellationToken cancellationToken, SqlRecursiveReplay? replay = null)
     {
         var members = Interlocked.Exchange(ref _first, null) ?? Create(plans, bind, token);
         var budget = new SqlRecursionBudget();
@@ -96,7 +156,7 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
                 await foreach (var row in member.Input.WithCancellation(cancellationToken).ConfigureAwait(false))
                 {
                     budget.Charge(plans[i].Seed.Names, row, iteration, cancellationToken);
-                    if (member.Accept(row, budget) && i == index)
+                    if (member.Accept(row, budget) && Select(i, index, replay))
                     {
                         yield return row;
                     }
@@ -107,14 +167,9 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
         }
         while (AdvanceAll(members, budget, cancellationToken));
 
-        if (members[index].Index is { } result)
+        foreach (var row in FinalRows(members, index, replay, budget, cancellationToken))
         {
-            result.Publish(null, budget, cancellationToken);
-            foreach (var row in result.Rows)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                yield return row;
-            }
+            yield return row;
         }
     }
 
@@ -123,7 +178,8 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
     /// <param name="All">Forward raw candidates.</param>
     /// <param name="History">Whether a step reads accumulated rows.</param>
     /// <param name="Key">Optional key layout.</param>
-    internal readonly record struct Plan(SqlResult Seed, bool All, bool History, string? Key);
+    /// <param name="Anchor">Original input before common type reconciliation.</param>
+    internal readonly record struct Plan(SqlResult Seed, bool All, bool History, string? Key, SqlResult Anchor);
 
     /// <summary>Mutable state local to one query enumerator and relation.</summary>
     /// <param name="plan">Relation definition.</param>
@@ -145,9 +201,9 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
         private HashSet<Row>? Seen { get; } = plan.All || plan.Key is not null
             ? null
 #if NET11_0_OR_GREATER
-            : [with(new SqlSet.RowComparer(plan.Seed.Names, plan.Seed.Origin?.Collations))];
+            : [with(new SqlSet.RowComparer(plan.Seed.Names, plan.Seed.Origin!.Collations))];
 #else
-            : new(new SqlSet.RowComparer(plan.Seed.Names, plan.Seed.Origin?.Collations));
+            : new(new SqlSet.RowComparer(plan.Seed.Names, plan.Seed.Origin!.Collations));
 #endif
 
         /// <summary>Gets raw candidates for ordinary recursion and keyed UNION ALL.</summary>

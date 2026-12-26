@@ -22,8 +22,9 @@ internal static class SqlSetStruct
     /// <summary>Appends new names after the left fields and reconciles shared types recursively.</summary>
     /// <param name="left">First struct or tagged union declaration.</param>
     /// <param name="right">Second declaration of the same composite family.</param>
+    /// <param name="merge">Rule for a field present in both declarations.</param>
     /// <returns>Combined declaration or null for incompatible field types.</returns>
-    internal static string? Common(string left, string right)
+    internal static string? Common(string left, string right, Func<string, string, string?> merge)
     {
         var fields = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var field in Fields(left))
@@ -36,7 +37,7 @@ internal static class SqlSetStruct
             var type = field.Type;
             if (fields.TryGetValue(field.Name, out var previous))
             {
-                var merged = SqlSetType.Common(previous, type);
+                var merged = merge(previous, type);
                 if (merged is null)
                 {
                     return null;

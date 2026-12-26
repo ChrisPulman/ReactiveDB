@@ -11,7 +11,8 @@ namespace ReactiveDB;
 /// <param name="order">Bound SQL order terms.</param>
 /// <param name="rowLimit">Maximum matching row positions accepted by the sort.</param>
 /// <param name="mergeInputsReady">Optional observer after both merge inputs have been decoded.</param>
-internal sealed class SqlExternalSort(SqlQueryResources resources, SqlOrder[] order, int rowLimit, Action? mergeInputsReady = null)
+/// <param name="packed">Whether to pack multiple encoded rows into a run block.</param>
+internal sealed class SqlExternalSort(SqlQueryResources resources, SqlOrder[] order, int rowLimit, Action? mergeInputsReady = null, bool packed = false)
 {
     /// <summary>Keep half the budget free for the pending row and run I/O.</summary>
     private const int RunBudgetDivisor = 2;
@@ -24,6 +25,9 @@ internal sealed class SqlExternalSort(SqlQueryResources resources, SqlOrder[] or
 
     /// <summary>Accounts for the page head, boundary and decoding frame.</summary>
     private const int PageSlots = 3;
+
+    /// <summary>Number of maximal records that may fit into a packed block.</summary>
+    private const int PackedRows = 4;
 
     /// <summary>One run at each level of the binary merge tree.</summary>
     private readonly List<Run?> _runs = [];
@@ -62,7 +66,7 @@ internal sealed class SqlExternalSort(SqlQueryResources resources, SqlOrder[] or
             Reserve(reserved);
             try
             {
-                var rows = run is null ? _rows : Read(run, token);
+                var rows = run is null ? _rows : run.Read(token);
                 long index = 0;
                 SqlSortEntry boundary = default;
                 foreach (var row in rows)
@@ -100,12 +104,12 @@ internal sealed class SqlExternalSort(SqlQueryResources resources, SqlOrder[] or
     }
 
     /// <summary>Decodes one checked frame at a time.</summary>
-    /// <param name="run">Spill run to read from its current position.</param>
+    /// <param name="file">Spill run to read from its current position.</param>
     /// <param name="token">Read cancellation.</param>
     /// <returns>Decoded entries in run order.</returns>
-    private static IEnumerable<SqlSortEntry> Read(Run run, CancellationToken token)
+    private static IEnumerable<SqlSortEntry> ReadUnpacked(SqlSpillFile file, CancellationToken token)
     {
-        while (run.File.ReadBlock(token) is { } block)
+        while (file.ReadBlock(token) is { } block)
         {
             yield return SqlSortEntryCodec.Decode(block);
         }
@@ -258,8 +262,8 @@ internal sealed class SqlExternalSort(SqlQueryResources resources, SqlOrder[] or
     /// <returns>Merged entries in SQL order.</returns>
     private IEnumerable<SqlSortEntry> MergeRows(Run left, Run right, CancellationToken token)
     {
-        using var first = Read(left, token).GetEnumerator();
-        using var second = Read(right, token).GetEnumerator();
+        using var first = left.Read(token).GetEnumerator();
+        using var second = right.Read(token).GetEnumerator();
         var a = first.MoveNext();
         var b = second.MoveNext();
         mergeInputsReady?.Invoke();
@@ -278,7 +282,7 @@ internal sealed class SqlExternalSort(SqlQueryResources resources, SqlOrder[] or
         }
     }
 
-    /// <summary>Writes one entry per checked spill frame.</summary>
+    /// <summary>Writes a bounded run in the selected spill format.</summary>
     /// <param name="rows">Sorted entries.</param>
     /// <param name="largest">Largest row's estimated memory charge.</param>
     /// <param name="maxBlock">Largest encoded row.</param>
@@ -289,27 +293,64 @@ internal sealed class SqlExternalSort(SqlQueryResources resources, SqlOrder[] or
         Reserve(largest);
         try
         {
-            var file = new SqlSpillFile(resources, maxBlock);
-            try
-            {
-                foreach (var row in rows)
-                {
-                    token.ThrowIfCancellationRequested();
-                    file.WriteBlock(SqlSortEntryCodec.Encode(row), token);
-                }
-
-                file.Rewind();
-                return new(file, largest, maxBlock);
-            }
-            catch
-            {
-                file.Dispose();
-                throw;
-            }
+            return packed ? WritePacked(rows, largest, maxBlock, token) : WriteUnpacked(rows, largest, maxBlock, token);
         }
         finally
         {
             resources.Release(largest);
+        }
+    }
+
+    /// <summary>Writes multiple encoded rows in each run block using the reserved output workspace.</summary>
+    /// <param name="rows">Sorted entries.</param>
+    /// <param name="largest">Largest estimated row charge.</param>
+    /// <param name="maxBlock">Largest encoded entry.</param>
+    /// <param name="token">Write cancellation.</param>
+    /// <returns>Owned run.</returns>
+    private Run WritePacked(IEnumerable<SqlSortEntry> rows, long largest, int maxBlock, CancellationToken token)
+    {
+        var file = new SqlPackedSpill(resources, checked(PackedRows * (maxBlock + sizeof(int))));
+        try
+        {
+            foreach (var row in rows)
+            {
+                file.Append(row, token);
+            }
+
+            file.Seal(token);
+            return new(file, file.Read, largest, maxBlock);
+        }
+        catch
+        {
+            file.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Writes a run with one entry per spill frame.</summary>
+    /// <param name="rows">Sorted entries.</param>
+    /// <param name="largest">Largest estimated row charge.</param>
+    /// <param name="maxBlock">Largest encoded entry.</param>
+    /// <param name="token">Write cancellation.</param>
+    /// <returns>Owned run.</returns>
+    private Run WriteUnpacked(IEnumerable<SqlSortEntry> rows, long largest, int maxBlock, CancellationToken token)
+    {
+        var file = new SqlSpillFile(resources, maxBlock);
+        try
+        {
+            foreach (var row in rows)
+            {
+                token.ThrowIfCancellationRequested();
+                file.WriteBlock(SqlSortEntryCodec.Encode(row), token);
+            }
+
+            file.Rewind();
+            return new(file, readToken => ReadUnpacked(file, readToken), largest, maxBlock);
+        }
+        catch
+        {
+            file.Dispose();
+            throw;
         }
     }
 
@@ -363,10 +404,11 @@ internal sealed class SqlExternalSort(SqlQueryResources resources, SqlOrder[] or
     }
 
     /// <summary>Ownership and frame bounds of one sorted run.</summary>
-    /// <param name="File">Owned spill file.</param>
+    /// <param name="File">Owned spill storage.</param>
+    /// <param name="Read">Opens the run reader.</param>
     /// <param name="Largest">Largest row's estimated memory charge.</param>
     /// <param name="MaxBlock">Largest encoded row.</param>
-    private sealed record Run(SqlSpillFile File, long Largest, int MaxBlock) : IDisposable
+    private sealed record Run(IDisposable File, Func<CancellationToken, IEnumerable<SqlSortEntry>> Read, long Largest, int MaxBlock) : IDisposable
     {
         /// <inheritdoc/>
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

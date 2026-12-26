@@ -10,6 +10,13 @@ internal sealed partial class SqlComputedBatch
     /// <summary>Rented only for batches containing fixed-point results.</summary>
     private readonly decimal[]? _decimals;
 
+    /// <summary>Chooses the zero rule for a floating result, including exact decimal quotients.</summary>
+    /// <param name="step">Bound division or remainder.</param>
+    /// <param name="exactQuotient">Whether both quotient inputs are exact.</param>
+    /// <returns>Whether an observed zero divisor raises an error.</returns>
+    private static bool RejectZero(in SqlVectorizedPlan.Calculation step, bool exactQuotient) =>
+        (step.Operation == "//" && step.StrictArithmetic) || (!exactQuotient && !step.IeeeFloatingPointOps);
+
     /// <summary>Reads an integer, literal or prior exact result.</summary>
     /// <param name="index">Operand instruction.</param>
     /// <param name="lane">Physical row.</param>
@@ -26,10 +33,11 @@ internal sealed partial class SqlComputedBatch
     }
 
     /// <summary>Computes fixed-point fields at their proven scale.</summary>
+    /// <param name="index">Result instruction.</param>
     /// <param name="step">Bound decimal instruction.</param>
     /// <param name="count">Number of physical input rows.</param>
     /// <param name="mask">Result validity.</param>
-    private void Decimals(in SqlVectorizedPlan.Calculation step, int count, Span<ulong> mask)
+    private void Decimals(int index, in SqlVectorizedPlan.Calculation step, int count, Span<ulong> mask)
     {
         var result = _decimals.AsSpan(step.Fixed!.Slot * Capacity, count);
         var zero = step.Fixed!.Value;
@@ -46,7 +54,7 @@ internal sealed partial class SqlComputedBatch
             var right = Exact(step.Right, lane);
             if (step.Operation == "%" && right == 0)
             {
-                mask[word] &= ~bit;
+                ExactZero(index, step.StrictArithmetic, mask, word, bit);
                 continue;
             }
 
@@ -62,24 +70,44 @@ internal sealed partial class SqlComputedBatch
     }
 
     /// <summary>Promotes mixed numeric operands and handles exact zero divisors for decimal integer division.</summary>
+    /// <param name="index">Result instruction.</param>
     /// <param name="step">Floating result instruction.</param>
     /// <param name="values">Destination lanes.</param>
     /// <param name="mask">Result validity.</param>
-    private void Floating(in SqlVectorizedPlan.Calculation step, Span<double> values, Span<ulong> mask)
+    private void Floating(int index, in SqlVectorizedPlan.Calculation step, Span<double> values, Span<ulong> mask)
     {
         var left = Promote(step.Left, values, false);
         var right = Promote(step.Right, values, left.Overlaps(values));
-        if (step.Operation == "//" && _steps[step.Left].Kind != SqlVectorizedKind.Double && _steps[step.Right].Kind != SqlVectorizedKind.Double)
+        if (step.Operation is "/" or "//" or "%")
         {
-            for (var lane = 0; lane < right.Length; lane++)
+            var exactQuotient = step.Operation == "//" && _steps[step.Left].Kind != SqlVectorizedKind.Double && _steps[step.Right].Kind != SqlVectorizedKind.Double;
+            var fail = RejectZero(step, exactQuotient);
+            if (fail || exactQuotient)
             {
-                if (right[lane] == 0)
-                {
-                    mask[lane / VectorColumns.BitsPerWord] &= ~(1UL << (lane % VectorColumns.BitsPerWord));
-                }
+                FloatingZeros(index, right, mask, fail);
             }
         }
 
         SqlComputedKernel.Evaluate(left, right, values, step.Operation!, _mode);
+    }
+
+    /// <summary>Defers zero division errors or clears exact quotient validity.</summary>
+    /// <param name="index">Result instruction.</param>
+    /// <param name="right">Divisor lanes.</param>
+    /// <param name="mask">Non-null result lanes.</param>
+    /// <param name="fail">Whether zero raises an error.</param>
+    private void FloatingZeros(int index, ReadOnlySpan<double> right, Span<ulong> mask, bool fail)
+    {
+        for (var lane = 0; lane < right.Length; lane++)
+        {
+            var word = lane / VectorColumns.BitsPerWord;
+            var bit = 1UL << (lane % VectorColumns.BitsPerWord);
+            if (right[lane] != 0 || (mask[word] & bit) == 0)
+            {
+                continue;
+            }
+
+            ExactZero(index, fail, mask, word, bit);
+        }
     }
 }

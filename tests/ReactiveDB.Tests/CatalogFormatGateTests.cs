@@ -130,13 +130,13 @@ public sealed class CatalogFormatGateTests
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments(
-        $"[\"ReactiveDB/Checkpoint5\",1,\"{Identity}\"]",
+        $"[\"ReactiveDB/Checkpoint6\",1,\"{Identity}\"]",
         false,
-        "Trying to read a ReactiveDB checkpoint with format version 5, but this version of ReactiveDB can only read checkpoint versions 1 to 4.")]
+        "Trying to read a ReactiveDB checkpoint with format version 6, but this version of ReactiveDB can only read checkpoint versions 1 to 5.")]
     [Arguments(
-        $"[\"ReactiveDB/WAL4\",1,\"{Parent}\",\"{Identity}\"]",
+        $"[\"ReactiveDB/WAL5\",1,\"{Parent}\",\"{Identity}\"]",
         true,
-        "Trying to read a ReactiveDB journal segment with format version 4, but this version of ReactiveDB can only read journal segment versions 1 to 3.")]
+        "Trying to read a ReactiveDB journal segment with format version 5, but this version of ReactiveDB can only read journal segment versions 1 to 4.")]
     [Arguments("[\"ReactiveDB/Checkpoint1\",1]", false, "Malformed recovery payload.")]
     [Arguments("[\"ReactiveDB/Checkpoint-4\",1]", false, "Malformed recovery payload.")]
     [Arguments("[\"ReactiveDB/WAL\",1]", true, "Malformed recovery payload.")]
@@ -157,7 +157,7 @@ public sealed class CatalogFormatGateTests
         var payload = "[\"ReactiveDB/Checkpoint9\",1,\"00000000-0000-0000-0000-000000000001\"]"u8.ToArray();
         await File.WriteAllBytesAsync(path, [.. SHA256.HashData(payload), .. payload]);
         var error = await Assert.That(async () => { await using var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None); }).Throws<InvalidDataException>();
-        await Assert.That(error!.Message).Contains("format version 9").And.Contains("versions 1 to 4");
+        await Assert.That(error!.Message).Contains("format version 9").And.Contains("versions 1 to 5");
     });
 
     /// <summary>Schema and macro entries are valid only in the gated payload versions.</summary>
