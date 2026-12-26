@@ -20,7 +20,7 @@ SELECT try_strptime('2023-366', '%Y-%j');     -- NULL
 
 Timezone layouts return UTC `DateTimeOffset` instants (or exact UTC `NanosecondTimestamp` values for `%n`) and declare `TIMESTAMP WITH TIME ZONE` for a literal format or constant format list. A list containing any timezone layout promotes successful ordinary layouts to UTC instants too. Ordinary layouts return `DateTime` timestamps. Parsing a zone does not depend on the machine's current timezone.
 
-Use `TIMESTAMPTZ` for typed columns and casts of absolute instants. Casting an ordinary timestamp or date to this type interprets its calendar fields in UTC. Casting an instant to `TIMESTAMP`, `DATE`, or `TIME` extracts its UTC calendar fields. `typeof` and `pg_typeof` retain the aware type even for null results.
+Use `TIMESTAMPTZ` for typed columns and casts of absolute instants. Casting an ordinary timestamp or date to this type interprets its calendar fields in the [session time zone](SessionSettings.md#time-zone), which defaults to UTC. Casting an instant to `TIMESTAMP`, `DATE`, or `TIME` extracts its local calendar fields. `typeof` and `pg_typeof` retain the aware type even for null results.
 
 ```sql
 SELECT strptime('2024-01-02 03:04 +02:30', '%Y-%m-%d %H:%M %z');

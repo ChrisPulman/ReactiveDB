@@ -46,11 +46,19 @@ public sealed class WindowExpressionsTests
         await GroupingAssertions.CheckAsync(sql, [[Int128.Zero, label], [1M, label]]);
     }
 
-    /// <summary>Rejects unsupported grouping, malformed input and missing windows.</summary>
+    /// <summary>Scalar expressions consume windows over a completed global aggregate.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ComposedGroupRank()
+    {
+        const string sql = "SELECT count(*), row_number() OVER () + 1 FROM range(3)";
+        await Assert.That(await SqlCriterionRows.ReadAsync(new Database().Current, sql)).IsEqualTo("3|2");
+    }
+
+    /// <summary>Rejects malformed input and missing windows.</summary>
     /// <param name="sql">Invalid statement.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments("SELECT count(*), row_number() OVER () + 1 FROM range(3)")]
     [Arguments("SELECT (rank() OVER (ORDER BY i) + 1 FROM range(3) t(i)")]
     [Arguments("SELECT 1 + row_number() OVER missing FROM range(3)")]
     public async Task Invalid(string sql) =>

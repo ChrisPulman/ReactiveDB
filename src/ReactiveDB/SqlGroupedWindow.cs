@@ -1,0 +1,233 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace ReactiveDB;
+
+/// <summary>Composes grouping and window evaluation without exposing intermediate columns.</summary>
+/// <typeparam name="T">Input row type.</typeparam>
+internal sealed class SqlGroupedWindow<T>
+{
+    /// <summary>First stage over original rows.</summary>
+    private readonly SqlAggregate<T> _aggregate;
+
+    /// <summary>Second stage over completed groups.</summary>
+    private readonly SqlWindowProjection<Dictionary<string, object?>> _window;
+
+    /// <summary>Initializes a new instance of the <see cref="SqlGroupedWindow{T}"/> class.</summary>
+    /// <param name="names">Projection expressions.</param>
+    /// <param name="columns">Original input scope.</param>
+    /// <param name="match">Parsed statement.</param>
+    /// <param name="queries">Subquery bindings.</param>
+    /// <param name="distinct">Require visible ordering.</param>
+    internal SqlGroupedWindow(string[] names, Dictionary<string, Func<T, object?>> columns, Match match, SqlSubqueries? queries, bool distinct)
+    {
+        var binder = new Inputs((string[])names.Clone(), columns);
+        var group = binder.Group(match.Groups["group"].Value);
+        binder.Project(names);
+        var order = binder.Rewrite(match.Groups["order"].Value);
+        var qualify = binder.Rewrite(match.Groups["qualify"].Value);
+        var definitions = SqlWindowNames.Parse(match.Groups["windows"].Value);
+        if (definitions is not null)
+        {
+            var rewritten = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var pair in definitions)
+            {
+                rewritten.Add(pair.Key, binder.Rewrite(pair.Value));
+            }
+
+            definitions = rewritten;
+        }
+
+        var projected = binder.Projections.ToArray();
+        _aggregate = new(projected, group, columns, string.Empty, match.Groups["having"].Value, SqlComparison.Values, queries);
+        var bindings = binder.Bindings(projected, _aggregate.Declarations());
+        queries?.Map(bindings);
+        _window = new(names, bindings, qualify, order, definitions, queries, distinct);
+    }
+
+    /// <summary>Gets final output ordering.</summary>
+    internal SqlOrder[] Order => _window.Order;
+
+    /// <summary>Gets declared window output types.</summary>
+    internal string?[]? Declarations => _window.Declarations;
+
+    /// <summary>Resolves an explicit output collation.</summary>
+    /// <param name="name">Output label.</param>
+    /// <returns>Explicit collation, when present.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal SqlCollation? Collation(string name) => _window.Collation(name);
+
+    /// <summary>Finishes HAVING before evaluating window frames and QUALIFY.</summary>
+    /// <param name="source">Original rows.</param>
+    /// <param name="filter">Input predicate.</param>
+    /// <param name="token">Cancellation token.</param>
+    /// <returns>Window outputs over completed groups.</returns>
+    internal async ValueTask<List<Dictionary<string, object?>>> EvaluateAsync(IAsyncEnumerable<T> source, Func<T, bool?>? filter, CancellationToken token)
+    {
+        var groups = await _aggregate.ReduceAsync(source, filter, SqlComparison.Values, token).ConfigureAwait(false);
+        return await _window.EvaluateAsync(groups.ToAsyncEnumerable(), null, token).ConfigureAwait(false);
+    }
+
+    /// <summary>Allocates private aggregate operands before binding the second stage.</summary>
+    /// <param name="original">Original select list.</param>
+    /// <param name="columns">Input accessors.</param>
+    private sealed class Inputs(string[] original, Dictionary<string, Func<T, object?>> columns)
+    {
+        /// <summary>Alias capture name.</summary>
+        private const string Output = "output";
+
+        /// <summary>Expression capture name.</summary>
+        private const string Input = "input";
+
+        /// <summary>Calls outside quoted text.</summary>
+        private static readonly Regex Calls = new(
+            "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|\\b(?<name>\\w+)\\s*\\(",
+            RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+            TimeSpan.FromSeconds(1));
+
+        /// <summary>Expression to private output label.</summary>
+        private readonly Dictionary<string, string> _expressions = SqlSession.CreateRegistry<string>();
+
+        /// <summary>Gets first-stage projection expressions.</summary>
+        internal List<string> Projections { get; } = [];
+
+        /// <summary>Normalizes aliases and ordinals before adding private operands.</summary>
+        /// <param name="group">Original grouping clause.</param>
+        /// <returns>Grouping sets with resolved expressions.</returns>
+        internal string Group(string group)
+        {
+            var aliases = new SqlGroupAlias(original, columns.ContainsKey);
+            if (group.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+            {
+                var keys = new List<string>();
+                foreach (var name in original)
+                {
+                    if (SqlWindowExpressions.Contains(name) || SqlGrammar.HasReduction(name))
+                    {
+                        continue;
+                    }
+
+                    var alias = SqlGrammar.ColumnAlias.Match(name);
+                    keys.Add(alias.Success ? alias.Groups[Input].Value : name);
+                }
+
+                group = string.Join(", ", keys);
+            }
+
+            if (group.Length == 0)
+            {
+                return group;
+            }
+
+            var grouping = new SqlGrouping(new Dictionary<string, int>(StringComparer.Ordinal), aliases.Resolve);
+            var sets = grouping.Expand(group);
+            foreach (var key in grouping.Keys)
+            {
+                _ = Add(key);
+            }
+
+            var alternatives = new string[sets.Length];
+            for (var index = 0; index < sets.Length; index++)
+            {
+                var keys = Array.ConvertAll(sets[index], position => grouping.Keys[position]);
+                alternatives[index] = $"({string.Join(", ", keys)})";
+            }
+
+            return $"GROUPING SETS ({string.Join(", ", alternatives)})";
+        }
+
+        /// <summary>Rewrites select expressions while preserving their public labels.</summary>
+        /// <param name="names">Mutable select expressions.</param>
+        internal void Project(string[] names)
+        {
+            for (var index = 0; index < names.Length; index++)
+            {
+                var alias = SqlGrammar.ColumnAlias.Match(names[index]);
+                var expression = alias.Success ? alias.Groups[Input].Value : names[index];
+                var label = alias.Success ? alias.Groups[Output].Value : SqlIdentifier.Quote(expression);
+                var window = SqlWindowExpressions.Contains(expression);
+                var input = window ? Rewrite(expression) : Add(expression);
+                names[index] = $"{input} AS {label}";
+                if (alias.Success && !window)
+                {
+                    Projections.Add(original[index]);
+                }
+            }
+        }
+
+        /// <summary>Binds materialized outputs with their declared types.</summary>
+        /// <param name="projected">Private output labels.</param>
+        /// <param name="types">Declared output types.</param>
+        /// <returns>Scope for windows and scalar outputs.</returns>
+        internal Dictionary<string, Func<Dictionary<string, object?>, object?>> Bindings(string[] projected, string?[]? types)
+        {
+            var bindings = new Dictionary<string, Func<Dictionary<string, object?>, object?>>(StringComparer.OrdinalIgnoreCase);
+            for (var index = 0; index < projected.Length; index++)
+            {
+                var key = projected[index];
+                bindings.Add(key, SqlDeclaredReader<Dictionary<string, object?>>.Bind(row => row[key], types?[index]));
+            }
+
+            foreach (var pair in _expressions)
+            {
+                _ = bindings.TryAdd(pair.Key, bindings[pair.Value]);
+            }
+
+            return bindings;
+        }
+
+        /// <summary>Replaces reductions while retaining outer window calls.</summary>
+        /// <param name="text">Expression or window specification.</param>
+        /// <returns>Expression over grouped outputs.</returns>
+        internal string Rewrite(string text)
+        {
+            var windows = SqlWindowExpressions.Find(text);
+            var result = new StringBuilder();
+            var consumed = 0;
+            foreach (var call in Calls.EnumerateMatches(text))
+            {
+                var start = call.Index;
+                var match = Calls.Match(text, start);
+                if (call.Index < consumed || !match.Groups["name"].Success || !SqlGrammar.Reductions.Contains(match.Groups["name"].Value)
+                    || windows.Exists(window => window.Start == start))
+                {
+                    continue;
+                }
+
+                var end = SqlNesting.Close(text, call.Index + call.Length) + 1;
+                if (text.AsSpan(end).TrimStart().StartsWith("FILTER", StringComparison.OrdinalIgnoreCase))
+                {
+                    end = SqlNesting.Close(text, text.IndexOf('(', end) + 1) + 1;
+                }
+
+                _ = result.Append(text.AsSpan(consumed, call.Index - consumed));
+                _ = result.Append(SqlIdentifier.Quote(Add(text[call.Index..end])));
+                consumed = end;
+            }
+
+            _ = result.Append(text.AsSpan(consumed));
+            return result.ToString();
+        }
+
+        /// <summary>Allocates or reuses a grouped expression.</summary>
+        /// <param name="expression">Group expression.</param>
+        /// <returns>Private output label.</returns>
+        private string Add(string expression)
+        {
+            ref var name = ref CollectionsMarshal.GetValueRefOrAddDefault(_expressions, expression, out var exists);
+            if (!exists)
+            {
+                name = $"${int.MaxValue - Projections.Count}$";
+                Projections.Add($"{expression} AS {SqlIdentifier.Quote(name)}");
+            }
+
+            return name!;
+        }
+    }
+}

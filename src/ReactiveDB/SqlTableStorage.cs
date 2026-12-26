@@ -362,7 +362,7 @@ internal static class SqlTableStorage
 
         if (value is not ReadOnlyCollection<object?> items)
         {
-            writer.WriteStringValue(value is null ? null : SqlTemporal.Format(value));
+            writer.WriteStringValue(value is null ? null : SqlTemporal.Canonical(value));
             return;
         }
 

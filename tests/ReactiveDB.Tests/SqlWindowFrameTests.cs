@@ -62,7 +62,7 @@ public sealed class SqlWindowFrameTests
     /// <returns>Test operation.</returns>
     [Test]
     [Arguments("SELECT i FROM range(1) t(i) QUALIFY i > 0")]
-    [Arguments("SELECT ROW_NUMBER() OVER () FROM range(1) t(i) GROUP BY i")]
+
     [Arguments("SELECT ROW_NUMBER() OVER (i) FROM range(1) t(i)")]
     [Arguments("SELECT ROW_NUMBER() OVER () AS i, i FROM range(1) t(i)")]
     [Arguments("SELECT ROW_NUMBER() OVER () FROM range(1) t(i) ORDER BY missing")]

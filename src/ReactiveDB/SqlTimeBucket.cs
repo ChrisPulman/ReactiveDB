@@ -50,7 +50,24 @@ internal static class SqlTimeBucket
             return Zoned(period, input, zone);
         }
 
+        if (SqlSessionZone.For(input) is { } session)
+        {
+            return InSession(session, period, input, alignment);
+        }
+
         return input is SqlExtendedTemporal { IsInfinite: true } ? input : SqlDateParts.TemporalResult(Calculate(period, Instant(input), alignment), input);
+    }
+
+    /// <summary>Aligns the grid on the session calendar.</summary>
+    /// <param name="session">Session zone.</param>
+    /// <param name="period">Width on the local calendar.</param>
+    /// <param name="input">Finite instant.</param>
+    /// <param name="alignment">Offset interval or origin.</param>
+    /// <returns>Boundary in the representation of the input.</returns>
+    private static object InSession(SqlSessionZone session, Interval period, object input, object alignment)
+    {
+        var local = session.Render(input);
+        return session.Restore(SqlDateParts.TemporalResult(Calculate(period, Instant(local), SqlSessionZone.Civil(alignment)), local), input);
     }
 
     /// <summary>Aligns the grid on the local calendar and converts its boundary back to an instant.</summary>

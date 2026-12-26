@@ -72,6 +72,18 @@ internal sealed class SqlFileScan(
     private static bool SameLayout(SqlFileData first, SqlFileData next) =>
         first.Names.AsSpan().SequenceEqual(next.Names) && first.Types.AsSpan().SequenceEqual(next.Types);
 
+    /// <summary>Rejects a CSV column option that names a column no file has.</summary>
+    /// <param name="inputs">Discovered layouts.</param>
+    /// <param name="name">Requested column.</param>
+    /// <exception cref="FormatException">The name is unknown.</exception>
+    private static void RequireColumn(SqlFileData[] inputs, string name)
+    {
+        if (!Array.Exists(inputs, input => input.Names.Contains(name, StringComparer.OrdinalIgnoreCase)))
+        {
+            throw new FormatException($"No CSV input has the column '{name}'.");
+        }
+    }
+
     /// <summary>Rejects settings incompatible with the selected reader.</summary>
     /// <exception cref="FormatException">An option does not apply.</exception>
     private void ValidateOptions()
@@ -148,6 +160,7 @@ internal sealed class SqlFileScan(
         var fields = options.HivePartitioning ? ReadPartitions(paths, token) : null;
         var skipped = fields is null || partitions is null ? new bool[paths.Length] : partitions.Skip(fields, options.HiveTypes);
         var (inputs, sql) = await DiscoverAsync(paths, skipped, token).ConfigureAwait(false);
+        CheckColumnNames(inputs);
         for (var index = 0; index < paths.Length; index++)
         {
             token.ThrowIfCancellationRequested();
@@ -158,6 +171,26 @@ internal sealed class SqlFileScan(
         }
 
         return SqlFileUnion.Combine(inputs, options.UnionByName, token);
+    }
+
+    /// <summary>Checks the names in the CSV column options against every file.</summary>
+    /// <param name="inputs">Discovered layouts.</param>
+    private void CheckColumnNames(SqlFileData[] inputs)
+    {
+        foreach (var name in options.ForceNotNull)
+        {
+            RequireColumn(inputs, name);
+        }
+
+        if (options.Types is null)
+        {
+            return;
+        }
+
+        foreach (var name in options.Types.Keys)
+        {
+            RequireColumn(inputs, name);
+        }
     }
 
     /// <summary>Discovers the physical columns of each file.</summary>

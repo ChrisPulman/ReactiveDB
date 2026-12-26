@@ -16,8 +16,8 @@ internal sealed partial class SqlSession(SqlConnectionRandom owner)
 
     /// <summary>USE, SET and RESET forms for the schema search path.</summary>
     private static readonly Regex Statement = new(
-        @"\A\s*(?:USE\s+(?<use>\w+(?:\s*\.\s*\w+)?)|SET\s+(?<option>search_path|schema)\s*(?:=|TO\b)\s*(?<value>'(?:[^']|'')*'|\w+)"
-        + @"|RESET\s+(?:search_path|schema))\s*;?\s*\z",
+        @"\A\s*(?:USE\s+(?<use>\w+(?:\s*\.\s*\w+)?)|SET\s+" + ScopePattern + @"(?<option>search_path|schema)\s*(?:=|TO\b)\s*(?<value>'(?:[^']|'')*'|\w+)"
+        + @"|RESET\s+" + ScopePattern + @"(?:search_path|schema))\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -64,8 +64,8 @@ internal sealed partial class SqlSession(SqlConnectionRandom owner)
             return false;
         }
 
-        using var budget = new SqlStatementLimits.Scope(Limits);
-        return TryApplyLimit(sql) || TryApplyVariable(sql) || Apply(sql, definitions);
+        using var budget = new SqlStatementLimits.Scope(Limits?.Begin());
+        return TryApplySetting(sql) || TryApplyVariable(sql) || Apply(sql, definitions);
     }
 
     /// <summary>Resolves one optionally catalog-qualified schema.</summary>
@@ -131,6 +131,7 @@ internal sealed partial class SqlSession(SqlConnectionRandom owner)
             return false;
         }
 
+        RequireSession(match);
         var use = match.Groups["use"];
         var value = match.Groups["value"];
         string[] path;

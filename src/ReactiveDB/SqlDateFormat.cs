@@ -158,8 +158,8 @@ internal static class SqlDateFormat
             '%' => "%",
             't' => "\t",
             'N' => "\n",
-            'z' => "+00",
-            'Z' => string.Empty,
+            'z' => date.Offset,
+            'Z' => date.Zone,
             _ => throw new FormatException("Unknown date format code."),
         };
         output.AppendFormatted(text);
@@ -180,21 +180,29 @@ internal static class SqlDateFormat
     /// <param name="Clock">Nanoseconds since midnight.</param>
     private readonly record struct Civil(long Year, int Month, int Day, long Days, long Clock)
     {
+        /// <summary>Gets the numeric offset, which is zero for unzoned values.</summary>
+        internal string Offset { get; private init; } = "+00";
+
+        /// <summary>Gets the session zone name, which is empty for unzoned values and in UTC.</summary>
+        internal string Zone { get; private init; } = string.Empty;
+
         /// <summary>Gets the Sunday-based day of the week.</summary>
         internal int DayOfWeek => (SqlIsoCalendar.MondayIndex(Days) + 1) % DaysPerWeek;
 
         /// <summary>Gets the one-based day of the year.</summary>
         internal int DayOfYear => (int)(Days - SqlGregorian.Days(Year, 1, 1)) + 1;
 
-        /// <summary>Reads the UTC or local fields of a finite calendar value.</summary>
+        /// <summary>Reads the session or unzoned fields of a finite calendar value.</summary>
         /// <param name="value">Finite date or timestamp.</param>
         /// <returns>Calendar fields.</returns>
         internal static Civil From(object value)
         {
-            var nanos = SqlExtendedTemporal.EpochNanoseconds(value);
+            var zone = SqlSessionZone.For(value);
+            var nanos = SqlExtendedTemporal.EpochNanoseconds(zone?.Render(value) ?? value);
             var days = (long)SqlExtendedTemporal.FloorDivide(nanos, SqlExtendedTemporal.NanosPerDay);
             var (year, month, day) = SqlGregorian.Fields(days);
-            return new(year, month, day, days, (long)(nanos - ((Int128)days * SqlExtendedTemporal.NanosPerDay)));
+            var result = new Civil(year, month, day, days, (long)(nanos - ((Int128)days * SqlExtendedTemporal.NanosPerDay)));
+            return zone is null ? result : result with { Offset = zone.OffsetText(value, false), Zone = zone.Name };
         }
     }
 }

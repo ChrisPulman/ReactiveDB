@@ -49,7 +49,7 @@ internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, obje
                 structs[i] = fields;
             }
 
-            var type = TypeOf(target);
+            var type = SqlProjectionReader<T>.ResultType(target) ?? TypeOf(target);
             if (type is null)
             {
                 continue;

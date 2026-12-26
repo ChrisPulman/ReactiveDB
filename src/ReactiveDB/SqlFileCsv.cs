@@ -29,6 +29,12 @@ internal static partial class SqlFileCsv
     /// <summary>Floating point type declaration.</summary>
     private const string Double = "DOUBLE";
 
+    /// <summary>Calendar date type declaration.</summary>
+    private const string DateType = "DATE";
+
+    /// <summary>Timestamp type declaration.</summary>
+    private const string TimestampType = "TIMESTAMP";
+
     /// <summary>Strict UTF-8 decoder.</summary>
     private static readonly UTF8Encoding Utf8 = new(true, true);
 
@@ -128,7 +134,7 @@ internal static partial class SqlFileCsv
             return "TIME";
         }
 
-        return Timestamp(text, out _) ? "TIMESTAMP" : Varchar;
+        return Timestamp(text, out _) ? TimestampType : Varchar;
     }
 
     /// <summary>Combines sampled types without changing text values.</summary>
@@ -145,29 +151,20 @@ internal static partial class SqlFileCsv
         return left is Bigint or Double && right is Bigint or Double ? Double : Varchar;
     }
 
-    /// <summary>Converts one non-null field using declared or inferred types.</summary>
+    /// <summary>Converts one non-null field using an inferred type.</summary>
     /// <param name="text">Input text.</param>
     /// <param name="type">Inferred SQL type.</param>
-    /// <param name="column">Declared converter, if present.</param>
     /// <returns>SQL value.</returns>
     /// <exception cref="FormatException">The field does not match its type.</exception>
-    private static object? ConvertField(string text, string? type, SqlColumn? column)
+    private static object ConvertInferred(string text, string? type) => type switch
     {
-        if (column is not null)
-        {
-            return column.ConvertValue(text);
-        }
-
-        return type switch
-        {
-            "BOOLEAN" => bool.TryParse(text, out var boolean) ? boolean : throw new FormatException("Expected a Boolean."),
-            Bigint => long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer) ? integer : throw new FormatException("Expected an integer."),
-            Double => TryDouble(text, out var number) ? number : throw new FormatException("Expected a finite representable number."),
-            "TIME" => Time(text, out var time) ? time : throw new FormatException("Expected a time."),
-            "TIMESTAMP" => Timestamp(text, out var timestamp) ? timestamp : throw new FormatException("Expected a timestamp."),
-            _ => text,
-        };
-    }
+        "BOOLEAN" => bool.TryParse(text, out var boolean) ? boolean : throw new FormatException("Expected a Boolean."),
+        Bigint => long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var integer) ? integer : throw new FormatException("Expected an integer."),
+        Double => TryDouble(text, out var number) ? number : throw new FormatException("Expected a finite representable number."),
+        "TIME" => Time(text, out var time) ? time : throw new FormatException("Expected a time."),
+        TimestampType => Timestamp(text, out var timestamp) ? timestamp : throw new FormatException("Expected a timestamp."),
+        _ => text,
+    };
 
     /// <summary>Recognizes integer literals without losing values outside the 64-bit domain.</summary>
     /// <param name="text">Field text.</param>

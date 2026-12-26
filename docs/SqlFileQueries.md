@@ -103,6 +103,74 @@ ten measurement iterations, the default sample averaged 4.78 ms and allocated
 averaged 12.27 ms and 4.17 MB. Allocations include parsing across passes and
 do not measure peak retained memory.
 
+### CSV columns, comments and date formats
+
+These options are off unless a query names them. Names match without regard to
+case.
+
+| Option | Value | Effect |
+| --- | --- | --- |
+| `types` | Map, such as `{'zip':'VARCHAR'}` | Declares the type of the named columns. The other columns are inferred, or text with `all_varchar=true`. |
+| `names` | List, such as `['id','name']` | Sets the output names in order. The list must have one name for each column. |
+| `force_not_null` | List of names | An unquoted null marker in these columns is text. An empty field becomes empty text, and `NA` stays `NA` with `nullstr='NA'`. A field that `null_padding` adds stays null. |
+| `comment` | One character | Starts a comment outside quoted fields, up to the end of the line. |
+| `dateformat` | Layout, such as `'%d/%m/%Y'` | Reads `DATE` columns. |
+| `timestampformat` | Layout, such as `'%d/%m/%Y %H:%M'` | Reads timestamp columns. |
+| `auto_detect` | `true` or `false` | Detects the delimiter, quote, escape and header that the query does not name. The default is `false`. |
+
+```sql
+SELECT * FROM read_csv('orders.csv', comment='#', dateformat='%d/%m/%Y',
+    types={'zip':'VARCHAR'}, force_not_null=['note']);
+SELECT * FROM read_csv('export/*.csv', auto_detect=true);
+```
+
+An unknown name, a repeated name, or a name list with a different number of
+columns raises `FormatException`. With `union_by_name=true`, a name in `types`
+or `force_not_null` must exist in at least one file. `columns` already declares
+every name and type, so it cannot be combined with `names` or `types`.
+
+`names` does not change the header setting. The first record is still skipped as
+a header by default. Set `header=false` for a file without a header.
+
+The options apply in this order: comments, `skip`, header, `null_padding`, null
+rules and types. A line with only a comment, also after spaces, is not a record.
+`skip` and reject record numbers do not count it. For a comment after data, the
+text before the comment character is kept, including spaces. The comment
+character cannot be the delimiter, quote or escape, or occur in the null marker.
+Quote a value that contains it.
+
+Date layouts use the fields of [`strptime`](ParseDates.md). A column is inferred
+as `DATE` when every sampled value matches `dateformat`, and as a timestamp when
+every sampled value matches `timestampformat`. The layouts have priority over
+other types, so `dateformat='%Y%m%d'` reads `20260203` as a date. A timestamp
+layout with a zone field gives `TIMESTAMPTZ`, and one with `%n` gives
+`TIMESTAMP_NS`. `timestampformat` replaces the default ISO timestamp layouts.
+The layouts also apply to `DATE` and timestamp columns in `types` and `columns`.
+
+### Dialect detection
+
+With `auto_detect=true`, detection reads the first 65,536 characters of each
+file. It tries the delimiters `,`, `;`, tab and `|`, the quotes `"` and `'`, and
+a doubled quote or `\` as the escape. Each file has its own result. An option in
+the query is always used as given and limits what is tried.
+
+A candidate must read the sample without a quoting error. The best candidate has
+the most records with the expected number of columns, then the most quoted
+fields, then the most columns. The first candidate in the order above wins a
+tie. A candidate with several columns needs more than half of the records to
+agree.
+
+The first record is a header when it equals the names in `columns` or `names`,
+or when a column has text above values of another type. If all columns are text,
+the first record is data and the names are `column0`, `column1` and so on. Set
+`header=true` if such a file has a header. Files with decimal commas and no
+header can be ambiguous, so set `delim` for them.
+
+If the sample has no complete record, the query fails and asks for the dialect.
+If no candidate can read the sample, the default dialect is used and reports the
+position of the error. SQL text readers over `'input'` and `COPY` do not have
+these options.
+
 Use `FileQueryOptions.CsvRejected` to observe skipped records.
 
 ```csharp

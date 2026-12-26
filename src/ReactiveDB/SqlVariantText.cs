@@ -119,7 +119,7 @@ internal static class SqlVariantText
         DateOnly date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         TimeOnly time => time.ToString("O", CultureInfo.InvariantCulture),
         DateTime timestamp => timestamp.ToString("O", CultureInfo.InvariantCulture),
-        DateTimeOffset timestamp => timestamp.ToString("O", CultureInfo.InvariantCulture),
+        DateTimeOffset timestamp => SqlSessionZone.Active?.RoundTrip(timestamp) ?? timestamp.ToString("O", CultureInfo.InvariantCulture),
         TimeSpan interval => interval.ToString("c", CultureInfo.InvariantCulture),
         NanosecondTimestamp => SqlTemporal.Format(value)!,
         IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture)!,

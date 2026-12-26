@@ -33,7 +33,7 @@ internal static class SqlTemporalParse
             {
                 string text when !text.Contains('\0', StringComparison.Ordinal) => Parse(text.AsSpan().Trim(), unit),
                 SqlExtendedTemporal { IsInfinite: true } time => new SqlExtendedTemporal(time.Count, unit),
-                _ when SqlExtendedTemporal.IsCalendar(value) => SqlExtendedTemporal.Finite(SqlExtendedTemporal.EpochNanoseconds(value), unit),
+                _ when SqlExtendedTemporal.IsCalendar(value) => SqlExtendedTemporal.Finite(SqlSessionZone.Project(value, unit), unit),
                 _ => null,
             };
         }
@@ -69,7 +69,13 @@ internal static class SqlTemporalParse
         }
 
         var nanos = (Int128)days * SqlExtendedTemporal.NanosPerDay;
-        return SqlExtendedTemporal.Finite(separator < 0 ? nanos : nanos + ClockWithOffset(text[(separator + 1)..], unit), unit);
+        var zoned = false;
+        if (separator >= 0)
+        {
+            nanos += ClockWithOffset(text[(separator + 1)..], unit, out zoned);
+        }
+
+        return SqlExtendedTemporal.Finite(zoned || unit != SqlTemporalUnit.Instant ? nanos : SqlSessionZone.Resolve(nanos), unit);
     }
 
     /// <summary>Removes an optional ISO-era label in bare or parenthesized form.</summary>
@@ -92,12 +98,14 @@ internal static class SqlTemporalParse
     /// <summary>Determines the exact clock offset from midnight on the target timeline.</summary>
     /// <param name="clock">Clock and optional numeric UTC offset.</param>
     /// <param name="unit">Logical target.</param>
+    /// <param name="zoned">Whether the text supplied an offset.</param>
     /// <returns>Nanoseconds from civil midnight.</returns>
     /// <exception cref="FormatException">An offset was supplied for an unzoned value.</exception>
-    private static long ClockWithOffset(ReadOnlySpan<char> clock, SqlTemporalUnit unit)
+    private static long ClockWithOffset(ReadOnlySpan<char> clock, SqlTemporalUnit unit, out bool zoned)
     {
         var suffix = clock.IndexOfAny('+', '-', 'Z');
-        if (suffix < 0)
+        zoned = suffix >= 0;
+        if (!zoned)
         {
             return Clock(clock);
         }
@@ -198,6 +206,14 @@ internal static class SqlTemporalParse
 
         const int compactWidth = Segment + Pair;
         const int colonWidth = compactWidth + 1;
+        const int secondsWidth = colonWidth + Segment;
+        var seconds = 0;
+        if (text.Length == secondsWidth && text[colonWidth] == ':')
+        {
+            seconds = Digits(text[(colonWidth + 1)..]);
+            text = text[..colonWidth];
+        }
+
         var minutes = text.Length switch
         {
             Segment => 0,
@@ -206,12 +222,12 @@ internal static class SqlTemporalParse
             _ => throw new FormatException("Invalid numeric UTC offset."),
         };
         var hours = Digits(text.Slice(1, Pair));
-        if (hours >= Hours || minutes >= Sexagesimal)
+        if (hours >= Hours || minutes >= Sexagesimal || seconds >= Sexagesimal)
         {
             throw new FormatException("Invalid numeric UTC offset fields.");
         }
 
-        return ((hours * Sexagesimal) + minutes) * Sexagesimal * (text[0] == '-' ? -1 : 1);
+        return ((((hours * Sexagesimal) + minutes) * Sexagesimal) + seconds) * (text[0] == '-' ? -1 : 1);
     }
 
     /// <summary>Reads a fixed-width sequence of decimal digits.</summary>

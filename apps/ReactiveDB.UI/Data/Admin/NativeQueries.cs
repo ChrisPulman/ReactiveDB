@@ -59,7 +59,7 @@ internal static class NativeQueries
 
     /// <summary>Gets the query that lists limits and names, which apply until the database is closed.</summary>
     internal static AdminQuery Settings { get; } = new(
-        "SELECT name, value, default_value, description FROM reactivedb_settings() ORDER BY name",
+        "SELECT name, value, default_value, description FROM reactivedb_settings() ORDER BY lower(name)",
         new(AdminNames.Name),
         new(AdminNames.Value, AdminFormat.Id),
         new(AdminNames.Default, AdminFormat.Id),

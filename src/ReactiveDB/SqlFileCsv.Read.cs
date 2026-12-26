@@ -25,24 +25,43 @@ internal static partial class SqlFileCsv
         Action<string, CsvReject>? observer = null,
         string? path = null)
     {
-        var dialect = CsvOptions.FromSql(options.Delimiter, options.Quote, options.NullString, options.Escape ?? options.Quote);
-        var scan = new Scan(options, dialect, observer, path);
         if (options.DecodedTypes is not null)
         {
-            return await scan.OpenAsync(stream, false, options.DecodedTypes, token).ConfigureAwait(false);
+            return await OpenAsync(false, options.DecodedTypes).ConfigureAwait(false);
         }
 
         if (schemaOnly || !NeedsReplay(options))
         {
-            return await scan.OpenAsync(stream, schemaOnly, null, token).ConfigureAwait(false);
+            return await OpenAsync(schemaOnly, null).ConfigureAwait(false);
         }
 
         // A long sample or an arbitrary number of rejected rows must not stay in memory.
         var start = stream.Position;
-        var layout = await scan.OpenAsync(stream, true, null, token).ConfigureAwait(false);
+        var layout = await OpenAsync(true, null).ConfigureAwait(false);
         stream.Position = start;
-        return await scan.OpenAsync(stream, false, layout.Types, token).ConfigureAwait(false);
+        return await OpenAsync(false, layout.Types).ConfigureAwait(false);
+
+        async ValueTask<SqlFileData> OpenAsync(bool discover, string?[]? known)
+        {
+            var reader = new StreamReader(stream, Utf8, false, BufferSize, leaveOpen: true);
+            if (!options.AutoDetect)
+            {
+                return await new Scan(options, observer, path).OpenAsync(reader, discover, known, token).ConfigureAwait(false);
+            }
+
+            // The sample is replayed, so detection also works on a forward-only decoder.
+            var sample = await CsvAutoReplayReader.Sample(reader, token).ConfigureAwait(false);
+            var detected = Detect(sample, options, token);
+            return await new Scan(detected, observer, path).OpenAsync(new CsvAutoReplayReader(sample, reader), discover, known, token).ConfigureAwait(false);
+        }
     }
+
+    /// <summary>Builds the validated syntax of one reader.</summary>
+    /// <param name="options">Reader settings.</param>
+    /// <returns>CSV syntax.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static CsvOptions Dialect(SqlFileOptions options) =>
+        CsvOptions.FromSql(options.Delimiter, options.Quote, options.NullString, options.Escape ?? options.Quote, options.Comment);
 
     /// <summary>Checks whether schema inference needs a second pass over the granted file.</summary>
     /// <param name="options">Reader settings.</param>
@@ -52,32 +71,30 @@ internal static partial class SqlFileCsv
 
     /// <summary>Owns the immutable settings for one file.</summary>
     /// <param name="options">Reader options.</param>
-    /// <param name="dialect">Validated CSV syntax.</param>
     /// <param name="observer">Optional reject observer.</param>
     /// <param name="path">Root-relative file path.</param>
-    private sealed class Scan(SqlFileOptions options, CsvOptions dialect, Action<string, CsvReject>? observer, string? path)
+    private sealed class Scan(SqlFileOptions options, Action<string, CsvReject>? observer, string? path)
     {
         /// <summary>Opens a parser and transfers ownership only to a live row stream.</summary>
-        /// <param name="stream">Caller-owned input.</param>
+        /// <param name="reader">Decoded text, owned by this scan.</param>
         /// <param name="schemaOnly">Whether to stop after discovery.</param>
         /// <param name="known">Types from a preceding discovery pass.</param>
         /// <param name="token">Statement cancellation.</param>
         /// <returns>File layout and rows.</returns>
-        internal async ValueTask<SqlFileData> OpenAsync(Stream stream, bool schemaOnly, string?[]? known, CancellationToken token)
+        internal async ValueTask<SqlFileData> OpenAsync(TextReader reader, bool schemaOnly, string?[]? known, CancellationToken token)
         {
-            var declared = Declared(options.Columns, out var declaredNames, out var declaredTypes);
-            var reader = new StreamReader(stream, Utf8, false, BufferSize, leaveOpen: true);
-            var cursor = Csv.ReadAsync(reader, dialect, token).GetAsyncEnumerator(token);
+            var declared = Declare(out var names, out var types);
+            var cursor = Csv.ReadAsync(reader, Dialect(options), token).GetAsyncEnumerator(token);
             var transferred = false;
             try
             {
                 if (!await FirstAsync(cursor, token).ConfigureAwait(false))
                 {
-                    return new(declaredNames, declaredTypes, Empty());
+                    return new(names, types, Empty());
                 }
 
                 var first = cursor.Current;
-                var names = declared is null ? Names(first, options.Header) : declaredNames;
+                names = names.Length == 0 ? Names(first, options.Header) : names;
                 if (options.Header)
                 {
                     CheckWidth(first, names.Length);
@@ -89,16 +106,18 @@ internal static partial class SqlFileCsv
                     prefix.Add(first);
                 }
 
-                var types = declared is null
-                    ? known ?? await TypesAsync(cursor, first, names.Length, schemaOnly ? null : prefix, token).ConfigureAwait(false)
-                    : declaredTypes;
+                if (declared is null)
+                {
+                    types = known ?? await TypesAsync(cursor, first, names, schemaOnly ? null : prefix, token).ConfigureAwait(false);
+                }
+
                 if (schemaOnly)
                 {
                     return new(names, types, Empty());
                 }
 
                 transferred = true;
-                return new(names, types, Rows(reader, cursor, prefix, types, declared, token));
+                return new(names, types, Rows(reader, cursor, prefix, Fields(names, types, declared, options), token));
             }
             finally
             {
@@ -108,6 +127,49 @@ internal static partial class SqlFileCsv
                     reader.Dispose();
                 }
             }
+        }
+
+        /// <summary>Resolves the columns that are known before a record is read.</summary>
+        /// <param name="names">Declared names, or empty when the file supplies them.</param>
+        /// <param name="types">Declared types, or text for names without a type.</param>
+        /// <returns>Explicit converters, or null when types are inferred.</returns>
+        private SqlColumn[]? Declare(out string[] names, out string?[] types)
+        {
+            var declared = Declared(options.Columns, out names, out types);
+            if (options.Names is { } supplied)
+            {
+                names = supplied;
+                types = TextTypes(names);
+            }
+
+            return declared;
+        }
+
+        /// <summary>Assigns text to every column without a declared type.</summary>
+        /// <param name="names">Column names.</param>
+        /// <returns>Column types.</returns>
+        private string?[] TextTypes(string[] names)
+        {
+            var types = new string?[names.Length];
+            Array.Fill(types, Varchar);
+            return Override(names, types);
+        }
+
+        /// <summary>Replaces the types of selected columns.</summary>
+        /// <param name="names">Column names.</param>
+        /// <param name="types">Inferred types, updated in place.</param>
+        /// <returns>The updated types.</returns>
+        private string?[] Override(string[] names, string?[] types)
+        {
+            if (options.Types is { } overrides)
+            {
+                for (var index = 0; index < names.Length; index++)
+                {
+                    types[index] = overrides.TryGetValue(names[index], out var column) ? column.TypeName : types[index];
+                }
+            }
+
+            return types;
         }
 
         /// <summary>Consumes the preamble and advances to the header or initial data row.</summary>
@@ -128,39 +190,36 @@ internal static partial class SqlFileCsv
             return await cursor.MoveNextAsync().ConfigureAwait(false);
         }
 
-        /// <summary>Resolves inferred columns or assigns text to every field.</summary>
+        /// <summary>Resolves inferred columns or assigns text to every field, then applies declared types.</summary>
         /// <param name="cursor">File parser.</param>
         /// <param name="first">First record after the preamble.</param>
-        /// <param name="width">Number of columns.</param>
+        /// <param name="names">Column names.</param>
         /// <param name="prefix">Bounded replay records.</param>
         /// <param name="token">Statement cancellation.</param>
         /// <returns>Column declarations.</returns>
-        private ValueTask<string?[]> TypesAsync(IAsyncEnumerator<string?[]> cursor, string?[] first, int width, List<string?[]>? prefix, CancellationToken token)
+        private async ValueTask<string?[]> TypesAsync(IAsyncEnumerator<string?[]> cursor, string?[] first, string[] names, List<string?[]>? prefix, CancellationToken token)
         {
-            if (!options.AllVarchar)
+            if (options.AllVarchar)
             {
-                return InferStreamAsync(cursor, first, width, options, prefix, token);
+                return TextTypes(names);
             }
 
-            var types = new string?[width];
-            Array.Fill(types, Varchar);
-            return new(types);
+            var sample = new TypeSample(options, Forced(names, options));
+            return Override(names, await InferStreamAsync(cursor, first, sample, options, prefix, token).ConfigureAwait(false));
         }
 
         /// <summary>Projects buffered records before continuing the live parser.</summary>
         /// <param name="reader">Text reader.</param>
         /// <param name="cursor">File parser.</param>
         /// <param name="prefix">Buffered records.</param>
-        /// <param name="types">Bound column types.</param>
-        /// <param name="declared">Explicit converters.</param>
+        /// <param name="fields">Bound column conversions.</param>
         /// <param name="token">Statement and consumer cancellation.</param>
         /// <returns>Accepted records.</returns>
         private async IAsyncEnumerable<object?[]> Rows(
-            StreamReader reader,
+            TextReader reader,
             IAsyncEnumerator<string?[]> cursor,
             List<string?[]> prefix,
-            string?[] types,
-            SqlColumn[]? declared,
+            Field[] fields,
             [EnumeratorCancellation] CancellationToken token)
         {
             using (reader)
@@ -176,7 +235,7 @@ internal static partial class SqlFileCsv
                         var source = index < prefix.Count ? prefix[(int)index] : cursor.Current;
                         index++;
                         record++;
-                        var values = Project(source, types, declared, options, out var reject, record);
+                        var values = Project(source, fields, options, out var reject, record);
                         if (values is not null)
                         {
                             yield return values;

@@ -63,7 +63,10 @@ internal sealed class SqlSchemaText(SqlLayout layout, SqlAlter edit, bool local)
 
         foreach (var reference in layout.References)
         {
-            fields.Add(Reference(reference));
+            if (!reference.Parent.Equals(edit.RemovedParent, StringComparison.OrdinalIgnoreCase))
+            {
+                fields.Add(Reference(reference));
+            }
         }
     }
 

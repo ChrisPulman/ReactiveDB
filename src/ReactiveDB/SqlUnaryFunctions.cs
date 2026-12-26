@@ -67,7 +67,7 @@ internal static class SqlUnaryFunctions
     /// <returns>Absolute value.</returns>
     private static object Absolute(object value) => value switch
     {
-        UInt128 => value,
+        ulong or UInt128 => value,
         System.Numerics.BigInteger integer => System.Numerics.BigInteger.Abs(integer),
         Int128 number => Int128.Abs(number),
         float number => (object)MathF.Abs(number),

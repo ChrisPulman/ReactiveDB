@@ -148,6 +148,8 @@ await Smoke.FileDialectChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.CsvEscapeChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.CsvOptionChecks.VerifyAsync().ConfigureAwait(false);
+
 await using var output = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
 
 _ = await Csv.WriteAsync(Csv.ReadAsync(csv, CancellationToken.None), output, CancellationToken.None).ConfigureAwait(false);
@@ -251,5 +253,9 @@ if (!await Smoke.InterchangeChecks.VerifyAsync().ConfigureAwait(false))
 await Smoke.NumericChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.IeeeChecks.VerifyAsync().ConfigureAwait(false);
+
+await Smoke.MathConformanceChecks.VerifyAsync().ConfigureAwait(false);
+
+await Smoke.SessionZoneChecks.VerifyAsync().ConfigureAwait(false);
 
 return catalog["n"] is long count && count == lag && matchCount == lag && rows.Length == 1 && rows[0]["id"] is 1 && group["total"] is expectedTotal && lag == table.Current.Rows.Count ? 0 : 1;

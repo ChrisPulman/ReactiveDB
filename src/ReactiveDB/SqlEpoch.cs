@@ -80,7 +80,7 @@ internal static class SqlEpoch
     internal static object Julian(object value)
     {
         const int unixJulianDay = 2_440_588;
-        return unixJulianDay + ((double)SqlExtendedTemporal.EpochNanoseconds(value) / SqlExtendedTemporal.NanosPerDay);
+        return unixJulianDay + ((double)SqlExtendedTemporal.EpochNanoseconds(SqlSessionZone.Civil(value)) / SqlExtendedTemporal.NanosPerDay);
     }
 
     /// <summary>Returns fractional seconds for a temporal value.</summary>

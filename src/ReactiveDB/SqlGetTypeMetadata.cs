@@ -48,6 +48,11 @@ internal static class SqlGetTypeMetadata
             return reader;
         }
 
+        if (OperatorType(first, second, operation) is { } result)
+        {
+            return BindOperator(reader, result, inspection);
+        }
+
         if (!inspection && !SupportsDecimal(first, second, operation))
         {
             return reader;
@@ -85,6 +90,46 @@ internal static class SqlGetTypeMetadata
         var name = (parameter < 0 ? type : type[..parameter]).TrimEnd();
         return name.Equals("DECIMAL", StringComparison.OrdinalIgnoreCase) || name.Equals("NUMERIC", StringComparison.OrdinalIgnoreCase);
     }
+
+    /// <summary>Preserves the original arithmetic reader for batch planning and lazy alternatives.</summary>
+    /// <typeparam name="T">Input row.</typeparam>
+    /// <param name="reader">Bound calculation.</param>
+    /// <param name="result">Projection type.</param>
+    /// <param name="inspection">Whether a containing expression needs the result during binding.</param>
+    /// <returns>Calculation with projection metadata.</returns>
+    private static Func<T, object?> BindOperator<T>(Func<T, object?> reader, string result, bool inspection)
+    {
+        if (inspection)
+        {
+            return SqlDeclaredReader<T>.Bind(reader, result);
+        }
+
+        if (reader.Target is SqlBinaryReader<T> binary)
+        {
+            binary.ResultType = result;
+            return reader;
+        }
+
+        return SqlProjectionReader<T>.Bind(reader, result);
+    }
+
+    /// <summary>Determines stable quotient and bit operation result types.</summary>
+    /// <param name="first">Left declaration.</param>
+    /// <param name="second">Right declaration.</param>
+    /// <param name="operation">Selected operator.</param>
+    /// <returns>Declaration for the corresponding numeric kernel.</returns>
+    private static string? OperatorType(string first, string second, string operation) => operation switch
+    {
+        "/" when NumericOperand(first) && NumericOperand(second) => DoubleName,
+        "//" or "%" when first == second && SqlFinite.IsFloating(first) => first,
+        "//" or "%" or "&" or "|" or "XOR" when first == second && SqlIntegerMath.KnownInteger(first) => first,
+        _ => null,
+    };
+
+    /// <summary>Identifies operands of ordinary floating division.</summary>
+    /// <param name="type">Bound operand declaration.</param>
+    /// <returns>Whether division has a known numeric result.</returns>
+    private static bool NumericOperand(string type) => SqlIntegerMath.KnownInteger(type) || SqlFinite.IsFloating(type) || IsDecimal(type);
 
     /// <summary>Reads both operand declarations, giving an untyped null the other operand's declaration as an implicit cast would.</summary>
     /// <typeparam name="T">Input row type.</typeparam>

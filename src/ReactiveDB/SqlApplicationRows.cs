@@ -15,13 +15,25 @@ internal static class SqlApplicationRows
     /// <param name="token">Scan cancellation.</param>
     /// <returns>Independent row arrays in reader order.</returns>
     /// <exception cref="InvalidOperationException">A batch or row is invalid.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static IAsyncEnumerable<object?[]> Read(ApplicationTableFunction function, ApplicationTableScan scan, CancellationToken token) =>
+        Read(function, scan, null, token);
+
+    /// <summary>Invokes a reader once per enumeration and yields stable, schema-checked rows.</summary>
+    /// <param name="function">Registered table function and output schema.</param>
+    /// <param name="scan">Arguments and advisory scan hints.</param>
+    /// <param name="dependent">Optional scan factory for the current outer row.</param>
+    /// <param name="token">Scan cancellation.</param>
+    /// <returns>Independent row arrays in reader order.</returns>
+    /// <exception cref="InvalidOperationException">A batch or row is invalid.</exception>
     internal static async IAsyncEnumerable<object?[]> Read(
         ApplicationTableFunction function,
         ApplicationTableScan scan,
+        Func<ApplicationTableScan>? dependent,
         [EnumeratorCancellation] CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        var source = function.Reader(scan, token) ?? throw new InvalidOperationException("Application table reader returned no sequence.");
+        var source = function.Reader(dependent?.Invoke() ?? scan, token) ?? throw new InvalidOperationException("Application table reader returned no sequence.");
         var cursor = source.GetAsyncEnumerator(token) ?? throw new InvalidOperationException("Application table reader returned no enumerator.");
         try
         {

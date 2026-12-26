@@ -2,7 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 
@@ -116,7 +115,7 @@ public static partial class CsvQueryExtensions
         IReadOnlyDictionary<string, Func<string, object?>> schema,
         [EnumeratorCancellation] CancellationToken token)
     {
-        var prefix = await Sample(reader, token).ConfigureAwait(false);
+        var prefix = await CsvAutoReplayReader.Sample(reader, token).ConfigureAwait(false);
         var options = DetectDialect(prefix, out var length);
         var first = prefix[..length];
         using var headerReader = new StringReader(first);
@@ -133,36 +132,6 @@ public static partial class CsvQueryExtensions
         await foreach (var row in replay.QueryCsvAsync(bound, options, schema, token).ConfigureAwait(false))
         {
             yield return row;
-        }
-    }
-
-    /// <summary>Reads a bounded sample.</summary>
-    /// <param name="reader">Input.</param>
-    /// <param name="token">Cancellation.</param>
-    /// <returns>Sample text.</returns>
-    private static async Task<string> Sample(TextReader reader, CancellationToken token)
-    {
-        const int sampleLimit = 65_536;
-        var sample = ArrayPool<char>.Shared.Rent(sampleLimit);
-        try
-        {
-            var count = 0;
-            while (count < sampleLimit)
-            {
-                var read = await reader.ReadAsync(sample.AsMemory(count, sampleLimit - count), token).ConfigureAwait(false);
-                if (read == 0)
-                {
-                    break;
-                }
-
-                count += read;
-            }
-
-            return new(sample, 0, count);
-        }
-        finally
-        {
-            ArrayPool<char>.Shared.Return(sample);
         }
     }
 

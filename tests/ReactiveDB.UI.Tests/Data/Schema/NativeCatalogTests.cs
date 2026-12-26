@@ -244,7 +244,14 @@ public sealed class NativeCatalogTests
     [Test]
     public async Task ListsTemporaryAndBrokenEntries()
     {
-        await using var session = await OpenAsync("CREATE TABLE gone (x INTEGER); CREATE VIEW broken AS SELECT x FROM gone; DROP TABLE gone; CREATE TEMP TABLE scratch (id INTEGER);");
+        await using var session = await OpenAsync("CREATE TABLE gone (x INTEGER); CREATE VIEW broken AS SELECT x FROM gone; CREATE TEMP TABLE scratch (id INTEGER);");
+        _ = await session.Store.WriteAsync(
+            static (transaction, _) =>
+            {
+                transaction.Drop("gone");
+                return ValueTask.CompletedTask;
+            },
+            CancellationToken.None);
         await Assert.That(await CatalogText.TreeAsync(session.Catalog, null)).IsEqualTo("""
             Schema main
               View broken

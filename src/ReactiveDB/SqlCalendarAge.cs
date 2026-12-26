@@ -20,8 +20,8 @@ internal static class SqlCalendarAge
         }
 
         Validate(left, right);
-        var a = SqlDateDifference.Nanoseconds(left, false);
-        var b = SqlDateDifference.Nanoseconds(right, false);
+        var a = SqlDateDifference.Nanoseconds(SqlSessionZone.Civil(left), false);
+        var b = SqlDateDifference.Nanoseconds(SqlSessionZone.Civil(right), false);
         var sign = a < b ? -1 : 1;
         if (sign < 0)
         {

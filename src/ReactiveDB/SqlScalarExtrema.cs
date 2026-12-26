@@ -28,7 +28,15 @@ internal static class SqlScalarExtrema
         }
 
         var greatest = name == "GREATEST";
-        return row => Select(args, row, greatest);
+        Func<T, object?> select = row => Select(args, row, greatest);
+        var type = SharedType(args);
+        if (type is null && args.TrueForAll(static read => SqlIntegerMath.KnownInteger(SqlCast.ScalarDeclaration(read))))
+        {
+            var promoted = SqlConditional<T>.Bind(args, select);
+            return SqlProjectionReader<T>.Bind(promoted, SqlTypeInspection.Declaration(promoted));
+        }
+
+        return SqlProjectionReader<T>.Bind(select, type);
     }
 
     /// <summary>Shares the scalar fallback slot with integer math functions.</summary>
@@ -39,6 +47,16 @@ internal static class SqlScalarExtrema
     internal static Func<T, object?>? OrInteger<T>(string name, List<Func<T, object?>> args) =>
         SqlFormat.Bind(name, args) ?? SqlConstantOrNull.Bind(name, args) ?? SqlImplicitCast.Bind(name, args)
         ?? Bind(name, args) ?? SqlIntegerMath.Bind(name, args) ?? SqlLogarithms.Bind(name, args);
+
+    /// <summary>Retains homogeneous declarations without imposing new conversions on mixed calls.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="args">Operand readers.</param>
+    /// <returns>Shared declaration if known.</returns>
+    private static string? SharedType<T>(List<Func<T, object?>> args)
+    {
+        var first = SqlTypeInspection.Declaration(args[0]);
+        return args.TrueForAll(read => SqlTypeInspection.Declaration(read) == first) ? first : null;
+    }
 
     /// <summary>Reads each operand once and ignores nulls.</summary>
     /// <typeparam name="T">Row type.</typeparam>

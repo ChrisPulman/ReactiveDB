@@ -120,17 +120,7 @@ internal static class SqlDateParts
             return truncate ? throw new FormatException("Offset clock truncation is unsupported.") : SqlOffsetParts.Evaluate(unit, offsetClock);
         }
 
-        if (SqlEpoch.IsJulian(unit))
-        {
-            return truncate ? Calendar("DAY", value, true) : SqlEpoch.Julian(value);
-        }
-
-        if (value is not Interval && unit.Equals("epoch", StringComparison.OrdinalIgnoreCase))
-        {
-            return truncate ? Calendar("SECOND", value, true) : SqlEpoch.Seconds(value);
-        }
-
-        return Calendar(unit, value, truncate);
+        return Zoned(unit, value, truncate) ?? Unzoned(unit, value, truncate);
     }
 
     /// <summary>Restores the logical temporal precision after truncation.</summary>
@@ -146,6 +136,53 @@ internal static class SqlDateParts
         DateTimeOffset => SqlTemporalUnit.Instant,
         _ => SqlTemporalUnit.Microsecond,
     });
+
+    /// <summary>Evaluates operations that depend on the session time zone.</summary>
+    /// <param name="unit">Requested field.</param>
+    /// <param name="value">Finite operand.</param>
+    /// <param name="truncate">Whether to truncate.</param>
+    /// <returns>Calendar result, or null when the zone has no influence.</returns>
+    private static object? Zoned(string unit, object value, bool truncate)
+    {
+        if (!truncate && SqlOffsetParts.Contains(unit) && SqlSessionZone.IsInstant(value))
+        {
+            return SqlSessionZone.OffsetField(unit, value);
+        }
+
+        if (SqlSessionZone.For(value) is not { } zone || (!truncate && IsEpoch(unit)))
+        {
+            return null;
+        }
+
+        var field = Unzoned(unit, zone.Render(value), truncate)!;
+        return truncate ? zone.Restore(field, value) : field;
+    }
+
+    /// <summary>Evaluates one operation on the fields that the value holds.</summary>
+    /// <param name="unit">Requested field.</param>
+    /// <param name="value">Finite operand.</param>
+    /// <param name="truncate">Whether to truncate.</param>
+    /// <returns>Calendar result.</returns>
+    private static object? Unzoned(string unit, object value, bool truncate)
+    {
+        if (SqlEpoch.IsJulian(unit))
+        {
+            return truncate ? Calendar("DAY", value, true) : SqlEpoch.Julian(value);
+        }
+
+        if (value is not Interval && IsEpoch(unit))
+        {
+            return truncate ? Calendar("SECOND", value, true) : SqlEpoch.Seconds(value);
+        }
+
+        return Calendar(unit, value, truncate);
+    }
+
+    /// <summary>Identifies the absolute epoch field.</summary>
+    /// <param name="unit">Requested field.</param>
+    /// <returns>Whether the field counts from the epoch.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static bool IsEpoch(string unit) => unit.Equals("epoch", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Binds the remaining temporal function vocabulary.</summary>
     /// <typeparam name="T">Row.</typeparam>

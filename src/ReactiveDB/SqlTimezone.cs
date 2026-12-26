@@ -40,7 +40,7 @@ internal static class SqlTimezone
         }
 
         var nanos = SqlExtendedTemporal.EpochNanoseconds(value);
-        var aware = SqlExtendedTemporal.Aware(value);
+        var aware = SqlExtendedTemporal.Aware(value) || SqlSessionZone.For(value) is not null;
         var offset = aware ? rules.UtcOffset(nanos) : rules.LocalOffset(nanos, out _);
         return aware
             ? SqlExtendedTemporal.Finite(nanos + offset, SqlTemporalUnit.Microsecond)

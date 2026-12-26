@@ -7,7 +7,7 @@ using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
 
-/// <summary>Immutable UTC values shared by all consumers of one SQL clock.</summary>
+/// <summary>Immutable values shared by all consumers of one SQL clock.</summary>
 /// <param name="context">Transaction or statement context.</param>
 /// <param name="query">Original statement text.</param>
 internal sealed class SqlClock(SqlTransactionContext context, string query)
@@ -38,14 +38,14 @@ internal sealed class SqlClock(SqlTransactionContext context, string query)
     /// <summary>Box once for all rows.</summary>
     private readonly object _timestamp = context.Started;
 
-    /// <summary>UTC wall time without an offset or kind.</summary>
-    private readonly object _localTimestamp = DateTime.SpecifyKind(context.Started, DateTimeKind.Unspecified);
+    /// <summary>Session wall time without an offset or kind.</summary>
+    private readonly object _localTimestamp = DateTime.SpecifyKind(Local(context.Started), DateTimeKind.Unspecified);
 
-    /// <summary>UTC calendar date.</summary>
-    private readonly object _date = DateOnly.FromDateTime(context.Started);
+    /// <summary>Session calendar date.</summary>
+    private readonly object _date = DateOnly.FromDateTime(Local(context.Started));
 
-    /// <summary>UTC time of day.</summary>
-    private readonly object _time = TimeOnly.FromDateTime(context.Started);
+    /// <summary>Session time of day.</summary>
+    private readonly object _time = TimeOnly.FromDateTime(Local(context.Started));
 
     /// <summary>Captures a clock only when the SQL contains an unquoted clock expression.</summary>
     /// <param name="sql">Source text.</param>
@@ -122,4 +122,9 @@ internal sealed class SqlClock(SqlTransactionContext context, string query)
         columns[StampKey] = _ => _timestamp;
         columns[LocalStampKey] = _ => _localTimestamp;
     }
+
+    /// <summary>Projects the clock into the session time zone.</summary>
+    /// <param name="started">UTC start.</param>
+    /// <returns>Wall time.</returns>
+    private static DateTime Local(DateTime started) => (DateTime)SqlSessionZone.Civil(started);
 }

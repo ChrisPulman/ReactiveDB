@@ -98,7 +98,7 @@ internal static class SqlIntegerMath
     /// <param name="name">Integer operation.</param>
     /// <param name="args">Operand readers.</param>
     /// <returns>A proven result declaration, or null for dynamic operands.</returns>
-    private static string? ResultType<T>(string name, List<Func<T, object?>> args)
+    internal static string? ResultType<T>(string name, List<Func<T, object?>> args)
     {
         var first = SqlCast.ScalarDeclaration(args[0]);
         var second = args.Count == 1 ? first : SqlCast.ScalarDeclaration(args[1]);

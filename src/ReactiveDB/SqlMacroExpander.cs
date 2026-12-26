@@ -98,6 +98,42 @@ internal static class SqlMacroExpander
         return false;
     }
 
+    /// <summary>Tests whether an identifier starts a one- or two-part call.</summary>
+    /// <param name="tokens">Statement tokens.</param>
+    /// <param name="index">Word index, before the end marker.</param>
+    /// <returns>Whether the word is followed by an opening parenthesis.</returns>
+    internal static bool IsCall(List<SqlToken> tokens, int index) =>
+        IsIdentifier(tokens[index]) && (index == 0 || tokens[index - 1].Kind != SqlTokenKind.Dot)
+        && (tokens[index + 1].Kind == SqlTokenKind.Open
+            || (index + QualifiedOpen < tokens.Count && tokens[index + 1].Kind == SqlTokenKind.Dot
+                && IsIdentifier(tokens[index + QualifiedLeaf]) && tokens[index + QualifiedOpen].Kind == SqlTokenKind.Open));
+
+    /// <summary>Reads the same call name for dependency discovery and expansion.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <param name="tokens">Statement tokens.</param>
+    /// <param name="index">Start of the name, advanced to its leaf.</param>
+    /// <param name="macros">Persistent macros.</param>
+    /// <param name="temporary">Temporary macros.</param>
+    /// <param name="path">Session search path.</param>
+    /// <returns>Visible macro, if any.</returns>
+    internal static SqlMacro? ResolveCall(
+        string sql,
+        List<SqlToken> tokens,
+        ref int index,
+        ImmutableDictionary<string, SqlMacro> macros,
+        ImmutableDictionary<string, SqlMacro>? temporary,
+        string[]? path)
+    {
+        string? schema = null;
+        if (tokens[index + 1].Kind == SqlTokenKind.Dot)
+        {
+            schema = Identifier(sql, tokens[index]);
+            index += QualifiedLeaf;
+        }
+
+        return Resolve(macros, temporary, path, schema, Identifier(sql, tokens[index]));
+    }
+
     /// <summary>Finds the outermost macro calls in one pass.</summary>
     /// <param name="sql">Statement text.</param>
     /// <param name="macros">Persistent macros.</param>
@@ -122,15 +158,7 @@ internal static class SqlMacroExpander
             }
 
             var start = index;
-            string? schema = null;
-            if (tokens[index + 1].Kind == SqlTokenKind.Dot)
-            {
-                schema = Identifier(sql, tokens[index]);
-                index += QualifiedLeaf;
-            }
-
-            var name = Identifier(sql, tokens[index]);
-            var macro = Resolve(macros, temporary, path, schema, name);
+            var macro = ResolveCall(sql, tokens, ref index, macros, temporary, path);
             if (macro is not null)
             {
                 index = Expand(sql, tokens, index, start, macro, edits, ref remaining);
@@ -200,6 +228,11 @@ internal static class SqlMacroExpander
 
         var arguments = SqlMacroSyntax.Split(sql[(tokens[index + 1].Start + 1)..tokens[close].Start]);
         var signature = SqlMacroArguments.Bind(macro, arguments, out var ordered);
+        if (signature.HasSubquery)
+        {
+            QualifyCaller(sql, tokens, start, ordered);
+        }
+
         var text = signature.Substitute(ordered, remaining);
         remaining -= text.Length;
         if (macro.Table)
@@ -209,6 +242,35 @@ internal static class SqlMacroExpander
 
         edits.Add(new(tokens[start].Start, tokens[close].Start + 1 - tokens[start].Start, text));
         return close;
+    }
+
+    /// <summary>Uses explicit correlation for caller columns passed into scalar subqueries.</summary>
+    /// <param name="sql">Caller's statement.</param>
+    /// <param name="tokens">Statement tokens.</param>
+    /// <param name="start">Start of the call.</param>
+    /// <param name="arguments">Ordered caller expressions.</param>
+    private static void QualifyCaller(string sql, List<SqlToken> tokens, int start, string[] arguments)
+    {
+        var depth = 0;
+        for (var index = start - 1; index >= 0; index--)
+        {
+            depth = Math.Max(0, depth - SqlTokens.Depth(tokens[index].Kind));
+            if (depth != 0 || SqlTokens.Upper(sql, tokens[index]) != "SELECT")
+            {
+                continue;
+            }
+
+            var owner = SqlMacroQueryScope.Source(sql, tokens, index, out _);
+            if (owner.Length != 0)
+            {
+                for (var position = 0; position < arguments.Length; position++)
+                {
+                    arguments[position] = SqlMacroSignature.Qualify(arguments[position], owner);
+                }
+            }
+
+            return;
+        }
     }
 
     /// <summary>Places a table macro expansion as a derived table.</summary>
@@ -231,16 +293,6 @@ internal static class SqlMacroExpander
         var next = tokens[close + 1];
         return IsIdentifier(next) && !Clauses.Contains(SqlTokens.Text(sql, next)) ? text : $"{text} AS {macro.Name}";
     }
-
-    /// <summary>Tests whether an identifier starts a one- or two-part call.</summary>
-    /// <param name="tokens">Statement tokens.</param>
-    /// <param name="index">Word index, before the end marker.</param>
-    /// <returns>Whether the word is followed by an opening parenthesis.</returns>
-    private static bool IsCall(List<SqlToken> tokens, int index) =>
-        IsIdentifier(tokens[index]) && (index == 0 || tokens[index - 1].Kind != SqlTokenKind.Dot)
-        && (tokens[index + 1].Kind == SqlTokenKind.Open
-            || (index + QualifiedOpen < tokens.Count && tokens[index + 1].Kind == SqlTokenKind.Dot
-                && IsIdentifier(tokens[index + QualifiedLeaf]) && tokens[index + QualifiedOpen].Kind == SqlTokenKind.Open));
 
     /// <summary>Recognizes SQL identifier tokens.</summary>
     /// <param name="token">Candidate token.</param>

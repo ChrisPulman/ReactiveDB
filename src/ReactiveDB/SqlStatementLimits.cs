@@ -12,14 +12,32 @@ internal sealed record SqlStatementLimits
     /// <summary>Budget inherited by asynchronous continuations of an evaluation step.</summary>
     private static readonly AsyncLocal<SqlStatementLimits?> Ambient = new();
 
+    /// <summary>Resource account inherited by operators in one enumeration.</summary>
+    private static readonly AsyncLocal<SqlQueryResources?> QueryAccount = new();
+
     /// <summary>Gets the limits for an unconfigured connection.</summary>
     internal static SqlStatementLimits Default { get; } = new();
 
     /// <summary>Gets the limits of the current statement.</summary>
     internal static SqlStatementLimits Active => Ambient.Value ?? Default;
 
+    /// <summary>Gets the current enumeration's account when byte budgeting is enabled.</summary>
+    internal static SqlQueryResources? Resources => QueryAccount.Value;
+
+    /// <summary>Gets the retained query byte limit.</summary>
+    internal long QueryMemoryBytes { get; init; } = long.MaxValue;
+
+    /// <summary>Gets the temporary disk limit for an enumeration.</summary>
+    internal long QuerySpillBytes { get; init; } = 1L << 30;
+
+    /// <summary>Gets the optional absolute spill directory.</summary>
+    internal string? QuerySpillDirectory { get; init; }
+
     /// <summary>Gets the optional precision override.</summary>
     internal SqlBigNumberLimit? BigNumber { get; init; }
+
+    /// <summary>Gets the session time zone, or null for UTC.</summary>
+    internal SqlSessionZone? TimeZone { get; init; }
 
     /// <summary>Gets the maximum retained rows per supported buffering operator.</summary>
     internal int BufferRows { get; init; } = int.MaxValue;
@@ -32,6 +50,34 @@ internal sealed record SqlStatementLimits
 
     /// <summary>Gets the cumulative logical byte limit.</summary>
     internal int Bytes { get; init; } = 268_435_456;
+
+    /// <summary>Evaluates stored schema text in UTC, so that reopening a file gives the same result.</summary>
+    /// <returns>Scope that keeps the other limits.</returns>
+    internal static Scope EnterSchema()
+    {
+        var limits = Ambient.Value;
+        return new(limits?.TimeZone is null ? limits : limits with { TimeZone = null });
+    }
+
+    /// <summary>Captures the zone offset for one statement.</summary>
+    /// <returns>Limits for the statement.</returns>
+    internal SqlStatementLimits Begin()
+    {
+        if (TimeZone is not { } zone)
+        {
+            return this;
+        }
+
+        var offset = zone.Offset(TimeProvider.System.GetUtcNow()) / SqlExtendedTemporal.NanosPerSecond;
+        return this with { TimeZone = zone with { OffsetSeconds = (int)offset } };
+    }
+
+    /// <summary>Creates an account for an execution that needs one of its own.</summary>
+    /// <returns>Owned resources for a finite budget at the outermost execution boundary.</returns>
+    internal SqlQueryResources? CreateAccount() =>
+        QueryMemoryBytes == long.MaxValue || QueryAccount.Value is not null
+            ? null
+            : new(QueryMemoryBytes, QuerySpillBytes, QuerySpillDirectory);
 
     /// <summary>Buffers one input, stopping before the first row beyond the configured limit.</summary>
     /// <typeparam name="T">Retained element type.</typeparam>
@@ -133,6 +179,39 @@ internal sealed record SqlStatementLimits
         internal IAsyncEnumerable<Row> Capture(IAsyncEnumerable<Row> rows) => _limit is null ? rows : new Stream(rows, _limit);
     }
 
+    /// <summary>Restores the caller's account when leaving an enumeration step.</summary>
+    internal readonly record struct AccountScope : IDisposable
+    {
+        /// <summary>Caller resources.</summary>
+        private readonly SqlQueryResources? _previous;
+
+        /// <summary>Whether this step installed its own account.</summary>
+        private readonly bool _changed;
+
+        /// <summary>Initializes a new instance of the <see cref="AccountScope"/> struct.</summary>
+        /// <param name="account">Owned account, if any.</param>
+        internal AccountScope(SqlQueryResources? account)
+        {
+            _changed = account is not null;
+            if (!_changed)
+            {
+                return;
+            }
+
+            _previous = QueryAccount.Value;
+            QueryAccount.Value = account;
+        }
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            if (_changed)
+            {
+                QueryAccount.Value = _previous;
+            }
+        }
+    }
+
     /// <summary>Re-enters the statement context for each enumeration operation.</summary>
     /// <param name="rows">Bound rows.</param>
     /// <param name="limit">Captured limits.</param>
@@ -142,14 +221,30 @@ internal sealed record SqlStatementLimits
         public IAsyncEnumerator<Row> GetAsyncEnumerator(CancellationToken cancellationToken = default)
         {
             using var scope = new Scope(limit);
-            return new Cursor(rows.GetAsyncEnumerator(cancellationToken), limit);
+            var account = limit.CreateAccount();
+            if (account is null)
+            {
+                return new Cursor(rows.GetAsyncEnumerator(cancellationToken), limit, null);
+            }
+
+            using var registration = new AccountScope(account);
+            try
+            {
+                return new Cursor(rows.GetAsyncEnumerator(cancellationToken), limit, account);
+            }
+            catch
+            {
+                account.Dispose();
+                throw;
+            }
         }
     }
 
     /// <summary>Isolates the query budget from the consumer of the rows.</summary>
     /// <param name="inner">Bound enumerator.</param>
     /// <param name="limit">Captured limits.</param>
-    private sealed class Cursor(IAsyncEnumerator<Row> inner, SqlStatementLimits limit) : IAsyncEnumerator<Row>
+    /// <param name="account">Account owned by this cursor.</param>
+    private sealed class Cursor(IAsyncEnumerator<Row> inner, SqlStatementLimits limit, SqlQueryResources? account) : IAsyncEnumerator<Row>
     {
         /// <inheritdoc/>
         public Row Current => inner.Current;
@@ -158,6 +253,7 @@ internal sealed record SqlStatementLimits
         public async ValueTask<bool> MoveNextAsync()
         {
             using var scope = new Scope(limit);
+            using var registration = new AccountScope(account);
             return await inner.MoveNextAsync().ConfigureAwait(false);
         }
 
@@ -165,7 +261,15 @@ internal sealed record SqlStatementLimits
         public async ValueTask DisposeAsync()
         {
             using var scope = new Scope(limit);
-            await inner.DisposeAsync().ConfigureAwait(false);
+            using var registration = new AccountScope(account);
+            try
+            {
+                await inner.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                account?.Dispose();
+            }
         }
     }
 }

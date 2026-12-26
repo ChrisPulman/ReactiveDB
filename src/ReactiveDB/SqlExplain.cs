@@ -199,6 +199,12 @@ internal static class SqlExplain
         List<object?[]> measured = [.. rows,
             ["actual_rows", count.ToString(System.Globalization.CultureInfo.InvariantCulture)],
             ["elapsed_ms", elapsed.ToString("R", System.Globalization.CultureInfo.InvariantCulture)]];
+        if (SqlStatementLimits.Resources is { } resources)
+        {
+            measured.Add(["peak_reserved_bytes", resources.PeakMemoryReservedBytes.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+            measured.Add(["spill_bytes_written", resources.SpillBytesWritten.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+        }
+
         foreach (var row in measured)
         {
             token.ThrowIfCancellationRequested();

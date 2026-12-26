@@ -60,7 +60,7 @@ internal static class SqlTypeInspection
         }
 
         var argument = args[0];
-        var declaration = Declaration(argument);
+        var declaration = SqlProjectionReader<T>.ResultType(argument.Target) ?? Declaration(argument);
         if (name == "GET_TYPE")
         {
             var type = SqlLogicalType.Parse(declaration ?? throw new FormatException("GET_TYPE requires an expression with declared type metadata; cast the expression explicitly."));

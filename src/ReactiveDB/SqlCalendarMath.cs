@@ -108,7 +108,10 @@ internal static class SqlCalendarMath
             return new SqlExtendedTemporal(infinity.Count, unit);
         }
 
-        return SqlExtendedTemporal.Finite(ShiftNanoseconds(SqlExtendedTemporal.EpochNanoseconds(instant), offset, subtract ? -1 : 1), unit);
+        var direction = subtract ? -1 : 1;
+        return SqlSessionZone.For(instant) is { } zone
+            ? zone.Shift(instant, offset, direction)
+            : SqlExtendedTemporal.Finite(ShiftNanoseconds(SqlExtendedTemporal.EpochNanoseconds(instant), offset, direction), unit);
     }
 
     /// <summary>Adds elapsed clock time modulo one day.</summary>
@@ -197,6 +200,7 @@ internal static class SqlCalendarMath
         if (SqlExtendedTemporal.IsCalendar(left) && SqlExtendedTemporal.IsCalendar(right)
             && SqlExtendedTemporal.Aware(left) == SqlExtendedTemporal.Aware(right))
         {
+            SqlExtendedTemporal.Align(ref left, ref right);
             var nanos = SqlExtendedTemporal.EpochNanoseconds(left) - SqlExtendedTemporal.EpochNanoseconds(right);
             return new(0, checked((int)(nanos / SqlExtendedTemporal.NanosPerDay)), (long)(nanos % SqlExtendedTemporal.NanosPerDay) / SqlExtendedTemporal.NanosPerMicrosecond);
         }

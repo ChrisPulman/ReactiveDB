@@ -12,9 +12,9 @@ internal static class SqlTimeWithOffset
     /// <returns>Offset clock or null.</returns>
     internal static object? Convert(object value) => value switch
     {
-        SqlEndOfDay => new TimeWithOffset(TimeSpan.MicrosecondsPerDay, 0),
+        SqlEndOfDay => new TimeWithOffset(TimeSpan.MicrosecondsPerDay, SqlSessionZone.Active?.OffsetSeconds ?? 0),
         TimeWithOffset => value,
-        TimeOnly clock => new TimeWithOffset(clock.Ticks / TimeSpan.TicksPerMicrosecond, 0),
+        TimeOnly clock => new TimeWithOffset(clock.Ticks / TimeSpan.TicksPerMicrosecond, SqlSessionZone.Active?.OffsetSeconds ?? 0),
         string text when TimeWithOffset.TryParse(text, out var parsed) => parsed,
         _ => null,
     };

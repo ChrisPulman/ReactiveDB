@@ -8,7 +8,7 @@ Use `CURRENT_TIMESTAMP` or `now()` to record the start of a write transaction. A
 | `CURRENT_TIME`, `LOCALTIME`, `get_current_time()` | `TimeOnly` |
 | `CURRENT_TIMESTAMP`, `LOCALTIMESTAMP`, `now()`, `transaction_timestamp()`, `get_current_timestamp()` | `DateTime` |
 
-ReactiveDB currently uses UTC for local and current values. The time-of-day result carries no offset. Session time zones and offset-bearing SQL types remain separate work.
+Dates, times and `LOCALTIMESTAMP` follow the `TimeZone` [session setting](SessionSettings.md#time-zone), which defaults to UTC. `now()` and `CURRENT_TIMESTAMP` return the UTC instant. The time-of-day result carries no offset.
 
 ```sql
 CREATE TABLE events (id INTEGER PRIMARY KEY, stamp TIMESTAMP);
