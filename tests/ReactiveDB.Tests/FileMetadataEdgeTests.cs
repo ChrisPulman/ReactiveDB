@@ -30,7 +30,7 @@ public sealed class FileMetadataEdgeTests
         var source = new TrackingRows();
         var data = new SqlFileData(["id"], [IntegerType], source.Read());
         var options = new SqlFileOptions([FileName], null, true, false, true, false, ',');
-        var result = SqlFileMetadata.Append(data, "ordinary/data.csv", options, CancellationToken.None);
+        var result = SqlFileMetadata.Append(data, "ordinary/data.csv", options, SqlFilePartitions.Read("ordinary/data.csv"), CancellationToken.None);
         await Assert.That(result).IsSameReferenceAs(data);
     }
 
@@ -42,7 +42,7 @@ public sealed class FileMetadataEdgeTests
         var source = new TrackingRows();
         var data = new SqlFileData(["id"], [IntegerType], source.Read());
         var options = new SqlFileOptions([FileName], "path", false, false, true, false, ',');
-        var result = SqlFileMetadata.Append(data, "dir/data.csv", options, CancellationToken.None);
+        var result = SqlFileMetadata.Append(data, "dir/data.csv", options, null, CancellationToken.None);
         await using (var cursor = result.Rows.GetAsyncEnumerator())
         {
             await Assert.That(await cursor.MoveNextAsync()).IsTrue();
@@ -61,7 +61,7 @@ public sealed class FileMetadataEdgeTests
         var source = new TrackingRows();
         var data = new SqlFileData(["id"], [IntegerType], source.Read());
         var options = new SqlFileOptions([FileName], "path", false, false, true, false, ',');
-        var result = SqlFileMetadata.Append(data, FileName, options, CancellationToken.None);
+        var result = SqlFileMetadata.Append(data, FileName, options, null, CancellationToken.None);
         using var cancellation = new CancellationTokenSource();
         await using (var cursor = result.Rows.GetAsyncEnumerator(cancellation.Token))
         {
@@ -87,7 +87,7 @@ public sealed class FileMetadataEdgeTests
         var options = new SqlFileOptions([FileName], "path", false, false, true, false, ',');
         using var statement = new CancellationTokenSource();
         using var consumer = new CancellationTokenSource();
-        var result = SqlFileMetadata.Append(data, FileName, options, statement.Token);
+        var result = SqlFileMetadata.Append(data, FileName, options, null, statement.Token);
         var cursor = result.Rows.GetAsyncEnumerator(consumer.Token);
         var pending = cursor.MoveNextAsync();
         var blocked = !pending.IsCompleted;

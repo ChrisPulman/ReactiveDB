@@ -81,12 +81,8 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QuerySql(string sql, CancellationToken cancellationToken)
     {
-        using var budget = new SqlStatementLimits.Scope(RandomState.Limits);
-        return budget.Capture(SqlSession.IsExecute(sql) ? Session.Execute(sql, cancellationToken).Query(this, cancellationToken) : SqlQueryScope.Apply(
-            sql,
-            QueryMetrics.Enabled ? QueryMetrics.Observe(QuerySqlCore(sql, cancellationToken), cancellationToken) : QuerySqlCore(sql, cancellationToken),
-            Extensions,
-            cancellationToken));
+        ArgumentNullException.ThrowIfNull(sql);
+        return SqlPointProjection.Reuse(this, sql, cancellationToken) ?? BindQuery(sql, cancellationToken);
     }
 
     /// <summary>Opens an independent copy sharing the immutable index. Writes to this copy are local.</summary>
@@ -128,9 +124,26 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryAttached(string sql, SqlAttachmentRoute route, CancellationToken token)
     {
-        using var budget = new SqlStatementLimits.Scope(RandomState.Limits);
-        return budget.Capture(SqlQueryScope.Apply(sql, SqlPointProjection.BindQualified(route, sql, token) ?? QuerySqlCore(sql, token, route), Extensions, token));
+        var original = sql;
+        try
+        {
+            sql = SqlComments.Prepare(sql, token);
+            using var budget = new SqlStatementLimits.Scope(RandomState.Limits);
+            var rows = SqlPointProjection.BindQualified(route, sql, token) ?? QuerySqlCore(sql, token, route);
+            return SqlPointProjection.WithDiagnostics(original, budget.Capture(SqlQueryScope.Apply(sql, rows, Extensions, token)));
+        }
+        catch (Exception error)
+        {
+            SqlDiagnostic.Attach(error, original);
+            throw;
+        }
     }
+
+    /// <summary>Expands macros and binds relation names.</summary>
+    /// <param name="sql">Query text.</param>
+    /// <returns>The text that the engine evaluates.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal string BindNames(string sql) => SqlNameBinder.Bind(sql, new(Definitions, SearchPath, this, HasTemporary));
 
     /// <summary>Binds an enumeration-local registry alongside the captured database catalog.</summary>
     /// <param name="sql">Rewritten query.</param>
@@ -140,7 +153,7 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     internal IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryFileSources(string sql, Dictionary<string, ISqlSource> sources, CancellationToken token)
     {
         using var budget = new SqlStatementLimits.Scope(RandomState.Limits);
-        sql = SqlNameBinder.Bind(sql, new(Definitions, SearchPath, this, HasTemporary));
+        sql = BindNames(sql);
         var capture = Extensions?.CaptureStatement();
         var catalog = CaptureSource(capture);
         var result = CatalogQuery.Execute(
@@ -178,6 +191,30 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
                 new(route is null ? CaptureSource(capture) : route.Wrap(CaptureSource(capture, route)), 0, Random: RandomState, Bindings: capture?.Bindings),
                 cancellationToken,
                 SqlSequenceBindings.Bind(sql, Sequences, null, RandomState)).Rows;
+    }
+
+    /// <summary>Applies statement budgets and attaches diagnostics to general query plans.</summary>
+    /// <param name="sql">Original SQL.</param>
+    /// <param name="cancellationToken">Statement cancellation.</param>
+    /// <returns>Bound query rows.</returns>
+    private IAsyncEnumerable<IReadOnlyDictionary<string, object?>> BindQuery(string sql, CancellationToken cancellationToken)
+    {
+        var original = sql;
+        try
+        {
+            sql = SqlComments.Prepare(sql, cancellationToken);
+            using var budget = new SqlStatementLimits.Scope(RandomState.Limits);
+            return SqlPointProjection.WithDiagnostics(original, budget.Capture(SqlSession.IsExecute(sql) ? Session.Execute(sql, cancellationToken).Query(this, cancellationToken) : SqlQueryScope.Apply(
+                sql,
+                QueryMetrics.Enabled ? QueryMetrics.Observe(QuerySqlCore(sql, cancellationToken), cancellationToken) : QuerySqlCore(sql, cancellationToken),
+                Extensions,
+                cancellationToken)));
+        }
+        catch (Exception error)
+        {
+            SqlDiagnostic.Attach(error, original);
+            throw;
+        }
     }
 
     /// <summary>Includes the connection's captured bindings when resolving a metadata source.</summary>

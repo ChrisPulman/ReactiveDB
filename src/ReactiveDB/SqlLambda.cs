@@ -30,6 +30,9 @@ internal readonly record struct SqlLambda(object? Source, object? Item, int Inde
         "LIST_TRANSFORM", "ARRAY_TRANSFORM", "LIST_APPLY", "ARRAY_APPLY", "LIST_FILTER", "ARRAY_FILTER", "LIST_REDUCE", "ARRAY_REDUCE",
     }.ToFrozenSet(StringComparer.Ordinal);
 
+    /// <summary>Gets the names which bind a lambda argument.</summary>
+    internal static IEnumerable<string> FunctionNames => Names;
+
     /// <summary>Identifies list functions with a lambda operand.</summary>
     /// <param name="name">Uppercase SQL identifier.</param>
     /// <returns>Whether to bind a parameter scope.</returns>

@@ -67,7 +67,7 @@ public static partial class Parquet
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Metadata rows.</returns>
     /// <exception cref="FormatException">An entry has invalid binary fields.</exception>
-    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> KeyValueQueryRows(Stream source, [EnumeratorCancellation] CancellationToken cancellationToken)
+    internal static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> KeyValueQueryRows(Stream source, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var (metadata, _) = await ReadFooterAsync(source, cancellationToken).ConfigureAwait(false);
         if (metadata.ContainsKey(ReadValue5))

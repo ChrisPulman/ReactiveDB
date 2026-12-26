@@ -146,7 +146,8 @@ public static class FileQueryExtensions
             var predicate = calls.Count == 1 && call.Function is "read_parquet" or "parquet_scan"
                 ? SqlFilePredicate.Normalize(statement, name)
                 : string.Empty;
-            var scan = new SqlFileScan(files, call.Function, call.Options, options, predicate);
+            var partitions = call.Options.HivePartitioning ? SqlPartitionFilter.Create(snapshot.BindNames(statement), name) : null;
+            var scan = new SqlFileScan(files, call.Function, call.Options, options, predicate, partitions);
             sources.Add(name, await scan.BindAsync(token).ConfigureAwait(false));
         }
 

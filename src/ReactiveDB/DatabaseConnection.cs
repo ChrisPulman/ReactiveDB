@@ -8,10 +8,13 @@ namespace ReactiveDB;
 
 /// <summary>Provides connection-local catalog bindings and snapshot joins over independent databases.</summary>
 [System.Diagnostics.DebuggerDisplay("Attachments = {_state.Bindings.Count}")]
-public sealed class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
+public sealed partial class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
 {
     /// <summary>Serializes mutations with publication and release of file handles.</summary>
     private readonly Channel<byte> _gate = Channel.CreateBounded<byte>(1);
+
+    /// <summary>Cancels owned commands before disposal waits for the gate.</summary>
+    private readonly CancellationTokenSource _closing = new();
 
     /// <summary>Default catalog.</summary>
     private readonly SqlAttachedDatabase _primary;
@@ -113,6 +116,7 @@ public sealed class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
         try
         {
             var state = State;
+            RequireIdle();
             var bindings = state.Bindings;
             var database = bindings[alias];
             if (database == state.Selection?.Database)
@@ -131,7 +135,7 @@ public sealed class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
         }
     }
 
-    /// <summary>Captures committed relation snapshots before returning a row stream.</summary>
+    /// <summary>Captures staged or committed relation snapshots before returning a row stream.</summary>
     /// <param name="sql">Query text.</param>
     /// <param name="cancellationToken">Query cancellation.</param>
     /// <returns>Rows from the captured catalogs.</returns>
@@ -139,6 +143,19 @@ public sealed class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(sql);
         var state = State;
+        if (_transaction is { } active)
+        {
+            Enter();
+            try
+            {
+                return active.Query(sql, cancellationToken);
+            }
+            finally
+            {
+                _ = _gate.Writer.TryWrite(0);
+            }
+        }
+
         var snapshot = _primary.Current;
         if (state.Bindings.Count == 0 && state.Selection is null)
         {
@@ -152,67 +169,87 @@ public sealed class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
     /// <inheritdoc/>
     public async ValueTask<long> ExecuteSqlAsync(string sql, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(sql);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (SqlAttachmentCommand.Parse(sql) is { } command)
-        {
-            if (command.Path is { } path)
-            {
-                await AttachAsync(command.Alias, path, command.ReadOnly, cancellationToken).ConfigureAwait(false);
-            }
-            else
-            {
-                await DetachAsync(command.Alias, cancellationToken).ConfigureAwait(false);
-            }
-
-            return 0;
-        }
-
-        _ = await _gate.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        var original = sql;
         try
         {
-            var state = State;
-            if (SqlCatalogSelection.Parse(sql, _primary, state.Bindings, state.Selection) is { } selection)
+            sql = SqlComments.Prepare(sql, cancellationToken);
+            ArgumentNullException.ThrowIfNull(sql);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (SqlAttachmentCommand.Parse(sql) is { } command)
             {
-                _state = new(state.Bindings, selection);
+                if (command.Path is { } path)
+                {
+                    await AttachAsync(command.Alias, path, command.ReadOnly, cancellationToken).ConfigureAwait(false);
+                }
+                else
+                {
+                    await DetachAsync(command.Alias, cancellationToken).ConfigureAwait(false);
+                }
+
                 return 0;
             }
 
-            var (executor, statement) = SqlAttachmentWrite.Bind(sql, _primary, state.Bindings, state.Selection);
-            return await executor.ExecuteSqlAsync(statement, cancellationToken).ConfigureAwait(false);
+            await EnterAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
+                return await ExecuteLockedAsync(sql, linked.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                _ = _gate.Writer.TryWrite(0);
+            }
         }
-        finally
+        catch (Exception error)
         {
-            _ = _gate.Writer.TryWrite(0);
+            SqlDiagnostic.Attach(error, original);
+            throw;
         }
     }
 
     /// <inheritdoc/>
     public async ValueTask<IReadOnlyList<IReadOnlyDictionary<string, object?>>> ExecuteReturningAsync(string sql, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(sql);
-        _ = await _gate.Reader.ReadAsync(cancellationToken).ConfigureAwait(false);
+        var original = sql;
         try
         {
-            var state = State;
-            var (executor, statement) = SqlAttachmentWrite.Bind(sql, _primary, state.Bindings, state.Selection);
-            return await executor.ExecuteReturningAsync(statement, cancellationToken).ConfigureAwait(false);
+            sql = SqlComments.Prepare(sql, cancellationToken);
+            ArgumentNullException.ThrowIfNull(sql);
+            cancellationToken.ThrowIfCancellationRequested();
+            await EnterAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
+                return await ReturningLockedAsync(sql, linked.Token).ConfigureAwait(false);
+            }
+            finally
+            {
+                _ = _gate.Writer.TryWrite(0);
+            }
         }
-        finally
+        catch (Exception error)
         {
-            _ = _gate.Writer.TryWrite(0);
+            SqlDiagnostic.Attach(error, original);
+            throw;
         }
     }
 
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
+        if (!_closing.IsCancellationRequested)
+        {
+            await _closing.CancelAsync().ConfigureAwait(false);
+        }
+
         _ = await _gate.Reader.ReadAsync().ConfigureAwait(false);
         try
         {
             if (_state is { Bindings: var bindings })
             {
+                _transaction = null;
                 _state = null;
+                _closing.Dispose();
                 foreach (var database in bindings.Values)
                 {
                     await database.CloseAsync().ConfigureAwait(false);
@@ -240,6 +277,7 @@ public sealed class DatabaseConnection : ISqlReturningExecutor, IAsyncDisposable
         try
         {
             var state = State;
+            RequireIdle();
             var bindings = state.Bindings;
             if (bindings.ContainsKey(alias))
             {

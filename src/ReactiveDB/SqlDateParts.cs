@@ -79,6 +79,9 @@ internal static class SqlDateParts
         Microsecond = 8,
     }
 
+    /// <summary>Gets the basic aliases accepted as unary calendar extractors.</summary>
+    internal static IEnumerable<string> FunctionNames => Units.Keys;
+
     /// <summary>Binds a date function.</summary>
     /// <typeparam name="T">Row type.</typeparam>
     /// <param name="name">Function name.</param>

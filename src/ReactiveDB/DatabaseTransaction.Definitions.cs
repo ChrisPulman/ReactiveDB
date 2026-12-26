@@ -11,7 +11,7 @@ namespace ReactiveDB;
 public sealed partial class DatabaseTransaction
 {
     /// <summary>Schema creation and removal.</summary>
-    private static readonly Regex SchemaStatement = new(
+    internal static readonly Regex SchemaStatement = new(
         @"\A\s*(?:CREATE\s+SCHEMA\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?:(?<catalog>\w+)\s*\.\s*)?(?<name>\w+)"
         + @"|(?<drop>DROP)\s+SCHEMA\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?:(?<catalog>\w+)\s*\.\s*)?(?<name>\w+)(?:\s+(?<cascade>CASCADE)|\s+RESTRICT)?)\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,

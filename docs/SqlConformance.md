@@ -119,18 +119,18 @@ The last column lists what is still missing. S and V identifiers are tasks in [N
 | SQLFRONT-02 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlAdjacentBatchTests.Mutations_AdjacentLiterals_PreserveTextAndStatementBoundaries` | `SqlQueryCriteriaTests.RejectsInvalidQuery` | None |
 | SQLFRONT-03 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlExtendedLiteralTests.EscapeValue` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlExtendedLiteralTests.MalformedLiteral` | None |
 | SQLFRONT-04 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlAdjacentLiteralTests.NewlineSeparatedSegmentsConcatenate` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlAdjacentCommentTests.RejectsSameLineGaps` | None |
-| SQLFRONT-05 | Not implemented | Not implemented | G1: digit separators and culture tests. S2: token position |
+| SQLFRONT-05 | `SqlNumericSeparatorsTests.EvaluatesNumbers`, `SqlDiagnosticTests.DigitSeparatorsRespectCulture` | `SqlNumericSeparatorsTests.RejectsInvalidSeparators` | None |
 | SQLFRONT-06 | `SqlQueryCriteriaTests.ReturnsExpectedNames` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlQuotedProjectionAliasTests.MalformedAliasesAreRejected` | None |
 | SQLFRONT-07 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.RejectsInvalidQuery` | None |
 | SQLFRONT-08 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlLogicTests.InvalidConditions` | None |
 | SQLFRONT-09 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.RejectsInvalidQuery` | None |
-| SQLFRONT-10 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlJoinChainNameTests.AmbiguousColumnsRequireQualification` | G2: the error reports an unknown column and does not list the candidates |
-| SQLFRONT-11 | `SqlSessionCriteriaTests.PreparedStatementLifecycle` | `SqlSessionCriteriaTests.PreparedStatementLifecycle`, `SqlPreparedStatementTests.LifecycleErrorsAndHandleIsolation` | G3: results from one script |
+| SQLFRONT-10 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlJoinAmbiguityTests.ProjectionListsQualifiedCandidates` | `SqlJoinAmbiguityTests.PredicateListsQualifiedCandidates`, `SqlJoinChainNameTests.AmbiguousColumnsRequireQualification` | None |
+| SQLFRONT-11 | `SqlConnectionScriptTests.PreparedLifecycle`, `SqlConnectionScriptTests.PreparedMutationAndCte` | `SqlConnectionScriptTests.PreparedLifecycle`, `SqlConnectionScriptTests.BindingFailureKeepsFrame` | None |
 | SQLFRONT-12 | `SqlSessionCriteriaTests.BoundTextIsNotExecuted`, `SqlParametersTests.TypedValuesAndWrites` | `SqlParametersTests.RejectsInvalidBindings` | None |
-| SQLFRONT-13 | `SqlSessionCriteriaTests.VariableReadsAfterReset` | `SqlSessionVariableTests.RejectsNonstringNames` | G3: results from one script |
-| SQLFRONT-14 | Not implemented | `SqlBatchTests.RollbackAndFailure` checks write rollback only | G3: ordered results, and parsing the whole script before it runs |
-| SQLFRONT-15 | Not implemented | Not implemented | S2 |
-| SQLFRONT-16 | `SqlSessionCriteriaTests.NestingLimitKeepsSessionUsable` | `SqlSessionCriteriaTests.NestingLimitKeepsSessionUsable` | S2: token, literal-size and parameter-count limits, and stable codes |
+| SQLFRONT-13 | `SqlConnectionScriptTests.VariableReset` | `SqlConnectionScriptTests.VariableReset`, `SqlConnectionScriptTests.ParseBeforeEffects` | None |
+| SQLFRONT-14 | `SqlConnectionScriptTests.OrderedQueries`, `SqlConnectionScriptTests.SequentialBinding` | `SqlConnectionScriptTests.ParseBeforeEffects`, `SqlConnectionScriptTests.AtomicBatchPreflight` | None |
+| SQLFRONT-15 | `SqlDiagnosticTests.SyntaxSpanUsesOriginalText` | `SqlDiagnosticTests.PreparedSyntaxKeepsOriginalOffset`, `SqlDiagnosticTests.BatchCountsNonemptyStatements` | None |
+| SQLFRONT-16 | `SqlDiagnosticTests.LimitKeepsSessionUsable` | `SqlDiagnosticTests.ParserBudgetsRemainIndependent`, `SqlSessionCriteriaTests.NestingLimitKeepsSessionUsable` | None |
 | SQLFRONT-17 | `SqlSessionCriteriaTests.ConcurrentExecutionsKeepArguments`, `SqlPreparedStatementTests.ConcurrentArguments` | `SqlSessionCriteriaTests.ConcurrentExecutionsKeepArguments`, `SqlPreparedStatementTests.PreparedReturning` | None |
 | DDL-01 | `SqlSchemaTests.Reads`, `SqlSchemaTests.Resolves`, `SqlSchemaTests.SchemasSurviveReopen` | `SqlSchemaTests.Rejects` | None |
 | DDL-02 | `SqlDefinitionCriteriaTests.CopiedTableHasNoDefault`, `SqlDeclarationTests.CopyEmptySchema` | `SqlDefinitionCriteriaTests.CopiedTableHasNoDefault`, `SqlDeclarationTests.CreateFromQuery` | None |

@@ -76,6 +76,23 @@ internal static class SqlList
         ["FLATTEN"] = Flatten,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
+    /// <summary>Gets the names in the primitive list dispatch tables.</summary>
+    internal static IEnumerable<string> PrimitiveFunctionNames
+    {
+        get
+        {
+            foreach (var name in Unary.Keys)
+            {
+                yield return name;
+            }
+
+            foreach (var name in Binary.Keys)
+            {
+                yield return name;
+            }
+        }
+    }
+
     /// <summary>Binds a list scalar function.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
     /// <param name="name">Uppercase function name.</param>

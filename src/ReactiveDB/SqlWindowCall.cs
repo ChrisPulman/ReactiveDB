@@ -26,21 +26,21 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
     internal static SqlWindowCall<T> Bind(string name, string function, string arguments, Dictionary<string, Func<T, object?>> columns, SqlCorrelation? outer)
     {
         var args = arguments.Length == 0 ? [] : SqlGrammar.Split(arguments);
-        var kind = function.ToUpperInvariant();
+        var kind = SqlWindowOperations.Find(function);
         if (args.Length == 0)
         {
             return new(name, kind switch
             {
-                "ROW_NUMBER" => static f => (long)(f.Position - f.Start + 1),
-                "RANK" => static f => (long)(f.First - f.Start + 1),
-                "DENSE_RANK" or "RANK_DENSE" => static f => f.Dense,
-                "PERCENT_RANK" => static f => f.End - f.Start == 1 ? 0D : (double)(f.First - f.Start) / (f.End - f.Start - 1),
-                "CUME_DIST" => static f => (double)(f.After - f.Start) / (f.End - f.Start),
+                SqlWindowOperation.RowNumber => static f => (long)(f.Position - f.Start + 1),
+                SqlWindowOperation.Rank => static f => (long)(f.First - f.Start + 1),
+                SqlWindowOperation.DenseRank => static f => f.Dense,
+                SqlWindowOperation.PercentRank => static f => f.End - f.Start == 1 ? 0D : (double)(f.First - f.Start) / (f.End - f.Start - 1),
+                SqlWindowOperation.CumulativeDistribution => static f => (double)(f.After - f.Start) / (f.End - f.Start),
                 _ => throw new FormatException("Expected a ranking function without arguments."),
-            }) { Declaration = kind is "PERCENT_RANK" or "CUME_DIST" ? "DOUBLE" : "BIGINT" };
+            }) { Declaration = kind is SqlWindowOperation.PercentRank or SqlWindowOperation.CumulativeDistribution ? "DOUBLE" : "BIGINT" };
         }
 
-        if (kind == "NTILE" && args.Length == 1)
+        if (kind == SqlWindowOperation.Tile && args.Length == 1)
         {
             var buckets = SqlWindowOrdinal.Bind(args[0], columns, outer);
             return new(name, f => f.Tile(buckets(f.At(f.Position)))) { Declaration = "BIGINT" };
@@ -64,15 +64,15 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
     /// <param name="outer">Enclosing lexical scope.</param>
     /// <returns>Bound value function.</returns>
     /// <exception cref="FormatException">Invalid value function.</exception>
-    private static SqlWindowCall<T> BindValue(string name, string kind, string[] args, Dictionary<string, Func<T, object?>> columns, SqlCorrelation? outer)
+    private static SqlWindowCall<T> BindValue(string name, SqlWindowOperation kind, string[] args, Dictionary<string, Func<T, object?>> columns, SqlCorrelation? outer)
     {
         const int maxArguments = 3;
         var read = new SqlExpression<T>(args[0], columns) { Outer = outer }.Bind();
         var declaration = SqlCastReader<T>.TypeOf(read.Target);
-        if (kind is "LAG" or "LEAD" && args.Length <= maxArguments)
+        if (kind is SqlWindowOperation.Lag or SqlWindowOperation.Lead && args.Length <= maxArguments)
         {
             var offset = args.Length == 1 ? null : new SqlExpression<T>(args[1], columns) { Outer = outer }.Bind();
-            var direction = kind == "LAG" ? -1 : 1;
+            var direction = kind == SqlWindowOperation.Lag ? -1 : 1;
             var fallback = args.Length == maxArguments ? new SqlExpression<T>(args[^1], columns) { Outer = outer }.Bind() : null;
             return new(name, f =>
             {
@@ -82,7 +82,7 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
             }) { Declaration = CompatibleDeclaration(declaration, fallback) };
         }
 
-        if (kind == "NTH_VALUE" && args.Length == 2)
+        if (kind == SqlWindowOperation.NthValue && args.Length == 2)
         {
             var ordinal = SqlWindowOrdinal.Bind(args[1], columns, outer);
             return new(name, f =>
@@ -94,8 +94,8 @@ internal readonly record struct SqlWindowCall<T>(string Name, Func<SqlWindowCall
 
         return new(name, (kind, args.Length) switch
         {
-            ("FIRST_VALUE", 1) => f => f.Length == 0 ? null : read(f.At(f.Gap.Map(f.Lower))),
-            ("LAST_VALUE", 1) => f => f.Length == 0 ? null : read(f.At(f.Gap.Map(f.Lower + f.Length - 1))),
+            (SqlWindowOperation.FirstValue, 1) => f => f.Length == 0 ? null : read(f.At(f.Gap.Map(f.Lower))),
+            (SqlWindowOperation.LastValue, 1) => f => f.Length == 0 ? null : read(f.At(f.Gap.Map(f.Lower + f.Length - 1))),
             _ => throw new FormatException("Invalid window function or argument count."),
         }) { Declaration = declaration };
     }

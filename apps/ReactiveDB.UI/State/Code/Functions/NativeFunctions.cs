@@ -24,6 +24,7 @@ internal static class NativeFunctions
         nth_value(value, row) -> ANY|Returns the value of a numbered row of the frame.|SELECT v, nth_value(v, 2) OVER (ORDER BY v) AS n FROM range(4) t(v)
         fill(value) -> ANY|Replaces missing values between known ones by a straight line.|SELECT v, fill(v) OVER (ORDER BY v) AS n FROM range(4) t(v)
         #Aggregate
+        mean(value) -> DOUBLE|Returns the arithmetic mean, like avg.|SELECT mean(v) FROM range(4) t(v)
         count(value) -> BIGINT|Counts rows, or the values that are not null.|SELECT count(*) AS n FROM range(4) t(v)
         sum(value) -> ANY|Adds the values that are not null.|SELECT sum(v) AS n FROM range(4) t(v)
         avg(value) -> DOUBLE|Returns the mean of the values.|SELECT avg(v) AS n FROM range(4) t(v)
@@ -121,6 +122,10 @@ internal static class NativeFunctions
         alias(column) -> VARCHAR|Returns the name of a result column.|SELECT alias(v) AS a FROM range(1) t(v)
         switch(value, cases, default) -> ANY|Returns the entry of a map that belongs to a value.|SELECT switch(2, MAP {1: 'one', 2: 'two'}, 'many') AS a
         #Text
+        position(needle IN text) -> INTEGER|Returns the one-based position of the first match, or zero when absent.|SELECT position('b' IN 'abc')
+        replace(text, search, replacement) -> VARCHAR|Replaces every occurrence of the search text.|SELECT replace('banana', 'na', 'NA')
+        icu_sort_key(text, collation) -> BLOB|Returns a sort key using a supported collation.|SELECT icu_sort_key('é', 'noaccent')
+        create_sort_key(value, order, ...) -> BLOB|Encodes value and sort-order pairs into a comparable key.|SELECT create_sort_key(1, 'ASC NULLS LAST')
         length(text) -> BIGINT|Counts the characters of a text.|SELECT length('abc') AS a
         lower(text) -> VARCHAR|Converts a text to small letters.|SELECT lower('ABC') AS a
         upper(text) -> VARCHAR|Converts a text to capital letters.|SELECT upper('abc') AS a
@@ -297,6 +302,42 @@ internal static class NativeFunctions
         get_bit(bits, index) -> INTEGER|Returns one bit, counted from 0.|SELECT get_bit('0110'::BIT, 2) AS a
         set_bit(bits, index, value) -> BIT|Changes one bit, counted from 0.|SELECT set_bit('0110'::BIT, 0, 1) AS a
         #Date and time
+        extract(part FROM value) -> ANY|Extracts a named date or time part.|SELECT extract(YEAR FROM DATE '2026-05-17')
+        timetz_byte_comparable(value) -> UBIGINT|Returns a sortable key for a time with time zone.|SELECT timetz_byte_comparable(CAST('12:00:00+00:00' AS TIME WITH TIME ZONE))
+        d(value) -> BIGINT|Names the day date part. Use date_part to extract it.|SELECT date_part('d', DATE '2026-05-17')
+        dayofmonth(value) -> BIGINT|Names the day date part. Use date_part to extract it.|SELECT date_part('dayofmonth', DATE '2026-05-17')
+        days(value) -> BIGINT|Names the day date part. Use date_part to extract it.|SELECT date_part('days', DATE '2026-05-17')
+        h(value) -> BIGINT|Names the hour date part. Use date_part to extract it.|SELECT date_part('h', TIMESTAMP '2026-05-17 12:34:56.123456')
+        hours(value) -> BIGINT|Names the hour date part. Use date_part to extract it.|SELECT date_part('hours', TIMESTAMP '2026-05-17 12:34:56.123456')
+        hr(value) -> BIGINT|Names the hour date part. Use date_part to extract it.|SELECT date_part('hr', TIMESTAMP '2026-05-17 12:34:56.123456')
+        hrs(value) -> BIGINT|Names the hour date part. Use date_part to extract it.|SELECT date_part('hrs', TIMESTAMP '2026-05-17 12:34:56.123456')
+        m(value) -> BIGINT|Names the minute date part. Use date_part to extract it.|SELECT date_part('m', TIMESTAMP '2026-05-17 12:34:56.123456')
+        mins(value) -> BIGINT|Names the minute date part. Use date_part to extract it.|SELECT date_part('mins', TIMESTAMP '2026-05-17 12:34:56.123456')
+        minutes(value) -> BIGINT|Names the minute date part. Use date_part to extract it.|SELECT date_part('minutes', TIMESTAMP '2026-05-17 12:34:56.123456')
+        mon(value) -> BIGINT|Names the month date part. Use date_part to extract it.|SELECT date_part('mon', DATE '2026-05-17')
+        mons(value) -> BIGINT|Names the month date part. Use date_part to extract it.|SELECT date_part('mons', DATE '2026-05-17')
+        months(value) -> BIGINT|Names the month date part. Use date_part to extract it.|SELECT date_part('months', DATE '2026-05-17')
+        milliseconds(value) -> BIGINT|Names the millisecond date part. Use date_part to extract it.|SELECT date_part('milliseconds', TIMESTAMP '2026-05-17 12:34:56.123456')
+        ms(value) -> BIGINT|Names the millisecond date part. Use date_part to extract it.|SELECT date_part('ms', TIMESTAMP '2026-05-17 12:34:56.123456')
+        msec(value) -> BIGINT|Names the millisecond date part. Use date_part to extract it.|SELECT date_part('msec', TIMESTAMP '2026-05-17 12:34:56.123456')
+        msecond(value) -> BIGINT|Names the millisecond date part. Use date_part to extract it.|SELECT date_part('msecond', TIMESTAMP '2026-05-17 12:34:56.123456')
+        mseconds(value) -> BIGINT|Names the millisecond date part. Use date_part to extract it.|SELECT date_part('mseconds', TIMESTAMP '2026-05-17 12:34:56.123456')
+        msecs(value) -> BIGINT|Names the millisecond date part. Use date_part to extract it.|SELECT date_part('msecs', TIMESTAMP '2026-05-17 12:34:56.123456')
+        microseconds(value) -> BIGINT|Names the microsecond date part. Use date_part to extract it.|SELECT date_part('microseconds', TIMESTAMP '2026-05-17 12:34:56.123456')
+        us(value) -> BIGINT|Names the microsecond date part. Use date_part to extract it.|SELECT date_part('us', TIMESTAMP '2026-05-17 12:34:56.123456')
+        usec(value) -> BIGINT|Names the microsecond date part. Use date_part to extract it.|SELECT date_part('usec', TIMESTAMP '2026-05-17 12:34:56.123456')
+        usecond(value) -> BIGINT|Names the microsecond date part. Use date_part to extract it.|SELECT date_part('usecond', TIMESTAMP '2026-05-17 12:34:56.123456')
+        useconds(value) -> BIGINT|Names the microsecond date part. Use date_part to extract it.|SELECT date_part('useconds', TIMESTAMP '2026-05-17 12:34:56.123456')
+        usecs(value) -> BIGINT|Names the microsecond date part. Use date_part to extract it.|SELECT date_part('usecs', TIMESTAMP '2026-05-17 12:34:56.123456')
+        quarters(value) -> BIGINT|Names the quarter date part. Use date_part to extract it.|SELECT date_part('quarters', DATE '2026-05-17')
+        s(value) -> BIGINT|Names the second date part. Use date_part to extract it.|SELECT date_part('s', TIMESTAMP '2026-05-17 12:34:56.123456')
+        sec(value) -> BIGINT|Names the second date part. Use date_part to extract it.|SELECT date_part('sec', TIMESTAMP '2026-05-17 12:34:56.123456')
+        seconds(value) -> BIGINT|Names the second date part. Use date_part to extract it.|SELECT date_part('seconds', TIMESTAMP '2026-05-17 12:34:56.123456')
+        secs(value) -> BIGINT|Names the second date part. Use date_part to extract it.|SELECT date_part('secs', TIMESTAMP '2026-05-17 12:34:56.123456')
+        y(value) -> BIGINT|Names the year date part. Use date_part to extract it.|SELECT date_part('y', DATE '2026-05-17')
+        years(value) -> BIGINT|Names the year date part. Use date_part to extract it.|SELECT date_part('years', DATE '2026-05-17')
+        yr(value) -> BIGINT|Names the year date part. Use date_part to extract it.|SELECT date_part('yr', DATE '2026-05-17')
+        yrs(value) -> BIGINT|Names the year date part. Use date_part to extract it.|SELECT date_part('yrs', DATE '2026-05-17')
         now() -> TIMESTAMP|Returns the time at which the transaction started.|SELECT now() AS a
         today() -> DATE|Returns the present date.|SELECT today() AS a
         current_date -> DATE|Returns the present date, like today. It is written without parentheses.|SELECT current_date AS a
@@ -376,6 +417,8 @@ internal static class NativeFunctions
         to_centuries(number) -> INTERVAL|Creates an interval of centuries.|SELECT to_centuries(2) AS a
         to_millennia(number) -> INTERVAL|Creates an interval of millennia.|SELECT to_millennia(2) AS a
         #Identity
+        version() -> VARCHAR|Returns the ReactiveDB version.|SELECT version()
+        get_block_size(database) -> BIGINT|Returns the block size of the named file-backed database, or NULL when unavailable.|SELECT get_block_size('reactivedb')
         uuid() -> UUID|Creates a random identifier.|SELECT uuid() AS a
         gen_random_uuid() -> UUID|Creates a random identifier, like uuid.|SELECT gen_random_uuid() AS a
         uuidv4() -> UUID|Creates a random identifier, like uuid.|SELECT uuidv4() AS a
@@ -395,6 +438,8 @@ internal static class NativeFunctions
         current_query_id() -> UBIGINT|Returns the number of the running statement.|SELECT current_query_id() AS a
         getvariable(name) -> ANY|Returns a value stored with SET VARIABLE, or null.|SELECT getvariable('limit') AS a
         #Types
+        cast(value AS type) -> ANY|Converts a value to the specified SQL type.|SELECT cast('42' AS INTEGER)
+        try_cast(value AS type) -> ANY|Converts a value to the specified SQL type, returning NULL when conversion fails.|SELECT try_cast('abc' AS INTEGER)
         typeof(value) -> VARCHAR|Returns the type of a value as text.|SELECT typeof(1.5) AS a
         pg_typeof(value) -> VARCHAR|Returns the PostgreSQL name of a type.|SELECT pg_typeof(1) AS a
         get_type(value) -> TYPE|Returns the type of a value.|SELECT get_type(1) AS a
@@ -405,6 +450,10 @@ internal static class NativeFunctions
         replace_type(value, type, replacement) -> ANY|Converts a value, or its parts of one type, to another type. Examples give both types.|SELECT replace_type(1, 0::INTEGER, ''::VARCHAR) AS a
         sleep_ms(milliseconds) -> NULL|Waits before it returns null, for tests of slow statements.|SELECT sleep_ms(1) AS a
         #Lists
+        array_aggr(list, name, ...) -> ANY|Applies a named aggregate to list elements, like list_aggregate.|SELECT array_aggr([1, 2, 3], 'sum')
+        list_aggr(list, name, ...) -> ANY|Applies a named aggregate to list elements, like list_aggregate.|SELECT list_aggr([1, 2, 3], 'sum')
+        array_apply(list, function) -> ANY[]|Applies a function to each list element, like list_transform.|SELECT array_apply([1, 2], x -> x + 1)
+        list_apply(list, function) -> ANY[]|Applies a function to each list element, like list_transform.|SELECT list_apply([1, 2], x -> x + 1)
         list_value(value, ...) -> ANY[]|Creates a list.|SELECT list_value(1, 2) AS a
         list_pack(value, ...) -> ANY[]|Creates a list, like list_value.|SELECT list_pack(1, 2) AS a
         array_value(value, ...) -> ANY[]|Creates a list, like list_value.|SELECT array_value(1, 2) AS a
@@ -610,7 +659,21 @@ internal static class NativeFunctions
         enum_last(value) -> VARCHAR|Returns the last value of the enumeration of a value.
         enum_range(value) -> VARCHAR[]|Returns every value of the enumeration of a value.
         enum_range_boundary(first, last) -> VARCHAR[]|Returns the values between two values of an enumeration.
+        #File metadata
+        parquet_file_metadata(path) -> TABLE|Shows file-level metadata such as row counts. Use QueryFilesSqlAsync.|SELECT * FROM reactivedb_functions() WHERE function_name='parquet_file_metadata'
+        parquet_kv_metadata(path) -> TABLE|Shows key-value metadata from Parquet footers. Use QueryFilesSqlAsync.|SELECT * FROM reactivedb_functions() WHERE function_name='parquet_kv_metadata'
+        parquet_metadata(path) -> TABLE|Shows Parquet row groups and column chunk metadata. Use QueryFilesSqlAsync.|SELECT * FROM reactivedb_functions() WHERE function_name='parquet_metadata'
+        parquet_schema(path) -> TABLE|Shows the schema recorded in Parquet footers. Use QueryFilesSqlAsync.|SELECT * FROM reactivedb_functions() WHERE function_name='parquet_schema'
         #Tables
+        histogram_values(relation, column, bin_count, technique) -> TABLE|Shows histogram boundaries and counts.|WITH t AS (SELECT * FROM range(5) r(i)) SELECT * FROM histogram_values(t, i, 2)
+        query_table(relation, by_name) -> TABLE|Reads named relations, optionally aligning columns by name.|CREATE TABLE orders(id INTEGER); SELECT * FROM query_table('orders')
+        pragma_storage_info(table_name, include_segment_info) -> TABLE|Shows table and segment storage.|CREATE TABLE orders(id INTEGER); SELECT * FROM pragma_storage_info('orders', true)
+        pragma_table_info(table_name) -> TABLE|Shows column definitions for a table.|CREATE TABLE orders(id INTEGER); SELECT * FROM pragma_table_info('orders')
+        reactivedb_pragma_database_list() -> TABLE|Lists open and attached databases.|SELECT * FROM pragma_database_list()
+        reactivedb_pragma_show_tables() -> TABLE|Lists visible tables.|SELECT * FROM pragma_show_tables()
+        reactivedb_pragma_show_tables_expanded() -> TABLE|Lists tables with their catalogs, schemas and columns.|SELECT * FROM pragma_show_tables_expanded()
+        reactivedb_pragma_version() -> TABLE|Returns version information for ReactiveDB.|SELECT * FROM pragma_version()
+        reactivedb_pragma_platform() -> TABLE|Returns the runtime platform.|SELECT * FROM pragma_platform()
         range(start, stop, step) -> TABLE|Returns numbers up to, but without, the end.|SELECT * FROM range(3)
         generate_series(start, stop, step) -> TABLE|Returns numbers up to and with the end.|SELECT * FROM generate_series(1, 3)
         sql_tokenize(sql) -> TABLE|Divides a SQL text into its words and symbols.|SELECT * FROM sql_tokenize('SELECT 1')

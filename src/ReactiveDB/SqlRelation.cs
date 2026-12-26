@@ -154,7 +154,7 @@ internal sealed record SqlRelation(string Child, string Parent, SqlUniqueIndex P
             var value = Index < 0 ? key : before.Indexes[Index].Key(row);
             if (value is not null && Counts.ContainsKey(value) && !Contains(after, value))
             {
-                throw new InvalidOperationException($"A row in '{Child}' still references '{Parent}'.");
+                throw SqlDiagnostic.Constraint($"A row in '{Child}' still references '{Parent}'.");
             }
         }
     }
@@ -180,7 +180,7 @@ internal sealed record SqlRelation(string Child, string Parent, SqlUniqueIndex P
 
         if (!Contains(parent, value))
         {
-            throw new InvalidOperationException($"Foreign key in '{Child}' has no matching row in '{Parent}'.");
+            throw SqlDiagnostic.Constraint($"Foreign key in '{Child}' has no matching row in '{Parent}'.");
         }
 
         _ = counts.TryGetValue(value, out var count);

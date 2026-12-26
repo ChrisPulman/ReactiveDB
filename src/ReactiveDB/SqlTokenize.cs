@@ -19,7 +19,7 @@ internal sealed class SqlTokenize(string text) : IAsyncEnumerable<(long Start, s
         + "(?<DOLLAR>\\$(?:[a-zA-Z_][a-zA-Z_0-9]*)?\\$)|"
         + "(?<STRING_LITERAL>'(?:[^']|'')*')|"
         + "(?<IDENTIFIER>\"(?:[^\"]|\"\")*\"|[\\p{L}_\\p{Cs}][\\p{L}\\p{N}_$\\p{Cs}]*)|"
-        + "(?<NUMBER_LITERAL>(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?)|"
+        + "(?<NUMBER_LITERAL>(?:[0-9]+(?:_[0-9]+)*(?:\\.(?:[0-9]+(?:_[0-9]+)*)?)?|\\.[0-9]+(?:_[0-9]+)*)(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?)|"
         + "(?<OPERATOR>::|:=|->>|->|<=|>=|<>|!=|\\|\\||<<|>>|[+*/%<>=~!@#^&|`?:;,.()\\[\\]{}-])|"
         + "(?<UNKNOWN>[\\s\\S])",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,

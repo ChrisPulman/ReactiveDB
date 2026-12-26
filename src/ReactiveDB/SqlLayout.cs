@@ -178,7 +178,7 @@ internal sealed class SqlLayout
             values[index] = csvRecord == 0 ? column.ConvertValue(values[index]) : ConvertCsv(column, values[index], csvRecord);
             if (values[index] is null && (column.Required || KeyColumns.Contains(column.Name)))
             {
-                throw new InvalidOperationException($"Column '{column.Name}' cannot be null.");
+                throw SqlDiagnostic.Constraint($"Column '{column.Name}' cannot be null.");
             }
         }
 
@@ -194,7 +194,7 @@ internal sealed class SqlLayout
         {
             if (check(record) == false)
             {
-                throw new InvalidOperationException("Row violates a CHECK constraint.");
+                throw SqlDiagnostic.Constraint("Row violates a CHECK constraint.");
             }
         }
 

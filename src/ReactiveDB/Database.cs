@@ -55,10 +55,20 @@ public sealed class Database : ISqlReturningExecutor
     /// <inheritdoc/>
     public async ValueTask<IReadOnlyList<IReadOnlyDictionary<string, object?>>> ExecuteReturningAsync(string sql, CancellationToken cancellationToken)
     {
-        var output = new List<IReadOnlyDictionary<string, object?>>();
-        var command = new SqlCommand(sql, output);
-        _ = await WriteAsync(command.StageAsync, cancellationToken).ConfigureAwait(false);
-        return output;
+        var original = sql;
+        try
+        {
+            sql = SqlComments.Prepare(sql, cancellationToken);
+            var output = new List<IReadOnlyDictionary<string, object?>>();
+            var command = new SqlCommand(sql, output);
+            _ = await WriteAsync(command.StageAsync, cancellationToken).ConfigureAwait(false);
+            return output;
+        }
+        catch (Exception error)
+        {
+            SqlDiagnostic.Attach(error, original);
+            throw;
+        }
     }
 
     /// <summary>Executes one SQL mutation or static extension command.</summary>
@@ -67,31 +77,41 @@ public sealed class Database : ISqlReturningExecutor
     /// <returns>The number of affected rows.</returns>
     public async ValueTask<long> ExecuteSqlAsync(string sql, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(sql);
-        if (await Current.Extensions!.Dispatcher.TryExecuteAsync(sql, cancellationToken).ConfigureAwait(false))
+        var original = sql;
+        try
         {
-            return 0;
-        }
+            sql = SqlComments.Prepare(sql, cancellationToken);
+            ArgumentNullException.ThrowIfNull(sql);
+            if (await Current.Extensions!.Dispatcher.TryExecuteAsync(sql, cancellationToken).ConfigureAwait(false))
+            {
+                return 0;
+            }
 
-        cancellationToken.ThrowIfCancellationRequested();
-        if (SqlSession.IsQueryVariable(sql))
+            cancellationToken.ThrowIfCancellationRequested();
+            if (SqlSession.IsQueryVariable(sql))
+            {
+                return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files) }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (Current.TryApplySession(sql) || SqlStatistics.TryAnalyze(sql, Current, cancellationToken))
+            {
+                return 0;
+            }
+
+            if (SqlTransfer.IsReadOnly(sql))
+            {
+                return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files) }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
+            }
+
+            var command = new SqlCommand(sql);
+            _ = await WriteAsync(command.StageAsync, cancellationToken).ConfigureAwait(false);
+            return command.Affected;
+        }
+        catch (Exception error)
         {
-            return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files) }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
+            SqlDiagnostic.Attach(error, original);
+            throw;
         }
-
-        if (Current.TryApplySession(sql) || SqlStatistics.TryAnalyze(sql, Current, cancellationToken))
-        {
-            return 0;
-        }
-
-        if (SqlTransfer.IsReadOnly(sql))
-        {
-            return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files) }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
-        }
-
-        var command = new SqlCommand(sql);
-        _ = await WriteAsync(command.StageAsync, cancellationToken).ConfigureAwait(false);
-        return command.Affected;
     }
 
     /// <summary>Executes a callback once. Failure, cancellation or a stale base aborts the entire transaction.</summary>

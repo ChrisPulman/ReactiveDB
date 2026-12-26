@@ -10,9 +10,6 @@ public sealed class FileParquetPruneMetadataTests
     /// <summary>Rows per Parquet row group.</summary>
     private const int GroupSize = 2;
 
-    /// <summary>Groups across both input files.</summary>
-    private const int TotalGroups = 4;
-
     /// <summary>Physical value in the second group.</summary>
     private const int SelectedValue = 42;
 
@@ -25,15 +22,16 @@ public sealed class FileParquetPruneMetadataTests
     /// <summary>Selected query rows with metadata and observed row-group decisions.</summary>
     /// <param name="predicate">SQL filter expression.</param>
     /// <param name="rowCount">Expected result count.</param>
+    /// <param name="groups">Row groups in the opened files.</param>
     /// <param name="skipFirst">Whether the first group in each file is pruned.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments("x = 42", 4, true)]
-    [Arguments("region = 'east'", 4, false)]
-    [Arguments("filename = 'region=east/b.parquet'", 4, false)]
-    [Arguments("x = 42 AND region = 'east'", 2, false)]
-    [Arguments("x = 42 OR filename = 'region=east/b.parquet'", 6, false)]
-    public async Task PhysicalAndSyntheticPredicates(string predicate, int rowCount, bool skipFirst)
+    [Arguments("x = 42", 4, 4, true)]
+    [Arguments("region = 'east'", 4, 2, false)]
+    [Arguments("filename = 'region=east/b.parquet'", 4, 4, false)]
+    [Arguments("x = 42 AND region = 'east'", 2, 2, false)]
+    [Arguments("x = 42 OR filename = 'region=east/b.parquet'", 6, 4, false)]
+    public async Task PhysicalAndSyntheticPredicates(string predicate, int rowCount, int groups, bool skipFirst)
     {
         var root = Directory.CreateTempSubdirectory();
         try
@@ -56,11 +54,12 @@ public sealed class FileParquetPruneMetadataTests
                 await Assert.That(row["filename"]).IsEqualTo(region == "east" ? "region=east/b.parquet" : "region=west/a.parquet");
             }
 
-            await Assert.That(decisions.Count).IsEqualTo(TotalGroups);
-            await Assert.That(decisions[0]).IsEqualTo((0, skipFirst));
-            await Assert.That(decisions[1]).IsEqualTo((1, false));
-            await Assert.That(decisions[GroupSize]).IsEqualTo((0, skipFirst));
-            await Assert.That(decisions[GroupSize + 1]).IsEqualTo((1, false));
+            await Assert.That(decisions.Count).IsEqualTo(groups);
+            for (var index = 0; index < groups; index++)
+            {
+                var group = index % GroupSize;
+                await Assert.That(decisions[index]).IsEqualTo((group, group == 0 && skipFirst));
+            }
         }
         finally
         {

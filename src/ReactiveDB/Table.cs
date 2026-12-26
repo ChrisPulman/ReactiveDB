@@ -311,7 +311,7 @@ public sealed class Table<TKey, TRow> : ITableState
             var key = _keySelector(row);
             if (!builder.TryAdd(key, row))
             {
-                throw new InvalidOperationException("Statement would create a duplicate primary key.");
+                throw SqlDiagnostic.Constraint("Statement would create a duplicate primary key.");
             }
 
             Track(key);
@@ -381,7 +381,7 @@ public sealed class Table<TKey, TRow> : ITableState
 
             if (!builder.TryAdd(key, row))
             {
-                throw new InvalidOperationException("Conflict update would create a duplicate primary key.");
+                throw SqlDiagnostic.Constraint("Conflict update would create a duplicate primary key.");
             }
 
             Track(key);
@@ -450,7 +450,7 @@ public sealed class Table<TKey, TRow> : ITableState
             cancellationToken.ThrowIfCancellationRequested();
             if (!builder.TryAdd(pair.Key, pair.Value))
             {
-                throw new InvalidOperationException("Update would create a duplicate primary key.");
+                throw SqlDiagnostic.Constraint("Update would create a duplicate primary key.");
             }
         }
 
@@ -492,7 +492,7 @@ public sealed class Table<TKey, TRow> : ITableState
                 var key = _keySelector(row);
                 if (!replace && builder.ContainsKey(key))
                 {
-                    throw new InvalidOperationException("Duplicate primary key.");
+                    throw SqlDiagnostic.Constraint("Duplicate primary key.");
                 }
 
                 Track(key);

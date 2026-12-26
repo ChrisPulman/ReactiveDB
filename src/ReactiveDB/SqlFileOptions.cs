@@ -59,6 +59,9 @@ internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool Hiv
     /// <summary>Gets explicit CSV column names and type declarations, if supplied.</summary>
     internal Dictionary<string, string>? Columns { get; init; }
 
+    /// <summary>Gets the declared types of Hive partition columns, if supplied.</summary>
+    internal Dictionary<string, SqlColumn>? HiveTypes { get; init; }
+
     /// <summary>Gets whether any CSV-specific setting was explicitly supplied.</summary>
     internal bool HasCsvOptions { get; init; }
 
@@ -139,6 +142,7 @@ internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool Hiv
         "MAX_DECODED_BYTES" => options with { MaxDecodedBytes = Integer(value, 1, long.MaxValue) },
         "FILENAME" => options with { Filename = FilenameOption(value) },
         "HIVE_PARTITIONING" => options with { HivePartitioning = Boolean(value) },
+        "HIVE_TYPES" => options with { HiveTypes = ReadPartitionTypes(value) },
         "UNION_BY_NAME" => options with { UnionByName = Boolean(value) },
         _ => ApplyCsv(options, key, value),
     };
@@ -253,6 +257,21 @@ internal sealed record SqlFileOptions(string[] Paths, string? Filename, bool Hiv
         {
             var match = ColumnEntry.Match(entry);
             result.Add(Unquote(match.Groups["name"].Value), Unquote(match.Groups["type"].Value).Trim());
+        }
+
+        return result;
+    }
+
+    /// <summary>Validates the declared types of partition columns.</summary>
+    /// <param name="value">Map of quoted names to quoted type declarations.</param>
+    /// <returns>Case-insensitive type conversions.</returns>
+    /// <exception cref="FormatException">The map or a declaration is invalid.</exception>
+    private static Dictionary<string, SqlColumn> ReadPartitionTypes(string value)
+    {
+        var result = new Dictionary<string, SqlColumn>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (name, type) in ReadColumns(value))
+        {
+            result.Add(name, new($"value {type}", [], []));
         }
 
         return result;

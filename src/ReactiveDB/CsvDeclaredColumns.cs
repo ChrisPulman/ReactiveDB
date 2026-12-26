@@ -26,7 +26,7 @@ internal static class CsvDeclaredColumns
         var trimmed = text.Trim();
         if (trimmed.Length < 2 || trimmed[0] != '{' || trimmed[^1] != '}' || string.IsNullOrWhiteSpace(trimmed[1..^1]))
         {
-            throw new FormatException("CSV columns require a nonempty map of quoted names to quoted SQL types.");
+            throw new FormatException("Declared columns require a nonempty map of quoted names to quoted SQL types.");
         }
 
         var result = new Dictionary<string, Func<string, object?>>(StringComparer.OrdinalIgnoreCase);
@@ -35,7 +35,7 @@ internal static class CsvDeclaredColumns
             var match = Entry.Match(item);
             if (!match.Success)
             {
-                throw new FormatException("Each CSV column requires a quoted name and quoted SQL type separated by a colon.");
+                throw new FormatException("Each declared column requires a quoted name and quoted SQL type separated by a colon.");
             }
 
             var name = match.Groups["name"].Value.Replace("''", "'", StringComparison.Ordinal);
@@ -45,7 +45,7 @@ internal static class CsvDeclaredColumns
             var column = new SqlColumn($"value {type}", [], []);
             if (!column.TypeName.Trim().Equals(type, StringComparison.OrdinalIgnoreCase))
             {
-                throw new FormatException("CSV column declarations must contain only a SQL type.");
+                throw new FormatException("Column declarations must contain only a SQL type.");
             }
 
             result.Add(name, column.ConvertValue);
@@ -62,7 +62,7 @@ internal static class CsvDeclaredColumns
     {
         if (string.IsNullOrWhiteSpace(name) || name.Contains('\0') || columns.ContainsKey(name))
         {
-            throw new FormatException($"Invalid or duplicate CSV column name '{name}'.");
+            throw new FormatException($"Invalid or duplicate column name '{name}'.");
         }
     }
 }

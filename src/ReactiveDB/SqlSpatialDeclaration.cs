@@ -69,6 +69,9 @@ internal static class SqlSpatialDeclaration
         ["ST_NUMPOINTS"] = UintegerType,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
+    /// <summary>Gets the names and return types recognized by the spatial binder.</summary>
+    internal static IReadOnlyDictionary<string, string> Functions => Types;
+
     /// <summary>Resolves the return type without evaluating any arguments.</summary>
     /// <param name="name">Normalized function name.</param>
     /// <returns>Declaration, or null for unknown functions.</returns>

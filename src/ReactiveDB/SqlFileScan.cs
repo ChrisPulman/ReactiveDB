@@ -12,7 +12,14 @@ namespace ReactiveDB;
 /// <param name="options">Bound reader arguments.</param>
 /// <param name="limits">Host-controlled materialization limits.</param>
 /// <param name="predicate">Normalized query for optional physical row-group elimination.</param>
-internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileOptions options, FileQueryOptions limits, string predicate = "")
+/// <param name="partitions">Filter for skipping files by their partition values.</param>
+internal sealed class SqlFileScan(
+    SqlFileAccess files,
+    string function,
+    SqlFileOptions options,
+    FileQueryOptions limits,
+    string predicate = "",
+    SqlPartitionFilter? partitions = null)
 {
     /// <summary>Text output declaration.</summary>
     private const string TextType = "VARCHAR";
@@ -53,7 +60,9 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
             return new(["filename", "content", "size", "last_modified"], [TextType, text ? TextType : "BLOB", "BIGINT", "TIMESTAMPTZ"], WholeRows(paths, text, token));
         }
 
-        return await BindTablesAsync(paths, token).ConfigureAwait(false);
+        return SqlFileParquetMetadata.Contains(function)
+            ? SqlFileParquetMetadata.Bind(function, MetadataRows(paths, token))
+            : await BindTablesAsync(paths, token).ConfigureAwait(false);
     }
 
     /// <summary>Checks column identities and declarations before any union conversions.</summary>
@@ -75,6 +84,11 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
         if (InvalidCsvOptions || InvalidSampleSize)
         {
             throw new FormatException("CSV reader options require a CSV source.");
+        }
+
+        if (options.HiveTypes is not null && !options.HivePartitioning)
+        {
+            throw new FormatException("Partition types require hive_partitioning=true.");
         }
 
         if (function == "glob" && (options.HivePartitioning || options.UnionByName || options.Filename is not null))
@@ -103,37 +117,112 @@ internal sealed class SqlFileScan(SqlFileAccess files, string function, SqlFileO
         }
     }
 
+    /// <summary>Reads one footer at a time and closes its handle before returning rows.</summary>
+    /// <param name="paths">Authorized input paths.</param>
+    /// <param name="token">Enumeration cancellation.</param>
+    /// <returns>Metadata rows in file order.</returns>
+    private async IAsyncEnumerable<object?[]> MetadataRows(string[] paths, [EnumeratorCancellation] CancellationToken token)
+    {
+        foreach (var path in paths)
+        {
+            token.ThrowIfCancellationRequested();
+            List<object?[]> rows;
+            await using (var stream = Open(path))
+            {
+                rows = await SqlFileParquetMetadata.ReadAsync(stream, function, Relative(path), token).ConfigureAwait(false);
+            }
+
+            foreach (var row in rows)
+            {
+                yield return row;
+            }
+        }
+    }
+
     /// <summary>Combines table sources with optional partition columns.</summary>
     /// <param name="paths">Resolved input paths.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Unified table layout and row sequence.</returns>
     private async ValueTask<SqlFileData> BindTablesAsync(string[] paths, CancellationToken token)
     {
-        var inputs = new SqlFileData[paths.Length];
-        var sql = predicate;
-        for (var index = 0; index < paths.Length; index++)
-        {
-            token.ThrowIfCancellationRequested();
-            var schema = await SchemaAsync(paths[index], token).ConfigureAwait(false);
-            inputs[index] = schema;
-
-            // A union can convert values before SQL comparison. Only prune across identical physical layouts.
-            if (sql.Length != 0 && index != 0 && !SameLayout(inputs[0], schema))
-            {
-                sql = string.Empty;
-            }
-        }
-
+        var fields = options.HivePartitioning ? ReadPartitions(paths, token) : null;
+        var skipped = fields is null || partitions is null ? new bool[paths.Length] : partitions.Skip(fields, options.HiveTypes);
+        var (inputs, sql) = await DiscoverAsync(paths, skipped, token).ConfigureAwait(false);
         for (var index = 0; index < paths.Length; index++)
         {
             token.ThrowIfCancellationRequested();
             var path = paths[index];
             var schema = inputs[index];
-            var data = schema with { Rows = Read(path, schema, sql, token) };
-            inputs[index] = SqlFileMetadata.Append(data, Relative(path), options, token);
+            var data = schema with { Rows = skipped[index] ? AsyncEnumerable.Empty<object?[]>() : Read(path, schema, sql, token) };
+            inputs[index] = SqlFileMetadata.Append(data, Relative(path), options, fields?[index], token);
         }
 
         return SqlFileUnion.Combine(inputs, options.UnionByName, token);
+    }
+
+    /// <summary>Discovers the physical columns of each file.</summary>
+    /// <param name="paths">Resolved input paths.</param>
+    /// <param name="skipped">Files that cannot contribute a row.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Layouts by path position, and the query for row-group elimination when all layouts agree.</returns>
+    private async ValueTask<(SqlFileData[] Inputs, string Sql)> DiscoverAsync(string[] paths, bool[] skipped, CancellationToken token)
+    {
+        var inputs = new SqlFileData[paths.Length];
+
+        // When no file can match, the first one still supplies the columns for an empty result.
+        var first = Math.Max(Array.IndexOf(skipped, false), 0);
+        inputs[first] = await SchemaAsync(paths[first], token).ConfigureAwait(false);
+        var sql = predicate;
+        for (var index = 0; index < paths.Length; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (index == first)
+            {
+                continue;
+            }
+
+            // Without a union, all files must have the same columns, so a skipped file borrows them instead of being opened.
+            var schema = skipped[index] && !options.UnionByName ? inputs[first] : await SchemaAsync(paths[index], token).ConfigureAwait(false);
+            inputs[index] = schema;
+
+            // A union can convert values before SQL comparison. Only prune across identical physical layouts.
+            if (sql.Length != 0 && !SameLayout(inputs[first], schema))
+            {
+                sql = string.Empty;
+            }
+        }
+
+        return (inputs, sql);
+    }
+
+    /// <summary>Reads and checks the partition values of every path without opening a file.</summary>
+    /// <param name="paths">Resolved input paths.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Partition values by path position.</returns>
+    /// <exception cref="FormatException">A partition is invalid, or a declared type names no partition.</exception>
+    private Dictionary<string, object?>[] ReadPartitions(string[] paths, CancellationToken token)
+    {
+        var fields = new Dictionary<string, object?>[paths.Length];
+        for (var index = 0; index < paths.Length; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            fields[index] = SqlFilePartitions.Read(Relative(paths[index]), options.HiveTypes);
+        }
+
+        if (options.HiveTypes is null)
+        {
+            return fields;
+        }
+
+        foreach (var name in options.HiveTypes.Keys)
+        {
+            if (!Array.Exists(fields, field => field.ContainsKey(name)))
+            {
+                throw new FormatException($"No input path has the partition '{name}'.");
+            }
+        }
+
+        return fields;
     }
 
     /// <summary>Uses the fixed JSON value layout or discovers a structured file layout.</summary>
