@@ -42,6 +42,7 @@ internal sealed class SqlSetPlan
             var common = SqlSetType.Common(x, y);
             if (common is null)
             {
+                types[index] = SqlVariantTypes.Either(x, y);
                 continue;
             }
 

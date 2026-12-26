@@ -25,4 +25,6 @@ SELECT DIVIDE(-7,2), FDIV(-7,2), MOD(-7,2), FMOD(-7,2);
 `decimal_division(a, b[, scale])` divides exact decimal or integral operands and
 returns `DECIMAL(38, scale)` (default scale: six). The constant scale must be in
 0–38. Ties round to even; division by zero and precision overflow are errors.
-Ordinary `/` still returns a floating-point quotient.
+Ordinary `/` returns a floating-point quotient by default. See
+[division settings](SessionSettings.md#division-and-remainder) for integer
+division, IEEE results and versioned zero-divisor errors.

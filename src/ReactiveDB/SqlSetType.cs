@@ -40,6 +40,12 @@ internal static class SqlSetType
     /// <summary>Integral decimal digits for signed widths.</summary>
     private static readonly int[] Digits = [3, 5, 10, 19, 39];
 
+    /// <summary>Merges children with the set operation rule.</summary>
+    private static readonly Func<string, string, string?> CommonChild = Common;
+
+    /// <summary>Merges children only when neither conversion can fail.</summary>
+    private static readonly Func<string, string, string?> WidenChild = Widen;
+
     /// <summary>Finds the shared declaration of two bound columns.</summary>
     /// <param name="left">Left declaration or unknown.</param>
     /// <param name="right">Right declaration or unknown.</param>
@@ -115,6 +121,80 @@ internal static class SqlSetType
         return common;
     }
 
+    /// <summary>Finds a common type only when converting either input cannot fail.</summary>
+    /// <param name="left">First declaration.</param>
+    /// <param name="right">Second declaration.</param>
+    /// <returns>Shared declaration, or null when no single type holds every value of both.</returns>
+    internal static string? Widen(string left, string right)
+    {
+        if (right == "NULL" || left.Equals(right, StringComparison.OrdinalIgnoreCase))
+        {
+            return left;
+        }
+
+        if (left == "NULL")
+        {
+            return right;
+        }
+
+        return left.EndsWith(']') || right.EndsWith(']') ? WidenList(left, right) : WidenFields(left, right);
+    }
+
+    /// <summary>Widens the children of matching composite types.</summary>
+    /// <param name="left">First declaration without list dimensions.</param>
+    /// <param name="right">Second declaration without list dimensions.</param>
+    /// <returns>Shared declaration or null.</returns>
+    private static string? WidenFields(string left, string right)
+    {
+        if (Both(SqlSetStruct.IsStruct) || Both(SqlSetStruct.IsUnion))
+        {
+            return SqlSetStruct.Common(left, right, WidenChild);
+        }
+
+        return Both(SqlSetMap.IsMap) ? SqlSetMap.Common(left, right, WidenChild) : WidenScalar(left, right);
+
+        bool Both(Func<string, bool> family) => family(left) && family(right);
+    }
+
+    /// <summary>Widens list elements and drops a fixed length that differs.</summary>
+    /// <param name="left">First declaration.</param>
+    /// <param name="right">Second declaration.</param>
+    /// <returns>Shared list, or null for a scalar or incompatible elements.</returns>
+    private static string? WidenList(string left, string right)
+    {
+        if (!left.EndsWith(']') || !right.EndsWith(']'))
+        {
+            return null;
+        }
+
+        var first = left.LastIndexOf('[');
+        var second = right.LastIndexOf('[');
+        if (Widen(left[..first], right[..second]) is not { } element)
+        {
+            return null;
+        }
+
+        return left.AsSpan(first).SequenceEqual(right.AsSpan(second)) ? string.Concat(element, left.AsSpan(first)) : $"{element}[]";
+    }
+
+    /// <summary>Rejects unrelated families and decimals without room for every whole digit.</summary>
+    /// <param name="left">First scalar.</param>
+    /// <param name="right">Second scalar.</param>
+    /// <returns>Shared scalar or null.</returns>
+    private static string? WidenScalar(string left, string right)
+    {
+        if (Fields(left, right) is not { } common || !Compatible(left, right))
+        {
+            return null;
+        }
+
+        var target = SqlTypeInfo.Describe(common);
+        return target.Radix != DecimalRadix || (Fits(SqlTypeInfo.Describe(left), target) && Fits(SqlTypeInfo.Describe(right), target)) ? common : null;
+
+        static bool Fits(in SqlTypeInfo source, in SqlTypeInfo target) =>
+            source.Name != BigName && (source.Radix is null ? 1 : Whole(source)) <= Whole(target);
+    }
+
     /// <summary>Checks compatible families after common type resolution.</summary>
     /// <param name="left">First typed value.</param>
     /// <param name="right">Second typed value.</param>
@@ -149,12 +229,12 @@ internal static class SqlSetType
 
         if (tagged || (SqlSetStruct.IsStruct(left) && SqlSetStruct.IsStruct(right)))
         {
-            return SqlSetStruct.Common(left, right);
+            return SqlSetStruct.Common(left, right, CommonChild);
         }
 
         if (SqlSetMap.IsMap(left) && SqlSetMap.IsMap(right))
         {
-            return SqlSetMap.Common(left, right);
+            return SqlSetMap.Common(left, right, CommonChild);
         }
 
         var a = SqlTypeInfo.Describe(SqlOrigin.Resolve(left));

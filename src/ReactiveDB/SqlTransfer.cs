@@ -16,7 +16,7 @@ internal static class SqlTransfer
     private const string PathList = @"\[(?<paths>\s*'(?:[^']|'')*'(?:\s*,\s*'(?:[^']|'')*')*\s*)\]";
 
     /// <summary>Optional parenthesized option list.</summary>
-    private const string Options = @"(?:\s*\((?<options>(?:[^()']|'(?:[^']|'')*')*)\))?";
+    private const string Options = "(?:\\s*\\((?<options>(?:[^()'\"]|'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|\\((?:[^()\"]|\"(?:[^\"]|\"\")*\")*\\))*)\\))?";
 
     /// <summary>Direction capture.</summary>
     private const string DirectionGroup = "direction";

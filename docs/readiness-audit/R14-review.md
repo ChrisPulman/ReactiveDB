@@ -70,7 +70,7 @@ The review found these gaps. [NodeTasks.md](NodeTasks.md) now lists each one in 
 | G2 | SQLFRONT-10 | Resolved. An ambiguous column reports `SQL_BIND_AMBIGUOUS` and lists the qualified candidates. | S2 |
 | G3 | SQLFRONT-11, 13 and 14 | Resolved. `ExecuteScriptAsync` checks the syntax of the whole script first and returns ordered results. Transactions stay open across calls. | S3 |
 | G4 | AGGREGATE-08 and 10 | Resolved. Windows, ranking and `QUALIFY` work over grouped results. | S5 |
-| G5 | AGGREGATE-10 | Approximate aggregates have fixed-input accuracy tests, but no seeded distribution or merge-order tests. No merge operation was found. | V4 |
+| G5 | AGGREGATE-10 | Seeded HyperLogLog and quantile-digest tests compare forward, reverse and balanced merges. Seeded top-k tests verify dominant keys. Top-k and reservoir sampling have no merge operation. | V4 |
 | G6 | OPS-04 | `table_oid` is a position in the sorted catalog. A table that is dropped and created again gets the same value. | S10 |
 
 ### Macro scope

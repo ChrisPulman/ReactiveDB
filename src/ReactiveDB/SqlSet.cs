@@ -52,6 +52,11 @@ internal static class SqlSet
             return new(names, first.Concat(second), plan.Origin);
         }
 
+        if (SqlStatementLimits.Active.QueryMemoryBytes < long.MaxValue)
+        {
+            return new(names, SqlBudgetedSet.Run(plan, names, kind, cancellationToken), plan.Origin);
+        }
+
         var comparer = new RowComparer(names, plan.Origin.Collations);
         var rows = SqlVectorization.Enabled && SqlIntegerSet.Supports(names, plan.Origin.CastTypes)
             ? SqlIntegerSet.Execute(first, second, names, kind, comparer, cancellationToken)

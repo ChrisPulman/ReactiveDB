@@ -35,8 +35,8 @@ internal static class SqlJsonWildcard
     /// <typeparam name="T">Source row type.</typeparam>
     /// <param name="path">Path reader.</param>
     /// <param name="element">Result for one match.</param>
-    /// <returns>Static declaration, or null for a varying selection shape.</returns>
-    internal static string? Declaration<T>(Func<T, object?> path, string element)
+    /// <returns>Static declaration, with VARIANT for each part whose shape depends on the path.</returns>
+    internal static string Declaration<T>(Func<T, object?> path, string element)
     {
         if (path.Target is SqlLiteralReader<T> literal)
         {
@@ -45,9 +45,19 @@ internal static class SqlJsonWildcard
 
         if (path.Target is not SqlDeclaredReader<T> { Constant: System.Collections.IList paths })
         {
-            return null;
+            var type = SqlTypeInspection.Declaration(path);
+            return type is null or SqlVariantTypes.Declaration ? SqlVariantTypes.Declaration : Varying(element, type.EndsWith(']'));
         }
 
+        return ListDeclaration(paths, element);
+    }
+
+    /// <summary>Infers the rank of a constant list of paths.</summary>
+    /// <param name="paths">Constant selections.</param>
+    /// <param name="element">Result for one match.</param>
+    /// <returns>List declaration.</returns>
+    private static string ListDeclaration(System.Collections.IList paths, string element)
+    {
         bool? wildcard = null;
         foreach (var item in paths)
         {
@@ -59,7 +69,7 @@ internal static class SqlJsonWildcard
             var multiple = Find(selection).Offset >= 0;
             if (wildcard.HasValue && wildcard.Value != multiple)
             {
-                return null;
+                return Varying(element, true);
             }
 
             wildcard = multiple;
@@ -67,6 +77,14 @@ internal static class SqlJsonWildcard
 
         return wildcard == true ? $"{element}[][]" : $"{element}[]";
     }
+
+    /// <summary>Keeps the dimensions shared by one match and a list of matches.</summary>
+    /// <param name="element">Result for one match.</param>
+    /// <param name="list">Whether the path is a list of selections.</param>
+    /// <returns>Variant declaration with the known dimensions.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string Varying(string element, bool list) =>
+        string.Concat(SqlVariantTypes.Declaration, element.EndsWith(']') ? "[]" : string.Empty, list ? "[]" : string.Empty);
 
     /// <summary>Finds the first unquoted wildcard.</summary>
     /// <param name="path">Selection path.</param>

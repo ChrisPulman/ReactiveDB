@@ -19,6 +19,8 @@ SELECT * FROM reactivedb_settings();
 SELECT * FROM reactivedb_version();
 SELECT * FROM reactivedb_prepared_statements();
 SELECT * FROM reactivedb_variables();
+SELECT * FROM reactivedb_rejects();
+SELECT * FROM reactivedb_reject_scans();
 ```
 
 Each function takes no arguments. Use a SQL projection and filter to select the metadata you need. An empty result means the captured catalog has no applicable entries.
@@ -37,6 +39,8 @@ ORDER BY column_index;
 ```
 
 Use `reactivedb_variables()` to list user-defined session variables with their values and inferred types. Prepared statements expose their SQL and declared parameter types. Both are scoped to the querying handle. Treat the results as potentially sensitive.
+
+Use `reactivedb_rejects()` and `reactivedb_reject_scans()` to list the CSV records that file queries of this handle skipped with `store_rejects=true`. `RESET REJECTS` clears both tables. [Reject tables](SqlFileQueries.md#reject-tables) describes the columns and limits.
 
 The function catalog lists captured scalar and table macros, plus selected [built-in scalar, aggregate and table signatures](FunctionDiscovery.md). It is incomplete. The dependency catalog resolves stored view sources and foreign keys. Generated definitions and unavailable descriptive fields can be null.
 

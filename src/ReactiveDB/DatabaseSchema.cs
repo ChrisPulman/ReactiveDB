@@ -51,7 +51,7 @@ public sealed class DatabaseSchema
     internal void Write(Utf8JsonWriter writer, DatabaseSnapshot snapshot, CancellationToken cancellationToken)
     {
         writer.WriteStartArray();
-        writer.WriteStringValue(RecoveryFraming.ZoneCheckpoint);
+        writer.WriteStringValue(HasGenerated(snapshot) ? RecoveryFraming.DeclarationCheckpoint : RecoveryFraming.ZoneCheckpoint);
         writer.WriteNumberValue(snapshot.Version);
         writer.WriteStringValue(snapshot.CommitId);
         writer.WriteStringValue(SqlZoneRules.Version);
@@ -129,7 +129,7 @@ public sealed class DatabaseSchema
     {
         var before = transaction.Basis.Tables;
         writer.WriteStartArray();
-        writer.WriteStringValue(RecoveryFraming.ZoneJournal);
+        writer.WriteStringValue(HasGenerated(after) || HasGenerated(transaction.Basis) ? RecoveryFraming.DeclarationJournal : RecoveryFraming.ZoneJournal);
         writer.WriteNumberValue(after.Version);
         writer.WriteStringValue(transaction.Basis.CommitId);
         writer.WriteStringValue(after.CommitId);
@@ -177,6 +177,22 @@ public sealed class DatabaseSchema
         }
 
         writer.WriteEndArray();
+    }
+
+    /// <summary>Checks whether durable table declarations require the generated-column payload version.</summary>
+    /// <param name="snapshot">Catalog to inspect.</param>
+    /// <returns>Whether a persistent table declares generated cells.</returns>
+    private static bool HasGenerated(DatabaseSnapshot snapshot)
+    {
+        foreach (var pair in snapshot.Tables)
+        {
+            if (!SqlSchemaNames.IsTemporary(pair.Key) && pair.Value is SqlTable { Layout.HasGenerated: true })
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>Writes the version and row array from a single table.</summary>

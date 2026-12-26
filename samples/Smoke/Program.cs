@@ -150,6 +150,8 @@ await Smoke.CsvEscapeChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.CsvOptionChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.RejectTableChecks.VerifyAsync().ConfigureAwait(false);
+
 await using var output = new StringWriter(System.Globalization.CultureInfo.InvariantCulture);
 
 _ = await Csv.WriteAsync(Csv.ReadAsync(csv, CancellationToken.None), output, CancellationToken.None).ConfigureAwait(false);

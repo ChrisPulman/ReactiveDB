@@ -41,6 +41,22 @@ public sealed partial class EngineFunctionTests
     /// <summary>Words that return a value and are no functions.</summary>
     private static readonly HashSet<string> Words = new(["TRUE", "FALSE", "NULL", "NOT"], StringComparer.Ordinal);
 
+    /// <summary>Checkpoint procedures are described as calls with an optional database name.</summary>
+    /// <param name="name">Procedure name.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("checkpoint")]
+    [Arguments("force_checkpoint")]
+    public async Task CheckpointReferenceDescribesCall(string name)
+    {
+        await using var session = SourceFactory.CreateMemory(1);
+        var functions = await FunctionReader.ReadAsync(session, CancellationToken.None);
+        var function = functions.Find(name)!;
+        await Assert.That(function.Signatures[0]).Contains("[database]");
+        await Assert.That(function.Description).Contains("checkpoint");
+        await Assert.That(function.Example).IsEqualTo($"CALL {name}()");
+    }
+
     /// <summary>The reference knows every function whose name occurs in the source text of the engine and that returns a value.</summary>
     /// <returns>Test completion.</returns>
     [Test]

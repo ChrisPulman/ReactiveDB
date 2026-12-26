@@ -12,7 +12,7 @@ namespace ReactiveDB;
 internal sealed class SqlTransferOptions
 {
     /// <summary>Options accepted by COPY TO.</summary>
-    internal const string CopyTo = "FORMAT HEADER DELIMITER QUOTE ESCAPE NULL ARRAY COMPRESSION OVERWRITE";
+    internal const string CopyTo = "FORMAT HEADER DELIMITER QUOTE ESCAPE NULL ARRAY COMPRESSION OVERWRITE APPEND PARTITION_BY";
 
     /// <summary>Options accepted by COPY FROM.</summary>
     internal const string CopyFrom = "FORMAT HEADER DELIMITER QUOTE ESCAPE NULL";
@@ -29,9 +29,18 @@ internal sealed class SqlTransferOptions
     /// <summary>Compression option name.</summary>
     private const string CompressionKey = "COMPRESSION";
 
+    /// <summary>Partition list option.</summary>
+    private const string PartitionKey = "PARTITION_BY";
+
+    /// <summary>Partition column identifier.</summary>
+    private static readonly Regex Identifier = new(
+        "\\A(?:[A-Za-z_][A-Za-z_0-9]*|\"(?:[^\"]|\"\")+\")\\z",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
     /// <summary>One option name with an optional quoted or bare value.</summary>
     private static readonly Regex Item = new(
-        @"\A\s*(?<name>[A-Za-z_]+)(?:\s+(?<value>'(?:[^']|'')*'|[\w.+-]+))?\s*\z",
+        "\\A\\s*(?<name>[A-Za-z_]+)(?:\\s+(?<value>'(?:[^']|'')*'|[\\w.+-]+|\\((?:[^()\"]|\"(?:[^\"]|\"\")*\")*\\)))?\\s*\\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -73,6 +82,12 @@ internal sealed class SqlTransferOptions
     /// <summary>Gets a value indicating whether an existing destination is replaced.</summary>
     internal bool Overwrite { get; private init; }
 
+    /// <summary>Gets a value indicating whether new files are added to a directory.</summary>
+    internal bool Append { get; private init; }
+
+    /// <summary>Gets the ordered partition column names.</summary>
+    internal string[] PartitionBy { get; private init; } = [];
+
     /// <summary>Creates default options for a known format.</summary>
     /// <param name="format">Data format.</param>
     /// <returns>Default options.</returns>
@@ -88,7 +103,8 @@ internal sealed class SqlTransferOptions
     {
         var input = allowed == CopyFrom;
         var values = Read(text, input ? InputOptions : allowed);
-        var format = values.Remove("FORMAT", out var named) ? ParseFormat(named) : Infer(path);
+        var directory = values.ContainsKey(PartitionKey) || (values.TryGetValue("APPEND", out var append) && Boolean(append));
+        var format = values.Remove("FORMAT", out var named) ? ParseFormat(named) : Infer(directory && !Path.HasExtension(path) ? null : path);
         if (input)
         {
             ValidateInput(values, format);
@@ -152,8 +168,17 @@ internal sealed class SqlTransferOptions
     /// <param name="values">Options after removing FORMAT.</param>
     /// <param name="format">Selected data format.</param>
     /// <returns>Validated options.</returns>
-    private static SqlTransferOptions Create(Dictionary<string, string> values, SqlTransferFormat format) =>
-        new()
+    /// <exception cref="FormatException">The selected options conflict.</exception>
+    private static SqlTransferOptions Create(Dictionary<string, string> values, SqlTransferFormat format)
+    {
+        var append = values.Remove("APPEND", out var appendText) && Boolean(appendText);
+        var overwrite = values.Remove("OVERWRITE", out var overwriteText) && Boolean(overwriteText);
+        if (append && overwrite)
+        {
+            throw new FormatException("APPEND and OVERWRITE cannot both be true.");
+        }
+
+        return new()
         {
             Format = format,
             Header = Flag(values, "HEADER", SqlTransferFormat.Csv, format, true),
@@ -162,8 +187,49 @@ internal sealed class SqlTransferOptions
             TextCompression = format == SqlTransferFormat.Parquet ? null : SqlTextCompression.Parse(values.GetValueOrDefault(CompressionKey)),
             MaxDecodedBytes = DecodedLimit(values),
             Compression = values.Remove(CompressionKey, out var codec) && format == SqlTransferFormat.Parquet ? ParseCodec(codec, format) : ParquetCompression.Uncompressed,
-            Overwrite = values.Remove("OVERWRITE", out var overwrite) && Boolean(overwrite),
+            Overwrite = overwrite,
+            Append = append,
+            PartitionBy = values.Remove(PartitionKey, out var partition) ? Partitions(partition) : [],
         };
+    }
+
+    /// <summary>Validates and decodes partition identifiers.</summary>
+    /// <param name="text">Parenthesized identifier list.</param>
+    /// <returns>Ordered decoded identifiers.</returns>
+    /// <exception cref="FormatException">The list is malformed or repeats a name.</exception>
+    private static string[] Partitions(string text)
+    {
+        if (!text.StartsWith('('))
+        {
+            throw new FormatException("PARTITION_BY requires a parenthesized identifier list.");
+        }
+
+        var names = Split(text[1..^1]);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (names.Count == 0)
+        {
+            throw new FormatException("PARTITION_BY requires at least one column.");
+        }
+
+        for (var index = 0; index < names.Count; index++)
+        {
+            var name = names[index].Trim();
+            if (!Identifier.IsMatch(name))
+            {
+                throw new FormatException("PARTITION_BY requires column identifiers.");
+            }
+
+            name = name.StartsWith('"') ? name[1..^1].Replace("\"\"", "\"", StringComparison.Ordinal) : name;
+            if (!seen.Add(name))
+            {
+                throw new FormatException($"Partition column '{name}' is repeated.");
+            }
+
+            names[index] = name;
+        }
+
+        return names.ToArray();
+    }
 
     /// <summary>Constructs the CSV dialect after resolving the final quote and escape characters.</summary>
     /// <param name="values">Remaining options.</param>
@@ -203,7 +269,8 @@ internal sealed class SqlTransferOptions
                 throw new FormatException($"Unsupported option '{name}'. Supported options: {allowed.Replace(" ", ", ", StringComparison.Ordinal)}.");
             }
 
-            if (!values.TryAdd(name, Value(match.Groups["value"])))
+            var value = match.Groups["value"];
+            if (!values.TryAdd(name, name == PartitionKey ? value.Value : Value(value)))
             {
                 throw new FormatException($"Option '{name}' is repeated.");
             }
@@ -237,14 +304,24 @@ internal sealed class SqlTransferOptions
         }
 
         var start = 0;
-        var quoted = false;
+        var quote = '\0';
+        var nested = false;
         for (var index = 0; index < text.Length; index++)
         {
-            if (text[index] == '\'')
+            var character = text[index];
+            if (quote != '\0')
             {
-                quoted = !quoted;
+                quote = character == quote ? '\0' : quote;
             }
-            else if (text[index] == ',' && !quoted)
+            else if (character is '\'' or '"')
+            {
+                quote = character;
+            }
+            else if ("()".Contains(character))
+            {
+                nested = character == '(';
+            }
+            else if (character == ',' && !nested)
             {
                 items.Add(text[start..index]);
                 start = index + 1;

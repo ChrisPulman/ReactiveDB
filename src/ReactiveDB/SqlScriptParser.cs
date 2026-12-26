@@ -68,6 +68,11 @@ internal static class SqlScriptParser
                 : SqlScriptKind.Command;
         }
 
+        if (SqlCheckpoint.TryParse(sql, out _))
+        {
+            return SqlScriptKind.Command;
+        }
+
         var tokens = SqlTokens.Tokenize(sql);
         var returning = Validate(sql, tokens);
         var verb = SqlParameterCte.Verb(sql);

@@ -48,6 +48,11 @@ internal sealed partial class SqlAggregate<T>
         Action<Dictionary<string, object?>>? sink,
         CancellationToken cancellationToken)
     {
+        if (_keys.Count != 0 && SqlStatementLimits.Resources is { } resources)
+        {
+            return await SpillGroupsAsync(source, filter, compare, sink, resources, cancellationToken).ConfigureAwait(false);
+        }
+
         if (_vectorized is { } plan)
         {
             return await ReduceVectorAsync(plan, source, sink, cancellationToken).ConfigureAwait(false);

@@ -231,13 +231,14 @@ public static class SqlExtensions
             }
             else if (grouped)
             {
-                _aggregate = new(_names, group, _mapping, order, match.Groups[HavingGroup].Value, SqlComparison.Values, queries);
+                _aggregate = BindAggregate(group, order, match.Groups[HavingGroup].Value, queries);
                 (_vectorized, _order, CastTypes) = (_aggregate.Vectorize(layout, match.Groups[FilterGroup].Value, _mapping), _aggregate.Order, _aggregate.Declarations());
             }
             else
             {
                 (_mapping, _order, _orderedProjection) = BindScalar(order, queries);
                 ValidateProjection();
+                SqlRecursiveResolution.BindArithmetic(source, _names, _mapping);
                 CastTypes = SqlCastReader<T>.Declarations(_names, _mapping, out var structs);
                 Structs = structs;
                 _projector = new(_names, _mapping);
@@ -386,6 +387,19 @@ public static class SqlExtensions
             return new SqlPlan<Row>(unnest.Read(_source, _filter, CancellationToken.None), query, fields, null, null, null).Core;
         }
 
+        /// <summary>Binds ordinary grouping and records volatile projections for finite-budget replay.</summary>
+        /// <param name="group">Grouping clause.</param>
+        /// <param name="order">Requested ordering.</param>
+        /// <param name="having">Group predicate.</param>
+        /// <param name="queries">Bound subquery context.</param>
+        /// <returns>Aggregate execution plan.</returns>
+        private SqlAggregate<T> BindAggregate(string group, string order, string having, SqlSubqueries? queries) =>
+            new(_names, group, _mapping, order, having, SqlComparison.Values, queries)
+            {
+                VolatileProjection = SqlStatementLimits.Active.QueryMemoryBytes < long.MaxValue
+                    && (_volatileProjection || queries?.HasSequences == true || SqlRandom.ContainsCall(having)),
+            };
+
         /// <summary>Selects a streaming distinct scan or preserves the existing materialized plan.</summary>
         /// <param name="layout">Direct table layout.</param>
         /// <param name="keys">Bound distinct keys.</param>
@@ -400,7 +414,9 @@ public static class SqlExtensions
             string filter,
             SqlSubqueries? queries)
         {
-            var plan = VectorizeDistinct(layout, keys, scanColumns, filter);
+            var plan = SqlStatementLimits.Active.QueryMemoryBytes < long.MaxValue
+                ? null
+                : VectorizeDistinct(layout, keys, scanColumns, filter);
             return plan is null
                 ? (BindDistinct(keys, queries), _vectorized)
                 : (token => Scan(_projector, null, token), plan);

@@ -232,7 +232,7 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
             input => Layout.Create(input, transaction, source?.NextRecord() ?? 0),
             Layout.KeyColumns,
             projection,
-            (Layout.Defaults, conflict));
+            (Layout.Defaults, conflict, Layout.GeneratedNames));
     }
 
     /// <summary>Publishes a statement to the transaction only after all constraints pass.</summary>

@@ -44,7 +44,9 @@ internal static class SqlJsonTransform
             }
         }
 
-        return row =>
+        return SqlDeclaredReader<T>.Bind(Transform, SqlVariantTypes.Declaration);
+
+        object? Transform(T row)
         {
             var input = args[0](row);
             var schema = args[1](row);
@@ -61,7 +63,7 @@ internal static class SqlJsonTransform
             using var source = SqlJsonText.Parse(json);
             using var target = SqlJsonText.Parse(structure);
             return Compile(target.RootElement, strict)(source.RootElement);
-        };
+        }
     }
 
     /// <summary>Compiles a literal target once for all rows in the projection.</summary>
@@ -78,7 +80,7 @@ internal static class SqlJsonTransform
         object? Read(T row) => ConvertDocument(input(row), convert);
         return declaration is not null && declaration.StartsWith("STRUCT(", StringComparison.Ordinal) && declaration.EndsWith(')')
             ? new SqlColumn($"result {declaration}", [], []).Structure!.Bind<T>(Read)
-            : SqlDeclaredReader<T>.Bind(Read, declaration);
+            : SqlDeclaredReader<T>.Bind(Read, declaration ?? SqlVariantTypes.Declaration);
     }
 
     /// <summary>Reads one document with a converter bound to a constant schema.</summary>

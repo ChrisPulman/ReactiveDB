@@ -25,11 +25,14 @@ internal sealed partial class SqlWriter<TKey, TRow>(
     Func<Row, TRow>? factory,
     ImmutableHashSet<string> keyColumns,
     SqlReturning<TRow>? returning,
-    (Row? Defaults, ISqlConflict<TKey, TRow>? Secondary) options = default)
+    (Row? Defaults, ISqlConflict<TKey, TRow>? Secondary, ImmutableHashSet<string>? Generated) options = default)
     where TKey : notnull
 {
     /// <summary>Conflict assignment capture.</summary>
     private const string Change = "change";
+
+    /// <summary>Columns omitted from implicit input mappings and forbidden as assignment targets.</summary>
+    private readonly ImmutableHashSet<string> _generated = options.Generated ?? ImmutableHashSet<string>.Empty;
 
     /// <summary>Resolves one statement against the transaction's current snapshot.</summary>
     /// <param name="command">Parsed write.</param>
@@ -148,7 +151,28 @@ internal sealed partial class SqlWriter<TKey, TRow>(
             throw new FormatException("DEFAULT VALUES requires an SQL table without an explicit column list or mapping mode.");
         }
 
-        return new([.. columns.Keys], new[] { options.Defaults }.ToAsyncEnumerable());
+        return new(WritableNames(), new[] { options.Defaults }.ToAsyncEnumerable());
+    }
+
+    /// <summary>Preserves declaration order while excluding computed input fields.</summary>
+    /// <returns>Names accepted by positional insert and update mappings.</returns>
+    private string[] WritableNames()
+    {
+        if (_generated.IsEmpty)
+        {
+            return [.. columns.Keys];
+        }
+
+        var names = new List<string>(columns.Count - _generated.Count);
+        foreach (var name in columns.Keys)
+        {
+            if (!_generated.Contains(name))
+            {
+                names.Add(name);
+            }
+        }
+
+        return names.ToArray();
     }
 
     /// <summary>Resolves target names once, even when the query yields no rows.</summary>
@@ -167,7 +191,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
         }
         else if (groups["mode"].Success ? !groups["mode"].ValueSpan.Equals("NAME", StringComparison.OrdinalIgnoreCase) : !byName)
         {
-            targets = [.. columns.Keys];
+            targets = WritableNames();
         }
 
         if (targets.Length != source.Length)
@@ -178,6 +202,11 @@ internal sealed partial class SqlWriter<TKey, TRow>(
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var target in targets)
         {
+            if (_generated.Contains(target))
+            {
+                throw new FormatException($"Generated column '{target}' cannot be an INSERT target.");
+            }
+
             if (!columns.ContainsKey(target) || !seen.Add(target))
             {
                 throw new FormatException($"Unknown or repeated INSERT column '{target}'.");
@@ -396,16 +425,26 @@ internal sealed partial class SqlWriter<TKey, TRow>(
             }
 
             var name = item[..equals].Trim();
+            if (_generated.Contains(name))
+            {
+                throw new FormatException($"Generated column '{name}' cannot be an UPDATE target.");
+            }
+
             if (!columns.ContainsKey(name) || !assignments.TryAdd(name, Assignment(item[(equals + 1)..], bindings)))
             {
                 throw new FormatException($"Unknown or repeated UPDATE column '{name}'.");
             }
         }
 
-        var projection = new (string Name, Func<T, object?> Read)[columns.Count];
+        var projection = new (string Name, Func<T, object?> Read)[columns.Count - _generated.Count];
         var position = 0;
         foreach (var name in columns.Keys)
         {
+            if (_generated.Contains(name))
+            {
+                continue;
+            }
+
             var original = bindings.TryGetValue(name, out var read) ? read : bindings[$"{target}.{name}"];
             projection[position] = (name, assignments.GetValueOrDefault(name, original));
             position++;

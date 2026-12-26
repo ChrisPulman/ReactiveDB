@@ -67,6 +67,9 @@ internal sealed partial class SqlExpression<T>(
     /// <summary>Gets the current token shared with the predicate parser.</summary>
     internal string Current => _current;
 
+    /// <summary>Gets the numeric operator before type inspection and batch lowering.</summary>
+    private string BoundOperator => _current == "/" && SqlStatementLimits.Active.IntegerDivision ? "//" : _current;
+
     /// <summary>Checks whether an opening parenthesis encloses a complete Boolean group.</summary>
     /// <returns>True for a Boolean group, false for a scalar operand.</returns>
     internal bool IsGroup()
@@ -107,6 +110,14 @@ internal sealed partial class SqlExpression<T>(
         var selector = Value();
         Require(string.Empty);
         return selector;
+    }
+
+    /// <summary>Binds a schema expression with the same operand metadata as type inspection.</summary>
+    /// <returns>Typed selector for a stored expression.</returns>
+    internal Func<T, object?> BindWithMetadata()
+    {
+        _typeDepth = 1;
+        return Bind();
     }
 
     /// <summary>Reads the next token without splitting quoted text.</summary>
@@ -319,14 +330,15 @@ internal sealed partial class SqlExpression<T>(
             }
 
             var left = result;
-            var operation = _current;
+            var operation = BoundOperator;
+            var scaleInterval = operation != _current;
             Advance();
             var right = Expression(precedence + 1);
             result = precedence switch
             {
                 SqlGrammar.Bitwise => row => SqlBits.Binary(left(row), right(row), operation),
                 SqlGrammar.Exponentiation => SqlLogarithms.Bind("POWER", [left, right])!,
-                _ => new SqlBinaryReader<T>(left, right, operation).Read,
+                _ => new SqlBinaryReader<T>(left, right, operation).Bind(scaleInterval),
             };
             if (operation == "||")
             {
@@ -396,7 +408,7 @@ internal sealed partial class SqlExpression<T>(
         return declaration is not null && (SqlFinite.IsFloating(declaration) || SqlGetTypeMetadata.IsDecimal(declaration)
             || (_typeDepth > 0 && (declaration == "NULL" || SqlTypeInfo.Describe(declaration).Radix is not null)))
             ? SqlDeclaredReader<T>.Bind(reader, declaration)
-            : reader;
+            : SqlProjectionReader<T>.Bind(reader, declaration is "INTEGER" or "BIGINT" ? declaration : null);
     }
 
     /// <summary>Resolves keyword and atomic primary expressions.</summary>

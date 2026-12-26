@@ -45,7 +45,8 @@ The ordered query can scan 100,000 rows while keeping only the ten best candidat
 | Fixed reservoir | Actual slots filled, up to the requested size. |
 | Percentage reservoir | All input positions before the shuffle, except the streaming 0% and 100% paths. |
 | MERGE INTO | Every source row, including repeated keys and nulls, before applying changes. Write staging is separate from this source limit. |
-| Parquet COPY TO | All rows, only when a column has no declared type that Parquet can store. Declared columns, including every EXPORT DATABASE table with storable types, stream. The check precedes replacement of the destination file. |
+| [Partitioned COPY TO](sql-copy.md#directory-output) | One position per input row across all partitions. The writer groups rows before creating data files. |
+| Unpartitioned Parquet COPY TO | All rows, only when a column has no declared type that Parquet can store. Declared columns, including every EXPORT DATABASE table with storable types, stream. The check precedes replacement of the destination file. |
 | Percentage LIMIT | Completed rows after OFFSET. The percentage still uses the full count. An upstream sort has its own cap. |
 
 A streaming DISTINCT, UNION or EXCEPT can emit earlier rows before a later key exceeds the cap. An unordered DISTINCT with a small LIMIT can stop before reaching that key. Ordered DISTINCT ON evaluates all candidates before choosing winners. Set keys use the same null equality and text collations as the query.
@@ -67,3 +68,19 @@ Set `query_memory_bytes` to a positive 64-bit byte count to enable bounded sorti
 Runs carry an ownership header and checksums. The sorter reads at most two runs at once during merge and deletes temporary files when the consumer finishes or disposes the enumeration, including after cancellation or a read or write failure. The byte budget applies to spill-capable sort work, independent of the process's total memory use. It does not include the 4 KiB buffer of each open run.
 
 `EXPLAIN` labels the selected sort `spill-capable`. With a finite byte budget, `EXPLAIN ANALYZE` reports `peak_reserved_bytes` and `spill_bytes_written`. Spill traffic counts all completed writes, including intermediate merges. Arbitrary application objects require a supported encoding to participate in a byte-budgeted full sort.
+
+## Temporary storage for grouping, DISTINCT and set operations
+
+A finite `query_memory_bytes` enables packed spill blocks for grouped reductions, output `DISTINCT` and `DISTINCT ON`, and the five set forms that retain keys. `UNION ALL` streams both inputs. Set operations compare aligned and promoted values and keep the row engine's duplicate counts and encounter order. Ordered DISTINCT uses stable external sorting before choosing the first row for each key. It applies the offset, row limit and boundary ties to the unique rows.
+
+Spill-capable grouped reductions include `COUNT`, `SUM`, `AVG`, scalar `MIN` and `MAX`, `FIRST`, `LAST`, `ANY_VALUE`, `BOOL_AND`, `BOOL_OR`, variance, standard deviation, `SEM`, correlation, covariance, regression and weighted averages. `SUM_NO_OVERFLOW`, `MEAN` and `ARBITRARY` use their corresponding spill-capable reductions. Each group's inputs are replayed in encounter order. A single nonempty grouping set with every key can spill.
+
+Other grouping sets, grouped projections with volatile expressions, and grouped reductions outside that list raise a `query_memory_bytes` error. Unsupported reductions include
+
+- Aggregate-local `ORDER BY` and aggregate `DISTINCT` modifiers.
+- Collection and string aggregation, including `LIST`, `ARRAY_AGG`, `STRING_AGG`, `GROUP_CONCAT`, `LISTAGG`, and the JSON and VARIANT group functions.
+- Ranked `MIN` and `MAX`, value-associated extrema such as `ARG_MIN` and `MAX_BY`, and `LTTB`.
+- `MEDIAN`, `MAD`, `MODE`, `ENTROPY`, `HISTOGRAM`, `HISTOGRAM_EXACT`, exact and approximate quantiles, `APPROX_COUNT_DISTINCT`, and `APPROX_TOP_K`.
+- `COUNTIF`, `COUNT_IF`, `DECIMAL_AVERAGE`, `FSUM`, `SUMKAHAN`, `KAHAN_SUM`, `FAVG`, `PRODUCT`, `GEOMEAN`, `GEOMETRIC_MEAN`, `SKEWNESS`, `KURTOSIS`, `KURTOSIS_POP`, and bitwise aggregates.
+
+The spill codec supports common scalar SQL values, arrays and row records. A retained key, grouped input or result that exceeds its spill workspace fails with a memory-limit error. A statement that exhausts the disk quota fails with a `query_spill_bytes` error. The row-count limit also applies. Grouped consumers that request a materialized result retain the final result rows.

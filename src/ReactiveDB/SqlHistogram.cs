@@ -90,7 +90,7 @@ internal sealed class SqlHistogram
         }
 
         var source = SqlCastReader<T>.TypeOf(input.Target);
-        if (source is null or "NULL")
+        if (source is null or "NULL" or SqlVariantTypes.Declaration)
         {
             return;
         }

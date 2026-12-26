@@ -29,7 +29,7 @@ internal static class SqlArrayJoin
             throw new FormatException($"Invalid arguments for {name}.");
         }
 
-        var reduction = new List<Func<T, object?>> { args[0], static _ => "string_agg" };
+        var reduction = new List<Func<T, object?>> { args[0], new SqlLiteralReader<T>("string_agg").Read };
         if (explicitSeparator)
         {
             reduction.Add(args[1]);

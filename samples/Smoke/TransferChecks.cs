@@ -39,9 +39,53 @@ internal static class TransferChecks
 
         var imported = new Database { FileTransferRoot = root };
         return await VerifyMultipleFilesAsync(root).ConfigureAwait(false)
+            && await VerifyPartitionedCopyAsync(root).ConfigureAwait(false)
             && await source.ExecuteSqlAsync("EXPORT DATABASE 'export' (FORMAT parquet)", CancellationToken.None).ConfigureAwait(false) == Rows
             && await imported.ExecuteSqlAsync("IMPORT DATABASE 'export'", CancellationToken.None).ConfigureAwait(false) == Rows
             && await SameAsync(source, imported).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks partitioned Parquet output, append, and existing-directory rejection.</summary>
+    /// <param name="root">The file transfer root.</param>
+    /// <returns>Whether all partitioned rows round-trip and the existing directory is protected.</returns>
+    private static async Task<bool> VerifyPartitionedCopyAsync(string root)
+    {
+        const string copy = "COPY partition_items TO 'partitioned' (FORMAT PARQUET, PARTITION_BY (k))";
+        const int secondId = 2;
+        const int expectedRows = 3;
+        var database = new Database { FileTransferRoot = root };
+        _ = await database.ExecuteSqlAsync("CREATE TABLE partition_items (id INTEGER, k VARCHAR)", CancellationToken.None).ConfigureAwait(false);
+        _ = await database.ExecuteSqlAsync("INSERT INTO partition_items VALUES (1, 'north'), (2, NULL)", CancellationToken.None).ConfigureAwait(false);
+        if (await database.ExecuteSqlAsync(copy, CancellationToken.None).ConfigureAwait(false) != Rows)
+        {
+            return false;
+        }
+
+        try
+        {
+            _ = await database.ExecuteSqlAsync(copy, CancellationToken.None).ConfigureAwait(false);
+            return false;
+        }
+        catch (IOException)
+        {
+            // Existing output must be left intact unless append is requested.
+        }
+
+        _ = await database.ExecuteSqlAsync("INSERT INTO partition_items VALUES (3, 'north')", CancellationToken.None).ConfigureAwait(false);
+        if (await database.ExecuteSqlAsync(
+            "COPY (SELECT * FROM partition_items WHERE id = 3) TO 'partitioned' (FORMAT PARQUET, PARTITION_BY (k), APPEND)",
+            CancellationToken.None).ConfigureAwait(false) != 1)
+        {
+            return false;
+        }
+
+        var rows = await database.QueryFilesSqlAsync(
+            "SELECT id, k FROM read_parquet('partitioned/**/*.parquet', hive_partitioning=true)",
+            CancellationToken.None).ToArrayAsync().ConfigureAwait(false);
+        return rows.Length == expectedRows
+            && Array.Exists(rows, static row => row["id"] is 1 && row["k"] is "north")
+            && Array.Exists(rows, static row => row["id"] is secondId && row["k"] is null)
+            && Array.Exists(rows, static row => row["id"] is expectedRows && row["k"] is "north");
     }
 
     /// <summary>Imports multiple CSV files through a glob and an explicit path.</summary>

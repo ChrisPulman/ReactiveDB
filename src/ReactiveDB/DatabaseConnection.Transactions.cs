@@ -63,6 +63,11 @@ public sealed partial class DatabaseConnection
         var (control, name) = SqlScriptSyntax.GetTransactionControl(SqlComments.Normalize(sql).Trim().TrimEnd(';').TrimEnd());
         if (control == Control.None)
         {
+            if (SqlCheckpoint.TryParse(sql, out var catalog))
+            {
+                return await CheckpointLockedAsync(catalog, state, token).ConfigureAwait(false);
+            }
+
             if (SqlCatalogSelection.Parse(sql, _primary, state.Bindings, state.Selection) is { } selection)
             {
                 RequireIdle();
@@ -104,6 +109,46 @@ public sealed partial class DatabaseConnection
 
         _transaction = null;
         return 0;
+    }
+
+    /// <summary>Checks checkpoint ownership and dispatches to its selected catalog.</summary>
+    /// <param name="catalog">Explicit catalog, or null for current selection.</param>
+    /// <param name="state">Captured attachment state.</param>
+    /// <param name="token">Checkpoint cancellation.</param>
+    /// <returns>Zero affected rows after durable checkpoint publication.</returns>
+    /// <exception cref="InvalidOperationException">The target is read-only or a transaction is open.</exception>
+    private ValueTask<long> CheckpointLockedAsync(string? catalog, CatalogState state, CancellationToken token)
+    {
+        RequireIdle();
+        var target = CheckpointTarget(catalog, state);
+        if (target.ReadOnly)
+        {
+            throw new InvalidOperationException("A read-only catalog cannot be checkpointed.");
+        }
+
+        return target.Executor.ExecuteSqlAsync("CHECKPOINT", token);
+    }
+
+    /// <summary>Resolves a maintenance command's optional catalog argument.</summary>
+    /// <param name="catalog">Explicit catalog, or null for current selection.</param>
+    /// <param name="state">Captured attachment state.</param>
+    /// <returns>Selected database handle.</returns>
+    /// <exception cref="KeyNotFoundException">The requested catalog is unknown.</exception>
+    private SqlAttachedDatabase CheckpointTarget(string? catalog, CatalogState state)
+    {
+        if (catalog is null)
+        {
+            return state.Selection?.Database ?? _primary;
+        }
+
+        if (catalog.Equals(SqlInformation.Catalog, StringComparison.OrdinalIgnoreCase))
+        {
+            return _primary;
+        }
+
+        return state.Bindings.TryGetValue(catalog, out var attached)
+            ? attached
+            : throw new KeyNotFoundException($"Unknown catalog '{catalog}'.");
     }
 
     /// <summary>Routes mutations through the private writer when a transaction is open.</summary>

@@ -10,6 +10,31 @@ internal static class SqlRecursiveResolution
     /// <summary>Maximum number of step bindings during schema resolution.</summary>
     private const int MaximumBindings = 64;
 
+    /// <summary>Retains arithmetic projection types when rebinding dependent recursive members.</summary>
+    /// <typeparam name="T">Working row type.</typeparam>
+    /// <param name="source">Input to this projection.</param>
+    /// <param name="names">Projected columns.</param>
+    /// <param name="mapping">Bound expressions.</param>
+    internal static void BindArithmetic<T>(IAsyncEnumerable<T> source, string[] names, Dictionary<string, Func<T, object?>> mapping)
+    {
+        if (source is not SqlRecursiveRows { Mutual: true })
+        {
+            return;
+        }
+
+        foreach (var name in names)
+        {
+            var reader = mapping[name];
+            if (reader.Target is not SqlBinaryReader<T> binary)
+            {
+                continue;
+            }
+
+            var typed = SqlGetTypeMetadata.Binary(binary.Left, binary.Right, binary.Operation, reader, inspection: true);
+            binary.ResultType = SqlTypeInspection.Declaration(typed);
+        }
+    }
+
     /// <summary>Rejects a schema that has not stabilized within the binding limit.</summary>
     /// <param name="attempt">Zero-based binding attempt.</param>
     /// <exception cref="FormatException">Resolution exceeded its limit.</exception>

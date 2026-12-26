@@ -134,6 +134,9 @@ internal sealed partial class SqlAggregate<T>
     /// <summary>Gets the order of visible output columns.</summary>
     internal SqlOrder[] Order { get; }
 
+    /// <summary>Gets whether the projection must evaluate volatile expressions in source order.</summary>
+    internal bool VolatileProjection { get; init; }
+
     /// <summary>Applies the grouped accumulator directly to list elements without creating a row stream.</summary>
     /// <param name="list">Source elements.</param>
     /// <param name="operation">Normalized aggregate name.</param>
@@ -174,7 +177,7 @@ internal sealed partial class SqlAggregate<T>
     {
         if (_sets is not null)
         {
-            return ScanSetsAsync(source, filter, compare, sink, cancellationToken);
+            return ReduceSetsAsync(source, filter, compare, sink, cancellationToken);
         }
 
         if (filter is null && _keys.Count == 0 && _having is null && !_binder.RequiresScan && SqlSeries.Reducible(source) is { } series)

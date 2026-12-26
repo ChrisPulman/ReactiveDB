@@ -41,7 +41,7 @@ internal sealed partial class SqlOrderedWindow<T>
         var fallback = args.Length == maximum ? new SqlExpression<T>(args[^1], columns) { Outer = outer }.Bind() : null;
         var terms = SqlOrderedValues<T>.Bind(options.Ordering, columns, string.Empty, false, outer: outer);
         var lead = kind == "LEAD";
-        declaration = SqlWindowCall<T>.CompatibleDeclaration(SqlTypeInspection.Declaration(value), fallback);
+        declaration = fallback is null ? SqlTypeInspection.Declaration(value) : SqlNavigationDefault<T>.Bind(ref value, ref fallback);
         return token =>
         {
             var state = new SqlOrderedWindow<T> { _before = [] };

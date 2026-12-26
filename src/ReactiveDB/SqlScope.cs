@@ -27,7 +27,10 @@ internal sealed class SqlScope(
     private const string Labels = "names";
 
     /// <summary>Bound physical leaves, populated before exposing the executable stream.</summary>
-    private readonly Dictionary<string, SqlResult> _inputs = [];
+    private Dictionary<string, SqlResult> _inputs = [];
+
+    /// <summary>Volatile producers owned by this execution.</summary>
+    private List<SqlRecursiveReplay>? _replays;
 
     /// <summary>Names shared across the inputs of one mutation.</summary>
     private Dictionary<string, SqlResult>? _locals;
@@ -85,7 +88,24 @@ internal sealed class SqlScope(
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     IAsyncEnumerator<Row> IAsyncEnumerable<Row>.GetAsyncEnumerator(CancellationToken cancellationToken) =>
-        (Interlocked.Exchange(ref _first, null) ?? CreateStream().Rows).GetAsyncEnumerator(cancellationToken);
+        (Interlocked.Exchange(ref _first, null) ?? Rebind().Rows).GetAsyncEnumerator(cancellationToken);
+
+    /// <summary>Releases volatile producers on success, failure or an early stop.</summary>
+    /// <returns>Completion of all active producers.</returns>
+    internal async ValueTask CloseAsync()
+    {
+        if (_replays is null)
+        {
+            return;
+        }
+
+        foreach (var replay in _replays)
+        {
+            await replay.CloseAsync().ConfigureAwait(false);
+        }
+
+        _replays = null;
+    }
 
     /// <summary>Captures definitions before looking up the destination table.</summary>
     /// <returns>Statement following the last definition.</returns>
@@ -138,12 +158,40 @@ internal sealed class SqlScope(
         return new(token, true);
     }
 
+    /// <summary>Binds an independent reader against the captured physical inputs.</summary>
+    /// <returns>Fresh execution.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private SqlResult Rebind() => new SqlScope(sql, bind, sequences, clock, cancellationToken, bindings) { _inputs = _inputs }.CreateStream();
+
     /// <summary>Creates independent materialization buffers for one consumer.</summary>
     /// <returns>Bound query stream.</returns>
     private SqlResult CreateStream()
     {
         var tables = new Dictionary<string, SqlResult>(StringComparer.OrdinalIgnoreCase);
-        return Build(sql, tables, 0);
+        var result = Build(sql, tables, 0);
+        if (_replays is null)
+        {
+            return result;
+        }
+
+        return result.Rows is SqlDeferred pending ? pending.Then(Own) : Own(result);
+
+        SqlResult Own(SqlResult input) => input with { Rows = Run(input.Rows, cancellationToken) };
+
+        async IAsyncEnumerable<Row> Run(IAsyncEnumerable<Row> rows, [EnumeratorCancellation] CancellationToken token)
+        {
+            try
+            {
+                await foreach (var row in rows.WithCancellation(token).ConfigureAwait(false))
+                {
+                    yield return row;
+                }
+            }
+            finally
+            {
+                await CloseAsync().ConfigureAwait(false);
+            }
+        }
     }
 
     /// <summary>Claims the initial discovery or creates an independent subscription.</summary>
@@ -430,11 +478,19 @@ internal sealed class SqlScope(
             }
 
             var recursion = Mutual(group, new(tables, StringComparer.OrdinalIgnoreCase), depth);
+            var replay = group.Exists(item => SqlCteSafety.RequiresMaterialization(item.Body, bindings))
+                ? Share(recursion.Share)
+                : null;
             for (var i = 0; i < group.Count; i++)
             {
                 var input = recursion.Read(i);
-                var mode = group[i].Header["mode"];
-                var stream = mode.Success ? mode.ValueSpan.StartsWith("NOT", StringComparison.OrdinalIgnoreCase) : !group[i].Header["keys"].Success;
+                if (replay is not null)
+                {
+                    tables[group[i].Name] = replay.Register(input, cancellationToken);
+                    continue;
+                }
+
+                var stream = StreamDefinition(group[i].Header["mode"], group[i].Body, true, group[i].Header["keys"].Success);
                 tables[group[i].Name] = stream ? input : Materialize(input);
             }
         }
@@ -465,7 +521,8 @@ internal sealed class SqlScope(
             var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Build(anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth), labels);
             steps[i] = step;
             var keys = item.Header["keys"];
-            plans[i] = new(SqlRecursivePolicy.Anchor(seed), retain, history, keys.Success ? keys.Value : null);
+            var initial = new SqlSetPlan(seed, seed, seed.Names, false, cancellationToken);
+            plans[i] = new(seed with { Origin = initial.Origin }, retain, history, keys.Success ? keys.Value : null, seed);
         }
 
         return new(plans, BindSteps, cancellationToken);
@@ -477,10 +534,10 @@ internal sealed class SqlScope(
             {
                 var name = group[i].Name;
                 var seed = plans[i].Seed;
-                scope[name] = seed with { Rows = new SqlRecursiveRows(inputs[i].Working) };
+                scope[name] = seed with { Rows = new SqlRecursiveRows(inputs[i].Working, true) };
                 if (history && inputs[i].Index is { } index)
                 {
-                    scope[$"recurring.{name}"] = seed with { Rows = new SqlRecursiveRows(index.Rows) };
+                    scope[$"recurring.{name}"] = seed with { Rows = new SqlRecursiveRows(index.Rows, true) };
                 }
             }
 
@@ -507,7 +564,22 @@ internal sealed class SqlScope(
         }
 
         var input = recursive ? Recursive(text, header, tables, depth) : Rename(Build(text, tables, depth), header[Labels].Value);
+        if (recursive && SqlCteSafety.RequiresMaterialization(text, bindings))
+        {
+            return Share(_ => input.Rows).Register(input, cancellationToken);
+        }
+
         return StreamDefinition(header["mode"], text, recursive, keyed) ? input : Materialize(input);
+    }
+
+    /// <summary>Registers one producer for all scans of a volatile component.</summary>
+    /// <param name="source">Component stream factory.</param>
+    /// <returns>Execution-local replay state.</returns>
+    private SqlRecursiveReplay Share(Func<SqlRecursiveReplay, IAsyncEnumerable<Row>> source)
+    {
+        var replay = new SqlRecursiveReplay(source);
+        (_replays ??= []).Add(replay);
+        return replay;
     }
 
     /// <summary>Selects streaming only when the directive and evaluation safety permit it.</summary>

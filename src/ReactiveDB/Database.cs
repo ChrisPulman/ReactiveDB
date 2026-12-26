@@ -82,6 +82,13 @@ public sealed class Database : ISqlReturningExecutor
         {
             sql = SqlComments.Prepare(sql, cancellationToken);
             ArgumentNullException.ThrowIfNull(sql);
+            if (SqlCheckpoint.TryParse(sql, out var catalog))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                SqlCheckpoint.ValidateCatalog(catalog);
+                return 0;
+            }
+
             if (await Current.Extensions!.Dispatcher.TryExecuteAsync(sql, cancellationToken).ConfigureAwait(false))
             {
                 return 0;

@@ -41,28 +41,36 @@ internal sealed class SqlApproxDistinct
         };
 
         var hash = SqlSampleRandom.Mix(unchecked(offset + word));
+        AddHash(hash);
+    }
+
+    /// <summary>Combines a partition without retaining its observations or changing its state.</summary>
+    /// <param name="other">Partition to combine, including an empty partition.</param>
+    internal void Merge(SqlApproxDistinct other)
+    {
+        if (other._registers is null)
+        {
+            for (var i = 0; i < other._count; i++)
+            {
+                AddHash(other._prefix[i]);
+            }
+
+            return;
+        }
+
         if (_registers is null)
         {
-            if (_prefix.AsSpan(0, _count).Contains(hash))
-            {
-                return;
-            }
-
-            if (_count < _prefix.Length)
-            {
-                _prefix[_count] = hash;
-                _count++;
-                return;
-            }
-
             _registers = new byte[Size];
-            foreach (var previous in _prefix)
+            for (var i = 0; i < _count; i++)
             {
-                Record(_registers, previous);
+                Record(_registers, _prefix[i]);
             }
         }
 
-        Record(_registers, hash);
+        for (var i = 0; i < Size; i++)
+        {
+            _registers[i] = Math.Max(_registers[i], other._registers[i]);
+        }
     }
 
     /// <summary>Uses linear counting at low occupancy and the harmonic estimator otherwise.</summary>
@@ -120,5 +128,33 @@ internal sealed class SqlApproxDistinct
         ref var slot = ref registers[hash >> shift];
         var rank = BitOperations.LeadingZeroCount((hash << Precision) | sentinel) + 1;
         slot = Math.Max(slot, (byte)rank);
+    }
+
+    /// <summary>Accepts an already fingerprinted observation.</summary>
+    /// <param name="hash">Stable mixed key.</param>
+    private void AddHash(ulong hash)
+    {
+        if (_registers is null)
+        {
+            if (_prefix.AsSpan(0, _count).Contains(hash))
+            {
+                return;
+            }
+
+            if (_count < _prefix.Length)
+            {
+                _prefix[_count] = hash;
+                _count++;
+                return;
+            }
+
+            _registers = new byte[Size];
+            foreach (var previous in _prefix)
+            {
+                Record(_registers, previous);
+            }
+        }
+
+        Record(_registers, hash);
     }
 }

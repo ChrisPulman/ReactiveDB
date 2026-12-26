@@ -25,7 +25,7 @@ internal sealed class SqlRecursiveKey
     internal SqlRecursiveKey(SqlResult seed, string specification)
     {
         var names = seed.Names;
-        var policies = seed.Origin?.Collations;
+        var policies = seed.Origin!.Collations;
         var positions = new Dictionary<string, int>(names.Length, StringComparer.OrdinalIgnoreCase);
         var columns = new Dictionary<string, Func<Row, object?>>(names.Length, StringComparer.OrdinalIgnoreCase);
         foreach (var name in names)

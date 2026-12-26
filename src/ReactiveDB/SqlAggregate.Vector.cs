@@ -21,7 +21,8 @@ internal sealed partial class SqlAggregate<T>
     /// the completed groups exactly as on the row engine.</remarks>
     internal SqlVectorizedPlan? Vectorize(SqlLayout? layout, string filter, Dictionary<string, Func<T, object?>> columns)
     {
-        if (layout is null || !SqlVectorization.Enabled || _sets is not null)
+        if (layout is null || !SqlVectorization.Enabled || _sets is not null
+            || (_keys.Count != 0 && SqlStatementLimits.Active.QueryMemoryBytes < long.MaxValue))
         {
             return null;
         }

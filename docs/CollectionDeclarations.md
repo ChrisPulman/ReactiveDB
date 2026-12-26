@@ -48,11 +48,38 @@ These result columns keep their declarations, while their values are SQL
 NULL. A null collection, an empty collection and a collection containing null
 elements remain distinct values. List extrema keep their element type and a list of sort positions
 uses BIGINT elements. For typed numeric lists and fixed arrays, [sums and averages](ListAggregates.md)
-use the same widened SQL declarations as grouped reductions. Dynamic
-aggregate names still require runtime inference.
+use the same widened SQL declarations as grouped reductions.
+
+## Aggregate names that vary by row
+
+`list_aggregate` and its aliases bind a literal aggregate name once. Any other
+name expression, such as a column or a function call, can select a different
+result type on each row. These calls declare `VARIANT`, for empty, all-null and
+populated inputs. A name of `NULL` or an unknown name is still an error when a
+row is evaluated.
+
+```sql
+CREATE TABLE requests (samples INTEGER[], operation VARCHAR);
+INSERT INTO requests VALUES ([1, 2], 'sum'), ([3], 'list');
+CREATE TABLE answers AS
+SELECT list_aggregate(samples, operation) AS answer FROM requests;
+```
+
+`answer` is a `VARIANT` column that holds 3 and `[3]`. A direct query returns
+the original values, so arithmetic and comparisons work there. After the values
+are stored, cast them before arithmetic, for example `CAST(answer AS BIGINT)`.
+To store a specific type, cast the call in the `SELECT` list.
+
+A stored `VARIANT` cannot hold a map, an `INTERVAL` or a `TIME WITH TIME ZONE`.
+A dynamic name that selects `histogram` therefore fails when the table is
+created. Use the literal name for that operation.
+
+`COALESCE`, `CASE`, `UNION` and `JOIN ... USING` accept a `VARIANT` together
+with another type. Their result is `VARIANT`, and the other values are not
+converted.
 
 The result type is retained only when it can be established from the bound
-inputs and operation. Unknown or dynamic types and incompatible inputs fall
+inputs and operation. Unknown element types and incompatible inputs fall
 back to existing value-based inference. For example, a zip needs known element
 types for each input, and a resize fill value must have a compatible known
 type. The declarations do not change the behavior of sorting, selection,

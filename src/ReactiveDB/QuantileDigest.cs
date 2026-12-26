@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 namespace ReactiveDB;
 
 /// <summary>A buffered merging t-digest with bounded storage and an arcsine scale.</summary>
@@ -45,28 +47,26 @@ internal sealed class QuantileDigest
 
     /// <summary>Adds a finite observation.</summary>
     /// <param name="value">The observation.</param>
-    internal void Add(double value)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void Add(double value) => Add(value, 1);
+
+    /// <summary>Combines weighted centroids while preserving exact extrema and the source state.</summary>
+    /// <param name="other">Independent partition.</param>
+    /// <exception cref="ArgumentException">The source and destination are the same digest.</exception>
+    internal void Merge(QuantileDigest other)
     {
-        if (_used == _means.Length)
+        if (ReferenceEquals(this, other))
         {
-            if (_means.Length < Capacity)
-            {
-                Array.Resize(ref _means, _means.Length * Growth);
-                Array.Resize(ref _weights, _weights.Length * Growth);
-            }
-            else
-            {
-                Compress();
-            }
+            throw new ArgumentException("A digest cannot merge itself.", nameof(other));
         }
 
-        _means[_used] = value;
-        _weights[_used] = 1;
-        _used++;
-        _count++;
-        _minimum = Math.Min(_minimum, value);
-        _maximum = Math.Max(_maximum, value);
-        _dirty = true;
+        for (var i = 0; i < other._used; i++)
+        {
+            Add(other._means[i], other._weights[i]);
+        }
+
+        _minimum = Math.Min(_minimum, other._minimum);
+        _maximum = Math.Max(_maximum, other._maximum);
     }
 
     /// <summary>Estimates a quantile from weighted centroid centers.</summary>
@@ -125,6 +125,33 @@ internal sealed class QuantileDigest
         return Math.Sign(left) != Math.Sign(right)
             ? (left * (1 - fraction)) + (right * fraction)
             : left + ((right - left) * fraction);
+    }
+
+    /// <summary>Buffers a weighted centroid using the same bounded storage as observations.</summary>
+    /// <param name="value">Centroid mean.</param>
+    /// <param name="weight">Centroid mass.</param>
+    private void Add(double value, double weight)
+    {
+        if (_used == _means.Length)
+        {
+            if (_means.Length < Capacity)
+            {
+                Array.Resize(ref _means, _means.Length * Growth);
+                Array.Resize(ref _weights, _weights.Length * Growth);
+            }
+            else
+            {
+                Compress();
+            }
+        }
+
+        _means[_used] = value;
+        _weights[_used] = weight;
+        _used++;
+        _count += weight;
+        _minimum = Math.Min(_minimum, value);
+        _maximum = Math.Max(_maximum, value);
+        _dirty = true;
     }
 
     /// <summary>Sorts and merges buffered observations into bounded centroids.</summary>

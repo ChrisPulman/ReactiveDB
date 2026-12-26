@@ -26,7 +26,7 @@ internal static class SqlConditional<T>
             }
 
             types[index] = type;
-            common = SqlSetType.Implicit(common, type);
+            common = SqlVariantTypes.Either(common, type) ?? SqlSetType.Implicit(common, type);
         }
 
         return Promote(branches, types, common == SqlSetType.TextLiteral ? "VARCHAR" : common, select);
@@ -57,6 +57,8 @@ internal static class SqlConditional<T>
         return record?.Structure is { } schema ? schema.Bind(select, true) : SqlDeclaredReader<T>.Bind(select, target);
 
         static bool Matches(string source, string destination) =>
-            source == destination || source == "NULL" || (source == SqlSetType.TextLiteral && destination == "VARCHAR");
+            source == destination || source == "NULL"
+            || (destination == SqlVariantTypes.Declaration && source != SqlSetType.TextLiteral)
+            || (source == SqlSetType.TextLiteral && destination == "VARCHAR");
     }
 }

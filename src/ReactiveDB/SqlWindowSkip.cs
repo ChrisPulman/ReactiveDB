@@ -13,7 +13,7 @@ internal sealed class SqlWindowSkip<T>
     /// <summary>Output label.</summary>
     private readonly string _name;
 
-    /// <summary>Expression text used to share the same index across calls.</summary>
+    /// <summary>Expression text and promoted type used to share the same index across calls.</summary>
     private readonly string _argument;
 
     /// <summary>Value selector.</summary>
@@ -54,9 +54,13 @@ internal sealed class SqlWindowSkip<T>
             _offset = args.Length == 1 ? new SqlLiteralReader<T>(1).Read : new SqlExpression<T>(args[1], columns) { Outer = outer }.Bind();
             _direction = kind == "LAG" ? -1 : 1;
             _fallback = args.Length == maxArguments ? new SqlExpression<T>(args[^1], columns) { Outer = outer }.Bind() : null;
+            var original = _read;
+            Declaration = SqlNavigationDefault<T>.Bind(ref _read, ref _fallback);
+            _argument = Key(_argument, ReferenceEquals(original, _read), Declaration);
             return;
         }
 
+        Declaration = SqlCastReader<T>.TypeOf(_read.Target);
         if (kind == "NTH_VALUE" && args.Length == ordinalArguments)
         {
             _ordinalReader = SqlWindowOrdinal.Bind(args[1], columns, outer);
@@ -71,10 +75,8 @@ internal sealed class SqlWindowSkip<T>
         };
     }
 
-    /// <summary>Gets the exact result declaration when all possible values agree.</summary>
-    internal string? Declaration => _fallback is null || string.Equals(SqlCastReader<T>.TypeOf(_read.Target), SqlCastReader<T>.TypeOf(_fallback.Target), StringComparison.OrdinalIgnoreCase)
-        ? SqlCastReader<T>.TypeOf(_read.Target)
-        : null;
+    /// <summary>Gets the result declaration shared by the value and its default.</summary>
+    internal string? Declaration { get; }
 
     /// <summary>Builds an evaluator using enumeration-local buffers.</summary>
     /// <param name="cache">Non-null values indexed by argument.</param>
@@ -94,4 +96,11 @@ internal sealed class SqlWindowSkip<T>
             })
             : new(_name, frame => values.Value(frame, _ordinalReader is null ? _ordinal : _ordinalReader(frame.At(frame.Position))));
     }
+
+    /// <summary>Separates promoted values from calls that read the same expression unchanged.</summary>
+    /// <param name="argument">Expression text.</param>
+    /// <param name="unchanged">Whether the values keep their own type.</param>
+    /// <param name="type">Shared result declaration.</param>
+    /// <returns>Index cache key.</returns>
+    private static string Key(string argument, bool unchanged, string? type) => unchanged ? argument : $"{argument} AS {type}";
 }

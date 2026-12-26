@@ -27,8 +27,11 @@ public sealed class SqlNativeSettingsTests
             "SELECT name, value, input_type, scope, default_value FROM reactivedb_settings() ORDER BY name",
             [
                 ["TimeZone", "UTC", varchar, Scope, "UTC"],
+                ["arithmetic_profile", "legacy", varchar, Scope, "legacy"],
                 ["bignum_max_digits", DefaultDigits, integer, Scope, DefaultDigits],
                 ["buffer_max_rows", int.MaxValue, integer, Scope, int.MaxValue],
+                ["ieee_floating_point_ops", true, "BOOLEAN", Scope, true],
+                ["integer_division", false, "BOOLEAN", Scope, false],
                 ["query_memory_bytes", long.MaxValue, "BIGINT", Scope, long.MaxValue],
                 ["query_spill_bytes", 1L << 30, "BIGINT", Scope, 1L << 30],
                 ["query_spill_directory", Path.GetTempPath(), varchar, Scope, Path.GetTempPath()],
@@ -59,6 +62,9 @@ public sealed class SqlNativeSettingsTests
     /// <param name="name">Misspelled setting.</param>
     /// <returns>Test completion.</returns>
     [Test]
+    [Arguments("arithmetic_profilx")]
+    [Arguments("ieee_floating_point_opx")]
+    [Arguments("integer_divisiox")]
     [Arguments("bignum_max_digitx")]
     [Arguments("buffer_max_rowx")]
     [Arguments("query_memory_bytex")]

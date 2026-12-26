@@ -13,6 +13,18 @@ public sealed partial class DatabaseTransaction
     /// <summary>Gets the host-granted file root, or null when SQL file access is disabled.</summary>
     internal SqlFileAccess? Files { get; init; }
 
+    /// <summary>Gets writable columns for logical data transfer.</summary>
+    /// <param name="table">Table whose generated values are recomputed on import.</param>
+    /// <returns>Ordinary columns in declaration order.</returns>
+    /// <exception cref="NotSupportedException">The table contains only generated columns.</exception>
+    private static string[] TransferColumns(SqlTable table)
+    {
+        var columns = Array.ConvertAll(Array.FindAll(table.Layout.Columns, static column => column.GeneratedExpression is null), static column => column.Name);
+        return columns.Length == 0
+            ? throw new NotSupportedException("File transfer requires at least one ordinary column; tables containing only generated columns are unsupported.")
+            : columns;
+    }
+
     /// <summary>Dispatches a transfer statement after checking the host grant.</summary>
     /// <param name="sql">Normalized statement.</param>
     /// <param name="token">Statement cancellation.</param>
@@ -47,7 +59,10 @@ public sealed partial class DatabaseTransaction
 
         var options = SqlTransferOptions.Parse(groups[OptionsGroup].Value, text, SqlTransferOptions.CopyTo);
         var query = groups["query"].Success ? groups["query"].Value : $"SELECT {(columns is null ? "*" : string.Join(", ", columns))} FROM {groups["table"].Value}";
-        return SqlTransferFiles.WriteAsync(BindSql(query, token), path, options, token);
+        var source = BindSql(query, token);
+        return options.Append || options.PartitionBy.Length != 0
+            ? SqlTransferFiles.WriteDirectoryAsync(source, files, path, options, token)
+            : SqlTransferFiles.WriteAsync(source, path, options, token);
     }
 
     /// <summary>Loads all sources through the INSERT path so defaults, constraints and statement atomicity apply.</summary>
@@ -61,7 +76,7 @@ public sealed partial class DatabaseTransaction
     private async ValueTask<long> CopyFromAsync(string name, string[]? columns, string[] paths, SqlTransferOptions options, CancellationToken token)
     {
         var table = Resolve(name) as SqlTable ?? throw new FormatException("COPY FROM requires an SQL table.");
-        var targets = columns ?? Array.ConvertAll(table.Layout.Columns, static column => column.Name);
+        var targets = columns ?? TransferColumns(table);
         var command = SqlCommand.Parse($"INSERT INTO {name} ({string.Join(", ", targets)}) SELECT * FROM copy_input", false);
         var input = new SqlWriteInput(new(targets, SqlTransferFiles.ReadAsync(Files!, paths, targets, table.Layout.Columns, options, token)), options, paths.Length > 1);
         return await Writable(name).ExecuteAsync(command, new(this, null, input), null, token).ConfigureAwait(false);
@@ -89,7 +104,9 @@ public sealed partial class DatabaseTransaction
             foreach (var table in plan.Tables)
             {
                 var file = Path.Combine(staging, table + SqlTransferOptions.Extension(options.Format));
-                total += await SqlTransferFiles.WriteAsync(BindSql($"SELECT * FROM {table}", token), file, options, token).ConfigureAwait(false);
+                var source = (SqlTable)Resolve(table);
+                var selection = source.Layout.HasGenerated ? string.Join(", ", TransferColumns(source)) : "*";
+                total += await SqlTransferFiles.WriteAsync(BindSql($"SELECT {selection} FROM {table}", token), file, options, token).ConfigureAwait(false);
             }
 
             await plan.WriteAsync(staging, token).ConfigureAwait(false);

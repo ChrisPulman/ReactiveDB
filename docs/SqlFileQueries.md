@@ -205,8 +205,63 @@ The callback receives a root-relative path and a `CsvReject`. Record numbers
 are one-based logical records within each file, including skipped records and
 the header. Field numbers are one-based. Reports are emitted during execution,
 not schema discovery. `rejects_limit` caps reports per file, with zero meaning
-unlimited. Reaching the cap does not stop recovery. Reject tables are not
-available.
+unlimited. Reaching the cap does not stop recovery.
+
+### Reject tables
+
+Add `store_rejects=true` to `read_csv` or `read_csv_auto` to query skipped
+records with SQL. It requires `ignore_errors=true`. The callback still works and
+receives the same records.
+
+```sql
+-- Run with QueryFilesSqlAsync.
+SELECT * FROM read_csv('import/*.csv', ignore_errors=true, store_rejects=true);
+
+-- Run with QuerySql or ExecuteSqlAsync on the same handle.
+SELECT file, record_number, column_name, error_code FROM reactivedb_rejects();
+SELECT file, rejected_records, stored_rejects FROM reactivedb_reject_scans();
+RESET REJECTS;
+```
+
+`reactivedb_rejects()` returns one row for each stored record, in the order in
+which the records were skipped.
+
+| Column | Content |
+| --- | --- |
+| `query_id` | Number of the file query in this session. Each enumeration is a new query. |
+| `scan_id` | Number of the pass over one file. |
+| `file` | Path relative to the root. |
+| `record_number`, `field_number` | One-based position, as in the callback. |
+| `column_name`, `column_type` | Column at that position. NULL for a record with too many fields. |
+| `error_code` | `CSV_CONVERSION`, `CSV_TOO_FEW_FIELDS` or `CSV_TOO_MANY_FIELDS`. |
+| `error_type` | Name of the `CsvRejectReason`. |
+
+`reactivedb_reject_scans()` returns one row for each pass over a file that has
+stored rejects, in the order of `scan_id`. It has `query_id`, `scan_id` and
+`file`, the settings that were used after detection (`delimiter`, `quote`,
+`escape`, `comment`, `null_string`, `header`, `skip`), the lists `column_names`
+and `column_types`, and two counts. `rejected_records` counts every skipped
+record of the pass. `stored_rejects` counts those that are still in
+`reactivedb_rejects()`. Values of the input are never stored.
+
+The tables belong to the session of the `Database` or `DatabaseFile` handle.
+Snapshots of the handle share them, and other handles do not see them. They are
+not written to the database file. A rollback keeps them. `RESET REJECTS` clears
+them immediately, also inside a transaction, and the numbering continues.
+
+A record is stored when it is skipped, so a query that is cancelled, fails or
+stops early keeps the rejects up to that point. A query reads the tables as they
+were when it was bound. Schema discovery stores nothing.
+
+| Limit | Effect |
+| --- | --- |
+| `rejects_limit` | Stops storing and reporting for one file. Zero means no limit for each file. |
+| 10,000 rejects in a session | The oldest rejects are removed first. |
+| 2,097,152 characters of file names, null markers, column names and types | The oldest rejects are removed until the new description fits. The rejects of a file whose description alone exceeds the limit are not stored. |
+
+No limit stops recovery. When `stored_rejects` is less than `rejected_records`,
+some rejects were not kept. Cancellation, malformed quoting, invalid headers and
+damaged compression always end the query and are not rejects.
 
 `union_by_name=true` aligns columns case-insensitively across files, appending
 newly encountered columns and filling missing fields with NULL. Without it,
@@ -218,8 +273,9 @@ partition or union options.
 `filename='source_file'` to choose its name. Both this value and `glob`'s
 `file` column use root-relative paths with `/` separators.
 `hive_partitioning=true` adds string columns from `key=value` directory
-components. Percent escapes in keys and values are decoded, and
-`__HIVE_DEFAULT_PARTITION__` becomes SQL NULL. Empty or repeated partition
+components. The reader decodes percent escapes in keys and values.
+Only the raw `__HIVE_DEFAULT_PARTITION__` becomes SQL NULL. A percent-encoded
+spelling of that marker remains text, as in [partitioned COPY](sql-copy.md#directory-output). Empty or repeated partition
 keys and metadata column names that collide with another column fail.
 
 ```sql

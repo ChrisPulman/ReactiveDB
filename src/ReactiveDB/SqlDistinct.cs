@@ -41,7 +41,64 @@ internal sealed partial class SqlDistinct<T>(
     /// <param name="page">Rows to skip and take.</param>
     /// <param name="token">Cancellation.</param>
     /// <returns>Unique output.</returns>
-    internal async IAsyncEnumerable<Row> Run(
+    internal IAsyncEnumerable<Row> Run(
+        IAsyncEnumerable<T> source,
+        Func<T, bool?>? filter,
+        (int Offset, int Limit, bool WithTies) page,
+        CancellationToken token) =>
+        SqlStatementLimits.Active.QueryMemoryBytes < long.MaxValue
+            ? RunBudgeted(source, filter, page, token)
+            : RunInMemory(source, filter, page, token);
+
+    /// <summary>Compares validated integer terms without general numeric conversion.</summary>
+    /// <param name="term">Ordering policy.</param>
+    /// <param name="left">First validated term.</param>
+    /// <param name="right">Second validated term.</param>
+    /// <returns>Signed ordering result.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int CompareTerm(in SqlOrder term, object? left, object? right)
+    {
+        if (left is int a && right is int b)
+        {
+            return term.Descending ? b.CompareTo(a) : a.CompareTo(b);
+        }
+
+        if (left is long x && right is long y)
+        {
+            return term.Descending ? y.CompareTo(x) : x.CompareTo(y);
+        }
+
+        return term.Compare(left, right);
+    }
+
+    /// <summary>Checks the optional filter.</summary>
+    /// <param name="filter">Predicate.</param>
+    /// <param name="item">Source row.</param>
+    /// <returns>Whether the row failed the predicate.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool Rejected(Func<T, bool?>? filter, T item) => filter is not null && filter(item) != true;
+
+    /// <summary>Consumes at most one offset unit per new tuple.</summary>
+    /// <param name="offset">Remaining offset.</param>
+    /// <returns>Whether to skip this row.</returns>
+    private static bool Skip(ref int offset)
+    {
+        if (offset == 0)
+        {
+            return false;
+        }
+
+        offset--;
+        return true;
+    }
+
+    /// <summary>Eliminates duplicates with the original in-memory plans.</summary>
+    /// <param name="source">Input stream.</param>
+    /// <param name="filter">Optional row predicate.</param>
+    /// <param name="page">Rows to skip and take.</param>
+    /// <param name="token">Cancellation.</param>
+    /// <returns>Unique output.</returns>
+    private async IAsyncEnumerable<Row> RunInMemory(
         IAsyncEnumerable<T> source,
         Func<T, bool?>? filter,
         (int Offset, int Limit, bool WithTies) page,
@@ -108,48 +165,6 @@ internal sealed partial class SqlDistinct<T>(
         }
     }
 
-    /// <summary>Compares validated integer terms without general numeric conversion.</summary>
-    /// <param name="term">Ordering policy.</param>
-    /// <param name="left">First validated term.</param>
-    /// <param name="right">Second validated term.</param>
-    /// <returns>Signed ordering result.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int CompareTerm(in SqlOrder term, object? left, object? right)
-    {
-        if (left is int a && right is int b)
-        {
-            return term.Descending ? b.CompareTo(a) : a.CompareTo(b);
-        }
-
-        if (left is long x && right is long y)
-        {
-            return term.Descending ? y.CompareTo(x) : x.CompareTo(y);
-        }
-
-        return term.Compare(left, right);
-    }
-
-    /// <summary>Checks the optional filter.</summary>
-    /// <param name="filter">Predicate.</param>
-    /// <param name="item">Source row.</param>
-    /// <returns>Whether the row failed the predicate.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool Rejected(Func<T, bool?>? filter, T item) => filter is not null && filter(item) != true;
-
-    /// <summary>Consumes at most one offset unit per new tuple.</summary>
-    /// <param name="offset">Remaining offset.</param>
-    /// <returns>Whether to skip this row.</returns>
-    private static bool Skip(ref int offset)
-    {
-        if (offset == 0)
-        {
-            return false;
-        }
-
-        offset--;
-        return true;
-    }
-
     /// <summary>Includes all peers of the boundary after duplicate elimination.</summary>
     /// <param name="winners">Ordered distinct rows.</param>
     /// <param name="page">Requested page.</param>
@@ -175,11 +190,18 @@ internal sealed partial class SqlDistinct<T>(
     /// <param name="left">First retained row.</param>
     /// <param name="right">Second retained row.</param>
     /// <returns>Whether the rows have equal ordering keys.</returns>
-    private bool Peers(Winner left, Winner right)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private bool Peers(Winner left, Winner right) => Peers(left.Sort, right.Sort);
+
+    /// <summary>Compares ordering tuples without source positions.</summary>
+    /// <param name="left">First ordering tuple.</param>
+    /// <param name="right">Second ordering tuple.</param>
+    /// <returns>Whether all sort terms compare equal.</returns>
+    private bool Peers(object?[] left, object?[] right)
     {
         for (var index = 0; index < order.Length; index++)
         {
-            if (order[index].Compare(left.Sort[index], right.Sort[index]) != 0)
+            if (order[index].Compare(left[index], right[index]) != 0)
             {
                 return false;
             }

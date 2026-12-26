@@ -26,7 +26,9 @@ public sealed class MutualRecursionTests
         const string sql = "WITH RECURSIVE a(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM b WHERE n < 4), "
             + "b(n) AS (SELECT i FROM range(0) t(i) UNION ALL SELECT n + 1 FROM a WHERE n < 4) "
             + "SELECT n FROM a ORDER BY n";
-        await GroupingAssertions.CheckAsync(sql, [[0], [Two], [Four]], token);
+
+        // The empty range still contributes its BIGINT declaration to both members.
+        await GroupingAssertions.CheckAsync(sql, [[0L], [(long)Two], [(long)Four]], token);
     }
 
     /// <summary>Maintains separate visited sets for each recursive relation.</summary>

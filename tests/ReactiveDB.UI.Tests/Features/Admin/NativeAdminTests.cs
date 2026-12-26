@@ -144,7 +144,14 @@ public sealed class NativeAdminTests
         {
             var session = await AdminPage.CreateAsync(view.Shell, directory.File(Shop));
             var lists = await AdminPage.OpenAsync(view, session, AdminSections.Settings);
-            await Assert.That(lists.Rows[0].Text(AdminNames.Name)).IsEqualTo("bignum_max_digits");
+            var setting = 0;
+            while (setting < lists.Rows.Count && lists.Rows[setting].Text(AdminNames.Name) != "bignum_max_digits")
+            {
+                setting++;
+            }
+
+            await Assert.That(setting).IsLessThan(lists.Rows.Count);
+            lists.Grid.Select(setting, 0);
             _ = lists.Grid.Focus();
             Interface.Press(view, PhysicalKey.Enter);
             await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
@@ -152,9 +159,9 @@ public sealed class NativeAdminTests
             Interface.Type(view, "500");
             Interface.Press(view, PhysicalKey.Enter);
             await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen && !lists.IsLoading);
-            await Assert.That(lists.Rows[0].Text(AdminNames.Value)).IsEqualTo("500");
+            await Assert.That(lists.Rows[setting].Text(AdminNames.Value)).IsEqualTo("500");
             Interface.Click(lists.View, "Reset");
-            await Interface.UntilAsync(() => !lists.IsLoading && lists.Rows[0].Text(AdminNames.Value) == "100000");
+            await Interface.UntilAsync(() => !lists.IsLoading && lists.Rows[setting].Text(AdminNames.Value) == "100000");
         });
     }
 

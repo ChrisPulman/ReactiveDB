@@ -16,6 +16,7 @@ internal static partial class SqlFileCsv
     /// <param name="schemaOnly">Whether to stop after discovery.</param>
     /// <param name="observer">Optional reject observer.</param>
     /// <param name="path">Portable file name.</param>
+    /// <param name="rejects">Optional recorder for the reject tables.</param>
     /// <returns>File layout and rows.</returns>
     internal static async ValueTask<SqlFileData> ReadAsync(
         Stream stream,
@@ -23,7 +24,8 @@ internal static partial class SqlFileCsv
         CancellationToken token,
         bool schemaOnly = false,
         Action<string, CsvReject>? observer = null,
-        string? path = null)
+        string? path = null,
+        SqlRejectQuery? rejects = null)
     {
         if (options.DecodedTypes is not null)
         {
@@ -46,13 +48,13 @@ internal static partial class SqlFileCsv
             var reader = new StreamReader(stream, Utf8, false, BufferSize, leaveOpen: true);
             if (!options.AutoDetect)
             {
-                return await new Scan(options, observer, path).OpenAsync(reader, discover, known, token).ConfigureAwait(false);
+                return await new Scan(options, observer, path, rejects).OpenAsync(reader, discover, known, token).ConfigureAwait(false);
             }
 
             // The sample is replayed, so detection also works on a forward-only decoder.
             var sample = await CsvAutoReplayReader.Sample(reader, token).ConfigureAwait(false);
             var detected = Detect(sample, options, token);
-            return await new Scan(detected, observer, path).OpenAsync(new CsvAutoReplayReader(sample, reader), discover, known, token).ConfigureAwait(false);
+            return await new Scan(detected, observer, path, rejects).OpenAsync(new CsvAutoReplayReader(sample, reader), discover, known, token).ConfigureAwait(false);
         }
     }
 
@@ -73,7 +75,8 @@ internal static partial class SqlFileCsv
     /// <param name="options">Reader options.</param>
     /// <param name="observer">Optional reject observer.</param>
     /// <param name="path">Root-relative file path.</param>
-    private sealed class Scan(SqlFileOptions options, Action<string, CsvReject>? observer, string? path)
+    /// <param name="rejects">Optional recorder for the reject tables.</param>
+    private sealed class Scan(SqlFileOptions options, Action<string, CsvReject>? observer, string? path, SqlRejectQuery? rejects)
     {
         /// <summary>Opens a parser and transfers ownership only to a live row stream.</summary>
         /// <param name="reader">Decoded text, owned by this scan.</param>
@@ -116,8 +119,9 @@ internal static partial class SqlFileCsv
                     return new(names, types, Empty());
                 }
 
+                var fields = Fields(names, types, declared, options);
                 transferred = true;
-                return new(names, types, Rows(reader, cursor, prefix, Fields(names, types, declared, options), token));
+                return new(names, types, Rows(reader, cursor, prefix, fields, Record(names, types), token));
             }
             finally
             {
@@ -128,6 +132,13 @@ internal static partial class SqlFileCsv
                 }
             }
         }
+
+        /// <summary>Starts recording the rejects of this file when the query stores them.</summary>
+        /// <param name="names">Column names.</param>
+        /// <param name="types">Column types.</param>
+        /// <returns>Recorder, or null.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private SqlRejectScan? Record(string[] names, string?[] types) => rejects?.Begin(path!, options, names, types);
 
         /// <summary>Resolves the columns that are known before a record is read.</summary>
         /// <param name="names">Declared names, or empty when the file supplies them.</param>
@@ -213,6 +224,7 @@ internal static partial class SqlFileCsv
         /// <param name="cursor">File parser.</param>
         /// <param name="prefix">Buffered records.</param>
         /// <param name="fields">Bound column conversions.</param>
+        /// <param name="stored">Optional recorder for this file.</param>
         /// <param name="token">Statement and consumer cancellation.</param>
         /// <returns>Accepted records.</returns>
         private async IAsyncEnumerable<object?[]> Rows(
@@ -220,6 +232,7 @@ internal static partial class SqlFileCsv
             IAsyncEnumerator<string?[]> cursor,
             List<string?[]> prefix,
             Field[] fields,
+            SqlRejectScan? stored,
             [EnumeratorCancellation] CancellationToken token)
         {
             using (reader)
@@ -239,13 +252,19 @@ internal static partial class SqlFileCsv
                         if (values is not null)
                         {
                             yield return values;
+                            continue;
                         }
-                        else if (observer is not null && (options.RejectsLimit == 0 || reports < options.RejectsLimit))
+
+                        var isReported = options.RejectsLimit == 0 || reports < options.RejectsLimit;
+                        stored?.Add(reject!.Value, isReported);
+                        if (!isReported)
                         {
-                            observer(path!, reject!.Value);
-                            reports++;
-                            token.ThrowIfCancellationRequested();
+                            continue;
                         }
+
+                        observer?.Invoke(path!, reject!.Value);
+                        reports++;
+                        token.ThrowIfCancellationRequested();
                     }
                 }
             }

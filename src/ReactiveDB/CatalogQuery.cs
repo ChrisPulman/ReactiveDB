@@ -116,31 +116,34 @@ internal static class CatalogQuery
         var condition = statement.Groups["condition"].Value;
         var lateral = queries?.Lateral(statement);
         var schema = new SqlJoinSchema(statement, labels, right.Names, shared, previous, lateral, (leftPolicies, right.Origin?.Collations));
-        schema.Declare(labels, leftTypes, right.Names, SqlTableSource.OutputTypes(right.Names.Length, right.Origin), shared, previous);
+        var rightTypes = SqlTableSource.OutputTypes(right.Names.Length, right.Origin);
+        schema.Declare(labels, leftTypes, right.Names, rightTypes, shared, previous);
         SqlVirtualColumns.Join(right, statement, schema);
 
         queries?.Map(schema.Scope);
         if (lateral is not null)
         {
+            SqlExplain.Field("join", "row");
             var options = (kind, shared, schema.SharedPolicies(shared));
             return (lateral.Join(left, right.Rows, Predicate(statement, condition, schema, queries), options, token), schema);
         }
 
         if (kind == "POSITIONAL")
         {
+            SqlExplain.Field("join", "row");
             return (left.PositionalJoin(right.Rows, (static (x, y) => new Pair(x, y), static x => new Pair(x, null), static y => new Pair(null, y)), token), schema);
         }
 
         if (statement.Groups["asof"].Success)
         {
+            SqlExplain.Field("join", "row");
             return (SqlAsOfJoin.Bind(left, right.Rows, schema, (shared, condition, kind), queries?.Outer, token), schema);
         }
 
         var test = Predicate(statement, condition, schema, queries);
         var keys = JoinKeys(schema, shared, condition);
-        return keys is { } names
-            ? (KeyJoin(left, right.Rows, names, schema.Comparer(shared, names), kind, token), schema)
-            : (SqlPredicateJoin.Execute(left, right.Rows, test, kind, token), schema);
+        var batch = SqlIntegerJoin.TryBind(left, right, (labels, leftTypes, leftPolicies), rightTypes, keys, (kind, shared), token);
+        return (batch ?? RowJoin(left, right.Rows, schema, (keys, kind, shared, test), token), schema);
     }
 
     /// <summary>Binds one query operand against the captured catalog.</summary>
@@ -160,6 +163,26 @@ internal static class CatalogQuery
         var right = catalog.Resolve(statement.Groups["right"].Value);
         var allColumns = SqlGrammar.Parse("SELECT * FROM input");
         return BindJoin(statement, left.Query(allColumns, catalog, cancellationToken), right.Query(allColumns, catalog, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>Builds the row plan for a join outside the partitioned batch path.</summary>
+    /// <param name="left">Probe input.</param>
+    /// <param name="right">Build input.</param>
+    /// <param name="schema">Bound join schema.</param>
+    /// <param name="binding">Join keys, kind, shared names and residual predicate.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Matching and preserved rows.</returns>
+    private static IAsyncEnumerable<Pair> RowJoin(
+        IAsyncEnumerable<object> left,
+        IAsyncEnumerable<Row> right,
+        SqlJoinSchema schema,
+        ((string Left, string Right, bool NullSafe)? Keys, string Kind, string[] Shared, SqlJoinTest Test) binding,
+        CancellationToken token)
+    {
+        SqlExplain.Field("join", "row");
+        return binding.Keys is { } names
+            ? KeyJoin(left, right, names, schema.Comparer(binding.Shared, names), binding.Kind, token)
+            : SqlPredicateJoin.Execute(left, right, binding.Test, binding.Kind, token);
     }
 
     /// <summary>Joins using one or more equality keys.</summary>

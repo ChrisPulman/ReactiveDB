@@ -16,18 +16,19 @@ internal static class SqlSetMap
     /// <summary>Combines the key and value children of two known map declarations.</summary>
     /// <param name="left">Validated left map declaration without collection suffixes.</param>
     /// <param name="right">Validated right map declaration without collection suffixes.</param>
+    /// <param name="merge">Rule for each key and value child.</param>
     /// <returns>The canonical common map declaration, or null for incompatible children.</returns>
-    internal static string? Common(string left, string right)
+    internal static string? Common(string left, string right, Func<string, string, string?> merge)
     {
         var leftParts = SqlGrammar.Split(left[(left.IndexOf('(') + 1)..^1]);
         var rightParts = SqlGrammar.Split(right[(right.IndexOf('(') + 1)..^1]);
-        var key = SqlSetType.Common(leftParts[0], rightParts[0]);
+        var key = merge(leftParts[0], rightParts[0]);
         if (key is null)
         {
             return null;
         }
 
-        var value = SqlSetType.Common(leftParts[1], rightParts[1]);
+        var value = merge(leftParts[1], rightParts[1]);
         return value is null ? null : $"MAP({key}, {value})";
     }
 }

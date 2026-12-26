@@ -9,6 +9,33 @@ namespace ReactiveDB;
 /// <summary>Computes integer quotients and remainders on nullable lanes.</summary>
 internal sealed partial class SqlComputedBatch
 {
+    /// <summary>Records a zero divisor without evaluating a filtered result.</summary>
+    /// <param name="index">Result instruction.</param>
+    /// <param name="word">Validity word.</param>
+    /// <param name="bit">Physical lane bit.</param>
+    private void DivisionError(int index, int word, ulong bit)
+    {
+        _divisionErrors ??= new ulong[_steps.Count * Words];
+        _divisionErrors[(index * Words) + word] |= bit;
+    }
+
+    /// <summary>Applies the exact divisor policy to one zero lane.</summary>
+    /// <param name="index">Result instruction.</param>
+    /// <param name="strict">Whether zero raises an error.</param>
+    /// <param name="mask">Result validity.</param>
+    /// <param name="word">Validity word.</param>
+    /// <param name="bit">Physical lane bit.</param>
+    private void ExactZero(int index, bool strict, Span<ulong> mask, int word, ulong bit)
+    {
+        if (strict)
+        {
+            DivisionError(index, word, bit);
+            return;
+        }
+
+        mask[word] &= ~bit;
+    }
+
     /// <summary>Evaluates valid integer lanes and defers quotient overflow until the result is observed.</summary>
     /// <param name="index">Result instruction.</param>
     /// <param name="step">Integer quotient or remainder calculation.</param>
@@ -39,7 +66,7 @@ internal sealed partial class SqlComputedBatch
 
             if (right[lane] == 0)
             {
-                mask[word] &= ~bit;
+                ExactZero(index, step.StrictArithmetic, mask, word, bit);
                 continue;
             }
 

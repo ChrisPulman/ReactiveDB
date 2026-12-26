@@ -131,6 +131,13 @@ internal sealed class SqlSpillFile : IDisposable
         _reading = true;
     }
 
+    /// <summary>Returns to the append position after an independent read pass.</summary>
+    internal void ResumeWriting()
+    {
+        _stream.Position = _reservedBytes;
+        _reading = false;
+    }
+
     /// <summary>Reads a validated bounded block, or null at the exact end of the stream.</summary>
     /// <param name="token">Query cancellation.</param>
     /// <returns>The next payload or null at the exact file boundary.</returns>
@@ -166,6 +173,23 @@ internal sealed class SqlSpillFile : IDisposable
 
         token.ThrowIfCancellationRequested();
         return bytes;
+    }
+
+    /// <summary>Reads a block in a stream whose blocks before the final block have a fixed payload size.</summary>
+    /// <param name="index">Zero-based block position.</param>
+    /// <param name="payloadBytes">Payload size of a full block.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Validated block contents.</returns>
+    /// <exception cref="InvalidDataException">The block does not exist.</exception>
+    internal byte[] ReadFixedBlock(int index, int payloadBytes, CancellationToken token)
+    {
+        if (!_reading)
+        {
+            Rewind();
+        }
+
+        _stream.Position = HeaderLength + ((long)index * (BlockHeaderLength + payloadBytes));
+        return ReadBlock(token) ?? throw new InvalidDataException("Join spill block is missing.");
     }
 
     /// <summary>Reserves storage before any write.</summary>

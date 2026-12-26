@@ -24,6 +24,14 @@ internal static class SqlTableSource
         }
 
         var types = new SqlInferredType[source.Names.Length];
+        var declared = DeclaredTypes(types.Length, source.Origin);
+        var varying = new bool[types.Length];
+        for (var index = 0; index < types.Length; index++)
+        {
+            declared[index] = source.Origin?.Declaration(index) ?? declared[index];
+            varying[index] = declared[index]?.Contains(SqlVariantTypes.Declaration, StringComparison.Ordinal) == true;
+        }
+
         var data = new List<object?[]>();
         await using var cursor = source.Rows.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
@@ -34,13 +42,16 @@ internal static class SqlTableSource
             {
                 var value = cursor.Current[source.Names[index]];
                 values[index] = value;
-                types[index].Observe(value, 0);
+                if (!varying[index])
+                {
+                    types[index].Observe(value, 0);
+                }
             }
 
             data.Add(values);
         }
 
-        var table = new SqlTable(Declaration(source, types));
+        var table = new SqlTable(Declaration(source.Names, declared, types));
         var rows = new List<SqlRecord>(data.Count);
         foreach (var values in data)
         {
@@ -118,14 +129,13 @@ internal static class SqlTableSource
     }
 
     /// <summary>Converts inferred types into a persisted, independently bindable declaration.</summary>
-    /// <param name="source">Bound query.</param>
+    /// <param name="names">Output labels.</param>
+    /// <param name="declared">Bound declarations, or null for inferred columns.</param>
     /// <param name="types">Inferred element types, dimensions and scales.</param>
     /// <returns>Schema text.</returns>
     /// <exception cref="FormatException">Unsupported type or label.</exception>
-    private static string Declaration(SqlResult source, SqlInferredType[] types)
+    private static string Declaration(string[] names, string?[] declared, SqlInferredType[] types)
     {
-        var names = source.Names;
-        var declared = DeclaredTypes(source.Names.Length, source.Origin);
         var fields = new string[names.Length];
         for (var index = 0; index < names.Length; index++)
         {
@@ -135,13 +145,7 @@ internal static class SqlTableSource
                 throw new FormatException("Use AS to give each expression a simple column name.");
             }
 
-            if ((source.Origin?.Declaration(index) ?? declared[index]) is { } original)
-            {
-                fields[index] = $"{name} {original}";
-                continue;
-            }
-
-            fields[index] = $"{name} {types[index].Declaration()}";
+            fields[index] = $"{name} {declared[index] ?? types[index].Declaration()}";
         }
 
         return string.Join(", ", fields);

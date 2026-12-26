@@ -99,7 +99,7 @@ internal static class SqlListAggregate
         }
     }
 
-    /// <summary>Binds short forms once and resolves named aggregates at evaluation time.</summary>
+    /// <summary>Binds short forms and literal names once. Other names resolve for each row and declare VARIANT.</summary>
     /// <typeparam name="T">Row type.</typeparam>
     /// <param name="name">Scalar function.</param>
     /// <param name="args">Operand readers.</param>
@@ -117,7 +117,7 @@ internal static class SqlListAggregate
             Func<T, object?> read = row => Named(args, row);
             return args[1].Target is SqlLiteralReader<T> { Value: string literal } && Operations.TryGetValue(literal, out var namedOperation)
                 ? Declare(args, read, namedOperation, named: true)
-                : read;
+                : SqlDeclaredReader<T>.Bind(read, SqlVariantTypes.Declaration);
         }
 
         if (name == "ARRAY_MAD")
@@ -142,7 +142,7 @@ internal static class SqlListAggregate
         var element = args.Count == 0 ? null : SqlCollectionDeclaration.Element(args[0]);
         if (element is null)
         {
-            return read;
+            return SqlDeclaredReader<T>.Bind(read, ScalarResult(operation, null));
         }
 
         var declaration = ReductionDeclaration(operation, element, named && args.Count == Pair + 1);
@@ -216,11 +216,11 @@ internal static class SqlListAggregate
 
     /// <summary>Resolves scalar reductions whose output type differs from the element type.</summary>
     /// <param name="operation">Canonical reduction name.</param>
-    /// <param name="element">Declared element type.</param>
+    /// <param name="element">Declared element type, or null when unknown.</param>
     /// <returns>Known output type, or null for dynamic numeric results.</returns>
-    private static string? ScalarResult(string operation, string element) => operation switch
+    private static string? ScalarResult(string operation, string? element) => operation switch
     {
-        "BOOL_AND" or "BOOL_OR" when SqlCast.ScalarName(element) == "BOOLEAN" => "BOOLEAN",
+        "BOOL_AND" or "BOOL_OR" when element is not null && SqlCast.ScalarName(element) == "BOOLEAN" => "BOOLEAN",
         Join => "VARCHAR",
         _ => SqlReductionType.Resolve(operation, element),
     };
