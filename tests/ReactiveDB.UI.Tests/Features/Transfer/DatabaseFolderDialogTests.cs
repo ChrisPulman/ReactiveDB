@@ -30,7 +30,7 @@ public sealed class DatabaseFolderDialogTests
     private const string Import = "Import";
 
     /// <summary>Table of the exported database.</summary>
-    private const string PricesSql = "CREATE TABLE prices (id INTEGER PRIMARY KEY, price DECIMAL(8,2)); INSERT INTO prices VALUES (1, 2.50)";
+    private const string PricesSql = "CREATE TABLE prices (id INTEGER PRIMARY KEY, price DECIMAL(8,2), total HUGEINT); INSERT INTO prices VALUES (1, 2.50, 3)";
 
     /// <summary>Reads the price of the table.</summary>
     private const string PriceQuery = "SELECT price FROM prices";
@@ -55,7 +55,7 @@ public sealed class DatabaseFolderDialogTests
         FormKeys.Enter(view, "Name of the new folder", Prices);
         FormKeys.Choose(view, "Format of the rows", "Parquet");
         Interface.Click(shell.Dialogs, "Export");
-        await Interface.UntilAsync(() => FormKeys.Shows(view, "cannot store prices.price (DECIMAL(8,2))"));
+        await Interface.UntilAsync(() => FormKeys.Shows(view, "cannot store prices.total (HUGEINT)"));
         foreach (var (width, height) in Sizes)
         {
             Interface.Resize(view, width, height);
