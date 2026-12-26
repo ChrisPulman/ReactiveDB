@@ -32,11 +32,15 @@ internal static class NativeSettings
     /// <summary>Largest number of digits that the engine accepts.</summary>
     private const int LargestDigits = 100_000;
 
+    /// <summary>Largest number of log entries that the engine accepts.</summary>
+    private const int LargestLog = 65_536;
+
     /// <summary>Settings with a whole number: name, largest value and description.</summary>
     private static readonly (string Name, decimal Maximum, string Text)[] Numbers =
     [
         ("bignum_max_digits", LargestDigits, "Most digits of a BIGNUM value. A lower limit protects against very slow calculations."),
         ("buffer_max_rows", int.MaxValue, "Most rows that one step of a query, such as sorting, may keep in memory before it stops with an error."),
+        ("logging_capacity", LargestLog, "Most log entries that stay in memory. The oldest entries make room for new ones."),
         ("query_memory_bytes", long.MaxValue, "Most bytes that sorting in one query may keep in memory. A lower limit moves the rest to temporary files."),
         ("query_spill_bytes", long.MaxValue, "Most bytes of temporary files that one query may use before it stops with an error."),
         ("recursive_max_bytes", long.MaxValue, "Most bytes that a recursive query (WITH RECURSIVE) may collect before it stops with an error."),
@@ -94,19 +98,9 @@ internal static class NativeSettings
         }
 
         var help = $"The default is {row.Text(AdminNames.Default)}.";
-        if (name is "ieee_floating_point_ops" or "integer_division")
+        if (Choices(name) is { } choices)
         {
-            return FormField.Choice(ValueField, NewValueLabel, new("On", "true"), new("Off", "false")) with
-            {
-                Default = value.ToLowerInvariant(),
-                IsRequired = true,
-                Help = help,
-            };
-        }
-
-        if (name == "arithmetic_profile")
-        {
-            return FormField.Choice(ValueField, NewValueLabel, new("Legacy", "legacy"), new("Version 1", "v1")) with
+            return FormField.Choice(ValueField, NewValueLabel, choices) with
             {
                 Default = value.ToLowerInvariant(),
                 IsRequired = true,
@@ -130,7 +124,7 @@ internal static class NativeSettings
     /// <returns>A number or a quoted text.</returns>
     internal static string Literal(string name, FormValues values)
     {
-        if (name is "ieee_floating_point_ops" or "integer_division")
+        if (IsSwitch(name))
         {
             return values.Text(ValueField);
         }
@@ -139,6 +133,24 @@ internal static class NativeSettings
             ? values.Whole(ValueField).ToString(CultureInfo.InvariantCulture)
             : SqlDialects.Native.Literal(values.Text(ValueField).Trim());
     }
+
+    /// <summary>Tests for a setting that is on or off.</summary>
+    /// <param name="name">Setting.</param>
+    /// <returns>Whether the value is true or false.</returns>
+    private static bool IsSwitch(string name) => name is "ieee_floating_point_ops" or "integer_division" or "enable_logging" or "logging_flush";
+
+    /// <summary>Lists the values of a setting with a fixed set of values.</summary>
+    /// <param name="name">Setting.</param>
+    /// <returns>The choices, or null for another kind of setting.</returns>
+    private static FormChoice[]? Choices(string name) => name switch
+    {
+        _ when IsSwitch(name) => [new("On", "true"), new("Off", "false")],
+        "arithmetic_profile" => [new("Legacy", "legacy"), new("Version 1", "v1")],
+        "logging_level" => [new("Everything", "debug"), new("Information and errors", "info"), new("Errors", "error")],
+        "logging_storage" => [new("Memory", "memory"), new("Error output of the application", "stderr")],
+        "logging_component" => [new("All", "all"), new("Queries", "query"), new("Transactions", "transaction"), new("Storage", "storage")],
+        _ => null,
+    };
 
     /// <summary>Selects the folder that a database starts with.</summary>
     /// <param name="session">Source.</param>
@@ -166,6 +178,11 @@ internal static class NativeSettings
             "ieee_floating_point_ops" => "Use IEEE floating-point results for division by zero when enabled; otherwise division by zero raises an error.",
             "integer_division" => "Use integer division for / when both operands are integers.",
             "arithmetic_profile" => "The legacy profile keeps the existing arithmetic behavior. The v1 profile rejects zero divisors for // and for % on exact numbers.",
+            "enable_logging" => "Keep a log of queries, transactions and storage. SELECT * FROM reactivedb_logs() shows it.",
+            "logging_level" => "Least important entries that the log keeps.",
+            "logging_storage" => "Place that receives the log entries.",
+            "logging_component" => "Part of the engine that the log covers.",
+            "logging_flush" => "Write each log entry at once. This is slower, but no entry is lost when the application stops.",
             "query_spill_directory" => "Folder for the temporary files of large queries. It needs a complete path.",
             _ => null,
         };

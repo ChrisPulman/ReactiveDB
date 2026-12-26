@@ -53,7 +53,7 @@ SELECT id FROM products;
 
 The selection belongs to this connection and does not change other connections or the underlying database handle's selection. It lasts until changed or the connection closes. An active attachment cannot be detached. Select another catalog first, then detach it. An explicitly qualified reference can still target another catalog, including `reactivedb.main.products` for the primary database.
 
-Selecting a read-only attachment does not grant write access. Unqualified mutations targeting it are rejected, as are explicitly targeted writes to it. A mutation cannot write across catalogs or depend on relations in another catalog. Selection does not create a distributed transaction.
+Selecting a read-only attachment does not grant write access. Unqualified mutations targeting it are rejected, as are explicitly targeted writes to it. A mutation cannot write across catalogs or depend on relations in another catalog. **Transaction limit.** A transaction can write to only one database. To update multiple databases, use a separate transaction for each. If a later transaction fails, earlier commits remain in effect.
 
 ## Discover attached catalogs
 

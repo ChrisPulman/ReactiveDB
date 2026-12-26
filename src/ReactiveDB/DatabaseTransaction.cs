@@ -155,35 +155,10 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     /// <param name="cancellationToken">Cancellation before publication.</param>
     /// <returns>Affected row count.</returns>
     /// <exception cref="FormatException">Statement and result type disagree.</exception>
-    internal ValueTask<long> ExecuteStatementAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
+    internal async ValueTask<long> ExecuteStatementAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-        var fullText = sql.Contains("_fts_index", StringComparison.OrdinalIgnoreCase) ? SqlFtsCommand.Parse(SqlComments.Normalize(sql)) : null;
-        if (fullText is not null)
-        {
-            if (output is not null)
-            {
-                throw new FormatException("Full-text index statements do not return rows.");
-            }
-
-            ChangeFullText(fullText, cancellationToken);
-            return new(0L);
-        }
-
-        if (Define(sql))
-        {
-            return new(0L);
-        }
-
-        sql = SqlNameBinder.Bind(sql, NameScope());
-        if (sql.AsSpan().TrimStart().StartsWith("WITH", StringComparison.OrdinalIgnoreCase))
-        {
-            return ExecuteWithAsync(sql, output, cancellationToken);
-        }
-
-        return output is not null && SqlSequenceQuery.IsSelection(sql)
-            ? CollectSequenceAsync(sql, output, cancellationToken)
-            : ExecuteCommandAsync(sql, output, cancellationToken);
+        using var types = SqlNamedType.Enter(_definitions);
+        return await ExecuteBoundStatementAsync(sql, output, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Dispatches a table, view or index operation.</summary>
@@ -266,6 +241,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal SqlResult BindSql(string sql, CancellationToken token)
     {
+        using var types = SqlNamedType.Enter(_definitions);
         sql = SqlNameBinder.Bind(sql, NameScope());
         var capture = Basis.Extensions?.CaptureStatement();
         return SqlSequenceQuery.Evaluate(sql, Sequences, this, token) is { } row
@@ -324,6 +300,43 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     /// <inheritdoc/>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     bool ISqlCatalogKeys.Contains(string key) => Contains(key);
+
+    /// <summary>Dispatches a statement under the captured catalog.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <param name="output">Returning rows.</param>
+    /// <param name="cancellationToken">Cancellation before publication.</param>
+    /// <returns>Affected row count.</returns>
+    /// <exception cref="FormatException">The statement cannot return rows.</exception>
+    private ValueTask<long> ExecuteBoundStatementAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var fullText = sql.Contains("_fts_index", StringComparison.OrdinalIgnoreCase) ? SqlFtsCommand.Parse(SqlComments.Normalize(sql)) : null;
+        if (fullText is not null)
+        {
+            if (output is not null)
+            {
+                throw new FormatException("Full-text index statements do not return rows.");
+            }
+
+            ChangeFullText(fullText, cancellationToken);
+            return new(0L);
+        }
+
+        if (Define(sql))
+        {
+            return new(0L);
+        }
+
+        sql = SqlNameBinder.Bind(sql, NameScope());
+        if (sql.AsSpan().TrimStart().StartsWith("WITH", StringComparison.OrdinalIgnoreCase))
+        {
+            return ExecuteWithAsync(sql, output, cancellationToken);
+        }
+
+        return output is not null && SqlSequenceQuery.IsSelection(sql)
+            ? CollectSequenceAsync(sql, output, cancellationToken)
+            : ExecuteCommandAsync(sql, output, cancellationToken);
+    }
 
     /// <summary>Captures virtual relation contents before returning a query stream.</summary>
     /// <param name="capture">Atomic statement state.</param>

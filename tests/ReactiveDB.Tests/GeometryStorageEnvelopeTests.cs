@@ -34,7 +34,7 @@ public sealed class GeometryStorageEnvelopeTests
     [Arguments("[]")]
     [Arguments("1")]
     [Arguments("{}")]
-    [Arguments("{\"\\u0000extension\":\"unknown\",\"version\":1,\"payload\":\"\"}")]
+    [Arguments("{\"\\u0000extension\":\"\",\"version\":1,\"payload\":\"\"}")]
     [Arguments("{\"version\":1,\"payload\":\"\"}")]
     [Arguments("{\"\\u0000extension\":\"spatial.geometry\",\"payload\":\"\"}")]
     [Arguments("{\"\\u0000extension\":\"spatial.geometry\",\"version\":1}")]
@@ -42,7 +42,7 @@ public sealed class GeometryStorageEnvelopeTests
     [Arguments("{\"\\u0000extension\":\"spatial.geometry\",\"version\":\"1\",\"payload\":\"\"}")]
     [Arguments("{\"\\u0000extension\":\"spatial.geometry\",\"version\":1,\"payload\":false}")]
     [Arguments("{\"\\u0000extension\":\"spatial.geometry\",\"version\":0,\"payload\":\"\"}")]
-    [Arguments("{\"\\u0000extension\":\"spatial.geometry\",\"version\":2,\"payload\":\"\"}")]
+    [Arguments("{\"\\u0000extension\":\"spatial.geometry\",\"version\":-1,\"payload\":\"\"}")]
     [Arguments("{\"\\u0000extension\":\"spatial.geometry\",\"version\":1.5,\"payload\":\"\"}")]
     [Arguments("{\"\\u0000extension\":\"spatial.geometry\",\"version\":999999999999999999999,\"payload\":\"\"}")]
     [Arguments("{\"\\u0000extension\":\"spatial.geometry\",\"version\":1,\"payload\":\"\",\"extra\":0}")]
@@ -54,5 +54,20 @@ public sealed class GeometryStorageEnvelopeTests
     {
         using var document = JsonDocument.Parse(json);
         await Assert.That(() => SqlExtensionStorage.Read(document.RootElement)).Throws<InvalidDataException>();
+    }
+
+    /// <summary>Keeps the bytes of an unknown identifier or a newer version.</summary>
+    /// <param name="name">Stored identifier.</param>
+    /// <param name="version">Stored version.</param>
+    /// <param name="registered">Supported version of the identifier, if any.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("unknown", 1, null)]
+    [Arguments("spatial.geometry", 2, 1)]
+    public async Task UnsupportedEnvelopeKeepsBytes(string name, int version, int? registered)
+    {
+        using var document = JsonDocument.Parse($"{{\"\\u0000extension\":\"{name}\",\"version\":{version},\"payload\":\"AAE=\"}}");
+        var value = SqlExtensionStorage.Read(document.RootElement);
+        await Assert.That(value).IsEqualTo(new SqlUnavailableValue(name, version, new([0, 1]), registered));
     }
 }

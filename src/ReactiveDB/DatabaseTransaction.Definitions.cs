@@ -20,6 +20,24 @@ public sealed partial class DatabaseTransaction
     /// <summary>Staged schemas and macros.</summary>
     private SqlDefinitions _definitions;
 
+    /// <summary>Lists definition keys owned by a schema.</summary>
+    /// <param name="keys">Definition catalog keys.</param>
+    /// <param name="schema">Schema name.</param>
+    /// <returns>Catalog keys.</returns>
+    private static List<string> SchemaDefinitionKeys(IEnumerable<string> keys, string schema)
+    {
+        var types = new List<string>();
+        foreach (var key in keys)
+        {
+            if (SqlSchemaNames.InSchema(key, schema))
+            {
+                types.Add(key);
+            }
+        }
+
+        return types;
+    }
+
     /// <summary>Scans catalog keys for a temporary relation.</summary>
     /// <param name="tables">Catalog entries.</param>
     /// <returns>Whether a temporary relation exists.</returns>
@@ -82,6 +100,12 @@ public sealed partial class DatabaseTransaction
     /// <returns>Whether the statement was handled.</returns>
     private bool Define(string sql)
     {
+        if (SqlTypeStatement.Match(sql) is { } type)
+        {
+            ChangeType(type);
+            return true;
+        }
+
         if (Basis.Session.TryApply(sql, _definitions))
         {
             return true;
@@ -293,20 +317,20 @@ public sealed partial class DatabaseTransaction
         }
 
         var members = SchemaMembers(stored);
-        var macros = new List<string>();
-        foreach (var key in _definitions.Macros.Keys)
-        {
-            if (SqlSchemaNames.InSchema(key, stored))
-            {
-                macros.Add(key);
-            }
-        }
+        var macros = SchemaDefinitionKeys(_definitions.Macros.Keys, stored);
 
-        if ((members.Count != 0 || macros.Count != 0) && !groups["cascade"].Success)
+        var types = SchemaDefinitionKeys(_definitions.Types.Keys, stored);
+        if ((members.Count != 0 || macros.Count != 0 || types.Count != 0) && !groups["cascade"].Success)
         {
             throw new InvalidOperationException($"Schema '{stored}' is not empty. Use CASCADE to drop its objects.");
         }
 
+        foreach (var type in types)
+        {
+            DropType(type, true, true);
+        }
+
+        members = SchemaMembers(stored);
         Relations = Relations.RemoveAll(relation => SqlSchemaNames.InSchema(relation.Child, stored));
         foreach (var key in members)
         {

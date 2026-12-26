@@ -161,7 +161,7 @@ public sealed class SqlDatabaseTransferTests
     [Arguments("{}")]
     [Arguments("""{"format":1}""")]
     [Arguments("""{"format":"ReactiveDB export","version":1.5}""")]
-    [Arguments("""{"format":"ReactiveDB export","version":2}""")]
+    [Arguments("""{"format":"ReactiveDB export","version":3}""")]
     [Arguments("""{"format":"Other","version":1}""")]
     [Arguments("""{"format":"ReactiveDB export","version":1,"data":"xml"}""")]
     [Arguments("""{"format":"ReactiveDB export","version":1,"data":"csv","schema":["COPY t FROM 'x.csv'"]}""")]

@@ -128,6 +128,7 @@ internal static class SqlBuiltInFunctions
         {
             "tables", "columns", "schemas", "views", "constraints", "indexes", "dependencies", "sequences",
             "functions", "prepared_statements", "settings", "variables", "rejects", "reject_scans", "version", "keywords", "types", "databases",
+            "logs", "log_status",
         })
         {
             yield return Row(identity, $"reactivedb_{suffix}", "table", "TABLE", [], [], ScalarVolatility.Stable);

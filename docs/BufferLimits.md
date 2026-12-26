@@ -83,4 +83,14 @@ Other grouping sets, grouped projections with volatile expressions, and grouped 
 - `MEDIAN`, `MAD`, `MODE`, `ENTROPY`, `HISTOGRAM`, `HISTOGRAM_EXACT`, exact and approximate quantiles, `APPROX_COUNT_DISTINCT`, and `APPROX_TOP_K`.
 - `COUNTIF`, `COUNT_IF`, `DECIMAL_AVERAGE`, `FSUM`, `SUMKAHAN`, `KAHAN_SUM`, `FAVG`, `PRODUCT`, `GEOMEAN`, `GEOMETRIC_MEAN`, `SKEWNESS`, `KURTOSIS`, `KURTOSIS_POP`, and bitwise aggregates.
 
-The spill codec supports common scalar SQL values, arrays and row records. A retained key, grouped input or result that exceeds its spill workspace fails with a memory-limit error. A statement that exhausts the disk quota fails with a `query_spill_bytes` error. The row-count limit also applies. Grouped consumers that request a materialized result retain the final result rows.
+The spill codec supports common scalar SQL values, enum values of a type in the catalog, arrays and row records. A retained key, grouped input or result that exceeds its spill workspace fails with a memory-limit error. A statement that exhausts the disk quota fails with a `query_spill_bytes` error. The row-count limit also applies. Grouped consumers that request a materialized result retain the final result rows.
+
+## Temporary storage for window projections
+
+With a finite `query_memory_bytes`, a projection that shares one window specification can sort its inputs into packed runs and replay one complete partition at a time. The frame engine sees every peer in the partition and supports `ROWS`, `RANGE`, and `GROUPS`, frame exclusions, and `IGNORE NULLS` and `RESPECT NULLS` on eligible value functions. `QUALIFY` runs after the window. Output runs restore encounter order or the requested visible `ORDER BY`, including ties. The row limit still counts matching rows before `QUALIFY`.
+
+Unfiltered `COUNT(value)`, `SUM`, `AVG`, scalar `MIN`, and scalar `MAX` over declared `INTEGER` inputs use integer batches for fixed `ROWS` frames that include the current row and have no exclusion. Other supported frames use the row frame engine inside each partition. With no byte limit, window projections use the original in-memory path.
+
+A finite limit raises a `query_memory_bytes` error for multiple window specifications, hidden final sort keys, output `DISTINCT`, volatile expressions, and sources without a supported spill representation. Unsupported calls include `FILL`, functions with aggregate-local or function-local ordering, `DISTINCT` reductions, and window reductions other than `COUNT`, `SUM`, `AVG`, scalar `MIN` and scalar `MAX`. This includes collection, string, JSON and VARIANT aggregates, ranked or associated extrema, approximate aggregates, distribution statistics, frequency tables and bitwise reductions.
+
+Each complete partition must fit its byte allowance, including its keys, inputs, output slots and frame workspace. When grouping precedes windows, the completed groups also occupy charged memory. Nonempty window results use packed temporary storage and can exhaust `query_spill_bytes`. `EXPLAIN` reports `window_execution` as `row`, `integer-batch-spill`, `partition-spill` or `memory-limit-error`.

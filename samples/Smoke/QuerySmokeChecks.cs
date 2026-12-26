@@ -24,6 +24,10 @@ internal static class QuerySmokeChecks
 
         await ApplicationExtensionChecks.VerifyAsync().ConfigureAwait(false);
 
+        await ExtensionCodecChecks.VerifyAsync().ConfigureAwait(false);
+
+        await ApplicationAggregateChecks.VerifyAsync().ConfigureAwait(false);
+
         await ComputedSecondaryChecks.VerifyAsync().ConfigureAwait(false);
 
         await StorageInspectionChecks.VerifyAsync().ConfigureAwait(false);

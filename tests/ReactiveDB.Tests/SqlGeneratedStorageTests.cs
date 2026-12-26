@@ -44,7 +44,7 @@ public sealed class SqlGeneratedStorageTests
             await db.CheckpointAsync(default);
         }
 
-        await Assert.That(await CatalogFormatGateTests.TagAsync(path)).IsEqualTo(RecoveryFraming.DeclarationCheckpoint);
+        await Assert.That(await CatalogFormatGateTests.TagAsync(path)).IsEqualTo(RecoveryFraming.ObjectCheckpoint);
         await using var restored = await DatabaseFile.OpenAsync(path, new(), default);
         await Assert.That(await ReadAsync(restored.Current, "SELECT doubled FROM generated_view ORDER BY doubled")).IsEqualTo("10,18");
         await Assert.That(async () => await restored.ExecuteSqlAsync("INSERT INTO items(id,amount) VALUES (4,9)", default)).Throws<InvalidOperationException>();
@@ -69,7 +69,7 @@ public sealed class SqlGeneratedStorageTests
         var update = Path.Combine($"{path}.wal", $"{db.Current.Version:D20}.wal");
         using (var segment = await JournalFiles.ReadAsync(update, default))
         {
-            await Assert.That(segment.RootElement[0].GetString()).IsEqualTo(RecoveryFraming.DeclarationJournal);
+            await Assert.That(segment.RootElement[0].GetString()).IsEqualTo(RecoveryFraming.ObjectJournal);
             await Assert.That(segment.RootElement[5][3][0].GetArrayLength()).IsEqualTo(BaseWidth);
         }
 
@@ -99,7 +99,7 @@ public sealed class SqlGeneratedStorageTests
             _ = await db.ExecuteSqlAsync("CREATE TABLE items(id INTEGER, doubled INTEGER GENERATED ALWAYS AS (id * 2))", default);
             _ = await db.ExecuteSqlAsync("DROP TABLE items", default);
             var segment = Path.Combine($"{path}.wal", $"{db.Current.Version:D20}.wal");
-            await Assert.That(await CatalogFormatGateTests.TagAsync(segment)).IsEqualTo(RecoveryFraming.DeclarationJournal);
+            await Assert.That(await CatalogFormatGateTests.TagAsync(segment)).IsEqualTo(RecoveryFraming.ObjectJournal);
         }
 
         await using var reopened = await DatabaseFile.OpenAsync(path, new(), default);

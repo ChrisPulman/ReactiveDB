@@ -1,6 +1,6 @@
 # Quoted output aliases
 
-`QuerySql` accepts double-quoted output aliases after `AS`. Spaces, punctuation,
+`QuerySql` accepts double-quoted output aliases, with or without `AS`. Spaces, punctuation,
 keywords and labels longer than 128 characters are preserved. Write a doubled
 double quote inside a label to represent one quote:
 

@@ -10,6 +10,9 @@ namespace ReactiveDB;
 /// <summary>Expands constant catalog references into ordinary bound relations.</summary>
 internal static class SqlQueryTable
 {
+    /// <summary>One ordinary or escaped quoted catalog name component.</summary>
+    private const string Identifier = """(?:\w+|"(?:[^"]|"")+")""";
+
     /// <summary>Calls and quoted tokens, scanned together to preserve literal text.</summary>
     private static readonly Regex Calls = new(
         "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|\\bquery_table\\s*\\(",
@@ -21,7 +24,7 @@ internal static class SqlQueryTable
 
     /// <summary>Literal identifiers accepted by the catalog grammar.</summary>
     private static readonly Regex Name = new(
-        @"\A'(?<name>(?:information_schema\.)?\w+)'\z",
+        @"\A'(?<name>" + Identifier + @"(?:\s*\.\s*" + Identifier + @"){0,2})'\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 

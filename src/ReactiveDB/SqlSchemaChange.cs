@@ -31,7 +31,7 @@ internal static class SqlSchemaChange
 
         var rows = Rewrite(source, layout, edit, token);
         var definition = new TableDefinition<object, SqlRecord>(edit.Source, static row => row.Key);
-        var result = new SqlTable(layout, new(definition, new(source.Data.Current.Version + 1, rows)));
+        var result = new SqlTable(layout, new(definition, new(source.Data.Current.Version + 1, rows)), source.ObjectId) { PersistObjectId = source.PersistObjectId };
         if (layout.EmptyIndexes.Length != 0)
         {
             result.RecoverIndexes(null, ((IDictionary<object, SqlRecord>)rows).Keys, token);
@@ -140,6 +140,10 @@ internal static class SqlSchemaChange
             if (convert is not null)
             {
                 values[target] = convert(pair.Value);
+            }
+            else if (target >= 0)
+            {
+                _ = SqlUnavailableValue.Require(values[target]);
             }
 
             var row = layout.Build(values, null);

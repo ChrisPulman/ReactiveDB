@@ -1,0 +1,72 @@
+# ReactiveDB shell and diagnostics
+
+Run `ReactiveDB.Shell -no-init -csv -header :memory: "SELECT 1 AS value"` to print a CSV header and one record.
+Supply a database path in place of `:memory:` for a durable session. Without a SQL argument the shell reads
+semicolon-terminated statements and line-oriented dot commands. Use `-help` for switches and `.help` for commands.
+The default initialization script is `.reactivedbrc` in the user's home directory. Choose another with
+`-init FILE` or disable initialization with `-no-init`. Only load scripts you trust. They can open and write files.
+
+## Scripts and output
+
+Use single or double quotes around dot-command arguments and double the matching quote to escape it.
+Backslashes are literal. A pending SQL statement takes precedence over dot commands. Nested `.read` files
+use absolute normalized paths for cycle detection and have a depth limit of 16. Relative filenames resolve
+from the process working directory. Patterns are case-sensitive literal substrings. No OS command is enabled.
+
+Results go to standard output. Errors, timing, prompts and input echo go to standard error. Echo repeats
+the supplied input verbatim, so keep it disabled for sensitive scripts. Use `-bail` to stop at the first error.
+Invocation errors return 2, execution errors return 1 and batch interruption returns 130.
+
+`.output FILE` changes the normal result destination. `.once FILE` affects the next result only.
+A SQL failure before a result is available leaves the target pending. Starting a result consumes the
+target even if opening or writing it fails. Use `stdout` to route back to the original result stream.
+For example, the first result below goes to the file and the second goes to the normal stream.
+
+```text
+.mode json
+.once result.json
+SELECT 1 AS first;
+SELECT 2 AS second;
+```
+
+Use `.import --csv --header --append data.csv items` to append by column name.
+For creation supply `--create --schema 'id INTEGER PRIMARY KEY, label VARCHAR'` instead of `--append`.
+Without a reject allowance a failure rolls back the import, including table creation. JSON arrays use
+`--json` and are read as a whole. Use `--jsonlines` to read a sequence of objects one line at a time.
+Use `.backup FILE` for a committed snapshot. To examine a backup, open a memory session, run
+`.restore FILE`, then use `.backup` to save the restored state before exiting.
+
+## Diagnostic log
+
+The log belongs to the database handle and starts disabled on every open. To collect query events, run
+
+```sql
+SET logging_capacity = 256;
+SET logging_component = 'query';
+SET enable_logging = true;
+SELECT current_query_id() AS query_id;
+SELECT * FROM reactivedb_logs();
+SELECT * FROM reactivedb_log_status();
+RESET enable_logging;
+```
+
+Capacity is 1 through 65,536 events. The oldest event is evicted first, including when reducing capacity.
+The status row reports retained and dropped events and counts sink failures independently. Reading either
+log relation does not publish another event. Disabling collection retains the current snapshot.
+Events use UTC timestamps, fixed labels and numeric measurements. No SQL, argument values, URLs, rows,
+exception text or provider payloads are copied into the log. Elapsed ticks use a monotonic clock.
+Allocated bytes measure process-wide allocation changes and may include concurrent work. Peak reserved
+bytes and spill bytes use the statement's resource account when one is active.
+
+Use `logging_level` with `debug`, `info` (default) or `error`. Components are `all` (default),
+`query`, `transaction` and `storage`. A transaction statement event records execution, not a commit.
+The default `logging_storage` is `memory`. Both `stderr` and `file` also retain the bounded memory history.
+For file logging the host must first call `database.Current.SetLogDirectory(directory)` with a trusted
+dedicated directory. SQL cannot grant that access. The active file is `reactive.log`, with up to three
+numbered archives and 1 MiB per file. Set `logging_flush` to true to request a durable file flush or
+explicitly flush standard error for each event.
+
+Environment reads are denied by default. Grant an individual allowlisted variable with `-allow-env NAME`.
+External resource providers and irreversible teardown approval are registered by the host through
+`ExternalResourceRegistry`. Its bindings are process-local. Deregistration leaves the resource alive.
+Inspect `GetPendingCleanup()` after failed publication or teardown and retry with the same owned handle.

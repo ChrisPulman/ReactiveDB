@@ -158,6 +158,40 @@ public sealed class SqlSortEntryCodecCorruptionTests
             writer.Write(Null);
         });
 
+    /// <summary>Enum values resolve in the catalog of the statement, and unknown types or labels are rejected.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task EnumValuesResolveInTheirCatalog()
+    {
+        var db = new Database();
+        _ = await db.ExecuteSqlAsync("CREATE TYPE mood AS ENUM ('sad', 'ok')", CancellationToken.None);
+        var definitions = db.Current.Definitions;
+        var type = definitions.Types["mood"];
+        var value = type.Convert("ok");
+        var bytes = SqlSortEntryCodec.Encode(new(0, [value], null));
+        using (SqlNamedType.Enter(definitions))
+        {
+            await Assert.That(SqlSortEntryCodec.Decode(bytes).Keys[0]).IsSameReferenceAs(value);
+            var unknown = SqlSortEntryCodec.Encode(new(0, [value], null));
+            unknown[^(sizeof(char) + 1)] = (byte)'x';
+            await Assert.That(() => SqlSortEntryCodec.Decode(unknown)).Throws<InvalidDataException>();
+        }
+
+        await Assert.That(() => SqlSortEntryCodec.Decode(bytes)).Throws<InvalidDataException>();
+    }
+
+    /// <summary>Typed nulls and values of a domain outside the catalog cannot be spilled.</summary>
+    /// <param name="label">Label, or null.</param>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    [Arguments(null)]
+    [Arguments("ok")]
+    public async Task EnumValuesWithoutCatalogAreRejected(string? label)
+    {
+        var value = new SqlEnumDomain("db", "main", "mood", ["sad", "ok"]).CreateValue(label);
+        await Assert.That(() => SqlSortEntryCodec.Encode(new(0, [value], null))).Throws<InvalidOperationException>();
+    }
+
     /// <summary>Empty compound values preserve valid zero lengths.</summary>
     /// <returns>Assertion completion.</returns>
     [Test]

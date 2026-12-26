@@ -202,7 +202,7 @@ public sealed partial class DatabaseConnection : ISqlReturningExecutor, IAsyncDi
         }
         catch (Exception error)
         {
-            SqlDiagnostic.Attach(error, original);
+            SqlDiagnostic.Attach(error, original, sql);
             throw;
         }
     }
@@ -229,7 +229,7 @@ public sealed partial class DatabaseConnection : ISqlReturningExecutor, IAsyncDi
         }
         catch (Exception error)
         {
-            SqlDiagnostic.Attach(error, original);
+            SqlDiagnostic.Attach(error, original, sql);
             throw;
         }
     }

@@ -116,4 +116,32 @@ public sealed class SqlQueryTableTests
         var row = await database.Current.QuerySql(sql, CancellationToken.None).SingleAsync();
         await Assert.That(row["text"]).IsEqualTo(sql);
     }
+
+    /// <summary>Resolves qualified literal names through the ordinary catalog binder.</summary>
+    /// <param name="name">Qualified catalog reference.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments("reporting.t")]
+    [Arguments("reactivedb.reporting.t")]
+    [Arguments("\"reporting\".\"t\"")]
+    public async Task QualifiedNames(string name)
+    {
+        var database = new Database();
+        await database.ExecuteSqlAsync("CREATE SCHEMA reporting", CancellationToken.None);
+        await database.ExecuteSqlAsync("CREATE TABLE reporting.t AS SELECT 1 AS x", CancellationToken.None);
+        var row = await database.Current.QuerySql($"SELECT x FROM query_table('{name}')", CancellationToken.None).SingleAsync();
+        await Assert.That(row["x"]).IsEqualTo(1);
+        await Assert.That(() => database.Current.QuerySql("SELECT * FROM query_table(['reporting.t','missing.t'])", CancellationToken.None)).Throws<KeyNotFoundException>();
+    }
+
+    /// <summary>Rejects malformed and overqualified identifiers before expansion.</summary>
+    /// <param name="name">Invalid literal catalog reference.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments("a.b.c.d")]
+    [Arguments("a..b")]
+    [Arguments("\"\"")]
+    [Arguments("a WHERE true")]
+    public async Task InvalidQualifiedNames(string name) =>
+        await Assert.That(() => SqlQueryTable.Rewrite($"SELECT * FROM query_table('{name}')")).Throws<FormatException>();
 }

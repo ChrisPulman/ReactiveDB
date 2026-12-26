@@ -26,16 +26,7 @@ internal static class SqlApplicationScalar
             throw new FormatException("Invalid scalar function arity.");
         }
 
-        var declaration = function.ReturnType switch
-        {
-            var type when type == typeof(int) => "INTEGER",
-            var type when type == typeof(long) => "BIGINT",
-            var type when type == typeof(double) => "DOUBLE",
-            var type when type == typeof(string) => "VARCHAR",
-            var type when type == typeof(decimal) => "DECIMAL",
-            var type when type == typeof(bool) => "BOOLEAN",
-            _ => throw new FormatException("Unsupported scalar function return type."),
-        };
+        var declaration = Declaration(function.ReturnType);
         var readers = args.ToArray();
         return SqlDeclaredReader<T>.Bind(Read, declaration);
 
@@ -70,6 +61,21 @@ internal static class SqlApplicationScalar
             }
         }
     }
+
+    /// <summary>Maps a portable callback result to its SQL declaration.</summary>
+    /// <param name="result">CLR result type.</param>
+    /// <returns>SQL type.</returns>
+    /// <exception cref="FormatException">The result type is unsupported.</exception>
+    internal static string Declaration(Type result) => result switch
+        {
+            var type when type == typeof(int) => "INTEGER",
+            var type when type == typeof(long) => "BIGINT",
+            var type when type == typeof(double) => "DOUBLE",
+            var type when type == typeof(string) => "VARCHAR",
+            var type when type == typeof(decimal) => "DECIMAL",
+            var type when type == typeof(bool) => "BOOLEAN",
+            _ => throw new FormatException("Unsupported scalar function return type."),
+        };
 
     /// <summary>Per-invocation storage for short scalar signatures.</summary>
     [System.Runtime.CompilerServices.InlineArray(InlineCapacity)]

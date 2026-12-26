@@ -82,10 +82,19 @@ internal static class DatabaseExtensionFactory
     /// <param name="extensions">Application-selected scalar bundles.</param>
     /// <param name="tables">Application-selected table bundles.</param>
     /// <returns>An independent lifecycle and immutable dispatch catalog.</returns>
-    internal static DatabaseExtensions Create(IEnumerable<ApplicationScalarExtension> extensions, IEnumerable<ApplicationTableExtension> tables)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static DatabaseExtensions Create(IEnumerable<ApplicationScalarExtension> extensions, IEnumerable<ApplicationTableExtension> tables) => Create(extensions, tables, []);
+
+    /// <summary>Combines application functions with the built-in catalog.</summary>
+    /// <param name="extensions">Application-selected scalar bundles.</param>
+    /// <param name="tables">Application-selected table bundles.</param>
+    /// <param name="aggregates">Application-selected aggregate bundles.</param>
+    /// <returns>An independent lifecycle and immutable dispatch catalog.</returns>
+    internal static DatabaseExtensions Create(IEnumerable<ApplicationScalarExtension> extensions, IEnumerable<ApplicationTableExtension> tables, IEnumerable<ApplicationAggregateExtension> aggregates)
     {
         ArgumentNullException.ThrowIfNull(extensions);
         ArgumentNullException.ThrowIfNull(tables);
+        ArgumentNullException.ThrowIfNull(aggregates);
         var descriptors = Registry.CreatePlan(Contract).ToBuilder();
         foreach (var extension in extensions)
         {
@@ -97,6 +106,12 @@ internal static class DatabaseExtensionFactory
         {
             ArgumentNullException.ThrowIfNull(table);
             descriptors.Add(table.Descriptor);
+        }
+
+        foreach (var aggregate in aggregates)
+        {
+            ArgumentNullException.ThrowIfNull(aggregate);
+            descriptors.Add(aggregate.Descriptor);
         }
 
         return new(new(new(descriptors), Contract, static (entry, _) => ValueTask.FromResult(entry.Factory(entry)), static _ => ValueTask.CompletedTask));

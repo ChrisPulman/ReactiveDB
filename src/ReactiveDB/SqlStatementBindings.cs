@@ -59,7 +59,10 @@ internal sealed partial class SqlStatementBindings
     /// <returns>Statement-local services.</returns>
     internal static SqlStatementBindings WithFullText(SqlStatementBindings? current, Func<string, ISqlSource> resolve, CancellationToken token) =>
         new(current?._spatial ?? false, current?._functions ?? ImmutableDictionary<string, BoundScalarFunction>.Empty)
-        { Search = (resolve, token) };
+        {
+            Search = (resolve, token),
+            Aggregates = current?.Aggregates ?? ImmutableDictionary.Create<string, ApplicationAggregateFunction>(StringComparer.OrdinalIgnoreCase),
+        };
 
     /// <summary>Combines services from one atomic activation publication.</summary>
     /// <param name="services">Captured services.</param>
@@ -82,7 +85,9 @@ internal sealed partial class SqlStatementBindings
     /// <returns>Registered volatility, or null for a different function family.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static ScalarVolatility? Volatility<T>(string name, Dictionary<string, Func<T, object?>> columns) =>
-        Capture(columns)?._functions.GetValueOrDefault(name)?.Volatility;
+        Capture(columns) is { } service
+            ? service._functions.GetValueOrDefault(name)?.Volatility ?? service.Aggregates.GetValueOrDefault(name)?.Volatility
+            : null;
 
     /// <summary>Authenticates the private capability without evaluating an arbitrary reader.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
@@ -90,6 +95,15 @@ internal sealed partial class SqlStatementBindings
     /// <returns>The captured service or null for absent or forged metadata.</returns>
     internal static SqlStatementBindings? Capture<T>(Dictionary<string, Func<T, object?>> columns) =>
         columns.TryGetValue(Spatial, out var reader) ? reader.Target as SqlStatementBindings : null;
+
+    /// <summary>Reports the missing extension for an unbound function in a reserved namespace.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="name">Normalized function name.</param>
+    /// <param name="columns">Private binding scope.</param>
+    /// <exception cref="FormatException">No active extension provides the function.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static void RequireExtension<T>(string name, Dictionary<string, Func<T, object?>> columns) =>
+        SqlInterchangeRejection.RequireExtension(name, Capture(columns) is { _spatial: true });
 
     /// <summary>Binds functions against the services and full-text indexes visible to this statement.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
@@ -157,7 +171,8 @@ internal sealed partial class SqlStatementBindings
     {
         for (var match = Calls.Match(expression); match.Success; match = match.NextMatch())
         {
-            if (_functions.TryGetValue(match.Groups["function"].Value, out var function) && function.Volatility == ScalarVolatility.Volatile)
+            var name = match.Groups["function"].Value;
+            if ((_functions.GetValueOrDefault(name)?.Volatility ?? Aggregates.GetValueOrDefault(name)?.Volatility) == ScalarVolatility.Volatile)
             {
                 return true;
             }
@@ -171,7 +186,7 @@ internal sealed partial class SqlStatementBindings
     /// <returns>The statement-local view of application functions.</returns>
     internal SqlStatementBindings ForStatement(CancellationToken token)
     {
-        if (_functions.IsEmpty || token == _token)
+        if ((_functions.IsEmpty && Aggregates.IsEmpty) || token == _token)
         {
             return this;
         }
@@ -187,7 +202,7 @@ internal sealed partial class SqlStatementBindings
     internal SqlStatementBindings? For(string sql) =>
         Search is not null
         || (_spatial && sql.Contains(SpatialPrefix, StringComparison.OrdinalIgnoreCase))
-        || ((!_functions.IsEmpty || !Tables.IsEmpty) && sql.Contains(ApplicationPrefix, StringComparison.OrdinalIgnoreCase))
+        || ((!_functions.IsEmpty || !Tables.IsEmpty || !Aggregates.IsEmpty) && sql.Contains(ApplicationPrefix, StringComparison.OrdinalIgnoreCase))
             ? this
             : null;
 

@@ -113,13 +113,35 @@ internal static class SqlComparison
         return IsNumber(left) && IsNumber(right) ? SqlNumericKeys.Compare(left, right) : CompareOther(left, right, depth);
     }
 
+    /// <summary>Compares two values in declaration order.</summary>
+    /// <param name="left">Enum operand.</param>
+    /// <param name="right">Enum or text operand.</param>
+    /// <returns>Relative label order.</returns>
+    /// <exception cref="FormatException">Incompatible domain or label.</exception>
+    private static int CompareEnum(SqlEnumValue left, object right) =>
+        left.Domain.Convert(right) is SqlEnumValue item
+            ? Nullable.Compare(left.Code, item.Code)
+            : throw new FormatException("Expected a label from the same enum domain.");
+
     /// <summary>Handles binary and structured values after scalar dispatch.</summary>
     /// <param name="left">First operand.</param>
     /// <param name="right">Second operand.</param>
     /// <param name="depth">Active list depth.</param>
     /// <returns>Relative order.</returns>
-    private static int CompareOther(object left, object right, int depth) =>
-        TryBinary(left, out var binary) && TryBinary(right, out var payload) ? binary.SequenceCompareTo(payload) : CompareStructured(left, right, depth);
+    private static int CompareOther(object left, object right, int depth)
+    {
+        if (left is SqlEnumValue firstEnum)
+        {
+            return CompareEnum(firstEnum, right);
+        }
+
+        if (right is SqlEnumValue secondEnum)
+        {
+            return -CompareEnum(secondEnum, left);
+        }
+
+        return TryBinary(left, out var binary) && TryBinary(right, out var payload) ? binary.SequenceCompareTo(payload) : CompareStructured(left, right, depth);
+    }
 
     /// <summary>Compares list elements lexicographically, with shorter prefixes first.</summary>
     /// <param name="left">Left operand.</param>
@@ -202,6 +224,17 @@ internal static class SqlComparison
         return left.Count.CompareTo(right.Count);
     }
 
+    /// <summary>Orders two geometry values or two application-defined values.</summary>
+    /// <param name="left">First value.</param>
+    /// <param name="right">Second value.</param>
+    /// <returns>Relative order, or null for other operands.</returns>
+    private static int? CompareExtensions(object left, object right) => (left, right) switch
+    {
+        (ManagedGeometry first, ManagedGeometry second) => first.CompareTo(second),
+        (ExtensionValue first, ExtensionValue second) => first.CompareTo(second),
+        _ => null,
+    };
+
     /// <summary>Compares maps or compatible CLR values after list handling.</summary>
     /// <param name="left">First value.</param>
     /// <param name="right">Second value.</param>
@@ -209,9 +242,9 @@ internal static class SqlComparison
     /// <exception cref="InvalidOperationException">Incompatible operands.</exception>
     private static int CompareObjects(object left, object right)
     {
-        if (left is ManagedGeometry geometry && right is ManagedGeometry otherGeometry)
+        if (CompareExtensions(left, right) is { } order)
         {
-            return geometry.CompareTo(otherGeometry);
+            return order;
         }
 
         if (left is Variant first && right is Variant second)

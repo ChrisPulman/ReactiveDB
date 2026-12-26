@@ -10,37 +10,44 @@ namespace ReactiveDB;
 /// <summary>Runs a recursive component with separate previous and pending rows for each member.</summary>
 /// <param name="plans">Component execution plans.</param>
 /// <param name="bind">Binds the steps against the component's working tables.</param>
+/// <param name="bounded">Whether all members can use bounded execution.</param>
 /// <param name="token">Statement cancellation.</param>
-internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<SqlMutualRecursion.Member[], SqlResult[]> bind, CancellationToken token)
+internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<SqlMutualRecursion.Member[], SqlResult[]> bind, bool bounded, CancellationToken token)
 {
     /// <summary>Validated execution claimed by the first reader.</summary>
-    private Member[]? _first = Create(plans, bind, token);
+    private Member[]? _first = Create(plans, bind, bounded, token);
+
+    /// <summary>Gets a value indicating whether this component uses packed generations.</summary>
+    internal bool Bounded { get; } = bounded;
 
     /// <summary>Exposes one member without buffering its entire history.</summary>
     /// <param name="index">Member position.</param>
     /// <returns>Stream of accepted rows.</returns>
-    internal SqlResult Read(int index) => plans[index].Seed with { Rows = Enumerate(index, token) };
+    internal SqlResult Read(int index) => plans[index].Seed with { Rows = Run(index, null) };
 
     /// <summary>Runs all members once, routing output to the corresponding replay buffer.</summary>
     /// <param name="replay">Shared output of this component.</param>
     /// <returns>Interleaved member rows.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal IAsyncEnumerable<Row> Share(SqlRecursiveReplay replay) => Enumerate(-1, token, replay);
+    internal IAsyncEnumerable<Row> Share(SqlRecursiveReplay replay) => Run(-1, replay);
 
     /// <summary>Validates step widths and connects each step to the previous generation.</summary>
     /// <param name="plans">Component execution plans.</param>
     /// <param name="bind">Step binder.</param>
+    /// <param name="bounded">Whether to bind steps to spillable generations.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Independent execution state.</returns>
     /// <exception cref="FormatException">Mismatched projection widths.</exception>
-    private static Member[] Create(Plan[] plans, Func<Member[], SqlResult[]> bind, CancellationToken token)
+    private static Member[] Create(Plan[] plans, Func<Member[], SqlResult[]> bind, bool bounded, CancellationToken token)
     {
         var attempt = 0;
         while (true)
         {
             SqlRecursiveResolution.CheckAttempt(attempt);
             attempt++;
-            var members = Array.ConvertAll(plans, static plan => new Member(plan));
+            var members = bounded
+                ? Array.ConvertAll(plans, static plan => new Member(plan, new SqlRecursiveSpillState.WorkingRows()))
+                : Array.ConvertAll(plans, static plan => new Member(plan, null));
             var steps = bind(members);
             var changed = false;
             for (var i = 0; i < steps.Length; i++)
@@ -136,6 +143,13 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
         SqlRecursiveIndex? SelectedIndex(int member) => Select(member, index, replay) ? members[member].Index : null;
     }
 
+    /// <summary>Selects an execution path once for each reader.</summary>
+    /// <param name="index">Requested member.</param>
+    /// <param name="replay">Optional shared producer.</param>
+    /// <returns>Accepted rows in encounter order.</returns>
+    private IAsyncEnumerable<Row> Run(int index, SqlRecursiveReplay? replay) =>
+        Bounded ? EnumerateSpill(index, replay, token) : Enumerate(index, token, replay);
+
     /// <summary>Advances the entire component only after every input has been consumed.</summary>
     /// <param name="index">Requested member.</param>
     /// <param name="cancellationToken">Reader cancellation.</param>
@@ -143,7 +157,7 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
     /// <returns>Rows in generation order.</returns>
     private async IAsyncEnumerable<Row> Enumerate(int index, [EnumeratorCancellation] CancellationToken cancellationToken, SqlRecursiveReplay? replay = null)
     {
-        var members = Interlocked.Exchange(ref _first, null) ?? Create(plans, bind, token);
+        var members = Interlocked.Exchange(ref _first, null) ?? Create(plans, bind, false, token);
         var budget = new SqlRecursionBudget();
         var iteration = 0L;
         do
@@ -173,6 +187,64 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
         }
     }
 
+    /// <summary>Spills each member's staged rows and advances every member at the same barrier.</summary>
+    /// <param name="index">Requested member.</param>
+    /// <param name="replay">Optional shared output.</param>
+    /// <param name="cancellationToken">Reader cancellation.</param>
+    /// <returns>Rows in generation and member order.</returns>
+    private async IAsyncEnumerable<Row> EnumerateSpill(int index, SqlRecursiveReplay? replay, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var members = Interlocked.Exchange(ref _first, null) ?? Create(plans, bind, true, token);
+        var budget = new SqlRecursionBudget();
+        var resources = SqlStatementLimits.Resources!;
+        var states = new SqlRecursiveSpillState[members.Length];
+        for (var i = 0; i < states.Length; i++)
+        {
+            var plan = plans[i];
+            states[i] = new(resources, plan.Seed, plan.All, members[i].Spill!, cancellationToken);
+        }
+
+        try
+        {
+            var iteration = 0L;
+            bool active;
+            do
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                budget.BeginGeneration();
+                for (var i = 0; i < members.Length; i++)
+                {
+                    var member = members[i];
+                    await foreach (var row in member.Input.WithCancellation(cancellationToken).ConfigureAwait(false))
+                    {
+                        budget.Charge(plans[i].Seed.Names, row, iteration, cancellationToken);
+                        if (states[i].Accept(row, budget) && Select(i, index, replay))
+                        {
+                            yield return row;
+                        }
+                    }
+                }
+
+                active = false;
+                for (var i = 0; i < members.Length; i++)
+                {
+                    active |= states[i].Advance();
+                    members[i].Input = members[i].Step;
+                }
+
+                iteration++;
+            }
+            while (active);
+        }
+        finally
+        {
+            foreach (var state in states)
+            {
+                state.Dispose();
+            }
+        }
+    }
+
     /// <summary>Describes one recursive relation.</summary>
     /// <param name="Seed">Initial input.</param>
     /// <param name="All">Forward raw candidates.</param>
@@ -183,13 +255,17 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
 
     /// <summary>Mutable state local to one query enumerator and relation.</summary>
     /// <param name="plan">Relation definition.</param>
-    internal sealed class Member(Plan plan)
+    /// <param name="spill">Optional finite-budget working table.</param>
+    internal sealed class Member(Plan plan, SqlRecursiveSpillState.WorkingRows? spill)
     {
         /// <summary>Gets accumulated keyed rows through the last completed generation.</summary>
         internal SqlRecursiveIndex? Index { get; } = plan.Key is null ? null : new(new SqlRecursiveKey(plan.Seed, plan.Key));
 
         /// <summary>Gets the previous generation visible to step queries.</summary>
         internal List<Row> Working { get; } = [];
+
+        /// <summary>Gets the finite-budget working table, when selected.</summary>
+        internal SqlRecursiveSpillState.WorkingRows? Spill { get; } = spill;
 
         /// <summary>Gets or sets the current input.</summary>
         internal IAsyncEnumerable<Row> Input { get; set; } = plan.Seed.Rows;
@@ -198,7 +274,7 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
         internal IAsyncEnumerable<Row> Step { get; set; } = plan.Seed.Rows;
 
         /// <summary>Gets the duplicate set for UNION.</summary>
-        private HashSet<Row>? Seen { get; } = plan.All || plan.Key is not null
+        private HashSet<Row>? Seen { get; } = plan.All || plan.Key is not null || spill is not null
             ? null
 #if NET11_0_OR_GREATER
             : [with(new SqlSet.RowComparer(plan.Seed.Names, plan.Seed.Origin!.Collations))];

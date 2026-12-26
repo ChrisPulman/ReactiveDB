@@ -20,6 +20,8 @@ public sealed class SqlNativeSettingsTests
     {
         const string integer = "INTEGER";
         const string varchar = "VARCHAR";
+        const string boolean = "BOOLEAN";
+        const int logCapacity = 256;
         const int bytes = 268_435_456;
         const int iterations = 1_000_000;
         const int rows = 10_000_000;
@@ -30,8 +32,14 @@ public sealed class SqlNativeSettingsTests
                 ["arithmetic_profile", "legacy", varchar, Scope, "legacy"],
                 ["bignum_max_digits", DefaultDigits, integer, Scope, DefaultDigits],
                 ["buffer_max_rows", int.MaxValue, integer, Scope, int.MaxValue],
-                ["ieee_floating_point_ops", true, "BOOLEAN", Scope, true],
-                ["integer_division", false, "BOOLEAN", Scope, false],
+                ["enable_logging", false, boolean, Scope, false],
+                ["ieee_floating_point_ops", true, boolean, Scope, true],
+                ["integer_division", false, boolean, Scope, false],
+                ["logging_capacity", logCapacity, integer, Scope, logCapacity],
+                ["logging_component", "all", varchar, Scope, "all"],
+                ["logging_flush", false, boolean, Scope, false],
+                ["logging_level", "info", varchar, Scope, "info"],
+                ["logging_storage", "memory", varchar, Scope, "memory"],
                 ["query_memory_bytes", long.MaxValue, "BIGINT", Scope, long.MaxValue],
                 ["query_spill_bytes", 1L << 30, "BIGINT", Scope, 1L << 30],
                 ["query_spill_directory", Path.GetTempPath(), varchar, Scope, Path.GetTempPath()],
@@ -77,6 +85,12 @@ public sealed class SqlNativeSettingsTests
     [Arguments("recursive_max_rowx")]
     [Arguments("schemx")]
     [Arguments("search_patx")]
+    [Arguments("enable_logginx")]
+    [Arguments("logging_leveX")]
+    [Arguments("logging_storagx")]
+    [Arguments("logging_capacitx")]
+    [Arguments("logging_componenx")]
+    [Arguments("logging_flusx")]
     public async Task RejectsNearMatches(string name)
     {
         var sql = $"SELECT current_setting('{name}')";

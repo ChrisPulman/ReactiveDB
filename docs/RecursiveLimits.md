@@ -35,3 +35,13 @@ A row or struct costs 16 bytes plus 8 per field, the UTF-16 bytes of each field 
 Null has no payload. Strings use two bytes per UTF-16 code unit, blobs and packed bit strings use their byte length, BIGNUM uses its signed byte count and exact decimals use 20 bytes. Other scalar values cost 16 bytes. For example, one integer field named `n` costs 42 bytes in total.
 
 These charges measure cumulative candidate work. They do not bound process memory, temporary allocations inside a step or the time a step spends producing its first row. Supply a cancellation token to bound execution time.
+
+## Physical buffering
+
+A finite `query_memory_bytes` selects packed batches for ordinary recursive `UNION` and `UNION ALL`, including mutually recursive components whose members have no `USING KEY` clause. Recursive generations, distinct history, and shared recursive output draw from the statement account. Small buffers stay in memory. Larger generations and replay buffers use packed spill blocks, and distinct history uses partitioned spill keys. All members advance together after their steps finish reading the preceding generation.
+
+Candidates are charged to the logical limits before duplicate admission. A streaming scan can stop at an early `LIMIT`. Volatile recursive results replay through one producer per execution. Explicit materialization of a pure recursive definition finishes the producer before returning its first row.
+
+Rows and distinct keys must fit their respective packed workspaces and use values supported by the spill codec. Insufficient workspace reports `query_memory_bytes`. Spill blocks share the statement's `query_spill_bytes` quota and the engine releases owned files when the statement finishes or the consumer disposes its scan.
+
+`EXPLAIN` reports `recursion_execution` as `packed-batch-spill` for these bounded plans and `row` for unlimited queries and components containing `USING KEY`.

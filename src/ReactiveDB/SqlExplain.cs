@@ -56,8 +56,8 @@ internal static class SqlExplain
     /// <param name="limit">Bound row limit.</param>
     /// <param name="offset">Bound skipped rows.</param>
     /// <param name="aggregate">Whether reduction is bound.</param>
-    /// <param name="window">Whether window processing is bound.</param>
-    internal static void Plan(string[] names, bool filter, int order, int limit, int offset, bool aggregate, bool window)
+    /// <param name="window">Whether window processing is bound and its finite-budget path.</param>
+    internal static void Plan(string[] names, bool filter, int order, int limit, int offset, bool aggregate, (bool Bound, string? Spill) window)
     {
         if (Capture.Value is not { } capture)
         {
@@ -71,7 +71,11 @@ internal static class SqlExplain
         rows.Add(["limit", limit.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
         rows.Add(["offset", offset.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
         rows.Add(["aggregate", aggregate.ToString()]);
-        rows.Add(["window", window.ToString()]);
+        rows.Add(["window", window.Bound.ToString()]);
+        if (window.Bound)
+        {
+            rows.Add(["window_execution", window.Spill ?? "row"]);
+        }
     }
 
     /// <summary>Records whether the bound pipeline runs on the vector batch kernels.</summary>
@@ -138,7 +142,7 @@ internal static class SqlExplain
             text = text.TrimStart();
         }
 
-        if (!text.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase))
+        if (!IsQuery(text))
         {
             throw new FormatException("Expected SELECT after EXPLAIN or EXPLAIN ANALYZE.");
         }
@@ -167,6 +171,12 @@ internal static class SqlExplain
             ? new SqlResult(["explain_key", "explain_value"], Analyze(result, rows, token))
             : new SqlMetadata("explain_key explain_value").Bind(rows, SqlGrammar.Parse("SELECT * FROM explanation"), token);
     }
+
+    /// <summary>Recognizes a direct or CTE-prefixed query before binding its result.</summary>
+    /// <param name="text">Statement following the EXPLAIN modifiers.</param>
+    /// <returns>Whether the statement can start a query.</returns>
+    private static bool IsQuery(ReadOnlySpan<char> text) =>
+        text.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase) || text.StartsWith("WITH", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Executes the bound stream and reports measured output metrics.</summary>
     /// <param name="result">Bound query.</param>

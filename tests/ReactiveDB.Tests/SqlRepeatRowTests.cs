@@ -1,7 +1,6 @@
 // Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
-
 namespace ReactiveDB.Tests;
 
 /// <summary>Checks streaming repeated rows and their schemas.</summary>
@@ -81,5 +80,20 @@ public sealed class SqlRepeatRowTests
         await Assert.That(await cursor.MoveNextAsync()).IsTrue();
         await cancellation.CancelAsync();
         await Assert.That(async () => await cursor.MoveNextAsync()).Throws<OperationCanceledException>();
+    }
+
+    /// <summary>Keeps field declarations when no repeated row is produced.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task EmptySchema()
+    {
+        var rows = await new Database().Current.QuerySql("DESCRIBE SELECT * FROM repeat_row(CAST(7 AS BIGINT), 'a', num_rows=0)", CancellationToken.None).ToArrayAsync();
+        const int fields = 2;
+        await Assert.That(rows.Length).IsEqualTo(fields);
+        await Assert.That(rows[0]["column_name"]).IsEqualTo(FirstColumn);
+        await Assert.That(rows[0]["column_type"]).IsEqualTo("BIGINT");
+        await Assert.That(rows[1]["column_name"]).IsEqualTo("column1");
+        await Assert.That(rows[1]["column_type"]).IsEqualTo("VARCHAR");
+        await Assert.That(static () => SqlRepeatRow.Rewrite("SELECT * FROM repeat_row(1, num_rows=0")).Throws<FormatException>();
     }
 }

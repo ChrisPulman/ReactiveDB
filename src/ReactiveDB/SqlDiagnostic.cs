@@ -94,6 +94,20 @@ public sealed record SqlDiagnostic(SqlDiagnosticCategory Category, string Code, 
         error.Data[typeof(SqlDiagnostic)] = Locate(sql, start, length, ordinal, category, code, message) with { Hint = name is null ? null : "Qualify the column with its source alias." };
     }
 
+    /// <summary>Enriches a failure of prepared text. Offsets that an inner boundary measured in that text are resolved again.</summary>
+    /// <param name="error">Original failure.</param>
+    /// <param name="sql">Original text.</param>
+    /// <param name="prepared">Text passed to the inner boundary.</param>
+    internal static void Attach(Exception error, string? sql, string? prepared)
+    {
+        if (!ReferenceEquals(sql, prepared))
+        {
+            error.Data.Remove(typeof(SqlDiagnostic));
+        }
+
+        Attach(error, sql);
+    }
+
     /// <summary>Formats the available choices.</summary>
     /// <param name="name">Unqualified name.</param>
     /// <param name="candidates">Qualified alternatives.</param>
@@ -109,6 +123,7 @@ public sealed record SqlDiagnostic(SqlDiagnosticCategory Category, string Code, 
         KeyNotFoundException => (SqlDiagnosticCategory.Catalog, "SQL_CATALOG", "Catalog object not found."),
         InvalidCastException or OverflowException => (SqlDiagnosticCategory.Conversion, "SQL_CONVERSION", "Value cannot be converted."),
         ArgumentException => (SqlDiagnosticCategory.Binding, "SQL_BIND", "Invalid SQL binding."),
+        ExtensionCodecUnavailableException => (SqlDiagnosticCategory.Execution, "SQL_CODEC", error.Message),
         InvalidOperationException when error.Data.Contains(nameof(Constraint)) => (SqlDiagnosticCategory.Constraint, "SQL_CONSTRAINT", "Integrity constraint violated."),
         FormatException when error.Data.Contains(nameof(SqlDiagnosticCategory.ResourceLimit)) =>
             (SqlDiagnosticCategory.ResourceLimit, "SQL_LIMIT_TERMS", "Expression has too many terms."),

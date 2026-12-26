@@ -24,16 +24,16 @@ internal sealed class SqlNarrowRow(Dictionary<string, int> ordinals, object? fir
     {
         get
         {
-            yield return first;
+            yield return SqlUnavailableValue.Reveal(first);
             if (Count > 1)
             {
-                yield return second;
+                yield return SqlUnavailableValue.Reveal(second);
             }
         }
     }
 
     /// <inheritdoc/>
-    public object? this[string key] => ordinals[key] == 0 ? first : second;
+    public object? this[string key] => SqlUnavailableValue.Reveal(ordinals[key] == 0 ? first : second);
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -44,7 +44,7 @@ internal sealed class SqlNarrowRow(Dictionary<string, int> ordinals, object? fir
     {
         if (ordinals.TryGetValue(key, out var position))
         {
-            value = position == 0 ? first : second;
+            value = SqlUnavailableValue.Reveal(position == 0 ? first : second);
             return true;
         }
 
@@ -57,7 +57,7 @@ internal sealed class SqlNarrowRow(Dictionary<string, int> ordinals, object? fir
     {
         foreach (var (name, position) in ordinals)
         {
-            yield return new(name, position == 0 ? first : second);
+            yield return new(name, SqlUnavailableValue.Reveal(position == 0 ? first : second));
         }
     }
 

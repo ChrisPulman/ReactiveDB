@@ -50,7 +50,7 @@ public sealed class ZoneMetadataCatalogTests
             await recovered.CheckpointAsync(token);
         }
 
-        await Assert.That(await CatalogFormatGateTests.TagAsync(path)).IsEqualTo("ReactiveDB/Checkpoint4");
+        await Assert.That(await CatalogFormatGateTests.TagAsync(path)).IsEqualTo("ReactiveDB/Checkpoint7");
         await using var migrated = await DatabaseFile.OpenAsync(path, new(), token);
         await VerifyAsync(migrated.Current, journal);
         await Assert.That(await ReadAsync(migrated.Current, "SELECT value FROM s.items")).IsEqualTo("5");

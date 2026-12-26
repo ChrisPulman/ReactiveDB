@@ -37,6 +37,9 @@ internal sealed partial class SqlAggregate<T>
         /// <summary>Gets the original aggregate predicate text for optional vector lowering.</summary>
         internal string? FilterSql { get; init; }
 
+        /// <summary>Gets an application reduction and its argument readers.</summary>
+        internal ApplicationCall? Application { get; init; }
+
         /// <summary>Gets a value indicating whether this projection accumulates a second moment.</summary>
         internal bool IsDispersion { get; } = SqlDispersion.Supports(Operation);
 
@@ -57,10 +60,20 @@ internal sealed partial class SqlAggregate<T>
         /// <summary>Gets a value indicating whether this reduction records value frequencies.</summary>
         private bool StoresFrequencies => Operation is ModeOperation or SqlEntropy.Name || SqlHistogram.Supports(Operation);
 
+        /// <summary>Checks the aggregate filter before evaluating arguments.</summary>
+        /// <param name="row">Current input.</param>
+        /// <returns>Whether this row contributes.</returns>
+        internal bool Accepts(T row) => Filter is null || Filter(row) == true;
+
         /// <summary>Derives result types fixed by the operation or preserved from the argument so empty and all-null groups keep their declared type.</summary>
         /// <returns>Result declaration, or null when the argument type or operation result type is unknown.</returns>
         internal string? Declaration()
         {
+            if (Application is { } call)
+            {
+                return SqlApplicationScalar.Declaration(call.Function.ReturnType);
+            }
+
             if (Operation == TextOperation)
             {
                 return "VARCHAR";

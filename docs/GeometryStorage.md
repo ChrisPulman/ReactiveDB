@@ -57,8 +57,11 @@ value semantics.
 
 Persisted geometry values use the extension identifier `spatial.geometry`,
 version `1`, and a little-endian WKB payload. Journal and checkpoint recovery
-use the registered codec, including for supported nested values. An unknown
-extension identifier or unsupported codec version causes recovery to fail with `InvalidDataException`. Keep readers that
-understand the stored extension version available when exchanging database
-files. See [managed geometry](managed-geometry.md) for the in-memory shape and
+use the registered codec, including for supported nested values. A value with an
+unknown identifier or a newer version does not prevent opening. Its bytes are
+kept, and only reading it fails with `ExtensionCodecUnavailableException`. An
+empty identifier, an invalid version or a corrupt payload makes recovery fail with
+`InvalidDataException`. Keep readers that understand the stored extension
+version available when exchanging database files. Applications can add their own
+types with [extension codecs](ExtensionCodecs.md). See [managed geometry](managed-geometry.md) for the in-memory shape and
 WKT limits.

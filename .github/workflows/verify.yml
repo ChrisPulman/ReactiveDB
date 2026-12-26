@@ -275,6 +275,9 @@ jobs:
       - name: Publish and run an isolated Native AOT package consumer
         if: inputs.releaseVersion != '' || matrix.os != 'windows-latest' || matrix.framework != 'net11.0'
         run: dotnet run --file scripts/TestPackageConsumer.cs -- ${{ matrix.framework }}
+      - name: Publish and run the two minimal Native AOT applications
+        if: inputs.releaseVersion == ''
+        run: dotnet run --file scripts/TestMinimalApps.cs -- ${{ matrix.framework }}
       - name: Kill and recover an allocated checkpoint writer in Native AOT
         if: inputs.releaseVersion == '' && (matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest')
         run: |

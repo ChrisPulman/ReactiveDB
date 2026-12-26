@@ -39,7 +39,7 @@ internal sealed partial class SqlExpression<T>
             Advance();
             if (text.AsSpan(_offset).TrimStart().StartsWith(":="))
             {
-                names.Add(SqlStruct.Name(_current));
+                names.Add(_current.StartsWith('"') ? SqlIdentifier.Decode(_current) : SqlStruct.Name(_current));
                 Advance();
                 Require(":");
                 Require("=");

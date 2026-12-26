@@ -49,12 +49,22 @@ internal static class SqlVariantStorage
                 throw new InvalidDataException("Invalid variant envelope.");
             }
 
-            return Variant.FromFrozen(ReadNode(value, 0));
+            return ReadRoot(value);
         }
         catch (Exception exception) when (exception is FormatException or ArgumentException or OverflowException or InvalidOperationException)
         {
             throw new InvalidDataException("Invalid variant payload.", exception);
         }
+    }
+
+    /// <summary>Reads the outermost node.</summary>
+    /// <param name="node">Tagged node.</param>
+    /// <returns>A variant that records whether a nested value cannot be read.</returns>
+    private static Variant ReadRoot(JsonElement node)
+    {
+        SqlUnavailableValue? missing = null;
+        var value = ReadNode(node, 0, ref missing);
+        return missing is null ? Variant.FromFrozen(value) : Variant.FromUnavailable(value, missing);
     }
 
     /// <summary>Writes one explicitly tagged node.</summary>
@@ -87,7 +97,7 @@ internal static class SqlVariantStorage
         {
             writer.WriteNullValue();
         }
-        else
+        else if (!SqlExtensionStorage.TryWrite(writer, value))
         {
             writer.WriteStringValue(SqlVariantLeaf.Encode(value));
         }
@@ -98,9 +108,10 @@ internal static class SqlVariantStorage
     /// <summary>Validates and reads one tagged node without runtime type resolution.</summary>
     /// <param name="node">Tagged node.</param>
     /// <param name="depth">Current nesting.</param>
+    /// <param name="missing">Receives a value whose codec is unavailable.</param>
     /// <returns>Decoded value.</returns>
     /// <exception cref="InvalidDataException">The node is malformed.</exception>
-    private static object? ReadNode(JsonElement node, int depth)
+    private static object? ReadNode(JsonElement node, int depth, ref SqlUnavailableValue? missing)
     {
         if (depth > MaximumDepth || node.ValueKind != JsonValueKind.Array || node.GetArrayLength() == 0
             || node[0].ValueKind != JsonValueKind.String)
@@ -111,13 +122,25 @@ internal static class SqlVariantStorage
         var category = node[0].GetString()!;
         return category switch
         {
-            "OBJECT" => ReadObject(node, depth),
-            "ARRAY" => ReadArray(node, depth),
+            "OBJECT" => ReadObject(node, depth, ref missing),
+            "ARRAY" => ReadArray(node, depth, ref missing),
             _ when node.GetArrayLength() != FieldCount => throw new InvalidDataException("Invalid scalar node."),
             "VARIANT_NULL" => node[1].ValueKind == JsonValueKind.Null ? null : throw new InvalidDataException("Invalid null payload."),
-            "GEOMETRY" => SqlExtensionStorage.Read(node[1]),
+            "GEOMETRY" => ReadGeometry(node[1], ref missing),
             _ => ReadLeaf(category, node[1]),
         };
+    }
+
+    /// <summary>Reads a geometry node and reports a newer or unknown encoding.</summary>
+    /// <param name="payload">Extension envelope.</param>
+    /// <param name="missing">Receives a value whose codec is unavailable.</param>
+    /// <returns>Geometry or unavailable value.</returns>
+    /// <exception cref="InvalidDataException">The envelope holds another type.</exception>
+    private static object ReadGeometry(JsonElement payload, ref SqlUnavailableValue? missing)
+    {
+        var value = SqlExtensionStorage.Geometry.Convert(SqlExtensionStorage.Read(payload)) ?? throw new InvalidDataException("Invalid geometry node.");
+        missing = value as SqlUnavailableValue ?? missing;
+        return value;
     }
 
     /// <summary>Checks the supported version.</summary>
@@ -142,9 +165,10 @@ internal static class SqlVariantStorage
     /// <summary>Reads object fields.</summary>
     /// <param name="payload">Object payload.</param>
     /// <param name="depth">Current depth.</param>
+    /// <param name="missing">Receives a value whose codec is unavailable.</param>
     /// <returns>Decoded fields.</returns>
     /// <exception cref="InvalidDataException">Invalid object payload.</exception>
-    private static System.Collections.ObjectModel.ReadOnlyDictionary<string, object?> ReadObject(JsonElement payload, int depth)
+    private static System.Collections.ObjectModel.ReadOnlyDictionary<string, object?> ReadObject(JsonElement payload, int depth, ref SqlUnavailableValue? missing)
     {
         var fields = new SortedDictionary<string, object?>(StringComparer.Ordinal);
         using var parts = payload.EnumerateArray();
@@ -157,7 +181,7 @@ internal static class SqlVariantStorage
                 throw new InvalidDataException("Invalid variant field.");
             }
 
-            if (!fields.TryAdd(key.GetString()!, ReadNode(parts.Current, depth + 1)))
+            if (!fields.TryAdd(key.GetString()!, ReadNode(parts.Current, depth + 1, ref missing)))
             {
                 throw new InvalidDataException("Duplicate variant field.");
             }
@@ -169,9 +193,10 @@ internal static class SqlVariantStorage
     /// <summary>Reads array items.</summary>
     /// <param name="payload">Array payload.</param>
     /// <param name="depth">Current depth.</param>
+    /// <param name="missing">Receives a value whose codec is unavailable.</param>
     /// <returns>Decoded items.</returns>
     /// <exception cref="InvalidDataException">Invalid array payload.</exception>
-    private static System.Collections.ObjectModel.ReadOnlyCollection<object?> ReadArray(JsonElement payload, int depth)
+    private static System.Collections.ObjectModel.ReadOnlyCollection<object?> ReadArray(JsonElement payload, int depth, ref SqlUnavailableValue? missing)
     {
         var items = new object?[payload.GetArrayLength() - 1];
         using var parts = payload.EnumerateArray();
@@ -179,7 +204,7 @@ internal static class SqlVariantStorage
         var index = 0;
         while (parts.MoveNext())
         {
-            items[index] = ReadNode(parts.Current, depth + 1);
+            items[index] = ReadNode(parts.Current, depth + 1, ref missing);
             index++;
         }
 

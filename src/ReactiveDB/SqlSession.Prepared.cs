@@ -120,6 +120,7 @@ internal sealed partial class SqlSession
             }
         }
 
+        using var scope = new SqlStatementLimits.Scope(Limits);
         var (body, types) = SqlPreparedDeclaration.Read(declaration.Value);
         var template = SqlParameters.Prepare(body);
         SqlPreparedType[] conversions = [];

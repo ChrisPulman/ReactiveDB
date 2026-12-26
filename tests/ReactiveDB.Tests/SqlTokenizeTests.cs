@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks lexical SQL source rows and their relational binding.</summary>
 public sealed class SqlTokenizeTests
 {
+    /// <summary>Expected OperatorCategory literal.</summary>
+    private const string OperatorCategory = "OPERATOR";
+
     /// <summary>Expected STRING_LITERAL token spelling.</summary>
     private const string StringLiteral = "STRING_LITERAL";
 
@@ -47,7 +50,7 @@ public sealed class SqlTokenizeTests
             "SELECT token_type,word FROM sql_tokenize('''a''''b'' \"a\"\"b\" -- ok\n/* hi */ 1.2e-3 .5 >= §')",
             [
                 [StringLiteral, "'a''b'"], [Identifier, "\"a\"\"b\""], [Comment, "-- ok"], [Comment, "/* hi */"],
-                [NumberLiteral, "1.2e-3"], [NumberLiteral, ".5"], ["OPERATOR", ">="], ["UNKNOWN", "§"],
+                [NumberLiteral, "1.2e-3"], [NumberLiteral, ".5"], [OperatorCategory, ">="], ["UNKNOWN", "§"],
             ]);
         await GroupingAssertions.CheckAsync("SELECT * FROM sql_tokenize(NULL)", []);
         await GroupingAssertions.CheckAsync("SELECT * FROM sql_tokenize('')", []);
@@ -71,6 +74,18 @@ public sealed class SqlTokenizeTests
         await GroupingAssertions.CheckAsync("SELECT typeof(start),typeof(token_type),typeof(word) FROM sql_tokenize('x')", [["BIGINT", "VARCHAR", "VARCHAR"]]);
         await GroupingAssertions.CheckAsync("SELECT word FROM range(1) CROSS JOIN sql_tokenize('x')", [["x"]]);
         await GroupingAssertions.CheckAsync("SELECT word FROM sql_tokenize('x') CROSS JOIN range(1)", [["x"]]);
+    }
+
+    /// <summary>Recognizes compound operators as one token without parsing their operands.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task CompoundOperators()
+    {
+        await GroupingAssertions.CheckAsync(
+            "SELECT token_type,word FROM sql_tokenize('// ** && @> <@ <=> <-> ~~~')",
+            [[OperatorCategory, "//"], [OperatorCategory, "**"], [OperatorCategory, "&&"], [OperatorCategory, "@>"],
+             [OperatorCategory, "<@"], [OperatorCategory, "<=>"], [OperatorCategory, "<->"], [OperatorCategory, "~~~"]]);
+        await GroupingAssertions.CheckAsync("SELECT token_type,word FROM sql_tokenize('''unfinished')", [["UNKNOWN", "'"], [Identifier, "unfinished"]]);
     }
 
     /// <summary>Rejects invalid source arguments, aliases and canceled scans.</summary>

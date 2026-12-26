@@ -46,8 +46,8 @@ internal sealed partial class SqlInformation
     /// <returns>View source and foreign key edges.</returns>
     private IEnumerable<object?[]> DependenciesRows(CancellationToken token)
     {
-        var relations = new List<(string Name, ITableState Entry, int Id)>(tables.Count);
-        var identities = new Dictionary<string, (string Name, int Id)>(tables.Count, StringComparer.OrdinalIgnoreCase);
+        var relations = new List<(string Name, ITableState Entry, long Id)>(tables.Count);
+        var identities = new Dictionary<string, (string Name, long Id)>(tables.Count, StringComparer.OrdinalIgnoreCase);
         foreach (var relation in Relations(token))
         {
             token.ThrowIfCancellationRequested();

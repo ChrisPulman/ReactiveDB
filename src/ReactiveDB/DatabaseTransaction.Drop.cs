@@ -99,38 +99,90 @@ public sealed partial class DatabaseTransaction
             macros.Add(pair.Value, MacroPrefix + SqlSchemaNames.TemporaryPrefix + pair.Key);
         }
 
+        foreach (var (key, type) in _definitions.Types)
+        {
+            foreach (var dependency in type.Dependencies)
+            {
+                AddEdge(TypePrefix + dependency, TypePrefix + key);
+            }
+        }
+
         foreach (var (key, entry) in _originals.SetItems(_writes))
         {
             if (entry is SqlView view)
             {
                 Scan(key, view.Definition, true);
             }
-        }
-
-        foreach (var (macro, key) in macros)
-        {
-            foreach (var signature in macro.Signatures)
+            else if (entry is SqlTable table)
             {
-                Scan(key, signature.Body, false);
-                foreach (var expression in signature.Defaults)
+                foreach (var column in table.Layout.Columns)
                 {
-                    Scan(key, expression, false);
+                    TypeDependencies(column.TypeName, true, source => AddEdge(source, key));
                 }
+
+                Scan(key, table.Layout.Declaration, false);
             }
         }
+
+        ScanDropMacros(macros, Scan, AddEdge);
 
         return Closure(name, edges);
 
         void Scan(string owner, string text, bool bound)
         {
             token.ThrowIfCancellationRequested();
+            TypeDependencies(text, false, source => AddEdge(source, owner));
             new SqlNameBinder(text, scope, null).Dependencies(bound, Add, macro => Add(macros[macro]));
 
-            void Add(string source)
+            void Add(string source) => AddEdge(source, owner);
+        }
+
+        void AddEdge(string source, string owner)
+        {
+            ref var dependents = ref CollectionsMarshal.GetValueRefOrAddDefault(edges, source, out _);
+            dependents ??= new(StringComparer.OrdinalIgnoreCase);
+            _ = dependents.Add(owner);
+        }
+    }
+
+    /// <summary>Scans stored macro bodies, signature types and defaults.</summary>
+    /// <param name="macros">Macro catalog keys.</param>
+    /// <param name="scan">SQL dependency scanner.</param>
+    /// <param name="addEdge">Dependency edge receiver.</param>
+    private void ScanDropMacros(Dictionary<SqlMacro, string> macros, Action<string, string, bool> scan, Action<string, string> addEdge)
+    {
+        foreach (var (macro, key) in macros)
+        {
+            ScanMacro(macro, key);
+        }
+
+        void ScanMacro(SqlMacro macro, string key)
+        {
+            foreach (var signature in macro.Signatures)
             {
-                ref var dependents = ref CollectionsMarshal.GetValueRefOrAddDefault(edges, source, out _);
-                dependents ??= new(StringComparer.OrdinalIgnoreCase);
-                _ = dependents.Add(owner);
+                scan(key, signature.Body, false);
+                ScanTypes(signature.Types, key);
+
+                foreach (var expression in signature.Defaults)
+                {
+                    scan(key, expression, false);
+                }
+            }
+        }
+
+        void ScanTypes(string?[]? types, string key)
+        {
+            if (types is null)
+            {
+                return;
+            }
+
+            foreach (var type in types)
+            {
+                if (type is not null)
+                {
+                    TypeDependencies(type, true, source => addEdge(source, key));
+                }
             }
         }
     }

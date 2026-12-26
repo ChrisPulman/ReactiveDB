@@ -13,7 +13,8 @@ namespace ReactiveDB;
 /// <summary>Combines a runtime SQL schema with the same immutable index used by typed tables.</summary>
 /// <param name="layout">Column and constraint bindings.</param>
 /// <param name="table">Index owning this version.</param>
-internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord> table) : ITableState
+/// <param name="identity">Existing catalog identity for a fork or recovered table.</param>
+internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord> table, long? identity = null) : ITableState
 {
     /// <summary>Initializes a new instance of the <see cref="SqlTable"/> class.</summary>
     /// <param name="declaration">Column definitions.</param>
@@ -21,6 +22,12 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
         : this(new SqlLayout(declaration), new Table<object, SqlRecord>(static row => row.Key))
     {
     }
+
+    /// <summary>Gets or sets the durable catalog object identity.</summary>
+    internal long ObjectId { get; set; } = identity ?? CreateObjectId();
+
+    /// <summary>Gets or sets whether the identity has a durable payload representation.</summary>
+    internal bool PersistObjectId { get; set; } = true;
 
     /// <summary>Gets the declared SQL schema.</summary>
     internal SqlLayout Layout { get; } = layout;
@@ -59,14 +66,15 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     ITableState ITableState.Fork(bool trackChanges) =>
-        new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(trackChanges))
-        { Indexes = Indexes, Lookups = Lookups, FullText = FullText, FullTextIndex = FullTextIndex };
+        new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(trackChanges), ObjectId)
+        { PersistObjectId = PersistObjectId, Indexes = Indexes, Lookups = Lookups, FullText = FullText, FullTextIndex = FullTextIndex };
 
     /// <inheritdoc/>
     ITableState ITableState.ForkStaged()
     {
-        var copy = new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(Changes is not null))
+        var copy = new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(Changes is not null), ObjectId)
         {
+            PersistObjectId = PersistObjectId,
             Indexes = Indexes,
             Lookups = Lookups,
             FullText = FullText,
@@ -107,8 +115,9 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
     internal SqlTable Rebind(SqlLayout schema)
     {
         schema.ContinueSequence(Layout);
-        var rebound = new SqlTable(schema, (Table<object, SqlRecord>)((ITableState)Data).Fork(false))
+        var rebound = new SqlTable(schema, (Table<object, SqlRecord>)((ITableState)Data).Fork(false), ObjectId)
         {
+            PersistObjectId = PersistObjectId,
             Indexes = Array.ConvertAll(Indexes, index => index.Rebind(schema)),
             Lookups = Array.ConvertAll(Lookups, lookup => lookup with { Projection = lookup.Projection.Rebind(schema) }),
         };
@@ -191,6 +200,16 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
         FullText = definition;
     }
 
+    /// <summary>Creates a positive catalog identity.</summary>
+    /// <returns>Random positive identifier.</returns>
+    private static long CreateObjectId()
+    {
+        const long mask = 0x3FFFFFFFFFFFFFFF;
+        Span<byte> bytes = stackalloc byte[sizeof(long)];
+        System.Security.Cryptography.RandomNumberGenerator.Fill(bytes);
+        return (System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(bytes) & mask) + 1;
+    }
+
     /// <summary>Builds a private index set without mutating any committed index.</summary>
     /// <param name="indexes">Previous unique indexes.</param>
     /// <param name="before">Original primary index.</param>
@@ -232,7 +251,7 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
             input => Layout.Create(input, transaction, source?.NextRecord() ?? 0),
             Layout.KeyColumns,
             projection,
-            (Layout.Defaults, conflict, Layout.GeneratedNames));
+            (Layout.Defaults, conflict, Layout.GeneratedNames, Layout.Stored));
     }
 
     /// <summary>Publishes a statement to the transaction only after all constraints pass.</summary>
@@ -252,7 +271,7 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
         var fullText = FullText?.Apply(FullTextIndex!, Layout, Data.Current.Rows, candidate.Current.Rows, keys, token);
         if (!context.Transaction.Relations.IsEmpty)
         {
-            var after = new SqlTable(Layout, candidate) { Indexes = indexes, Lookups = lookups, FullText = FullText, FullTextIndex = fullText };
+            var after = new SqlTable(Layout, candidate, ObjectId) { PersistObjectId = PersistObjectId, Indexes = indexes, Lookups = lookups, FullText = FullText, FullTextIndex = fullText };
             context.Transaction.Relations = SqlRelations.Apply(context.Transaction, command.Groups[SqlCommand.TableGroup].Value, this, after, keys, token);
         }
 

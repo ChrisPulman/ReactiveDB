@@ -55,7 +55,7 @@ public sealed class ZoneMetadataContainersTests
         }
 
         using var payload = await JournalFiles.ReadAsync(path, token);
-        await Assert.That(payload.RootElement[0].GetString()).IsEqualTo("ReactiveDB/Checkpoint4");
+        await Assert.That(payload.RootElement[0].GetString()).IsEqualTo("ReactiveDB/Checkpoint7");
         await Assert.That(payload.RootElement[ZoneSlot].ValueKind).IsEqualTo(JsonValueKind.String);
         await Assert.That(payload.RootElement[ZoneSlot].GetString()).IsEqualTo("2025b");
         await using var restored = await DatabaseFile.OpenAsync(path, new(), token);

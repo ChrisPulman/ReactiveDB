@@ -35,7 +35,7 @@ internal static class SqlFileCalls
     internal static (string Sql, Dictionary<string, (string Function, SqlFileOptions Options)> Sources) Bind(string sql, IReadOnlySet<string>? reserved = null)
     {
         var sources = new Dictionary<string, (string Function, SqlFileOptions Options)>(StringComparer.OrdinalIgnoreCase);
-        var input = SqlComments.Normalize(sql);
+        var input = SqlComments.Normalize(SqlSelectAliases.Normalize(sql, CancellationToken.None));
         StringBuilder? output = null;
         List<string>? aliases = null;
         var consumed = 0;

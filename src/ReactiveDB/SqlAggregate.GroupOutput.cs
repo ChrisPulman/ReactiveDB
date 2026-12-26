@@ -58,7 +58,8 @@ internal sealed partial class SqlAggregate<T>
             return await ReduceVectorAsync(plan, source, sink, cancellationToken).ConfigureAwait(false);
         }
 
-        var budget = new GroupBudget(_items);
+        using var applications = OpenApplications(cancellationToken);
+        var budget = new GroupBudget(_items) { Applications = applications };
         var groups = new Dictionary<object?[], State[]>(SqlKeyComparer.WithCollations(_keys.ConvertAll(SqlCollatedReader<T>.Policy).ToArray()));
         var key = new object?[_keys.Count];
         if (_keys.Count == 0)
@@ -107,7 +108,8 @@ internal sealed partial class SqlAggregate<T>
         Action<Dictionary<string, object?>>? sink,
         CancellationToken token)
     {
-        var budget = new GroupBudget(_items);
+        using var applications = OpenApplications(token);
+        var budget = new GroupBudget(_items) { Applications = applications };
         var buckets = new Bucket[_sets!.Length];
         for (var index = 0; index < buckets.Length; index++)
         {
@@ -194,6 +196,13 @@ internal sealed partial class SqlAggregate<T>
         for (var index = 0; index < _items.Count; index++)
         {
             var item = _items[index];
+            if (item.Application is { } call)
+            {
+                using var state = (ApplicationAggregateState?)states[index].Selected ?? new(call.Function, cancellationToken);
+                values[_keys.Count + index] = state.Finish();
+                continue;
+            }
+
             if (item.Operation == "LTTB")
             {
                 values[_keys.Count + index] = ((SqlLttb?)states[index].Selected)?.Result(item.ArgLimit, cancellationToken) ?? [];
@@ -229,6 +238,9 @@ internal sealed partial class SqlAggregate<T>
 
         /// <summary>Number of reserved groups, including empty sets.</summary>
         private int _count;
+
+        /// <summary>Gets the owner of application states for this scan.</summary>
+        internal ApplicationScope? Applications { get; init; }
 
         /// <summary>Gets a value indicating whether only existing keys can be updated.</summary>
         internal readonly bool Full => _count == _limits.BufferRows;

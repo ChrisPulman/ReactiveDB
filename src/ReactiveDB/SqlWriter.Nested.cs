@@ -29,7 +29,7 @@ internal sealed partial class SqlWriter<TKey, TRow>
         var predicate = queries.BindWrite(input.Condition, command, scope, bindings, token);
         var assignments = queries.BindWrite(input.Assignments, command, scope, bindings, token);
         var filter = Filter(predicate.Text, bindings);
-        var replace = assignments.Text.Length == 0 ? null : Replacement(assignments.Text, bindings, SqlProjection.Source(command, false));
+        var replace = assignments.Text.Length == 0 ? null : Replacement(assignments.Text, bindings, SqlProjection.Source(command, false), static row => row);
         var before = table.Current;
         var removed = new List<TKey>();
         var added = new List<TRow>();

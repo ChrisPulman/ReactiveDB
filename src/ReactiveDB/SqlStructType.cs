@@ -71,8 +71,9 @@ internal sealed class SqlStructType(SqlColumn[] columns, bool align) : ISqlStruc
     /// <typeparam name="T">Input row type.</typeparam>
     /// <param name="read">Cell reader.</param>
     /// <param name="conditional">Whether siblings share a lazy branch selection.</param>
+    /// <param name="namedType">Optional persistent name.</param>
     /// <returns>Expandable cell selector.</returns>
-    internal Func<T, object?> Bind<T>(Func<T, object?> read, bool conditional = false)
+    internal Func<T, object?> Bind<T>(Func<T, object?> read, bool conditional = false, string? namedType = null)
     {
         var names = new List<string>(columns.Length);
         var selectors = new List<Func<T, object?>>(columns.Length);
@@ -86,7 +87,7 @@ internal sealed class SqlStructType(SqlColumn[] columns, bool align) : ISqlStruc
             selectors.Add(column.Structure is { } nested ? nested.Bind(selector, conditional) : selector);
         }
 
-        return new SqlStructReader<T>(names, selectors, read).Read;
+        return new SqlStructReader<T>(names, selectors, read, namedType: namedType).Read;
     }
 
     /// <summary>Binds direct struct construction for an ordered prefix of the target fields.</summary>

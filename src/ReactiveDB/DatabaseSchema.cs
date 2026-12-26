@@ -15,15 +15,23 @@ public sealed class DatabaseSchema
     /// <summary>Immutable bindings captured when a database is opened.</summary>
     private readonly ImmutableDictionary<string, Codec> _tables;
 
+    /// <summary>Immutable extension codecs captured when a database is opened.</summary>
+    private readonly ImmutableDictionary<string, ExtensionCodec> _codecs;
+
     /// <summary>Initializes a new instance of the <see cref="DatabaseSchema"/> class.</summary>
     public DatabaseSchema()
-        : this(ImmutableDictionary.Create<string, Codec>(StringComparer.OrdinalIgnoreCase))
+        : this(ImmutableDictionary.Create<string, Codec>(StringComparer.OrdinalIgnoreCase), SqlExtensionTypes.None)
     {
     }
 
     /// <summary>Initializes a new instance of the <see cref="DatabaseSchema"/> class with a binding map.</summary>
     /// <param name="tables">Table codecs.</param>
-    private DatabaseSchema(ImmutableDictionary<string, Codec> tables) => _tables = tables;
+    /// <param name="codecs">Extension codecs.</param>
+    private DatabaseSchema(ImmutableDictionary<string, Codec> tables, ImmutableDictionary<string, ExtensionCodec> codecs)
+    {
+        _tables = tables;
+        _codecs = codecs;
+    }
 
     /// <summary>Returns a new schema including the supplied table. Registration does not create a table.</summary>
     /// <typeparam name="TKey">Primary key type.</typeparam>
@@ -41,8 +49,30 @@ public sealed class DatabaseSchema
             (element, token) => Decode(element, definition, metadata, token),
             (writer, staged, frozen, previous, token) => TableJournal<TKey, TRow>.Append(writer, staged, frozen, previous, metadata, token),
             (entry, previous, token) => TableJournal<TKey, TRow>.Apply(entry, previous, definition, metadata, token));
-        return new(_tables.Add(definition.Name, codec));
+        return new(_tables.Add(definition.Name, codec), _codecs);
     }
+
+    /// <summary>Returns a new schema that includes a codec for one application-defined SQL type.</summary>
+    /// <param name="codec">Codec whose name is the SQL type name.</param>
+    /// <returns>The extended schema. Pass it to <see cref="DatabaseFile.OpenAsync(string, DatabaseSchema, CancellationToken)"/>.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="codec"/> is null.</exception>
+    /// <exception cref="ArgumentException">A codec with the same name is already registered.</exception>
+    /// <remarks>
+    /// A database opens without the codecs that its stored values need. Reading such a value then fails with
+    /// <see cref="ExtensionCodecUnavailableException"/>, and its stored bytes are kept.
+    /// </remarks>
+    public DatabaseSchema RegisterCodec(ExtensionCodec codec)
+    {
+        ArgumentNullException.ThrowIfNull(codec);
+        return _codecs.ContainsKey(codec.Name)
+            ? throw new ArgumentException($"A codec named '{codec.Name}' is already registered.", nameof(codec))
+            : new(_tables, _codecs.Add(codec.Name, codec));
+    }
+
+    /// <summary>Creates the state of a new database that knows the registered extension types.</summary>
+    /// <returns>Empty snapshot before the first commit.</returns>
+    internal DatabaseSnapshot CreateSnapshot() =>
+        new(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase), randomState: new SqlExtensionTypes(_codecs).Attach(new()));
 
     /// <summary>Serializes a consistent catalog to a JSON array, using the oldest payload version that can hold it.</summary>
     /// <param name="writer">Destination.</param>
@@ -51,7 +81,7 @@ public sealed class DatabaseSchema
     internal void Write(Utf8JsonWriter writer, DatabaseSnapshot snapshot, CancellationToken cancellationToken)
     {
         writer.WriteStartArray();
-        writer.WriteStringValue(HasGenerated(snapshot) ? RecoveryFraming.DeclarationCheckpoint : RecoveryFraming.ZoneCheckpoint);
+        writer.WriteStringValue(CheckpointFormat(snapshot));
         writer.WriteNumberValue(snapshot.Version);
         writer.WriteStringValue(snapshot.CommitId);
         writer.WriteStringValue(SqlZoneRules.Version);
@@ -129,7 +159,7 @@ public sealed class DatabaseSchema
     {
         var before = transaction.Basis.Tables;
         writer.WriteStartArray();
-        writer.WriteStringValue(HasGenerated(after) || HasGenerated(transaction.Basis) ? RecoveryFraming.DeclarationJournal : RecoveryFraming.ZoneJournal);
+        writer.WriteStringValue(JournalFormat(transaction.Basis, after));
         writer.WriteNumberValue(after.Version);
         writer.WriteStringValue(transaction.Basis.CommitId);
         writer.WriteStringValue(after.CommitId);
@@ -179,7 +209,60 @@ public sealed class DatabaseSchema
         writer.WriteEndArray();
     }
 
-    /// <summary>Checks whether durable table declarations require the generated-column payload version.</summary>
+    /// <summary>Selects the oldest format that can store the checkpoint declarations.</summary>
+    /// <param name="snapshot">Committed catalog.</param>
+    /// <returns>Checkpoint format tag.</returns>
+    private static string CheckpointFormat(DatabaseSnapshot snapshot)
+    {
+        if (HasSqlTables(snapshot))
+        {
+            return RecoveryFraming.ObjectCheckpoint;
+        }
+
+        if (!snapshot.Definitions.Types.IsEmpty)
+        {
+            return RecoveryFraming.TypeCheckpoint;
+        }
+
+        return HasGenerated(snapshot) ? RecoveryFraming.DeclarationCheckpoint : RecoveryFraming.ZoneCheckpoint;
+    }
+
+    /// <summary>Selects the oldest format that can store both sides of a journal change.</summary>
+    /// <param name="before">Previous catalog.</param>
+    /// <param name="after">Committed catalog.</param>
+    /// <returns>Journal format tag.</returns>
+    private static string JournalFormat(DatabaseSnapshot before, DatabaseSnapshot after)
+    {
+        if (HasSqlTables(before) || HasSqlTables(after))
+        {
+            return RecoveryFraming.ObjectJournal;
+        }
+
+        if (!before.Definitions.Types.IsEmpty || !after.Definitions.Types.IsEmpty)
+        {
+            return RecoveryFraming.TypeJournal;
+        }
+
+        return HasGenerated(before) || HasGenerated(after) ? RecoveryFraming.DeclarationJournal : RecoveryFraming.ZoneJournal;
+    }
+
+    /// <summary>Checks whether durable SQL tables require persisted catalog identities.</summary>
+    /// <param name="snapshot">Catalog to inspect.</param>
+    /// <returns>Whether the catalog includes durable SQL tables.</returns>
+    private static bool HasSqlTables(DatabaseSnapshot snapshot)
+    {
+        foreach (var pair in snapshot.Tables)
+        {
+            if (!SqlSchemaNames.IsTemporary(pair.Key) && pair.Value is SqlTable { PersistObjectId: true })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Checks whether legacy SQL table declarations contain generated cells.</summary>
     /// <param name="snapshot">Catalog to inspect.</param>
     /// <returns>Whether a persistent table declares generated cells.</returns>
     private static bool HasGenerated(DatabaseSnapshot snapshot)
@@ -250,6 +333,8 @@ public sealed class DatabaseSchema
     private DatabaseSnapshot ReadCore(JsonElement root, CancellationToken cancellationToken)
     {
         var firstTable = RecoveryFraming.Validate(root, false, cancellationToken);
+        var types = new SqlExtensionTypes(_codecs);
+        using var scope = types.Enter();
         const int identityIndex = 2;
         Guid identity;
         if (!root[0].ValueEquals(RecoveryFraming.LegacyCheckpoint))
@@ -283,6 +368,8 @@ public sealed class DatabaseSchema
                 continue;
             }
 
+            using var limits = SqlStatementLimits.EnterSchema();
+            using var named = SqlNamedType.Enter(definitions);
             tables.Add(name, entry[1].ValueKind switch
             {
                 JsonValueKind.Array => SqlView.Read(entry[1]),
@@ -291,7 +378,7 @@ public sealed class DatabaseSchema
             });
         }
 
-        return new(root[1].GetInt64(), tables.ToImmutable(), identity) { Sequences = sequences, Definitions = definitions };
+        return new(root[1].GetInt64(), tables.ToImmutable(), identity, types.Attach(new())) { Sequences = sequences, Definitions = definitions };
     }
 
     /// <summary>Applies a single checksum-verified transaction to an isolated catalog.</summary>
@@ -310,6 +397,8 @@ public sealed class DatabaseSchema
             throw new InvalidDataException("Unexpected journal version or parent commit.");
         }
 
+        var types = before.RandomState.Types ?? new(_codecs);
+        using var scope = types.Enter();
         var sequences = before.Sequences;
         var definitions = before.Definitions;
         var tables = before.Tables.ToBuilder();
@@ -336,6 +425,8 @@ public sealed class DatabaseSchema
                 continue;
             }
 
+            using var limits = SqlStatementLimits.EnterSchema();
+            using var named = SqlNamedType.Enter(definitions);
             tables[name] = entry[1].ValueKind switch
             {
                 JsonValueKind.String => SqlTableStorage.Read(entry, cancellationToken),
@@ -345,7 +436,7 @@ public sealed class DatabaseSchema
             };
         }
 
-        return new(before.Version + 1, tables.ToImmutable(), root[commitIndex].GetGuid()) { Sequences = sequences, Definitions = definitions };
+        return new(before.Version + 1, tables.ToImmutable(), root[commitIndex].GetGuid(), types.Attach(before.RandomState)) { Sequences = sequences, Definitions = definitions };
     }
 
     /// <summary>Resolves a typed entry by its registered codec.</summary>

@@ -55,7 +55,7 @@ internal sealed partial class SqlInformation
     /// <param name="identity">Index identifier.</param>
     /// <param name="flags">Uniqueness, primary key status and optional predicate.</param>
     /// <returns>Catalog record.</returns>
-    private object?[] IndexRecord(string name, int tableId, string[] expressions, string? indexName, int identity, (bool Unique, bool Primary, SqlIndexGuard? Guard) flags)
+    private object?[] IndexRecord(string name, long tableId, string[] expressions, string? indexName, int identity, (bool Unique, bool Primary, SqlIndexGuard? Guard) flags)
     {
         var (schema, relation) = SqlSchemaNames.Split(name);
         var expression = string.Join(", ", expressions);

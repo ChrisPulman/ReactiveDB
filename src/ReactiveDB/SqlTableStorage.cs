@@ -45,7 +45,7 @@ internal static class SqlTableStorage
             writer.WriteStringValue(table.Layout.Declaration);
             writer.WriteNumberValue(state.Version);
             WriteRows(writer, state.Rows.Values, table.Layout, hidden, token);
-            if (table.Indexes.Length != table.Layout.EmptyIndexes.Length || table.Lookups.Length != 0 || table.FullText is not null)
+            if (HasStoredIndexes(table))
             {
                 WriteIndexes(writer, table);
             }
@@ -135,6 +135,8 @@ internal static class SqlTableStorage
         }
 
         var result = Restore(entry, previous.Layout, rows);
+        result.ObjectId = previous.ObjectId;
+        result.PersistObjectId = previous.PersistObjectId;
         if (rebuild)
         {
             result.RecoverIndexes(null, ((IDictionary<object, SqlRecord>)result.Data.Current.Rows).Keys, token);
@@ -172,6 +174,13 @@ internal static class SqlTableStorage
         if (table.FullText is not null)
         {
             SqlFtsStorage.Write(writer, table.FullText);
+        }
+
+        if (table.PersistObjectId)
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("table_oid", table.ObjectId);
+            writer.WriteEndObject();
         }
 
         writer.WriteEndArray();
@@ -220,13 +229,7 @@ internal static class SqlTableStorage
         {
             if (item.ValueKind == JsonValueKind.Object)
             {
-                if (hasFullText)
-                {
-                    throw new InvalidDataException("Duplicate stored full-text definition.");
-                }
-
-                hasFullText = true;
-                table.SetFullText(SqlFtsStorage.Read(item, table.Layout), token);
+                ReadObjectIndex(item, table, token, ref hasFullText);
                 continue;
             }
 
@@ -248,6 +251,42 @@ internal static class SqlTableStorage
 
             table.AddIndex(RecoveryContent.Text(item[0]), RecoveryContent.Text(names).Split(','), item[1].GetBoolean(), token, guard);
         }
+    }
+
+    /// <summary>Checks whether complete records need catalog metadata.</summary>
+    /// <param name="table">Table to encode.</param>
+    /// <returns>Whether identities or index declarations need storage.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static bool HasStoredIndexes(SqlTable table) =>
+        table.PersistObjectId || table.Indexes.Length != table.Layout.EmptyIndexes.Length || table.Lookups.Length != 0 || table.FullText is not null;
+
+    /// <summary>Reads an object-shaped identity or full-text index entry.</summary>
+    /// <param name="item">Stored index entry.</param>
+    /// <param name="table">Recovered table.</param>
+    /// <param name="token">Recovery cancellation.</param>
+    /// <param name="hasFullText">Whether a full-text declaration was already read.</param>
+    /// <exception cref="InvalidDataException">An identity is invalid or a full-text declaration is duplicated.</exception>
+    private static void ReadObjectIndex(JsonElement item, SqlTable table, CancellationToken token, ref bool hasFullText)
+    {
+        if (item.TryGetProperty("table_oid", out var identity))
+        {
+            table.PersistObjectId = true;
+            table.ObjectId = identity.GetInt64();
+            if (table.ObjectId <= 0)
+            {
+                throw new InvalidDataException("Invalid table object identity.");
+            }
+
+            return;
+        }
+
+        if (hasFullText)
+        {
+            throw new InvalidDataException("Duplicate stored full-text definition.");
+        }
+
+        hasFullText = true;
+        table.SetFullText(SqlFtsStorage.Read(item, table.Layout), token);
     }
 
     /// <summary>Writes a batch in declaration order.</summary>
@@ -363,6 +402,11 @@ internal static class SqlTableStorage
 
         if (value is not ReadOnlyCollection<object?> items)
         {
+            if (SqlExtensionStorage.TryWrite(writer, value))
+            {
+                return;
+            }
+
             writer.WriteStringValue(value is null ? null : SqlTemporal.Canonical(value));
             return;
         }
@@ -530,7 +574,24 @@ internal static class SqlTableStorage
             values[index] = ReadCell(cells.Current);
         }
 
-        return layout.Build(values, identity);
+        return layout.Build(values, identity, recovering: true);
+    }
+
+    /// <summary>Assigns repeatable identities to tables written before catalog identities existed.</summary>
+    /// <param name="name">Stored relation name.</param>
+    /// <returns>Positive legacy object identifier.</returns>
+    private static long LegacyIdentity(string name)
+    {
+        const ulong seed = 14_695_981_039_346_656_037UL;
+        const ulong multiplier = 1_099_511_628_211UL;
+        const ulong mask = 0x3FFFFFFFFFFFFFFFUL;
+        var hash = seed;
+        foreach (var character in name)
+        {
+            hash = unchecked((hash ^ character) * multiplier);
+        }
+
+        return (long)(hash & mask) + 1;
     }
 
     /// <summary>Attaches the recovered index to its original version.</summary>
@@ -542,6 +603,6 @@ internal static class SqlTableStorage
     {
         var definition = new TableDefinition<object, SqlRecord>(RecoveryContent.Text(entry[0]), static row => row.Key);
         var data = new Table<object, SqlRecord>(definition, new(entry[Version].GetInt64(), rows.ToImmutable()));
-        return new(layout, data);
+        return new(layout, data, LegacyIdentity(RecoveryContent.Text(entry[0]))) { PersistObjectId = false };
     }
 }

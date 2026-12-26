@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers;
-using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -85,7 +84,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         _extensions.Store(path);
         _lease = lease;
         _schema = schema;
-        _current = new(snapshot.Version, snapshot.Tables, snapshot.CommitId)
+        _current = new(snapshot.Version, snapshot.Tables, snapshot.CommitId, snapshot.RandomState)
         {
             Relations = snapshot.Relations,
             Sequences = snapshot.Sequences,
@@ -142,7 +141,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         }
         catch (Exception error)
         {
-            SqlDiagnostic.Attach(error, original);
+            SqlDiagnostic.Attach(error, original, sql);
             throw;
         }
     }
@@ -193,7 +192,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         }
         catch (Exception error)
         {
-            SqlDiagnostic.Attach(error, original);
+            SqlDiagnostic.Attach(error, original, sql);
             throw;
         }
     }
@@ -362,7 +361,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
             var identity = new StrongBox<Guid>(Guid.NewGuid());
             var snapshot = File.Exists(fullPath)
                 ? await RecoverAsync(fullPath, schema, identity, cancellationToken).ConfigureAwait(false)
-                : new DatabaseSnapshot(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase));
+                : schema.CreateSnapshot();
             var recovered = await JournalFiles.RecoverAsync(fullPath, schema, snapshot, cancellationToken).ConfigureAwait(false);
             var restored = await SqlRelations.RestoreAsync(recovered, cancellationToken, onRelationBatch).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
@@ -636,6 +635,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
             }
 
             await PruneCheckpointAsync(segments, pruneThrough).ConfigureAwait(false);
+            snapshot.RandomState.ActiveLog?.Completed(new(), "storage", "checkpoint");
         }
         finally
         {

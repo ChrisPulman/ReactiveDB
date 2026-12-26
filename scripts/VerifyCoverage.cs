@@ -27,6 +27,8 @@ document.Load(args[0]);
 
 await Console.Out.WriteLineAsync(CoverageGate.Verify(document, "ReactiveDB"));
 
+await Console.Out.WriteLineAsync(CoverageGate.Verify(document, "ReactiveDB.Shell"));
+
 foreach (var project in Directory.EnumerateFiles("src", "ReactiveDB.*.csproj", SearchOption.AllDirectories))
 {
     await Console.Out.WriteLineAsync(CoverageGate.Verify(document, Path.GetFileNameWithoutExtension(project)));

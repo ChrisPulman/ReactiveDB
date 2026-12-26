@@ -26,7 +26,7 @@ internal sealed class SqlUniqueIndex
     {
         Guard = guard;
         _guardPosition = guard is null ? -1 : layout.Selectors.IndexOf(guard.Column);
-        if (guard is not null && (_guardPosition < 0 || !guard.Supports(layout.Columns[_guardPosition])))
+        if (guard is not null && (_guardPosition < 0 || layout.Columns[_guardPosition].Coded || !guard.Supports(layout.Columns[_guardPosition])))
         {
             throw new FormatException("Unknown or incompatible partial index predicate column.");
         }

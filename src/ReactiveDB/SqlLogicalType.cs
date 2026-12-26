@@ -196,7 +196,7 @@ public sealed class SqlLogicalType : IEquatable<SqlLogicalType>
             }
 
             var upper = value.ToUpperInvariant();
-            return Names.Contains(upper) ? upper : throw Invalid();
+            return Names.Contains(upper) ? upper : SqlExtensionTypes.Describe(value)?.Name ?? throw Invalid();
         }
 
         /// <summary>Quotes a field name.</summary>

@@ -11,7 +11,8 @@ namespace ReactiveDB;
 /// <summary>Exposes the running query's cancellation and storage to utility functions evaluated inside it.</summary>
 /// <param name="Storage">Database file path, or null for an in-memory database.</param>
 /// <param name="Token">Query cancellation.</param>
-internal sealed record SqlQueryScope(string? Storage, CancellationToken Token)
+/// <param name="Route">Optional connection-local accessible catalogs.</param>
+internal sealed record SqlQueryScope(string? Storage, CancellationToken Token, SqlAttachmentRoute? Route = null)
 {
     /// <summary>Case-insensitive substrings identifying queries that need an ambient scope.</summary>
     private static readonly SearchValues<string> Candidates = SearchValues.Create(
@@ -29,10 +30,11 @@ internal sealed record SqlQueryScope(string? Storage, CancellationToken Token)
     /// <param name="rows">Unscoped rows.</param>
     /// <param name="extensions">Database-owned services carrying the storage path.</param>
     /// <param name="token">Query cancellation.</param>
+    /// <param name="route">Optional connection-local accessible catalogs.</param>
     /// <returns>Rows produced inside the scope.</returns>
-    internal static IAsyncEnumerable<Row> Apply(string sql, IAsyncEnumerable<Row> rows, DatabaseExtensions? extensions, CancellationToken token) =>
+    internal static IAsyncEnumerable<Row> Apply(string sql, IAsyncEnumerable<Row> rows, DatabaseExtensions? extensions, CancellationToken token, SqlAttachmentRoute? route = null) =>
         sql.Contains('_') && sql.AsSpan().ContainsAny(Candidates)
-            ? new Scoped(rows, new(extensions?.Storage, token))
+            ? new Scoped(rows, new(extensions?.Storage, token, route))
             : rows;
 
     /// <summary>Rows whose enumeration steps run inside a query scope.</summary>

@@ -102,6 +102,67 @@ internal sealed class IntegerSetProbe(IntegerSetOperation operation, int[]? keyC
             : AcceptComposite(input, row);
     }
 
+    /// <summary>Selects logical rows without copying their payload columns.</summary>
+    /// <param name="input">Bound integer columns.</param>
+    /// <param name="offset">First logical row.</param>
+    /// <param name="length">Number of rows to inspect.</param>
+    /// <param name="selected">Output acceptance bitmap relative to the offset.</param>
+    /// <returns>The number of accepted rows.</returns>
+    internal int Select(IntegerSetBatch input, int offset, int length, Span<ulong> selected)
+    {
+        selected.Clear();
+        var count = 0;
+        for (var row = 0; row < length; row++)
+        {
+            if (!Accept(input, row + offset))
+            {
+                continue;
+            }
+
+            selected[row / IntegerBatch.BitsPerWord] |= 1UL << (row % IntegerBatch.BitsPerWord);
+            count++;
+        }
+
+        return count;
+    }
+
+    /// <summary>Reads retained counts only when SQL must promote to general row equality.</summary>
+    /// <returns>Integer keys with their remaining multiplicities.</returns>
+    internal IEnumerable<KeyValuePair<long[], long>> RetainedCounts()
+    {
+        if (_seen is { } seen)
+        {
+            foreach (var key in seen)
+            {
+                yield return new([key], 1);
+            }
+        }
+
+        if (_singles is { } singles)
+        {
+            foreach (var pair in singles.Counts)
+            {
+                yield return new([pair.Key], pair.Value);
+            }
+        }
+
+        if (_pairs is { } pairs)
+        {
+            foreach (var pair in pairs.Counts)
+            {
+                yield return new([pair.Key.First, pair.Key.Second], pair.Value);
+            }
+        }
+
+        if (_index is { } index)
+        {
+            foreach (var pair in index.Counts)
+            {
+                yield return pair;
+            }
+        }
+    }
+
     /// <summary>Selects compact storage for common key widths.</summary>
     private void Initialize()
     {

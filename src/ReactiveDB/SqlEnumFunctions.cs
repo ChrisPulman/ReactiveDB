@@ -30,9 +30,25 @@ internal static class SqlEnumFunctions
             throw new FormatException($"{name} requires {count} arguments.");
         }
 
-        return name == RangeBoundary
-            ? row => Boundary(args[0](row), args[1](row))
-            : row => Inspect(name, args[0](row));
+        var first = Typed(args[0]);
+        if (name == RangeBoundary)
+        {
+            var second = Typed(args[1]);
+            return row => Boundary(first(row), second(row));
+        }
+
+        return row => Inspect(name, first(row));
+    }
+
+    /// <summary>Retains a named enumeration's domain when its operand is null.</summary>
+    /// <typeparam name="T">Source row type.</typeparam>
+    /// <param name="read">Bound operand.</param>
+    /// <returns>An operand that supplies a typed enum null when declared.</returns>
+    private static Func<T, object?> Typed<T>(Func<T, object?> read)
+    {
+        var declaration = SqlTypeInspection.Declaration(read);
+        var domain = declaration is null ? null : SqlNamedType.Find(declaration)?.Convert.Target as SqlEnumDomain;
+        return domain is null ? read : row => read(row) ?? domain.CreateValue(null);
     }
 
     /// <summary>Inspects a value while retaining typed null domain information.</summary>

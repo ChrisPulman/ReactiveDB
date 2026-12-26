@@ -73,8 +73,15 @@ grouping, window partitions and recovery. Volatile
 recursive definitions share evaluations and support lazy replay. Mutually recursive
 members reconcile common types with checked conversions. Virtual
 [generated columns](GeneratedColumns.md) support dependency ordering, constraints,
-indexes, transfers, schema changes and recovery. `STORED` is rejected. Named types
-and spill for recursive state remain open.
+indexes, transfers, schema changes and recovery. `STORED` is rejected. Persistent
+named types support ordered enums, aliases, structural records, dependency-aware
+removal and recovery. Spill for keyed recursive state remains open.
+
+[Shell and diagnostics](ShellAndDiagnostics.md) documents bounded logging without
+statement values, explicit environment grants, transactional imports and one-shot
+output. SQL table identities survive journal replay and checkpoint recovery. The
+separate shell runs with Native AOT on both targets on Windows x64. The complete
+operational drills and native runs on other platforms remain open.
 
 R14 [tagged unions](TaggedUnions.md) retain member declarations through
 conditional expressions and set operations. Readers can request an inactive
@@ -101,9 +108,9 @@ within the wider R01–R24 review.
 
 | Requirement | Evidence available | Work still needed |
 | --- | --- | --- |
-| R14 | [PR #613](https://github.com/ChrisPulman/ReactiveDB/pull/613) added prepared statements, session variables, extended string literals and lateral calendar series. [Catalog discovery](pragma-table-discovery.md) includes composable table listings, database aliases, version and platform queries. New cases cover explicit aggregate `ALL`, [row-dependent window offsets, ordinals and bucket counts](WindowExpressions.md), and secondary ordering for frame values, [ordered navigation](WindowExpressions.md#navigating-a-frame-in-a-different-order) with `LAG` and `LEAD`, and [frame-relative ranking](WindowExpressions.md#ordering-ranks-within-a-frame) with `ROW_NUMBER`, `RANK`, `PERCENT_RANK`, `CUME_DIST` and `NTILE`. [Connection-local attachments](Attachments.md) support local files, borrowed handles, cross-catalog joins, catalog selection and single-catalog mutations. [Repeated inputs](SqlExtendedLiterals.md#repeating-values-per-input-row) support correlated counts and per-input ordinality. Atomic writes spanning databases remain open. | Complete [SQL conformance](SqlConformance.md) cases for catalog commands, aggregate and window syntax, and recursive query semantics, including errors and resource limits. |
+| R14 | [PR #613](https://github.com/ChrisPulman/ReactiveDB/pull/613) added prepared statements, session variables, extended string literals and lateral calendar series. [Catalog discovery](pragma-table-discovery.md) includes composable table listings, database aliases, version and platform queries. New cases cover explicit aggregate `ALL`, [row-dependent window offsets, ordinals and bucket counts](WindowExpressions.md), and secondary ordering for frame values, [ordered navigation](WindowExpressions.md#navigating-a-frame-in-a-different-order) with `LAG` and `LEAD`, and [frame-relative ranking](WindowExpressions.md#ordering-ranks-within-a-frame) with `ROW_NUMBER`, `RANK`, `PERCENT_RANK`, `CUME_DIST` and `NTILE`. [Connection-local attachments](Attachments.md) support local files, borrowed handles, cross-catalog joins, catalog selection and single-catalog mutations. [Repeated inputs](SqlExtendedLiterals.md#repeating-values-per-input-row) support correlated counts and per-input ordinality. A transaction can write to only one database (approved limit D4). | Complete [SQL conformance](SqlConformance.md) cases for catalog commands, aggregate and window syntax, and recursive query semantics, including errors and resource limits. |
 | R15 | [PR #611](https://github.com/ChrisPulman/ReactiveDB/pull/611) added time-zone-aware bucketing and list comprehensions. [PR #616](https://github.com/ChrisPulman/ReactiveDB/pull/616) covers unsigned 128-bit and arbitrary-precision integer handling. [Extended numeric functions](ExtendedIntegers.md) now cover rounding, divisors, combinatorics, magnitude bit counts, exact integer histogram boundaries and variance of closely spaced wide counters. [Collation tests](native-text-collations.md) cover lateral joins and correlated equality lookups. [Tuple and union columns](tuple-union-columns.md) support typed writes, structural keys and recovery. [Aggregate and window schemas](ReductionSchemas.md) cover typed empty and all-null results and wide decimal totals. | Finish the [type and function inventory](TypeFunctionConformanceInventory.md), including collation propagation across joins, nested result inference, and persistence checks. |
-| R18 | [Integer batches](SqlVectorizedScans.md#integer-storage) cover signed 8–64-bit and unsigned 8–32-bit columns, including grouping, filtered reductions and ordering. [PR #612](https://github.com/ChrisPulman/ReactiveDB/pull/612) added null filters, grouped DOUBLE reductions and integral distinct counts. [PR #617](https://github.com/ChrisPulman/ReactiveDB/pull/617) added [ordinal text filters and bounded integer ordering](SqlVectorizedScans.md). The batch engine now supports binary text ranges, text counts and extrema, text distinct counts and [mixed-key ordering](SqlVectorizedScans.md) over integral, DOUBLE and ordinal text columns. Bounded pages retain a prefix. Full ordering, peer expansion and ordered percentages use an in-memory sort. With a finite `query_memory_bytes`, a full sort can [spill checksummed runs](BufferLimits.md). The same budget enables spill for supported grouped reductions, DISTINCT and set operations, and partitioned batch builds for inner and left joins on one integer key. `EXPLAIN` names the join path. Direct integer and ordinal text keys can now be grouped together. [Temporal batches](vectorized-execution.md#calendar-and-timestamp-batches) cover DATE and TIMESTAMP filters, grouping, distinct values, extrema and ordering. The [grouping tests](../tests/ReactiveDB.Tests/SqlVectorizedMixedKeysTests.cs) compare scalar and vector execution with the row engine. | Verify the remaining [operator matrix](vectorized-execution.md), including computed projections, joins on other keys and payloads, computed sort keys, windows and recursion. Measure allocations, cancellation and spill behavior against the row engine. |
+| R18 | [Integer batches](SqlVectorizedScans.md#integer-storage) cover signed 8–64-bit and unsigned 8–32-bit columns, including grouping, filtered reductions and ordering. [PR #612](https://github.com/ChrisPulman/ReactiveDB/pull/612) added null filters, grouped DOUBLE reductions and integral distinct counts. [PR #617](https://github.com/ChrisPulman/ReactiveDB/pull/617) added [ordinal text filters and bounded integer ordering](SqlVectorizedScans.md). The batch engine now supports binary text ranges, text counts and extrema, text distinct counts and [mixed-key ordering](SqlVectorizedScans.md) over integral, DOUBLE and ordinal text columns. Bounded pages retain a prefix. Full ordering, peer expansion and ordered percentages use an in-memory sort. With a finite `query_memory_bytes`, a full sort can [spill checksummed runs](BufferLimits.md). The same budget enables spill for supported grouped reductions, DISTINCT and set operations, and partitioned batch builds for inner and left joins on one integer key. `EXPLAIN` names the join path. Supported windows and non-keyed recursive queries also use packed spill under that budget, and fixed INTEGER ROWS frames and aligned INTEGER set keys use batches. Direct integer and ordinal text keys can now be grouped together. [Temporal batches](vectorized-execution.md#calendar-and-timestamp-batches) cover DATE and TIMESTAMP filters, grouping, distinct values, extrema and ordering. The [grouping tests](../tests/ReactiveDB.Tests/SqlVectorizedMixedKeysTests.cs) compare scalar and vector execution with the row engine. | Verify the remaining [operator matrix](vectorized-execution.md), including computed projections, joins on other keys and payloads, computed sort keys, other windows and keyed recursion. Measure allocations, cancellation and spill behavior against the row engine. |
 | R19 | [Server integration tests](ServerProviderTests.md) exercise PostgreSQL, MySQL and SQL Server LocalDB transactions and live reads. [Real SQLite provider tests](SqliteProviderTests.md) exercise live reads, batch rollback, savepoints and metadata against isolated in-memory databases. [PR #611](https://github.com/ChrisPulman/ReactiveDB/pull/611) added Parquet schema controls and Arrow batch reads. [PR #615](https://github.com/ChrisPulman/ReactiveDB/pull/615) added Arrow IPC dictionaries and managed batch exports. [Parquet field-ID projection](parquet-field-identifiers.md) supports scalars, structs, repeated elements and nested lists and maps. Guarded streams check that selecting keys or values alone skips the other chunks. [Bounded Parquet imports](parquet-atomic-import.md) charge selected row groups, physical values and expanded pages before publishing one table version. [Avro interchange](AvroInterchange.md) now covers asynchronous object container export, including maps, enums, fixed fields and nested records with uncompressed, raw DEFLATE, Snappy or Zstandard blocks. | [Full-text ranking](SqlFullText.md#ranking-and-field-selection) supports indexed field subsets, saturation, length normalization and query connectives. Index creation can snapshot a one-column stopword table. Complete the remaining [interchange and extension cases](InterchangeInventory.md), including schema fidelity and malformed input across platforms. |
 | R25 | [PR #607](https://github.com/ChrisPulman/ReactiveDB/pull/607) provides telemetry batching and committed snapshot caching. | Before starting release acceptance, verify R01–R24 in full. Include concurrent ingestion and recovery, SQLite access and migration, cache consistency, and secure multi-client links in the deployment review. |
 
@@ -119,7 +126,9 @@ within the wider R01–R24 review.
 
 [CSV escaping](CsvEscape.md) supports a distinct escape character in typed
 streams, SQL stream queries, rooted files and both directions of COPY. IO-03
-remains open for broader CSV options and IO-09 for remote uploads. Rooted CSV
+passes its acceptance case. Newline, strict mode, decimal separator,
+`allow_quoted_nulls`, `auto_type_candidates`, multi-character delimiters and sniff
+output are not available. IO-09 remains open for uploads from SQL (X10). Rooted CSV
 queries also accept column type overrides, output names, comments, date layouts,
 `force_not_null` and opt-in dialect detection. See [SQL file queries](SqlFileQueries.md).
 
@@ -180,8 +189,8 @@ broader conformance reviews open.
 
 [Compressed COPY](TextCompression.md) handles gzip and Zstandard for CSV and
 JSON. Tests cover per-file decoded byte ceilings, concatenated members,
-cancellation, damaged trailers and atomic publication. IO-09 and IO-13 remain
-open for remote uploads and broader corruption testing across codecs.
+cancellation, damaged trailers and atomic publication. IO-13 is
+implemented. IO-09 remains open for uploads from SQL (X10).
 
 ### ORC metadata and dates (R19)
 
@@ -215,7 +224,7 @@ R14 [list relations](ListRelations.md) support dependent list expansion and mult
 
 ### Timestamp parsing
 
-R15 [extended timezone parsing](ExtendedZoneParsing.md) resolves numeric offsets and named zones before checking the finite microsecond range. Tests cover astronomical years, ISO and calendar weeks, skipped and repeated local times, mixed layouts, journal recovery and checkpoint reopen. New [checkpoint and journal payloads](ZoneMetadata.md) record the embedded IANA release after the commit identifiers. Recovery rejects a different release. Legacy files remain readable with unknown historical provenance. R15 stays open for the remaining numeric overload and extension persistence reviews.
+R15 [extended timezone parsing](ExtendedZoneParsing.md) resolves numeric offsets and named zones before checking the finite microsecond range. Tests cover astronomical years, ISO and calendar weeks, skipped and repeated local times, mixed layouts, journal recovery and checkpoint reopen. New [checkpoint and journal payloads](ZoneMetadata.md) record the embedded IANA release after the commit identifiers. Recovery rejects a different release. Legacy files remain readable with unknown historical provenance. R15 stays open for the remaining numeric overload review.
 
 ### Managed geometry persistence (R15)
 
@@ -225,8 +234,11 @@ After loading spatial, SQL can interpolate a route position, extract a
 section or locate the nearest point by fraction of planar line length.
 These operations preserve Z and M on geometry results. Geographic distances
 require a suitable projected coordinate system for these operations.
-Spatial functions require activation. Other extension domains, host registration
-and inspection of unavailable codecs remain open.
+Spatial functions require activation. [Extension codecs](ExtensionCodecs.md) store
+application types through explicit registration. A file with a missing or older
+codec opens, keeps the stored bytes and fails only when such a value is read. Keys,
+indexes, `VARIANT`, disk spill, in-memory databases and attached files do not
+support application types.
 
 ### Numeric vector operations (R15)
 
@@ -249,8 +261,7 @@ R15 still requires the remaining numeric and persistence checks in the
 [IEEE arithmetic and metadata](IeeeFloatingPoint.md) covers signed-zero negation,
 single-precision magnitudes and rounding, Boolean classification and adjacent
 values. Tests check bit patterns, empty result schemas, catalog signatures and
-persistence. R15 stays open for the remaining numeric overloads and extension
-value recovery.
+persistence. R15 stays open for the remaining numeric overloads.
 
 ### Collection result types (R15)
 
@@ -292,7 +303,7 @@ includes attached databases in expanded listings and supports scoped table and
 schema listings and qualified relation descriptions. `DatabaseConnection` can
 select an attached catalog and schema with `USE alias` or `USE alias.schema`;
 unqualified queries and supported single-catalog writes use that selection.
-Cross-catalog atomic writes and complete metadata coverage remain open.
+The [single-database write limit](Attachments.md) is accepted under D4. Complete metadata coverage remains open.
 
 R14 now includes [macro defaults and overloads](SqlMacroArguments.md) and
 [search path membership](SearchPathFunction.md). [Typed and temporary macros](SqlMacroArguments.md) support scalar and table calls,
@@ -523,6 +534,8 @@ against concurrent changes between separate checks.
 ### Application table functions (R19)
 
 [Application table extensions](application-table-extensions.md) expose fixed-schema asynchronous readers through SQL after a bundle is loaded. Readers receive typed literal arguments and optional projection, comparison and limit hints. SQL rechecks the full predicate. The EXT-06 fixture compares pushdown settings and covers cancellation during a pending read. Dynamic binding, partition-local scan state and planner use of row estimates remain open under 19.4.3.
+
+Application aggregates are available with the limits listed under EXT-05. A failed registration leaves no functions behind (EXT-03). Two minimal applications are published and run with Native AOT on both targets (EXT-14).
 
 ### Nested JSON transfers (R19)
 

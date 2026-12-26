@@ -99,10 +99,10 @@ internal static class TypeMatrixChecks
         }
     }
 
-    /// <summary>Exercises the current recovery boundary for an unavailable extension codec.</summary>
+    /// <summary>Checks that a file with an unavailable extension codec opens and fails only when the value is read.</summary>
     /// <param name="path">Disposable format-one checkpoint.</param>
     /// <returns>Completion of the unavailable-codec check.</returns>
-    /// <exception cref="InvalidOperationException">The envelope was absent or accepted without its codec.</exception>
+    /// <exception cref="InvalidOperationException">The envelope was absent, or the failure was not limited to the value.</exception>
     private static async Task CheckUnknownCodecAsync(string path)
     {
         var token = CancellationToken.None;
@@ -117,16 +117,24 @@ internal static class TypeMatrixChecks
         var payload = Encoding.UTF8.GetBytes(changed);
         byte[] checkpoint = [.. SHA256.HashData(payload), .. payload];
         await File.WriteAllBytesAsync(path, checkpoint, token).ConfigureAwait(false);
+        await using var file = await DatabaseFile.OpenAsync(path, new(), token).ConfigureAwait(false);
+        var fixture = Array.FindIndex(Cases, static item => item.Declaration == "GEOMETRY");
+        var schema = await file.Current.QuerySql($"SELECT type FROM pragma_table_info('fixture{fixture}') WHERE cid = 1", token).SingleAsync(token).ConfigureAwait(false);
+        var row = await file.Current.QuerySql($"SELECT id, v FROM fixture{fixture} WHERE id = 1", token).SingleAsync(token).ConfigureAwait(false);
+        string? missing = null;
         try
         {
-            await using var file = await DatabaseFile.OpenAsync(path, new(), token).ConfigureAwait(false);
+            _ = row["v"];
         }
-        catch (InvalidDataException)
+        catch (ExtensionCodecUnavailableException error)
         {
-            return;
+            missing = error.CodecName;
         }
 
-        throw new InvalidOperationException("TYPES-16 accepted an unknown extension codec.");
+        if (schema["type"] is not "GEOMETRY" || row["id"] is not 1 || missing != "missing.geometry")
+        {
+            throw new InvalidOperationException("TYPES-16 did not defer an unknown extension codec to the value read.");
+        }
     }
 
     /// <summary>Checks declarations, populated rows and contextual nulls without loading spatial functions.</summary>

@@ -28,7 +28,9 @@ internal static class SqlCast
     /// <returns>Conversion returning null on failure.</returns>
     /// <exception cref="FormatException">Unsupported SQL type.</exception>
     internal static Func<object, object?> Resolve(string name) =>
-        Conversions.TryGetValue(Normalize(name), out var convert) ? convert.Convert : throw new FormatException($"Unsupported cast target '{name}'.");
+        Conversions.TryGetValue(Normalize(name), out var convert)
+            ? convert.Convert
+            : SqlNamedType.Find(name)?.Convert ?? SqlExtensionTypes.Resolve(name) ?? throw new FormatException($"Unsupported cast target '{name}'.");
 
     /// <summary>Looks up a scalar alias without requiring unsupported or nested types to have a scalar converter.</summary>
     /// <param name="alias">Source declaration.</param>
@@ -49,7 +51,7 @@ internal static class SqlCast
     /// <param name="alias">Non-decimal type identifier.</param>
     /// <returns>Canonical SQL name.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static SqlTypeInfo Canonical(string alias) => Conversions[Normalize(alias)].Type;
+    internal static SqlTypeInfo Canonical(string alias) => SqlExtensionTypes.Describe(alias) ?? Conversions[Normalize(alias)].Type;
 
     /// <summary>Rounds before checking the available integer digits.</summary>
     /// <param name="width">Total decimal digits.</param>
@@ -348,12 +350,14 @@ internal static class SqlCast
     /// <param name="value">Input scalar.</param>
     /// <returns>Invariant text.</returns>
     /// <exception cref="InvalidDataException">A stored exact decimal has a nondecimal declaration.</exception>
+    /// <exception cref="ExtensionCodecUnavailableException">The value needs an unavailable codec.</exception>
     private static string? Format(object value) => value switch
     {
         BitString bits => bits.ToString(),
         true => "true",
         false => "false",
         SqlExactDecimal.Stored => throw new InvalidDataException("An exact decimal cell must have a decimal declaration."),
+        SqlUnavailableValue missing => throw missing.Error(),
         _ => SqlTemporal.Format(value),
     };
 }

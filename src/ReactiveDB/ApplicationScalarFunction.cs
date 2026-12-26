@@ -122,9 +122,20 @@ public sealed partial class ApplicationScalarFunction
         ScalarNullHandling nullHandling,
         ScalarVolatility volatility)
     {
+        ArgumentNullException.ThrowIfNull(implementation);
+        ValidateSignature(name, argumentTypes, returnType);
+        return new(name, BoundScalarFunction.FromCallback(argumentTypes, returnType, implementation, nullHandling, volatility));
+    }
+
+    /// <summary>Checks the name and portable types shared by application functions.</summary>
+    /// <param name="name">SQL name.</param>
+    /// <param name="argumentTypes">Declared argument types.</param>
+    /// <param name="returnType">Declared result type.</param>
+    /// <exception cref="ArgumentException">The signature is invalid.</exception>
+    internal static void ValidateSignature(string name, Type[] argumentTypes, Type returnType)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentNullException.ThrowIfNull(argumentTypes);
-        ArgumentNullException.ThrowIfNull(implementation);
         if (!name.StartsWith("app_", StringComparison.OrdinalIgnoreCase) || name.Length == 4
             || !ValidName(name))
         {
@@ -137,7 +148,6 @@ public sealed partial class ApplicationScalarFunction
         }
 
         ValidateType(returnType);
-        return new(name, BoundScalarFunction.FromCallback(argumentTypes, returnType, implementation, nullHandling, volatility));
     }
 
     /// <summary>Restricts the public contract to portable SQL primitive values.</summary>

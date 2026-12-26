@@ -15,6 +15,9 @@ internal static class SqlUtilityFunctions
     /// <summary>String function result declaration.</summary>
     private const string TextType = "VARCHAR";
 
+    /// <summary>Diagnostic for an inaccessible or malformed catalog argument.</summary>
+    private const string InvalidBlockCatalog = "GET_BLOCK_SIZE requires the name of an attached, accessible database.";
+
     /// <summary>Arity of a two-argument function.</summary>
     private const int Pair = 2;
 
@@ -56,7 +59,7 @@ internal static class SqlUtilityFunctions
             "ICU_SORT_KEY" => SqlDeclaredReader<T>.Bind(row => SortKey(args[0](row), args[1](row)), "BLOB"),
             "SLEEP_MS" => SqlDeclaredReader<T>.Bind(row => Sleep(args[0](row)), "NULL"),
             "GET_BLOCK_SIZE" => SqlDeclaredReader<T>.Bind(row => BlockSize(args[0](row)), "BIGINT"),
-            _ => SqlDeclaredReader<T>.Bind(static _ => throw new UnauthorizedAccessException("GETENV is available only to an explicitly enabled shell, not to database sessions."), TextType),
+            _ => SqlDeclaredReader<T>.Bind(row => SqlShellEnvironment.Read(args[0](row)), TextType),
         };
     }
 
@@ -156,13 +159,28 @@ internal static class SqlUtilityFunctions
             return null;
         }
 
-        if (database is not string name || !name.Equals(SqlInformation.Catalog, StringComparison.OrdinalIgnoreCase))
+        if (database is not string name)
         {
-            throw new FormatException("GET_BLOCK_SIZE requires the name of an attached, accessible database.");
+            throw new FormatException(InvalidBlockCatalog);
         }
 
         var scope = SqlQueryScope.Active ?? throw new FormatException("GET_BLOCK_SIZE is available only in a query.");
-        return scope.Storage is { } path ? StorageBlockSize(path) : null;
+        string? storage;
+        if (scope.Route is { } route)
+        {
+            var snapshot = route.ExplicitSnapshot(name) ?? throw new FormatException(InvalidBlockCatalog);
+            storage = snapshot.Extensions?.Storage;
+        }
+        else if (name.Equals(SqlInformation.Catalog, StringComparison.OrdinalIgnoreCase))
+        {
+            storage = scope.Storage;
+        }
+        else
+        {
+            throw new FormatException(InvalidBlockCatalog);
+        }
+
+        return storage is { } path ? StorageBlockSize(path) : null;
     }
 
     /// <summary>Reads the checkpoint signature to find its page size.</summary>

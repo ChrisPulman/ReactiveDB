@@ -18,6 +18,13 @@ internal sealed partial class SqlInformation
     /// <summary>Runtime identity without version or source details.</summary>
     private static readonly SqlMetadata PlatformMetadata = new("platform");
 
+    /// <summary>Safe execution observations.</summary>
+    private static readonly SqlMetadata LogMetadata = new(
+        "timestamp severity component message query_id session_id context_id row_count elapsed_ticks allocated_bytes peak_buffered_bytes spill_bytes");
+
+    /// <summary>Session log counters.</summary>
+    private static readonly SqlMetadata LogStatusMetadata = new("session_id capacity retained_events dropped_events sink_failures");
+
     /// <summary>Table metadata in publication order.</summary>
     private static readonly SqlMetadata NativeTables = new(
         "database_name database_oid schema_name schema_oid table_name table_oid comment tags internal temporary has_primary_key estimated_size "
@@ -32,7 +39,7 @@ internal sealed partial class SqlInformation
     private static readonly Dictionary<string, Func<SqlInformation, SqlConnectionRandom?, Match, CancellationToken, SqlResult>> EngineSources = CreateEngineSources();
 
     /// <summary>Gets the names that dispatch to engine metadata sources.</summary>
-    internal static IEnumerable<string> EngineFunctionNames => EngineSources.Keys;
+    internal static IEnumerable<string> EngineFunctionNames => [.. EngineSources.Keys, "REACTIVEDB_FUNCTIONS"];
 
     /// <summary>Gets the connection-local catalog bindings captured for a discovery query.</summary>
     internal SqlAttachmentRoute? Discovery { get; init; }
@@ -49,15 +56,16 @@ internal sealed partial class SqlInformation
         ["REACTIVEDB_INDEXES"] = static (info, _, statement, token) => IndexesMetadata.Bind(info.IndexesRows(token), statement, token),
         ["REACTIVEDB_DEPENDENCIES"] = static (info, _, statement, token) => DependenciesMetadata.Bind(info.DependenciesRows(token), statement, token),
         ["REACTIVEDB_SEQUENCES"] = static (info, _, statement, token) => SequencesMetadata.Bind(info.SequencesRows(token), statement, token),
-        ["REACTIVEDB_FUNCTIONS"] = static (info, _, statement, token) => FunctionsMetadata.Bind(info.FunctionsRows(token), statement, token),
         ["REACTIVEDB_PREPARED_STATEMENTS"] = static (_, owner, statement, token) => PreparedStatementsMetadata.Bind(PreparedStatementsRows(owner!.Session, token), statement, token),
         ["REACTIVEDB_SETTINGS"] = static (_, owner, statement, token) => SettingsMetadata.Bind(SettingsRows(owner!.Session, token), statement, token),
+        ["REACTIVEDB_LOGS"] = static (_, owner, statement, token) => LogMetadata.Bind(owner!.Session.Log.Rows(token), statement, token),
+        ["REACTIVEDB_LOG_STATUS"] = static (_, owner, statement, token) => LogStatusMetadata.Bind(owner!.Session.Log.Status(), statement, token),
         ["REACTIVEDB_VARIABLES"] = static (_, owner, statement, token) => VariablesMetadata.Bind(VariablesRows(owner!.Session, token), statement, token),
         ["REACTIVEDB_REJECTS"] = static (_, owner, statement, token) => RejectsMetadata.Bind(owner!.Session.Rejects.Rejects(token), statement, token),
         ["REACTIVEDB_REJECT_SCANS"] = static (_, owner, statement, token) => RejectScansMetadata.Bind(owner!.Session.Rejects.Scans(token), statement, token),
         ["REACTIVEDB_VERSION"] = static (_, _, statement, token) => VersionMetadata.Bind(VersionRows(token), statement, token),
         ["REACTIVEDB_KEYWORDS"] = static (_, _, statement, token) => KeywordsMetadata.Bind(KeywordsRows(token), statement, token),
-        ["REACTIVEDB_TYPES"] = static (_, _, statement, token) => TypesMetadata.Bind(TypesRows(token), statement, token),
+        ["REACTIVEDB_TYPES"] = static (info, _, statement, token) => TypesMetadata.Bind(info.TypesRows(token), statement, token),
         ["REACTIVEDB_DATABASES"] = static (info, _, statement, token) => DatabasesMetadata.Bind(info.DatabasesRows(token), statement, token),
         ["REACTIVEDB_PRAGMA_DATABASE_LIST"] = static (info, _, statement, token) => DatabaseListMetadata.Bind(info.DatabaseListRows(token), statement, token),
         ["REACTIVEDB_PRAGMA_SHOW_TABLES"] = static (info, _, statement, token) => TableListing.Bind(info.TableNames(info.Discovery?.ListingSchema ?? Schema), statement, token),
@@ -81,7 +89,7 @@ internal sealed partial class SqlInformation
     /// <summary>Enumerates the same object identifiers for every catalog relation.</summary>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Ordinally sorted catalog entries.</returns>
-    private IEnumerable<(string Name, ITableState Entry, int Id)> Relations(CancellationToken token)
+    private IEnumerable<(string Name, ITableState Entry, long Id)> Relations(CancellationToken token)
     {
         string[] names = [.. tables.Keys];
         Array.Sort(names, StringComparer.Ordinal);
@@ -89,7 +97,7 @@ internal sealed partial class SqlInformation
         {
             token.ThrowIfCancellationRequested();
             var name = names[id];
-            yield return (name, tables[name], id);
+            yield return (name, tables[name], tables[name] is SqlTable table ? table.ObjectId : -(long)id - 1);
         }
     }
 

@@ -133,6 +133,9 @@ public static class SqlExtensions
         /// <summary>Windows evaluated after grouped reduction.</summary>
         private readonly SqlGroupedWindow<T>? _groupedWindow;
 
+        /// <summary>Bound finite-budget window path, when byte accounting is enabled.</summary>
+        private readonly string? _windowSpill;
+
         /// <summary>Asynchronous input supplied by the caller.</summary>
         private readonly IAsyncEnumerable<T> _source;
 
@@ -218,12 +221,12 @@ public static class SqlExtensions
 
             var order = match.Groups["order"].Value;
             var group = match.Groups["group"].Value;
-            var grouped = IsGrouped(selected, group, match.Groups[HavingGroup].Value);
+            var grouped = IsGrouped(selected, group, match.Groups[HavingGroup].Value, out var windows);
             _ = SqlWindowNames.Parse(match.Groups[WindowsGroup].Value);
             var qualify = match.Groups[QualifyGroup].Value;
-            if (Array.Exists(_names, SqlWindowExpressions.Contains))
+            if (windows)
             {
-                (_groupedWindow, _window, _order, CastTypes) = BindWindows(match, queries, distinct is not null, grouped);
+                (_groupedWindow, _window, _order, CastTypes, _windowSpill) = BindWindows(match, queries, distinct is not null, grouped);
             }
             else if (qualify.Length != 0)
             {
@@ -288,7 +291,7 @@ public static class SqlExtensions
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public IAsyncEnumerable<Row> Core(CancellationToken cancellationToken)
         {
-            SqlExplain.Plan(_names, _batchFiltered || _filter is not null, _order.Length, BoundedLimit, _offset, HasGroups, HasWindows);
+            SqlExplain.Plan(_names, _batchFiltered || _filter is not null, _order.Length, BoundedLimit, _offset, HasGroups, (HasWindows, _windowSpill));
             SqlExplain.Vectorized(_vectorized);
             if (_budgetedOrder)
             {
@@ -345,9 +348,22 @@ public static class SqlExtensions
         /// <param name="selected">Projection text.</param>
         /// <param name="group">Grouping clause.</param>
         /// <param name="having">Group predicate.</param>
+        /// <param name="windows">Whether this projection includes a window.</param>
         /// <returns>Whether to group.</returns>
-        private bool IsGrouped(string selected, string group, string having)
+        /// <exception cref="FormatException">A window uses an application aggregate.</exception>
+        private bool IsGrouped(string selected, string group, string having, out bool windows)
         {
+            windows = Array.Exists(_names, SqlWindowExpressions.Contains);
+            if (SqlStatementBindings.Capture(_mapping) is { Aggregates.IsEmpty: false } service && Array.Exists(_names, service.CallsAggregate))
+            {
+                if (windows)
+                {
+                    throw new FormatException("Application aggregates cannot be combined with OVER in the same projection.");
+                }
+
+                return true;
+            }
+
             var aggregate = selected != "*" && Array.Exists(_names, SqlWindowExpressions.HasReduction);
             return aggregate || group.Length > 0 || having.Length > 0;
         }
@@ -512,6 +528,7 @@ public static class SqlExtensions
         /// <returns>Completed results.</returns>
         private async IAsyncEnumerable<Row> Completed([EnumeratorCancellation] CancellationToken token)
         {
+            CheckWindowBudget();
             var results = await MaterializeAsync(token).ConfigureAwait(false);
             foreach (var row in results)
             {
@@ -548,6 +565,17 @@ public static class SqlExtensions
         {
             if (BoundedLimit == 0)
             {
+                yield break;
+            }
+
+            if (_windowSpill is { } path)
+            {
+                CheckWindowBudget();
+                await foreach (var row in SpilledWindow(path, cancellationToken).ConfigureAwait(false))
+                {
+                    yield return row;
+                }
+
                 yield break;
             }
 
@@ -791,13 +819,13 @@ public static class SqlExtensions
         /// <param name="distinct">Require visible ordering.</param>
         /// <param name="grouped">Whether grouping precedes windows.</param>
         /// <returns>Bound stages, output ordering and declared types.</returns>
-        private (SqlGroupedWindow<T>? Grouped, SqlWindowProjection<T>? Window, SqlOrder[] Order, string?[]? Types)
+        private (SqlGroupedWindow<T>? Grouped, SqlWindowProjection<T>? Window, SqlOrder[] Order, string?[]? Types, string? Spill)
             BindWindows(Match match, SqlSubqueries? queries, bool distinct, bool grouped)
         {
             if (grouped)
             {
                 var window = new SqlGroupedWindow<T>(_names, _mapping, match, queries, distinct);
-                return (window, null, window.Order, window.Declarations);
+                return (window, null, window.Order, window.Declarations, WindowSpillPath(distinct, match.Value, null, window));
             }
 
             var projection = new SqlWindowProjection<T>(
@@ -808,7 +836,7 @@ public static class SqlExtensions
                 SqlWindowNames.Parse(match.Groups[WindowsGroup].Value),
                 queries,
                 distinct);
-            return (null, projection, projection.Order, projection.Declarations);
+            return (null, projection, projection.Order, projection.Declarations, WindowSpillPath(distinct, match.Value, projection, null));
         }
 
         /// <summary>Retains only the ordered aggregate page prefix while groups finish.</summary>
@@ -974,6 +1002,57 @@ public static class SqlExtensions
         /// <param name="row">The row value.</param>
         /// <returns>The query operation result.</returns>
         private bool Matches(T row) => _filter is null || _filter(row) == true;
+
+        /// <summary>Chooses the finite-budget path at binding time.</summary>
+        /// <param name="distinct">Whether output deduplication follows the projection.</param>
+        /// <param name="statement">SELECT syntax.</param>
+        /// <param name="window">Projection over source rows, if bound.</param>
+        /// <param name="grouped">Projection over grouped rows, if bound.</param>
+        /// <returns>Selected budgeted path, or null for unlimited queries.</returns>
+        private string? WindowSpillPath(bool distinct, string statement, SqlWindowProjection<T>? window, SqlGroupedWindow<T>? grouped)
+        {
+            if (SqlStatementLimits.Active.QueryMemoryBytes == long.MaxValue)
+            {
+                return null;
+            }
+
+            if (distinct)
+            {
+                return "memory-limit-error";
+            }
+
+            var volatileProjection = VolatileWindow(statement);
+            return grouped?.SpillPath(volatileProjection) ?? window!.SpillPath(volatileProjection);
+        }
+
+        /// <summary>Runs the bounded window projection over the original rows or completed groups.</summary>
+        /// <param name="path">Bound physical path.</param>
+        /// <param name="token">Query cancellation.</param>
+        /// <returns>Window result page.</returns>
+        private IAsyncEnumerable<Row> SpilledWindow(string path, CancellationToken token)
+        {
+            var page = (_order, _offset, BoundedLimit, _withTies, token);
+            return _groupedWindow is { } grouped
+                ? grouped.EvaluateSpilled(_source, _filter, path, page)
+                : _window!.EvaluateSpilled(_source, _filter, path, page, false);
+        }
+
+        /// <summary>Rejects window shapes with no bounded execution path.</summary>
+        /// <exception cref="InvalidOperationException">A finite memory budget requires a spill-capable shape.</exception>
+        private void CheckWindowBudget()
+        {
+            if (_windowSpill == "memory-limit-error")
+            {
+                throw new InvalidOperationException("This window projection cannot spill with a finite query_memory_bytes limit.");
+            }
+        }
+
+        /// <summary>Checks whether repartitioning could change expression evaluation order.</summary>
+        /// <param name="statement">Original SELECT syntax.</param>
+        /// <returns>Whether the statement contains a volatile call.</returns>
+        private bool VolatileWindow(string statement) =>
+            SqlRandom.ContainsCall(statement)
+            || (SqlStatementBindings.Capture(_mapping)?.ContainsVolatileApplication(statement) ?? false);
 
         /// <summary>Determines whether to bind the spill-capable full sort.</summary>
         /// <returns>Whether the statement has a finite byte budget and needs a complete sort.</returns>

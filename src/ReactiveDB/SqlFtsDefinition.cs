@@ -17,7 +17,7 @@ internal sealed partial record SqlFtsDefinition(string Key, string[] Fields, int
     /// <summary>Checks whether a column stores scalar text values.</summary>
     /// <param name="column">Column to inspect.</param>
     /// <returns>Whether the column uses a text converter.</returns>
-    internal static bool IsText(SqlColumn column) => column.Stores("VARCHAR") || column.Stores("TEXT");
+    internal static bool IsText(SqlColumn column) => !column.Coded && (column.Stores("VARCHAR") || column.Stores("TEXT"));
 
     /// <summary>Creates the tokenizer shared by indexed documents and queries.</summary>
     /// <returns>Configured tokenizer.</returns>

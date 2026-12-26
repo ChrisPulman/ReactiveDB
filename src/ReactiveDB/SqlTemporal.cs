@@ -59,6 +59,7 @@ internal static class SqlTemporal
     /// <returns>Formatted text.</returns>
     internal static string? Canonical(object value) => value switch
     {
+        SqlEnumValue item => item.Label,
         SqlEndOfDay boundary => boundary.ToString(),
         TimeWithOffset clock => clock.ToString(),
         DateOnly date => date.ToString(Calendar, CultureInfo.InvariantCulture),

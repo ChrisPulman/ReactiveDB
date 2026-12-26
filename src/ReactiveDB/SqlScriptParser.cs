@@ -16,6 +16,9 @@ internal static class SqlScriptParser
     /// <summary>Relational source keyword.</summary>
     private const string From = "FROM";
 
+    /// <summary>Stands for every qualified table, column or type during parsing.</summary>
+    private const string QualifiedName = "relation";
+
     /// <summary>Numeric expressions with no access to variables, names or callbacks.</summary>
     private static readonly Regex Arithmetic = new(
         @"\A[0-9][0-9. +*/%()-]*\z",
@@ -37,12 +40,34 @@ internal static class SqlScriptParser
     /// <summary>Tokens requiring a following expression or clause.</summary>
     private static readonly FrozenSet<string> Incomplete = Words("SELECT FROM WHERE AS SET RETURNING BY JOIN AND OR INTO , + - / =");
 
+    /// <summary>Provides names for syntax validation before a script has executed any DDL.
+    /// Pending names use a permissive scalar during parsing only. Execution binds the full declaration.</summary>
+    /// <param name="definitions">Catalog before execution.</param>
+    /// <param name="statements">Statements to parse.</param>
+    /// <returns>Temporary name scope.</returns>
+    internal static SqlNamedType.Scope EnterTypes(SqlDefinitions definitions, List<string> statements)
+    {
+        foreach (var statement in statements)
+        {
+            if (SqlTypeStatement.Match(statement) is not { } match || match.Groups["drop"].Success)
+            {
+                continue;
+            }
+
+            definitions = AddPlaceholder(definitions, match.Groups["name"].Value.Split('.')[^1].Trim().Trim('"'));
+        }
+
+        return SqlNamedType.Enter(definitions.Types.IsEmpty ? definitions : AddPlaceholder(definitions, QualifiedName));
+    }
+
     /// <summary>Checks every command before opening the atomic writer.</summary>
     /// <param name="statements">Unframed commands.</param>
+    /// <param name="definitions">Script catalog.</param>
     /// <param name="token">Parse cancellation.</param>
     /// <param name="ordinal">Position used by batch diagnostics.</param>
-    internal static void ValidateBatch(List<string> statements, CancellationToken token, ref int ordinal)
+    internal static void ValidateBatch(List<string> statements, SqlDefinitions definitions, CancellationToken token, ref int ordinal)
     {
+        using var types = EnterTypes(definitions, statements);
         var first = ordinal;
         foreach (var statement in statements)
         {
@@ -60,6 +85,7 @@ internal static class SqlScriptParser
     /// <exception cref="FormatException">Invalid statement syntax.</exception>
     internal static SqlScriptKind Parse(string sql)
     {
+        using var types = SqlStatementLimits.EnterParse(sql);
         var (control, _) = SqlScriptSyntax.GetTransactionControl(sql);
         if (control != SqlScriptSyntax.TransactionControl.None)
         {
@@ -87,6 +113,17 @@ internal static class SqlScriptParser
         }
 
         return Queries.Contains(verb) ? ParseQuery(sql, verb) : ParseWrite(sql, returning);
+    }
+
+    /// <summary>Adds a type that accepts every scalar.</summary>
+    /// <param name="definitions">Catalog used for parsing.</param>
+    /// <param name="name">Type name.</param>
+    /// <returns>Extended catalog.</returns>
+    private static SqlDefinitions AddPlaceholder(SqlDefinitions definitions, string name)
+    {
+        const string text = "VARCHAR";
+        var placeholder = new SqlNamedType(name, Guid.Empty, text, [], []) { Underlying = text, Convert = SqlCast.Resolve(text) };
+        return definitions with { Types = definitions.Types.SetItem(name, placeholder) };
     }
 
     /// <summary>Creates an ordinal keyword set.</summary>
@@ -173,7 +210,7 @@ internal static class SqlScriptParser
             return SqlScriptKind.Command;
         }
 
-        if (DatabaseTransaction.SchemaStatement.IsMatch(sql) || SqlMacro.Match(sql) is not null || SqlFtsCommand.Parse(sql) is not null)
+        if (DatabaseTransaction.SchemaStatement.IsMatch(sql) || SqlMacro.Match(sql) is not null || SqlTypeStatement.Match(sql) is not null || SqlFtsCommand.Parse(sql) is not null)
         {
             return SqlScriptKind.Command;
         }
@@ -187,7 +224,7 @@ internal static class SqlScriptParser
             }
             else
             {
-                _ = new SqlLayout(creation.Source);
+                _ = new SqlLayout(creation.Source, !SqlNamedType.Active);
             }
 
             return SqlScriptKind.Command;
@@ -226,7 +263,7 @@ internal static class SqlScriptParser
             return "CREATE ";
         }
 
-        return match.Groups["qualified"].Success ? "relation" : match.Value;
+        return match.Groups["qualified"].Success ? QualifiedName : match.Value;
     }
 
     /// <summary>Checks matching group delimiters.</summary>

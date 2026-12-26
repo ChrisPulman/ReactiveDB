@@ -25,7 +25,7 @@ internal sealed class SqlPackedSpill(SqlQueryResources resources, int maxBlockBy
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Dispose() => _file.Dispose();
 
-    /// <summary>Appends a row. No reader may be active.</summary>
+    /// <summary>Appends a row. Only independent readers may be suspended.</summary>
     /// <param name="entry">Row to pack.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <exception cref="InvalidOperationException">A row exceeds the spill block capacity.</exception>
@@ -76,6 +76,31 @@ internal sealed class SqlPackedSpill(SqlQueryResources resources, int maxBlockBy
     {
         Flush(token);
         _block = null;
+    }
+
+    /// <summary>Follows complete blocks and newly appended rows with an independent cursor.</summary>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Rows in physical block order.</returns>
+    internal IEnumerable<SqlSortEntry> ReadIndependent(CancellationToken token)
+    {
+        long position = 0;
+        while (true)
+        {
+            if (_used != 0)
+            {
+                Flush(token);
+            }
+
+            if (_file.ReadBlockAt(ref position, token) is not { } block)
+            {
+                yield break;
+            }
+
+            foreach (var entry in ReadEntries(block, block.Length, token))
+            {
+                yield return entry;
+            }
+        }
     }
 
     /// <summary>Decodes each row in a checked disk block or the append buffer.</summary>

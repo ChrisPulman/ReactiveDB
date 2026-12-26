@@ -22,12 +22,15 @@ internal sealed class SqlExportPlan
     /// <summary>Supported manifest version.</summary>
     private const long Version = 1;
 
+    /// <summary>Manifest version that supports named type declarations.</summary>
+    private const long NamedTypeVersion = 2;
+
     /// <summary>Largest manifest accepted by IMPORT DATABASE.</summary>
     private const long MaxManifestBytes = 16 * 1024 * 1024;
 
     /// <summary>Schema statements that an imported manifest may contain.</summary>
     private static readonly Regex Definition = new(
-        @"\A\s*CREATE\s+(?:UNIQUE\s+INDEX|INDEX|TABLE|VIEW|SEQUENCE)\s",
+        @"\A\s*CREATE\s+(?:UNIQUE\s+INDEX|INDEX|TABLE|VIEW|SEQUENCE|TYPE)\s",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -52,10 +55,14 @@ internal sealed class SqlExportPlan
     /// <summary>Gets the last generated value of each used sequence.</summary>
     internal List<(string Name, long Current)> Sequences { get; } = [];
 
+    /// <summary>Gets the manifest version, preserving legacy exports without named types.</summary>
+    private long ManifestVersion { get; init; } = Version;
+
     /// <summary>Plans an export of every persistent SQL object.</summary>
     /// <param name="catalog">Tables and views.</param>
     /// <param name="relations">Foreign keys.</param>
     /// <param name="sequences">Sequences.</param>
+    /// <param name="types">Named declarations.</param>
     /// <param name="queryNames">Binds a view definition and returns its natural column names.</param>
     /// <param name="format">Data file format.</param>
     /// <returns>The plan.</returns>
@@ -64,10 +71,20 @@ internal sealed class SqlExportPlan
         IReadOnlyDictionary<string, ITableState> catalog,
         ImmutableArray<SqlRelation> relations,
         ImmutableDictionary<string, SqlSequence> sequences,
+        ImmutableDictionary<string, SqlNamedType> types,
         Func<string, string[]> queryNames,
         SqlTransferFormat format)
     {
-        var plan = new SqlExportPlan { Format = format };
+        var plan = new SqlExportPlan { Format = format, ManifestVersion = types.IsEmpty ? Version : NamedTypeVersion };
+        var pendingTypes = new List<string>(types.Keys);
+        pendingTypes.Sort(StringComparer.OrdinalIgnoreCase);
+        while (pendingTypes.Count != 0)
+        {
+            var name = pendingTypes.Find(candidate => !DependsOnType(types[candidate].Dependencies, pendingTypes))!;
+            _ = pendingTypes.Remove(name);
+            plan.Schema.Add($"CREATE TYPE {name} AS {types[name].Definition}");
+        }
+
         var names = new List<string>(sequences.Keys);
         names.Sort(StringComparer.OrdinalIgnoreCase);
         foreach (var name in names)
@@ -163,7 +180,7 @@ internal sealed class SqlExportPlan
         await using var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true });
         writer.WriteStartObject();
         writer.WriteString("format", Marker);
-        writer.WriteNumber("version", Version);
+        writer.WriteNumber("version", ManifestVersion);
         writer.WriteString("data", Format.ToString().ToLowerInvariant());
         writer.WriteStartArray("schema");
         Schema.ForEach(writer.WriteStringValue);
@@ -202,7 +219,7 @@ internal sealed class SqlExportPlan
     /// <exception cref="InvalidDataException">The manifest is from another version or contains a disallowed value.</exception>
     private static SqlExportPlan Parse(JsonElement root)
     {
-        if (root.GetProperty("format").GetString() != Marker || root.GetProperty("version").GetInt64() != Version)
+        if (root.GetProperty("format").GetString() != Marker || root.GetProperty("version").GetInt64() is not (Version or NamedTypeVersion))
         {
             throw Invalid();
         }
@@ -234,6 +251,26 @@ internal sealed class SqlExportPlan
     /// <returns>The value.</returns>
     /// <exception cref="InvalidDataException">The value does not match.</exception>
     private static string Require(Regex pattern, string value) => pattern.IsMatch(value) ? value : throw Invalid();
+
+    /// <summary>Checks whether a named type depends on an unplanned type.</summary>
+    /// <param name="dependencies">Named type dependencies.</param>
+    /// <param name="pending">Unplanned types.</param>
+    /// <returns>Whether a dependency is still pending.</returns>
+    private static bool DependsOnType(string[] dependencies, List<string> pending)
+    {
+        foreach (var dependency in dependencies)
+        {
+            foreach (var name in pending)
+            {
+                if (name.Equals(dependency, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Checks whether a table references another table that is not yet planned.</summary>
     /// <param name="child">Candidate table.</param>

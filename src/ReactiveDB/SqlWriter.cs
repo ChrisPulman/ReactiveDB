@@ -17,7 +17,7 @@ namespace ReactiveDB;
 /// <param name="factory">Optional constructor for replacement rows.</param>
 /// <param name="keyColumns">Mapped SQL primary key columns.</param>
 /// <param name="returning">Optional projection of affected rows.</param>
-/// <param name="options">Optional SQL defaults and secondary key resolution.</param>
+/// <param name="options">Optional SQL defaults, secondary key resolution and unchecked readers for unassigned columns.</param>
 internal sealed partial class SqlWriter<TKey, TRow>(
     Table<TKey, TRow> table,
     IReadOnlyDictionary<string, Func<TRow, object?>> columns,
@@ -25,7 +25,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
     Func<Row, TRow>? factory,
     ImmutableHashSet<string> keyColumns,
     SqlReturning<TRow>? returning,
-    (Row? Defaults, ISqlConflict<TKey, TRow>? Secondary, ImmutableHashSet<string>? Generated) options = default)
+    (Row? Defaults, ISqlConflict<TKey, TRow>? Secondary, ImmutableHashSet<string>? Generated, IReadOnlyDictionary<string, Func<TRow, object?>>? Stored) options = default)
     where TKey : notnull
 {
     /// <summary>Conflict assignment capture.</summary>
@@ -77,7 +77,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
 
         if (input.Assignments.Length != 0)
         {
-            var replace = Replacement(input.Assignments, bindings, name);
+            var replace = Replacement(input.Assignments, bindings, name, static row => row);
             return await UpdateAsync(replace, filter, token).ConfigureAwait(false);
         }
 
@@ -401,7 +401,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
 
         SqlClock.MapWrite(groups[0].Value, started, bindings);
         var filter = Filter(groups["condition"].Value, bindings);
-        var replace = Replacement(groups[Change].Value, bindings, target);
+        var replace = Replacement(groups[Change].Value, bindings, target, static pair => pair.Stored);
         return table.Merge(batch, options.Secondary is null ? keySelector : options.Secondary.Resolve, filter, replace, returning, token);
     }
 
@@ -410,9 +410,10 @@ internal sealed partial class SqlWriter<TKey, TRow>(
     /// <param name="text">SET expressions.</param>
     /// <param name="bindings">Input selectors.</param>
     /// <param name="target">Target correlation name for fields shared by both sources.</param>
+    /// <param name="stored">Selects the row being replaced.</param>
     /// <returns>Row constructor with bound expressions.</returns>
     /// <exception cref="FormatException">Invalid assignment.</exception>
-    private Func<T, TRow> Replacement<T>(string text, Dictionary<string, Func<T, object?>> bindings, string target)
+    private Func<T, TRow> Replacement<T>(string text, Dictionary<string, Func<T, object?>> bindings, string target, Func<T, TRow> stored)
     {
         var create = RequireFactory();
         var assignments = new Dictionary<string, Func<T, object?>>(StringComparer.OrdinalIgnoreCase);
@@ -445,8 +446,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
                 continue;
             }
 
-            var original = bindings.TryGetValue(name, out var read) ? read : bindings[$"{target}.{name}"];
-            projection[position] = (name, assignments.GetValueOrDefault(name, original));
+            projection[position] = (name, assignments.GetValueOrDefault(name) ?? Original(name));
             position++;
         }
 
@@ -460,6 +460,16 @@ internal sealed partial class SqlWriter<TKey, TRow>(
 
             return create(values);
         };
+
+        Func<T, object?> Original(string name)
+        {
+            if (options.Stored?.GetValueOrDefault(name) is { } raw)
+            {
+                return row => raw(stored(row));
+            }
+
+            return bindings.TryGetValue(name, out var read) ? read : bindings[$"{target}.{name}"];
+        }
     }
 
     /// <summary>Binds a deferred field or a regular update expression.</summary>

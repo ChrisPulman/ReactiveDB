@@ -24,6 +24,7 @@ public sealed partial class DatabaseConnection
             _ = State;
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _closing.Token);
             var token = linked.Token;
+            using var types = SqlScriptParser.EnterTypes(_primary.Current.Definitions, statements);
             var plan = new SqlScriptKind[statements.Count];
             for (var i = 0; i < statements.Count; i++)
             {

@@ -62,12 +62,9 @@ internal readonly record struct SqlRowProjector<T>
         }
 
         const int pair = 2;
-        if (_fields.Length is 1 or pair && conversions is null && _choices is null)
-        {
-            return new SqlNarrowRow(_ordinals, _fields[0](row), _fields.Length == pair ? _fields[1](row) : null);
-        }
-
-        return Project(row, conversions);
+        return _fields.Length is 1 or pair && conversions is null && _choices is null
+            ? ProjectNarrow(row)
+            : Project(row, conversions);
     }
 
     /// <summary>Evaluates each expression once in output order.</summary>
@@ -89,21 +86,80 @@ internal readonly record struct SqlRowProjector<T>
         }
         else
         {
-            for (var index = 0; index < values.Length; index++)
-            {
-                values[index] = _fields[index](row);
-            }
+            ProjectFields(row, values);
         }
 
         if (conversions is not null)
         {
             for (var index = 0; index < values.Length; index++)
             {
-                values[index] = SqlSetPlan.ConvertCell(values[index], conversions[index]);
+                values[index] = values[index] is SqlUnavailableValue ? values[index] : SqlSetPlan.ConvertCell(values[index], conversions[index]);
             }
         }
 
         return new(_ordinals, values);
+    }
+
+    /// <summary>Evaluates a field and keeps an unavailable value, so that only a later read of the field fails.</summary>
+    /// <param name="read">Bound selector.</param>
+    /// <param name="row">Source row.</param>
+    /// <returns>The value or its marker.</returns>
+    private static object? Evaluate(Func<T, object?> read, T row)
+    {
+        try
+        {
+            return read(row);
+        }
+        catch (ExtensionCodecUnavailableException error)
+        {
+            return SqlUnavailableValue.From(error);
+        }
+    }
+
+    /// <summary>Projects one or two fields into a compact row.</summary>
+    /// <param name="row">Source row.</param>
+    /// <returns>Projected fields.</returns>
+    private SqlNarrowRow ProjectNarrow(T row)
+    {
+        object? first = null;
+        var position = 0;
+        try
+        {
+            first = _fields[0](row);
+            position = 1;
+            return new(_ordinals, first, _fields.Length == 1 ? null : _fields[1](row));
+        }
+        catch (ExtensionCodecUnavailableException error)
+        {
+            var missing = SqlUnavailableValue.From(error);
+            return position == 1
+                ? new(_ordinals, first, missing)
+                : new(_ordinals, missing, _fields.Length == 1 ? null : Evaluate(_fields[1], row));
+        }
+    }
+
+    /// <summary>Evaluates all fields and continues after a field that needs an unavailable codec.</summary>
+    /// <param name="row">Source row.</param>
+    /// <param name="values">Destination buffer.</param>
+    private void ProjectFields(T row, object?[] values)
+    {
+        var fields = _fields;
+        var index = 0;
+        while (index < values.Length)
+        {
+            try
+            {
+                for (; index < values.Length; index++)
+                {
+                    values[index] = fields[index](row);
+                }
+            }
+            catch (ExtensionCodecUnavailableException error)
+            {
+                values[index] = SqlUnavailableValue.From(error);
+                index++;
+            }
+        }
     }
 
     /// <summary>Projects materialized computed cells alongside direct source fields.</summary>
@@ -156,17 +212,17 @@ internal readonly record struct SqlRowProjector<T>
         {
             if (choices[index] is not { } choice)
             {
-                values[index] = _fields[index](row);
+                values[index] = Evaluate(_fields[index], row);
                 continue;
             }
 
             if (!ReferenceEquals(previous, choice.Root))
             {
                 previous = choice.Root;
-                selected = previous(row);
+                selected = Evaluate(previous, row);
             }
 
-            values[index] = choice.Extract(selected);
+            values[index] = selected is SqlUnavailableValue ? selected : choice.Extract(selected);
         }
     }
 }

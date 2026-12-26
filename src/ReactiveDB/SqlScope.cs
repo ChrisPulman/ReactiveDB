@@ -158,6 +158,11 @@ internal sealed class SqlScope(
         return new(token, true);
     }
 
+    /// <summary>Determines whether a recursive shape uses the bounded path.</summary>
+    /// <param name="keyed">Whether the recursive relation has keyed state.</param>
+    /// <returns>Whether to use packed generations.</returns>
+    private static bool IsOrdinaryBounded(bool keyed) => !keyed && SqlStatementLimits.Active.QueryMemoryBytes < long.MaxValue;
+
     /// <summary>Binds an independent reader against the captured physical inputs.</summary>
     /// <returns>Fresh execution.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -486,12 +491,12 @@ internal sealed class SqlScope(
                 var input = recursion.Read(i);
                 if (replay is not null)
                 {
-                    tables[group[i].Name] = replay.Register(input, cancellationToken);
+                    tables[group[i].Name] = replay.Register(input, recursion.Bounded, cancellationToken);
                     continue;
                 }
 
                 var stream = StreamDefinition(group[i].Header["mode"], group[i].Body, true, group[i].Header["keys"].Success);
-                tables[group[i].Name] = stream ? input : Materialize(input);
+                tables[group[i].Name] = stream ? input : MaterializeRecursive(input, recursion.Bounded);
             }
         }
     }
@@ -525,7 +530,9 @@ internal sealed class SqlScope(
             plans[i] = new(seed with { Origin = initial.Origin }, retain, history, keys.Success ? keys.Value : null, seed);
         }
 
-        return new(plans, BindSteps, cancellationToken);
+        var bounded = SqlStatementLimits.Active.QueryMemoryBytes < long.MaxValue && Array.TrueForAll(plans, static plan => plan.Key is null);
+        SqlExplain.Field("recursion_execution", bounded ? "packed-batch-spill" : "row");
+        return new(plans, BindSteps, bounded, cancellationToken);
 
         SqlResult[] BindSteps(SqlMutualRecursion.Member[] inputs)
         {
@@ -534,8 +541,10 @@ internal sealed class SqlScope(
             {
                 var name = group[i].Name;
                 var seed = plans[i].Seed;
-                scope[name] = seed with { Rows = new SqlRecursiveRows(inputs[i].Working, true) };
-                if (history && inputs[i].Index is { } index)
+                var member = inputs[i];
+                var rows = member.Spill is { } spill ? new SqlRecursiveRows(spill, true) : new SqlRecursiveRows(member.Working, true);
+                scope[name] = seed with { Rows = rows };
+                if (history && member.Index is { } index)
                 {
                     scope[$"recurring.{name}"] = seed with { Rows = new SqlRecursiveRows(index.Rows, true) };
                 }
@@ -564,13 +573,22 @@ internal sealed class SqlScope(
         }
 
         var input = recursive ? Recursive(text, header, tables, depth) : Rename(Build(text, tables, depth), header[Labels].Value);
+        var bounded = recursive && IsOrdinaryBounded(keyed);
         if (recursive && SqlCteSafety.RequiresMaterialization(text, bindings))
         {
-            return Share(_ => input.Rows).Register(input, cancellationToken);
+            var replay = Share(_ => input.Rows);
+            return replay.Register(input, bounded, cancellationToken);
         }
 
-        return StreamDefinition(header["mode"], text, recursive, keyed) ? input : Materialize(input);
+        return StreamDefinition(header["mode"], text, recursive, keyed) ? input : MaterializeRecursive(input, bounded);
     }
+
+    /// <summary>Materializes a definition using the selected storage path.</summary>
+    /// <param name="input">Bound definition.</param>
+    /// <param name="bounded">Whether a recursive member uses packed generations.</param>
+    /// <returns>Replayable definition.</returns>
+    private SqlResult MaterializeRecursive(SqlResult input, bool bounded) =>
+        bounded ? Share(_ => input.Rows).RegisterSpill(input, true, cancellationToken) : Materialize(input);
 
     /// <summary>Registers one producer for all scans of a volatile component.</summary>
     /// <param name="source">Component stream factory.</param>
@@ -607,6 +625,11 @@ internal sealed class SqlScope(
         var labels = header[Labels].Value;
         var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Build(anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth), labels);
         var keys = header["keys"];
+        if (keys.Success)
+        {
+            SqlExplain.Field("recursion_execution", "row");
+        }
+
         return keys.Success
             ? SqlKeyedRecursion.Bind(seed, keys.Value, all, step.Contains("recurring.", StringComparison.OrdinalIgnoreCase), BindStep, cancellationToken)
             : SqlRecursion.Bind(seed, all, working => BindStep(working, null), cancellationToken);
