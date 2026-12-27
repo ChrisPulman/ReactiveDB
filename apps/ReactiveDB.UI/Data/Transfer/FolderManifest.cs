@@ -16,8 +16,11 @@ internal static class FolderManifest
     /// <summary>Value that marks a folder of this kind.</summary>
     private const string Marker = "ReactiveDB export";
 
-    /// <summary>Version of the folder that can be read.</summary>
-    private const int Version = 1;
+    /// <summary>Oldest supported export manifest.</summary>
+    private const int FirstVersion = 1;
+
+    /// <summary>Manifest version that supports schemas and quoted names.</summary>
+    private const int LatestVersion = 3;
 
     /// <summary>Largest file that the database accepts.</summary>
     private const long MaximumLength = 16 * 1024 * 1024;
@@ -108,7 +111,7 @@ internal static class FolderManifest
             throw Unknown();
         }
 
-        if (!root.TryGetProperty("version", out var version) || version.ValueKind is not JsonValueKind.Number || !version.TryGetInt32(out var number) || number != Version)
+        if (!root.TryGetProperty("version", out var version) || version.ValueKind is not JsonValueKind.Number || !version.TryGetInt32(out var number) || number is < FirstVersion or > LatestVersion)
         {
             throw new InputException("Another version of the application wrote this folder, and it cannot be read here.");
         }

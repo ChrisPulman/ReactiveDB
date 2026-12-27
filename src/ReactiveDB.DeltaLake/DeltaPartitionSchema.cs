@@ -27,6 +27,82 @@ internal static class DeltaPartitionSchema
         return result;
     }
 
+    /// <summary>Parses the serialized schema document.</summary>
+    /// <param name="metadata">The metadata object.</param>
+    /// <returns>The owned schema document.</returns>
+    /// <exception cref="FormatException">The metadata or schema value is malformed.</exception>
+    /// <exception cref="NotSupportedException">The partition schema or type is unsupported.</exception>
+    internal static JsonDocument ReadSchema(JsonElement metadata)
+    {
+        if (!metadata.TryGetProperty("schemaString", out var schema))
+        {
+            throw new NotSupportedException("Partitioned or mapped Delta metadata requires schemaString.");
+        }
+
+        var text = ReadString(schema);
+        try
+        {
+            return JsonDocument.Parse(text);
+        }
+        catch (JsonException exception)
+        {
+            throw new FormatException("schemaString must contain valid JSON.", exception);
+        }
+    }
+
+    /// <summary>Reads the fields array of a struct schema.</summary>
+    /// <param name="root">The schema root.</param>
+    /// <returns>The fields array.</returns>
+    /// <exception cref="FormatException">The metadata or schema value is malformed.</exception>
+    internal static JsonElement GetFields(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty("type", out var type) || ReadString(type) != "struct"
+            || !root.TryGetProperty("fields", out var fields) || fields.ValueKind != JsonValueKind.Array)
+        {
+            throw new FormatException("The Delta schema must be a struct with a fields array.");
+        }
+
+        return fields;
+    }
+
+    /// <summary>Reads a required nonempty string.</summary>
+    /// <param name="element">The string element.</param>
+    /// <returns>The nonempty string.</returns>
+    /// <exception cref="FormatException">The metadata or schema value is malformed.</exception>
+    internal static string ReadString(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.String)
+        {
+            throw new FormatException("A nonempty JSON string is required.");
+        }
+
+        var value = element.GetString();
+        return string.IsNullOrEmpty(value) ? throw new FormatException("A nonempty JSON string is required.") : value;
+    }
+
+    /// <summary>Rejects duplicate names regardless of case.</summary>
+    /// <param name="names">The names already encountered.</param>
+    /// <param name="name">The next name.</param>
+    /// <exception cref="FormatException">The metadata or schema value is malformed.</exception>
+    internal static void AddUnique(HashSet<string> names, string name)
+    {
+        if (!names.Add(name))
+        {
+            throw new FormatException("Column names must be unique regardless of case.");
+        }
+    }
+
+    /// <summary>Reads a required object property.</summary>
+    /// <param name="element">The object element.</param>
+    /// <param name="name">The property name.</param>
+    /// <returns>The property value.</returns>
+    /// <exception cref="FormatException">The value is not an object or the property is absent.</exception>
+    internal static JsonElement ReadProperty(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value)
+            ? value
+            : throw new FormatException($"The Delta metadata requires the property '{name}'.");
+
     /// <summary>Reads unique partition column names.</summary>
     /// <param name="metadata">The metadata object.</param>
     /// <returns>The partition map with empty type placeholders.</returns>
@@ -48,45 +124,6 @@ internal static class DeltaPartitionSchema
         }
 
         return result;
-    }
-
-    /// <summary>Parses the serialized schema document.</summary>
-    /// <param name="metadata">The metadata object.</param>
-    /// <returns>The owned schema document.</returns>
-    /// <exception cref="FormatException">The metadata or schema value is malformed.</exception>
-    /// <exception cref="NotSupportedException">The partition schema or type is unsupported.</exception>
-    private static JsonDocument ReadSchema(JsonElement metadata)
-    {
-        if (!metadata.TryGetProperty("schemaString", out var schema))
-        {
-            throw new NotSupportedException("Partitioned Delta metadata requires schemaString.");
-        }
-
-        var text = ReadString(schema);
-        try
-        {
-            return JsonDocument.Parse(text);
-        }
-        catch (JsonException exception)
-        {
-            throw new FormatException("schemaString must contain valid JSON.", exception);
-        }
-    }
-
-    /// <summary>Reads the fields array of a struct schema.</summary>
-    /// <param name="root">The schema root.</param>
-    /// <returns>The fields array.</returns>
-    /// <exception cref="FormatException">The metadata or schema value is malformed.</exception>
-    private static JsonElement GetFields(JsonElement root)
-    {
-        if (root.ValueKind != JsonValueKind.Object
-            || !root.TryGetProperty("type", out var type) || ReadString(type) != "struct"
-            || !root.TryGetProperty("fields", out var fields) || fields.ValueKind != JsonValueKind.Array)
-        {
-            throw new FormatException("The Delta schema must be a struct with a fields array.");
-        }
-
-        return fields;
     }
 
     /// <summary>Matches schema fields to partition names.</summary>
@@ -138,32 +175,5 @@ internal static class DeltaPartitionSchema
         var type = ReadString(element);
         DeltaPartitionValue.ValidateType(type);
         return type;
-    }
-
-    /// <summary>Reads a required nonempty string.</summary>
-    /// <param name="element">The string element.</param>
-    /// <returns>The nonempty string.</returns>
-    /// <exception cref="FormatException">The metadata or schema value is malformed.</exception>
-    private static string ReadString(JsonElement element)
-    {
-        if (element.ValueKind != JsonValueKind.String)
-        {
-            throw new FormatException("A nonempty JSON string is required.");
-        }
-
-        var value = element.GetString();
-        return string.IsNullOrEmpty(value) ? throw new FormatException("A nonempty JSON string is required.") : value;
-    }
-
-    /// <summary>Rejects duplicate names regardless of case.</summary>
-    /// <param name="names">The names already encountered.</param>
-    /// <param name="name">The next name.</param>
-    /// <exception cref="FormatException">The metadata or schema value is malformed.</exception>
-    private static void AddUnique(HashSet<string> names, string name)
-    {
-        if (!names.Add(name))
-        {
-            throw new FormatException("Column names must be unique regardless of case.");
-        }
     }
 }

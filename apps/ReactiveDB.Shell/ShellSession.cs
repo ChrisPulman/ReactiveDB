@@ -43,6 +43,7 @@ internal sealed partial class ShellSession(TextWriter output, TextWriter diagnos
             [".read"] = static (session, values, token) => session.RunReadAsync(values, token),
             [".backup"] = static (session, values, token) => session.RunBackupAsync(values, token),
             [".restore"] = static (session, values, token) => session.RunRestoreAsync(values, token),
+            [".diagnostics"] = static (session, values, token) => session.WriteDiagnosticsAsync(One(values), token),
             [".prompt"] = static (session, values, _) => session.RunPromptAsync(values),
             [".import"] = static (session, values, token) => session.RunImportAsync(values, token),
             [".timer"] = static (session, values, _) => session.RunTimerAsync(values),
@@ -224,6 +225,13 @@ internal sealed partial class ShellSession(TextWriter output, TextWriter diagnos
             await diagnostics.WriteLineAsync(($"Elapsed: {Stopwatch.GetElapsedTime(watch).TotalMilliseconds.ToString(CultureInfo.InvariantCulture)} ms").AsMemory(), token).ConfigureAwait(false);
         }
     }
+
+    /// <summary>Writes the diagnostic bundle of the current database.</summary>
+    /// <param name="path">New file for the bundle.</param>
+    /// <param name="token">Execution cancellation.</param>
+    /// <returns>Completion.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Task WriteDiagnosticsAsync(string path, CancellationToken token) => ShellDiagnostics.WriteAsync(_file?.Current ?? _memory.Current, path, token);
 
     /// <summary>Shell session state or operation.</summary>
     /// <param name="path">Database or script path.</param>

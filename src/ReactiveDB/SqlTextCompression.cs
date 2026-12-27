@@ -36,7 +36,7 @@ internal static class SqlTextCompression
     /// <param name="maximum">Maximum decoded input size.</param>
     /// <returns>Optional decoder leaving the underlying file open.</returns>
     /// <exception cref="InvalidDataException">No compressed frame is present.</exception>
-    internal static Stream? Decode(FileStream file, string path, ParquetCompression? codec, long maximum)
+    internal static Stream? Decode(Stream file, string path, ParquetCompression? codec, long maximum)
     {
         codec ??= Suffix(path);
         if (codec == ParquetCompression.Uncompressed)

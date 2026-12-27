@@ -75,13 +75,16 @@ members reconcile common types with checked conversions. Virtual
 [generated columns](GeneratedColumns.md) support dependency ordering, constraints,
 indexes, transfers, schema changes and recovery. `STORED` is rejected. Persistent
 named types support ordered enums, aliases, structural records, dependency-aware
-removal and recovery. Spill for keyed recursive state remains open.
+removal and recovery. `USING KEY` recursion and eligible joins now respect
+`query_memory_bytes` and can spill to disk. R18 remains open pending combined
+verification. See the [R18 qualification report](readiness-audit/R18-qualification.md).
 
 [Shell and diagnostics](ShellAndDiagnostics.md) documents bounded logging without
 statement values, explicit environment grants, transactional imports and one-shot
 output. SQL table identities survive journal replay and checkpoint recovery. The
-separate shell runs with Native AOT on both targets on Windows x64. The complete
-operational drills and native runs on other platforms remain open.
+separate shell also produces a diagnostic bundle without statement text, values
+or secrets. Every CI platform runs 11 portable faults and verifies reopened data
+in three checkpoint formats. The real full-volume recovery drill runs on Linux.
 
 R14 [tagged unions](TaggedUnions.md) retain member declarations through
 conditional expressions and set operations. Readers can request an inactive
@@ -128,7 +131,8 @@ within the wider R01–R24 review.
 streams, SQL stream queries, rooted files and both directions of COPY. IO-03
 passes its acceptance case. Newline, strict mode, decimal separator,
 `allow_quoted_nulls`, `auto_type_candidates`, multi-character delimiters and sniff
-output are not available. IO-09 remains open for uploads from SQL (X10). Rooted CSV
+output are not available. Host-granted HTTP uploads from SQL publish a completion
+manifest after accepting the data object. Rooted CSV
 queries also accept column type overrides, output names, comments, date layouts,
 `force_not_null` and opt-in dialect detection. See [SQL file queries](SqlFileQueries.md).
 
@@ -190,7 +194,8 @@ broader conformance reviews open.
 [Compressed COPY](TextCompression.md) handles gzip and Zstandard for CSV and
 JSON. Tests cover per-file decoded byte ceilings, concatenated members,
 cancellation, damaged trailers and atomic publication. IO-13 is
-implemented. IO-09 remains open for uploads from SQL (X10).
+implemented. [HTTP COPY](SqlIntegration.md#http-file-queries-and-copy) supports
+create-only publication with a host-configured completion manifest.
 
 ### ORC metadata and dates (R19)
 
@@ -456,7 +461,7 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 
 R19 [Avro interchange](AvroInterchange.md) resolves named record, enum and fixed references during streaming import and export. Opt-in logical readers and writers preserve dates, times, local and UTC timestamps through nanoseconds, UUIDs, durations, exact decimals and per-value scales. Existing APIs still expose the physical representation. [General unions](AvroInterchange.md#union-values) carry a branch index with their payload. Nullable pairs retain their unwrapped values. `ReadResolvedAsync` projects physical records into reader field order with aliases, promotions, defaults and union remapping. `ReadResolvedLogicalAsync` applies reader annotations to resolved values and defaults. Both resolution paths check precision and scale when matching two decimal schemas. Tests cover independent wire data, namespace isolation, recursive values up to 64 levels and named fields in Iceberg manifests. Compressed manifest tests use both matching and mixed Snappy and Zstandard codecs. Readers verify Snappy checksums and cap Zstandard windows and decoded blocks at 64 MiB.
 
-R19 now includes named CSV reader options, configurable COPY null markers, redacted conversion errors, signed decimal round trips, full JSON schema discovery and bounded compressed stream reads. [CSV recovery](CsvRecovery.md) allows SQL `read_csv` and `read_csv_auto` with `ignore_errors=true` to skip row-width and conversion failures. `null_padding` fills missing trailing fields. `rejects_limit` caps redacted callback diagnostics only. Malformed quoting remains fatal. `store_rejects=true` keeps bounded, queryable reject records for the session. The [interchange inventory](InterchangeInventory.md) tracks the remaining gaps, including remote upload. R19 remains open.
+R19 now includes named CSV reader options, configurable COPY null markers, redacted conversion errors, signed decimal round trips, full JSON schema discovery and bounded compressed stream reads. [CSV recovery](CsvRecovery.md) allows SQL `read_csv` and `read_csv_auto` with `ignore_errors=true` to skip row-width and conversion failures. `null_padding` fills missing trailing fields. `rejects_limit` caps redacted callback diagnostics only. Malformed quoting remains fatal. `store_rejects=true` keeps bounded, queryable reject records for the session. The [interchange inventory](InterchangeInventory.md) tracks the remaining R19 gaps.
 
 **R13 ([#330](https://github.com/ChrisPulman/ReactiveDB/issues/330)).** The
 [public API review](api-review.md) records contracts for 71 named exported types

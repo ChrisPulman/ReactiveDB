@@ -44,7 +44,7 @@ internal sealed partial class SqlInformation
                 continue;
             }
 
-            var (schema, relation) = SqlSchemaNames.Split(name);
+            var (schema, relation) = SqlSchemaNames.Present(name);
             foreach (var constraint in constraints)
             {
                 token.ThrowIfCancellationRequested();
@@ -56,8 +56,8 @@ internal sealed partial class SqlInformation
                 }
 
                 yield return [Catalog, 0, schema, SchemaId(schema), relation, id, identity, constraint.Kind,
-                    null, constraint.Check, indexes, constraint.Columns, constraint.Name,
-                    constraint.Target is null ? null : SqlSchemaNames.Split(constraint.Target.Table).Name, constraint.Target?.Columns];
+                    null, constraint.Check, indexes, SqlQuotedNames.Decode(constraint.Columns), constraint.Name,
+                    constraint.Target is null ? null : SqlSchemaNames.Present(constraint.Target.Table).Name, constraint.Target is null ? null : SqlQuotedNames.Decode(constraint.Target.Columns)];
                 identity++;
             }
         }

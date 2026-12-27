@@ -37,7 +37,7 @@ public static class SqlExtensions
             var original = sql;
             try
             {
-                sql = SqlComments.Prepare(sql, cancellationToken);
+                sql = SqlQuotedNames.Lower(SqlComments.Prepare(sql, cancellationToken));
                 ArgumentNullException.ThrowIfNull(source);
                 return new SqlDiagnosticRows(original, SqlScope.Execute(sql, BindStream, cancellationToken).Rows);
 
@@ -202,7 +202,7 @@ public static class SqlExtensions
             SqlDependent<T>? operands,
             SqlLayout? layout = null)
         {
-            ArgumentNullException.ThrowIfNull(columns);
+            columns = SqlQuotedNames.Name<T, Func<T, object?>>(columns, match.Value, visible is not null);
             _mapping = new(columns, StringComparer.OrdinalIgnoreCase);
             ValidateColumns(_mapping);
             var selected = SqlGrammar.Projection(match, out var distinct);
@@ -464,12 +464,18 @@ public static class SqlExtensions
         /// <param name="keys">Distinct keys.</param>
         /// <param name="queries">Subquery context.</param>
         /// <returns>Executable result stream.</returns>
+        /// <exception cref="FormatException">A sort key of a grouped result is not projected.</exception>
         private Func<CancellationToken, IAsyncEnumerable<Row>> BindDistinct(string[] keys, SqlSubqueries? queries)
         {
             if (!RequiresMaterialization)
             {
                 var scalar = new SqlDistinct<T>(keys, _mapping, _order, _projector.Project, queries?.HasSequences == true || _volatileProjection);
                 return token => scalar.Run(_source, _filter, (_offset, BoundedLimit, _withTies), token);
+            }
+
+            if (_aggregate?.HasHiddenOrder == true)
+            {
+                throw new FormatException("ORDER BY must reference a projected column when the result is DISTINCT.");
             }
 
             var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
@@ -887,7 +893,7 @@ public static class SqlExtensions
 
             for (var index = _offset; index < results.Count && (index - _offset < BoundedLimit || (_withTies && SqlOrder.Peers(_order, results[index - 1], results[index]))); index++)
             {
-                yield return results[index];
+                yield return _aggregate?.Reveal(results[index]) ?? results[index];
             }
         }
 
@@ -994,7 +1000,7 @@ public static class SqlExtensions
         {
             if (!_mapping.ContainsKey(name))
             {
-                throw new ArgumentException($"Unknown mapped column '{name}'.", "sql");
+                throw new ArgumentException($"Unknown mapped column '{SqlQuotedNames.DecodePath(name)}'.", "sql");
             }
         }
 

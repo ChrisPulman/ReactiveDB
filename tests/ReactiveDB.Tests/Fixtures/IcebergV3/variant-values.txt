@@ -1,0 +1,30 @@
+{name:'array_empty',v:[]}
+{name:'array_nested',v:[{"id":1,"thing":{"names":["Contrarian","Spider"]}},null,{"id":2,"names":["Apple","Ray",null],"type":"if"}]}
+{name:'array_primitive',v:[2,1,5,9]}
+{name:'long_string',v:This string is for sure and certainly longer than 64 bytes and it also includes several non ascii characters such as 🐢, 💖, ♥️, 🎣 and 🤦!!}
+{name:'object_empty',v:{}}
+{name:'object_nested',v:{"id":1,"observation":{"location":"In the Volcano","time":"12:34:56","value":{"humidity":456,"temperature":123}},"species":{"name":"lava monster","population":6789}}}
+{name:'object_primitive',v:{"boolean_false_field":false,"boolean_true_field":true,"double_field":1.23456789,"int_field":1,"null_field":null,"string_field":"Apache Parquet","timestamp_field":"2025-04-16T12:34:56.78"}}
+{name:'object_wide_offsets',v:{"id":1,"padding":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}}
+{name:'primitive_binary',v:\x03\x137\xDE\xAD\xBE\xEF\xCA\xFE}
+{name:'primitive_boolean_false',v:false}
+{name:'primitive_boolean_true',v:true}
+{name:'primitive_date',v:2025-04-16}
+{name:'primitive_decimal16',v:12345678912345678.90}
+{name:'primitive_decimal4',v:12.34}
+{name:'primitive_decimal8',v:12345678.90}
+{name:'primitive_double',v:1234567890.1234}
+{name:'primitive_float',v:1.234568E+09}
+{name:'primitive_int16',v:1234}
+{name:'primitive_int32',v:123456}
+{name:'primitive_int64',v:1234567890123456789}
+{name:'primitive_int8',v:42}
+{name:'primitive_null',v:null}
+{name:'primitive_string',v:This string is longer than 64 bytes and therefore does not fit in a short_string and it also includes several non ascii characters such as 🐢, 💖, ♥️, 🎣 and 🤦!!}
+{name:'primitive_time',v:12:33:54.1234560}
+{name:'primitive_timestamp',v:2025-04-16T16:34:56.7800000+00:00}
+{name:'primitive_timestamp_nanos',v:2024-11-07 12:33:54.123456789+00:00}
+{name:'primitive_timestampntz',v:2025-04-16T12:34:56.7800000}
+{name:'primitive_timestampntz_nanos',v:2024-11-07 12:33:54.123456789}
+{name:'primitive_uuid',v:f24f9b64-81fa-49d1-b74e-8c09a6e31c56}
+{name:'short_string',v:Less than 64 bytes (❤️ with utf8)}

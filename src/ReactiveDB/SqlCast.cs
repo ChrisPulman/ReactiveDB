@@ -30,7 +30,7 @@ internal static class SqlCast
     internal static Func<object, object?> Resolve(string name) =>
         Conversions.TryGetValue(Normalize(name), out var convert)
             ? convert.Convert
-            : SqlNamedType.Find(name)?.Convert ?? SqlExtensionTypes.Resolve(name) ?? throw new FormatException($"Unsupported cast target '{name}'.");
+            : SqlNamedType.Find(name)?.Convert ?? SqlExtensionTypes.Resolve(name) ?? throw new FormatException($"Unsupported cast target '{SqlQuotedNames.Decode(name)}'.");
 
     /// <summary>Looks up a scalar alias without requiring unsupported or nested types to have a scalar converter.</summary>
     /// <param name="alias">Source declaration.</param>

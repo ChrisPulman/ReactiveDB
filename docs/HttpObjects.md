@@ -224,8 +224,8 @@ transport and signer failures become sanitized `InvalidDataException` without
 inner exceptions. Caller cancellation continues to propagate separately.
 
 The API provides bounded object reads, explicit staged publication and bounded
-object listing. It does not add automatic retries,
-arbitrary redirect following or a remote filesystem grant to ordinary SQL. Authentication configuration and
+object listing. [SQL integration](SqlIntegration.md#http-file-queries-and-copy)
+uses a separate host registration. Authentication configuration and
 catalog resource authorization remain separate host concerns. A format reader
 used over `OpenRead()` retains its own validation, memory limits and supported
 format scope.

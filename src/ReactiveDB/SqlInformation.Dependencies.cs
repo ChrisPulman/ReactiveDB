@@ -77,8 +77,8 @@ internal sealed partial class SqlInformation
                     continue;
                 }
 
-                var local = SqlSchemaNames.Split(name);
-                var target = SqlSchemaNames.Split(identity.Name);
+                var local = SqlSchemaNames.Present(name);
+                var target = SqlSchemaNames.Present(identity.Name);
                 yield return [Catalog, local.Schema, local.Name, id, Catalog, target.Schema, target.Name, identity.Id, entry is SqlView ? "VIEW" : "FOREIGN KEY"];
             }
         }

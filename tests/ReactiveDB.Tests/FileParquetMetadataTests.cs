@@ -217,7 +217,7 @@ public sealed class FileParquetMetadataTests
         await Assert.That(error!.Message).Contains("QueryFilesSqlAsync");
     }
 
-    /// <summary>Damaged and encrypted footers fail for each function.</summary>
+    /// <summary>Damaged footers and mismatched magic markers fail for each function.</summary>
     /// <param name="function">Metadata function.</param>
     /// <returns>Test completion.</returns>
     [Test]
@@ -241,7 +241,7 @@ public sealed class FileParquetMetadataTests
 
         "PARE"u8.CopyTo(content.AsSpan(content.Length - ParquetMetadataFiles.PageStart));
         await File.WriteAllBytesAsync(path, content);
-        await Assert.That(async () => await ParquetMetadataFiles.LinesAsync(root.Database, sql)).Throws<NotSupportedException>();
+        await Assert.That(async () => await ParquetMetadataFiles.LinesAsync(root.Database, sql)).Throws<FormatException>();
     }
 
     /// <summary>No handle stays open between rows, and cancellation stops before the next file.</summary>

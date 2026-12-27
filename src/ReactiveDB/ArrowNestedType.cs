@@ -49,6 +49,37 @@ public sealed class ArrowNestedType
     /// <returns>The UTF-8 view descriptor.</returns>
     public static ArrowNestedType Utf8View() => new(ArrowIpc.NestedLeaf(typeof(string)) with { IsView = true });
 
+    /// <summary>Creates a dictionary encoding for scalar or nested values.</summary>
+    /// <param name="value">The dictionary value type, which may itself contain dictionary fields.</param>
+    /// <param name="id">The dictionary identifier, shared only by compatible value types.</param>
+    /// <param name="indexBitWidth">The signed index width: 8, 16, or 32 bits.</param>
+    /// <returns>The dictionary encoded descriptor.</returns>
+    /// <exception cref="ArgumentNullException">The value is null.</exception>
+    /// <exception cref="ArgumentException">The value already has a dictionary encoding.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The index width is unsupported.</exception>
+    public static ArrowNestedType Dictionary(ArrowNestedType value, long id, int indexBitWidth)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        if (indexBitWidth is not (BitsPerByte or ShortRunEndBitWidth or DefaultRunEndBitWidth))
+        {
+            throw new ArgumentOutOfRangeException(nameof(indexBitWidth));
+        }
+
+        if (value.Field.DictionaryId.HasValue)
+        {
+            throw new ArgumentException("The value already has a dictionary encoding.", nameof(value));
+        }
+
+        return new(value.Field with { DictionaryId = id, IndexWidth = indexBitWidth / BitsPerByte, IndexSigned = true });
+    }
+
+    /// <summary>Creates a dictionary encoding with signed 32-bit indices.</summary>
+    /// <param name="value">The dictionary value type.</param>
+    /// <param name="id">The dictionary identifier.</param>
+    /// <returns>The dictionary encoded descriptor.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ArrowNestedType Dictionary(ArrowNestedType value, long id) => Dictionary(value, id, DefaultRunEndBitWidth);
+
     /// <summary>Creates a decimal type with explicit precision, scale, and storage width.</summary>
     /// <param name="type">The decimal metadata.</param>
     /// <returns>The decimal descriptor.</returns>
@@ -201,7 +232,7 @@ public sealed class ArrowNestedType
         var nodes = 1;
         foreach (var child in children)
         {
-            var childNodes = child.Nested?.Nodes ?? 1;
+            var childNodes = child.SchemaNodeCount;
             if (childNodes > ArrowIpc.MaximumFields - nodes)
             {
                 throw new ArgumentException("The nested schema exceeds the field limit.", nameof(children));

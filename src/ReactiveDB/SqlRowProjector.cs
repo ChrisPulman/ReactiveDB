@@ -22,13 +22,23 @@ internal readonly record struct SqlRowProjector<T>
     /// <param name="aliases">Bound selectors.</param>
     /// <exception cref="FormatException">Two expressions have the same label.</exception>
     internal SqlRowProjector(string[] names, Dictionary<string, Func<T, object?>> aliases)
+        : this(names, aliases, names)
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="SqlRowProjector{T}"/> struct with separate row labels.</summary>
+    /// <param name="names">Output names.</param>
+    /// <param name="aliases">Readers by output name.</param>
+    /// <param name="labels">Row labels in output order.</param>
+    /// <exception cref="FormatException">Two outputs have the same label.</exception>
+    internal SqlRowProjector(string[] names, Dictionary<string, Func<T, object?>> aliases, string[] labels)
     {
         _fields = new Func<T, object?>[names.Length];
         var ordinals = new Dictionary<string, int>(names.Length, StringComparer.OrdinalIgnoreCase);
         for (var index = 0; index < names.Length; index++)
         {
             var name = names[index];
-            if (!ordinals.TryAdd(name, index))
+            if (!ordinals.TryAdd(labels[index], index))
             {
                 throw new FormatException("Duplicate projection column.");
             }

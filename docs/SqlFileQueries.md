@@ -31,7 +31,8 @@ options use a 16 MiB per-file limit for whole-file readers. File queries require
 trusted local root. Without a root the database overload rejects access with
 `UnauthorizedAccessException`. Paths cannot escape the root or traverse
 symbolic links. Parent traversal and remote URLs are rejected. Ordinary SQL
-queries do not gain ambient file access.
+queries do not gain ambient file access. See [SQL integration](SqlIntegration.md)
+for explicitly registered managed file readers and HTTP sources.
 
 ## Sources and options
 

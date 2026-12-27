@@ -204,12 +204,12 @@ internal sealed partial class SqlWriter<TKey, TRow>(
         {
             if (_generated.Contains(target))
             {
-                throw new FormatException($"Generated column '{target}' cannot be an INSERT target.");
+                throw new FormatException($"Generated column '{SqlQuotedNames.Decode(target)}' cannot be an INSERT target.");
             }
 
             if (!columns.ContainsKey(target) || !seen.Add(target))
             {
-                throw new FormatException($"Unknown or repeated INSERT column '{target}'.");
+                throw new FormatException($"Unknown or repeated INSERT column '{SqlQuotedNames.Decode(target)}'.");
             }
         }
 
@@ -391,7 +391,8 @@ internal sealed partial class SqlWriter<TKey, TRow>(
     private long Merge(GroupCollection groups, List<TRow> batch, SqlTransactionContext? started, CancellationToken token)
     {
         var bindings = new Dictionary<string, Func<(TRow Stored, TRow Proposed), object?>>(StringComparer.OrdinalIgnoreCase);
-        var target = groups[nameof(table)].Value;
+        var alias = groups["alias"];
+        var target = alias.Success ? alias.Value : groups[nameof(table)].Value;
         foreach (var (name, read) in columns)
         {
             bindings.Add(name, pair => read(pair.Stored));
@@ -428,12 +429,12 @@ internal sealed partial class SqlWriter<TKey, TRow>(
             var name = item[..equals].Trim();
             if (_generated.Contains(name))
             {
-                throw new FormatException($"Generated column '{name}' cannot be an UPDATE target.");
+                throw new FormatException($"Generated column '{SqlQuotedNames.Decode(name)}' cannot be an UPDATE target.");
             }
 
             if (!columns.ContainsKey(name) || !assignments.TryAdd(name, Assignment(item[(equals + 1)..], bindings)))
             {
-                throw new FormatException($"Unknown or repeated UPDATE column '{name}'.");
+                throw new FormatException($"Unknown or repeated UPDATE column '{SqlQuotedNames.Decode(name)}'.");
             }
         }
 

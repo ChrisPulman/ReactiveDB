@@ -50,6 +50,7 @@ internal sealed class SqlLayout
     internal SqlLayout(string declaration, bool bindGenerated)
     {
         using var schema = SqlStatementLimits.EnterSchema();
+        declaration = SqlQuotedNames.Lower(declaration);
         Declaration = declaration;
         var columns = new List<SqlColumn>();
         var keys = new List<string>();
@@ -276,7 +277,7 @@ internal sealed class SqlLayout
         }
         catch (Exception error) when (error is FormatException or OverflowException or InvalidCastException or ArgumentException)
         {
-            throw new FormatException($"CSV record {csvRecord}, column '{column.Name}' cannot be converted to its declared type.");
+            throw new FormatException($"CSV record {csvRecord}, column '{SqlQuotedNames.Decode(column.Name)}' cannot be converted to its declared type.");
         }
     }
 
@@ -396,7 +397,7 @@ internal sealed class SqlLayout
             var name = Columns[index].Name;
             if (!Selectors.TryAdd(name, Columns[index].BindField(row => row.Values[offset])))
             {
-                throw new FormatException($"Repeated column '{name}'.");
+                throw new FormatException($"Repeated column '{SqlQuotedNames.Decode(name)}'.");
             }
 
             if (Columns[index].Guarded)
@@ -432,7 +433,7 @@ internal sealed class SqlLayout
     {
         if (value is null && (column.Required || KeyColumns.Contains(column.Name)))
         {
-            throw SqlDiagnostic.Constraint($"Column '{column.Name}' cannot be null.");
+            throw SqlDiagnostic.Constraint($"Column '{SqlQuotedNames.Decode(column.Name)}' cannot be null.");
         }
     }
 

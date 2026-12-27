@@ -58,6 +58,15 @@ internal sealed class SqlDispersion
         return operation.StartsWith("STDDEV", StringComparison.Ordinal) ? Math.Sqrt(variance) : variance;
     }
 
+    /// <summary>Restores moments captured by <see cref="Save"/>.</summary>
+    /// <param name="cells">Captured cells.</param>
+    /// <returns>Equivalent accumulator.</returns>
+    internal static SqlDispersion Load(object?[] cells) => new() { _mean = (double)cells[0]!, _squares = (double)cells[1]!, _origin = (BigInteger?)cells[2] };
+
+    /// <summary>Captures the running moments without finishing them.</summary>
+    /// <returns>Mean, squared deviations and optional integer origin.</returns>
+    internal object?[] Save() => [_mean, _squares, _origin];
+
     /// <summary>Updates the mean and sum of squared deviations using Welford's recurrence.</summary>
     /// <param name="value">Non-null numeric value.</param>
     /// <param name="count">Count including this value.</param>

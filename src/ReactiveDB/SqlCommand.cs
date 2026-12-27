@@ -22,14 +22,14 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
 
     /// <summary>Statements that can project the affected rows.</summary>
     private const string Mutation =
-        @"(?:INSERT(?:\s+OR\s+(?<conflict>REPLACE|IGNORE))?\s+INTO\s+(?<table>\w+)"
+        @"(?:INSERT(?:\s+OR\s+(?<conflict>REPLACE|IGNORE))?\s+INTO\s+(?<table>\w+)(?:\s+AS\s+(?<alias>\w+))?"
         + @"(?:\s*\((?<names>\s*\w+(?:\s*,\s*\w+)*\s*)\)|\s+BY\s+(?<mode>NAME|POSITION))?\s+(?<input>(?<defaultRow>DEFAULT\s+VALUES)|" + Expression + "+?)"
         + @"(?:\s+ON\s+CONFLICT(?:\s*\((?<target>\s*\w+(?:\s*,\s*\w+)*\s*)\))?\s+DO\s+"
         + @"(?:(?<skip>NOTHING)|UPDATE\s+SET\s+(?<change>" + Expression + @"+?)(?:\s+WHERE\s+(?<condition>" + Expression + "+?))?))?"
         + @"|MERGE\s+INTO\s+" + Destination + @"\s+USING\s+(?<merge>" + Expression + "+?)"
         + @"|UPDATE\s+" + Destination + @"\s+SET\s+(?<set>" + Expression + "+?)"
         + @"|DELETE\s+FROM\s+(?:" + Destination + @"(?:\s+USING\s+(?<using>" + Expression + @"+?)|\s+WHERE\s+(?<filter>" + Expression + "+?))"
-        + @"|(?<table>\w+)(?:\s+AS\s+(?<alias>\w+))?))";
+        + @"|(?<table>\w+)(?:\s+(?:AS\s+)?(?<alias>\w+))?))";
 
     /// <summary>Shared table and view removal options.</summary>
     private const string DropTarget = @"\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+)(?:\s+(?:(?<cascade>CASCADE)|RESTRICT))?";
@@ -68,6 +68,20 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
+    /// <summary>Finds the word after an insertion target. It is an alias when it cannot start the input.</summary>
+    private static readonly Regex Inserted = new(
+        @"\A\s*INSERT(?:\s+OR\s+(?:REPLACE|IGNORE))?\s+INTO\s+\w+\s+(?<alias>\w+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Words that can follow an insertion target without being its alias.</summary>
+    private static readonly System.Collections.Frozen.FrozenSet<string> InputWords = System.Collections.Frozen.FrozenSet.ToFrozenSet(
+        [
+            "AS", "BY", "CALL", "DEFAULT", "DESC", "DESCRIBE", "EXECUTE", "EXPLAIN", "FROM", "PIVOT", "PIVOT_WIDER", "PRAGMA", "SELECT", "SHOW", "SUMMARIZE", "TABLE",
+            "UNPIVOT", "VALUES", "WITH",
+        ],
+        StringComparer.OrdinalIgnoreCase);
+
     /// <summary>Gets the count from the staged statement.</summary>
     internal long Affected { get; private set; }
 
@@ -80,9 +94,10 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     internal static Match Parse(string text, bool returning)
     {
         ArgumentNullException.ThrowIfNull(text);
-        text = SqlComments.Normalize(text).TrimEnd();
+        text = NameAlias(SqlComments.Normalize(text).TrimEnd());
         var match = (returning ? Projected : Statement).Match(text);
         SqlNesting.ValidateAliases(match);
+        ValidateDelete(match);
         return match.Success ? match : throw SqlInterchangeRejection.Statement(text);
     }
 
@@ -92,4 +107,31 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     /// <returns>Completion of the statement.</returns>
     internal async ValueTask StageAsync(DatabaseTransaction transaction, CancellationToken token) =>
         Affected = await transaction.ExecuteCoreAsync(SqlComments.Blank(sql), output, token).ConfigureAwait(false);
+
+    /// <summary>Rejects a misspelled WHERE or USING at the end of a DELETE. As an alias it would remove every row.</summary>
+    /// <param name="match">Parsed statement.</param>
+    /// <exception cref="FormatException">The alias has the letters of a clause keyword.</exception>
+    private static void ValidateDelete(Match match)
+    {
+        if (match.Groups["filter"].Success || match.Groups["using"].Success || !match.Groups["mutation"].ValueSpan.StartsWith("DELETE", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var letters = match.Groups["alias"].Value.ToUpperInvariant().ToCharArray();
+        Array.Sort(letters);
+        if (letters.AsSpan() is "EEHRW" or "GINSU")
+        {
+            throw new FormatException("Expected WHERE or USING after the DELETE target.");
+        }
+    }
+
+    /// <summary>Writes the optional AS before an insertion alias, so the alias cannot be read as part of the input.</summary>
+    /// <param name="text">Normalized statement.</param>
+    /// <returns>Statement with an explicit alias, or the same text.</returns>
+    private static string NameAlias(string text)
+    {
+        var alias = Inserted.Match(text).Groups["alias"];
+        return alias.Success && !InputWords.Contains(alias.Value) ? text.Insert(alias.Index, "AS ") : text;
+    }
 }

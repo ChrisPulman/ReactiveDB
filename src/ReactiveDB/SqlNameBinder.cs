@@ -83,11 +83,11 @@ internal sealed partial class SqlNameBinder(string sql, SqlNameScope scope, SqlA
         if (!scope.Active && !sql.Contains('.') && !sql.Contains("TEMP", StringComparison.OrdinalIgnoreCase)
             && (route?.Catalog is null || !UsesCatalogContext(sql)))
         {
-            return sql;
+            return sql.Contains('"') ? SqlQuotedNames.Lower(SqlComments.Normalize(sql)) : sql;
         }
 
         sql = SqlMacroExpander.Expand(SqlComments.Normalize(sql).TrimEnd(), scope.Definitions.Macros, scope.Definitions.TemporaryMacros, scope.Path);
-        sql = SqlQueryTable.Rewrite(sql);
+        sql = SqlQuotedNames.Lower(SqlQueryTable.Rewrite(sql));
         return new SqlNameBinder(sql, scope, route).Run();
     }
 

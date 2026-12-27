@@ -35,6 +35,9 @@ public static partial class ArrowIpc
         /// <summary>The next variadic buffer count ordinal.</summary>
         private int _variadic;
 
+        /// <summary>Gets whether dictionary value children retain their indices until a record batch uses them.</summary>
+        internal bool DeferDictionaries { private get; init; }
+
         /// <summary>Reads a field and all of its descendants.</summary>
         /// <param name="field">The logical field.</param>
         /// <param name="rows">The required field length.</param>
@@ -46,7 +49,13 @@ public static partial class ArrowIpc
             _node++;
             var nullCount = batch.ReadInlineInt64(position + SecondMember);
             ValidateFieldNode(batch.ReadInlineInt64(position), rows, nullCount, field);
-            if (field.IsNullType && !field.DictionaryId.HasValue)
+            if (field.DictionaryId.HasValue)
+            {
+                var bitmap = ReadValidity(ReadNextBuffer(), rows, nullCount, field.Name);
+                return ReadIndices(bitmap, ReadNextBuffer(), rows, field, (dictionaries, DeferDictionaries), ordinal, ref _runBytes);
+            }
+
+            if (field.IsNullType)
             {
                 return ReadNulls(rows, nullCount, field.Name);
             }
@@ -63,7 +72,7 @@ public static partial class ArrowIpc
             }
 
             var data = ReadNextBuffer();
-            if (field.IsView && !field.DictionaryId.HasValue)
+            if (field.IsView)
             {
                 var count = (int)batch.ReadInlineInt64(counts + (_variadic * sizeof(long)));
                 _variadic++;
@@ -78,7 +87,6 @@ public static partial class ArrowIpc
 
             return field.ByteWidth switch
             {
-                _ when field.DictionaryId is { } id => ReadIndices(validity, data, rows, field, dictionaries?.GetValueOrDefault(id), ordinal),
                 ArrowIpcField.BooleanWidth => ReadBooleans(validity, data, rows, field.Name),
                 _ when field.FixedBinaryWidth is { } width => ReadFixedBinary(validity, data, rows, width, field.Name),
                 ArrowIpcField.Utf8Width => ReadVariable(validity, data, ReadNextBuffer(), rows, field.Name, field.LargeOffsets, true),
@@ -183,8 +191,14 @@ public static partial class ArrowIpc
         /// <param name="validity">Map bitmap.</param>
         /// <param name="offsets">Validated map offsets.</param>
         /// <returns>One ordered array per present map.</returns>
+        /// <exception cref="FormatException">A decoded map key is null.</exception>
         private object?[] ReadMap(in ArrowIpcField entries, int count, int rows, ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> offsets)
         {
+            if (entries.DictionaryId.HasValue)
+            {
+                return ReadDictionaryMap(entries, count, rows, validity, offsets);
+            }
+
             var position = nodes + (_node * StructSize);
             _node++;
             var nulls = batch.ReadInlineInt64(position + SecondMember);
@@ -207,7 +221,52 @@ public static partial class ArrowIpc
                 var pairs = new KeyValuePair<object, object?>[end - start];
                 for (var index = start; index < end; index++)
                 {
-                    pairs[index - start] = new(keys[index]!, values[index]);
+                    pairs[index - start] = new(keys[index] ?? throw new FormatException("Arrow map keys cannot be null."), values[index]);
+                }
+
+                result[row] = pairs;
+            }
+
+            return result;
+        }
+
+        /// <summary>Materializes maps whose entry structs use dictionary indices.</summary>
+        /// <param name="entries">Dictionary encoded entries descriptor.</param>
+        /// <param name="count">Physical entry index count.</param>
+        /// <param name="rows">Map count.</param>
+        /// <param name="validity">Map bitmap.</param>
+        /// <param name="offsets">Validated map offsets.</param>
+        /// <returns>Owned ordered map entries.</returns>
+        /// <exception cref="FormatException">A decoded entry or key is null.</exception>
+        private object?[] ReadDictionaryMap(in ArrowIpcField entries, int count, int rows, ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> offsets)
+        {
+            var decoded = Read(entries, count);
+            var fields = entries.Nested!.Children;
+            var result = new object?[rows];
+            for (var row = 0; row < rows; row++)
+            {
+                if (IsNull(validity.Span, row))
+                {
+                    continue;
+                }
+
+                var start = (int)ReadOffset(offsets.Span[(row * OffsetWidth)..], false);
+                var end = (int)ReadOffset(offsets.Span[((row + 1) * OffsetWidth)..], false);
+                if (DeferDictionaries)
+                {
+                    result[row] = new DictionaryMapEntries(decoded.AsSpan(start, end - start).ToArray(), fields[MapKeyColumn].Name, fields[MapValueColumn].Name);
+                    continue;
+                }
+
+                var pairs = new KeyValuePair<object, object?>[end - start];
+                for (var index = start; index < end; index++)
+                {
+                    if (decoded[index] is not Dictionary<string, object?> entry || entry[fields[MapKeyColumn].Name] is not { } key)
+                    {
+                        throw new FormatException("Arrow map entries and keys cannot be null.");
+                    }
+
+                    pairs[index - start] = new(key, entry[fields[MapValueColumn].Name]);
                 }
 
                 result[row] = pairs;

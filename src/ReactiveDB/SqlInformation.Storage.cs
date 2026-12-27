@@ -74,7 +74,7 @@ internal sealed partial class SqlInformation : ISqlCatalogKeys
         if (parts.Count == 1)
         {
             var scope = new SqlNameScope(definitions, StorageRoute?.Path ?? StorageSearchPath, this, definitions.HasTemporary);
-            return tables[scope.Find(parts[0]) ?? throw new KeyNotFoundException($"Unknown table '{parts[0]}'.")];
+            return tables[scope.Find(parts[0]) ?? throw SqlMissingTable.Create(parts[0])];
         }
 
         if (StorageRoute?.ExplicitSnapshot(parts[0]) is { } snapshot)

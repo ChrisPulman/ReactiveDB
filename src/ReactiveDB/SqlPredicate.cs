@@ -208,7 +208,7 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
             {
                 var set = scalar.Operand(embedded);
                 Require(")");
-                return row => ((SqlMembership)set(row)!).Contains(left(row)) ^ negate;
+                return row => ((SqlMembership)set(row)!).Contains(left(row), SqlCollatedReader<T>.Policy(left)) ^ negate;
             }
 
             var list = new List<Func<T, object?>>();
@@ -288,7 +288,7 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
 
             var values = scalar.Operand(embedded);
             Require(")");
-            return row => ((SqlMembership)values(row)!).Test(left(row), operation, all);
+            return row => ((SqlMembership)values(row)!).Test(left(row), operation, all, SqlCollatedReader<T>.Policy(left));
         }
 
         var right = scalar.Operand(embedded);
@@ -328,7 +328,7 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
     {
         if (!Take(expected))
         {
-            throw new FormatException($"Expected '{expected}', found '{scalar.Current}'.");
+            throw new FormatException($"Expected '{expected}', found '{SqlQuotedNames.Decode(scalar.Current)}'.");
         }
     }
 }

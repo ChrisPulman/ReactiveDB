@@ -73,7 +73,27 @@ public static partial class ArrowIpc
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        return new WriteOutput(ExportColumns(batch), destination, cancellationToken, batch.Fields, encoding).Export(batch, file, compress);
+        return new WriteOutput(ExportColumns(batch), destination, cancellationToken, PlainExportFields(batch.Fields), encoding).Export(batch, file, compress);
+    }
+
+    /// <summary>Resolves dictionary selections before ordinary managed exports.</summary>
+    /// <param name="fields">Decoded logical fields.</param>
+    /// <returns>Equivalent fields with plain physical storage.</returns>
+    private static ArrowIpcField[] PlainExportFields(ArrowIpcField[] fields)
+    {
+        var result = new ArrowIpcField[fields.Length];
+        for (var index = 0; index < fields.Length; index++)
+        {
+            var field = fields[index] with { DictionaryId = null };
+            if (field.Nested is { } nested)
+            {
+                field = field with { Nested = new(nested.Kind, nested.Size, PlainExportFields(nested.Children)) { KeysSorted = nested.KeysSorted } };
+            }
+
+            result[index] = field;
+        }
+
+        return result;
     }
 
     /// <summary>Resolves decoded logical types for both export paths.</summary>
@@ -154,7 +174,7 @@ public static partial class ArrowIpc
                 await Emit(FileMagicBytes);
             }
 
-            var schema = WriteSchema(columns, source.Fields, compress, _dictionaries);
+            var schema = WriteSchema(columns, descriptors, compress, _dictionaries);
             await Emit(WriteMessage(SchemaHeader, schema, 0));
             using var encoder = compress == ZstdCodec ? new ZstdSharp.Compressor() : null;
             await using var packed = compress.HasValue ? new MemoryStream() : null;

@@ -49,6 +49,18 @@ internal static class RecoveryFraming
     /// <summary>Journal carrying durable SQL table identities.</summary>
     internal const string ObjectJournal = "ReactiveDB/WAL6";
 
+    /// <summary>Checkpoint payload for catalogs with quoted relation, column, index or schema names.</summary>
+    internal const string NameCheckpoint = "ReactiveDB/Checkpoint8";
+
+    /// <summary>Journal payload for catalogs with quoted relation, column, index or schema names.</summary>
+    internal const string NameJournal = "ReactiveDB/WAL7";
+
+    /// <summary>Checkpoint payload for catalogs with spatial, vector or collated indexes.</summary>
+    internal const string IndexCheckpoint = "ReactiveDB/Checkpoint9";
+
+    /// <summary>Journal payload for catalogs with spatial, vector or collated indexes.</summary>
+    internal const string IndexJournal = "ReactiveDB/WAL8";
+
     /// <summary>Prefix of versioned checkpoint tags.</summary>
     private const string CheckpointPrefix = "ReactiveDB/Checkpoint";
 
@@ -56,10 +68,10 @@ internal static class RecoveryFraming
     private const string JournalPrefix = "ReactiveDB/WAL";
 
     /// <summary>Newest readable checkpoint payload version. <c>ReactiveDB/1</c> is version 1.</summary>
-    private const int NewestCheckpoint = 7;
+    private const int NewestCheckpoint = 9;
 
     /// <summary>Newest readable journal payload version.</summary>
-    private const int NewestJournal = 6;
+    private const int NewestJournal = 8;
 
     /// <summary>Checks the header and each unique entry.</summary>
     /// <param name="root">Persisted root.</param>
@@ -120,8 +132,7 @@ internal static class RecoveryFraming
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static void ValidateTypeVersion(JsonElement tag, JsonElement kind, bool journal) =>
         Require(!kind.ValueEquals(SqlDefinitions.TypeEntry)
-            || tag.ValueEquals(journal ? TypeJournal : TypeCheckpoint)
-            || tag.ValueEquals(journal ? ObjectJournal : ObjectCheckpoint));
+            || CarriesTypes(tag, journal));
 
     /// <summary>Checks the format identifier and commit identifiers.</summary>
     /// <param name="root">Recovery root value.</param>
@@ -154,8 +165,17 @@ internal static class RecoveryFraming
     private static bool Zoned(JsonElement tag, bool journal) =>
         tag.ValueEquals(journal ? ZoneJournal : ZoneCheckpoint)
         || tag.ValueEquals(journal ? DeclarationJournal : DeclarationCheckpoint)
-        || tag.ValueEquals(journal ? TypeJournal : TypeCheckpoint)
-        || tag.ValueEquals(journal ? ObjectJournal : ObjectCheckpoint);
+        || CarriesTypes(tag, journal);
+
+    /// <summary>Recognizes payloads that can carry named types.</summary>
+    /// <param name="tag">Format name.</param>
+    /// <param name="journal">Whether the payload is a journal.</param>
+    /// <returns>Whether the version supports named types.</returns>
+    private static bool CarriesTypes(JsonElement tag, bool journal) =>
+        tag.ValueEquals(journal ? TypeJournal : TypeCheckpoint)
+        || tag.ValueEquals(journal ? ObjectJournal : ObjectCheckpoint)
+        || tag.ValueEquals(journal ? NameJournal : NameCheckpoint)
+        || tag.ValueEquals(journal ? IndexJournal : IndexCheckpoint);
 
     /// <summary>Checks commit identifiers shared by all identity-bearing envelopes.</summary>
     /// <param name="root">Recovery payload.</param>

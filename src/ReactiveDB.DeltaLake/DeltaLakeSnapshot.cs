@@ -5,7 +5,6 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 
 namespace ReactiveDB;
 
@@ -13,22 +12,33 @@ namespace ReactiveDB;
 [DebuggerDisplay("Version = {Version}, Files = {_files.Length}")]
 public sealed partial class DeltaLakeSnapshot
 {
-    /// <summary>Active data paths.</summary>
-    private readonly string[] _files;
+    /// <summary>Live files in ordinal path order.</summary>
+    private readonly DeltaFile[] _files;
 
-    /// <summary>Typed partition values indexed by the original log path.</summary>
-    private readonly Dictionary<string, Dictionary<string, object?>?> _partitions;
+    /// <summary>Live files indexed by the original log path.</summary>
+    private readonly Dictionary<string, DeltaFile> _paths;
+
+    /// <summary>Logical column mapping, or null when physical names are logical names.</summary>
+    private readonly DeltaColumnMapping? _mapping;
 
     /// <summary>Initializes a new instance of the <see cref="DeltaLakeSnapshot"/> class.</summary>
     /// <param name="version">Transaction version.</param>
-    /// <param name="files">Active paths.</param>
-    /// <param name="partitions">Typed file partitions.</param>
-    private DeltaLakeSnapshot(long version, string[] files, Dictionary<string, Dictionary<string, object?>?> partitions)
+    /// <param name="files">Files with typed partition values.</param>
+    /// <param name="mapping">Optional column mapping.</param>
+    private DeltaLakeSnapshot(long version, DeltaFile[] files, DeltaColumnMapping? mapping)
     {
         Version = version;
         _files = files;
-        _partitions = partitions;
-        ActiveFiles = Array.AsReadOnly(files);
+        _mapping = mapping;
+        var paths = new Dictionary<string, DeltaFile>(files.Length, StringComparer.Ordinal);
+        foreach (var file in files)
+        {
+            paths.Add(file.Path, file);
+        }
+
+        _paths = paths;
+
+        ActiveFiles = Array.AsReadOnly(Array.ConvertAll(files, static file => file.Path));
     }
 
     /// <summary>Gets the inclusive transaction version.</summary>
@@ -42,57 +52,42 @@ public sealed partial class DeltaLakeSnapshot
     /// <param name="resolver">Opens caller-owned resources by relative log or data path; returned streams are disposed.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     /// <returns>The validated active-file snapshot.</returns>
-    /// <exception cref="NotSupportedException">Partition types require unavailable protocol features.</exception>
+    /// <exception cref="NotSupportedException">The table requires an unavailable protocol feature.</exception>
     /// <exception cref="FormatException">Initial metadata or protocol is missing.</exception>
     public static async Task<DeltaLakeSnapshot> LoadAsync(long version, Func<string, CancellationToken, ValueTask<Stream>> resolver, CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(version);
         ArgumentNullException.ThrowIfNull(resolver);
-        var active = new Dictionary<string, Dictionary<string, object?>?>(StringComparer.Ordinal);
-        bool? protocol = null;
-        Dictionary<string, string>? metadata = null;
-        long current = 0;
-        while (true)
+        return await ReplayAsync(new(), 0, version, null, resolver, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Loads the newest complete checkpoint at or before a version and replays the later JSON commits.</summary>
+    /// <param name="version">Inclusive version.</param>
+    /// <param name="resolver">Opens caller-owned resources by relative log, checkpoint, sidecar or data path; returned streams are disposed.</param>
+    /// <param name="listFiles">Lists the file names in the relative log directory, without directory names. The order is not significant.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>The validated active-file snapshot.</returns>
+    /// <exception cref="NotSupportedException">The table requires an unavailable protocol feature.</exception>
+    /// <exception cref="FormatException">The checkpoint is corrupt, or the log does not contain a required commit.</exception>
+    public static async Task<DeltaLakeSnapshot> LoadAsync(
+        long version,
+        Func<string, CancellationToken, ValueTask<Stream>> resolver,
+        Func<string, CancellationToken, IAsyncEnumerable<string>> listFiles,
+        CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(version);
+        ArgumentNullException.ThrowIfNull(resolver);
+        ArgumentNullException.ThrowIfNull(listFiles);
+        var listing = new DeltaLogListing(version);
+        await listing.LoadAsync(listFiles("_delta_log", cancellationToken), cancellationToken).ConfigureAwait(false);
+
+        var state = new DeltaLogState();
+        if (listing.CheckpointKind != DeltaLogListing.Kind.None)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            var path = $"_delta_log/{current.ToString("D20", CultureInfo.InvariantCulture)}.json";
-            await using var stream = await resolver(path, cancellationToken).ConfigureAwait(false);
-            using var reader = new StreamReader(stream, leaveOpen: true);
-            while (await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (string.IsNullOrWhiteSpace(line))
-                {
-                    continue;
-                }
-
-                using var document = JsonDocument.Parse(line);
-                Apply(document.RootElement, active, ref protocol, ref metadata);
-            }
-
-            if (protocol is null || metadata is null)
-            {
-                throw new FormatException("Delta snapshot requires protocol and metadata in its initial commit.");
-            }
-
-            if (!protocol.Value && metadata.ContainsValue("timestamp_ntz"))
-            {
-                throw new NotSupportedException("Delta timestamp_ntz requires the timestampNtz table feature.");
-            }
-
-            if (current == version)
-            {
-                break;
-            }
-
-            current++;
+            await new DeltaCheckpointReader(state, resolver).LoadAsync(listing, cancellationToken).ConfigureAwait(false);
         }
 
-        var paths = new string[active.Count];
-        active.Keys.CopyTo(paths, 0);
-        Array.Sort(paths, StringComparer.Ordinal);
-        BindPartitions(active, metadata, cancellationToken);
-        return new(version, paths, active);
+        return await ReplayAsync(state, listing.CheckpointVersion + 1, version, listing, resolver, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Reads active Parquet rows through a caller resolver.</summary>
@@ -105,126 +100,36 @@ public sealed partial class DeltaLakeSnapshot
         return ReadCoreAsync(resolver, null, cancellationToken);
     }
 
-    /// <summary>Applies one log action.</summary>
-    /// <param name="root">Action wrapper.</param>
-    /// <param name="active">Active paths.</param>
-    /// <param name="protocol">Whether the active protocol enables timestampNtz, or null before the first protocol.</param>
-    /// <param name="metadata">Current partition schema.</param>
-    /// <exception cref="FormatException">Action wrapper is invalid.</exception>
-    /// <exception cref="NotSupportedException">Action is unsupported.</exception>
-    private static void Apply(JsonElement root, Dictionary<string, Dictionary<string, object?>?> active, ref bool? protocol, ref Dictionary<string, string>? metadata)
+    /// <summary>Replays contiguous JSON commits over an initial state.</summary>
+    /// <param name="state">Empty or checkpoint state.</param>
+    /// <param name="first">First commit.</param>
+    /// <param name="version">Last commit.</param>
+    /// <param name="listing">Optional available log files.</param>
+    /// <param name="resolver">Opens relative log paths.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>The validated snapshot.</returns>
+    private static async Task<DeltaLakeSnapshot> ReplayAsync(
+        DeltaLogState state,
+        long first,
+        long version,
+        DeltaLogListing? listing,
+        Func<string, CancellationToken, ValueTask<Stream>> resolver,
+        CancellationToken cancellationToken)
     {
-        if (root.ValueKind != JsonValueKind.Object)
+        for (var remaining = version - first; remaining >= 0; remaining--)
         {
-            throw new FormatException("Delta action must be an object.");
+            cancellationToken.ThrowIfCancellationRequested();
+            var current = version - remaining;
+            listing?.RequireCommit(current);
+            var path = $"{DeltaCheckpointReader.LogDirectory}{current.ToString("D20", CultureInfo.InvariantCulture)}.json";
+            await using var stream = await resolver(path, cancellationToken).ConfigureAwait(false);
+            await DeltaCheckpointReader.ReadLinesAsync(stream, state.Apply, cancellationToken).ConfigureAwait(false);
+            state.CompleteVersion();
         }
 
-        var properties = root.EnumerateObject();
-        if (!properties.MoveNext())
-        {
-            throw new FormatException("Delta action is empty.");
-        }
-
-        var action = properties.Current;
-        if (properties.MoveNext())
-        {
-            throw new FormatException("Delta action contains multiple keys.");
-        }
-
-        switch (action.Name)
-        {
-            case "protocol":
-            {
-                protocol = DeltaReaderProtocol.Parse(action.Value);
-                break;
-            }
-
-            case "metaData":
-            {
-                ValidateMetadata(action.Value);
-                metadata = DeltaPartitionSchema.Parse(action.Value);
-                break;
-            }
-
-            case "add" or "remove":
-            {
-                ApplyFile(action.Value, action.Name == "add", active);
-                break;
-            }
-
-            case "commitInfo" or "txn":
-                break;
-            default:
-                throw new NotSupportedException($"Unsupported Delta action '{action.Name}'.");
-        }
-    }
-
-    /// <summary>Validates table metadata.</summary>
-    /// <param name="value">Metadata action.</param>
-    /// <exception cref="NotSupportedException">Table features are unsupported.</exception>
-    private static void ValidateMetadata(JsonElement value)
-    {
-        if (value.GetProperty("format").GetProperty("provider").GetString() != "parquet")
-        {
-            throw new NotSupportedException("Only Parquet Delta tables are supported.");
-        }
-
-        if (value.TryGetProperty("configuration", out var configuration))
-        {
-            foreach (var property in configuration.EnumerateObject())
-            {
-                if (property.Name.StartsWith("delta.", StringComparison.Ordinal))
-                {
-                    throw new NotSupportedException("Delta table feature configuration is unsupported.");
-                }
-            }
-        }
-    }
-
-    /// <summary>Updates active data paths.</summary>
-    /// <param name="value">File action.</param>
-    /// <param name="add">Whether this adds a path.</param>
-    /// <param name="active">Active paths.</param>
-    /// <exception cref="NotSupportedException">File features are unsupported.</exception>
-    /// <exception cref="FormatException">File path is missing.</exception>
-    private static void ApplyFile(JsonElement value, bool add, Dictionary<string, Dictionary<string, object?>?> active)
-    {
-        if (value.TryGetProperty("deletionVector", out var vector) && vector.ValueKind != JsonValueKind.Null)
-        {
-            throw new NotSupportedException("Delta deletion vectors are unsupported.");
-        }
-
-        var dataPath = value.GetProperty("path").GetString() ?? throw new FormatException("Missing Delta data path.");
-        ValidatePath(dataPath);
-        if (add)
-        {
-            active[dataPath] = ReadPartitions(value);
-        }
-        else
-        {
-            _ = active.Remove(dataPath);
-        }
-    }
-
-    /// <summary>Rejects absolute or escaping paths before invoking a data resolver.</summary>
-    /// <param name="path">The action path.</param>
-    /// <exception cref="FormatException">The path escapes its resource scope.</exception>
-    private static void ValidatePath(string path)
-    {
-        var decoded = Uri.UnescapeDataString(path);
-        if (string.IsNullOrWhiteSpace(decoded) || decoded.Contains(':') || decoded.Contains('\\') || decoded.StartsWith('/')
-)
-        {
-            throw new FormatException("Delta data paths must be safe relative paths.");
-        }
-
-        foreach (var segment in decoded.Split('/'))
-        {
-            if (segment is ".." or "." or "")
-            {
-                throw new FormatException("Delta path contains an unsafe segment.");
-            }
-        }
+        var files = state.GetFiles();
+        BindPartitions(files, state.Metadata, cancellationToken);
+        return new(version, files, state.Metadata.Mapping);
     }
 
     /// <summary>Reads active Parquet files using only the supplied resource resolver.</summary>
@@ -237,28 +142,58 @@ public sealed partial class DeltaLakeSnapshot
         Func<IReadOnlyDictionary<string, object?>, bool>? predicate,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        foreach (var path in _files)
+        foreach (var file in _files)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var partition = _partitions[path];
-            if (predicate is not null && !predicate(ReadOnlyValues(partition)))
+            if (predicate is not null && !predicate(ReadOnlyValues(file.Partitions)))
             {
                 continue;
             }
 
-            await using var stream = await resolver(path, cancellationToken).ConfigureAwait(false);
-            var validate = true;
+            using var deletions = file.Deletions is null ? null : await file.Deletions.LoadAsync(resolver, cancellationToken).ConfigureAwait(false);
+            await using var stream = await resolver(file.Path, cancellationToken).ConfigureAwait(false);
+            var columns = _mapping is null ? null : await _mapping.BindAsync(stream, cancellationToken).ConfigureAwait(false);
+            var reader = new RowReader(file.Partitions, columns, deletions);
             await foreach (var row in Parquet.ReadAsync(stream, cancellationToken).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (partition is not null && validate)
+                if (reader.Read(row) is { } record)
                 {
-                    ValidateColumns(row, partition);
-                    validate = false;
+                    yield return record;
                 }
-
-                yield return partition is null ? row : AppendPartition(row, partition);
             }
+
+            deletions?.Complete();
+        }
+    }
+
+    /// <summary>Converts the physical rows of one file.</summary>
+    /// <param name="partition">Typed partition values.</param>
+    /// <param name="columns">Bound logical columns, or null for physical names.</param>
+    /// <param name="deletions">Optional deleted positions.</param>
+    private sealed class RowReader(Dictionary<string, object?>? partition, DeltaColumn[]? columns, RawDeletionCursor? deletions)
+    {
+        /// <summary>Whether the next row must be compared with the partition names.</summary>
+        private bool _validate = partition is not null;
+
+        /// <summary>Converts the next physical row.</summary>
+        /// <param name="row">Physical row.</param>
+        /// <returns>The logical row, or null when it is deleted.</returns>
+        internal IReadOnlyDictionary<string, object?>? Read(IReadOnlyDictionary<string, object?> row)
+        {
+            if (deletions?.Skip() == true)
+            {
+                return null;
+            }
+
+            var record = columns is null ? row : DeltaColumnMapping.Project(row, columns);
+            if (_validate)
+            {
+                ValidateColumns(record, partition!);
+                _validate = false;
+            }
+
+            return partition is null ? record : AppendPartition(record, partition);
         }
     }
 }

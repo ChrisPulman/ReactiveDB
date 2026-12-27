@@ -17,6 +17,9 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <summary>Size of the managed output buffer.</summary>
     private const int BufferSize = 4096;
 
+    /// <summary>Component of checkpoint and shutdown events in the diagnostic log.</summary>
+    private const string StorageComponent = "storage";
+
     /// <summary>Serializes file replacement and handle release only.</summary>
     private readonly Lock _gate = new();
 
@@ -108,15 +111,18 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <exception cref="ArgumentException">The directory is a file-system root.</exception>
     /// <exception cref="DirectoryNotFoundException">The directory does not exist.</exception>
     /// <remarks>
-    /// Null, the default, disables SQL file access. Paths resolve relative to this directory and must stay inside it.
+    /// Null, the default, disables local SQL file access. Paths resolve relative to this directory and must stay inside it.
     /// COPY FROM accepts ordered input lists and file-name wildcards (* and ?) in one directory per pattern.
-    /// Remote paths, URLs and links are rejected. Grant access only to trusted SQL and directories.
+    /// The local grant rejects links and remote paths. Use <see cref="RemoteFiles"/> to register a remote object adapter.
     /// </remarks>
     public string? FileTransferRoot
     {
         get => Volatile.Read(ref _files)?.Root;
         set => Volatile.Write(ref _files, SqlFileAccess.Grant(value));
     }
+
+    /// <summary>Gets or sets the host registration for SQL remote object reads and publication.</summary>
+    public ISqlRemoteFileAccess? RemoteFiles { get; set; }
 
     /// <summary>Opens an existing file or starts an empty catalog that will be created on first commit.</summary>
     /// <param name="path">Checkpoint path. New extensionless paths receive the default extension.</param>
@@ -173,7 +179,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
             cancellationToken.ThrowIfCancellationRequested();
             if (SqlSession.IsQueryVariable(sql))
             {
-                return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files) }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
+                return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files), RemoteFiles = RemoteFiles }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
             }
 
             if (Current.TryApplySession(sql) || SqlStatistics.TryAnalyze(sql, Current, cancellationToken))
@@ -183,7 +189,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
 
             if (SqlTransfer.IsReadOnly(sql))
             {
-                return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files) }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
+                return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files), RemoteFiles = RemoteFiles }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
             }
 
             var command = new SqlCommand(sql);
@@ -274,10 +280,12 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     public async ValueTask DisposeAsync()
     {
         _ = await _checkpointPublication.Reader.ReadAsync().ConfigureAwait(false);
+        var closing = false;
         try
         {
             lock (_gate)
             {
+                closing = !_closed;
                 Volatile.Write(ref _closed, true);
                 _lease.Dispose();
                 _ = _current.Changed.TrySetResult();
@@ -286,6 +294,11 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         finally
         {
             _ = _checkpointPublication.Writer.TryWrite(0);
+        }
+
+        if (closing)
+        {
+            _current.RandomState.ActiveLog?.Completed(new(), StorageComponent, "shutdown");
         }
 
         await _extensions.Dispatcher.DisposeAsync().ConfigureAwait(false);
@@ -499,16 +512,38 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         ArgumentNullException.ThrowIfNull(write);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
         cancellationToken.ThrowIfCancellationRequested();
-        var before = Current;
-        var transaction = new DatabaseTransaction(before, true) { Files = Volatile.Read(ref _files) };
-        retry?.Begin(before.Version);
-        await write(transaction, cancellationToken).ConfigureAwait(false);
+        var transaction = new DatabaseTransaction(Current, true) { Files = Volatile.Read(ref _files), RemoteFiles = RemoteFiles };
+        var committed = false;
+        try
+        {
+            retry?.Begin(transaction.Basis.Version);
+            await write(transaction, cancellationToken).ConfigureAwait(false);
+            var version = await PublishAsync(transaction, retry, cancellationToken).ConfigureAwait(false);
+            committed = retry?.Conflicted != true;
+            return version;
+        }
+        finally
+        {
+            transaction.Finish(committed);
+        }
+    }
+
+    /// <summary>Stages the complete commit file of a transaction, then publishes it atomically.</summary>
+    /// <param name="transaction">Finished transaction.</param>
+    /// <param name="retry">Optional conflict coordinator.</param>
+    /// <param name="cancellationToken">Cancels before the atomic replacement.</param>
+    /// <returns>The committed database version.</returns>
+    /// <exception cref="InvalidOperationException">The transaction was based on a stale snapshot.</exception>
+    private async ValueTask<long> PublishAsync(DatabaseTransaction transaction, DatabaseWriteRetry? retry, CancellationToken cancellationToken)
+    {
+        var before = transaction.Basis;
         cancellationToken.ThrowIfCancellationRequested();
         var after = transaction.Freeze();
         var initial = before.Version == 0;
         var destination = initial ? _path : JournalFiles.Destination(_path, after.Version);
         var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
         var consumed = false;
+        Exception? failure = null;
         try
         {
             await StageAsync(temporary, after, initial ? null : transaction, CheckpointLayout.Legacy, cancellationToken).ConfigureAwait(false);
@@ -533,18 +568,23 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
                     throw new InvalidOperationException("Transaction conflict. The database has advanced since this transaction started.");
                 }
 
-                File.Move(temporary, destination);
+                FileReplacement.Move(temporary, destination, overwrite: false, cancellationToken);
                 consumed = true;
                 Confirm(Path.GetDirectoryName(destination)!, $"commit version {after.Version}");
                 Volatile.Write(ref _current, after);
                 before.Changed.SetResult();
             }
         }
+        catch (Exception error)
+        {
+            failure = error;
+            throw;
+        }
         finally
         {
             if (!consumed)
             {
-                File.Delete(temporary);
+                FileReplacement.DeleteStaged(temporary, failure);
             }
         }
 
@@ -603,6 +643,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         }
 
         var temporary = $"{_path}.{Guid.NewGuid():N}.tmp";
+        Exception? failure = null;
         try
         {
             var segments = await JournalRecoveryWork.DiscoverAsync(_path, cancellationToken).ConfigureAwait(false);
@@ -635,11 +676,16 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
             }
 
             await PruneCheckpointAsync(segments, pruneThrough).ConfigureAwait(false);
-            snapshot.RandomState.ActiveLog?.Completed(new(), "storage", "checkpoint");
+            snapshot.RandomState.ActiveLog?.Completed(new(), StorageComponent, "checkpoint");
+        }
+        catch (Exception error)
+        {
+            failure = error;
+            throw;
         }
         finally
         {
-            File.Delete(temporary);
+            FileReplacement.DeleteStaged(temporary, failure);
         }
     }
 
@@ -668,7 +714,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         {
             ThrowIfIndeterminate();
             token.ThrowIfCancellationRequested();
-            File.Move(temporary, _path, overwrite: true);
+            FileReplacement.Move(temporary, _path, overwrite: true, token);
             Confirm(Path.GetDirectoryName(_path)!, $"checkpoint version {snapshot.Version}");
         }
 

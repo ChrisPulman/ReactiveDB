@@ -46,6 +46,18 @@ public sealed class ArrowNestedTypeTests
         await Assert.That(ArrowNestedType.Struct(new Dictionary<string, ArrowNestedType>())).IsNotNull();
     }
 
+    /// <summary>Rejects unsupported dictionary index widths and a second encoding on the same value.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task DictionaryRejectsInvalidArguments()
+    {
+        var scalar = ArrowNestedType.Scalar(typeof(int));
+        var encoded = ArrowNestedType.Dictionary(scalar, 0);
+        await Assert.That(static () => ArrowNestedType.Dictionary(null!, 0)).Throws<ArgumentNullException>();
+        await Assert.That(() => ArrowNestedType.Dictionary(scalar, 0, 0)).Throws<ArgumentOutOfRangeException>();
+        await Assert.That(() => ArrowNestedType.Dictionary(encoded, 0)).Throws<ArgumentException>();
+    }
+
     /// <summary>Accepts the depth boundary and rejects one additional level.</summary>
     /// <returns>Assertion completion.</returns>
     [Test]

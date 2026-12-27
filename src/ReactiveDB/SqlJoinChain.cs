@@ -69,7 +69,7 @@ internal static class SqlJoinChain
     {
         var first = SqlGrammar.Parse(sql[..joins[1]]);
         var all = SqlGrammar.Parse("SELECT * FROM input");
-        var source = Resolve(first, false, all, bind, token);
+        var source = SqlQuotedNames.Name(Resolve(first, false, all, bind, token), sql, token);
         var aliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { SqlProjection.Source(first, false) };
         IAsyncEnumerable<object> rows = source.Rows;
         var labels = source.Names;
@@ -91,7 +91,7 @@ internal static class SqlJoinChain
                 throw new ArgumentException("Join aliases must be unique.", nameof(sql));
             }
 
-            var right = Resolve(statement, true, all, bind, token);
+            var right = SqlQuotedNames.Name(Resolve(statement, true, all, bind, token), sql, token);
             var (pairs, schema) = CatalogQuery.Stage(statement, rows, (labels, previous is null ? source.Origin?.Collations : null, source.Origin), right, previous, queries, token);
             if (last)
             {

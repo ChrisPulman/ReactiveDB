@@ -23,6 +23,14 @@ public static partial class ArrowIpc
     /// <returns>The field schema table.</returns>
     private static SortedDictionary<int, object> WriteSchemaField(string name, Type valueType, in ArrowIpcField field, bool child)
     {
+        if (field.DictionaryId is long id)
+        {
+            var result = WriteSchemaField(name, valueType, field with { DictionaryId = null }, child);
+            var integer = new SortedDictionary<int, object> { [IntBitWidthField] = field.IndexWidth * BitsPerByte, [IntSignedField] = field.IndexSigned };
+            result[FieldDictionaryField] = new SortedDictionary<int, object> { [0] = id, [1] = integer };
+            return result;
+        }
+
         if (field.Nested is { } nested)
         {
             var children = new SortedDictionary<int, object>[nested.Children.Length];

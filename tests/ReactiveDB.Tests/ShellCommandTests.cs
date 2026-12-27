@@ -25,7 +25,8 @@ public sealed class ShellCommandTests
     [Test]
     public async Task RejectsMisspelledCommands()
     {
-        const string names = "help open databases tables schema mode headers nullvalue separator once output read backup restore prompt import timer echo bail print width maxrows quit exit";
+        const string names = "help diagnostics open databases tables schema mode headers nullvalue separator once output read "
+            + "backup restore prompt import timer echo bail print width maxrows quit exit";
         var input = new System.Text.StringBuilder();
         var count = 0;
         foreach (var name in names.Split(' '))

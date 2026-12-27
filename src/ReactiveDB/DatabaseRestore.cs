@@ -71,7 +71,7 @@ public static class DatabaseRestore
             var checkpoint = schema.Read(document.RootElement, cancellationToken);
             _ = await SqlRelations.RestoreAsync(checkpoint, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            barrier.Publish(temporary, path, overwrite: false);
+            barrier.Publish(temporary, path, overwrite: false, cancellationToken);
         }
         finally
         {

@@ -62,7 +62,7 @@ internal sealed class SqlColumn
         var match = Declaration.Match(text);
         if (!match.Success)
         {
-            throw new FormatException($"Invalid column declaration '{text}'.");
+            throw new FormatException($"Invalid column declaration '{SqlQuotedNames.Restore(text)}'.");
         }
 
         CheckDepth(depth, match.Groups["lists"].ValueSpan);
@@ -101,7 +101,7 @@ internal sealed class SqlColumn
             }
             else
             {
-                throw new FormatException($"Unsupported or repeated constraint on '{Name}'.");
+                throw new FormatException($"Unsupported or repeated constraint on '{SqlQuotedNames.Decode(Name)}'.");
             }
 
             rest = rest[length..];
@@ -229,7 +229,7 @@ internal sealed class SqlColumn
     /// <returns>Converted value or SQL null.</returns>
     /// <exception cref="FormatException">The value cannot be represented.</exception>
     internal object? ConvertValue(object? value) =>
-        value is null ? null : _convert(value) ?? throw new FormatException($"Invalid value for column '{Name}'.");
+        value is null ? null : _convert(value) ?? throw new FormatException($"Invalid value for column '{SqlQuotedNames.Decode(Name)}'.");
 
     /// <summary>Preserves scalar declarations and struct fields in a table selector.</summary>
     /// <param name="read">Cell reader.</param>

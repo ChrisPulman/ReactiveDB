@@ -181,7 +181,7 @@ public static partial class ArrowIpc
             }
 
             _columns = ExportColumns(source);
-            _schema = WriteMessage(SchemaHeader, WriteSchema(_columns, source.Fields), 0);
+            _schema = WriteMessage(SchemaHeader, WriteSchema(_columns, PlainExportFields(source.Fields)), 0);
             _sizes = new ColumnSize[source.ColumnCount];
             _nodes = new long[source.ColumnCount * PairWords];
             var words = 0;

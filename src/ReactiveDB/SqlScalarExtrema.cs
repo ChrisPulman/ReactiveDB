@@ -28,7 +28,8 @@ internal static class SqlScalarExtrema
         }
 
         var greatest = name == "GREATEST";
-        Func<T, object?> select = row => Select(args, row, greatest);
+        var compare = SqlCollatedReader<T>.CompareLocale(SqlComparison.Compare, args.ToArray());
+        Func<T, object?> select = row => Select(args, row, greatest, compare);
         var type = SharedType(args);
         if (type is null && args.TrueForAll(static read => SqlIntegerMath.KnownInteger(SqlCast.ScalarDeclaration(read))))
         {
@@ -63,8 +64,9 @@ internal static class SqlScalarExtrema
     /// <param name="args">Readers.</param>
     /// <param name="row">Current row.</param>
     /// <param name="greatest">Whether to keep the greater value.</param>
+    /// <param name="compare">Value comparison.</param>
     /// <returns>Selected value or null.</returns>
-    private static object? Select<T>(List<Func<T, object?>> args, T row, bool greatest)
+    private static object? Select<T>(List<Func<T, object?>> args, T row, bool greatest, Comparison<object?> compare)
     {
         object? selected = null;
         foreach (var read in args)
@@ -81,7 +83,7 @@ internal static class SqlScalarExtrema
             }
 
             var pair = Promote(selected, value);
-            var order = SqlComparison.Compare(pair.Left, pair.Right);
+            var order = compare(pair.Left, pair.Right);
             selected = PreferNext(greatest, order) ? pair.Right : pair.Left;
         }
 

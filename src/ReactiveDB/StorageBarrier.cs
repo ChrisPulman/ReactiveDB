@@ -59,14 +59,15 @@ internal sealed class StorageBarrier(IStorageBarrierCalls calls)
     /// <param name="staged">Unpublished staged file.</param>
     /// <param name="destination">Final name in the same directory.</param>
     /// <param name="overwrite">Whether an existing destination is replaced.</param>
+    /// <param name="token">Cancels publication before the file is renamed.</param>
     /// <exception cref="IOException">
     /// The staged file could not be flushed, so nothing was published; or the rename failed; or the directory barrier failed after the rename,
     /// so the destination is visible but its survival after power loss is indeterminate. No barrier is retried.
     /// </exception>
-    internal void Publish(string staged, string destination, bool overwrite)
+    internal void Publish(string staged, string destination, bool overwrite, CancellationToken token = default)
     {
         SyncFile(staged);
-        File.Move(staged, destination, overwrite);
+        FileReplacement.Move(staged, destination, overwrite, token);
         try
         {
             SyncDirectory(Path.GetDirectoryName(destination)!);

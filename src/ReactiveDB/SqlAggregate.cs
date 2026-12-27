@@ -87,7 +87,8 @@ internal sealed partial class SqlAggregate<T>
         queries?.Map(bindings);
         Dictionary<(string Arguments, string? Filter, bool Weighted), int>? pairs = null;
         var reductions = new Dictionary<(string Expression, string? Filter), Func<object?[], object?>>();
-        _outputs = new (string, Func<object?[], object?>)[names.Length];
+        var selected = new List<(string Name, Func<object?[], object?> Read)>(names.Length);
+        var expressions = new string[names.Length];
         var outputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (var index = 0; index < names.Length; index++)
         {
@@ -100,18 +101,17 @@ internal sealed partial class SqlAggregate<T>
             }
 
             names[index] = name;
-            _outputs[index] = (name, Select(expression, alias, keys, bindings, BindReduction, columns));
+            expressions[index] = expression;
+            selected.Add((name, Select(expression, alias, keys, bindings, BindReduction, columns)));
         }
 
-        Order = Visible(SqlOrder.Bind(order, names), outputs, _outputs);
+        _visible = names.Length;
+        order = BindOrder(order, expressions, selected, (keys, columns, bindings), BindReduction);
+        _outputs = selected.ToArray();
+        Order = Collate(SqlOrder.Bind(order, names), _outputs);
         if (having.Length != 0)
         {
-            foreach (var output in _outputs)
-            {
-                bindings[output.Name] = output.Read;
-            }
-
-            _having = BindHaving(having, bindings, compare, BindReduction, _binder.Outer, columns);
+            _having = BindHaving(having, NameOutputs(bindings), compare, BindReduction, _binder.Outer, columns);
         }
 
         Func<object?[], object?> BindReduction(string expression, string? filter)
@@ -214,14 +214,14 @@ internal sealed partial class SqlAggregate<T>
     internal string?[]? Declarations()
     {
         string?[]? types = null;
-        for (var index = 0; index < _outputs.Length; index++)
+        for (var index = 0; index < _visible; index++)
         {
             if (SqlCastReader<object?[]>.TypeOf(_outputs[index].Read.Target) is not { } type)
             {
                 continue;
             }
 
-            types ??= new string?[_outputs.Length];
+            types ??= new string?[_visible];
             types[index] = type;
         }
 
@@ -341,22 +341,15 @@ internal sealed partial class SqlAggregate<T>
     /// <returns>Whether to preserve an explicit local ordering.</returns>
     private static bool OrderedNumber(string operation) => operation == ProductOperation || SqlPreciseTotal.Supports(operation) || SqlMoments.Supports(operation);
 
-    /// <summary>Requires every output ordering key to name a projected column or aggregate alias.</summary>
+    /// <summary>Applies the collation of each output to the sort keys that name it.</summary>
     /// <param name="order">Bound output ordering.</param>
-    /// <param name="outputs">Projected output names.</param>
     /// <param name="selectors">Bound result selectors.</param>
-    /// <returns>The validated ordering.</returns>
-    /// <exception cref="FormatException">An ordering key is not projected.</exception>
-    private static SqlOrder[] Visible(SqlOrder[] order, HashSet<string> outputs, (string Name, Func<object?[], object?> Read)[] selectors)
+    /// <returns>The ordering.</returns>
+    private static SqlOrder[] Collate(SqlOrder[] order, (string Name, Func<object?[], object?> Read)[] selectors)
     {
         for (var index = 0; index < order.Length; index++)
         {
             var key = order[index];
-            if (!outputs.Contains(key.Name))
-            {
-                throw new FormatException("ORDER BY must reference a projected column or aggregate alias.");
-            }
-
             order[index] = key.WithCollation(OutputCollation(selectors, key.Name));
         }
 
@@ -619,6 +612,9 @@ internal sealed partial class SqlAggregate<T>
         /// <summary>Gets a value indicating whether the reduction retains individual inputs.</summary>
         internal readonly bool BuffersInputs => _item.BuffersInputs;
 
+        /// <summary>Gets a value indicating whether the state fits a fixed set of transient cells.</summary>
+        internal readonly bool Spillable => !_item.BuffersInputs && (SpillOperations.Contains(_item.Operation) || _item.IsDispersion);
+
         /// <summary>Resolves the output declaration before reading any group.</summary>
         /// <param name="expression">Bound aggregate expression.</param>
         /// <returns>Result declaration when known.</returns>
@@ -630,6 +626,16 @@ internal sealed partial class SqlAggregate<T>
         /// <param name="budget">Shared counter for retained measure inputs.</param>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         internal void Add(T row, SqlReductionBudget? budget = null) => _state.Add(_item, row, SqlComparison.Values, budget);
+
+        /// <summary>Captures a spillable reduction without finishing it.</summary>
+        /// <returns>Cells accepted by the transient row encoding.</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal readonly object?[] Save() => _state.Save();
+
+        /// <summary>Replaces the private state with a captured reduction.</summary>
+        /// <param name="cells">Cells produced by <see cref="Save"/>.</param>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal void Load(object?[] cells) => _state.Load(cells);
 
         /// <summary>Captures an immutable value for the next generation.</summary>
         /// <returns>Reduced payload.</returns>
@@ -1370,7 +1376,7 @@ internal sealed partial class SqlAggregate<T>
         {
             if (SqlArgExtrema.Supports(item.Operation))
             {
-                ((SqlArgExtremaState<T>)(Selected ??= new SqlArgExtremaState<T>(item.Operation, item.ArgLimit, item.Distinct, item.Terms))).Add(y, x, row, budget);
+                ((SqlArgExtremaState<T>)(Selected ??= new SqlArgExtremaState<T>(item.Operation, item.ArgLimit, item.Distinct, item.Terms, item.Order))).Add(y, x, row, budget);
                 return;
             }
 
@@ -1453,7 +1459,7 @@ internal sealed partial class SqlAggregate<T>
             }
             else
             {
-                AddMedianStatistic(operation, value, compare);
+                AddMedianStatistic(operation, value, item.Order ?? compare);
             }
         }
 

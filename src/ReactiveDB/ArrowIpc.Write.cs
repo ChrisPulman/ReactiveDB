@@ -397,10 +397,10 @@ public static partial class ArrowIpc
         ArrowDictionaryEncoding? encoding = null)
     {
         /// <summary>Per-export dictionary state, absent on the plain path.</summary>
-        private readonly DictionaryColumn?[]? _dictionaries = BindDictionaries(columns, encoding, descriptors);
+        private readonly DictionaryColumn?[]? _dictionaries = BindDictionaries(columns, encoding);
 
         /// <summary>Total number of field nodes including descendants.</summary>
-        private readonly int _nodeCount = CountNodes(descriptors, columns.Length);
+        private readonly int _nodeCount = CountNodes(descriptors, columns.Length, BindDictionaries(columns, encoding));
 
         /// <summary>Buffered rows of the current batch.</summary>
         private readonly List<object?[]> _batch = [];
@@ -507,7 +507,7 @@ public static partial class ArrowIpc
         /// <returns>Write completion.</returns>
         private async ValueTask WriteRecord(int count, MemoryStream body, long[] nodes, List<long> buffers, ZstdSharp.Compressor? encoder, MemoryStream? packed)
         {
-            if (_dictionaries is not null)
+            if (_dictionaries is not null || _nestedDictionaryState.Columns.Count != 0)
             {
                 await WriteDictionaries(encoder, packed);
             }
@@ -527,7 +527,9 @@ public static partial class ArrowIpc
 
             if (dictionary.HasValue)
             {
-                return descriptors[(int)dictionary.Value].ViewCount;
+                return _nestedDictionaryState.Fields.TryGetValue(dictionary.Value, out var field)
+                    ? (field with { DictionaryId = null }).ViewCount
+                    : (descriptors[(int)dictionary.Value] with { DictionaryId = null }).ViewCount;
             }
 
             var count = 0;

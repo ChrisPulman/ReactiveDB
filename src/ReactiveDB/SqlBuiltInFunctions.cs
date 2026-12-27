@@ -127,7 +127,7 @@ internal static class SqlBuiltInFunctions
         foreach (var suffix in new[]
         {
             "tables", "columns", "schemas", "views", "constraints", "indexes", "dependencies", "sequences",
-            "functions", "prepared_statements", "settings", "variables", "rejects", "reject_scans", "version", "keywords", "types", "databases",
+            "functions", "prepared_statements", "settings", "variables", "rejects", "reject_scans", "index_methods", "version", "keywords", "types", "databases",
             "logs", "log_status",
         })
         {

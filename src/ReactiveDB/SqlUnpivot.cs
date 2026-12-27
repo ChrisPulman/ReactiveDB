@@ -76,7 +76,7 @@ internal sealed class SqlUnpivot
         {
             if (!_positions.TryAdd(name, _positions.Count))
             {
-                throw new FormatException($"Duplicate UNPIVOT output '{name}'.");
+                throw new FormatException($"Duplicate UNPIVOT output '{SqlQuotedNames.Decode(name)}'.");
             }
         }
 
@@ -258,7 +258,7 @@ internal sealed class SqlUnpivot
             _ = _used.Add(field);
         }
 
-        _entries.Add(new(label.Length == 0 ? string.Join('_', group) : label, selectors));
+        _entries.Add(new(label.Length == 0 ? string.Join('_', SqlQuotedNames.Decode(group)) : SqlQuotedNames.Decode(label), selectors));
     }
 
     /// <summary>Streams each input once and preserves group order.</summary>

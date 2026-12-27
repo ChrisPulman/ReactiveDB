@@ -146,7 +146,7 @@ public static partial class Parquet
             requested.Add(entry.Key, entry.Value);
         }
 
-        return ReadRowsAsync(source, cancellationToken, identifiers: requested, limits: limits);
+        return ReadRowsAsync(source, cancellationToken, identifiers: requested, options: (limits, null));
     }
 
     /// <summary>Prepares identifier selection using the already validated file layout.</summary>

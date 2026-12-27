@@ -54,6 +54,7 @@ internal sealed partial class SqlInformation
         ["REACTIVEDB_VIEWS"] = static (info, _, statement, token) => ViewsMetadata.Bind(info.ViewsRows(token), statement, token),
         ["REACTIVEDB_CONSTRAINTS"] = static (info, _, statement, token) => ConstraintsMetadata.Bind(info.ConstraintsRows(token), statement, token),
         ["REACTIVEDB_INDEXES"] = static (info, _, statement, token) => IndexesMetadata.Bind(info.IndexesRows(token), statement, token),
+        ["REACTIVEDB_INDEX_METHODS"] = static (info, _, statement, token) => IndexMethodsMetadata.Bind(info.IndexMethodsRows(token), statement, token),
         ["REACTIVEDB_DEPENDENCIES"] = static (info, _, statement, token) => DependenciesMetadata.Bind(info.DependenciesRows(token), statement, token),
         ["REACTIVEDB_SEQUENCES"] = static (info, _, statement, token) => SequencesMetadata.Bind(info.SequencesRows(token), statement, token),
         ["REACTIVEDB_PREPARED_STATEMENTS"] = static (_, owner, statement, token) => PreparedStatementsMetadata.Bind(PreparedStatementsRows(owner!.Session, token), statement, token),

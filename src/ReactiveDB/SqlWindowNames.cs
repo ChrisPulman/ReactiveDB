@@ -108,5 +108,5 @@ internal static class SqlWindowNames
     /// <returns>Referenced specification.</returns>
     /// <exception cref="FormatException">Unknown window.</exception>
     private static string Lookup(string name, Dictionary<string, string>? definitions) =>
-        definitions is not null && definitions.TryGetValue(name, out var value) ? value : throw new FormatException($"Unknown window '{name}'.");
+        definitions is not null && definitions.TryGetValue(name, out var value) ? value : throw new FormatException($"Unknown window '{SqlQuotedNames.Decode(name)}'.");
 }

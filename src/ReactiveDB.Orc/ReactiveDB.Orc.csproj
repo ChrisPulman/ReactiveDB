@@ -12,4 +12,7 @@
     <Compile Include="../ReactiveDB/RawLz4Encoder.cs" Link="RawLz4Encoder.cs" />
     <Compile Include="../ReactiveDB/RawSnappyEncoder.cs" Link="RawSnappyEncoder.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ReactiveDB/ReactiveDB.csproj" />
+  </ItemGroup>
 </Project>

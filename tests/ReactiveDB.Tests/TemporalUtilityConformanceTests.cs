@@ -138,7 +138,7 @@ public sealed class TemporalUtilityConformanceTests
     [Arguments("timezone('Mars/Base', TIMESTAMP '2024-01-01 00:00:00')")]
     [Arguments("timezone(1, TIMESTAMP '2024-01-01 00:00:00')")]
     [Arguments("timezone('UTC', 1)")]
-    [Arguments("icu_sort_key('a', 'de_DE')")]
+    [Arguments("icu_sort_key('a', 'xx_XX')")]
     [Arguments("icu_sort_key(1, 'nocase')")]
     [Arguments("icu_sort_key('a')")]
     [Arguments("sleep_ms(-1)")]

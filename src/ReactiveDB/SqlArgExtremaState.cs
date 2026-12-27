@@ -10,8 +10,12 @@ namespace ReactiveDB;
 /// <param name="limit">Number of values, or zero for a scalar.</param>
 /// <param name="distinct">Whether to deduplicate pairs.</param>
 /// <param name="terms">Optional local ordering used for equal comparison values.</param>
-internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool distinct, SqlOrderedValues<T>.Term[]? terms)
+/// <param name="compare">Order of the comparison values, or null for the default order.</param>
+internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool distinct, SqlOrderedValues<T>.Term[]? terms, Comparison<object?>? compare = null)
 {
+    /// <summary>Order of the comparison values.</summary>
+    private readonly Comparison<object?> _compare = compare ?? SqlComparison.Compare;
+
     /// <summary>Whether larger comparison values rank first.</summary>
     private readonly bool _descending = operation.Contains("MAX", StringComparison.Ordinal);
 
@@ -311,7 +315,7 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
             return (existing is null).CompareTo(candidate is null);
         }
 
-        return _descending ? SqlComparison.Compare(candidate, existing) : SqlComparison.Compare(existing, candidate);
+        return _descending ? _compare(candidate, existing) : _compare(existing, candidate);
     }
 
     /// <summary>One retained candidate.</summary>

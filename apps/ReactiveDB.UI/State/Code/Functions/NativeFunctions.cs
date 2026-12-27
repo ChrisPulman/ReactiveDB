@@ -666,6 +666,11 @@ internal static class NativeFunctions
         parquet_file_metadata(path) -> TABLE|Shows file-level metadata such as row counts. Use QueryFilesSqlAsync.|SELECT * FROM reactivedb_functions() WHERE function_name='parquet_file_metadata'
         parquet_kv_metadata(path) -> TABLE|Shows key-value metadata from Parquet footers. Use QueryFilesSqlAsync.|SELECT * FROM reactivedb_functions() WHERE function_name='parquet_kv_metadata'
         parquet_metadata(path) -> TABLE|Shows Parquet row groups and column chunk metadata. Use QueryFilesSqlAsync.|SELECT * FROM reactivedb_functions() WHERE function_name='parquet_metadata'
+        read_xlsx(path) -> TABLE|Reads a worksheet using the column layout and sheet selected by a host-registered reader.|SELECT * FROM reactivedb_functions() WHERE function_name='read_xlsx'
+        read_avro(path) -> TABLE|Reads an Avro container file using a host-registered reader and declared columns.|SELECT * FROM reactivedb_functions() WHERE function_name='read_avro'
+        read_orc(path) -> TABLE|Reads an ORC file using a host-registered reader and declared columns.|SELECT * FROM reactivedb_functions() WHERE function_name='read_orc'
+        iceberg_scan(path) -> TABLE|Reads an Iceberg metadata file using a host-registered reader and snapshot selection.|SELECT * FROM reactivedb_functions() WHERE function_name='iceberg_scan'
+        delta_scan(path) -> TABLE|Reads a Delta table directory at the version selected by a host-registered reader.|SELECT * FROM reactivedb_functions() WHERE function_name='delta_scan'
         parquet_schema(path) -> TABLE|Shows the schema recorded in Parquet footers. Use QueryFilesSqlAsync.|SELECT * FROM reactivedb_functions() WHERE function_name='parquet_schema'
         #Tables
         histogram_values(relation, column, bin_count, technique) -> TABLE|Shows histogram boundaries and counts.|WITH t AS (SELECT * FROM range(5) r(i)) SELECT * FROM histogram_values(t, i, 2)
@@ -688,6 +693,7 @@ internal static class NativeFunctions
         reactivedb_columns() -> TABLE|Lists the columns of every table.|SELECT * FROM reactivedb_columns()
         reactivedb_views() -> TABLE|Lists the views and their queries.|SELECT * FROM reactivedb_views()
         reactivedb_indexes() -> TABLE|Lists the indexes.|SELECT * FROM reactivedb_indexes()
+        reactivedb_index_methods() -> TABLE|Lists spatial, vector and collation indexes with their method, state and version.|SELECT * FROM reactivedb_index_methods()
         reactivedb_constraints() -> TABLE|Lists keys, foreign keys and checks.|SELECT * FROM reactivedb_constraints()
         reactivedb_schemas() -> TABLE|Lists the schemas.|SELECT * FROM reactivedb_schemas()
         reactivedb_databases() -> TABLE|Lists the open and attached databases.|SELECT * FROM reactivedb_databases()

@@ -76,7 +76,7 @@ internal sealed partial class SqlInformation
         foreach (var name in names)
         {
             var macro = macros[name];
-            var schema = temporary ? SqlSchemaNames.Temporary : SqlSchemaNames.Split(name).Schema;
+            var schema = temporary ? SqlSchemaNames.Temporary : SqlSchemaNames.Present(name).Schema;
             foreach (var signature in macro.Signatures)
             {
                 token.ThrowIfCancellationRequested();

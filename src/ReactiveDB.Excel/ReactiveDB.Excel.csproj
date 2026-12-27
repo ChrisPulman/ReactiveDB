@@ -4,4 +4,7 @@
     <IsTrimmable>true</IsTrimmable>
     <Description>Managed XLSX streaming row and A1 range reader with asynchronous workbook export.</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ReactiveDB/ReactiveDB.csproj" />
+  </ItemGroup>
 </Project>

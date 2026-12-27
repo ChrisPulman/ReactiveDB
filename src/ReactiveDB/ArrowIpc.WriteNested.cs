@@ -16,7 +16,15 @@ public static partial class ArrowIpc
     /// <param name="buffers">Buffer offset and length pairs.</param>
     /// <param name="nodes">Node length and null count pairs.</param>
     /// <param name="node">Next node ordinal.</param>
-    private static void WriteNested(ReadOnlySpan<object?> values, in ArrowIpcField field, MemoryStream body, List<long> buffers, long[] nodes, ref int node)
+    /// <param name="dictionaries">Optional dictionary encoders.</param>
+    private static void WriteNested(
+        ReadOnlySpan<object?> values,
+        in ArrowIpcField field,
+        MemoryStream body,
+        List<long> buffers,
+        long[] nodes,
+        ref int node,
+        Dictionary<long, DictionaryColumn>? dictionaries = null)
     {
         var ordinal = node;
         node++;
@@ -24,27 +32,27 @@ public static partial class ArrowIpc
         var layout = field.Nested!;
         if (layout.Kind == RunEndType)
         {
-            WriteRuns(values, layout, body, buffers, nodes, ref node);
+            WriteRuns(values, layout, body, buffers, nodes, ref node, dictionaries);
             return;
         }
 
         nodes[(ordinal * PairWords) + 1] = WriteValidity(values, body, buffers, out _);
         if (layout.Kind == StructType)
         {
-            WriteStructChildren(values, layout.Children, body, buffers, nodes, ref node);
+            WriteStructChildren(values, layout.Children, body, buffers, nodes, ref node, dictionaries);
             return;
         }
 
         if (layout.Kind == MapType)
         {
-            WriteMap(values, layout, body, buffers, nodes, ref node);
+            WriteMap(values, layout, body, buffers, nodes, ref node, dictionaries);
             return;
         }
 
         var flattened = layout.Kind is ListViewType or LargeListViewType
             ? FlattenListView(values, layout, body, buffers)
             : FlattenNestedList(values, layout, body, buffers);
-        WriteNestedChild(flattened, layout.Children[0], body, buffers, nodes, ref node);
+        WriteNestedChild(flattened, layout.Children[0], body, buffers, nodes, ref node, dictionaries);
     }
 
     /// <summary>Flattens list values and writes their offsets.</summary>
@@ -106,7 +114,15 @@ public static partial class ArrowIpc
     /// <param name="buffers">Buffer descriptors.</param>
     /// <param name="nodes">Node descriptors.</param>
     /// <param name="node">Next node ordinal.</param>
-    private static void WriteStructChildren(ReadOnlySpan<object?> values, ArrowIpcField[] children, MemoryStream body, List<long> buffers, long[] nodes, ref int node)
+    /// <param name="dictionaries">Optional dictionary encoders.</param>
+    private static void WriteStructChildren(
+        ReadOnlySpan<object?> values,
+        ArrowIpcField[] children,
+        MemoryStream body,
+        List<long> buffers,
+        long[] nodes,
+        ref int node,
+        Dictionary<long, DictionaryColumn>? dictionaries = null)
     {
             foreach (var child in children)
             {
@@ -119,7 +135,7 @@ public static partial class ArrowIpc
                     }
                 }
 
-                WriteNestedChild(column, child, body, buffers, nodes, ref node);
+                WriteNestedChild(column, child, body, buffers, nodes, ref node, dictionaries);
             }
     }
 
@@ -130,11 +146,28 @@ public static partial class ArrowIpc
     /// <param name="buffers">Buffer offset and length pairs.</param>
     /// <param name="nodes">Node length and null count pairs.</param>
     /// <param name="node">Next node ordinal.</param>
-    private static void WriteNestedChild(ReadOnlySpan<object?> values, in ArrowIpcField field, MemoryStream body, List<long> buffers, long[] nodes, ref int node)
+    /// <param name="dictionaries">Optional dictionary encoders.</param>
+    private static void WriteNestedChild(
+        ReadOnlySpan<object?> values,
+        in ArrowIpcField field,
+        MemoryStream body,
+        List<long> buffers,
+        long[] nodes,
+        ref int node,
+        Dictionary<long, DictionaryColumn>? dictionaries = null)
     {
+        if (field.DictionaryId is long id && dictionaries is not null)
+        {
+            var offset = node * PairWords;
+            node++;
+            nodes[offset] = values.Length;
+            nodes[offset + 1] = dictionaries[id].Append(values, body, buffers);
+            return;
+        }
+
         if (field.Nested is not null)
         {
-            WriteNested(values, field, body, buffers, nodes, ref node);
+            WriteNested(values, field, body, buffers, nodes, ref node, dictionaries);
             return;
         }
 
@@ -179,14 +212,18 @@ public static partial class ArrowIpc
         /// <summary>Counts the physical nodes needed by a record batch.</summary>
         /// <param name="fields">Optional logical schema.</param>
         /// <param name="count">Top-level column count.</param>
+        /// <param name="dictionaries">Optional top-level dictionary encoders.</param>
         /// <returns>Total schema nodes.</returns>
-        private static int CountNodes(ArrowIpcField[]? fields, int count)
+        private static int CountNodes(ArrowIpcField[]? fields, int count, DictionaryColumn?[]? dictionaries = null)
         {
             if (fields is not null)
             {
-                foreach (var field in fields)
+                for (var index = 0; index < fields.Length; index++)
                 {
-                    count += field.NodeCount - 1;
+                    if (dictionaries?[index] is null)
+                    {
+                        count += fields[index].NodeCount - 1;
+                    }
                 }
             }
 
@@ -202,9 +239,9 @@ public static partial class ArrowIpc
         /// <param name="node">Next free node ordinal.</param>
         private void AppendNode(int index, ReadOnlySpan<object?> values, MemoryStream body, List<long> buffers, long[] nodes, ref int node)
         {
-            if (descriptors?[index].Nested is not null)
+            if (descriptors is not null && _dictionaries?[index] is null && (descriptors[index].Nested is not null || descriptors[index].DictionaryId.HasValue))
             {
-                WriteNested(values, descriptors[index], body, buffers, nodes, ref node);
+                WriteNestedChild(values, descriptors[index], body, buffers, nodes, ref node, _nestedDictionaryState.Columns);
                 return;
             }
 

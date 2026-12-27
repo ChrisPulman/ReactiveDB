@@ -128,7 +128,9 @@ public sealed class NativeAdminDataTests
         var segments = await NativeQueries.Segments("items").ReadAsync(session.Snapshot, CancellationToken.None);
         await Assert.That(segments.Rows.Length).IsEqualTo(ItemColumns);
         await Assert.That((await NativeQueries.Settings.ReadAsync(session.Snapshot, CancellationToken.None)).Rows.Length).IsGreaterThanOrEqualTo(LeastSettings);
-        await Assert.That((await NativeQueries.Extensions.ReadAsync(session.Snapshot, CancellationToken.None)).Row(0).Flag(NativeQueries.Loaded)).IsTrue();
+        var extensions = await NativeQueries.Extensions.ReadAsync(session.Snapshot, CancellationToken.None);
+        await Assert.That(extensions.Find(AdminNames.Name, "spatial")!.Flag(NativeQueries.Loaded)).IsTrue();
+        await Assert.That(extensions.Find(AdminNames.Name, "icu")!.Flag(NativeQueries.Loaded)).IsFalse();
         var versions = await NativeReports.VersionsAsync(session, CancellationToken.None);
         await Assert.That(versions.Row(0).Whole(AdminNames.Version)).IsEqualTo(session.Snapshot.Version);
         await Assert.That(versions.Row(versions.Rows.Length - 1).Text(AdminNames.Kind)).IsEqualTo(NativeReports.BaseVersion);

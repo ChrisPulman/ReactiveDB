@@ -98,12 +98,14 @@ IMPORT DATABASE 'backup/2026-12-19';
 
 `EXPORT DATABASE` writes into a new directory, which must not exist:
 
-- `schema.sql`: sequences, tables (referenced tables first), unique and non-unique indexes, then views in dependency order.
-- One data file per table, named `<table>.<format>`, and `load.sql` with the matching `COPY` statements.
-- `manifest.json`, written last: format marker, version 1, data format, schema statements, table files and the last value of each used sequence.
+- `schema.sql`: schemas, sequences, tables (referenced tables first), unique and non-unique indexes, then views in dependency order.
+- One data file per table, named `<table>.<format>` with the [stored word](quoted-identifiers.md) of a quoted name, and `load.sql` with the matching `COPY` statements.
+- `manifest.json`, written last: format marker, version, data format, schema statements, table files and the last value of each used sequence.
+
+The manifest version is 1. It is 2 when the export has named types, and 3 when it has schemas or quoted names. Import accepts all three.
 
 The files are written to a staging directory that is renamed into place only after every file succeeds. A failure leaves nothing behind. Host-registered typed tables cannot be exported and raise `NotSupportedException`. The default format is CSV.
 
-`IMPORT DATABASE` reads only `manifest.json`. It checks the marker, version, size (16 MiB at most), that every schema statement is a `CREATE TABLE`, `CREATE [UNIQUE] INDEX`, `CREATE VIEW` or `CREATE SEQUENCE`, that each data file is named `<table>.<format>` and exists, and that no path passes through a link. Only then does it create the schema, load each table and restore sequence positions, all in one transaction. A malformed manifest raises `InvalidDataException`, a missing file raises `FileNotFoundException`, and an existing object raises `InvalidOperationException`. In each case the catalog is unchanged.
+`IMPORT DATABASE` reads only `manifest.json`. It checks the marker, version, size (16 MiB at most), that every schema statement is a `CREATE SCHEMA`, `CREATE TYPE`, `CREATE TABLE`, `CREATE [UNIQUE] INDEX`, `CREATE VIEW` or `CREATE SEQUENCE`, that each data file is named `<table>.<format>` and exists, and that no path passes through a link. Only then does it create the schema, load each table and restore sequence positions, all in one transaction. A malformed manifest raises `InvalidDataException`, a missing file raises `FileNotFoundException`, and an existing object raises `InvalidOperationException`. In each case the catalog is unchanged.
 
-Identifiers are written unquoted, because the DDL grammar accepts only simple identifiers. A `.dbrx` file remains the native database format. An export is a portable logical copy, not a replacement for it.
+Names are written without quotes, except [names that need them](quoted-identifiers.md). COPY also accepts quoted table, column and partition names, and writes the names without encoding in CSV headers, JSON fields and Parquet columns. A `.dbrx` file remains the native database format. An export is a portable logical copy, not a replacement for it.

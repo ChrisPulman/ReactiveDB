@@ -15,7 +15,7 @@ The planner splits a `WHERE` clause into its top-level `AND` conjuncts. It can n
 
 The constant must convert exactly to the column type. For example, `k = 'abc'` on an integer column does not qualify. Neither does a lossy numeric value or any floating-point probe. Evaluating any of these conjunct forms cannot fail. Skipping rows that the index rules out therefore cannot hide an error that a full scan would raise.
 
-The planner falls back to a sequential scan for any other predicate. This includes `OR`, `BETWEEN`, `CASE`, arithmetic, function calls, subqueries, quoted identifiers and comparisons involving incompatible types. The same applies when the query uses sampling.
+The planner falls back to a sequential scan for any other predicate. This includes `OR`, `BETWEEN`, `CASE`, arithmetic, function calls, subqueries and comparisons involving incompatible types. The same applies when the query uses sampling.
 
 When the conjuncts allow an index, the planner considers every applicable access path:
 

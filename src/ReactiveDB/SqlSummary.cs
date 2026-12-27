@@ -79,7 +79,7 @@ internal static class SqlSummary
         var columns = new SqlSummaryColumn[types.Length];
         for (var index = 0; index < columns.Length; index++)
         {
-            columns[index] = new(source.Names[index], source.Origin?.Declaration(index) ?? types[index]);
+            columns[index] = new(SqlQuotedNames.Decode(source.Names[index]), source.Origin?.Declaration(index) ?? types[index]);
         }
 
         return columns;

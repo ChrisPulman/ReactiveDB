@@ -74,7 +74,7 @@ internal static class SqlRelations
             }
             else if (relation.Parent.Equals(name, StringComparison.OrdinalIgnoreCase))
             {
-                throw new InvalidOperationException($"Table '{relation.Child}' still references '{name}'.");
+                throw new InvalidOperationException($"Table '{SqlSchemaNames.Display(relation.Child)}' still references '{SqlSchemaNames.Display(name)}'.");
             }
         }
 

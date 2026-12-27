@@ -65,7 +65,7 @@ public static partial class ArrowIpc
     /// <param name="remainingFields">Remaining schema field budget.</param>
     /// <returns>The nested field descriptor.</returns>
     /// <exception cref="FormatException">The type, child count, size or nesting is invalid.</exception>
-    /// <exception cref="NotSupportedException">A dictionary or duplicate struct name is present.</exception>
+    /// <exception cref="NotSupportedException">A duplicate struct name is present.</exception>
     private static ArrowIpcField ReadNestedField(ArrowFlatTable field, string name, byte kind, int depth, ref int remainingFields)
     {
         if (depth >= MaximumNesting)
@@ -74,11 +74,6 @@ public static partial class ArrowIpc
         }
 
         var type = field.ReadTable(FieldTypeField) ?? throw new FormatException($"Missing nested Arrow type for '{name}'.");
-        if (field.ReadTable(FieldDictionaryField) is not null)
-        {
-            throw new NotSupportedException($"Dictionary encoding on nested Arrow field '{name}' is not supported.");
-        }
-
         var size = kind == FixedSizeListType ? type.ReadInt32(FixedSizeListSizeField) : 0;
         if (size < 0)
         {
@@ -125,7 +120,7 @@ public static partial class ArrowIpc
 
         var child = field.ReadVectorTable(start, 0);
         var type = child.ReadTable(FieldTypeField);
-        if (child.ReadBool(FieldNullableField) || child.ReadByte(FieldTypeTypeField) != IntType || type is null)
+        if (child.ReadBool(FieldNullableField) || child.ReadByte(FieldTypeTypeField) != IntType || type is null || child.ReadTable(FieldDictionaryField) is not null)
         {
             throw new FormatException($"Invalid Arrow run-end field for '{name}'.");
         }
@@ -177,7 +172,7 @@ public static partial class ArrowIpc
         var names = kind == StructType ? new HashSet<string>(count, StringComparer.Ordinal) : null;
         for (var index = 0; index < count; index++)
         {
-            var child = ReadField(field.ReadVectorTable(start, index), depth + 1, true, ref remainingFields);
+            var child = ReadField(field.ReadVectorTable(start, index), depth + 1, ref remainingFields);
             if (names is not null && !names.Add(child.Name))
             {
                 throw new NotSupportedException($"Duplicate Arrow field name '{child.Name}' is not supported.");

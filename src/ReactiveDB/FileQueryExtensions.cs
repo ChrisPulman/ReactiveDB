@@ -7,7 +7,7 @@ using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
 
 namespace ReactiveDB;
 
-/// <summary>Enables explicit, directory-scoped SQL scans of local files.</summary>
+/// <summary>Enables SQL scans over explicitly granted local files and remote objects.</summary>
 public static class FileQueryExtensions
 {
     /// <summary>File query entry point.</summary>
@@ -21,7 +21,7 @@ public static class FileQueryExtensions
         public IAsyncEnumerable<Row> QueryFilesSqlAsync(string sql, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(database);
-            return Query(database.Current, sql, database.FileTransferRoot, FileQueryOptions.Default, cancellationToken);
+            return Query(database.Current, sql, database.FileTransferRoot, FileQueryOptions.Default, cancellationToken, database.RemoteFiles);
         }
 
         /// <summary>Queries local files with explicit whole-file limits.</summary>
@@ -34,7 +34,7 @@ public static class FileQueryExtensions
         {
             ArgumentNullException.ThrowIfNull(database);
             ArgumentNullException.ThrowIfNull(options);
-            return Query(database.Current, sql, database.FileTransferRoot, options, cancellationToken);
+            return Query(database.Current, sql, database.FileTransferRoot, options, cancellationToken, database.RemoteFiles);
         }
     }
 
@@ -49,7 +49,7 @@ public static class FileQueryExtensions
         public IAsyncEnumerable<Row> QueryFilesSqlAsync(string sql, CancellationToken cancellationToken)
         {
             ArgumentNullException.ThrowIfNull(database);
-            return Query(database.Current, sql, database.FileTransferRoot, FileQueryOptions.Default, cancellationToken);
+            return Query(database.Current, sql, database.FileTransferRoot, FileQueryOptions.Default, cancellationToken, database.RemoteFiles);
         }
 
         /// <summary>Queries local files with explicit whole-file limits.</summary>
@@ -62,7 +62,7 @@ public static class FileQueryExtensions
         {
             ArgumentNullException.ThrowIfNull(database);
             ArgumentNullException.ThrowIfNull(options);
-            return Query(database.Current, sql, database.FileTransferRoot, options, cancellationToken);
+            return Query(database.Current, sql, database.FileTransferRoot, options, cancellationToken, database.RemoteFiles);
         }
     }
 
@@ -103,28 +103,37 @@ public static class FileQueryExtensions
     /// <param name="root">Granted local directory.</param>
     /// <param name="options">Whole-file limits.</param>
     /// <param name="token">Query cancellation.</param>
+    /// <param name="remote">Optional database-level remote access grant.</param>
     /// <returns>Replayable result.</returns>
     /// <exception cref="UnauthorizedAccessException">No grant is configured.</exception>
-    private static IAsyncEnumerable<Row> Query(DatabaseSnapshot snapshot, string sql, string? root, FileQueryOptions options, CancellationToken token)
+    private static IAsyncEnumerable<Row> Query(DatabaseSnapshot snapshot, string sql, string? root, FileQueryOptions options, CancellationToken token, ISqlRemoteFileAccess? remote = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sql);
-        var files = SqlFileAccess.Grant(string.IsNullOrWhiteSpace(root) ? null : root) ?? throw new UnauthorizedAccessException("File queries require a file transfer root.");
-        return Execute(snapshot, sql, files, options, token);
+        var files = SqlFileAccess.Grant(string.IsNullOrWhiteSpace(root) ? null : root);
+        remote = options.RemoteFiles ?? remote;
+        if (files is null && remote is null)
+        {
+            throw new UnauthorizedAccessException("File queries require a file transfer root.");
+        }
+
+        return Execute(snapshot, sql, files, options, remote, token);
     }
 
     /// <summary>Discovers the statement's file sources without registering them in the catalog.</summary>
     /// <param name="snapshot">Bound catalog.</param>
     /// <param name="sql">Query text.</param>
-    /// <param name="files">Captured grant.</param>
+    /// <param name="files">Captured local grant, when configured.</param>
     /// <param name="options">Whole-file limits.</param>
+    /// <param name="remote">Captured remote access grant.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Projected rows.</returns>
     /// <exception cref="FormatException">No file reader appears in the query.</exception>
     private static async IAsyncEnumerable<Row> Execute(
         DatabaseSnapshot snapshot,
         string sql,
-        SqlFileAccess files,
+        SqlFileAccess? files,
         FileQueryOptions options,
+        ISqlRemoteFileAccess? remote,
         [EnumeratorCancellation] CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -149,7 +158,11 @@ public static class FileQueryExtensions
                 : string.Empty;
             var partitions = call.Options.HivePartitioning ? SqlPartitionFilter.Create(snapshot.BindNames(statement), name) : null;
             var stored = call.Options.StoreRejects ? rejects ??= snapshot.Session.Rejects.BeginQuery() : null;
-            var scan = new SqlFileScan(files, call.Function, call.Options, options, predicate, partitions) { Rejects = stored };
+            var scan = new SqlFileScan(files, call.Function, call.Options, options, predicate, partitions, remote)
+            {
+                Rejects = stored,
+                Encryption = snapshot.Session.ParquetReadEncryption(call.Options.EncryptionConfig),
+            };
             sources.Add(name, await scan.BindAsync(token).ConfigureAwait(false));
         }
 

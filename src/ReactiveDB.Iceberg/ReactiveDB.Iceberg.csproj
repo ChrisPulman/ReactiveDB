@@ -5,6 +5,8 @@
     <Description>Apache Iceberg snapshot, manifest and mixed Parquet, Avro and ORC row reader.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../ReactiveDB.DeltaLake/RawDeletionBitmap.cs" Link="RawDeletionBitmap.cs" />
+    <Compile Include="../ReactiveDB.DeltaLake/RawDeletionCursor.cs" Link="RawDeletionCursor.cs" />
     <InternalsVisibleTo Include="ReactiveDB.Tests" />
     <ProjectReference Include="../ReactiveDB/ReactiveDB.csproj" />
     <ProjectReference Include="../ReactiveDB.Avro/ReactiveDB.Avro.csproj" />

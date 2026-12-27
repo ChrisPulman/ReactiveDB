@@ -56,24 +56,33 @@ internal sealed class DatabaseWriteRetry
         deadline.CancelAfter(options.Timeout);
         var token = deadline.Token;
         var retry = new DatabaseWriteRetry(database, write);
-        while (true)
+        try
         {
-            token.ThrowIfCancellationRequested();
-            var version = await execute(retry, token).ConfigureAwait(false);
-            if (!retry.Conflicted)
+            while (true)
             {
-                return version;
-            }
+                token.ThrowIfCancellationRequested();
+                var version = await execute(retry, token).ConfigureAwait(false);
+                if (!retry.Conflicted)
+                {
+                    return version;
+                }
 
-            if (retry._attempt.Number == options.MaximumAttempts)
-            {
-                throw new DatabaseWriteConflictException(retry._attempt, version);
-            }
+                if (retry._attempt.Number == options.MaximumAttempts)
+                {
+                    throw new DatabaseWriteConflictException(retry._attempt, version);
+                }
 
-            if (options.Delay > TimeSpan.Zero)
-            {
-                await Task.Delay(options.Delay, token).ConfigureAwait(false);
+                if (options.Delay > TimeSpan.Zero)
+                {
+                    await Task.Delay(options.Delay, token).ConfigureAwait(false);
+                }
             }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && token.IsCancellationRequested)
+        {
+            var current = database is DatabaseFile file ? file.Current : ((Database)database).Current;
+            current.RandomState.ActiveLog?.TimedOut(new(), SqlDiagnosticLog.TransactionComponent);
+            throw;
         }
     }
 

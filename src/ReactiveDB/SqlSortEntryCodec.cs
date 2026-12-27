@@ -2,6 +2,9 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.ObjectModel;
+using System.Numerics;
+
 namespace ReactiveDB;
 
 /// <summary>Bounded, transient serialization for external sort rows; never deserializes CLR object graphs.</summary>
@@ -105,6 +108,12 @@ internal static class SqlSortEntryCodec
 
     /// <summary>Catalog enumeration tag.</summary>
     private const byte EnumTag = 32;
+
+    /// <summary>Unbounded integer tag.</summary>
+    private const byte BigIntegerTag = 33;
+
+    /// <summary>Tag for an immutable list value.</summary>
+    private const byte ListTag = 34;
 
     /// <summary>Width of a GUID.</summary>
     private const int GuidWidth = 16;
@@ -427,6 +436,14 @@ internal static class SqlSortEntryCodec
                 return true;
             }
 
+            case BigInteger item:
+            {
+                writer.Write(BigIntegerTag);
+                writer.Write(item.GetByteCount());
+                writer.Write(item.ToByteArray());
+                return true;
+            }
+
             default:
             {
                 return false;
@@ -560,6 +577,14 @@ internal static class SqlSortEntryCodec
                 return true;
             }
 
+            case ReadOnlyCollection<object?> item:
+            {
+                writer.Write(ListTag);
+                object?[] items = [.. item];
+                WriteValue(writer, items, depth);
+                return true;
+            }
+
             case SqlRecord item:
             {
                 writer.Write(RecordTag);
@@ -639,6 +664,7 @@ internal static class SqlSortEntryCodec
             BlobTag => new Blob(ReadBytes(reader, ReadCount(reader))),
             BytesTag => ReadBytes(reader, ReadCount(reader)),
             ArrayTag => ReadArray(reader, depth),
+            ListTag => ReadList(reader, depth),
             RecordTag => ReadRecord(reader, depth),
             DictionaryTag => ReadDictionary(reader, depth),
             Int128Tag => (Int128)ReadInteger(reader),
@@ -649,6 +675,7 @@ internal static class SqlSortEntryCodec
             CharacterTag => (char)reader.ReadUInt16(),
             CompositeKeyTag => ReadCompositeKey(reader, depth),
             EnumTag => ReadEnum(reader),
+            BigIntegerTag => new BigInteger(ReadBytes(reader, ReadCount(reader))),
             _ => throw new InvalidDataException("sort: unknown spill value tag."),
         };
     }
@@ -729,6 +756,14 @@ internal static class SqlSortEntryCodec
         return values;
     }
 
+    /// <summary>Recreates an immutable list value.</summary>
+    /// <param name="reader">Source.</param>
+    /// <param name="depth">Current nesting depth.</param>
+    /// <returns>Restored list.</returns>
+    /// <exception cref="InvalidDataException">The list items are invalid.</exception>
+    private static ReadOnlyCollection<object?> ReadList(BinaryReader reader, int depth) =>
+        ReadValue(reader, depth) is object?[] items ? Array.AsReadOnly(items) : throw new InvalidDataException("sort: invalid list value.");
+
     /// <summary>Reads a table row and preserves its identity.</summary>
     /// <param name="reader">Source.</param>
     /// <param name="depth">Current nesting depth.</param>
@@ -778,6 +813,36 @@ internal static class SqlSortEntryCodec
         return new(ReadBytes(reader, bytes), length);
     }
 
+    /// <summary>Measures consecutive entries with one writer.</summary>
+    internal sealed class Meter : IDisposable
+    {
+        /// <summary>Discards encoded bytes.</summary>
+        private readonly CountingStream _stream = new();
+
+        /// <summary>Encodes into the counting stream.</summary>
+        private readonly BinaryWriter _writer;
+
+        /// <summary>Initializes a new instance of the <see cref="Meter"/> class.</summary>
+        internal Meter() => _writer = new(_stream);
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            _writer.Dispose();
+            _stream.Dispose();
+        }
+
+        /// <summary>Measures the exact wire length of one entry.</summary>
+        /// <param name="entry">Sort row.</param>
+        /// <returns>Encoded length.</returns>
+        internal int Measure(SqlSortEntry entry)
+        {
+            _stream.Reset();
+            WriteEntry(_writer, entry);
+            return checked((int)_stream.Length);
+        }
+    }
+
     /// <summary>Counts writes without retaining any encoded data.</summary>
     private sealed class CountingStream : MemoryStream
     {
@@ -795,5 +860,9 @@ internal static class SqlSortEntryCodec
 
         /// <inheritdoc/>
         public override void WriteByte(byte value) => _length = checked(_length + 1);
+
+        /// <summary>Starts another measurement.</summary>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal void Reset() => _length = 0;
     }
 }

@@ -40,6 +40,46 @@ public sealed class HttpObjectLoopbackTests
         await ExchangeAsync(listener, address, timeout);
     }
 
+    /// <summary>Reads SQL text through the public HTTP grant and its real transport.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task PublicSqlGrantReadsLoopbackResponseAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(TimeoutSeconds));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        var address = new Uri(string.Create(CultureInfo.InvariantCulture, $"http://127.0.0.1:{port}/object?token=private"));
+        await ExchangeSqlAsync(listener, address, timeout);
+    }
+
+    /// <summary>Completes the client and server work before releasing the listener.</summary>
+    /// <param name="listener">Started listener.</param>
+    /// <param name="address">Loopback endpoint.</param>
+    /// <param name="timeout">Operation deadline.</param>
+    /// <returns>Test completion.</returns>
+    private static async Task ExchangeSqlAsync(TcpListener listener, Uri address, CancellationTokenSource timeout)
+    {
+        using var access = new HttpSqlFileAccess((method, uri) => method == HttpMethod.Get && uri == address, MaximumBytes);
+        var database = new Database();
+        var options = new FileQueryOptions(BodyLength) { RemoteFiles = access };
+        var server = RespondAsync(listener, timeout.Token);
+        try
+        {
+            var rows = await database.QueryFilesSqlAsync($"SELECT * FROM read_text('{address}')", options, timeout.Token).ToArrayAsync();
+            await Assert.That((await server).StartsWith("GET /object?token=private HTTP/1.1\r\n", StringComparison.Ordinal)).IsTrue();
+            await Assert.That(rows.Length).IsEqualTo(1);
+            await Assert.That(rows[0]["filename"] as string).IsEqualTo("remote");
+            await Assert.That(rows[0]["content"] as string).IsEqualTo("hello");
+            await Assert.That(rows[0]["last_modified"]).IsNull();
+        }
+        finally
+        {
+            await timeout.CancelAsync();
+            _ = await server;
+        }
+    }
+
     /// <summary>Completes both sides of the loopback exchange before releasing resources.</summary>
     /// <param name="listener">Started listener.</param>
     /// <param name="address">Loopback endpoint.</param>

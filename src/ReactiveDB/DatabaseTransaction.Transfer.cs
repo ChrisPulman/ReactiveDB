@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Text.RegularExpressions;
+
 namespace ReactiveDB;
 
 /// <summary>Runs SQL COPY, EXPORT DATABASE and IMPORT DATABASE against the staged catalog.</summary>
@@ -10,8 +12,17 @@ public sealed partial class DatabaseTransaction
     /// <summary>Option list capture.</summary>
     private const string OptionsGroup = "options";
 
+    /// <summary>Transfer direction capture.</summary>
+    private const string DirectionGroup = "direction";
+
+    /// <summary>Transfer table capture.</summary>
+    private const string TableGroup = "table";
+
     /// <summary>Gets the host-granted file root, or null when SQL file access is disabled.</summary>
     internal SqlFileAccess? Files { get; init; }
+
+    /// <summary>Gets the host grant for remote object transfers.</summary>
+    internal ISqlRemoteFileAccess? RemoteFiles { get; init; }
 
     /// <summary>Gets writable columns for logical data transfer.</summary>
     /// <param name="table">Table whose generated values are recomputed on import.</param>
@@ -25,6 +36,28 @@ public sealed partial class DatabaseTransaction
             : columns;
     }
 
+    /// <summary>Labels a transfer source with its written names.</summary>
+    /// <param name="source">Bound query.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>The same query when no name is encoded.</returns>
+    private static SqlResult Written(SqlResult source, CancellationToken token)
+    {
+        if (source.Rows is SqlDeferred pending)
+        {
+            return pending.Then(resolved => Written(resolved, token));
+        }
+
+        var names = SqlQuotedNames.Decode(source.Names);
+        return ReferenceEquals(names, source.Names) ? source : source with { Names = names, Rows = SqlSet.Remap(source.Rows, names, source.Names, token) };
+    }
+
+    /// <summary>Gets the query for a table or parenthesized COPY TO statement.</summary>
+    /// <param name="groups">Parsed SQL fields.</param>
+    /// <param name="columns">Optional projection.</param>
+    /// <returns>The source SQL.</returns>
+    private static string CopyQuery(GroupCollection groups, string[]? columns) =>
+        groups["query"].Success ? groups["query"].Value : $"SELECT {(columns is null ? "*" : string.Join(", ", columns))} FROM {groups[TableGroup].Value}";
+
     /// <summary>Dispatches a transfer statement after checking the host grant.</summary>
     /// <param name="sql">Normalized statement.</param>
     /// <param name="token">Statement cancellation.</param>
@@ -33,37 +66,102 @@ public sealed partial class DatabaseTransaction
     private async ValueTask<long> TransferAsync(string sql, CancellationToken token)
     {
         using var typeScope = SqlNamedType.Enter(_definitions);
-        if (Files is not { } files)
+        if (Files is null && RemoteFiles is null)
         {
             throw SqlInterchangeRejection.Statement(sql);
         }
 
         var groups = SqlTransfer.Parse(sql);
         var columns = groups["columns"].Success ? groups["columns"].Value.Split(',', StringSplitOptions.TrimEntries) : null;
-        if (groups["direction"].ValueSpan.Equals("FROM", StringComparison.OrdinalIgnoreCase))
+        if (RemoteFiles is { } remote && groups[DirectionGroup].Success)
+        {
+            var locations = SqlTransfer.PathsOf(groups);
+            if (Array.Exists(locations, SqlFileAccess.IsRemote))
+            {
+                return await TransferRemoteAsync(groups, columns, locations, remote, token).ConfigureAwait(false);
+            }
+        }
+
+        var files = Files ?? throw SqlInterchangeRejection.Statement(sql);
+        return await TransferLocalAsync(groups, columns, files, token).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs a transfer over the granted local directory.</summary>
+    /// <param name="groups">Parsed SQL fields.</param>
+    /// <param name="columns">Optional projection or target columns.</param>
+    /// <param name="files">Local file grant.</param>
+    /// <param name="token">Transfer cancellation.</param>
+    /// <returns>Rows transferred.</returns>
+    private async ValueTask<long> TransferLocalAsync(GroupCollection groups, string[]? columns, SqlFileAccess files, CancellationToken token)
+    {
+        if (groups[DirectionGroup].ValueSpan.Equals("FROM", StringComparison.OrdinalIgnoreCase))
         {
             var paths = files.ResolveInputs(SqlTransfer.PathsOf(groups), token);
-            return await CopyFromAsync(groups["table"].Value, columns, paths, SqlTransferOptions.ParseInputs(groups[OptionsGroup].Value, paths), token).ConfigureAwait(false);
+            var inputs = SqlTransferOptions.ParseInputs(SqlQuotedNames.Restore(groups[OptionsGroup].Value), paths);
+            inputs.BindEncryption(Basis.Session, true);
+            return await CopyFromAsync(groups[TableGroup].Value, columns, paths, inputs, token).ConfigureAwait(false);
         }
 
         var text = SqlTransfer.PathOf(groups);
         var path = files.Resolve(text);
         if (groups["export"].Success)
         {
-            return await ExportAsync(path, SqlTransferOptions.Parse(groups[OptionsGroup].Value, null, SqlTransferOptions.Export), token).ConfigureAwait(false);
+            return await ExportAsync(path, SqlTransferOptions.Parse(SqlQuotedNames.Restore(groups[OptionsGroup].Value), null, SqlTransferOptions.Export), token).ConfigureAwait(false);
         }
 
-        if (!groups["direction"].Success)
+        if (!groups[DirectionGroup].Success)
         {
             return await ImportAsync(path, token).ConfigureAwait(false);
         }
 
-        var options = SqlTransferOptions.Parse(groups[OptionsGroup].Value, text, SqlTransferOptions.CopyTo);
-        var query = groups["query"].Success ? groups["query"].Value : $"SELECT {(columns is null ? "*" : string.Join(", ", columns))} FROM {groups["table"].Value}";
-        var source = BindSql(query, token);
+        var options = SqlTransferOptions.Parse(SqlQuotedNames.Restore(groups[OptionsGroup].Value), text, SqlTransferOptions.CopyTo);
+        options.BindEncryption(Basis.Session, false);
+        var source = Written(BindSql(CopyQuery(groups, columns), token), token);
         return options.Append || options.PartitionBy.Length != 0
             ? await SqlTransferFiles.WriteDirectoryAsync(source, files, path, options, token).ConfigureAwait(false)
             : await SqlTransferFiles.WriteAsync(source, path, options, token).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs a transfer involving one explicitly granted remote object.</summary>
+    /// <param name="groups">Parsed SQL fields.</param>
+    /// <param name="columns">Optional projection or target columns.</param>
+    /// <param name="locations">SQL locations.</param>
+    /// <param name="remote">Host registration.</param>
+    /// <param name="token">Transfer cancellation.</param>
+    /// <returns>Rows transferred.</returns>
+    /// <exception cref="NotSupportedException">The requested operation has no remote publication contract.</exception>
+    /// <exception cref="UnauthorizedAccessException">Remote publication lacks a local staging grant.</exception>
+    private async ValueTask<long> TransferRemoteAsync(
+        GroupCollection groups,
+        string[]? columns,
+        string[] locations,
+        ISqlRemoteFileAccess remote,
+        CancellationToken token)
+    {
+        if (locations.Length != 1)
+        {
+            throw new NotSupportedException("Remote COPY accepts one object per statement.");
+        }
+
+        var location = locations[0];
+        var path = SqlRemoteLocation.FormatHint(location);
+        var settings = SqlQuotedNames.Restore(groups[OptionsGroup].Value);
+        if (groups[DirectionGroup].ValueSpan.Equals("FROM", StringComparison.OrdinalIgnoreCase))
+        {
+            var input = SqlTransferOptions.Parse(settings, path, SqlTransferOptions.CopyFrom);
+            input.BindEncryption(Basis.Session, true);
+            return await CopyFromAsync(groups[TableGroup].Value, columns, locations, input, token, remote).ConfigureAwait(false);
+        }
+
+        var options = SqlTransferOptions.Parse(settings, path, SqlTransferOptions.CopyTo);
+        options.BindEncryption(Basis.Session, false);
+        if (options.Overwrite || options.Append || options.PartitionBy.Length != 0)
+        {
+            throw new NotSupportedException("Remote COPY TO is create-only. OVERWRITE, APPEND and PARTITION_BY require local output.");
+        }
+
+        var files = Files ?? throw new UnauthorizedAccessException("Remote COPY TO requires a local file transfer root for staging.");
+        return await SqlTransferFiles.WriteRemoteAsync(Written(BindSql(CopyQuery(groups, columns), token), token), files, remote, location, options, token).ConfigureAwait(false);
     }
 
     /// <summary>Loads all sources through the INSERT path so defaults, constraints and statement atomicity apply.</summary>
@@ -72,15 +170,20 @@ public sealed partial class DatabaseTransaction
     /// <param name="paths">Ordered local inputs.</param>
     /// <param name="options">Format options.</param>
     /// <param name="token">Statement cancellation.</param>
+    /// <param name="remote">Remote grant, or null for local inputs.</param>
     /// <returns>Rows inserted.</returns>
     /// <exception cref="FormatException">The target is not an SQL table, or a value cannot be converted.</exception>
-    private async ValueTask<long> CopyFromAsync(string name, string[]? columns, string[] paths, SqlTransferOptions options, CancellationToken token)
+    private async ValueTask<long> CopyFromAsync(string name, string[]? columns, string[] paths, SqlTransferOptions options, CancellationToken token, ISqlRemoteFileAccess? remote = null)
     {
         using var typeScope = SqlNamedType.Enter(_definitions);
         var table = Resolve(name) as SqlTable ?? throw new FormatException("COPY FROM requires an SQL table.");
         var targets = columns ?? TransferColumns(table);
         var command = SqlCommand.Parse($"INSERT INTO {name} ({string.Join(", ", targets)}) SELECT * FROM copy_input", false);
-        var input = new SqlWriteInput(new(targets, SqlTransferFiles.ReadAsync(Files!, paths, targets, table.Layout.Columns, options, token)), options, paths.Length > 1);
+        var written = SqlQuotedNames.Decode(targets);
+        var rows = remote is null
+            ? SqlTransferFiles.ReadAsync(Files!, paths, written, table.Layout.Columns, options, token)
+            : SqlTransferFiles.ReadRemoteAsync(remote, paths[0], written, table.Layout.Columns, options, token);
+        var input = new SqlWriteInput(new(targets, ReferenceEquals(written, targets) ? rows : SqlSet.Remap(rows, targets, written, token)), options, paths.Length > 1);
         return await Writable(name).ExecuteAsync(command, new(this, null, input), null, token).ConfigureAwait(false);
     }
 
@@ -98,9 +201,10 @@ public sealed partial class DatabaseTransaction
             throw new IOException("The export directory already exists.");
         }
 
-        var plan = SqlExportPlan.Create(_originals.SetItems(_writes), Relations, Sequences, _definitions.Types, definition => BindSql(definition, token).Names, options.Format);
+        var plan = SqlExportPlan.Create(_originals.SetItems(_writes), Relations, Sequences, _definitions, definition => BindSql(definition, token).Names, options.Format);
         var staging = $"{directory}.{Guid.NewGuid():N}.tmp";
         _ = Directory.CreateDirectory(staging);
+        Exception? failure = null;
         try
         {
             var total = 0L;
@@ -109,20 +213,21 @@ public sealed partial class DatabaseTransaction
                 var file = Path.Combine(staging, table + SqlTransferOptions.Extension(options.Format));
                 var source = (SqlTable)Resolve(table);
                 var selection = source.Layout.HasGenerated ? string.Join(", ", TransferColumns(source)) : "*";
-                total += await SqlTransferFiles.WriteAsync(BindSql($"SELECT {selection} FROM {table}", token), file, options, token).ConfigureAwait(false);
+                total += await SqlTransferFiles.WriteAsync(Written(BindSql($"SELECT {selection} FROM {table}", token), token), file, options, token).ConfigureAwait(false);
             }
 
             await plan.WriteAsync(staging, token).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            Directory.Move(staging, directory);
+            FileReplacement.MoveDirectory(staging, directory, token);
             return total;
+        }
+        catch (Exception error)
+        {
+            failure = error;
+            throw;
         }
         finally
         {
-            if (Directory.Exists(staging))
-            {
-                Directory.Delete(staging, true);
-            }
+            FileReplacement.DeleteStagedDirectory(staging, failure);
         }
     }
 

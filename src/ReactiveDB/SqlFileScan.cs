@@ -13,14 +13,22 @@ namespace ReactiveDB;
 /// <param name="limits">Host-controlled materialization limits.</param>
 /// <param name="predicate">Normalized query for optional physical row-group elimination.</param>
 /// <param name="partitions">Filter for skipping files by their partition values.</param>
+/// <param name="remote">Host registration for remote reads.</param>
 internal sealed class SqlFileScan(
-    SqlFileAccess files,
+    SqlFileAccess? files,
     string function,
     SqlFileOptions options,
     FileQueryOptions limits,
     string predicate = "",
-    SqlPartitionFilter? partitions = null)
+    SqlPartitionFilter? partitions = null,
+    ISqlRemoteFileAccess? remote = null)
 {
+    /// <summary>Parquet reader name.</summary>
+    private const string ReadParquet = "read_parquet";
+
+    /// <summary>Parquet scan alias.</summary>
+    private const string ParquetScan = "parquet_scan";
+
     /// <summary>Text output declaration.</summary>
     private const string TextType = "VARCHAR";
 
@@ -30,12 +38,18 @@ internal sealed class SqlFileScan(
     /// <summary>Whether each line of a JSON input holds one record.</summary>
     private readonly bool _isLineDelimited = function.StartsWith("read_ndjson", StringComparison.Ordinal);
 
+    /// <summary>One version shared by remote schema discovery and row reads.</summary>
+    private ISqlRemoteFile? _remoteFile;
+
     /// <summary>Gets the recorder for rejected records, or null when the query does not store them.</summary>
     internal SqlRejectQuery? Rejects { get; init; }
 
+    /// <summary>Gets the host encryption capability captured during binding.</summary>
+    internal ParquetEncryptionReadOptions? Encryption { get; init; }
+
     /// <summary>Gets a value indicating whether text compression is invalid for this reader.</summary>
     private bool InvalidCompression =>
-        (options.Compression is not null || options.MaxDecodedBytes.HasValue) && function is "glob" or "read_parquet" or "parquet_scan";
+        (options.Compression is not null || options.MaxDecodedBytes.HasValue) && function is "glob" or ReadParquet or ParquetScan;
 
     /// <summary>Gets a value indicating whether an option that only CSV readers know was supplied to another reader.</summary>
     private bool InvalidCsvOptions => options.HasCsvOptions && function is not ("read_csv" or "read_csv_auto");
@@ -44,14 +58,27 @@ internal sealed class SqlFileScan(
     private bool InvalidSampleSize =>
         options.HasSampleSize && function is not ("read_csv" or "read_csv_auto" or "read_json" or "read_json_auto" or "read_ndjson" or "read_ndjson_auto");
 
+    /// <summary>Gets whether the source requires an explicit managed decoder.</summary>
+    private bool IsManaged => function is "read_xlsx" or "read_avro" or "read_orc" or "iceberg_scan" or "delta_scan";
+
     /// <summary>Resolves, samples and unifies files without retaining open handles.</summary>
     /// <param name="token">Query cancellation.</param>
     /// <returns>A replayable table source.</returns>
     /// <exception cref="FormatException">A reader option does not apply to this source.</exception>
     internal async ValueTask<SqlFileData> BindAsync(CancellationToken token)
     {
+        if (options.EncryptionConfig is not null && function is not (ReadParquet or ParquetScan))
+        {
+            throw new FormatException("ENCRYPTION_CONFIG applies only to Parquet readers.");
+        }
+
+        if (IsManaged)
+        {
+            return await BindManagedAsync(token).ConfigureAwait(false);
+        }
+
         ValidateOptions();
-        var paths = SqlFilePatterns.Resolve(files, options.Paths, token);
+        var paths = await ResolvePathsAsync(token).ConfigureAwait(false);
         if (function == "glob")
         {
             return new(["file"], [TextType], ListFiles(paths).ToAsyncEnumerable());
@@ -85,6 +112,37 @@ internal sealed class SqlFileScan(
         {
             throw new FormatException($"No CSV input has the column '{name}'.");
         }
+    }
+
+    /// <summary>Binds a decoder only after explicit host registration.</summary>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>The managed table.</returns>
+    /// <exception cref="NotSupportedException">Registration or options are unsupported.</exception>
+    /// <exception cref="FormatException">The decoder returned an invalid schema.</exception>
+    /// <exception cref="OperationCanceledException">The query was cancelled.</exception>
+    /// <exception cref="UnauthorizedAccessException">The host has not granted local file access.</exception>
+    private async ValueTask<SqlFileData> BindManagedAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!limits.Readers.TryGetValue(function, out var reader))
+        {
+            throw new NotSupportedException($"InterchangeUnsupported: {function} requires explicit managed reader registration.");
+        }
+
+        if (options.HasNamedOptions)
+        {
+            throw new NotSupportedException($"InterchangeUnsupported: {function} accepts only one literal input path; reader options are unsupported.");
+        }
+
+        if (options.Paths.Length != 1)
+        {
+            throw new NotSupportedException($"InterchangeUnsupported: {function} requires one input path.");
+        }
+
+        var grant = files ?? throw new UnauthorizedAccessException("Managed file queries require a file transfer root.");
+        var table = await reader(new(grant, options.Paths[0]), token).ConfigureAwait(false);
+        SqlManagedRecords.ValidateLayout(table.Names, table.Types);
+        return new(table.Names, table.Types, table.Rows);
     }
 
     /// <summary>Rejects settings incompatible with the selected reader.</summary>
@@ -261,6 +319,29 @@ internal sealed class SqlFileScan(
         return fields;
     }
 
+    /// <summary>Resolves either local inputs or one pinned remote file.</summary>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>Local paths or a remote format hint without the query credentials.</returns>
+    /// <exception cref="UnauthorizedAccessException">Local inputs require a root grant.</exception>
+    /// <exception cref="NotSupportedException">The remote call names an unsupported operation.</exception>
+    private async ValueTask<string[]> ResolvePathsAsync(CancellationToken token)
+    {
+        if (remote is null || !Array.Exists(options.Paths, SqlFileAccess.IsRemote))
+        {
+            var grant = files ?? throw new UnauthorizedAccessException("Local file queries require a file transfer root.");
+            return SqlFilePatterns.Resolve(grant, options.Paths, token);
+        }
+
+        if (options.Paths.Length != 1 || function == "glob" || options.HivePartitioning)
+        {
+            throw new NotSupportedException("Remote SQL readers require one object per call. GLOB and Hive partition discovery require local files.");
+        }
+
+        var address = options.Paths[0];
+        _remoteFile = await remote.OpenAsync(address, token).ConfigureAwait(false);
+        return [SqlRemoteLocation.FormatHint(address)];
+    }
+
     /// <summary>Uses the fixed JSON value layout or discovers a structured file layout.</summary>
     /// <param name="path">Resolved input path.</param>
     /// <param name="token">Query cancellation.</param>
@@ -281,7 +362,7 @@ internal sealed class SqlFileScan(
     /// <param name="path">Validated full path.</param>
     /// <returns>Portable local file name.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private string Relative(string path) => Path.GetRelativePath(files.Root, path).Replace(Path.DirectorySeparatorChar, '/');
+    private string Relative(string path) => _remoteFile is null ? Path.GetRelativePath(files!.Root, path).Replace(Path.DirectorySeparatorChar, '/') : "remote";
 
     /// <summary>Lists matching files without opening them.</summary>
     /// <param name="paths">Resolved matches.</param>
@@ -297,15 +378,21 @@ internal sealed class SqlFileScan(
     /// <summary>Revalidates the grant on every open. A program that has the file open for writing, such as a spreadsheet, does not prevent reading.</summary>
     /// <param name="path">Canonical file name.</param>
     /// <returns>Read-only sequential stream.</returns>
-    private FileStream Open(string path) =>
-        new(files.ResolveLocal(path), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+    private Stream Open(string path) =>
+        _remoteFile?.OpenRead() ?? new FileStream(
+            files!.ResolveLocal(path),
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            BufferSize,
+            FileOptions.Asynchronous | FileOptions.SequentialScan);
 
     /// <summary>Opens an optional outer decoder for a text file.</summary>
     /// <param name="stream">Granted source.</param>
     /// <param name="path">Expanded name.</param>
     /// <returns>Owned decoder or null for raw input.</returns>
-    private Stream? OpenDecoder(FileStream stream, string path) =>
-        function is "read_parquet" or "parquet_scan"
+    private Stream? OpenDecoder(Stream stream, string path) =>
+        function is ReadParquet or ParquetScan
             ? null
             : SqlTextCompression.Decode(stream, path, SqlTextCompression.Parse(options.Compression), options.MaxDecodedBytes ?? SqlTransferOptions.DefaultDecodedBytes);
 
@@ -327,7 +414,7 @@ internal sealed class SqlFileScan(
             schemaOnly ? null : limits.CsvRejected,
             schemaOnly ? null : Relative(path),
             schemaOnly ? null : Rejects),
-        "read_parquet" or "parquet_scan" => SqlFileParquet.ReadAsync(stream, token, sql, limits.ParquetScan),
+        ReadParquet or ParquetScan => SqlFileParquet.ReadAsync(stream, token, sql, limits.ParquetScan, Encryption),
         "read_json_objects" or "read_ndjson_objects" => ValueTask.FromResult(SqlFileObjects.Read(stream, _isLineDelimited, token)),
         _ when schemaOnly && options.HasSampleSize => SqlFileJson.DiscoverAsync(stream, options.SampleSize, _isLineDelimited, token),
         _ => SqlFileJson.ReadAsync(stream, token, schemaOnly, _isLineDelimited),

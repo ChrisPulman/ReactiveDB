@@ -12,6 +12,12 @@ internal static class DeltaReaderProtocol
     /// <summary>Reader without table features.</summary>
     private const int LegacyReaderVersion = 1;
 
+    /// <summary>Reader version that adds column mapping.</summary>
+    private const int MappingReaderVersion = 2;
+
+    /// <summary>First writer version that adds column mapping.</summary>
+    private const int MappingWriterVersion = 5;
+
     /// <summary>Version supporting reader features.</summary>
     private const int FeatureReaderVersion = 3;
 
@@ -21,12 +27,27 @@ internal static class DeltaReaderProtocol
     /// <summary>Timestamp without a time zone feature name.</summary>
     private const string TimestampNtzFeature = "timestampNtz";
 
-    /// <summary>Validates a protocol action and determines timestamp without timezone support.</summary>
+    /// <summary>Logical column names feature name.</summary>
+    private const string ColumnMappingFeature = "columnMapping";
+
+    /// <summary>Row level deletes feature name.</summary>
+    private const string DeletionVectorsFeature = "deletionVectors";
+
+    /// <summary>Checkpoints with sidecar files feature name.</summary>
+    private const string V2CheckpointFeature = "v2Checkpoint";
+
+    /// <summary>VACUUM protocol check feature, which has no effect on reads.</summary>
+    private const string VacuumProtocolCheckFeature = "vacuumProtocolCheck";
+
+    /// <summary>Every reader feature applied by this reader.</summary>
+    private static readonly string[] SupportedFeatures = [TimestampNtzFeature, ColumnMappingFeature, DeletionVectorsFeature, V2CheckpointFeature, VacuumProtocolCheckFeature];
+
+    /// <summary>Validates a protocol action and determines the enabled reader features.</summary>
     /// <param name="value">The protocol action object.</param>
-    /// <returns>Whether the protocol enables timestampNtz.</returns>
+    /// <returns>The enabled reader features.</returns>
     /// <exception cref="FormatException">Protocol values or feature lists are malformed.</exception>
     /// <exception cref="NotSupportedException">The protocol or reader features are unsupported.</exception>
-    internal static bool Parse(JsonElement value)
+    internal static DeltaProtocol Parse(JsonElement value)
     {
         var reader = ReadVersion(value, "minReaderVersion");
         var writer = ReadVersion(value, "minWriterVersion");
@@ -41,10 +62,10 @@ internal static class DeltaReaderProtocol
 
         var readerFeatures = ReadFeatures(value, "readerFeatures");
         var writerFeatures = ReadFeatures(value, "writerFeatures");
-        if (reader == LegacyReaderVersion)
+        if (reader is LegacyReaderVersion or MappingReaderVersion)
         {
-            ValidateLegacy(writer, readerFeatures, writerFeatures);
-            return false;
+            ValidateLegacy(reader, writer, readerFeatures, writerFeatures);
+            return new(false, reader == MappingReaderVersion, false, false);
         }
 
         if (reader != FeatureReaderVersion || writer != FeatureWriterVersion || readerFeatures is null || writerFeatures is null)
@@ -56,42 +77,62 @@ internal static class DeltaReaderProtocol
     }
 
     /// <summary>Validates the feature declarations for a legacy reader.</summary>
+    /// <param name="reader">Reader version.</param>
     /// <param name="writer">Writer version.</param>
     /// <param name="readerFeatures">Optional reader feature set.</param>
     /// <param name="writerFeatures">Optional writer feature set.</param>
     /// <exception cref="NotSupportedException">The table requires another reader.</exception>
-    private static void ValidateLegacy(int writer, HashSet<string>? readerFeatures, HashSet<string>? writerFeatures)
+    private static void ValidateLegacy(int reader, int writer, HashSet<string>? readerFeatures, HashSet<string>? writerFeatures)
     {
-        if (readerFeatures is not null || writer is < LegacyReaderVersion or > FeatureWriterVersion
-            || (writer == FeatureWriterVersion) != (writerFeatures is not null)
-            || writerFeatures?.Contains(TimestampNtzFeature) == true)
+        var minimum = reader == MappingReaderVersion ? MappingWriterVersion : LegacyReaderVersion;
+        if (readerFeatures is not null || writer < minimum || writer > FeatureWriterVersion || (writer == FeatureWriterVersion) != (writerFeatures is not null))
         {
             throw new NotSupportedException("Invalid legacy Delta feature declarations.");
+        }
+
+        if (writerFeatures is null)
+        {
+            return;
+        }
+
+        foreach (var feature in SupportedFeatures)
+        {
+            var isLegacyMapping = reader == MappingReaderVersion && feature == ColumnMappingFeature;
+            if (writerFeatures.Contains(feature) != isLegacyMapping)
+            {
+                throw new NotSupportedException($"The Delta feature '{feature}' does not match reader version {reader}.");
+            }
         }
     }
 
     /// <summary>Validates reader and writer agreement for supported table features.</summary>
     /// <param name="readerFeatures">Reader feature set.</param>
     /// <param name="writerFeatures">Writer feature set.</param>
-    /// <returns>Whether timestamps without zones are enabled.</returns>
+    /// <returns>The enabled reader features.</returns>
     /// <exception cref="NotSupportedException">The required feature is unknown or inconsistent.</exception>
-    private static bool CheckFeatures(HashSet<string> readerFeatures, HashSet<string> writerFeatures)
+    private static DeltaProtocol CheckFeatures(HashSet<string> readerFeatures, HashSet<string> writerFeatures)
     {
         foreach (var feature in readerFeatures)
         {
-            if (!string.Equals(feature, TimestampNtzFeature, StringComparison.Ordinal))
+            if (Array.IndexOf(SupportedFeatures, feature) < 0)
             {
                 throw new NotSupportedException($"The Delta reader feature '{feature}' is unsupported.");
             }
         }
 
-        var timestampNtz = readerFeatures.Contains(TimestampNtzFeature);
-        if (timestampNtz != writerFeatures.Contains(TimestampNtzFeature))
+        foreach (var feature in SupportedFeatures)
         {
-            throw new NotSupportedException("The timestampNtz feature must be declared for both reader and writer.");
+            if (readerFeatures.Contains(feature) != writerFeatures.Contains(feature))
+            {
+                throw new NotSupportedException($"The {feature} feature must be declared for both reader and writer.");
+            }
         }
 
-        return timestampNtz;
+        return new(
+            readerFeatures.Contains(TimestampNtzFeature),
+            readerFeatures.Contains(ColumnMappingFeature),
+            readerFeatures.Contains(DeletionVectorsFeature),
+            readerFeatures.Contains(V2CheckpointFeature));
     }
 
     /// <summary>Reads an integer protocol version.</summary>

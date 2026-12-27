@@ -130,13 +130,13 @@ public sealed class CatalogFormatGateTests
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments(
-        $"[\"ReactiveDB/Checkpoint8\",1,\"{Identity}\"]",
+        $"[\"ReactiveDB/Checkpoint10\",1,\"{Identity}\"]",
         false,
-        "Trying to read a ReactiveDB checkpoint with format version 8, but this version of ReactiveDB can only read checkpoint versions 1 to 7.")]
+        "Trying to read a ReactiveDB checkpoint with format version 10, but this version of ReactiveDB can only read checkpoint versions 1 to 9.")]
     [Arguments(
-        $"[\"ReactiveDB/WAL7\",1,\"{Parent}\",\"{Identity}\"]",
+        $"[\"ReactiveDB/WAL9\",1,\"{Parent}\",\"{Identity}\"]",
         true,
-        "Trying to read a ReactiveDB journal segment with format version 7, but this version of ReactiveDB can only read journal segment versions 1 to 6.")]
+        "Trying to read a ReactiveDB journal segment with format version 9, but this version of ReactiveDB can only read journal segment versions 1 to 8.")]
     [Arguments("[\"ReactiveDB/Checkpoint1\",1]", false, "Malformed recovery payload.")]
     [Arguments("[\"ReactiveDB/Checkpoint-4\",1]", false, "Malformed recovery payload.")]
     [Arguments("[\"ReactiveDB/WAL\",1]", true, "Malformed recovery payload.")]
@@ -154,10 +154,10 @@ public sealed class CatalogFormatGateTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task FutureCheckpointIsNamedOnOpen() => WithPathAsync(static async path =>
     {
-        var payload = "[\"ReactiveDB/Checkpoint9\",1,\"00000000-0000-0000-0000-000000000001\"]"u8.ToArray();
+        var payload = "[\"ReactiveDB/Checkpoint10\",1,\"00000000-0000-0000-0000-000000000001\"]"u8.ToArray();
         await File.WriteAllBytesAsync(path, [.. SHA256.HashData(payload), .. payload]);
         var error = await Assert.That(async () => { await using var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None); }).Throws<InvalidDataException>();
-        await Assert.That(error!.Message).Contains("format version 9").And.Contains("versions 1 to 7");
+        await Assert.That(error!.Message).Contains("format version 10").And.Contains("versions 1 to 9");
     });
 
     /// <summary>Schema and macro entries are valid only in the gated payload versions.</summary>

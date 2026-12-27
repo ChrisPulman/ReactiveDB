@@ -249,6 +249,7 @@ public sealed partial class DatabaseConnection : ISqlReturningExecutor, IAsyncDi
             {
                 _transaction = null;
                 _state = null;
+                _liveDatabases.Clear();
                 _closing.Dispose();
                 foreach (var database in bindings.Values)
                 {
@@ -284,7 +285,7 @@ public sealed partial class DatabaseConnection : ISqlReturningExecutor, IAsyncDi
                 throw new InvalidOperationException("The catalog alias is already attached.");
             }
 
-            var database = borrowed ?? (path == ":memory:"
+            var database = borrowed ?? LiveAttachment(path!, readOnly) ?? (path == ":memory:"
                 ? new SqlAttachedDatabase(new Database(), readOnly)
                 : new SqlAttachedDatabase(await SqlAttachmentFile.OpenAsync(_grant, path!, readOnly, token).ConfigureAwait(false), readOnly, true));
             _state = new(new(bindings, bindings.Comparer) { [alias] = database }, state.Selection);

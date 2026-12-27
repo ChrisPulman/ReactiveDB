@@ -39,7 +39,7 @@ public static partial class ArrowIpc
 
         var values = delta ? previous! : [];
         CheckDictionaryLength(values.Count, batch.ReadInt64(BatchLengthField));
-        var (_, columns) = ReadBatch(batch, body, [field], null, 0, budget, dictionary: true);
+        var (_, columns) = ReadBatch(batch, body, [field], dictionaries, 0, budget, dictionary: true);
         values.AddRange(columns[0]);
         dictionaries[id] = values;
     }
@@ -61,28 +61,45 @@ public static partial class ArrowIpc
     /// <param name="id">Dictionary identifier.</param>
     /// <returns>Value schema.</returns>
     /// <exception cref="FormatException">Missing or inconsistent dictionary type.</exception>
-    private static ArrowIpcField DictionaryField(ArrowIpcField[] fields, long id)
+    private static ArrowIpcField DictionaryField(ArrowIpcField[] fields, long id) =>
+        FindDictionaryField(fields, id) ?? throw new FormatException("Arrow dictionary identifier is absent from the schema.");
+
+    /// <summary>Finds dictionary fields among descendants without requiring a match.</summary>
+    /// <param name="fields">Fields to inspect.</param>
+    /// <param name="id">Dictionary identifier.</param>
+    /// <returns>The normalized matching value field, if present.</returns>
+    private static ArrowIpcField? FindDictionaryField(ArrowIpcField[] fields, long id)
     {
         ArrowIpcField? match = null;
         foreach (var field in fields)
         {
-            if (field.DictionaryId != id)
+            if (field.DictionaryId == id)
             {
-                continue;
+                MergeDictionaryField(ref match, field);
             }
 
-            if (match is { } other && !(field.ByteWidth, field.Signed, field.Floating, field.TemporalKind, field.Unit, field.TimeZone,
-                field.LargeOffsets, field.FixedBinaryWidth, field.DecimalType, field.IntervalUnit, field.IsNullType, field.IsView)
-                .Equals((other.ByteWidth, other.Signed, other.Floating, other.TemporalKind, other.Unit, other.TimeZone,
-                other.LargeOffsets, other.FixedBinaryWidth, other.DecimalType, other.IntervalUnit, other.IsNullType, other.IsView)))
+            if (field.Nested is { } layout && FindDictionaryField(layout.Children, id) is { } child)
             {
-                throw new FormatException("Shared Arrow dictionary fields have incompatible value types.");
+                MergeDictionaryField(ref match, child);
             }
-
-            match = field with { DictionaryId = null, Nullable = true };
         }
 
-        return match ?? throw new FormatException("Arrow dictionary identifier is absent from the schema.");
+        return match;
+    }
+
+    /// <summary>Validates shared logical types independently of root names and index types.</summary>
+    /// <param name="match">The matching value field.</param>
+    /// <param name="field">The next matching field.</param>
+    /// <exception cref="FormatException">Shared value types differ.</exception>
+    private static void MergeDictionaryField(ref ArrowIpcField? match, in ArrowIpcField field)
+    {
+        var value = field with { Name = string.Empty, DictionaryId = null, Nullable = true, IndexWidth = 0, IndexSigned = false };
+        if (match is { } other && value != other)
+        {
+            throw new FormatException("Shared Arrow dictionary fields have incompatible value types.");
+        }
+
+        match = value;
     }
 
     /// <summary>Resolves each valid index without boxing it.</summary>
@@ -90,11 +107,19 @@ public static partial class ArrowIpc
     /// <param name="data">Integer buffer.</param>
     /// <param name="rows">Row count.</param>
     /// <param name="field">Index schema.</param>
-    /// <param name="values">Current dictionary values.</param>
+    /// <param name="context">Current dictionaries and whether to defer child index resolution.</param>
     /// <param name="ordinal">Zero-based record batch number.</param>
+    /// <param name="remaining">Remaining mutable value expansion allowance.</param>
     /// <returns>Resolved column.</returns>
     /// <exception cref="FormatException">Invalid index or missing dictionary.</exception>
-    private static object?[] ReadIndices(ReadOnlyMemory<byte> validity, ReadOnlyMemory<byte> data, int rows, in ArrowIpcField field, List<object?>? values, long ordinal)
+    private static object?[] ReadIndices(
+        ReadOnlyMemory<byte> validity,
+        ReadOnlyMemory<byte> data,
+        int rows,
+        in ArrowIpcField field,
+        (Dictionary<long, List<object?>>? Values, bool Deferred) context,
+        long ordinal,
+        ref long remaining)
     {
         var width = field.IndexWidth;
         if (data.Length < (long)rows * width)
@@ -102,8 +127,9 @@ public static partial class ArrowIpc
             throw new FormatException("Arrow dictionary index buffer is too short.");
         }
 
-        var limit = field.IndexSigned ? 1UL << ((width * BitsPerByte) - 1) : ulong.MaxValue;
-        var count = Math.Min(limit, (ulong)(values?.Count ?? 0));
+        var id = field.DictionaryId!.Value;
+        var values = context.Values?.GetValueOrDefault(id);
+        var count = DictionaryIndexLimit(field.IndexSigned, width, context.Deferred, values);
         var result = new object?[rows];
         for (var row = 0; row < rows; row++)
         {
@@ -112,22 +138,41 @@ public static partial class ArrowIpc
                 continue;
             }
 
-            var bytes = data.Span[(row * width)..];
-            var offset = width switch
-            {
-                sizeof(byte) => bytes[0],
-                sizeof(short) => BinaryPrimitives.ReadUInt16LittleEndian(bytes),
-                sizeof(int) => BinaryPrimitives.ReadUInt32LittleEndian(bytes),
-                _ => BinaryPrimitives.ReadUInt64LittleEndian(bytes),
-            };
+            var offset = ReadDictionaryOffset(data.Span[(row * width)..], width);
             if (offset >= count)
             {
                 throw new FormatException($"Arrow record batch {ordinal}, field '{field.Name}', row {row} has an invalid index for dictionary {field.DictionaryId}.");
             }
 
-            result[row] = values![(int)offset];
+            result[row] = context.Deferred
+                ? new DictionaryIndex(id, (int)offset, field.Name, ordinal)
+                : CopyNested(values![(int)offset], ref remaining, context.Values);
         }
 
         return result;
     }
+
+    /// <summary>Bounds an encoded index by its signed range and the available dictionary length.</summary>
+    /// <param name="signed">Whether the index is signed.</param>
+    /// <param name="width">Index width in bytes.</param>
+    /// <param name="deferred">Whether the child dictionary will resolve later.</param>
+    /// <param name="values">The active dictionary values, when available.</param>
+    /// <returns>The exclusive bound for a valid index.</returns>
+    private static ulong DictionaryIndexLimit(bool signed, int width, bool deferred, List<object?>? values)
+    {
+        var limit = signed ? 1UL << ((width * BitsPerByte) - 1) : ulong.MaxValue;
+        return Math.Min(limit, deferred ? MaximumBatchRows : (ulong)(values?.Count ?? 0));
+    }
+
+    /// <summary>Reads an unsigned index representation for bounds checking.</summary>
+    /// <param name="bytes">Bytes beginning at the index.</param>
+    /// <param name="width">Validated index width.</param>
+    /// <returns>The raw index representation.</returns>
+    private static ulong ReadDictionaryOffset(ReadOnlySpan<byte> bytes, int width) => width switch
+    {
+        sizeof(byte) => bytes[0],
+        sizeof(short) => BinaryPrimitives.ReadUInt16LittleEndian(bytes),
+        sizeof(int) => BinaryPrimitives.ReadUInt32LittleEndian(bytes),
+        _ => BinaryPrimitives.ReadUInt64LittleEndian(bytes),
+    };
 }

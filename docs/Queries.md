@@ -49,7 +49,7 @@ DROP TABLE IF EXISTS reorder;
 ```
 
 - `CREATE TABLE` returns zero and fails if the name already exists. `CREATE TABLE IF NOT EXISTS` keeps an existing table. `CREATE OR REPLACE TABLE` builds the new table before replacing the old one. You can select from the original table while replacing it.
-- Use simple unquoted identifiers. Types include signed and unsigned integers, floating point, `DECIMAL`, `BOOLEAN`, `VARCHAR`, `DATE`, `TIME`, `TIMESTAMP`, [`INTERVAL`](Intervals.md) and `UUID`. The [conversion rules](#type-conversions) apply to incoming values. An invalid conversion aborts the statement.
+- Use simple names, or put a name that needs it in [double quotes](quoted-identifiers.md). Types include signed and unsigned integers, floating point, `DECIMAL`, `BOOLEAN`, `VARCHAR`, `DATE`, `TIME`, `TIMESTAMP`, [`INTERVAL`](Intervals.md) and `UUID`. The [conversion rules](#type-conversions) apply to incoming values. An invalid conversion aborts the statement.
 - Use inline `PRIMARY KEY` for one column or a table-level key for multiple columns. Key columns cannot be null. Without a key, duplicate rows are independent. The private row identity is omitted from projections.
 - Use `sku VARCHAR UNIQUE` for a globally unique SKU or `UNIQUE (warehouse, sku)` for one SKU per warehouse. Rows with a null in any component can repeat. An update can swap unique values between rows. Duplicate values in the final result reject the whole statement.
 - A column or table `CHECK` rejects a row when its expression evaluates to false. A null result passes. Add `NOT NULL` when the value is required. Checks run on converted values including defaults.

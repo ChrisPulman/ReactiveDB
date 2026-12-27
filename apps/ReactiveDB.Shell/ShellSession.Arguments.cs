@@ -21,6 +21,7 @@ internal sealed partial class ShellSession
         ".import options: --header|--no-header --skip N --delimiter CHAR --nullvalue TEXT --reject-limit N",
         ".timer on|off", ".echo on|off", ".bail on|off", ".print TEXT", ".prompt MAIN CONTINUATION",
         ".width N...", ".maxrows N", ".backup FILE", ".restore FILE - memory session only, save using .backup",
+        ".diagnostics FILE - counters, settings and log events without statement text, names or values",
         ".quit [CODE]", ".exit [CODE]"
     ];
 

@@ -63,10 +63,10 @@ internal sealed record SqlConstraintInfo(string Table, string Name, string Kind,
         if (!layout.KeyNames.TryGetValue(index, out var label))
         {
             var suffix = index < 0 ? "pkey" : "key";
-            label = $"{name}_{string.Join('_', columns)}_{suffix}";
+            label = $"{SqlQuotedNames.DecodeKey(name)}_{string.Join('_', SqlQuotedNames.Decode(columns))}_{suffix}";
         }
 
-        return new(name, label, index < 0 ? "PRIMARY KEY" : "UNIQUE", columns);
+        return new(name, SqlQuotedNames.Decode(label), index < 0 ? "PRIMARY KEY" : "UNIQUE", columns);
     }
 
     /// <summary>Matches the order of each local column to the referenced index.</summary>
@@ -90,7 +90,8 @@ internal sealed record SqlConstraintInfo(string Table, string Name, string Kind,
             positions[index] = Array.IndexOf(relation.Projection.Positions, offset) + 1;
         }
 
-        var label = $"{name}_{string.Join('_', columns)}_{target.Table}_{string.Join('_', target.Columns)}_fkey";
+        var child = $"{SqlQuotedNames.DecodeKey(name)}_{string.Join('_', SqlQuotedNames.Decode(columns))}";
+        var label = $"{child}_{SqlQuotedNames.DecodeKey(target.Table)}_{string.Join('_', SqlQuotedNames.Decode(target.Columns))}_fkey";
         return new(name, label, "FOREIGN KEY", columns, Target: target, Positions: positions);
     }
 
@@ -104,7 +105,7 @@ internal sealed record SqlConstraintInfo(string Table, string Name, string Kind,
         {
             if (column.Required)
             {
-                yield return new(name, $"{name}_{column.Name}_not_null", "CHECK", [column.Name], $"{column.Name} IS NOT NULL");
+                yield return new(name, $"{SqlQuotedNames.DecodeKey(name)}_{SqlQuotedNames.Decode(column.Name)}_not_null", "CHECK", [column.Name], $"{SqlQuotedNames.Write(column.Name)} IS NOT NULL");
             }
         }
 
@@ -121,7 +122,7 @@ internal sealed record SqlConstraintInfo(string Table, string Name, string Kind,
                 }
             }
 
-            yield return new(name, $"{name}_check_{index + 1}", "CHECK", columns.ToArray(), expression);
+            yield return new(name, $"{SqlQuotedNames.DecodeKey(name)}_check_{index + 1}", "CHECK", columns.ToArray(), SqlQuotedNames.Restore(expression));
         }
     }
 }

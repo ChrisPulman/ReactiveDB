@@ -55,7 +55,7 @@ internal sealed class SqlTableInfo(ITableState entry) : ISqlSource
                 return match.Value;
             }
 
-            var name = field.Value.Replace("''", "'", StringComparison.Ordinal);
+            var name = SqlIdentifier.Decode(field.Value.Replace("''", "'", StringComparison.Ordinal));
             var candidate = sources.Count;
             var key = $"__table_info_{candidate}";
             while (input.Contains(key, StringComparison.OrdinalIgnoreCase) || sources.ContainsKey(key))

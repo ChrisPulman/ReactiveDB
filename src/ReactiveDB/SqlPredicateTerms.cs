@@ -12,6 +12,9 @@ internal static class SqlPredicateTerms
     /// <summary>Capture naming the constrained column.</summary>
     private const string ColumnGroup = "column";
 
+    /// <summary>Capture of a constant.</summary>
+    private const string LiteralGroup = "literal";
+
     /// <summary>Column compared with a constant.</summary>
     private static readonly Regex Comparison = new(
         @"\A\s*(?:\w+\.)?(?<column>\w+)\s*(?<operator><>|!=|<=|>=|<|>|=)\s*(?<literal>'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|TRUE|FALSE)\s*\z",
@@ -22,6 +25,12 @@ internal static class SqlPredicateTerms
     private static readonly Regex TextComparison = new(
         @"\A" + SqlIndexText.Pattern + @"\s*=\s*(?<literal>'(?:[^']|'')*')\z",
         RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Equality with an explicit collation on either operand.</summary>
+    private static readonly Regex CollatedComparison = new(
+        @"\A(?:\w+\.)?(?<column>\w+)(?:\s+COLLATE\s+(?<collation>\w+(?:\.\w+)*)\s*=\s*(?<literal>'(?:[^']|'')*')|\s*=\s*(?<literal>'(?:[^']|'')*')\s+COLLATE\s+(?<collation>\w+(?:\.\w+)*))\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
     /// <summary>Column null test.</summary>
@@ -118,6 +127,11 @@ internal static class SqlPredicateTerms
         return parts;
     }
 
+    /// <summary>Names the comparison of a collated index.</summary>
+    /// <param name="collation">Comparison policy.</param>
+    /// <returns>Function key that no index function uses.</returns>
+    internal static string Collated(SqlCollation collation) => $"COLLATE {collation.Name}";
+
     /// <summary>Classifies a top-level keyword.</summary>
     /// <param name="word">Word outside literals and parentheses.</param>
     /// <returns>One for AND, minus one for a keyword that makes AND ambiguous, otherwise zero.</returns>
@@ -198,6 +212,12 @@ internal static class SqlPredicateTerms
             return TextEquality(layout, trimmed, match);
         }
 
+        match = CollatedComparison.Match(trimmed);
+        if (match.Success)
+        {
+            return CollatedEquality(layout, trimmed, match);
+        }
+
         match = NullTest.Match(trimmed);
         if (match.Success)
         {
@@ -215,6 +235,23 @@ internal static class SqlPredicateTerms
         return column >= 0 && Keys(layout.Columns[column], match.Groups["list"].Value) is { } keys ? new(trimmed, SqlPredicateKind.List, column, Keys: keys) : null;
     }
 
+    /// <summary>Recognizes an equality that a collated index can answer.</summary>
+    /// <param name="layout">Source columns.</param>
+    /// <param name="text">Predicate text.</param>
+    /// <param name="match">Collation and literal captures.</param>
+    /// <returns>Bound comparison, or null for an incompatible input or an invalid collation that the filter reports.</returns>
+    private static SqlPredicateTerm? CollatedEquality(SqlLayout layout, string text, Match match)
+    {
+        var offset = layout.Selectors.IndexOf(match.Groups[ColumnGroup].Value);
+        if (offset < 0 || !layout.Columns[offset].Stores("VARCHAR"))
+        {
+            return null;
+        }
+
+        var function = Collated(SqlCollation.Parse(match.Groups["collation"].Value));
+        return new(text, SqlPredicateKind.Equality, offset, SqlConstants.ConvertLiteral(match.Groups[LiteralGroup].ValueSpan), Function: function);
+    }
+
     /// <summary>Recognizes exact text transformations without introducing storage coercions.</summary>
     /// <param name="layout">Source columns.</param>
     /// <param name="text">Predicate text.</param>
@@ -228,7 +265,7 @@ internal static class SqlPredicateTerms
             return null;
         }
 
-        var key = SqlConstants.ConvertLiteral(match.Groups["literal"].ValueSpan);
+        var key = SqlConstants.ConvertLiteral(match.Groups[LiteralGroup].ValueSpan);
         return new(text, SqlPredicateKind.Equality, offset, key, Function: match.Groups["function"].Value.ToUpperInvariant());
     }
 
@@ -240,7 +277,7 @@ internal static class SqlPredicateTerms
     private static SqlPredicateTerm? Compare(SqlLayout layout, string text, Match match)
     {
         var offset = layout.Selectors.IndexOf(match.Groups[ColumnGroup].Value);
-        if (offset < 0 || layout.Columns[offset].Probe(SqlConstants.ConvertLiteral(match.Groups["literal"].ValueSpan)!) is not { } key)
+        if (offset < 0 || layout.Columns[offset].Probe(SqlConstants.ConvertLiteral(match.Groups[LiteralGroup].ValueSpan)!) is not { } key)
         {
             return null;
         }

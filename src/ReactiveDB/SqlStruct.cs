@@ -16,6 +16,11 @@ internal static class SqlStruct
     /// <exception cref="FormatException">Invalid name.</exception>
     internal static string Name(string name)
     {
+        if (SqlQuotedNames.IsEncoded(name))
+        {
+            return SqlQuotedNames.Decode(name);
+        }
+
         if (name.Length == 0 || !(char.IsLetter(name[0]) || name[0] == '_'))
         {
             throw new FormatException("Expected a struct field name.");

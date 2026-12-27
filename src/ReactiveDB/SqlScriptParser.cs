@@ -27,7 +27,7 @@ internal static class SqlScriptParser
 
     /// <summary>Protect quoted text while reducing qualified destinations to the local write grammar.</summary>
     private static readonly Regex Names = new(
-        """'(?:[^']|'')*'|"(?:""|[^"])*"|(?<temporary>\bCREATE\s+(?:OR\s+REPLACE\s+)?TEMP(?:ORARY)?\s+)|(?<qualified>\b[\p{L}_]\w*\s*\.\s*\w+)""",
+        """'(?:[^']|'')*'|"(?:""|[^"])*"|\bCOLLATE\s+\w+(?:\.\w+)*|(?<temporary>\bCREATE\s+(?:OR\s+REPLACE\s+)?TEMP(?:ORARY)?\s+)|(?<qualified>\b[\p{L}_]\w*\s*\.\s*\w+)""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -99,6 +99,7 @@ internal static class SqlScriptParser
             return SqlScriptKind.Command;
         }
 
+        sql = SqlQuotedNames.Lower(sql);
         var tokens = SqlTokens.Tokenize(sql);
         var returning = Validate(sql, tokens);
         var verb = SqlParameterCte.Verb(sql);
@@ -230,7 +231,7 @@ internal static class SqlScriptParser
             return SqlScriptKind.Command;
         }
 
-        return ParseMutation(local, returning);
+        return SqlMethodStatement.Parse(local) is null ? ParseMutation(local, returning) : SqlScriptKind.Command;
     }
 
     /// <summary>Checks view and mutation sources.</summary>

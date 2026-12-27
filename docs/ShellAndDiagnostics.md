@@ -58,6 +58,20 @@ exception text or provider payloads are copied into the log. Elapsed ticks use a
 Allocated bytes measure process-wide allocation changes and may include concurrent work. Peak reserved
 bytes and spill bytes use the statement's resource account when one is active.
 
+Each event has a query, a context and a session identity. All statements of one transaction share the context
+identity, and each statement has its own query identity. These labels describe the end of an operation:
+
+| Component | Label | Severity | Meaning |
+| --- | --- | --- | --- |
+| `query`, `transaction` | `failed` | `error` | The statement raised an error |
+| `query`, `transaction` | `cancelled` | `error` | The caller's token stopped the statement, also when the caller set a deadline on it |
+| `query`, `transaction` | `timeout` | `error` | The statement raised `TimeoutException`, or the deadline of `WriteWithRetryAsync` ended |
+| `transaction` | `statement` | `info` | A statement completed inside its transaction |
+| `transaction` | `rollback` | `info` | The transaction was abandoned |
+| `transaction` | `commit` | `debug` | The transaction was published |
+| `storage` | `checkpoint` | `info` | A checkpoint was published |
+| `storage` | `shutdown` | `info` | The database file was closed. A log without it ended abruptly |
+
 Use `logging_level` with `debug`, `info` (default) or `error`. Components are `all` (default),
 `query`, `transaction` and `storage`. A transaction statement event records execution, not a commit.
 The default `logging_storage` is `memory`. Both `stderr` and `file` also retain the bounded memory history.
@@ -65,6 +79,21 @@ For file logging the host must first call `database.Current.SetLogDirectory(dire
 dedicated directory. SQL cannot grant that access. The active file is `reactive.log`, with up to three
 numbered archives and 1 MiB per file. Set `logging_flush` to true to request a durable file flush or
 explicitly flush standard error for each event.
+
+## Diagnostic bundle
+
+Write one JSON file for a support request:
+
+```text
+ReactiveDB.Shell -no-init -diagnostics bundle.json data.dbrx
+```
+
+In an open session use `.diagnostics bundle.json`, which also includes the events that the session collected.
+The option runs an optional SQL argument first and does not read standard input. An existing file is never replaced.
+
+The bundle has the engine build, the runtime, the number of tables, views, columns, constraints and indexes, storage
+counters, settings, log counters and log events. It is built from a fixed list of fields and has no statement text, object
+name, path, row value or exception text. A setting that can hold a name or a path reports only whether it changed.
 
 Environment reads are denied by default. Grant an individual allowlisted variable with `-allow-env NAME`.
 External resource providers and irreversible teardown approval are registered by the host through

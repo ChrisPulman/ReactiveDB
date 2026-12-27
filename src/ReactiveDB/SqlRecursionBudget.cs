@@ -102,8 +102,9 @@ internal sealed class SqlRecursionBudget
     /// <param name="row">Candidate before admission.</param>
     /// <param name="iteration">Recursive generation.</param>
     /// <param name="token">Enumeration cancellation.</param>
+    /// <returns>Logical size of the candidate.</returns>
     /// <exception cref="InvalidOperationException">A recursive query limit was exceeded.</exception>
-    internal void Charge(string[] names, IReadOnlyDictionary<string, object?> row, long iteration, CancellationToken token)
+    internal long Charge(string[] names, IReadOnlyDictionary<string, object?> row, long iteration, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (iteration > _limits.Iterations)
@@ -117,6 +118,8 @@ internal sealed class SqlRecursionBudget
             throw new InvalidOperationException("Recursive query exceeded recursive_max_rows.");
         }
 
-        _bytes += SqlRecursiveSize.Measure(names, row, _limits.Bytes - _bytes, token);
+        var bytes = SqlRecursiveSize.Measure(names, row, _limits.Bytes - _bytes, token);
+        _bytes += bytes;
+        return bytes;
     }
 }

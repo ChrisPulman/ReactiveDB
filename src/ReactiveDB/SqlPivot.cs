@@ -77,7 +77,7 @@ internal sealed class SqlPivot
         {
             if (!columns.TryGetValue(_groups[i], out var read))
             {
-                throw new ArgumentException($"Unknown grouping column '{_groups[i]}'.", nameof(syntax));
+                throw new ArgumentException($"Unknown grouping column '{SqlQuotedNames.Decode(_groups[i])}'.", nameof(syntax));
             }
 
             _groupTypes[i] = SqlTypeInspection.Declaration(read);

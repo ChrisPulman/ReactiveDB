@@ -15,6 +15,7 @@ internal static class InterchangeChecks
         && await DeltaHistoryChecks.VerifyAsync().ConfigureAwait(false)
         && await DeltaPartitionChecks.VerifyAsync().ConfigureAwait(false)
         && await DeltaPartitionChecks.VerifyScalarAsync().ConfigureAwait(false)
+        && await LakehouseChecks.VerifyAsync().ConfigureAwait(false)
         && await OrcChecks.VerifyAsync().ConfigureAwait(false)
         && await AvroChecks.VerifyAsync().ConfigureAwait(false)
         && await IcebergChecks.VerifyAsync().ConfigureAwait(false)

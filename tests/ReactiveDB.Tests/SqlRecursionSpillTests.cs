@@ -111,12 +111,12 @@ public sealed class SqlRecursionSpillTests
     }
 
     /// <summary>Shares volatile cycle output using the selected execution path.</summary>
-    /// <param name="key">Optional keyed state which selects the row path.</param>
+    /// <param name="key">Optional keyed state of the first member.</param>
     /// <param name="path">Expected plan field.</param>
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments("", "packed-batch-spill")]
-    [Arguments("USING KEY (n)", "row")]
+    [Arguments("USING KEY (n)", "packed-batch-spill")]
     public async Task VolatileMutualReplaySharesWork(string key, string path)
     {
         var calls = 0;

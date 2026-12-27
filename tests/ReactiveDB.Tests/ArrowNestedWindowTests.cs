@@ -133,18 +133,27 @@ public sealed class ArrowNestedWindowTests
         await Assert.That(((object?[])exported[Values]!)[0]).IsEqualTo(OriginalNumber);
     }
 
-    /// <summary>Rejects dictionary encoding for a selected nested field.</summary>
+    /// <summary>Round-trips dictionary encoding for a selected nested managed field.</summary>
     /// <param name="file">Whether to use file framing.</param>
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task RejectsDictionarySelectionOfNestedField(bool file)
+    public async Task RoundTripsDictionarySelectionOfNestedField(bool file)
     {
         var source = await CreateBatchAsync();
         await using var destination = new MemoryStream();
         var encoding = new ArrowDictionaryEncoding([Items]);
-        await Assert.That(async () => await ExportDictionaryAsync(source.Slice(1, WindowLength), encoding, destination, file)).Throws<NotSupportedException>();
+        var slice = source.Slice(1, WindowLength);
+        await Assert.That(await ExportDictionaryAsync(slice, encoding, destination, file)).IsEqualTo((long)WindowLength);
+        destination.Position = 0;
+        var result = await ImportAsync(destination, file).SingleAsync();
+        await Assert.That(result.Fields[0].DictionaryId).IsNotNull();
+        await Assert.That(result.Length).IsEqualTo(WindowLength);
+        for (var row = 0; row < result.Length; row++)
+        {
+            await Assert.That(ArrowIpc.SameRun(result.GetValue(row, 0), slice.GetValue(row, 0))).IsTrue();
+        }
     }
 
     /// <summary>Rejects lease export for a nested managed window.</summary>

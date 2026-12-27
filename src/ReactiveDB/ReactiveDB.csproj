@@ -14,5 +14,7 @@
     <PackageReference Include="ReactiveUI.Primitives" />
     <PackageReference Include="ReactiveUI.Primitives.Async" />
     <EmbeddedResource Include="Generated\IanaZones.generated.txt" LogicalName="ReactiveDB.IanaZones" />
+    <EmbeddedResource Include="Generated\Collations.generated.bin" LogicalName="ReactiveDB.Collations" />
+    <None Include="THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>

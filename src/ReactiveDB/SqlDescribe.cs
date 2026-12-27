@@ -111,7 +111,7 @@ internal static class SqlDescribe
             var nullable = Nullability(primary, column);
             var type = SqlTypeInfo.Field(column, types, index).Name;
             var key = primary ? "PRI" : Unique(layout, index);
-            yield return [field, type, nullable, key, column?.DefaultLiteral, null];
+            yield return [SqlQuotedNames.Decode(field), type, nullable, key, column?.DefaultLiteral, null];
             index++;
         }
     }
@@ -174,7 +174,7 @@ internal static class SqlDescribe
         for (var index = 0; index < types.Length; index++)
         {
             var type = (input.Origin?.Declaration(index) ?? types[index]) is { } declaration ? SqlTypeInfo.Describe(declaration).Name : null;
-            yield return [input.Names[index], type, input.Origin?.Nullable?[index] == false ? SqlInformation.No : SqlInformation.Yes, null, null, null];
+            yield return [SqlQuotedNames.Decode(input.Names[index]), type, input.Origin?.Nullable?[index] == false ? SqlInformation.No : SqlInformation.Yes, null, null, null];
         }
     }
 
@@ -188,7 +188,7 @@ internal static class SqlDescribe
         {
             SqlAttachedSource attached => attached.Definition(),
             ITableState table => Definition(table, resolve),
-            _ => throw new KeyNotFoundException($"Unknown relation '{name}'."),
+            _ => throw new KeyNotFoundException($"Unknown relation '{SqlSchemaNames.Display(name)}'."),
         };
 
     /// <summary>Applies null restrictions to primary and required columns.</summary>

@@ -49,15 +49,18 @@ public sealed class Database : ISqlReturningExecutor
     /// <exception cref="ArgumentException">The directory is a file-system root.</exception>
     /// <exception cref="DirectoryNotFoundException">The directory does not exist.</exception>
     /// <remarks>
-    /// Null, the default, disables SQL file access. Paths resolve relative to this directory and must stay inside it.
+    /// Null, the default, disables local SQL file access. Paths resolve relative to this directory and must stay inside it.
     /// COPY FROM accepts ordered input lists and file-name wildcards (* and ?) in one directory per pattern.
-    /// Remote paths, URLs and links are rejected. Grant access only to trusted SQL and directories.
+    /// The local grant rejects links and remote paths. Use <see cref="RemoteFiles"/> to register a remote object adapter.
     /// </remarks>
     public string? FileTransferRoot
     {
         get => Volatile.Read(ref _files)?.Root;
         set => Volatile.Write(ref _files, SqlFileAccess.Grant(value));
     }
+
+    /// <summary>Gets or sets the host registration for SQL remote object reads and publication.</summary>
+    public ISqlRemoteFileAccess? RemoteFiles { get; set; }
 
     /// <inheritdoc/>
     public async ValueTask<IReadOnlyList<IReadOnlyDictionary<string, object?>>> ExecuteReturningAsync(string sql, CancellationToken cancellationToken)
@@ -104,7 +107,7 @@ public sealed class Database : ISqlReturningExecutor
             cancellationToken.ThrowIfCancellationRequested();
             if (SqlSession.IsQueryVariable(sql))
             {
-                return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files) }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
+                return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files), RemoteFiles = RemoteFiles }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
             }
 
             if (Current.TryApplySession(sql) || SqlStatistics.TryAnalyze(sql, Current, cancellationToken))
@@ -114,7 +117,7 @@ public sealed class Database : ISqlReturningExecutor
 
             if (SqlTransfer.IsReadOnly(sql))
             {
-                return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files) }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
+                return await new DatabaseTransaction(Current, false) { Files = Volatile.Read(ref _files), RemoteFiles = RemoteFiles }.ExecuteSqlAsync(sql, cancellationToken).ConfigureAwait(false);
             }
 
             var command = new SqlCommand(sql);
@@ -182,23 +185,32 @@ public sealed class Database : ISqlReturningExecutor
         ArgumentNullException.ThrowIfNull(write);
         cancellationToken.ThrowIfCancellationRequested();
         var before = Current;
-        var transaction = new DatabaseTransaction(before, false) { Files = Volatile.Read(ref _files) };
+        var transaction = new DatabaseTransaction(before, false) { Files = Volatile.Read(ref _files), RemoteFiles = RemoteFiles };
         retry?.Begin(before.Version);
-        await write(transaction, cancellationToken).ConfigureAwait(false);
-        var after = transaction.Freeze();
-        cancellationToken.ThrowIfCancellationRequested();
-        var observed = Interlocked.CompareExchange(ref _current, after, before);
-        if (!ReferenceEquals(before, observed))
+        var committed = false;
+        try
         {
-            if (retry is not null)
+            await write(transaction, cancellationToken).ConfigureAwait(false);
+            var after = transaction.Freeze();
+            cancellationToken.ThrowIfCancellationRequested();
+            var observed = Interlocked.CompareExchange(ref _current, after, before);
+            if (!ReferenceEquals(before, observed))
             {
-                return retry.Conflict(observed.Version);
+                if (retry is not null)
+                {
+                    return retry.Conflict(observed.Version);
+                }
+
+                throw new InvalidOperationException("Transaction conflict. A newer catalog version has committed.");
             }
 
-            throw new InvalidOperationException("Transaction conflict. A newer catalog version has committed.");
+            committed = true;
+            before.Changed.SetResult();
+            return after.Version;
         }
-
-        before.Changed.SetResult();
-        return after.Version;
+        finally
+        {
+            transaction.Finish(committed);
+        }
     }
 }

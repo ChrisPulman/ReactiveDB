@@ -23,11 +23,27 @@ To issue a task, send the node: "Read `docs/readiness-audit/NodeTasks.md`. Follo
 
 ## Status
 
-Complete: S1, T1, V1 and X1 in [#788](https://github.com/ChrisPulman/ReactiveDB/pull/788). S2, S3, S9, X2 and X3 in [#790](https://github.com/ChrisPulman/ReactiveDB/pull/790). S4, S5, S8, T2, V2 and X4 in [#792](https://github.com/ChrisPulman/ReactiveDB/pull/792). S6, T3, T4, V4, X5 and X6 in [#793](https://github.com/ChrisPulman/ReactiveDB/pull/793). S7, S11, T5, V5, X7 and X8 in the pull request that follows it, together with parts of three tasks:
+Complete: S1, T1, V1 and X1 in [#788](https://github.com/ChrisPulman/ReactiveDB/pull/788). S2, S3, S9, X2 and X3 in [#790](https://github.com/ChrisPulman/ReactiveDB/pull/790). S4, S5, S8, T2, V2 and X4 in [#792](https://github.com/ChrisPulman/ReactiveDB/pull/792). S6, T3, T4, V4, X5 and X6 in [#793](https://github.com/ChrisPulman/ReactiveDB/pull/793). S7, S11, T5, V5, X7 and X8 in [#794](https://github.com/ChrisPulman/ReactiveDB/pull/794), together with parts of three tasks:
 
 - S10: the shell, the bounded log, the resource functions and stable table identifiers are complete. The operational drills (OPS-12) moved to S12.
 - V3: inner and left joins on one integer key are complete. V7 covers the other joins.
 - V6: recursion without `USING KEY` is complete. Keyed state moved to V8.
+
+Combined qualification against `459e58db9` is open. The Windows portable drill
+matrix passed on both targets. The combined test suites and exact coverage
+gate still require a passing run on one revision.
+
+| Task | Evidence and remaining qualification |
+| --- | --- |
+| S12 | The 11 portable faults pass on both Windows targets, with reopen and content checks for three checkpoint formats. Diagnostic bundle and event tests pass. The Linux full-volume drill and cross-platform CI results remain outstanding for this revision. |
+| S13 | Quoted storage and remote COPY round trips pass. Focused tests pass for escaped schema lookup, capture labels, and dynamic view recovery after the integration fixes. A clean combined run and UI export verification remain open because of intermittent Windows file publication errors. |
+| V7 | Packed join and index suites pass in focused runs. The vectorized matrix passes with separate assertions for child batch stages and outer row fallbacks. Intermittent Windows spill-directory cleanup and exact coverage remain open. Six Windows performance cases exceeded the 15% time limit after a long recheck against `459e58db9`. The forced-spill cost in [R18 qualification](R18-qualification.md#gaps-and-decisions-needed) still needs a decision. |
+| V8 | Keyed recursion differential tests pass. Coverage remains incomplete and the wide-row promotion limit still needs qualification. |
+| X9 | Explicit managed reader registration, rooted access and named rejection tests pass. Adapter branch coverage and the combined gates remain open. |
+| X10 | SQL HTTP file access, request-policy checks, redirect rejection and create-only COPY pass the integration tests, including quoted identifiers and the new rejection cases. `ReactiveDB.Http` reached full line and branch coverage on both targets. The engine transfer coverage and combined gates remain open. |
+| X13 | Live attachment tests pass for parameterized filters, residual comparisons including text, read-only grants and error redaction. Exact coverage still needs verification. |
+
+X11, X12 and X14 remain open.
 
 D1 and D3 follow the proposals below. The maintainer confirmed D2 and D4 on 26 December 2026.
 

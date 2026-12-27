@@ -122,12 +122,12 @@ public static partial class ArrowIpc
             ArgumentException.ThrowIfNullOrEmpty(column.Key, nameof(schema));
             ArgumentNullException.ThrowIfNull(column.Value);
             var field = column.Value.Field with { Name = column.Key };
-            if (field.NodeCount > MaximumFields - nodeCount)
+            if (field.SchemaNodeCount > MaximumFields - nodeCount)
             {
                 throw new ArgumentException("Schema contains too many fields.", nameof(schema));
             }
 
-            nodeCount += field.NodeCount;
+            nodeCount += field.SchemaNodeCount;
             columns.Add(new(column.Key, ExportType(field)));
             descriptors.Add(field);
         }

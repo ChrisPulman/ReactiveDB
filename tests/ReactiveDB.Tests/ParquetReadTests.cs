@@ -402,17 +402,23 @@ public sealed class ParquetReadTests
         await Assert.ThrowsAsync<FormatException>(() => Count(stream));
     }
 
-    /// <summary>Checks that encrypted footers are rejected explicitly instead of as corrupt framing.</summary>
-    /// <param name="hex">The complete file bytes.</param>
+    /// <summary>Rejects malformed encrypted-footer framing as an authentication failure.</summary>
     /// <returns>The assertion task.</returns>
     [Test]
-    [Arguments("504152450000000050415245")]
-    [Arguments("504152310000000050415245")]
-    public async Task RejectsEncryptedFooter(string hex)
+    public async Task RejectsEncryptedFooterWithInvalidLengthAsAuthenticationFailure()
     {
-        await using var stream = new MemoryStream(Convert.FromHexString(hex));
-        var error = await Assert.ThrowsAsync<NotSupportedException>(() => Count(stream));
-        await Assert.That(error!.Message).StartsWith("ParquetEncryptionUnsupported:");
+        await using var stream = new MemoryStream(Convert.FromHexString("504152450000000050415245"));
+        var error = await Assert.ThrowsAsync<System.Security.Cryptography.CryptographicException>(() => Count(stream));
+        await Assert.That(error!.Message).StartsWith("ParquetAuthenticationFailed:");
+    }
+
+    /// <summary>Rejects mixed plaintext and encrypted magic markers as invalid file framing.</summary>
+    /// <returns>The assertion task.</returns>
+    [Test]
+    public async Task RejectsMixedPlaintextAndEncryptedMagicAsFormatError()
+    {
+        await using var stream = new MemoryStream(Convert.FromHexString("504152310000000050415245"));
+        await Assert.ThrowsAsync<FormatException>(() => Count(stream));
     }
 
     /// <summary>Checks that plaintext-footer encryption metadata is rejected before page decoding.</summary>
@@ -435,9 +441,14 @@ public sealed class ParquetReadTests
         ];
         changes[scenario]();
         await using var stream = File(metadata);
-        var error = await Assert.ThrowsAsync<NotSupportedException>(() => Count(stream));
-        await Assert.That(error!.Message).StartsWith("ParquetEncryptionUnsupported:");
-        await Assert.That(error.Message).DoesNotContain("secret");
+        if (scenario == 0)
+        {
+            var error = await Assert.ThrowsAsync<InvalidOperationException>(() => Count(stream));
+            await Assert.That(error!.Message).StartsWith("ParquetKeyRequired:");
+            return;
+        }
+
+        await Assert.ThrowsAsync<FormatException>(() => Count(stream));
     }
 
     /// <summary>Checks that malformed row-group shapes still fail as format errors after the encryption scan.</summary>

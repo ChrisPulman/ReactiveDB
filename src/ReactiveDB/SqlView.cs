@@ -30,6 +30,9 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
     /// <summary>Gets the original query text without expanding dependencies.</summary>
     internal string Definition => definition;
 
+    /// <summary>Gets a value indicating whether the query needs a reader that accepts quoted relation names.</summary>
+    internal bool QualifiesQuotedNames => SqlQuotedNames.QualifiesEncoded(definition);
+
     /// <inheritdoc/>
     IEnumerable<string> ITableState.ColumnNames => names;
 
@@ -76,7 +79,7 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
         {
             return pending.Then(resolved =>
             {
-                if (!resolved.Names.AsSpan().SequenceEqual(categories ?? names))
+                if (!SqlQuotedNames.Decode(resolved.Names).AsSpan().SequenceEqual(SqlQuotedNames.Decode(categories ?? names)))
                 {
                     throw new FormatException("The dynamic view changed columns. Replace the view to bind its new columns.");
                 }
@@ -145,7 +148,8 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
             columns[index] = RecoveryContent.Text(entry[index + 1]);
         }
 
-        return new(RecoveryContent.Text(entry[0]), columns, categories);
+        var definition = SqlQuotedNames.Lower(RecoveryContent.Text(entry[0]));
+        return new(definition, Encode(columns, definition), categories is null ? null : Encode(categories, definition));
     }
 
     /// <summary>Reports direct and statically declared projection types.</summary>
@@ -159,10 +163,10 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
     internal void Write(Utf8JsonWriter writer)
     {
         writer.WriteStartArray();
-        writer.WriteStringValue(definition);
+        writer.WriteStringValue(SqlQuotedNames.Restore(definition));
         foreach (var name in names)
         {
-            writer.WriteStringValue(name);
+            writer.WriteStringValue(SqlQuotedNames.Decode(name));
         }
 
         if (categories is not null)
@@ -170,13 +174,30 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
             writer.WriteStartArray();
             foreach (var category in categories)
             {
-                writer.WriteStringValue(category);
+                writer.WriteStringValue(SqlQuotedNames.Decode(category));
             }
 
             writer.WriteEndArray();
         }
 
         writer.WriteEndArray();
+    }
+
+    /// <summary>Encodes stored labels that the query wrote as quoted names. A label that is query text stays as it is.</summary>
+    /// <param name="labels">Stored column labels.</param>
+    /// <param name="definition">Lowered query.</param>
+    /// <returns>The same array.</returns>
+    private static string[] Encode(string[] labels, string definition)
+    {
+        for (var index = 0; index < labels.Length; index++)
+        {
+            var encoded = SqlQuotedNames.Encode(labels[index]);
+            labels[index] = SqlQuotedNames.IsEncoded(encoded) && definition.Contains(labels[index], StringComparison.Ordinal) && !definition.Contains(encoded, StringComparison.Ordinal)
+                ? labels[index]
+                : encoded;
+        }
+
+        return labels;
     }
 
     /// <summary>Resolves the catalog declarations for a joined source.</summary>

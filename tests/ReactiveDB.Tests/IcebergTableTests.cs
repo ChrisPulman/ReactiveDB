@@ -36,7 +36,7 @@ public sealed class IcebergTableTests
     [Test]
     public async Task RejectsUnsupportedMetadata()
     {
-        await using var future = Json("""{"format-version":3}""");
+        await using var future = Json("""{"format-version":4}""");
         await Assert.ThrowsAsync<NotSupportedException>(async () => await IcebergTable.ReadSnapshotAsync(future, null, CancellationToken.None));
         await using var missing = Json("""{"format-version":2,"current-snapshot-id":9,"snapshots":[]}""");
         await Assert.ThrowsAsync<FormatException>(async () => await IcebergTable.ReadSnapshotAsync(missing, null, CancellationToken.None));

@@ -19,8 +19,15 @@ internal static partial class SqlTransferFiles
     /// <param name="path">Destination directory.</param>
     /// <param name="options">Transfer settings.</param>
     /// <param name="token">Statement cancellation.</param>
+    /// <param name="move">Optional publication rename implementation.</param>
     /// <returns>Rows exported.</returns>
-    internal static async ValueTask<long> WriteDirectoryAsync(SqlResult source, SqlFileAccess files, string path, SqlTransferOptions options, CancellationToken token)
+    internal static async ValueTask<long> WriteDirectoryAsync(
+        SqlResult source,
+        SqlFileAccess files,
+        string path,
+        SqlTransferOptions options,
+        CancellationToken token,
+        Action<string, string, CancellationToken>? move = null)
     {
         var destination = files.ResolveLocal(Path.TrimEndingDirectorySeparator(path));
         var exists = ValidateDirectory(destination, options);
@@ -33,6 +40,7 @@ internal static partial class SqlTransferFiles
         var staging = files.ResolveLocal(Path.Combine(Path.GetDirectoryName(destination)!, $".{batch}.tmp"));
         var name = FileName(destination, options);
         _ = Directory.CreateDirectory(staging);
+        Exception? failure = null;
         try
         {
             var count = options.PartitionBy.Length == 0
@@ -46,16 +54,17 @@ internal static partial class SqlTransferFiles
                 ValidateReplacement(files, target, token);
             }
 
-            token.ThrowIfCancellationRequested();
-            PublishDirectory(staging, target, replace);
+            PublishDirectory(staging, target, replace, token, move);
             return count;
+        }
+        catch (Exception error)
+        {
+            failure = error;
+            throw;
         }
         finally
         {
-            if (Directory.Exists(staging))
-            {
-                Directory.Delete(staging, true);
-            }
+            FileReplacement.DeleteStagedDirectory(staging, failure);
         }
     }
 
@@ -63,23 +72,35 @@ internal static partial class SqlTransferFiles
     /// <param name="staging">Completed output.</param>
     /// <param name="target">Publication path.</param>
     /// <param name="replace">Whether to replace the existing dataset.</param>
-    internal static void PublishDirectory(string staging, string target, bool replace)
+    /// <param name="token">Statement cancellation before publication.</param>
+    /// <param name="move">Optional publication rename implementation.</param>
+    internal static void PublishDirectory(string staging, string target, bool replace, CancellationToken token, Action<string, string, CancellationToken>? move = null)
     {
+        move ??= FileReplacement.MoveDirectory;
         if (!replace)
         {
-            Directory.Move(staging, target);
+            move(staging, target, token);
             return;
         }
 
         var backup = $"{staging}.old";
-        Directory.Move(target, backup);
+        move(target, backup, token);
         try
         {
-            Directory.Move(staging, target);
+            move(staging, target, token);
         }
-        catch
+        catch (Exception error)
         {
-            Directory.Move(backup, target);
+            try
+            {
+                move(backup, target, CancellationToken.None);
+            }
+            catch (Exception restoration)
+            {
+                error.Data["ReactiveDB.BackupRestorationFailure"] = restoration;
+                error.Data["ReactiveDB.BackupPath"] = backup;
+            }
+
             throw;
         }
 
@@ -158,7 +179,7 @@ internal static partial class SqlTransferFiles
     {
         var keys = Array.ConvertAll(options.PartitionBy, key =>
             Array.Find(source.Names, column => column.Equals(key, StringComparison.OrdinalIgnoreCase))
-                ?? throw new FormatException($"Unknown PARTITION_BY column '{key}'."));
+                ?? throw new FormatException($"Unknown PARTITION_BY column '{SqlQuotedNames.Decode(key)}'."));
         var indexes = new List<int>();
         for (var i = 0; i < source.Names.Length; i++)
         {

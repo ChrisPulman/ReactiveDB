@@ -10,7 +10,7 @@ namespace ReactiveDB;
 /// <summary>Opens a bounded remote object at a single validated representation.</summary>
 /// <remarks>Use only trusted addresses. Ranged reads require strong entity tags. Redirects are rejected.</remarks>
 [System.Diagnostics.DebuggerDisplay("HTTP object ({Length} bytes)")]
-public sealed partial class HttpObject
+public sealed partial class HttpObject : ISqlRemoteFile
 {
     /// <summary>Maximum size retained when a server ignores ranges.</summary>
     private const int BufferLimit = 16 * 1024 * 1024;
@@ -21,8 +21,14 @@ public sealed partial class HttpObject
     /// <summary>Failure text intentionally omits the address, headers and response body.</summary>
     private const string Failure = "Remote object unavailable, invalid, changed or over the configured limit.";
 
-    /// <summary>Client shared across objects without ambient cookies or redirect handling.</summary>
-    private static readonly HttpClient Transport = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = DecompressionMethods.None });
+    /// <summary>Transport without ambient cookies or redirect handling.</summary>
+    private static readonly SocketsHttpHandler Handler = new() { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = DecompressionMethods.None };
+
+    /// <summary>Client shared across explicitly trusted object APIs.</summary>
+    private static readonly HttpClient Transport = new(Handler, disposeHandler: false);
+
+    /// <summary>Shares the handler for requests already submitted by a policy client.</summary>
+    private static readonly HttpMessageInvoker AuthorizedTransport = new(Handler, disposeHandler: false);
 
     /// <summary>Transport used for requests.</summary>
     private readonly HttpClient _client;
@@ -119,6 +125,14 @@ public sealed partial class HttpObject
             throw new InvalidDataException(Failure);
         }
     }
+
+    /// <summary>Sends one request with redirect and cookie handling disabled.</summary>
+    /// <param name="request">Already authorized request.</param>
+    /// <param name="token">Request cancellation.</param>
+    /// <returns>The response before reading its body.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Task<HttpResponseMessage> SendAuthorizedAsync(HttpRequestMessage request, CancellationToken token) =>
+        AuthorizedTransport.SendAsync(request, token);
 
     /// <summary>Opens an object over an explicitly controlled transport.</summary>
     /// <param name="client">Transport with redirects and decompression disabled.</param>

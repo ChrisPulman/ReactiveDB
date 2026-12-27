@@ -39,6 +39,7 @@ internal static partial class ParquetPages
     /// <returns>Aligned repetition, definition and physical values.</returns>
     /// <exception cref="FormatException">Invalid nested pages.</exception>
     /// <exception cref="InvalidDataException">The input exceeds the read budget.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static (uint[] Repetition, uint[] Definition, object?[] Values) DecodeNestedBounded(
         byte[] data,
         string type,
@@ -46,9 +47,30 @@ internal static partial class ParquetPages
         int codec,
         (int Count, ParquetReadBudget Budget) bounds,
         (int MaxRepetition, int MaxDefinition) levels,
+        CancellationToken token) =>
+        DecodeNestedBounded(data, type, width, codec, (bounds.Count, bounds.Budget, null), levels, token);
+
+    /// <summary>Decodes nested pages against the remaining allowance for the entire read.</summary>
+    /// <param name="data">Encoded column pages.</param>
+    /// <param name="type">Physical type name.</param>
+    /// <param name="width">Fixed byte array width.</param>
+    /// <param name="codec">Compression identifier.</param>
+    /// <param name="bounds">Encoded level pair count and shared read budget.</param>
+    /// <param name="levels">Schema repetition and definition maxima.</param>
+    /// <param name="token">Cancellation token.</param>
+    /// <returns>Aligned repetition, definition and physical values.</returns>
+    /// <exception cref="FormatException">Invalid nested pages.</exception>
+    /// <exception cref="InvalidDataException">The input exceeds the read budget.</exception>
+    internal static (uint[] Repetition, uint[] Definition, object?[] Values) DecodeNestedBounded(
+        byte[] data,
+        string type,
+        int width,
+        int codec,
+        (int Count, ParquetReadBudget Budget, ParquetEncryptedPages? Encryption) bounds,
+        (int MaxRepetition, int MaxDefinition) levels,
         CancellationToken token)
     {
-        var (count, budget) = bounds;
+        var (count, budget, encryption) = bounds;
         ValidateNested(data, type, width, codec, count, levels);
         token.ThrowIfCancellationRequested();
         var repetitions = new List<uint>();
@@ -62,7 +84,7 @@ internal static partial class ParquetPages
             while (offset < data.Length)
             {
                 token.ThrowIfCancellationRequested();
-                var (header, body, rawSize) = ReadNestedBody(data, ref offset, pageNumber, budget);
+                var (header, body, rawSize) = ReadPageBody(data, ref offset, pageNumber, budget, encryption);
                 pageNumber++;
                 var kind = Number(header, 1);
                 if (kind == Tag2)
@@ -230,11 +252,24 @@ internal static partial class ParquetPages
     /// <param name="offset">Current position.</param>
     /// <param name="pageNumber">Zero-based page number within this column chunk.</param>
     /// <param name="budget">Shared allowance for the current read.</param>
+    /// <param name="encryption">Optional authenticated page framing.</param>
     /// <returns>Header, payload and validated expanded size.</returns>
     /// <exception cref="FormatException">Invalid sizes or checksum.</exception>
     /// <exception cref="InvalidDataException">The expanded page exceeds the read budget.</exception>
-    private static (Dictionary<int, object> Header, byte[] Body, int RawSize) ReadNestedBody(byte[] data, ref int offset, int pageNumber, ParquetReadBudget budget)
+    private static (Dictionary<int, object> Header, byte[] Body, int RawSize) ReadPageBody(
+        byte[] data,
+        ref int offset,
+        int pageNumber,
+        ParquetReadBudget budget,
+        ParquetEncryptedPages? encryption)
     {
+        if (encryption is not null)
+        {
+            var page = encryption.Read(data, ref offset);
+            budget.ConsumeBytes(page.RawSize);
+            return page;
+        }
+
         var pageOffset = offset;
         var header = ParquetCompact.Read(data, ref offset);
         var rawSize = Number(header, Tag2);

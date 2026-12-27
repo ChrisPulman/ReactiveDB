@@ -47,8 +47,11 @@ internal sealed class SqlDiagnosticRows(string sql, IAsyncEnumerable<Row> rows) 
     /// <param name="inner">Bound enumerator.</param>
     private sealed class Cursor(string source, IAsyncEnumerator<Row> inner) : IAsyncEnumerator<Row>
     {
+        /// <summary>The written column names, empty when the rows already carry them.</summary>
+        private Dictionary<string, int>? _labels;
+
         /// <inheritdoc/>
-        public Row Current => inner.Current;
+        public Row Current => SqlQuotedNames.Present(inner.Current, ref _labels);
 
         /// <inheritdoc/>
         public ValueTask<bool> MoveNextAsync()

@@ -25,6 +25,9 @@ internal sealed class ArrowDictionaryComparer : IEqualityComparer<object>
         (float left, float right) => BitConverter.SingleToInt32Bits(left) == BitConverter.SingleToInt32Bits(right),
         (double left, double right) => BitConverter.DoubleToInt64Bits(left) == BitConverter.DoubleToInt64Bits(right),
         (byte[] left, byte[] right) => left.AsSpan().SequenceEqual(right),
+        (object?[] left, object?[] right) => ArrowIpc.SameRun(left, right),
+        (Dictionary<string, object?> left, Dictionary<string, object?> right) => ArrowIpc.SameRun(left, right),
+        (KeyValuePair<object, object?>[] left, KeyValuePair<object, object?>[] right) => ArrowIpc.SameRun(left, right),
         _ => object.Equals(x, y),
     };
 
@@ -42,6 +45,9 @@ internal sealed class ArrowDictionaryComparer : IEqualityComparer<object>
             float value => BitConverter.SingleToInt32Bits(value).GetHashCode(),
             double value => BitConverter.DoubleToInt64Bits(value).GetHashCode(),
             byte[] value => GetBinaryHashCode(value),
+            object?[] value => GetItemsHashCode(value),
+            Dictionary<string, object?> value => GetFieldsHashCode(value),
+            KeyValuePair<object, object?>[] value => GetEntriesHashCode(value),
             _ => obj.GetHashCode(),
         };
     }
@@ -53,6 +59,49 @@ internal sealed class ArrowDictionaryComparer : IEqualityComparer<object>
     {
         HashCode hash = default;
         hash.AddBytes(value.AsSpan());
+        return hash.ToHashCode();
+    }
+
+    /// <summary>Hashes ordered nested list values.</summary>
+    /// <param name="values">Nested values.</param>
+    /// <returns>The structural hash.</returns>
+    private int GetItemsHashCode(object?[] values)
+    {
+        HashCode hash = default;
+        foreach (var value in values)
+        {
+            hash.Add(value is null ? 0 : GetHashCode(value));
+        }
+
+        return hash.ToHashCode();
+    }
+
+    /// <summary>Hashes struct values independent of field enumeration order.</summary>
+    /// <param name="values">Nested values.</param>
+    /// <returns>The structural hash.</returns>
+    private int GetFieldsHashCode(Dictionary<string, object?> values)
+    {
+        var hash = 0;
+        foreach (var (name, value) in values)
+        {
+            hash ^= HashCode.Combine(StringComparer.Ordinal.GetHashCode(name), value is null ? 0 : GetHashCode(value));
+        }
+
+        return hash;
+    }
+
+    /// <summary>Hashes ordered map entries.</summary>
+    /// <param name="values">Nested values.</param>
+    /// <returns>The structural hash.</returns>
+    private int GetEntriesHashCode(KeyValuePair<object, object?>[] values)
+    {
+        HashCode hash = default;
+        foreach (var (key, value) in values)
+        {
+            hash.Add(GetHashCode(key));
+            hash.Add(value is null ? 0 : GetHashCode(value));
+        }
+
         return hash.ToHashCode();
     }
 }

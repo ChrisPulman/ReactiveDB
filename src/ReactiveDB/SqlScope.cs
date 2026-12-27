@@ -158,11 +158,6 @@ internal sealed class SqlScope(
         return new(token, true);
     }
 
-    /// <summary>Determines whether a recursive shape uses the bounded path.</summary>
-    /// <param name="keyed">Whether the recursive relation has keyed state.</param>
-    /// <returns>Whether to use packed generations.</returns>
-    private static bool IsOrdinaryBounded(bool keyed) => !keyed && SqlStatementLimits.Active.QueryMemoryBytes < long.MaxValue;
-
     /// <summary>Binds an independent reader against the captured physical inputs.</summary>
     /// <returns>Fresh execution.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -530,7 +525,7 @@ internal sealed class SqlScope(
             plans[i] = new(seed with { Origin = initial.Origin }, retain, history, keys.Success ? keys.Value : null, seed);
         }
 
-        var bounded = SqlStatementLimits.Active.QueryMemoryBytes < long.MaxValue && Array.TrueForAll(plans, static plan => plan.Key is null);
+        var bounded = Array.TrueForAll(plans, static plan => SqlRecursiveKey.Packs(plan.Seed, plan.Key));
         SqlExplain.Field("recursion_execution", bounded ? "packed-batch-spill" : "row");
         return new(plans, BindSteps, bounded, cancellationToken);
 
@@ -544,9 +539,9 @@ internal sealed class SqlScope(
                 var member = inputs[i];
                 var rows = member.Spill is { } spill ? new SqlRecursiveRows(spill, true) : new SqlRecursiveRows(member.Working, true);
                 scope[name] = seed with { Rows = rows };
-                if (history && member.Index is { } index)
+                if (history && member.Recurring is { } recurring)
                 {
-                    scope[$"recurring.{name}"] = seed with { Rows = new SqlRecursiveRows(index.Rows, true) };
+                    scope[$"recurring.{name}"] = seed with { Rows = recurring };
                 }
             }
 
@@ -573,7 +568,7 @@ internal sealed class SqlScope(
         }
 
         var input = recursive ? Recursive(text, header, tables, depth) : Rename(Build(text, tables, depth), header[Labels].Value);
-        var bounded = recursive && IsOrdinaryBounded(keyed);
+        var bounded = recursive && SqlRecursiveKey.Packs(input, keyed ? header["keys"].Value : null);
         if (recursive && SqlCteSafety.RequiresMaterialization(text, bindings))
         {
             var replay = Share(_ => input.Rows);
@@ -625,11 +620,6 @@ internal sealed class SqlScope(
         var labels = header[Labels].Value;
         var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Build(anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth), labels);
         var keys = header["keys"];
-        if (keys.Success)
-        {
-            SqlExplain.Field("recursion_execution", "row");
-        }
-
         return keys.Success
             ? SqlKeyedRecursion.Bind(seed, keys.Value, all, step.Contains("recurring.", StringComparison.OrdinalIgnoreCase), BindStep, cancellationToken)
             : SqlRecursion.Bind(seed, all, working => BindStep(working, null), cancellationToken);
@@ -694,7 +684,8 @@ internal sealed class SqlScope(
                 return Physical(statement);
             }
 
-            relation = Resolve(name);
+            var mark = SqlExplain.Mark();
+            relation = SqlSpatialScan.Narrow(Resolve(name), statement, bindings, mark, cancellationToken);
         }
 
         return SqlVirtualColumns.Select(relation, statement, queries, cancellationToken);

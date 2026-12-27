@@ -41,7 +41,20 @@ internal static class SqlSchemaNames
     /// <param name="text">Key or stored SQL.</param>
     /// <returns>Readable text.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static string Display(string text) => text.Replace(Separator, '.');
+    internal static string Display(string text)
+    {
+        var words = text.Split(Separator);
+        return string.Join('.', SqlQuotedNames.Decode(words));
+    }
+
+    /// <summary>Reads the written schema and relation names from a catalog key.</summary>
+    /// <param name="key">The catalog key.</param>
+    /// <returns>The written schema and relation names.</returns>
+    internal static (string Schema, string Name) Present(string key)
+    {
+        var (schema, name) = Split(key);
+        return (SqlQuotedNames.Decode(schema), SqlQuotedNames.Decode(name));
+    }
 
     /// <summary>Tests whether a key belongs to the connection's temporary namespace.</summary>
     /// <param name="key">Catalog key.</param>

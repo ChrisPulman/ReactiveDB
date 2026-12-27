@@ -357,10 +357,10 @@ public sealed class SqlIntegerJoinTests
         }
     }
 
-    /// <summary>Confirms fallbacks and ordinary integer misses under a finite budget.</summary>
+    /// <summary>Confirms the general operator and ordinary integer misses under a finite budget.</summary>
     /// <param name="tail">Join and condition under test.</param>
     /// <param name="count">Expected result count.</param>
-    /// <param name="rowEngine">Whether this shape requires row evaluation.</param>
+    /// <param name="general">Whether this shape requires the general key operator.</param>
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments("JOIN (VALUES (2)) b(y) ON a.x=b.y", 0, false)]
@@ -368,13 +368,13 @@ public sealed class SqlIntegerJoinTests
     [Arguments("JOIN (VALUES (1)) b(y) ON a.x IS NOT DISTINCT FROM b.y", 1, true)]
     [Arguments("JOIN (VALUES (1,'text')) b(y,v) ON a.x=b.y", 1, true)]
     [Arguments("JOIN (VALUES (1)) b(x) USING (x)", 1, true)]
-    public async Task UnsupportedShapesAndIntegerMisses(string tail, long count, bool rowEngine)
+    public async Task UnsupportedShapesAndIntegerMisses(string tail, long count, bool general)
     {
         var db = new Database();
         _ = await db.ExecuteSqlAsync("SET query_memory_bytes = 4096", default);
         var sql = $"SELECT COUNT(*) AS n FROM (VALUES (1)) a(x) {tail}";
         var plan = await db.Current.QuerySql($"EXPLAIN {sql}", default).ToArrayAsync();
-        await Assert.That(Field(plan, "join") == "row").IsEqualTo(rowEngine);
+        await Assert.That(Field(plan, "join") == "packed key join").IsEqualTo(general);
         await Assert.That((await db.Current.QuerySql(sql, default).SingleAsync())["n"]).IsEqualTo(count);
     }
 

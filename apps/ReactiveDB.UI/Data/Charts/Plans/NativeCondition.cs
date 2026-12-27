@@ -67,7 +67,7 @@ internal static class NativeCondition
     private static bool Add(List<PlanToken> part, TableModel table, List<string> equal, List<string> listed)
     {
         part = part.Count > QualifierLength && part[1].Is(".") ? part[QualifierLength..] : part;
-        if (part.Count <= ValueStart || part[0].Kind is not SqlTokenKind.Word || table.Column(part[0].Text) is not { } column)
+        if (part.Count <= ValueStart || !part[0].IsName || table.Column(part[0].Text) is not { } column)
         {
             return false;
         }

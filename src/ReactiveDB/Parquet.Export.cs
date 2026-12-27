@@ -63,7 +63,7 @@ public static partial class Parquet
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            barrier.Publish(temporary, destination, overwrite: true);
+            barrier.Publish(temporary, destination, overwrite: true, cancellationToken);
             ownsTemporary = false;
             return count;
         }

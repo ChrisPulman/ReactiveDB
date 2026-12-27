@@ -201,7 +201,7 @@ The last column lists what is still missing. S and V identifiers are tasks in [N
 | OPS-09 | `SqlOperationCriteriaTests.ImportPreservesQuotedFields`, `ShellImportTests.PreservesQuotedRecords` | `ShellImportTests.RollsBackDefaultImport`, `ShellImportTests.RejectLimitRollsBackCreation`, `SqlCopyTests.FailedLoadsAreAtomic` | None |
 | OPS-10 | `ShellApplicationTests.OnceOutput`, `ShellCommandTests.OutputDestinations` | `ShellCommandTests.OutputFailureRecovery` | None |
 | OPS-11 | `SqlOperationCriteriaTests.RestoreUsesCapturedRows`, `SnapshotBackupTests.RecoversCapturedCommit` | `SqlOperationCriteriaTests.RestoreUsesCapturedRows`, `MalformedInputRegressionTests.RetainedCheckpointsAreInvalidData` | None |
-| OPS-12 | `SqlDiagnosticLogTests.BoundedAndCancellable`, `SqlDiagnosticLogTests.ResourceCounters`, `SqlDiagnosticLogTests.ReopenAsync`, `SqlLogSinkTests.RotationAndRetention` | `SqlDiagnosticLogTests.SafeSinksAsync`, `SqlDiagnosticLogTests.FetchErrors`, `ProcessRecoveryTests.RecoverAfterExit` | S12: complete drill matrix with validation after reopen |
+| OPS-12 | `SqlDiagnosticEventTests.Correlates`, `SqlDiagnosticEventTests.ShutdownOnce`, `ShellDiagnosticsTests.CommandWritesPrivateBundle`, [`OperationalDrills.cs`](../scripts/OperationalDrills.cs) | `SqlDiagnosticEventTests.ClassifiesFailures`, `SqlDiagnosticEventTests.RetryDeadline`, `ShellDiagnosticsTests.OptionKeepsExistingFile` | S12: CI runs 11 portable faults on each platform and compares reopened data in three checkpoint formats. The bundle omits statement text, values and secrets. The real full-volume case in `RecoveryDrill.cs` runs on Linux only. The combined Linux and macOS runs remain outstanding. |
 
 ## Session and projection coverage
 

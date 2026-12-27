@@ -32,15 +32,15 @@ internal static class SqlStorageBinding
             throw new FormatException("Expected one to three identifier components.");
         }
 
-        var parts = new List<string> { SqlIdentifier.Decode(match.Groups["first"].Value) };
+        var parts = new List<string> { SqlQuotedNames.Encode(SqlIdentifier.Decode(match.Groups["first"].Value)) };
         if (match.Groups["second"].Success)
         {
-            parts.Add(SqlIdentifier.Decode(match.Groups["second"].Value));
+            parts.Add(SqlQuotedNames.Encode(SqlIdentifier.Decode(match.Groups["second"].Value)));
         }
 
         if (match.Groups["third"].Success)
         {
-            parts.Add(SqlIdentifier.Decode(match.Groups["third"].Value));
+            parts.Add(SqlQuotedNames.Encode(SqlIdentifier.Decode(match.Groups["third"].Value)));
         }
 
         var table = ((SqlInformation)resolve("information_schema.tables")).StorageTable(parts);

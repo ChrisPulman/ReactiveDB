@@ -11,11 +11,20 @@ namespace ReactiveDB;
 /// <summary>Bounded session events with an independent sink failure counter.</summary>
 internal sealed class SqlDiagnosticLog
 {
+    /// <summary>Mutation events.</summary>
+    internal const string TransactionComponent = "transaction";
+
+    /// <summary>Failure severity.</summary>
+    private const string ErrorLevel = "error";
+
     /// <summary>Detailed diagnostic severity.</summary>
     private const string DebugLevel = "debug";
 
     /// <summary>Query events.</summary>
     private const string QueryComponent = "query";
+
+    /// <summary>Label of an operation that ran out of time.</summary>
+    private const string TimeoutEvent = "timeout";
 
     /// <summary>Allocates process-local session identifiers.</summary>
     private static long _next;
@@ -92,6 +101,26 @@ internal sealed class SqlDiagnosticLog
     internal void Completed(SqlTransactionContext context, string component, string operation) =>
         Publish(context, "info", component, operation);
 
+    /// <summary>Records a finished transaction. An abandoned transaction is visible at the default level.</summary>
+    /// <param name="context">Transaction identity, shared by each of its statements.</param>
+    /// <param name="committed">Whether the transaction was published.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void Finished(SqlTransactionContext context, bool committed) =>
+        Publish(context, committed ? DebugLevel : "info", TransactionComponent, committed ? "commit" : "rollback");
+
+    /// <summary>Records a failed operation without copying its exception.</summary>
+    /// <param name="context">Execution identity.</param>
+    /// <param name="component">Engine component.</param>
+    /// <param name="error">Failure to classify.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void Failed(SqlTransactionContext context, string component, Exception error) => Publish(context, ErrorLevel, component, Classify(error));
+
+    /// <summary>Records an operation that its own deadline stopped, not its caller.</summary>
+    /// <param name="context">Execution identity.</param>
+    /// <param name="component">Engine component.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void TimedOut(SqlTransactionContext context, string component) => Publish(context, ErrorLevel, component, TimeoutEvent);
+
     /// <summary>Binds an execution without retaining its source in any event.</summary>
     /// <param name="sql">Original statement.</param>
     /// <param name="bind">Creates the pipeline for one execution.</param>
@@ -116,13 +145,23 @@ internal sealed class SqlDiagnosticLog
             }
             catch (Exception error)
             {
-                Failure(context, error);
+                Failed(context, QueryComponent, error);
                 throw;
             }
         }
 
         return new SqlStatementRows(Start(), Start);
     }
+
+    /// <summary>Uses a closed set of labels instead of copying exception data. A nested timeout decides the label.</summary>
+    /// <param name="error">Failure to classify.</param>
+    /// <returns>Constant event label.</returns>
+    private static string Classify(Exception error) => error switch
+    {
+        TimeoutException or { InnerException: TimeoutException } => TimeoutEvent,
+        OperationCanceledException => "cancelled",
+        _ => "failed",
+    };
 
     /// <summary>Observes streaming results without retaining fields.</summary>
     /// <param name="rows">Bound query.</param>
@@ -148,7 +187,7 @@ internal sealed class SqlDiagnosticLog
                 }
                 catch (Exception error)
                 {
-                    Failure(context, error);
+                    Failed(context, QueryComponent, error);
                     throw;
                 }
 
@@ -164,13 +203,6 @@ internal sealed class SqlDiagnosticLog
         }
     }
 
-    /// <summary>Uses a closed classification instead of copying exception data.</summary>
-    /// <param name="context">Execution identity.</param>
-    /// <param name="error">Failure to classify.</param>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private void Failure(SqlTransactionContext context, Exception error) =>
-        Publish(context, "error", QueryComponent, error is OperationCanceledException ? "cancelled" : "failed");
-
     /// <summary>Appends only engine labels and numeric measurements.</summary>
     /// <param name="context">Execution identity.</param>
     /// <param name="severity">Event severity.</param>
@@ -185,7 +217,7 @@ internal sealed class SqlDiagnosticLog
         {
             var options = _settings;
             if (!options.Enabled || (options.Component != "all" && options.Component != component)
-                || (severity != "error" && options.Level != DebugLevel && severity != options.Level))
+                || (severity != ErrorLevel && options.Level != DebugLevel && severity != options.Level))
             {
                 return;
             }

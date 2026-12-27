@@ -47,6 +47,9 @@ internal sealed partial record SqlFileOptions(string[] Paths, string? Filename, 
     /// <summary>Gets a value indicating whether the query names the inference sample size.</summary>
     internal bool HasSampleSize { get; init; }
 
+    /// <summary>Gets whether the call explicitly supplies any named reader option, including default-valued options.</summary>
+    internal bool HasNamedOptions { get; init; }
+
     /// <summary>Gets whether missing trailing CSV fields are padded with null.</summary>
     internal bool NullPadding { get; init; }
 
@@ -71,6 +74,9 @@ internal sealed partial record SqlFileOptions(string[] Paths, string? Filename, 
     /// <summary>Gets the explicit text compression name.</summary>
     internal string? Compression { get; init; }
 
+    /// <summary>Gets the opaque name of a host-registered Parquet encryption profile.</summary>
+    internal string? EncryptionConfig { get; init; }
+
     /// <summary>Gets the optional decoded text size limit.</summary>
     internal long? MaxDecodedBytes { get; init; }
 
@@ -90,7 +96,7 @@ internal sealed partial record SqlFileOptions(string[] Paths, string? Filename, 
             throw new FormatException("This file reader does not accept options.");
         }
 
-        var result = new SqlFileOptions(ReadPaths(parts[0]), null, false, false, true, false, ',');
+        var result = new SqlFileOptions(ReadPaths(parts[0]), null, false, false, true, false, ',') { HasNamedOptions = parts.Length > 1 };
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var index = 1; index < parts.Length; index++)
         {
@@ -141,6 +147,7 @@ internal sealed partial record SqlFileOptions(string[] Paths, string? Filename, 
     /// <exception cref="FormatException">The name or value is invalid.</exception>
     private static SqlFileOptions Apply(SqlFileOptions options, string key, string value) => key switch
     {
+        "ENCRYPTION_CONFIG" => options with { EncryptionConfig = Unquote(value) },
         "COMPRESSION" => options with { Compression = Unquote(value) },
         "MAX_DECODED_BYTES" => options with { MaxDecodedBytes = Integer(value, 1, long.MaxValue) },
         "FILENAME" => options with { Filename = FilenameOption(value) },

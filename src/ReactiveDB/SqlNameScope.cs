@@ -33,7 +33,7 @@ internal readonly record struct SqlNameScope(SqlDefinitions Definitions, string[
             return SqlInformation.Schema;
         }
 
-        return Definitions.Schemas.TryGetValue(name, out var stored) ? stored : throw new KeyNotFoundException($"Unknown schema '{name}'.");
+        return Definitions.Schemas.TryGetValue(name, out var stored) ? stored : throw new KeyNotFoundException($"Unknown schema '{SqlQuotedNames.Decode(name)}'.");
     }
 
     /// <summary>Finds an unqualified relation in the temporary namespace, then along the search path.</summary>

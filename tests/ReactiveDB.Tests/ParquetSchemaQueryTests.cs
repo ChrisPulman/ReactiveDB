@@ -150,6 +150,7 @@ public sealed class ParquetSchemaQueryTests
     [Arguments("DC0000", "BsonType()", "INTEGER")]
     [Arguments("EC0000", "UUIDType()", "UUID")]
     [Arguments("FC0000", "Float16Type()", "FLOAT")]
+    [Arguments("0C200000", "VariantType()", "INTEGER")]
     [Arguments("AC1308110000", "IntType(bitWidth=8, isSigned=true)", "TINYINT")]
     [Arguments("AC1308120000", "IntType(bitWidth=8, isSigned=false)", "UTINYINT")]
     [Arguments("AC1310110000", "IntType(bitWidth=16, isSigned=true)", "SMALLINT")]
@@ -235,7 +236,7 @@ public sealed class ParquetSchemaQueryTests
     /// <param name="annotation">The malformed logical type.</param>
     /// <returns>The verification task.</returns>
     [Test]
-    [Arguments("0C200000")]
+    [Arguments("0C220000")]
     [Arguments("8C111C000000")]
     [Arguments("8C111C4C00000000")]
     public async Task RejectsMalformedLogicalType(string annotation)

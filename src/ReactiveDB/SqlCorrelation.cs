@@ -163,7 +163,7 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
                     continue;
                 }
 
-                throw new ArgumentException($"Unknown outer column '{name}'.", nameof(statement));
+                throw new ArgumentException($"Unknown outer column '{SqlQuotedNames.Decode(name)}'.", nameof(statement));
             }
 
             parameter.Policy = () => SqlCollatedReader<T>.Policy(read);
