@@ -12,14 +12,12 @@ internal static class SqlComprehension
     /// <summary>Declaration of the element and optional one-based position.</summary>
     internal static readonly Regex Header = new(
         @"\AFOR\s+(?<args>[a-z_]\w*(?:\s*,\s*[a-z_]\w*)?)\s+IN\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Skips quoted strings as single tokens and tracks nested arguments and lists.</summary>
     private static readonly Regex Delimiters = new(
         """'(?:[^']|'')*'|"(?:[^"]|"")*"|[\[\](),]|\bFOR\b""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Looks for a top-level FOR before the first list separator.</summary>
     /// <param name="body">Text immediately after the opening bracket.</param>

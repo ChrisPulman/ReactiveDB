@@ -11,7 +11,7 @@ namespace ReactiveDB;
 internal static class SqlJsonTransform
 {
     /// <summary>Fields that can be represented by the SQL record grammar.</summary>
-    private static readonly Regex FieldName = new(@"\A\w+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+    private static readonly Regex FieldName = new(@"\A\w+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Recognizes transformation aliases.</summary>
     /// <param name="name">Function name.</param>

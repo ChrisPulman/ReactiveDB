@@ -18,8 +18,7 @@ internal sealed class SqlCatalogSelection(string catalog, string schema, SqlAtta
     /// <summary>Complete USE command grammar.</summary>
     private static readonly Regex Command = new(
         @"\A\s*USE\s+(?<first>" + Identifier + @")(?:\s*\.\s*(?<second>" + Identifier + @"))?\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Gets the canonical catalog alias.</summary>
     internal string Catalog { get; } = catalog;

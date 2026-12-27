@@ -22,14 +22,12 @@ internal static class SqlScriptParser
     /// <summary>Numeric expressions with no access to variables, names or callbacks.</summary>
     private static readonly Regex Arithmetic = new(
         @"\A[0-9][0-9. +*/%()-]*\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Protect quoted text while reducing qualified destinations to the local write grammar.</summary>
     private static readonly Regex Names = new(
         """'(?:[^']|'')*'|"(?:""|[^"])*"|\bCOLLATE\s+\w+(?:\.\w+)*|(?<temporary>\bCREATE\s+(?:OR\s+REPLACE\s+)?TEMP(?:ORARY)?\s+)|(?<qualified>\b[\p{L}_]\w*\s*\.\s*\w+)""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Session commands and prepared invocations.</summary>
     private static readonly FrozenSet<string> Session = Words("PREPARE DEALLOCATE EXECUTE SET RESET USE");

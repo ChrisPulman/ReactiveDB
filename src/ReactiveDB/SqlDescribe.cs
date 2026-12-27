@@ -18,8 +18,7 @@ internal static class SqlDescribe
         + $@"(?:(?<catalog>{Identifier})\s*\.\s*)?(?<scope>{Identifier}))?)?)"
         + """|SHOW\s+(?:(?<all>ALL\s+TABLES)|(?<databases>DATABASES)|(?<schemas>SCHEMAS)(?:\s+FROM\s+(?<database>\w+|"(?:[^"]|"")+"))?)"""
         + @"|(?:SHOW|DESC|DESCRIBE)\s+(?:(?<query>(?:SELECT|WITH|VALUES|PIVOT(?:_WIDER)?|UNPIVOT|FROM)\s+[\s\S]+)|(?<name>" + Identifier + @")))\s*;?\s*\z",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>Public output layout for DESCRIBE.</summary>
     private static readonly SqlMetadata Fields = new("column_name column_type null key default extra");

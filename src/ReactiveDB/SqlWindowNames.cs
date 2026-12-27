@@ -12,14 +12,12 @@ internal static class SqlWindowNames
     /// <summary>A single definition with its parenthesized body.</summary>
     private static readonly Regex Definition = new(
         @"\A(?<name>\w+)\s+AS\s*\((?<body>[\s\S]*)\)\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Optional inherited name before additions to a specification.</summary>
     private static readonly Regex Reference = new(
         @"\A(?<name>\w+)(?:\s+(?<extra>[\s\S]+))?\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Reads definitions from left to right and expands inherited specifications once.</summary>
     /// <param name="clause">WINDOW clause contents.</param>

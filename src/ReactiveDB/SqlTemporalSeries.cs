@@ -15,8 +15,7 @@ internal static class SqlTemporalSeries
     /// <summary>Recognizes temporal arguments without changing integral series binding.</summary>
     private static readonly Regex Temporal = new(
         @"\b(?:DATE|TIMESTAMP(?:TZ|_S|_MS|_NS)?|INTERVAL)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Identifies temporal series syntax.</summary>
     /// <param name="arguments">Source arguments.</param>

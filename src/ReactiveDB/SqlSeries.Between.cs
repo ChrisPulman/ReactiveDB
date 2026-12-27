@@ -18,8 +18,7 @@ internal sealed partial class SqlSeries
     /// <summary>Recognizes only a direct column and two signed integral literals, after ordinary binding.</summary>
     private static readonly Regex Between = new(
         @"\A(?<column>[a-zA-Z_][a-zA-Z_0-9]*)\s+BETWEEN\s+(?<lower>[+-]?[0-9]+)\s+AND\s+(?<upper>[+-]?[0-9]+)\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Creates a typed batch filter, or leaves general predicates on the scalar path.</summary>
     /// <param name="filter">Already bound WHERE text.</param>

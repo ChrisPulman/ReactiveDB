@@ -107,6 +107,7 @@ public sealed class SqlSortCancellationTests
         var table = new Table<int, int>(static row => row);
         _ = await table.InsertAsync(Enumerable.Range(0, Rows), CancellationToken.None);
         var onCaller = new List<bool>(Rows);
+        Thread? caller = null;
         var columns = new Dictionary<string, Func<int, object?>>(StringComparer.OrdinalIgnoreCase) { ["v"] = Record };
         var rows = table.ReadAsync(CancellationToken.None);
         var boundary = new AsyncLocal<Lock?>(static change =>
@@ -118,6 +119,7 @@ public sealed class SqlSortCancellationTests
         });
         var results = await OnDedicatedThread(() =>
         {
+            caller = Thread.CurrentThread;
             var gate = new Lock();
             using var scope = gate.EnterScope();
             boundary.Value = gate;
@@ -131,7 +133,7 @@ public sealed class SqlSortCancellationTests
 
         object? Record(int row)
         {
-            onCaller.Add(_onCallerThread);
+            onCaller.Add(ReferenceEquals(Thread.CurrentThread, caller));
             return row;
         }
     }

@@ -28,23 +28,21 @@ internal readonly record struct SqlMergeClause(string Scope, string Condition, G
     private const RegexOptions Options = RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking;
 
     /// <summary>Top-level separators, quoted literals and nested scopes.</summary>
-    private static readonly Regex Tokens = new(@"'(?:[^']|'')*'|[()]|\b(?:CASE|END|ON|USING|WHEN|THEN)\b", Options, TimeSpan.FromSeconds(1));
+    private static readonly Regex Tokens = new(@"'(?:[^']|'')*'|[()]|\b(?:CASE|END|ON|USING|WHEN|THEN)\b", Options);
 
     /// <summary>Branch selection.</summary>
     private static readonly Regex Selector = new(
         @"\A(?:(?<both>MATCHED)|NOT\s+MATCHED(?:\s+BY\s+(?:(?<stored>SOURCE)|TARGET))?)(?:\s+AND\s+(?<predicate>[\s\S]+))?\z",
-        Options,
-        TimeSpan.FromSeconds(1));
+        Options);
 
     /// <summary>Supported merge action forms.</summary>
     private static readonly Regex Operation = new(
         @"\A(?:(?<skip>DO\s+NOTHING)|(?<delete>DELETE)|(?<update>UPDATE)(?:\s+SET\s+(?<assign>[\s\S]+)|\s+BY\s+(?<mode>NAME|POSITION))?"
         + @"|(?<insert>INSERT)(?:\s+BY\s+(?<mode>NAME|POSITION)|(?:\s*\((?<names>[^()]*)\))?\s+VALUES\s*\((?<values>[\s\S]+)\)|\s+(?<defaults>DEFAULT\s+VALUES))?)\z",
-        Options,
-        TimeSpan.FromSeconds(1));
+        Options);
 
     /// <summary>List of unqualified shared column names.</summary>
-    private static readonly Regex SharedKeys = new(@"\A\(\s*\w+(?:\s*,\s*\w+)*\s*\)\z", RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+    private static readonly Regex SharedKeys = new(@"\A\(\s*\w+(?:\s*,\s*\w+)*\s*\)\z", RegexOptions.NonBacktracking);
 
     /// <summary>Expands a shared key list into qualified comparisons.</summary>
     /// <param name="text">Parenthesized names.</param>

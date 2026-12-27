@@ -14,8 +14,7 @@ public static class JsonAutoQueryExtensions
     /// <summary>SQL tokens and stream readers.</summary>
     private static readonly Regex Source = new(
         "'(?:(?:'')|[^'])*'|\"(?:(?:\"\")|[^\"])*\"|\\bread_(?:json_auto|json|ndjson_auto)\\s*\\(\\s*'input'\\s*(?:,\\s*sample_size\\s*=\\s*(?<size>-1|[1-9][0-9]*)\\s*)?\\)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Caller-owned JSON stream operations.</summary>
     /// <param name="stream">Readable input.</param>

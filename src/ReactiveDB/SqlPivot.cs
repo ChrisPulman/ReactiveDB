@@ -17,8 +17,7 @@ internal sealed class SqlPivot
     /// <summary>Skips literals and function names when inferring the remaining grouping columns.</summary>
     private static readonly Regex References = new(
         @"'(?:[^']|'')*'|\w+\s*\(|\w+",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Bound input.</summary>
     private readonly SqlResult _source;

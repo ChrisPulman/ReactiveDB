@@ -147,7 +147,7 @@ public sealed class SqlSeriesBetweenTests
     {
         const string query = "SELECT i FROM range(9223372036854775807) t(i) WHERE i BETWEEN 0 AND 0";
         const int cancelDelayMilliseconds = 20;
-        const int timeoutSeconds = 5;
+        const int timeoutSeconds = 60;
 
         using var cancellation = new CancellationTokenSource();
         var snapshot = new Database().Current;

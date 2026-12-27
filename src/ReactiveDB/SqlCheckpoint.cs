@@ -12,8 +12,7 @@ internal static class SqlCheckpoint
     /// <summary>Complete command syntax, with an optional literal catalog argument.</summary>
     private static readonly Regex Statement = new(
         @"\A\s*(?:(?:FORCE\s+)?CHECKPOINT|CALL\s+(?:force_checkpoint|checkpoint)\s*\(\s*(?:'(?<catalog>(?:[^']|'')*)'\s*)?\))\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Recognizes maintenance and returns its explicit catalog, if present.</summary>
     /// <param name="sql">Prepared SQL.</param>

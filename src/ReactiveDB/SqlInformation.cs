@@ -54,8 +54,7 @@ internal sealed partial class SqlInformation(
     /// <summary>Exact table-name filters can probe the captured catalog directly.</summary>
     private static readonly Regex TableFilter = new(
         @"\A\s*(?:\w+\.)?table_name\s*=\s*'(?<name>\w+)'\s*\z",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>Declared fields in ordinal order.</summary>
     private static readonly SqlMetadata Columns = new(

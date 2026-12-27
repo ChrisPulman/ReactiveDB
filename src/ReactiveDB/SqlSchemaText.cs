@@ -15,8 +15,7 @@ internal sealed class SqlSchemaText(SqlLayout layout, SqlAlter edit, bool local)
     /// <summary>Matches quoted strings as a unit so their contents are never renamed.</summary>
     internal static readonly Regex Tokens = new(
         @"'(?:[^']|'')*'|\w+\s*\(|\w+",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Builds the declaration in storage order.</summary>
     /// <returns>Declaration accepted by the file and SQL schema readers.</returns>

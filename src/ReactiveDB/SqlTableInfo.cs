@@ -13,14 +13,12 @@ internal sealed class SqlTableInfo(ITableState entry) : ISqlSource
     /// <summary>Recognizes a metadata command.</summary>
     private static readonly Regex Command = new(
         @"\A\s*PRAGMA\s+table_info\s*\(\s*(?:'(?<name>(?:[^']|'')+)'|(?<name>\w+))\s*\)\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Recognizes the metadata relation in a selection.</summary>
     private static readonly Regex Relation = new(
         @"'(?:[^']|'')*'|(?<source>\b(?:FROM|JOIN))\s+pragma_table_info\s*\(\s*'(?<name>(?:[^']|'')+)'\s*\)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Result column layout.</summary>
     private static readonly SqlMetadata Fields = new("cid name type notnull dflt_value pk");

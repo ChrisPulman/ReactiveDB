@@ -13,7 +13,6 @@ public sealed class SqlVectorizedDoubleAllocationTests
     [NotInParallel]
     public async Task RepeatedDoubleAndIntegerLookupDoesNotAllocate()
     {
-        const int warmupIterations = 2048;
         const int iterations = 20_000;
         const int groupValue = 37;
         const double doubleValue = 123.5;
@@ -22,11 +21,12 @@ public sealed class SqlVectorizedDoubleAllocationTests
         SqlGroupCell[] probe = [new(BitConverter.DoubleToInt64Bits(doubleValue), null), new(integerValue, null)];
         var groups = new Dictionary<SqlGroupCell[], int>(new SqlGroupCell.Comparer([true, false])) { [retained] = groupValue };
         var alternate = groups.GetAlternateLookup<ReadOnlySpan<SqlGroupCell>>();
-        var sum = Probe(warmupIterations);
+        var warmup = Probe(iterations);
         var before = GC.GetAllocatedBytesForCurrentThread();
-        sum += Probe(iterations);
+        var sum = Probe(iterations);
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        await Assert.That(sum).IsEqualTo((warmupIterations + iterations) * groupValue);
+        await Assert.That(warmup).IsEqualTo(iterations * groupValue);
+        await Assert.That(sum).IsEqualTo(iterations * groupValue);
         await Assert.That(allocated).IsEqualTo(0L);
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]

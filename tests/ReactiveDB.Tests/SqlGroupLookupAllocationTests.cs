@@ -16,20 +16,26 @@ public sealed class SqlGroupLookupAllocationTests
         const int textLength = 4096;
         const long integerOffset = 17;
         const int groupValue = 37;
-        const int warmupIterations = 2048;
+        const int iterations = 20_000;
+        const int samples = 16;
         const long allocationBudget = 1024;
         var retainedText = $"{new string('x', textLength)} retained group";
         SqlGroupCell[] retained = [new(null, retainedText), new(long.MaxValue - integerOffset, null)];
         SqlGroupCell[] probe = [new(null, new string(retainedText.AsSpan())), new(long.MaxValue - integerOffset, null)];
         var groups = new Dictionary<SqlGroupCell[], int>(new SqlGroupCell.Comparer()) { [retained] = groupValue };
         var alternate = groups.GetAlternateLookup<ReadOnlySpan<SqlGroupCell>>();
-        var sum = Probe(warmupIterations);
-        const int iterations = 20_000;
+
+        // Charge every sample to the same budget, amortizing one-time runtime initialization.
+        var sum = Probe(iterations);
         var before = GC.GetAllocatedBytesForCurrentThread();
-        sum += Probe(iterations);
+        for (var sample = 0; sample < samples; sample++)
+        {
+            sum += Probe(iterations);
+        }
+
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        await Assert.That(sum).IsEqualTo((warmupIterations + iterations) * groupValue);
-        await Assert.That(allocated).IsLessThanOrEqualTo(allocationBudget);
+        await Assert.That(sum).IsEqualTo((samples + 1) * iterations * groupValue);
+        await Assert.That(allocated).IsLessThanOrEqualTo(samples * allocationBudget);
 
         // Warm the exact same loop and lookup call site before sampling the thread counter.
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]

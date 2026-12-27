@@ -15,14 +15,12 @@ internal readonly record struct SqlMutationInput(string Assignments, string Sour
     /// <summary>Keywords and nesting delimiters outside string literals.</summary>
     private static readonly Regex Clauses = new(
         @"'(?:[^']|'')*'|[()]|\b(?:FROM|WHERE)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>One table, table function or derived input with a correlation name.</summary>
     private static readonly Regex Relation = new(
         @"\A(?<name>(?:information_schema\.)?\w+)(?:\s*\([-+,\s\d]*\))?(?:\s+(?:AS\s+)?(?<alias>\w+)(?:\s*\(\s*\w+(?:\s*,\s*\w+)*\s*\))?)?\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Locates the outer WHERE and the optional UPDATE source.</summary>
     /// <param name="groups">Parsed write.</param>

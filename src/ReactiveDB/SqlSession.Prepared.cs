@@ -18,17 +18,15 @@ internal sealed partial class SqlSession
     /// <summary>Registration and removal syntax.</summary>
     private static readonly Regex Registration = new(
         @"\A\s*(?:PREPARE\s+" + NamePattern + @"\s*(?<declaration>.+?)|DEALLOCATE\s+(?:PREPARE\s+)?" + NamePattern + @")\s*;?\s*\z",
-        Options,
-        TimeSpan.FromSeconds(1));
+        Options);
 
     /// <summary>Execution syntax.</summary>
     private static readonly Regex Invocation = new(
         @"\A\s*EXECUTE\s+" + NamePattern + @"\s*(?:\((?<args>.*)\))?\s*;?\s*\z",
-        Options,
-        TimeSpan.FromSeconds(1));
+        Options);
 
     /// <summary>Named argument with its scalar expression.</summary>
-    private static readonly Regex Argument = new(@"\A\s*" + NamePattern + @"\s*:=\s*(?<value>.+)\z", Options, TimeSpan.FromSeconds(1));
+    private static readonly Regex Argument = new(@"\A\s*" + NamePattern + @"\s*:=\s*(?<value>.+)\z", Options);
 
     /// <summary>Templates are published under the session gate and read outside it.</summary>
     private Dictionary<string, Prepared>? _prepared;

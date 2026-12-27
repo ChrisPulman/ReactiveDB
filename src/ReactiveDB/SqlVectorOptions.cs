@@ -40,8 +40,7 @@ internal sealed record SqlVectorOptions(VectorSearchMetric Metric, int Links, in
     /// <summary>One assignment in a WITH list.</summary>
     private static readonly Regex Assignment = new(
         @"\A\s*(?<name>\w+)\s*=\s*(?:'(?<value>\w+)'|(?<value>[0-9]+(?:\.[0-9]+)?))\s*\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Gets the options of a declaration without a WITH list.</summary>
     internal static SqlVectorOptions Default { get; } = new(VectorSearchMetric.Euclidean, DefaultLinks, DefaultConstruction, DefaultSearch, DefaultRecall, 0);

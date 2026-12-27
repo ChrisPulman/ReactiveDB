@@ -10,7 +10,7 @@ namespace ReactiveDB;
 internal sealed partial class SqlMutationJoin<T>
 {
     /// <summary>Only complete conjunctions of direct comparisons qualify.</summary>
-    private static readonly Regex Conjunction = new(@"\bAND\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+    private static readonly Regex Conjunction = new(@"\bAND\b", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>Builds a common lookup for update, delete and merge.</summary>
     /// <param name="condition">Fully bound predicate text.</param>

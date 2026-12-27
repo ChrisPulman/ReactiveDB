@@ -32,7 +32,7 @@ public sealed class ColumnCallScannerTests
     [Arguments("COLUMNS\u001c(*) + COLUMNS\u2003(*)")]
     public async Task PreservesOriginalTokens(string text)
     {
-        var original = new Regex(@"'(?:[^']|'')*'|(?:\bUNPACK|\bCOLUMNS)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+        var original = new Regex(@"'(?:[^']|'')*'|(?:\bUNPACK|\bCOLUMNS)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
         var expected = new List<string>();
         foreach (var match in original.EnumerateMatches(text))
         {

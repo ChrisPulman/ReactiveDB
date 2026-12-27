@@ -14,14 +14,12 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
     /// <summary>Qualified identifiers outside string literals and numeric constants.</summary>
     private static readonly Regex References = new(
         @"'(?:[^']|'')*'|\b(?i:COLLATE)\s+[\p{L}_]\w*(?:\.\w+)*|\b[\p{L}_]\w*(?:\.\w+)+",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>An equality that can use an indexed lookup.</summary>
     private static readonly Regex Equality = new(
         @"\A\s*(?<first>\w+(?:\.\w+)?)\s*=\s*(?<second>\w+(?:\.\w+)?)\s*\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Parameter cells shared by input predicates and result projections.</summary>
     private readonly List<Parameter> _parameters = [];

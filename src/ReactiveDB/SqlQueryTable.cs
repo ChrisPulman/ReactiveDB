@@ -16,23 +16,20 @@ internal static class SqlQueryTable
     /// <summary>Calls and quoted tokens, scanned together to preserve literal text.</summary>
     private static readonly Regex Calls = new(
         "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|\\bquery_table\\s*\\(",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Supported relation introducers.</summary>
-    private static readonly Regex Source = new(@"(?:\b(?:FROM|JOIN)|,)\s*\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+    private static readonly Regex Source = new(@"(?:\b(?:FROM|JOIN)|,)\s*\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Literal identifiers accepted by the catalog grammar.</summary>
     private static readonly Regex Name = new(
         @"\A'(?<name>" + Identifier + @"(?:\s*\.\s*" + Identifier + @"){0,2})'\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Optional literal union alignment.</summary>
     private static readonly Regex Alignment = new(
         @"\A(?:by_name\s*(?::=|=)\s*)?(?<value>true|false)\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Expands scalar and nonempty list inputs before any source is bound.</summary>
     /// <param name="sql">Comment normalized SQL.</param>

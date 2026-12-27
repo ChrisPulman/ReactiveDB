@@ -12,8 +12,7 @@ internal static class SqlColumnPattern
     /// <summary>Pattern clause after a star.</summary>
     private static readonly Regex Operator = new(
         @"\A(?<not>NOT\s+)?(?<mode>ILIKE|LIKE|GLOB|SIMILAR\s+TO)\s+(?<pattern>'(?:[^']|'')*')\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Removes columns excluded by a star pattern.</summary>
     /// <param name="fields">Available fields.</param>

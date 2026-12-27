@@ -14,8 +14,7 @@ internal sealed class SqlVectorIndex : SqlMethodIndex
     /// <summary>Accepted column types.</summary>
     private static readonly Regex VectorType = new(
         @"\A(?<element>\w+)\s*\[\s*(?<width>[0-9]+)\s*\]\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Graph and later changes.</summary>
     private readonly SqlMethodState<SqlVectorNodes> _state;

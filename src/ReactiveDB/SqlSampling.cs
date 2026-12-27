@@ -24,8 +24,7 @@ internal static class SqlSampling
     private static readonly Regex Syntax = new(
         @"\A\s*(?:" + Size + @"(?:\s*\(\s*(?<method>\w+)(?:\s*,\s*(?<seed>\d+))?\s*\))?"
         + @"|(?<method>[a-z]+)?\s*\(\s*" + Size + @"\s*\)(?:\s*REPEATABLE\s*\(\s*(?<seed>\d+)\s*\))?)\s*\z",
-        RegexOptions.NonBacktracking | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.NonBacktracking | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>Collects a bounded sample for row sampling and typed quantiles.</summary>
     /// <typeparam name="T">Observation type.</typeparam>

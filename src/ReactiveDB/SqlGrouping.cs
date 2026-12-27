@@ -24,8 +24,7 @@ internal sealed class SqlGrouping(Dictionary<string, int> positions, Func<string
     /// <summary>Recognizes grouping operators without treating ordinary scalar functions as operators.</summary>
     private static readonly Regex Header = new(
         @"\A(?:(?<sets>GROUPING\s+SETS)|(?<cube>CUBE)|(?<roll>ROLLUP))?\s*\(",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Gets all expressions used by any group.</summary>
     internal List<string> Keys { get; } = [];

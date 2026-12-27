@@ -22,8 +22,7 @@ internal sealed record SqlMacro(string Name, SqlMacroSignature[] Signatures, str
         + @"\s*(?<body>\((?:[^;']|'(?:[^']|'')*')*?)"
         + @"|DROP\s+(?:(?<temporary>TEMP(?:ORARY)?)\s+)?(?:MACRO|FUNCTION)\s+(?:TABLE\s+)?"
         + @"(?:IF\s+(?<optional>EXISTS)\s+)?" + Identifier + @")\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Gets whether the signatures produce a relation.</summary>
     internal bool Table => Signatures[0].Table;

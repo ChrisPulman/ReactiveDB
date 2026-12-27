@@ -13,8 +13,7 @@ internal static class SqlSequenceQuery
     /// <summary>One named sequence, with an optional output alias.</summary>
     private static readonly Regex Scalar = new(
         @"\A\s*SELECT\s+(?<function>NEXTVAL|CURRVAL)\s*\(\s*'(?<name>\w+)'\s*\)(?:\s+(?:AS\s+)?(?<alias>\w+))?\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Recognizes candidate query statements on the returning write path.</summary>
     /// <param name="sql">SQL statement.</param>

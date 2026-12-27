@@ -26,8 +26,7 @@ internal sealed partial record SqlFileOptions(string[] Paths, string? Filename, 
     /// <summary>One validated CSV column entry retaining its two quoted literals.</summary>
     private static readonly Regex ColumnEntry = new(
         @"\A\s*(?<name>'(?:[^']|'')*')\s*:\s*(?<type>'(?:[^']|'')*')\s*\z",
-        RegexOptions.NonBacktracking | RegexOptions.CultureInvariant,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
 
     /// <summary>Gets the CSV quote character.</summary>
     internal char Quote { get; init; } = '"';

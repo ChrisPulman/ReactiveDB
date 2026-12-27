@@ -13,14 +13,12 @@ internal static class SqlApplicationPushdown
     /// <summary>A simple projected column with an optional source qualifier and output alias.</summary>
     private static readonly Regex Projection = new(
         @"\A\s*(?:(?<source>[A-Za-z_][A-Za-z0-9_]*)\.)?(?<field>[A-Za-z_][A-Za-z0-9_]*)(?:\s+AS\s+[A-Za-z_][A-Za-z0-9_]*)?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>One complete simple conjunct, including its trailing separator.</summary>
     private static readonly Regex Conjunct = new(
         @"\A\s*(?:(?<source>[A-Za-z_][A-Za-z0-9_]*)\.)?(?<field>[A-Za-z_][A-Za-z0-9_]*)\s*(?:<=|>=|<>|!=|=|<|>)\s*(?:[+-]?\d+|'(?:[^']|'')*')(?:\s+AND\s+|\s*\z)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Clauses requiring the complete source and residual evaluation.</summary>
     private static readonly string[] ComplexGroups =

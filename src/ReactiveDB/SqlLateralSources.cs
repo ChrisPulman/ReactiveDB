@@ -12,14 +12,12 @@ internal static class SqlLateralSources
     /// <summary>Moves source ordinality into the generated relation.</summary>
     internal static readonly Regex Ordinality = new(
         @"\A\s+WITH\s+ORDINALITY\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Finds candidate join inputs outside quoted SQL values and identifiers.</summary>
     private static readonly Regex Inputs = new(
         """'(?:[^']|'')*'|"(?:[^"]|"")*"|(?:\bJOIN|,)\s*(?<lateral>LATERAL\s+)?(?<call>(?:(?<json>json_each|json_tree)|range|generate_series|repeat|sql_tokenize|app_[A-Za-z0-9_]+)\s*\()""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Normalizes dependent function inputs to reusable derived relations.</summary>
     /// <param name="sql">Original statement.</param>

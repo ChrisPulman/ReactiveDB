@@ -12,8 +12,7 @@ internal static class SqlWindowInterval
     /// <summary>Constant interval endpoint syntax.</summary>
     private static readonly Regex Endpoint = new(
         @"\AINTERVAL\s+(?<literal>'(?:[^']|'')*'(?:\s+[A-Z]+)?|\d+(?:\.\d+)?\s+[A-Z]+)\s+(?<direction>PRECEDING|FOLLOWING)\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Reads a nonnegative constant calendar displacement.</summary>
     /// <param name="text">Endpoint text.</param>

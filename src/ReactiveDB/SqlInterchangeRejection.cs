@@ -13,8 +13,7 @@ internal static class SqlInterchangeRejection
     /// <summary>Recognizes transfer and attachment statements that are outside the supported statement set.</summary>
     private static readonly Regex UnsupportedStatement = new(
         @"\A\s*(?<kind>COPY|EXPORT\s+DATABASE|IMPORT\s+DATABASE|ATTACH|DETACH)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Maps known external table functions to the capability that would be required.</summary>
     private static readonly FrozenDictionary<string, string> TableFunctions = new Dictionary<string, string>(StringComparer.Ordinal)

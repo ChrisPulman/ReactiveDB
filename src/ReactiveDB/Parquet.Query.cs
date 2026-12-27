@@ -23,8 +23,7 @@ public static partial class Parquet
     /// <summary>Separates words from quoted values and punctuation for source validation.</summary>
     private static readonly Regex ParquetTokens = new(
         "'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|\\w+|[^\\s]",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Queries data or footer metadata on a readable seekable input stream. The stream remains open.</summary>
     /// <param name="source">The readable seekable stream.</param>

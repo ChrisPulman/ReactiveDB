@@ -18,8 +18,7 @@ internal static partial class SqlPointProjection
     /// <summary>Matches an entire direct projection without modifiers, expressions or additional clauses.</summary>
     private static readonly Regex Direct = new(
         @"\A\s*SELECT\s+(?<columns>[a-z_]\w*(?:\s*,\s*[a-z_]\w*)*)\s+FROM\s+(?<table>\w+)\s+WHERE\s+(?<key>[a-z_]\w*)\s*=\s*(?<value>[+-]?[0-9]+)\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Recognizes a point read after name resolution and before general catalog planning.</summary>
     /// <param name="snapshot">Captured catalog.</param>

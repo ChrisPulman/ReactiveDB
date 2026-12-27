@@ -241,12 +241,23 @@ public sealed class TemporalUtilityConformanceTests
     public async Task SleepAndEnvironment()
     {
         var snapshot = new Database().Current;
-        const int cancelAfter = 50;
         const int bound = 30;
-        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(cancelAfter));
-        var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        await Assert.That(async () => await snapshot.QuerySql("SELECT sleep_ms(60000)", cancellation.Token).ToArrayAsync()).Throws<OperationCanceledException>();
-        await Assert.That(System.Diagnostics.Stopwatch.GetElapsedTime(started)).IsLessThan(TimeSpan.FromSeconds(bound));
+        using var cancellation = new CancellationTokenSource();
+        var sleep = Task.Run(() =>
+        {
+            var previous = SynchronizationContext.Current;
+            try
+            {
+                SynchronizationContext.SetSynchronizationContext(new CancelOnSleep(cancellation));
+                return snapshot.QuerySql("SELECT sleep_ms(60000)", cancellation.Token).ToArrayAsync().AsTask();
+            }
+            finally
+            {
+                SynchronizationContext.SetSynchronizationContext(previous);
+            }
+        });
+        await Assert.That(async () => await sleep.WaitAsync(TimeSpan.FromSeconds(bound))).Throws<OperationCanceledException>();
+        await Assert.That(cancellation.IsCancellationRequested).IsTrue();
         var nulls = await snapshot.QuerySql("SELECT sleep_ms(NULL) AS s, get_block_size(NULL) AS b", CancellationToken.None).SingleAsync();
         await Assert.That(nulls["s"]).IsNull();
         await Assert.That(nulls["b"]).IsNull();
@@ -309,4 +320,32 @@ public sealed class TemporalUtilityConformanceTests
     /// <returns>Block size or null.</returns>
     private static async Task<object?> BlockSizeAsync(DatabaseFile file) =>
         (await file.Current.QuerySql("SELECT get_block_size('reactivedb') AS b", CancellationToken.None).SingleAsync())["b"];
+
+    /// <summary>Cancels at the actual wait, after the query has entered sleep_ms.</summary>
+    [System.Diagnostics.DebuggerDisplay("Cancelled = {_source.IsCancellationRequested}")]
+    private sealed class CancelOnSleep : SynchronizationContext
+    {
+        /// <summary>Cancellation for the running statement.</summary>
+        private readonly CancellationTokenSource _source;
+
+        /// <summary>Initializes a new instance of the <see cref="CancelOnSleep"/> class.</summary>
+        /// <param name="source">Statement cancellation.</param>
+        internal CancelOnSleep(CancellationTokenSource source)
+        {
+            _source = source;
+            SetWaitNotificationRequired();
+        }
+
+        /// <inheritdoc/>
+        public override int Wait(IntPtr[] waitHandles, bool waitAll, int millisecondsTimeout)
+        {
+            const int sleepMilliseconds = 60_000;
+            if (millisecondsTimeout == sleepMilliseconds)
+            {
+                _source.Cancel();
+            }
+
+            return base.Wait(waitHandles, waitAll, millisecondsTimeout);
+        }
+    }
 }

@@ -16,8 +16,7 @@ internal static class SqlTypeStatement
     private static readonly Regex Statement = new(
         @"\A\s*(?:CREATE\s+TYPE\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?<name>" + Part + @"(?:\s*\.\s*" + Part + @"){0,2})\s+AS\s+(?<body>(?:[^;']|'(?:[^']|'')*')+)"
         + @"|(?<drop>DROP)\s+TYPE\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<name>" + Part + @"(?:\s*\.\s*" + Part + @"){0,2})(?:\s+(?:(?<cascade>CASCADE)|RESTRICT))?)\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Matches a complete type statement.</summary>
     /// <param name="sql">SQL text.</param>

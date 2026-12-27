@@ -15,8 +15,7 @@ internal static class SqlStorageBinding
     /// <summary>At most one catalog, schema and relation.</summary>
     private static readonly Regex Identifier = new(
         $@"\A\s*(?<first>{Part})\s*(?:\.\s*(?<second>{Part})\s*(?:\.\s*(?<third>{Part})\s*)?)?\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Resolves a qualified table name to its storage metadata.</summary>
     /// <param name="name">Decoded object argument.</param>

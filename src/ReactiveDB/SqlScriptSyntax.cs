@@ -13,8 +13,7 @@ internal static class SqlScriptSyntax
     /// <summary>Recognizes a single optionally quoted savepoint name.</summary>
     private static readonly Regex SavepointName = new(
         """\A(?:(?<keyword>SAVEPOINT)\s+)?(?<name>[\p{L}_][\p{L}\p{N}_]*|"(?:[^"]|"")+")\z""",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>Classifies statements for batch framing.</summary>
     internal enum TransactionControl

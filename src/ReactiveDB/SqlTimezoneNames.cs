@@ -16,8 +16,7 @@ internal sealed class SqlTimezoneNames(DateTime instant) : ISqlSource
     /// <summary>Skips SQL strings and quoted identifiers when normalizing source calls.</summary>
     private static readonly Regex Source = new(
         "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|(?<prefix>\\b(?:FROM|JOIN))\\s+(?:pg_catalog\\.)?pg_timezone_names\\b(?:\\s*\\(\\s*\\))?",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Shared column readers.</summary>
     private static readonly SqlMetadata Columns = new("name abbrev utc_offset is_dst");

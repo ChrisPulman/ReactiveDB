@@ -72,16 +72,21 @@ public sealed class WriteRetryDeadlineTests
         const int maximumAttempts = 3;
         const int timeoutMinutes = 2;
         var options = new DatabaseWriteRetryOptions(maximumAttempts, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(timeoutMinutes));
-        await Assert.That(async () => await database.WriteWithRetryAsync(
+        var pending = database.WriteWithRetryAsync(
             async (transaction, attempt, token) =>
             {
                 attempts = attempt.Number;
                 _ = await transaction.ExecuteSqlAsync("INSERT INTO items VALUES (1)", token);
                 _ = await database.ExecuteSqlAsync("INSERT INTO items VALUES (2)", token);
-                cancellation.CancelAfter(TimeSpan.FromSeconds(1));
             },
             options,
-            cancellation.Token)).Throws<OperationCanceledException>();
+            cancellation.Token).AsTask();
+
+        // These in-memory statements complete synchronously. The first suspension is the retry backoff.
+        await Assert.That(attempts).IsEqualTo(1);
+        await Assert.That(pending.IsCompleted).IsFalse();
+        await cancellation.CancelAsync();
+        await Assert.That(async () => await pending.WaitAsync(TimeSpan.FromMinutes(1))).Throws<OperationCanceledException>();
         await Assert.That(attempts).IsEqualTo(1);
         var row = await database.Current.QuerySql("SELECT COUNT(*) AS n FROM items", CancellationToken.None).SingleAsync();
         await Assert.That(row["n"]).IsEqualTo(1L);

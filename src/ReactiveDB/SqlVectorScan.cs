@@ -23,14 +23,12 @@ internal static class SqlVectorScan
     /// <summary>A column on the left of a distance operator.</summary>
     private static readonly Regex Operator = new(
         @"\A(?<column>(?:\w+\.)?\w+)\s*(?<name><->|<=>)\s*(?<query>(?:ARRAY\s*)?\[[^\[\]]*\](?:\s*::\s*\w+\s*\[\s*\d*\s*\])?|CAST\s*\([^()]*\))\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Names assigned by an alias or by a star modifier.</summary>
     private static readonly Regex OutputName = new(
         @"\bAS\s+(?<output>\w+)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Reads candidate rows in key order when an index can answer the query.</summary>
     /// <param name="table">Table version.</param>

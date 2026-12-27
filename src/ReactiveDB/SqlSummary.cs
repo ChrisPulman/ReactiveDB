@@ -15,8 +15,7 @@ internal static class SqlSummary
     /// <summary>Accepts a catalog relation or a query, including a deferred pivot.</summary>
     private static readonly Regex Command = new(
         @"\ASUMMARIZE\s+(?:(?<query>(?:SELECT|FROM|WITH|VALUES|PIVOT(?:_WIDER)?|UNPIVOT)\s+[\s\S]+)|(?<table>(?:information_schema\.)?\w+))\s*;?\s*\z",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>Result fields in display order.</summary>
     private static readonly string[] Fields =

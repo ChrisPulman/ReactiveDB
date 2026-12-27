@@ -103,7 +103,9 @@ public sealed class IoTIngestionTests
     public async Task ConcurrentClients()
     {
         var database = await CreateAsync();
-        await using var ingestion = new IoTIngestion<int, int>(database, Rows, QueueCapacity, BatchSize, TimeSpan.FromMilliseconds(CollectionMilliseconds));
+
+        // The producers fill an exact number of batches. Let size trigger publication even on a busy pool.
+        await using var ingestion = new IoTIngestion<int, int>(database, Rows, QueueCapacity, BatchSize, TimeSpan.FromSeconds(DrainWindowSeconds));
         var writes = new Task[ConcurrentRows];
         for (var value = 0; value < writes.Length; value++)
         {

@@ -18,8 +18,7 @@ internal sealed partial class SqlSession(SqlConnectionRandom owner)
     private static readonly Regex Statement = new(
         @"\A\s*(?:USE\s+(?<use>\w+(?:\s*\.\s*\w+)?)|SET\s+" + ScopePattern + @"(?<option>search_path|schema)\s*(?:=|TO\b)\s*(?<value>'(?:[^']|'')*'|\w+)"
         + @"|RESET\s+" + ScopePattern + @"(?:search_path|schema))\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Ordered schemas for unqualified lookup. The first entry receives unqualified creations.</summary>
     private string[] _path = DefaultPath;

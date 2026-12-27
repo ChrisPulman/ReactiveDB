@@ -13,8 +13,7 @@ internal record struct SqlInferredType
     /// <summary>Validates schema field identifiers.</summary>
     private static readonly System.Text.RegularExpressions.Regex FieldName = new(
         @"\A\w+\z",
-        System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        System.Text.RegularExpressions.RegexOptions.CultureInvariant | System.Text.RegularExpressions.RegexOptions.NonBacktracking);
 
     /// <summary>SQL type names for scalar query results.</summary>
     private static readonly FrozenDictionary<Type, string> Types = new Dictionary<Type, string>

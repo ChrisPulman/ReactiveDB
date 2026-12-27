@@ -138,8 +138,7 @@ internal sealed class SqlGroupedWindow<T>
         /// <summary>Calls outside quoted text.</summary>
         private static readonly Regex Calls = new(
             "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|\\b(?<name>\\w+)\\s*\\(",
-            RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-            TimeSpan.FromSeconds(1));
+            RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
         /// <summary>Expression to private output label.</summary>
         private readonly Dictionary<string, string> _expressions = SqlSession.CreateRegistry<string>();

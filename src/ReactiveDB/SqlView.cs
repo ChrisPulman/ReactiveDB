@@ -18,8 +18,7 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
     /// <summary>Projection that can reuse the original stream and its column metadata.</summary>
     private static readonly Regex All = new(
         @"\A\s*SELECT\s+\*\s+FROM\s+(?<source>\w+)\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Unfiltered wildcard source, resolved afresh in the caller's snapshot.</summary>
     private readonly string _source = All.Match(definition.TrimEnd()).Groups["source"].Value;

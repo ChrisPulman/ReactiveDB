@@ -19,8 +19,7 @@ internal static partial class SqlPointProjection
     private static readonly Regex Qualified = new(
         @"\A\s*SELECT\s+[a-z_]\w*(?:\s*,\s*[a-z_]\w*)*\s+FROM\s+(?<relation>(?<catalog>[a-z_]\w*)\.(?:(?<schema>[a-z_]\w*)\.)?(?<table>[a-z_]\w*))"
         + @"\s+WHERE\s+[a-z_]\w*\s*=\s*[+-]?[0-9]+\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Reuses the typed key binding for a table in a captured catalog.</summary>
     /// <param name="route">Statement-local snapshots.</param>

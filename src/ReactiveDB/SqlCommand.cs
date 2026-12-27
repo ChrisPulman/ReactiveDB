@@ -70,20 +70,17 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     /// <summary>Single-statement write grammar shared by in-memory and durable transactions.</summary>
     private static readonly Regex Statement = new(
         @"\A\s*(?:(?<mutation>" + Mutation + Definitions,
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Require the trailing projection so a source expression cannot consume it.</summary>
     private static readonly Regex Projected = new(
         @"\A\s*(?<mutation>" + Mutation + Projection,
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Finds the word after an insertion target. It is an alias when it cannot start the input.</summary>
     private static readonly Regex Inserted = new(
         @"\A\s*INSERT(?:\s+OR\s+(?:REPLACE|IGNORE))?\s+INTO\s+\w+\s+(?<alias>\w+)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Words that can follow an insertion target without being its alias.</summary>
     private static readonly System.Collections.Frozen.FrozenSet<string> InputWords = System.Collections.Frozen.FrozenSet.ToFrozenSet(
@@ -244,14 +241,12 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
         /// <summary>Statement without a projection.</summary>
         private static readonly Regex Change = new(
             @"\A\s*(?:(?<mutation>" + Mutations + Definitions,
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-            TimeSpan.FromSeconds(1));
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
         /// <summary>Statement with a projection.</summary>
         private static readonly Regex Returning = new(
             @"\A\s*(?<mutation>" + Mutations + Projection,
-            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-            TimeSpan.FromSeconds(1));
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
         /// <summary>Parses an insertion with a named target.</summary>
         /// <param name="text">Statement with an explicit alias.</param>

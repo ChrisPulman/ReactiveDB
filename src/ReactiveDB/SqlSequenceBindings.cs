@@ -16,8 +16,7 @@ internal sealed class SqlSequenceBindings
     /// <summary>Consumes complete quoted strings before looking for counter functions.</summary>
     private static readonly Regex Calls = new(
         @"'(?:[^']|'')*'|\b(?:NEXTVAL|CURRVAL)\s*\(\s*'\w+'\s*\)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Functions indexed by canonical call spelling.</summary>
     private readonly Dictionary<string, Func<long>> _calls = [];

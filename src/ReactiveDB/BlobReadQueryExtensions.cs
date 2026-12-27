@@ -14,8 +14,7 @@ public static class BlobReadQueryExtensions
     /// <summary>Quoted tokens and explicit source bindings.</summary>
     private static readonly Regex Source = new(
         "'(?:(?:'')|[^'])*'|\"(?:(?:\"\")|[^\"])*\"|\\bread_(?:blob|text)\\s*\\(\\s*'input'\\s*\\)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Caller-owned stream members.</summary>
     /// <param name="stream">Readable input, left open.</param>

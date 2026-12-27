@@ -12,8 +12,7 @@ internal static class SqlWindowOrdinal
     /// <summary>Recognizes numeric literals so invalid constants fail before rows are read.</summary>
     private static readonly Regex Number = new(
         @"\A[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Binds an ordinal evaluated in the current row.</summary>
     /// <typeparam name="T">Source row type.</typeparam>

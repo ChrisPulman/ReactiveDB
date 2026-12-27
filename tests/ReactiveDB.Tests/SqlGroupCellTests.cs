@@ -9,6 +9,25 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks equality and ownership of composite grouping keys.</summary>
 public sealed class SqlGroupCellTests
 {
+    /// <summary>Prehashing integer cells preserves the component hash for all integer widths.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task IntegerPrehashPreservesComponentHashes()
+    {
+        var comparer = new SqlGroupCell.Comparer();
+        const int offset = 17;
+        long?[] numbers = [null, 0, -1, long.MinValue, long.MaxValue, long.MaxValue - offset];
+        foreach (var number in numbers)
+        {
+            SqlGroupCell[] key = [new(number, "ordinal text")];
+            var expected = default(HashCode);
+            expected.Add(number.GetValueOrDefault());
+            expected.Add("ordinal text", StringComparer.Ordinal);
+            await Assert.That(comparer.GetHashCode(key)).IsEqualTo(expected.ToHashCode());
+            await Assert.That(comparer.GetHashCode(key.AsSpan())).IsEqualTo(expected.ToHashCode());
+        }
+    }
+
     /// <summary>Equivalent arrays and spans compare equally and produce matching hashes.</summary>
     /// <returns>Test completion.</returns>
     [Test]

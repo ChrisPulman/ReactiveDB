@@ -14,8 +14,7 @@ internal sealed class ExtensionSemanticVersion : IComparable<ExtensionSemanticVe
     private static readonly Regex VersionSyntax = new(
         @"\A(?<release>(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))"
         + @"(?:-(?<pre>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Numeric release components.</summary>
     private readonly BigInteger[] _release;

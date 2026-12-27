@@ -14,14 +14,12 @@ internal static class SqlApplicationTables
     /// <summary>Finds source calls while skipping quoted SQL tokens.</summary>
     private static readonly Regex Source = new(
         "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|\\[(?:[^\\]]|\\]\\])*\\]|\\b(?:FROM|JOIN)\\s+(?<name>app_[A-Za-z0-9_]+)\\s*\\(",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Recognizes a quoted word alias after a source call.</summary>
     private static readonly Regex QuotedAlias = new(
         "\\A\\s+(?:AS\\s+)?\"(?<name>\\w+)\"",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Captures application sources and retains only services needed for scalar evaluation.</summary>
     /// <param name="sql">Normalized statement.</param>

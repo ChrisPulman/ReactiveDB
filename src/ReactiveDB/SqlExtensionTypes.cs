@@ -21,8 +21,7 @@ internal sealed class SqlExtensionTypes
     /// <summary>Type position in a declaration, where an extension type ends the field or has list dimensions.</summary>
     private static readonly Regex Mention = new(
         @"\bapp_\w+\s*(?:[\[,)]|\z)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Codecs registered when the database was opened.</summary>
     private readonly ImmutableDictionary<string, ExtensionCodec> _codecs;

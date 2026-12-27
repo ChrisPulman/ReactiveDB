@@ -15,14 +15,12 @@ internal static class SqlMethodCall
     /// <summary>A function name before its argument list.</summary>
     private static readonly Regex Header = new(
         @"\A(?<name>\w+)\s*\(",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>A column with an optional source alias.</summary>
     private static readonly Regex Column = new(
         @"\A\s*(?:(?<qualifier>\w+)\s*\.\s*)?(?<name>\w+)\s*\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Reads an expression that is exactly one call with two arguments.</summary>
     /// <param name="text">Trimmed expression.</param>

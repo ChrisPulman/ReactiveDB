@@ -86,51 +86,43 @@ internal static class SqlGrammar
     /// <summary>Recognizes an explicit output alias on a column reference.</summary>
     internal static readonly Regex ColumnAlias = new(
         """\A(?<input>[\s\S]+?)\s+AS\s+(?<output>\w+|"(?:[^"]|"")*")\z""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Order expression with optional direction and null placement.</summary>
     internal static readonly Regex OrderTerm = new(
         @"\A(?<key>[\s\S]+?)(?:\s+(?<direction>ASC|DESC))?(?:\s+NULLS\s+(?<nulls>FIRST|LAST))?\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Ordered reductions emitted by the expression reader.</summary>
     internal static readonly Regex OrderedCall = new(
         @"\A(?<function>percentile_cont|percentile_disc|mode)\((?<parameter>(?:[^']|'(?:[^']|'')*')*?)\) WITHIN GROUP \(ORDER BY (?<order>[\s\S]+)\)\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Recognizes single-argument reductions in group expressions.</summary>
     internal static readonly Regex AggregateCall = new(
         @"\A(?<function>" + AggregateNames + @")\s*\(\s*(?:(?<distinct>DISTINCT\s+)|(?<all>ALL\s+))?(?<argument>\S[\s\S]*?)\s*\)\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Matches a window projection including an optional alias.</summary>
     internal static readonly Regex WindowCall = new(
         """\A(?<function>\w+)\s*\((?<args>(?:[^']|'(?:[^']|'')*')*?)\)(?:\s*FILTER\s*\(\s*(?:WHERE\s+)?(?<predicate>(?:[^']|'(?:[^']|'')*')*?)\))?\s*OVER(?:\s*\((?<spec>[\s\S]*)\)|\s+(?<named>\w+))(?:\s+AS\s+(?:\w+|"(?:[^"]|"")*"))?\z""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Matches an entire scalar constant.</summary>
     internal static readonly Regex ScalarLiteral = new(
         @"\A(?:\$[1-9]\d*\b|" + SqlStringLiteral.Pattern + @"|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|NULL|TRUE|FALSE)\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Matches a single scalar token, leaving unary signs to the parser.</summary>
     internal static readonly Regex ScalarToken = new(
         """\A(?:"(?:[^"]|"")*"|[$@]\d+\$|\$[1-9]\d*\b|""" + SqlStringLiteral.Pattern
         + """|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|\w+(?:\.\w+)*|::|<<|>>|<->|<=>|&&|@>|<@|~~~|\*\*|//|\|\||<>|!=|>=|<=|\S)""",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Recognizes boundaries following a parenthesized Boolean expression.</summary>
     internal static readonly Regex GroupEnd = new(
         @"\A\s*(?:\z|[),]|(?:AND|OR|IS|AS|THEN|WHEN|ELSE|END)\b)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Bounded, linear-time grammar shared by all row types.</summary>
     internal static readonly Regex Statement = new(
@@ -152,8 +144,7 @@ internal static class SqlGrammar
         + @"(?:\s+USING\s+SAMPLE\b\s*(?<sample>[\w.,()%\s]+?))?"
         + """(?:\s+ORDER\s+BY\s+(?<order>(?:"(?:[^"]|"")*"|[-\w\s,.+*/%<>=:]|\[[^\[\]"';]*\]|\((?:[^()';]|'(?:[^']|'')*'|\([^()]*\))*\))+?))?"""
         + @"(?:\s+LIMIT\s+(?<limit>ALL|\d+|(?:\d+(?:\.\d*)?|\.\d+)\s*%)(?<approximate>\s+APPROXIMATE)?)?(?:\s+OFFSET\s+(?<offset>\d+)(?:\s+ROWS?)?)?(?:\s+FETCH\s+(?:FIRST|NEXT)\s+(?<fetch>\d+)\s+ROWS?\s+(?<fetchmode>ONLY|WITH\s+TIES))?\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Quoted fields and nested calls in a table argument list.</summary>
     private const string SourceToken = """(?:[^()'";]|'(?:[^']|'')*'|"(?:[^"]|"")*")""";
@@ -164,26 +155,22 @@ internal static class SqlGrammar
     /// <summary>Opening of a DISTINCT ON list.</summary>
     private static readonly Regex DistinctOn = new(
         @"\AON\s*\(",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Top-level keywords and protected regions.</summary>
     private static readonly Regex Clauses = new(
         """(?:"(?:[^"]|"")*")|'(?:[^']|'')*'|[()]|\b(?:PIVOT_WIDER|PIVOT|UNPIVOT|FROM|ON|INTO|IN|USING|GROUP|ORDER|LIMIT|OFFSET|FOR)\b""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Ordering keyword outside string constants and nested calls.</summary>
     private static readonly Regex OrderTokens = new(
         """(?:"(?:[^"]|"")*")|'(?:[^']|'')*'|[()]|\bORDER\s+BY\b""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Prefix of a null-safe comparison immediately before FROM.</summary>
     private static readonly Regex DistinctPrefix = new(
         @"\bIS\s+(?:NOT\s+)?DISTINCT\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Reuses the aggregate registry for allocation-free lookups of function names in projections.</summary>
     private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> ReductionLookup = Reductions.GetAlternateLookup<ReadOnlySpan<char>>();

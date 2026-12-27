@@ -13,8 +13,7 @@ internal sealed class SqlWindow<T>
     /// <summary>Optional partition expressions before the ordering clause.</summary>
     private static readonly Regex Partition = new(
         @"\APARTITION\s+BY\s+([\s\S]+)\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Parsed frame offsets.</summary>
     private readonly SqlWindowBounds _bounds;

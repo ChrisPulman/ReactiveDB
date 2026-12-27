@@ -14,8 +14,7 @@ internal sealed class CodecDatabase : IDisposable
     /// <summary>Extension envelope in checkpoint content.</summary>
     private static readonly Regex Envelope = new(
         "\\{\"[^\"]*extension\":\"[^\"]+\",\"version\":\\d+,\"payload\":\"[^\"]*\"\\}",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Temporary directory.</summary>
     private readonly TransferRoot _root = new();

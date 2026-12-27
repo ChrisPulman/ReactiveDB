@@ -19,8 +19,7 @@ internal static class SqlCteSafety
     /// <summary>Fast precheck before tokenizing definitions that might contain volatile operations.</summary>
     private static readonly Regex Candidates = new(
         @"\b(?:UUID|UUIDV4|UUIDV7|GEN_RANDOM_UUID|RANDOM|SETSEED|NEXTVAL|CURRVAL|SLEEP_MS)\s*\(|\b__APPLICATION_TABLE_",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Checks volatile functions and application-backed sources outside quoted text.</summary>
     /// <param name="text">Normalized definition body.</param>

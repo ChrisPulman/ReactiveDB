@@ -18,8 +18,7 @@ internal readonly record struct SqlLambda(object? Source, object? Item, int Inde
     /// <summary>Matches a parameter list without consuming the scalar body.</summary>
     internal static readonly Regex Header = new(
         @"\A(?:lambda\s+(?<args>[a-z_]\w*(?:\s*,\s*[a-z_]\w*)*)\s*:|(?:\(\s*(?<args>[a-z_]\w*(?:\s*,\s*[a-z_]\w*)*)\s*\)|(?<args>[a-z_]\w*))\s*->)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Two required arguments for reduction.</summary>
     private const int Pair = 2;

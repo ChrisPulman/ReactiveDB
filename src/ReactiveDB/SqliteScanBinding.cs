@@ -19,8 +19,7 @@ internal static class SqliteScanBinding
     /// <summary>Separates SQL words, quoted values, and punctuation.</summary>
     private static readonly Regex Tokens = new(
         "'(?:''|[^'])*'|\"(?:\"\"|[^\"])*\"|`(?:``|[^`])*`|\\[[^\\]]*\\]|\\w+|[^\\s]",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Binds physical scan sources to the supplied snapshot.</summary>
     /// <param name="sql">The query text.</param>

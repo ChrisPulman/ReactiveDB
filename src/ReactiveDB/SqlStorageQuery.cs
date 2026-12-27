@@ -12,15 +12,13 @@ internal static class SqlStorageQuery
     /// <summary>Recognizes a complete storage summary command.</summary>
     private static readonly Regex Command = new(
         @"\A\s*PRAGMA\s+(?<name>database_size|metadata_info)\s*(?:\(\s*\))?\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Recognizes storage functions outside quoted SQL.</summary>
     private static readonly Regex Relation = new(
         """'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|(?<source>\b(?:FROM|JOIN))\s+"""
         + @"(?:(?<name>pragma_(?:database_size|metadata_info))|reactivedb_database_size)\s*\(\s*\)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Skips preparation for ordinary queries.</summary>
     /// <param name="sql">Statement text.</param>

@@ -34,14 +34,13 @@ internal sealed class SqlExportPlan
     /// <summary>Schema statements that an imported manifest may contain.</summary>
     private static readonly Regex Definition = new(
         @"\A\s*CREATE\s+(?:UNIQUE\s+INDEX|INDEX|TABLE|VIEW|SEQUENCE|TYPE|SCHEMA)\s",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Simple identifiers.</summary>
-    private static readonly Regex Identifier = new(@"\A\w+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+    private static readonly Regex Identifier = new(@"\A\w+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Word tokens used to find view dependencies.</summary>
-    private static readonly Regex Word = new(@"\w+", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+    private static readonly Regex Word = new(@"\w+", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Strict UTF-8 without a byte order mark.</summary>
     private static readonly UTF8Encoding Utf8 = new(false, true);

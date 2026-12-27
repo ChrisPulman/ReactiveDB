@@ -12,8 +12,7 @@ internal static class CsvDeclaredColumns
     /// <summary>One SQL string key and SQL string type declaration.</summary>
     private static readonly Regex Entry = new(
         @"\A\s*'(?<name>(?:[^']|'')*)'\s*:\s*'(?<type>(?:[^']|'')*)'\s*\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Parses a nonempty SQL map of output names to declared SQL types.</summary>
     /// <param name="text">Map text including enclosing braces.</param>

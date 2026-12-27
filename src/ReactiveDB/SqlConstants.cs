@@ -22,23 +22,20 @@ internal ref struct SqlConstants
     /// <summary>Recognizes one literal without consuming delimiters inside a quoted string.</summary>
     private static readonly Regex Literal = new(
         @"\A(?:\$[1-9]\d*\b|(?:(?:BLOB|BINARY|VARBINARY|BYTEA)\s*)'(?:[^']|'')*'|" + SqlStringLiteral.Pattern + @"|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|(?:NULL|TRUE|FALSE)\b)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Starts a literal projection at a complete keyword.</summary>
-    private static readonly Regex Selection = new(@"\ASELECT\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+    private static readonly Regex Selection = new(@"\ASELECT\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Reads one unquoted word.</summary>
     private static readonly Regex Word = new(
         @"\A\w+",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Locates unquoted clauses following a standalone projection.</summary>
     private static readonly Regex Clauses = new(
         """(?:"(?:[^"]|"")*")|'(?:[^']|'')*'|[()]|\b(?:FROM|WHERE|ORDER\s+BY|LIMIT|OFFSET|FETCH)\b""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Enclosing bindings for expressions inside a dependent VALUES operand.</summary>
     private SqlCorrelation? _outer;
