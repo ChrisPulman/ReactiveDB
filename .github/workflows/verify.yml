@@ -127,6 +127,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest, ubuntu-26.04-arm, windows-11-vs2026-arm, macos-26-intel]
         framework: [net10.0, net11.0]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash

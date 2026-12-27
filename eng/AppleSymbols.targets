@@ -1,0 +1,21 @@
+<Project>
+  <!--
+    Missing Clang module caches in Apple's Swift cryptography objects make dsymutil print a harmless warning.
+    .NET 11 ignores the text format of that output, but .NET 10 turns it into an MSBuild warning, which fails strict builds.
+    This keeps the output visible, creates the same symbol bundle and still fails when either tool fails.
+  -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0' And '$(StripSymbols)' == '' And $([MSBuild]::IsOSPlatform('OSX'))">
+    <StripSymbols>false</StripSymbols>
+    <SeparateAppleSymbols>true</SeparateAppleSymbols>
+  </PropertyGroup>
+
+  <Target Name="SeparateAppleSymbols"
+          AfterTargets="LinkNative"
+          Condition="'$(SeparateAppleSymbols)' == 'true' And '$(NativeLib)' != 'Static'"
+          Inputs="$(NativeBinary)"
+          Outputs="$(NativeBinary).symbols.stamp">
+    <Exec IgnoreStandardErrorWarningFormat="true"
+          Command="dsymutil --minimize &quot;$(NativeBinary)&quot; &amp;&amp; strip -no_code_signature_warning -x &quot;$(NativeBinary)&quot;" />
+    <Touch Files="$(NativeBinary).symbols.stamp" AlwaysCreate="true" />
+  </Target>
+</Project>

@@ -147,7 +147,7 @@ public sealed class HttpListingArgumentTests
     public async Task SharedLoopbackAddressIsAccepted()
     {
         var address = Bucket;
-        var rejected = 0;
+        var failures = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
         using var barrier = new Barrier(SharingThreads, _ => address = new(Bucket.OriginalString));
         void Validate()
         {
@@ -158,9 +158,10 @@ public sealed class HttpListingArgumentTests
                 {
                     _ = HttpObject.ListS3Async(address, string.Empty, "*", 1, CancellationToken.None);
                 }
-                catch (ArgumentException)
+                catch (Exception exception)
                 {
-                    _ = Interlocked.Increment(ref rejected);
+                    // Every thread must reach the next round, or the others wait at the barrier forever.
+                    failures.Enqueue(exception);
                 }
             }
         }
@@ -172,7 +173,7 @@ public sealed class HttpListingArgumentTests
         }
 
         await Task.WhenAll(threads);
-        await Assert.That(rejected).IsEqualTo(0);
+        await Assert.That(failures).IsEmpty();
     }
 
     /// <summary>Provides a trusted loopback URI to the callback listing overload.</summary>

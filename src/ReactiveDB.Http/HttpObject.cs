@@ -145,7 +145,7 @@ public sealed partial class HttpObject : ISqlRemoteFile
     internal static async Task<HttpObject> OpenAsync(HttpClient client, Uri address, long maxBytes, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(client);
-        ValidateAddress(address);
+        _ = ValidateAddress(address);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
         cancellationToken.ThrowIfCancellationRequested();
         using var deadline = Deadline(cancellationToken);
@@ -164,17 +164,18 @@ public sealed partial class HttpObject : ISqlRemoteFile
 
     /// <summary>Restricts the address to trusted transport schemes.</summary>
     /// <param name="address">Target address.</param>
+    /// <returns>A private copy whose components no other thread parses.</returns>
     /// <exception cref="ArgumentException">The address cannot be used.</exception>
-    private static void ValidateAddress(Uri address)
+    private static Uri ValidateAddress(Uri address)
     {
         ArgumentNullException.ThrowIfNull(address);
 
-        // The first IsLoopback read can return false while another thread parses the same Uri, so ask a private copy.
-        if (!address.IsAbsoluteUri || address.UserInfo.Length != 0 || address.Fragment.Length != 0
-            || (address.Scheme != Uri.UriSchemeHttps && !(address.Scheme == Uri.UriSchemeHttp && new Uri(address.OriginalString).IsLoopback)))
-        {
-            throw new ArgumentException("Expected a trusted HTTPS or loopback HTTP address.", nameof(address));
-        }
+        // Uri parses its components on first use. Threads that share an address can then read wrong values or fail.
+        var parsed = address.IsAbsoluteUri ? new Uri(address.OriginalString) : null;
+        return parsed is not null && parsed.UserInfo.Length == 0 && parsed.Fragment.Length == 0
+            && (parsed.Scheme == Uri.UriSchemeHttps || (parsed.Scheme == Uri.UriSchemeHttp && parsed.IsLoopback))
+            ? parsed
+            : throw new ArgumentException("Expected a trusted HTTPS or loopback HTTP address.", nameof(address));
     }
 
     /// <summary>Recognizes errors that may contain transport secrets.</summary>

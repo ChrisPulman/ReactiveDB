@@ -195,7 +195,7 @@ try
 }
 finally
 {
-    root.Delete(recursive: true);
+    await ConsumerProject.DeleteAsync(root);
 }
 
 static string GetRepository([CallerFilePath] string path = "") =>
