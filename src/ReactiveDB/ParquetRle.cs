@@ -116,6 +116,11 @@ internal static class ParquetRle
             offset = PrefixSize;
         }
 
+        if (valueCount > (long)(data.Length - offset) * GroupSize)
+        {
+            CheckRunCapacity(data, offset, bitWidth, valueCount);
+        }
+
         var result = new uint[valueCount];
         var written = 0;
         while (written < valueCount)
@@ -143,6 +148,37 @@ internal static class ParquetRle
         }
 
         return result;
+    }
+
+    /// <summary>Verifies unusually large expansions against the encoded runs before allocating.</summary>
+    /// <param name="data">Encoded hybrid stream.</param>
+    /// <param name="offset">First run header.</param>
+    /// <param name="bitWidth">Bits per value.</param>
+    /// <param name="remaining">Values required by the page.</param>
+    /// <exception cref="InvalidDataException">The runs cannot produce the declared count.</exception>
+    private static void CheckRunCapacity(byte[] data, int offset, int bitWidth, long remaining)
+    {
+        while (offset < data.Length)
+        {
+            var header = ReadHeader(data, ref offset);
+            var count = header >> 1;
+            var packed = (header & 1) != 0;
+            var bytes = packed ? (long)count * bitWidth : (bitWidth + Padding) / GroupSize;
+            if (bytes > data.Length - offset)
+            {
+                break;
+            }
+
+            remaining -= packed ? (long)count * GroupSize : count;
+            if (remaining <= 0)
+            {
+                return;
+            }
+
+            offset += (int)bytes;
+        }
+
+        throw new InvalidDataException("Hybrid count exceeds encoded run capacity.");
     }
 
     /// <summary>Checks input values against their bit width.</summary>

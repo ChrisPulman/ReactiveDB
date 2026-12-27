@@ -21,6 +21,12 @@ public static partial class OrcFile
     private static long[] Integers(ReadOnlySpan<byte> input, int count, bool signed, bool v2, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
+        const int maximumRunValues = 512;
+        if (count > (long)input.Length * maximumRunValues)
+        {
+            throw new FormatException("ORC integer count exceeds encoded stream capacity.");
+        }
+
         if (v2)
         {
             return IntegersV2(input, count, signed, token);

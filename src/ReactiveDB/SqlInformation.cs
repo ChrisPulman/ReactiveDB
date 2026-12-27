@@ -189,7 +189,12 @@ internal sealed partial class SqlInformation(
     /// <returns>Schema descriptions.</returns>
     private static IEnumerable<object?[]> SchemaRows(SqlDefinitions definitions)
     {
-        yield return [Catalog, Schema, null, null, null, null, null];
+        var permissions = SqlPermissionContext.Current;
+        if (permissions is null || permissions.Policy.Allows(permissions.Principal, SqlSecurityObjectKind.Schema, Schema, SqlPrivilege.Usage))
+        {
+            yield return [Catalog, Schema, null, null, null, null, null];
+        }
+
         yield return [Catalog, "information_schema", null, null, null, null, null];
         foreach (var schema in definitions.Schemas)
         {

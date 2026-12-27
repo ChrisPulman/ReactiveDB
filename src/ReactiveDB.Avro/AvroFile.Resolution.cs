@@ -67,6 +67,8 @@ public static partial class AvroFile
     /// <exception cref="InvalidDataException">The reader must describe a record.</exception>
     private static Node ResolveSchema(Node writer, string schema, bool logical)
     {
+        CheckSize(schema.Length);
+        CheckSize(Utf8.GetByteCount(schema));
         using var document = JsonDocument.Parse(schema, new JsonDocumentOptions { MaxDepth = MaximumDepth });
         var reader = new Binder(logical, true).Bind(document.RootElement.Clone(), string.Empty);
         return reader.Kind == RecordKind

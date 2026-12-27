@@ -42,7 +42,7 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     /// <summary>Read-only catalog definitions with optional column lists.</summary>
     private const string ViewStatement =
         @"(?<create>CREATE)\s+(?:OR\s+(?<replace>REPLACE)\s+)?(?<view>VIEW)\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?<table>\w+)"
-        + @"(?:\s*\(\s*(?<labels>\w+(?:\s*,\s*\w+)*)\s*\))?\s+AS\s+(?<query>" + Expression + "+)"
+        + @"(?:\s*\(\s*(?<labels>\w+(?:\s*,\s*\w+)*)\s*\))?(?:\s+SQL\s+SECURITY\s+(?<viewSecurity>DEFINER|INVOKER))?\s+AS\s+(?<query>" + Expression + "+)"
         + @"|(?<drop>DROP)\s+(?<view>VIEW)" + DropTarget
         + @"|ALTER\s+(?<view>VIEW)\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+)\s+RENAME\s+TO\s+(?<destination>\w+)";
 
@@ -125,6 +125,19 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
         return match.Success ? match : throw SqlInterchangeRejection.Statement(text);
     }
 
+    /// <summary>Rejects a likely clause typo before an unfiltered source can change every row.</summary>
+    /// <param name="alias">Potential alias of the mutation source.</param>
+    /// <param name="explicitAlias">Optional AS keyword.</param>
+    /// <exception cref="FormatException">A bare alias resembles a clause keyword.</exception>
+    internal static void ValidateSourceAlias(Group alias, Group explicitAlias)
+    {
+        const int shortestTypo = 4;
+        if (alias.Length >= shortestTypo && !explicitAlias.Success && ResemblesClause(alias.Value.ToUpperInvariant()))
+        {
+            throw new FormatException($"'{alias.Value}' after the mutation source resembles a clause keyword. Correct the keyword, or write AS before the alias.");
+        }
+    }
+
     /// <summary>Runs the command in a database-owned transaction.</summary>
     /// <param name="transaction">Staging catalog.</param>
     /// <param name="token">Cancellation before commit.</param>
@@ -153,7 +166,7 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
         }
     }
 
-    /// <summary>Compares a word with the clauses that can follow a DELETE target.</summary>
+    /// <summary>Checks a potential alias against mutation clause keywords.</summary>
     /// <param name="word">Uppercase word.</param>
     /// <returns>Whether the word has the letters of WHERE or USING, or is within one edit of a clause keyword.</returns>
     private static bool ResemblesClause(string word)

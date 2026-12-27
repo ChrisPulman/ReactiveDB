@@ -57,6 +57,7 @@ public sealed partial class HttpObject
         }
 
         cancellationToken.ThrowIfCancellationRequested();
+        var publicationStarted = false;
         try
         {
             using var dataDeadline = Deadline(cancellationToken);
@@ -70,10 +71,16 @@ public sealed partial class HttpObject
             cancellationToken.ThrowIfCancellationRequested();
             using var marker = new ByteArrayContent(CreateManifest(dataAddress, length, tag));
             using var manifestDeadline = Deadline(cancellationToken);
+            publicationStarted = true;
             _ = await PutAsync(client, manifestAddress, marker, manifestDeadline.Token).ConfigureAwait(false);
         }
         catch (Exception error) when (IsTransferError(error) || error is InvalidOperationException)
         {
+            if (publicationStarted)
+            {
+                throw new InvalidDataException("Remote publication outcome is unknown. Reconcile the original data and manifest addresses with OpenPublishedAsync before retrying.");
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             throw new InvalidDataException(Failure);
         }

@@ -66,6 +66,72 @@ public sealed class ProcessRecoveryTests
         }
     }
 
+    /// <summary>Terminates a process at different moments of continuous key rotations and recovers every acknowledged commit.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task RecoverAfterExitDuringKeyRotation()
+    {
+        const int cycles = 6;
+        const int delayStep = 7;
+        const byte seed = 7;
+        var directory = Directory.CreateTempSubdirectory();
+        var key = new byte[DatabaseKeyRing.KeySize];
+        Array.Fill(key, seed);
+        using var ring = new DatabaseKeyRing("probe", key);
+        try
+        {
+            var path = Path.Combine(directory.FullName, "rotation.dbrx");
+            var acknowledged = 0;
+            for (var cycle = 0; cycle < cycles; cycle++)
+            {
+                acknowledged += await TerminateRotationAsync(path, cycle + 1, TimeSpan.FromMilliseconds(cycle * delayStep));
+                await using var recovered = await DatabaseFile.OpenAsync(path, new(), new DatabaseFileOptions { KeyProvider = ring }, CancellationToken.None);
+                var rows = await recovered.Current.QuerySql("SELECT id FROM entries", CancellationToken.None).CountAsync();
+                await Assert.That(rows).IsGreaterThanOrEqualTo(acknowledged);
+                await recovered.RotateDataKeyAsync(CancellationToken.None);
+                await Assert.That(recovered.EncryptionStatus!.Value.RotationPending).IsFalse();
+                acknowledged = rows;
+            }
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
+
+    /// <summary>Starts the rotation probe and terminates it after some commits and a short delay.</summary>
+    /// <param name="path">Database path.</param>
+    /// <param name="commits">Acknowledged commits to wait for.</param>
+    /// <param name="delay">Additional time inside the next rotation.</param>
+    /// <returns>Acknowledged commits.</returns>
+    private static async Task<int> TerminateRotationAsync(string path, int commits, TimeSpan delay)
+    {
+        var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardInput = true };
+        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "ReactiveDB.RecoveryProbe.dll"));
+        start.ArgumentList.Add(path);
+        start.ArgumentList.Add("rotate");
+        using var process = Process.Start(start)!;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        try
+        {
+            for (var commit = 0; commit < commits; commit++)
+            {
+                await Assert.That(await process.StandardOutput.ReadLineAsync(timeout.Token)).IsEqualTo("acknowledged");
+            }
+
+            await Task.Delay(delay, timeout.Token);
+            await Assert.That(process.HasExited).IsFalse();
+        }
+        finally
+        {
+            process.Kill();
+            await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromMinutes(1));
+        }
+
+        await WaitForLeaseReleaseAsync(path, timeout.Token);
+        return commits;
+    }
+
     /// <summary>Waits for the operating system to release the terminated process's exclusive handle.</summary>
     /// <param name="path">Database path.</param>
     /// <param name="token">Overall test deadline.</param>

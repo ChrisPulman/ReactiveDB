@@ -142,6 +142,6 @@ internal static partial class SqlComments
             }
         }
 
-        throw new FormatException("Unclosed SQL block comment.");
+        throw SqlDiagnostic.Error(text, start, "/*".Length, SqlDiagnosticCategory.Lexical, "SQL_LEX_LITERAL", "Unclosed SQL block comment.");
     }
 }

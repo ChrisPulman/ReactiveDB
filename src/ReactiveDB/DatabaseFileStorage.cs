@@ -8,7 +8,15 @@ namespace ReactiveDB;
 /// <param name="WriteFile">Writer for unpublished payloads.</param>
 /// <param name="WritePages">Writer for unpublished paged checkpoints.</param>
 /// <param name="Barrier">Stable-storage barrier for staged files and directories.</param>
+/// <param name="WriteBlock">Optional write seam for encrypted files.</param>
+/// <param name="Protection">Keys of an encrypted database, or null.</param>
 internal readonly record struct DatabaseFileStorage(
     Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> WriteFile,
     Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> WritePages,
-    StorageBarrier Barrier);
+    StorageBarrier Barrier,
+    Func<Stream, ReadOnlyMemory<byte>, CancellationToken, ValueTask>? WriteBlock = null,
+    DatabaseProtection? Protection = null)
+{
+    /// <summary>Gets the writers and barrier for the current operating system.</summary>
+    internal static DatabaseFileStorage Platform { get; } = new(DatabaseFile.WriteFileAsync, CheckpointPages.WriteAsync, StorageBarrier.Platform);
+}

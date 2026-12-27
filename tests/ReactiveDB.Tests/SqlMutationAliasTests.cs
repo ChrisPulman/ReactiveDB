@@ -10,7 +10,7 @@ namespace ReactiveDB.Tests;
 public sealed class SqlMutationAliasTests
 {
     /// <summary>Two rows with a key.</summary>
-    private const string Setup = "CREATE TABLE t (a INTEGER PRIMARY KEY, b INTEGER); INSERT INTO t VALUES (1, 10), (2, 20);";
+    private const string Setup = "CREATE TABLE t (a INTEGER PRIMARY KEY, b INTEGER); INSERT INTO t VALUES (1, 10), (2, 20); CREATE TABLE q (id INTEGER); INSERT INTO q VALUES (1);";
 
     /// <summary>Aliases with and without AS and quotes select the same target.</summary>
     /// <param name="change">Statement.</param>
@@ -23,6 +23,12 @@ public sealed class SqlMutationAliasTests
     [Arguments("DELETE FROM t w", "SELECT a FROM t", "")]
     [Arguments("DELETE FROM t us", "SELECT a FROM t", "")]
     [Arguments("DELETE FROM t AS wher", "SELECT a FROM t", "")]
+    [Arguments("DELETE FROM t USING q AS wher", "SELECT a FROM t", "")]
+    [Arguments("DELETE FROM t USING q", "SELECT a FROM t", "")]
+    [Arguments("DELETE FROM t USING q x", "SELECT a FROM t", "")]
+    [Arguments("DELETE FROM t USING q source_rows", "SELECT a FROM t", "")]
+    [Arguments("UPDATE t SET b = 5 FROM q wher WHERE t.a = wher.id", "SELECT b FROM t ORDER BY a", "5,20")]
+    [Arguments("UPDATE t SET b = 5 FROM q AS wher", "SELECT b FROM t ORDER BY a", "5,5")]
     [Arguments("DELETE FROM t \"where\"", "SELECT a FROM t", "")]
     [Arguments("DELETE FROM t here WHERE here.a = 1", "SELECT a FROM t", "2")]
     [Arguments("DELETE FROM t sing USING (VALUES (1)) AS s(v) WHERE sing.a = s.v", "SELECT a FROM t", "2")]
@@ -102,6 +108,10 @@ public sealed class SqlMutationAliasTests
     [Arguments("DELETE FROM t WHEER")]
     [Arguments("DELETE FROM t usign")]
     [Arguments("DELETE FROM t WHER")]
+    [Arguments("DELETE FROM t USING q WHER")]
+    [Arguments("DELETE FROM t USING q WHER t.a = q.id")]
+    [Arguments("UPDATE t SET b = 0 FROM q wher")]
+    [Arguments("DELETE FROM t USING (SELECT id FROM q) WHEER")]
     [Arguments("DELETE FROM t HERE")]
     [Arguments("DELETE FROM t WHERRE;")]
     [Arguments("DELETE FROM t whwre")]

@@ -127,6 +127,9 @@ internal static class SqlSortEntryCodec
     /// <summary>Transient tag for time values with a UTC offset.</summary>
     private const byte TimeWithOffsetTag = 38;
 
+    /// <summary>Transient tag for a join with independently nullable inputs.</summary>
+    private const byte JoinTag = 39;
+
     /// <summary>Width of a GUID.</summary>
     private const int GuidWidth = 16;
 
@@ -592,6 +595,37 @@ internal static class SqlSortEntryCodec
         }
     }
 
+    /// <summary>Stores the bound names of earlier stages so later stages can resolve aliases.</summary>
+    /// <param name="writer">Destination.</param>
+    /// <param name="value">Candidate join payload.</param>
+    /// <param name="depth">Current nesting depth.</param>
+    /// <returns>Whether the payload is a pair or an earlier stage.</returns>
+    private static bool WriteJoin(BinaryWriter writer, object value, int depth)
+    {
+        if (value is SqlJoinPair joined)
+        {
+            writer.Write(JoinTag);
+            WriteValue(writer, joined.Left, depth + 1);
+            WriteValue(writer, joined.Right, depth + 1);
+            return true;
+        }
+
+        if (value is not SqlJoinLink link)
+        {
+            return false;
+        }
+
+        writer.Write(DictionaryTag);
+        writer.Write(link.Bindings.Count);
+        foreach (var (name, read) in link.Bindings)
+        {
+            WriteValue(writer, name, depth + 1);
+            WriteValue(writer, read(link.Pair), depth + 1);
+        }
+
+        return true;
+    }
+
     /// <summary>Writes supported compound values.</summary>
     /// <param name="writer">Destination.</param>
     /// <param name="value">Non-null SQL value.</param>
@@ -651,7 +685,7 @@ internal static class SqlSortEntryCodec
 
             default:
             {
-                return false;
+                return WriteJoin(writer, value, depth);
             }
         }
     }
@@ -710,6 +744,7 @@ internal static class SqlSortEntryCodec
             ListTag => Array.AsReadOnly(ReadItems(reader, depth)),
             FixedArrayTag => new SqlFixedArray(ReadItems(reader, depth)),
             RecordTag => ReadRecord(reader, depth),
+            JoinTag => new SqlJoinPair(ReadJoinSide(reader, depth), ReadJoinSide(reader, depth)),
             DictionaryTag => ReadDictionary(reader, depth),
             StructTag => new SqlStructValue(ReadDictionary(reader, depth)),
             Int128Tag => (Int128)ReadInteger(reader),
@@ -822,6 +857,19 @@ internal static class SqlSortEntryCodec
         var values = ReadValue(reader, depth + 1) as object?[] ?? throw new InvalidDataException("sort: invalid row values.");
         return new(key, values);
     }
+
+    /// <summary>Reads a row or the absent side of an outer join.</summary>
+    /// <param name="reader">Source.</param>
+    /// <param name="depth">Pair nesting depth.</param>
+    /// <returns>Decoded input row.</returns>
+    /// <exception cref="InvalidDataException">The encoded input is not a row.</exception>
+    private static IReadOnlyDictionary<string, object?>? ReadJoinSide(BinaryReader reader, int depth) =>
+        ReadValue(reader, depth + 1) switch
+        {
+            null => null,
+            IReadOnlyDictionary<string, object?> row => row,
+            _ => throw new InvalidDataException("sort: invalid join input."),
+        };
 
     /// <summary>Reads a derived row.</summary>
     /// <param name="reader">Source.</param>

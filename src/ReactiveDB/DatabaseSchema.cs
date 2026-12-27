@@ -214,6 +214,11 @@ public sealed class DatabaseSchema
     /// <returns>Checkpoint format tag.</returns>
     private static string CheckpointFormat(DatabaseSnapshot snapshot)
     {
+        if (!snapshot.Definitions.Security.IsEmpty)
+        {
+            return RecoveryFraming.SecurityCheckpoint;
+        }
+
         if (HasMethodIndexes(snapshot))
         {
             return RecoveryFraming.IndexCheckpoint;
@@ -243,6 +248,11 @@ public sealed class DatabaseSchema
     /// <returns>Journal format tag.</returns>
     private static string JournalFormat(DatabaseSnapshot before, DatabaseSnapshot after)
     {
+        if (!before.Definitions.Security.IsEmpty || !after.Definitions.Security.IsEmpty)
+        {
+            return RecoveryFraming.SecurityJournal;
+        }
+
         if (HasMethodIndexes(before) || HasMethodIndexes(after))
         {
             return RecoveryFraming.IndexJournal;

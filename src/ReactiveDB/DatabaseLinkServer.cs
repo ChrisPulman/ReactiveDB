@@ -21,6 +21,12 @@ public sealed partial class DatabaseLinkServer
     /// <summary>Worst-case JSON bytes reserved for one bounded value and key.</summary>
     private const int ScalarReserve = 26_000;
 
+    /// <summary>Maximum structural nesting accepted on the wire.</summary>
+    private const int MaximumDepth = 16;
+
+    /// <summary>Bounded result failure shared by scalar and structural encoders.</summary>
+    private const string ResultLimitError = "Query result exceeds link limits.";
+
     /// <summary>Opaque denial response.</summary>
     private static readonly byte[] Denied = [1];
 
@@ -257,8 +263,21 @@ public sealed partial class DatabaseLinkServer
     /// <summary>Writes supported scalar types after checking variable-size values before encoding.</summary>
     /// <param name="writer">Response writer.</param>
     /// <param name="value">SQL scalar.</param>
-    internal static void WriteValue(Utf8JsonWriter writer, object? value)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static void WriteValue(Utf8JsonWriter writer, object? value) => WriteValue(writer, value, 0);
+
+    /// <summary>Writes bounded structural values without reflection or runtime serializers.</summary>
+    /// <param name="writer">Response writer.</param>
+    /// <param name="value">SQL value.</param>
+    /// <param name="depth">Current structural nesting depth.</param>
+    /// <exception cref="InvalidDataException">The result exceeds structural or frame limits.</exception>
+    private static void WriteValue(Utf8JsonWriter writer, object? value, int depth)
     {
+        if (depth > MaximumDepth || writer.BytesCommitted + writer.BytesPending > DatabaseLinkFrame.MaximumLength - ScalarReserve)
+        {
+            throw new InvalidDataException(ResultLimitError);
+        }
+
         switch (value)
         {
             case null:
@@ -300,6 +319,63 @@ public sealed partial class DatabaseLinkServer
             case Guid identifier:
             {
                 writer.WriteStringValue(identifier);
+                break;
+            }
+
+            default:
+            {
+                WriteStructure(writer, value, depth);
+                break;
+            }
+        }
+    }
+
+    /// <summary>Writes bounded collections or delegates scalar numeric encoding.</summary>
+    /// <param name="writer">Response writer.</param>
+    /// <param name="value">Non-null value.</param>
+    /// <param name="depth">Current structural depth.</param>
+    /// <exception cref="InvalidDataException">The collection exceeds its bounds.</exception>
+    private static void WriteStructure(Utf8JsonWriter writer, object value, int depth)
+    {
+        switch (value)
+        {
+            case IReadOnlyDictionary<string, object?> fields:
+            {
+                if (fields.Count > 128)
+                {
+                    throw new InvalidDataException(ResultLimitError);
+                }
+
+                writer.WriteStartObject();
+                foreach (var field in fields)
+                {
+                    if (field.Key.Length > 128)
+                    {
+                        throw new InvalidDataException(ResultLimitError);
+                    }
+
+                    writer.WritePropertyName(field.Key);
+                    WriteValue(writer, field.Value, depth + 1);
+                }
+
+                writer.WriteEndObject();
+                break;
+            }
+
+            case System.Collections.IList items when value is not byte[]:
+            {
+                if (items.Count > MaximumRows)
+                {
+                    throw new InvalidDataException(ResultLimitError);
+                }
+
+                writer.WriteStartArray();
+                foreach (var item in items)
+                {
+                    WriteValue(writer, item, depth + 1);
+                }
+
+                writer.WriteEndArray();
                 break;
             }
 
@@ -365,7 +441,7 @@ public sealed partial class DatabaseLinkServer
                 rows++;
                 if (rows > MaximumRows || row.Count > 128)
                 {
-                    throw new InvalidDataException("Query result exceeds link limits.");
+                    throw new InvalidDataException(ResultLimitError);
                 }
 
                 writer.WriteStartObject();
@@ -373,7 +449,7 @@ public sealed partial class DatabaseLinkServer
                 {
                     if (cell.Key.Length > 128 || writer.BytesCommitted + writer.BytesPending > DatabaseLinkFrame.MaximumLength - ScalarReserve)
                     {
-                        throw new InvalidDataException("Query result exceeds link limits.");
+                        throw new InvalidDataException(ResultLimitError);
                     }
 
                     writer.WritePropertyName(cell.Key);

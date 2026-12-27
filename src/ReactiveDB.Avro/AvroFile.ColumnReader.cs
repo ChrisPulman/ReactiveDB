@@ -59,6 +59,7 @@ public static partial class AvroFile
         /// <returns>Independent field dictionary in caller order.</returns>
         internal Dictionary<string, object?> Read(MemoryStream source, CancellationToken token)
         {
+            ChargeAllocation(source, RecordAllocationBytes * (1L + columns.Length));
             for (var index = 0; index < _positions.Length; index++)
             {
                 var type = schema.Fields[index].Type;

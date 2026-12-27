@@ -12,6 +12,12 @@ namespace ReactiveDB;
 /// <param name="schema">Output bindings.</param>
 internal sealed class SqlJoinLink(SqlJoinPair pair, SqlJoinSchema schema)
 {
+    /// <summary>Gets the bindings needed to replay this stage without retaining its plan.</summary>
+    internal Dictionary<string, Func<SqlJoinPair, object?>> Bindings => schema.Columns;
+
+    /// <summary>Gets the input for the bound column readers.</summary>
+    internal SqlJoinPair Pair => pair;
+
     /// <summary>Reads a physical or previously joined input without copying its columns.</summary>
     /// <param name="row">Input or missing side of an outer join.</param>
     /// <param name="name">Bound column name.</param>

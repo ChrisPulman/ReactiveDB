@@ -62,8 +62,25 @@ internal static class ExchangeRendering
     /// <param name="snapshot">Recovered catalog.</param>
     /// <param name="token">Cancellation token.</param>
     /// <returns>Exact rendering.</returns>
+    /// <exception cref="InvalidDataException">The generated row projection changed.</exception>
     internal static async Task<string> RenderTypedAsync(DatabaseSnapshot snapshot, CancellationToken token)
     {
+        var columns = await snapshot.QuerySql("DESCRIBE SELECT * FROM readings", token).ToArrayAsync(token).ConfigureAwait(false);
+        var properties = ExchangeJsonContext.Default.Reading.Properties;
+        var schema = new StringBuilder();
+        for (var index = 0; index < columns.Length; index++)
+        {
+            var property = properties[index];
+            _ = schema.Append(columns[index]["column_name"]).Append(':').Append(property.Name).Append(':').Append(property.PropertyType).Append(';');
+        }
+
+        const string ExpectedSchema = "id:Id:System.Int32;sensor:Sensor:System.String;value:Value:System.Decimal;"
+            + "ratio:Ratio:System.Nullable`1[System.Double];at:At:System.DateTimeOffset;tags:Tags:System.String[];";
+        if (columns.Length != properties.Count || !schema.Equals(ExpectedSchema.AsSpan()))
+        {
+            throw new InvalidDataException($"Unexpected readings schema: {schema}");
+        }
+
         var rows = await snapshot.Open(ReadingTable.Definition).ReadAsync(token).ToArrayAsync(token).ConfigureAwait(false);
         Array.Sort(rows, static (left, right) => left.Id.CompareTo(right.Id));
         var text = new StringBuilder();

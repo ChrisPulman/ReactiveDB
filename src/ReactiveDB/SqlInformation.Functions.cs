@@ -12,6 +12,12 @@ internal sealed partial class SqlInformation
         "database_name database_oid schema_name function_name alias_of function_type description comment tags return_type parameters parameter_types "
         + "varargs macro_definition has_side_effects internal function_oid examples stability categories temporary");
 
+    /// <summary>Returns stored source text to the trusted owner.</summary>
+    /// <param name="signature">Macro signature.</param>
+    /// <returns>The owner-visible definition.</returns>
+    private static string? AccessibleDefinition(SqlMacroSignature signature) =>
+        SqlPermissionContext.Current is null ? signature.Body : null;
+
     /// <summary>Enumerates built-ins and every captured macro overload.</summary>
     /// <param name="bindings">Captured application functions.</param>
     /// <param name="token">Enumeration cancellation.</param>
@@ -21,7 +27,11 @@ internal sealed partial class SqlInformation
         foreach (var row in SqlBuiltInFunctions.Rows(token))
         {
             token.ThrowIfCancellationRequested();
-            yield return row;
+            var permissions = SqlPermissionContext.Current;
+            if (permissions is null || permissions.Policy.Allows(permissions.Principal, SqlSecurityObjectKind.Function, (string)row[3]!, SqlPrivilege.Execute))
+            {
+                yield return row;
+            }
         }
 
         foreach (var row in MacroFunctionRows(false, token))
@@ -82,7 +92,8 @@ internal sealed partial class SqlInformation
                 token.ThrowIfCancellationRequested();
                 yield return [Catalog, 0, schema, macro.Name, null, signature.Table ? "table_macro" : "macro",
                     null, null, null, null, Array.AsReadOnly(signature.Parameters),
-                    signature.Types is null ? null : Array.AsReadOnly(signature.Types), null, signature.Body, null, false, identity, null, null, null, temporary];
+                    signature.Types is null ? null : Array.AsReadOnly(signature.Types), null,
+                    AccessibleDefinition(signature), null, false, identity, null, null, null, temporary];
                 identity++;
             }
         }

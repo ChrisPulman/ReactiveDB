@@ -66,7 +66,7 @@ internal sealed partial class SqlVectorizedPlan
     {
         get
         {
-            var operation = _key < 0 ? "aggregate" : "grouped aggregate";
+            var operation = _key < 0 ? GlobalOperator : "grouped aggregate";
             var prefix = _filter is null ? "scan, " : "scan, filter, ";
             return prefix + LocalOperators + (_projection ? ProjectionOperators : ReductionPrefix + operation);
         }
@@ -74,6 +74,9 @@ internal sealed partial class SqlVectorizedPlan
 
     /// <summary>Gets the number of batches processed.</summary>
     internal long Batches => Interlocked.Read(ref _batches);
+
+    /// <summary>Gets the global reduction label.</summary>
+    private string GlobalOperator => Workers > 1 ? "parallel aggregate" : "aggregate";
 
     /// <summary>Gets the aggregate-local step, independent of the outer filter.</summary>
     private string LocalOperators => _localFilters is null ? string.Empty : "aggregate filter, ";

@@ -115,7 +115,7 @@ Each row names success and error or boundary tests. The last column identifies o
 
 | Criterion | Success evidence | Error or boundary evidence | Remaining work |
 | --- | --- | --- | --- |
-| SQLFRONT-01 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.RejectsInvalidQuery` | Open defect. `SELECT 1 /*` reports offset 0 instead of 9 on both targets. |
+| SQLFRONT-01 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlCommentsTests.UnterminatedBlockCommentReportsOpeningDelimiter` | None |
 | SQLFRONT-02 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlAdjacentBatchTests.Mutations_AdjacentLiterals_PreserveTextAndStatementBoundaries` | `SqlQueryCriteriaTests.RejectsInvalidQuery` | None |
 | SQLFRONT-03 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlExtendedLiteralTests.EscapeValue` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlExtendedLiteralTests.MalformedLiteral` | None |
 | SQLFRONT-04 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlAdjacentLiteralTests.NewlineSeparatedSegmentsConcatenate` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlAdjacentCommentTests.RejectsSameLineGaps` | None |

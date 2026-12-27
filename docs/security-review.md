@@ -14,8 +14,7 @@ Report suspected vulnerabilities privately as described in
 ## Scope and method
 
 ReactiveDB is an embedded, in-process library. It runs with the privileges of
-the host process, has no network listener, no user accounts and no
-authorization model. The review therefore treats these as the attack surfaces:
+the host process. SQL roles use identities authenticated by the host. The review covers the following attack surfaces.
 
 1. Data that the host passes in from an untrusted source: SQL text and
    parameters, CSV, JSON and JSON Lines, Parquet, Arrow IPC streams, GeoJSON,
@@ -199,12 +198,12 @@ status for the current embedded scope is:
 
 | Target | Status |
 | --- | --- |
-| SEC-01 External access from SQL | Met for paths and remote resources. SQL cannot name a file, URL or dynamic extension, and `SqlTextCannotReachTheFileSystem` pins this. ReactiveDB has no per-session stream grants or aliases, so the host decides which streams and tables a query can see. |
+| SEC-01 External access from SQL | `RestrictedSqlSession` starts with no relation grants. Registering a stream does not grant access. `RestrictedSqlSessionTests.SuppliedCsvIsTheOnlyGrantedInput` verifies that aliases and views cannot confer access and that denied paths and redirect-capable resources cause zero opens and requests. |
 | SEC-02 Parameter injection | Met by design. Parameters are bound as typed values and never become SQL text. |
 | SEC-03 Memory reservations | Not implemented. ReactiveDB has no memory reservations or quotas. Hosts must cancel and cap memory as described in [Resource exhaustion](#resource-exhaustion). |
 | SEC-04 Mutated binary fixtures | Met by this review. Seeded corpora mutate lengths, flags, page references and checksums of every checkpoint format within a fixed time budget. Rejected files are left unchanged, and minimized inputs with their seeds are retained. |
-| SEC-05 Roles and revocation | Not implemented. ReactiveDB has no roles or `GRANT`. The host process controls access. |
-| SEC-06 Key rotation and encrypted storage | Not implemented. Use operating-system or volume encryption. |
+| SEC-05 Roles and revocation | Opt-in SQL sessions use host-authenticated roles and persisted grants. Readers and watches check policy at delivery. See [roles and limits](Roles.md). The .NET 10 and 11 suites have full coverage on Windows; Linux and macOS runs remain open. |
+| SEC-06 Key rotation and encrypted storage | Implemented as an option. Checkpoints, journal segments, backups and query temporary files use authenticated encryption with host-supplied keys, and both key rotations recover after an interruption. Detecting a rollback to an older valid file needs trusted state outside the database. See [encrypted storage](EncryptedStorage.md). |
 
 The unimplemented targets are known limitations of the current embedded scope.
 Release acceptance (R25) carries them into the published known-limits

@@ -156,6 +156,7 @@ internal static class CatalogQuery
     /// <exception cref="ArgumentException">The requested key is unavailable.</exception>
     internal static SqlResult Bind(Match statement, in SqlCatalog catalog, CancellationToken cancellationToken)
     {
+        using var plan = SqlExplain.Enter(SqlExplainScope.Input);
         var left = catalog.Resolve(statement.Groups["table"].Value);
         if (!statement.Groups["right"].Success)
         {
@@ -164,7 +165,19 @@ internal static class CatalogQuery
 
         var right = catalog.Resolve(statement.Groups["right"].Value);
         var allColumns = SqlGrammar.Parse("SELECT * FROM input");
-        return BindJoin(statement, left.Query(allColumns, catalog, cancellationToken), right.Query(allColumns, catalog, cancellationToken), cancellationToken);
+        return BindJoin(statement, Operand(left, allColumns, catalog, cancellationToken), Operand(right, allColumns, catalog, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>Binds one physical join input as its own plan operator.</summary>
+    /// <param name="source">Table or view.</param>
+    /// <param name="statement">Wildcard selection.</param>
+    /// <param name="catalog">Catalog lookup and nesting level.</param>
+    /// <param name="token">Enumeration cancellation.</param>
+    /// <returns>Bound input.</returns>
+    private static SqlResult Operand(ISqlSource source, Match statement, in SqlCatalog catalog, CancellationToken token)
+    {
+        using var plan = SqlExplain.Enter(SqlExplainScope.Input);
+        return source.Query(statement, catalog, token);
     }
 
     /// <summary>Builds the plan for a join outside the partitioned batch path.</summary>

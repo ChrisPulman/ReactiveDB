@@ -12,7 +12,7 @@ namespace ReactiveDB;
 
 /// <summary>Owns a file-backed catalog with checksummed checkpoints and incremental transaction segments.</summary>
 [System.Diagnostics.DebuggerDisplay("Version = {Current.Version}, Path = {_path}")]
-public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
+public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
 {
     /// <summary>Size of the managed output buffer.</summary>
     private const int BufferSize = 4096;
@@ -50,6 +50,12 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <summary>Forces staged data and namespace changes to stable storage before acknowledgement.</summary>
     private readonly StorageBarrier _barrier;
 
+    /// <summary>Optional write seam for encrypted files.</summary>
+    private readonly Func<Stream, ReadOnlyMemory<byte>, CancellationToken, ValueTask>? _writeBlock;
+
+    /// <summary>Keys of an encrypted database, or null.</summary>
+    private readonly DatabaseProtection? _protection;
+
     /// <summary>Whether the journal directory and its entry in the database directory have reached stable storage.</summary>
     private bool _journalDurable;
 
@@ -80,7 +86,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         SafeFileHandle lease,
         DatabaseSchema schema,
         DatabaseSnapshot snapshot,
-        DatabaseFileStorage storage,
+        in DatabaseFileStorage storage,
         Guid identity)
     {
         _path = path;
@@ -98,6 +104,13 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         _writePages = storage.WritePages;
         _identity = identity;
         _barrier = storage.Barrier;
+        _writeBlock = storage.WriteBlock;
+        _protection = storage.Protection;
+        if (_protection is not null)
+        {
+            _current.RandomState.MarkEncrypted();
+        }
+
         _ = _checkpointPublication.Writer.TryWrite(0);
     }
 
@@ -132,6 +145,11 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static ValueTask<DatabaseFile> OpenAsync(string path, DatabaseSchema schema, CancellationToken cancellationToken) =>
         OpenCoreAsync(path, schema, WriteFileAsync, cancellationToken);
+
+    /// <summary>Opens a SQL-only session after the host authenticates a principal.</summary>
+    /// <param name="principal">Authenticated identity corresponding to a catalog role or the local owner.</param>
+    /// <returns>Session restricted to the principal's effective privileges.</returns>
+    public DatabaseSqlSession OpenSqlSession(string principal) => new(principal, () => Current, WriteAsync);
 
     /// <inheritdoc/>
     public async ValueTask<IReadOnlyList<IReadOnlyDictionary<string, object?>>> ExecuteReturningAsync(string sql, CancellationToken cancellationToken)
@@ -288,6 +306,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
                 closing = !_closed;
                 Volatile.Write(ref _closed, true);
                 _lease.Dispose();
+                _protection?.Dispose();
                 _ = _current.Changed.TrySetResult();
             }
         }
@@ -347,7 +366,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="cancellationToken">Cancels recovery.</param>
     /// <param name="onRelationBatch">Optional observer at a relation recovery batch boundary.</param>
     /// <returns>Open file database.</returns>
-    internal static async ValueTask<DatabaseFile> OpenCoreAsync(
+    internal static ValueTask<DatabaseFile> OpenCoreAsync(
         string path,
         DatabaseSchema schema,
         Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> writeFile,
@@ -356,35 +375,10 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         CancellationToken cancellationToken,
         Action? onRelationBatch = null)
     {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        ArgumentNullException.ThrowIfNull(schema);
         ArgumentNullException.ThrowIfNull(writeFile);
         ArgumentNullException.ThrowIfNull(writePages);
         ArgumentNullException.ThrowIfNull(barrier);
-        cancellationToken.ThrowIfCancellationRequested();
-        var fullPath = Path.GetFullPath(path);
-        if (!Path.HasExtension(fullPath) && !File.Exists(fullPath) && !Directory.Exists($"{fullPath}.wal"))
-        {
-            fullPath += FileExtension;
-        }
-
-        var lease = File.OpenHandle($"{fullPath}.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        try
-        {
-            var identity = new StrongBox<Guid>(Guid.NewGuid());
-            var snapshot = File.Exists(fullPath)
-                ? await RecoverAsync(fullPath, schema, identity, cancellationToken).ConfigureAwait(false)
-                : schema.CreateSnapshot();
-            var recovered = await JournalFiles.RecoverAsync(fullPath, schema, snapshot, cancellationToken).ConfigureAwait(false);
-            var restored = await SqlRelations.RestoreAsync(recovered, cancellationToken, onRelationBatch).ConfigureAwait(false);
-            cancellationToken.ThrowIfCancellationRequested();
-            return new(fullPath, lease, schema, restored, new(writeFile, writePages, barrier), identity.Value);
-        }
-        catch
-        {
-            lease.Dispose();
-            throw;
-        }
+        return OpenCoreAsync(path, schema, new DatabaseFileStorage(writeFile, writePages, barrier), null, cancellationToken, onRelationBatch);
     }
 
     /// <summary>Writes a checksum and payload to the unpublished destination.</summary>
@@ -533,22 +527,41 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="retry">Optional conflict coordinator.</param>
     /// <param name="cancellationToken">Cancels before the atomic replacement.</param>
     /// <returns>The committed database version.</returns>
-    /// <exception cref="InvalidOperationException">The transaction was based on a stale snapshot.</exception>
     private async ValueTask<long> PublishAsync(DatabaseTransaction transaction, DatabaseWriteRetry? retry, CancellationToken cancellationToken)
     {
         var before = transaction.Basis;
         cancellationToken.ThrowIfCancellationRequested();
         var after = transaction.Freeze();
-        var initial = before.Version == 0;
-        var destination = initial ? _path : JournalFiles.Destination(_path, after.Version);
+        var destination = before.Version == 0 ? _path : JournalFiles.Destination(_path, after.Version);
+        while (true)
+        {
+            var version = await TryPublishAsync(transaction, after, destination, retry, cancellationToken).ConfigureAwait(false);
+            if (version is { } published)
+            {
+                return published;
+            }
+        }
+    }
+
+    /// <summary>Stages and publishes one commit file.</summary>
+    /// <param name="transaction">Finished transaction.</param>
+    /// <param name="after">Proposed state.</param>
+    /// <param name="destination">Checkpoint or journal path.</param>
+    /// <param name="retry">Optional conflict coordinator.</param>
+    /// <param name="cancellationToken">Cancels before the atomic replacement.</param>
+    /// <returns>The committed version, or null if a key rotation replaced the keys during staging.</returns>
+    /// <exception cref="InvalidOperationException">The transaction was based on a stale snapshot.</exception>
+    private async ValueTask<long?> TryPublishAsync(DatabaseTransaction transaction, DatabaseSnapshot after, string destination, DatabaseWriteRetry? retry, CancellationToken cancellationToken)
+    {
+        var before = transaction.Basis;
         var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
         var consumed = false;
         Exception? failure = null;
         try
         {
-            await StageAsync(temporary, after, initial ? null : transaction, CheckpointLayout.Legacy, cancellationToken).ConfigureAwait(false);
+            var keys = await StageAsync(temporary, after, before.Version == 0 ? null : transaction, CheckpointLayout.Legacy, cancellationToken).ConfigureAwait(false);
             _barrier.SyncFile(temporary);
-            if (!initial)
+            if (before.Version != 0)
             {
                 EnsureJournalDurable(destination);
             }
@@ -568,11 +581,23 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
                     throw new InvalidOperationException("Transaction conflict. The database has advanced since this transaction started.");
                 }
 
+                // A rotation replaced the keys while this commit was staged. Stage it again under the current keys.
+                if (!ReferenceEquals(keys, _protection?.Keys))
+                {
+                    return null;
+                }
+
                 FileReplacement.Move(temporary, destination, overwrite: false, cancellationToken);
                 consumed = true;
                 Confirm(Path.GetDirectoryName(destination)!, $"commit version {after.Version}");
+                if (before.Version == 0)
+                {
+                    _protection?.Advance(CheckpointLayout.Legacy);
+                }
+
                 Volatile.Write(ref _current, after);
                 before.Changed.SetResult();
+                return after.Version;
             }
         }
         catch (Exception error)
@@ -587,8 +612,6 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
                 FileReplacement.DeleteStaged(temporary, failure);
             }
         }
-
-        return after.Version;
     }
 
     /// <summary>Measures checkpoint publication.</summary>
@@ -642,6 +665,12 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
             return;
         }
 
+        if (_protection is { } protection)
+        {
+            await CheckpointProtectedAsync(protection, layout, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         var temporary = $"{_path}.{Guid.NewGuid():N}.tmp";
         Exception? failure = null;
         try
@@ -654,7 +683,7 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
             }
             else
             {
-                await StageAsync(temporary, snapshot, null, layout, cancellationToken).ConfigureAwait(false);
+                _ = await StageAsync(temporary, snapshot, null, layout, cancellationToken).ConfigureAwait(false);
             }
 
             long pruneThrough;
@@ -782,10 +811,17 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
     /// <param name="transaction">Change tracker, or null for full checkpoints.</param>
     /// <param name="layout">Checkpoint representation.</param>
     /// <param name="cancellationToken">Cancels staging.</param>
-    /// <returns>Completion of the write-through output.</returns>
-    private async ValueTask StageAsync(string temporary, DatabaseSnapshot snapshot, DatabaseTransaction? transaction, CheckpointLayout layout, CancellationToken cancellationToken)
+    /// <returns>Keys of an encrypted file, or null.</returns>
+    private async ValueTask<ProtectedKeys?> StageAsync(string temporary, DatabaseSnapshot snapshot, DatabaseTransaction? transaction, CheckpointLayout layout, CancellationToken cancellationToken)
     {
         var payload = await SerializeAsync(snapshot, transaction, cancellationToken).ConfigureAwait(false);
+        if (_protection is { } protection)
+        {
+            var image = await CheckpointImage.CreateAsync(payload, CheckpointLayout.Legacy, snapshot, protection.Identity, cancellationToken).ConfigureAwait(false);
+            var file = transaction is null ? new ProtectedFile(ProtectedRole.Checkpoint, image) : new ProtectedFile(ProtectedRole.Journal, image, snapshot.Version);
+            return await protection.StageAsync(temporary, file, _writeBlock, cancellationToken).ConfigureAwait(false);
+        }
+
         if (layout == CheckpointLayout.Paged)
         {
             await _writePages(temporary, payload, cancellationToken).ConfigureAwait(false);
@@ -794,6 +830,8 @@ public sealed class DatabaseFile : IAsyncDisposable, ISqlReturningExecutor
         {
             await _writeFile(temporary, payload, cancellationToken).ConfigureAwait(false);
         }
+
+        return null;
     }
 
     /// <summary>Serializes a snapshot or journal without holding the publication gate.</summary>

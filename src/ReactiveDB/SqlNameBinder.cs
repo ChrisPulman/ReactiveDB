@@ -80,7 +80,7 @@ internal sealed partial class SqlNameBinder(string sql, SqlNameScope scope, SqlA
     /// <exception cref="InvalidOperationException">A persistent view depends on a temporary relation.</exception>
     internal static string Bind(string sql, in SqlNameScope scope, SqlAttachmentRoute? route = null)
     {
-        if (!scope.Active && !sql.Contains('.') && !sql.Contains("TEMP", StringComparison.OrdinalIgnoreCase)
+        if (!scope.Active && scope.Definitions.Security.IsEmpty && !sql.Contains('.') && !sql.Contains("TEMP", StringComparison.OrdinalIgnoreCase)
             && (route?.Catalog is null || !UsesCatalogContext(sql)))
         {
             if (!sql.Contains('"'))

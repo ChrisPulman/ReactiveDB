@@ -15,7 +15,7 @@ The 12 PR CI lanes are running. [F1](NodeTasks.md#status) needs the merged revis
 
 ## R1 evidence check
 
-The review found 266 acceptance IDs in chapters 05–23, including DDL-12a and DDL-12b. Of these, 263 cite at least one test, including partial evidence. PARQUET-13 is excluded by D2. SEC-06 and HOST-03 have no matching test or approved limit. D4 limits writes to one database per transaction.
+The review found 266 acceptance IDs in chapters 05–23, including DDL-12a and DDL-12b. Of these, 263 cite at least one test, including partial evidence. PARQUET-13 is excluded by D2. HOST-03 now has a [pooled return witness](../../tests/ReactiveDB.Tests/PooledDatabaseConnectionTests.cs) and a [session reset inventory](../connection-pooling.md). SEC-06 was a gap in this review and now has [tests and documented limits](../EncryptedStorage.md). D4 limits writes to one database per transaction.
 
 | Chapter | IDs | Chapter | IDs | Chapter | IDs |
 | --- | ---: | --- | ---: | --- | ---: |
@@ -29,12 +29,12 @@ The review found 266 acceptance IDs in chapters 05–23, including DDL-12a and D
 
 The local Release build passed with warnings treated as errors. On each target, 78 SQL conformance tests, 7 new acceptance tests and 179 type and function tests passed. [VerifyTypeFunctionInventory.cs](../../scripts/VerifyTypeFunctionInventory.cs) verified 26 R15 fixture IDs on each target. These focused checks are separate from the full PR run.
 
-Separate TUnit probes reproduced three discrepancies on both targets.
+TUnit regression tests cover the three previously reported discrepancies.
 
 | ID | Reproduction | Observed | Required |
 | --- | --- | --- | --- |
-| SQLFRONT-01 | `SELECT 1 /*` | Error offset 0 | Opening slash at offset 9 |
-| TYPES-06 | `DESCRIBE SELECT [1::BIGINT, 1::UBIGINT] AS v` | Null `column_type` | `HUGEINT[]` |
-| STRINGS-13 | `SELECT url_decode('%GG')` | `%GG` | Invalid-encoding error |
+| SQLFRONT-01 | `SELECT 1 /*` | Opening slash at offset 9 | Opening slash at offset 9 |
+| TYPES-06 | `DESCRIBE SELECT [1::BIGINT, 1::UBIGINT] AS v` | `HUGEINT[]` | `HUGEINT[]` |
+| STRINGS-13 | `SELECT url_decode('%GG')` | Invalid-encoding error | Invalid-encoding error |
 
 See the [open checklist](../ProductionReadiness.md#open-readiness-checklist) and individual inventories for partial cases. No new limits were approved.

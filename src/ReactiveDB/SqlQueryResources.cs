@@ -47,18 +47,23 @@ internal sealed class SqlQueryResources : IDisposable
     /// <param name="memoryBudgetBytes">Maximum concurrently reserved working memory.</param>
     /// <param name="spillBudgetBytes">Maximum concurrently reserved spill storage.</param>
     /// <param name="spillRoot">Optional configured parent for the query directory.</param>
+    /// <param name="protectSpill">Whether spill files must be encrypted.</param>
     /// <exception cref="ArgumentOutOfRangeException">A budget is negative.</exception>
-    internal SqlQueryResources(long memoryBudgetBytes, long spillBudgetBytes, string? spillRoot = null)
+    internal SqlQueryResources(long memoryBudgetBytes, long spillBudgetBytes, string? spillRoot = null, bool protectSpill = false)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(memoryBudgetBytes);
         ArgumentOutOfRangeException.ThrowIfNegative(spillBudgetBytes);
         _memoryBudgetBytes = memoryBudgetBytes;
         _spillBudgetBytes = spillBudgetBytes;
+        ProtectSpill = protectSpill;
         SpillDirectory = Path.Combine(spillRoot ?? Path.GetTempPath(), $"reactivedb-query-{Guid.NewGuid():N}");
     }
 
     /// <summary>Gets the directory reserved for this query's spill files.</summary>
     internal string SpillDirectory { get; }
+
+    /// <summary>Gets a value indicating whether spill files must be encrypted.</summary>
+    internal bool ProtectSpill { get; }
 
     /// <summary>Gets the total retained byte budget.</summary>
     internal long MemoryBudgetBytes => _memoryBudgetBytes;

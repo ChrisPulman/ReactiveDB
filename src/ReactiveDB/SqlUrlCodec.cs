@@ -74,15 +74,21 @@ internal static class SqlUrlCodec
     /// <summary>Decodes escapes and validates UTF-8.</summary>
     /// <param name="bytes">Input bytes.</param>
     /// <returns>Decoded text.</returns>
+    /// <exception cref="DecoderFallbackException">Malformed percent escape or invalid UTF-8.</exception>
     private static string Decode(byte[] bytes)
     {
         const int hexDigits = 2;
         var length = 0;
         for (var i = 0; i < bytes.Length; i++)
         {
-            if (bytes[i] == '%' && i + hexDigits < bytes.Length && char.IsAsciiHexDigit((char)bytes[i + 1]) && char.IsAsciiHexDigit((char)bytes[i + hexDigits]))
+            if (bytes[i] == '%')
             {
-                bytes[length] = byte.Parse(Encoding.ASCII.GetString(bytes, i + 1, hexDigits), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                if (bytes.Length - i <= hexDigits || !char.IsAsciiHexDigit((char)bytes[i + 1]) || !char.IsAsciiHexDigit((char)bytes[i + hexDigits]))
+                {
+                    throw new DecoderFallbackException("Invalid URL encoding. Expected two hexadecimal digits after '%'.");
+                }
+
+                bytes[length] = byte.Parse(bytes.AsSpan(i + 1, hexDigits), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
                 i += hexDigits;
             }
             else

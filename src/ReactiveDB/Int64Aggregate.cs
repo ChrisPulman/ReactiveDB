@@ -27,6 +27,11 @@ internal record struct Int64Aggregate
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void Add(long value) => Merge(value, 1, value, value);
 
+    /// <summary>Merges the state of another worker.</summary>
+    /// <param name="other">Statistics of a disjoint input.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Merge(Int64Aggregate other) => Merge(other._sum, other._count, other._minimum, other._maximum);
+
     /// <summary>Merges the statistics of following inputs.</summary>
     /// <param name="sum">Exact sum.</param>
     /// <param name="count">Number of inputs; zero leaves the state unchanged.</param>

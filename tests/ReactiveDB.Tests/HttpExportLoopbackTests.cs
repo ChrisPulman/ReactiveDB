@@ -12,7 +12,7 @@ using System.Text;
 namespace ReactiveDB.Tests;
 
 /// <summary>Checks public HTTP publication using a bounded local TCP server.</summary>
-public sealed class HttpExportLoopbackTests
+public sealed partial class HttpExportLoopbackTests
 {
     /// <summary>Maximum operation duration.</summary>
     private const int TimeoutSeconds = 10;
@@ -185,6 +185,11 @@ public sealed class HttpExportLoopbackTests
     /// <exception cref="InvalidDataException">The header is missing or invalid.</exception>
     private static int ContentLength(string headers)
     {
+        if (headers.StartsWith("GET ", StringComparison.Ordinal))
+        {
+            return 0;
+        }
+
         const string prefix = "Content-Length:";
         foreach (var line in headers.Split("\r\n"))
         {

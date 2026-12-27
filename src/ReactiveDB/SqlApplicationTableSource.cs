@@ -26,15 +26,7 @@ internal sealed class SqlApplicationTableSource(ApplicationTableFunction functio
         foreach (var column in function.Columns)
         {
             var position = selectors.Count;
-            var declaration = Type.GetTypeCode(column.Type) switch
-            {
-                TypeCode.Int32 => "INTEGER",
-                TypeCode.Int64 => "BIGINT",
-                TypeCode.Boolean => "BOOLEAN",
-                TypeCode.Decimal => "DECIMAL",
-                TypeCode.Double => "DOUBLE",
-                _ => "VARCHAR",
-            };
+            var declaration = Declaration(column.Type);
             selectors.Add(aliases.Length == 0 ? column.Name : aliases[position], SqlDeclaredReader<object?[]>.Bind(row => row[position], declaration));
         }
 
@@ -43,4 +35,36 @@ internal sealed class SqlApplicationTableSource(ApplicationTableFunction functio
 
         ApplicationTableScan Read() => SqlApplicationPushdown.Plan(statement, function, readArguments!());
     }
+
+    /// <summary>Declares the columns of a registration without reading it.</summary>
+    /// <param name="function">Captured table registration.</param>
+    /// <returns>Empty read-only table with the declared columns.</returns>
+    internal static SqlTable Describe(ApplicationTableFunction function)
+    {
+        var fields = new List<string>(function.Columns.Count);
+        foreach (var column in function.Columns)
+        {
+            fields.Add($"{SqlQuotedNames.Encode(column.Name)} {Declaration(column.Type)}");
+        }
+
+        return new(string.Join(", ", fields)) { ReadOnly = true };
+    }
+
+    /// <summary>Describes the bound registration.</summary>
+    /// <returns>Empty read-only table with the declared columns.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal SqlTable Describe() => Describe(function);
+
+    /// <summary>Maps a registered column type to its SQL type.</summary>
+    /// <param name="type">Registered type.</param>
+    /// <returns>SQL declaration.</returns>
+    private static string Declaration(Type type) => Type.GetTypeCode(type) switch
+    {
+        TypeCode.Int32 => "INTEGER",
+        TypeCode.Int64 => "BIGINT",
+        TypeCode.Boolean => "BOOLEAN",
+        TypeCode.Decimal => "DECIMAL",
+        TypeCode.Double => "DOUBLE",
+        _ => "VARCHAR",
+    };
 }

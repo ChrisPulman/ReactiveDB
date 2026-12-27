@@ -378,7 +378,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
         var names = target.Value.Split(',', StringSplitOptions.TrimEntries);
         if (names.Length != keyColumns.Count || !keyColumns.SetEquals(names))
         {
-            throw new FormatException("The conflict target must match the primary key registered with WithKeyColumn.");
+            throw new FormatException($"The conflict target '{SqlQuotedNames.Decode(target.Value)}' must match the primary key registered with WithKeyColumn.");
         }
     }
 

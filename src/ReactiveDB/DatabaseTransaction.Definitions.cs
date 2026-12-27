@@ -72,7 +72,7 @@ public sealed partial class DatabaseTransaction
 
     /// <summary>Captures the catalog and session state used to bind names.</summary>
     /// <returns>Name scope for the staged catalog.</returns>
-    private SqlNameScope NameScope() => new(_definitions, Basis.SearchPath, this, HasTemporary());
+    private SqlNameScope NameScope() => new(_definitions, SqlPermissionContext.Current?.Path ?? Basis.SearchPath, this, HasTemporary());
 
     /// <summary>Checks the staged catalog for a temporary relation.</summary>
     /// <returns>Whether a temporary relation may exist.</returns>
@@ -195,6 +195,11 @@ public sealed partial class DatabaseTransaction
             return;
         }
 
+        if (!temporary)
+        {
+            RemoveSecurityObject(SqlSecurityObjectKind.Macro, key);
+        }
+
         _definitions = temporary
             ? _definitions with { TemporaryMacros = catalog.SetItem(key, macro) }
             : _definitions with { Macros = catalog.SetItem(key, macro) };
@@ -267,6 +272,11 @@ public sealed partial class DatabaseTransaction
             throw new KeyNotFoundException($"Unknown macro '{name}'.");
         }
 
+        if (!temporary)
+        {
+            RemoveSecurityObject(SqlSecurityObjectKind.Macro, name);
+        }
+
         _definitions = temporary
             ? _definitions with { TemporaryMacros = catalog.Remove(name) }
             : _definitions with { Macros = catalog.Remove(name) };
@@ -335,6 +345,8 @@ public sealed partial class DatabaseTransaction
         {
             Drop(key);
         }
+
+        RemoveSchemaSecurity(stored, macros);
 
         _definitions = _definitions with { Schemas = _definitions.Schemas.Remove(stored), Macros = _definitions.Macros.RemoveRange(macros) };
     }

@@ -43,6 +43,7 @@ internal sealed partial class SqlInformation
     private static object Setting(SqlSession session, SqlStatementLimits limits, string key) =>
         key.ToUpperInvariant() switch
         {
+            "AGGREGATE_WORKERS" => limits.AggregateWorkers,
             "ARITHMETIC_PROFILE" => limits.StrictArithmetic ? "v1" : LegacyProfile,
             "IEEE_FLOATING_POINT_OPS" => limits.IeeeFloatingPointOps,
             "INTEGER_DIVISION" => limits.IntegerDivision,
@@ -89,6 +90,7 @@ internal sealed partial class SqlInformation
         var path = SqlQuotedNames.Decode(session.Path);
         return
         [
+            ["aggregate_workers", limits.AggregateWorkers, "Maximum workers of a global integer reduction over one table.", integer, scope, SqlStatementLimits.Default.AggregateWorkers],
             ["arithmetic_profile", limits.StrictArithmetic ? "v1" : LegacyProfile, "Arithmetic compatibility profile: legacy or v1.", varchar, scope, LegacyProfile],
             ["ieee_floating_point_ops", limits.IeeeFloatingPointOps, "Use IEEE infinity and NaN for floating-point division by zero.", boolean, scope, true],
             ["integer_division", limits.IntegerDivision, "Truncate division of integral operands to an integer.", boolean, scope, false],

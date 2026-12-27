@@ -109,6 +109,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
 
         _owners = null;
         _originals = _originals.Remove(name);
+        RemoveSecurityRelation(name);
     }
 
     /// <summary>Stages one SQL mutation without committing the enclosing transaction.</summary>
@@ -201,6 +202,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
             return new(0L);
         }
 
+        AuthorizeMutation(command, name);
         return Writable(name).ExecuteAsync(command, new(this, null), output, cancellationToken);
     }
 
@@ -248,7 +250,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     {
         using var types = SqlNamedType.Enter(_definitions);
         sql = SqlNameBinder.Bind(sql, NameScope());
-        var capture = Basis.Extensions?.CaptureStatement();
+        var capture = SqlPermissionContext.Current is null ? Basis.Extensions?.CaptureStatement() : null;
         return SqlSequenceQuery.Evaluate(sql, Sequences, this, token) is { } row
             ? SqlSequenceQuery.Result(row)
             : CatalogQuery.Execute(
@@ -264,7 +266,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     /// <returns>Statement-local bindings.</returns>
     internal SqlScope WriteScope(string sql, CancellationToken token)
     {
-        var capture = Basis.Extensions?.CaptureStatement();
+        var capture = SqlPermissionContext.Current is null ? Basis.Extensions?.CaptureStatement() : null;
         var resolve = CaptureSource(capture);
         var bindings = capture?.Bindings;
         return new(
@@ -326,7 +328,8 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     private ValueTask<long> ExecuteBoundStatementAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var fullText = sql.Contains("_fts_index", StringComparison.OrdinalIgnoreCase) ? SqlFtsCommand.Parse(SqlComments.Normalize(sql)) : null;
+        var permissions = SqlPermissionContext.Current;
+        var fullText = permissions is null && sql.Contains("_fts_index", StringComparison.OrdinalIgnoreCase) ? SqlFtsCommand.Parse(SqlComments.Normalize(sql)) : null;
         if (fullText is not null)
         {
             if (output is not null)
@@ -338,12 +341,13 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
             return new(0L);
         }
 
-        if (Define(sql))
+        if (TryDefineSecurityStatement(sql, permissions))
         {
             return new(0L);
         }
 
-        sql = SqlNameBinder.Bind(sql, NameScope());
+        sql = BindSecurityMutation(sql, permissions);
+
         if (sql.AsSpan().TrimStart().StartsWith("WITH", StringComparison.OrdinalIgnoreCase))
         {
             return ExecuteWithAsync(sql, output, cancellationToken);
@@ -358,7 +362,9 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     /// <param name="capture">Atomic statement state.</param>
     /// <returns>Statement-local resolver.</returns>
     private Func<string, ISqlSource> CaptureSource(ExtensionStatementCapture? capture) =>
-        name => name.Equals("information_schema.extensions", StringComparison.OrdinalIgnoreCase) ? capture?.Catalog ?? new SqlExtensionCatalog([]) : ResolveSource(name);
+        SqlPermissionContext.Current is { } permissions
+            ? name => permissions.Resolve(name, _originals.SetItems(_writes), _definitions)
+            : name => name.Equals("information_schema.extensions", StringComparison.OrdinalIgnoreCase) ? capture?.Catalog ?? new SqlExtensionCatalog([]) : ResolveSource(name);
 
     /// <summary>Resolves a staged table or built-in metadata relation.</summary>
     /// <param name="name">SQL input identifier.</param>
@@ -428,6 +434,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
             }
 
             _writes.Add(destination.Value, current);
+            RenameSecurityView(name, destination.Value);
             Drop(name);
         }
         else
@@ -467,7 +474,16 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
 
         var capture = Basis.Extensions?.CaptureStatement();
         var resolve = CaptureSource(capture);
-        _writes[name] = await SqlView.CreateAsync(groups["query"].Value, groups["labels"].Value, Lookup, token, capture?.Bindings).ConfigureAwait(false);
+        var view = await SqlView.CreateAsync(groups["query"].Value, groups["labels"].Value, Lookup, token, capture?.Bindings).ConfigureAwait(false);
+        var security = _definitions.Security.Remove(SqlSecurityObjectKind.View, name);
+        security = groups["viewSecurity"].Value.Equals("DEFINER", StringComparison.OrdinalIgnoreCase)
+            ? security.WithOwnerView(name, Basis.SearchPath)
+            : security.WithoutOwnerView(name);
+        _writes[name] = view;
+        if (!ReferenceEquals(_definitions.Security, security))
+        {
+            _definitions = _definitions with { Security = security };
+        }
 
         ISqlSource Lookup(string source) => name.Equals(source, StringComparison.OrdinalIgnoreCase)
             ? throw new FormatException("A view cannot reference itself.")
@@ -540,6 +556,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         token.ThrowIfCancellationRequested();
         ValidateDefaults(table);
         Relations = SqlRelations.Create(this, name, table);
+        RemoveSecurityRelation(name);
         _owners = null;
         _writes[name] = table;
         return table.Data.Current.Rows.Count;
@@ -572,6 +589,11 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         }
 
         token.ThrowIfCancellationRequested();
+        if (!_definitions.Security.IsEmpty && !name.Equals(edit.Destination, StringComparison.OrdinalIgnoreCase))
+        {
+            _definitions = _definitions with { Security = _definitions.Security.Rename(SqlSecurityObjectKind.Table, name, edit.Destination) };
+        }
+
         _originals = _originals.Remove(name);
         _ = _writes.Remove(name);
         foreach (var pair in changes)

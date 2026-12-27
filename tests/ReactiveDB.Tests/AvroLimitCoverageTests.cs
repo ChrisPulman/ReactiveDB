@@ -86,6 +86,52 @@ public sealed class AvroLimitCoverageTests
         await Assert.That(async () => await AvroFile.ReadAsync(stream).ToArrayAsync()).Throws<InvalidDataException>();
     }
 
+    /// <summary>Rejects tiny blocks that expand to millions of empty records.</summary>
+    /// <param name="sized">Whether the collection has a byte-delimited subblock.</param>
+    /// <param name="count">Declared empty records.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(false, MaximumEntries)]
+    [Arguments(true, MaximumEntries)]
+    [Arguments(false, 60)]
+    [Arguments(true, 60)]
+    public async Task RejectsMaterializationAmplification(bool sized, int count)
+    {
+        var schema = """{"type":"record","name":"r","fields":[{"name":"v","type":{"type":"array","items":{"type":"record","name":"empty","fields":[]}}}]}"""u8.ToArray();
+        await using var payload = new MemoryStream();
+        WriteLong(payload, sized ? -count : count);
+        if (sized)
+        {
+            WriteLong(payload, 0);
+        }
+
+        WriteLong(payload, 0);
+        await using var stream = Container(schema, payload.ToArray());
+        await Assert.That(async () => await AvroFile.ReadAsync(stream).ToArrayAsync()).Throws<InvalidDataException>();
+    }
+
+    /// <summary>Valid lengths still have to fit the actual block or header.</summary>
+    /// <param name="header">Whether to truncate a metadata entry.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task RejectsAbsentBytes(bool header)
+    {
+        await using var payload = new MemoryStream();
+        if (header)
+        {
+            payload.Write("Obj\u0001"u8);
+            WriteLong(payload, 1);
+            WriteBytes(payload, "avro.schema"u8);
+        }
+
+        WriteLong(payload, MaximumEntries);
+        payload.Position = 0;
+        await using var stream = header ? payload : Container(BytesSchema, payload.ToArray());
+        await Assert.That(async () => await AvroFile.ReadAsync(stream).ToArrayAsync()).Throws<InvalidDataException>();
+    }
+
     /// <summary>Reads the false boolean wire value.</summary>
     /// <returns>Test completion.</returns>
     [Test]

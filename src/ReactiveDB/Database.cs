@@ -62,6 +62,11 @@ public sealed partial class Database : ISqlReturningExecutor
     /// <summary>Gets or sets the host registration for SQL remote object reads and publication.</summary>
     public ISqlRemoteFileAccess? RemoteFiles { get; set; }
 
+    /// <summary>Opens a SQL-only session after the host authenticates a principal.</summary>
+    /// <param name="principal">Authenticated identity corresponding to a catalog role or the local owner.</param>
+    /// <returns>Session restricted to the principal's effective privileges.</returns>
+    public DatabaseSqlSession OpenSqlSession(string principal) => new(principal, () => Current, WriteAsync);
+
     /// <inheritdoc/>
     public async ValueTask<IReadOnlyList<IReadOnlyDictionary<string, object?>>> ExecuteReturningAsync(string sql, CancellationToken cancellationToken)
     {

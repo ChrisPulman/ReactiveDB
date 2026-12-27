@@ -167,7 +167,7 @@ internal static class SqlDescribe
     /// <summary>Reads column types without copying source constraints to a projection.</summary>
     /// <param name="input">Bound query.</param>
     /// <returns>One row per output field.</returns>
-    private static IEnumerable<object?[]> Projection(SqlResult input)
+    internal static IEnumerable<object?[]> Projection(SqlResult input)
     {
         var types = SqlTableSource.DeclaredTypes(input.Names.Length, input.Origin);
         for (var index = 0; index < types.Length; index++)
@@ -186,6 +186,7 @@ internal static class SqlDescribe
         resolve(name) switch
         {
             SqlAttachedSource attached => attached.Definition(),
+            SqlApplicationTableSource live => Definition(live.Describe(), resolve),
             ITableState table => Definition(table, resolve),
             _ => throw new KeyNotFoundException($"Unknown relation '{SqlSchemaNames.Display(name)}'."),
         };

@@ -7,9 +7,6 @@ namespace ReactiveDB;
 /// <summary>Holds an attached database and its ownership policy.</summary>
 internal sealed class SqlAttachedDatabase
 {
-    /// <summary>The borrowed in-memory database, when present.</summary>
-    private readonly Database? _database;
-
     /// <summary>The attached file, when present.</summary>
     private readonly DatabaseFile? _file;
 
@@ -21,7 +18,6 @@ internal sealed class SqlAttachedDatabase
     /// <param name="readOnly">Whether mutations are prohibited.</param>
     internal SqlAttachedDatabase(Database database, bool readOnly)
     {
-        _database = database;
         ReadOnly = readOnly;
         Executor = database;
     }
@@ -43,8 +39,17 @@ internal sealed class SqlAttachedDatabase
         Executor = database;
     }
 
+    /// <summary>Initializes a new instance of the <see cref="SqlAttachedDatabase"/> class.</summary>
+    /// <param name="catalog">Lease-local primary catalog.</param>
+    internal SqlAttachedDatabase(PooledCatalog catalog) => Executor = catalog;
+
     /// <summary>Gets the current committed snapshot.</summary>
-    internal DatabaseSnapshot Current => _database is { } database ? database.Current : _file!.Current;
+    internal DatabaseSnapshot Current => Executor switch
+    {
+        PooledCatalog pooled => pooled.Current,
+        Database database => database.Current,
+        _ => _file!.Current,
+    };
 
     /// <summary>Gets the optional read-only external table registry.</summary>
     internal SqlLiveDatabase? Live { get; }
@@ -55,7 +60,7 @@ internal sealed class SqlAttachedDatabase
     /// <summary>Gets the SQL mutation executor.</summary>
     internal ISqlReturningExecutor Executor { get; }
 
-    /// <summary>Resolves an explicitly granted live table or a local snapshot relation.</summary>
+    /// <summary>Resolves an explicitly granted live table, its metadata or a local snapshot relation.</summary>
     /// <param name="name">Qualified relation name.</param>
     /// <param name="snapshot">Captured local catalog.</param>
     /// <returns>The bound source.</returns>
@@ -67,8 +72,13 @@ internal sealed class SqlAttachedDatabase
             return snapshot.ResolveSource(name);
         }
 
-        return live.Tables.TryGetValue(name, out var function)
-            ? new SqlApplicationTableSource(function, [])
+        if (live.Tables.TryGetValue(name, out var function))
+        {
+            return new SqlApplicationTableSource(function, []);
+        }
+
+        return name.StartsWith("information_schema.", StringComparison.OrdinalIgnoreCase)
+            ? new SqlInformation(name, live.Metadata, snapshot.Sequences, snapshot.Definitions)
             : throw new KeyNotFoundException("The live table is not granted.");
     }
 

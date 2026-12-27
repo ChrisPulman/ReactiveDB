@@ -62,8 +62,14 @@ internal static class SqlStorageFiles
         }
 
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1, FileOptions.Asynchronous | FileOptions.RandomAccess);
-        var prefix = new byte[sizeof(long)];
-        await stream.ReadExactlyAsync(prefix, token).ConfigureAwait(false);
+        var head = new byte[sizeof(long) + sizeof(ushort)];
+        await stream.ReadExactlyAsync(head, token).ConfigureAwait(false);
+        if (ProtectedHead.IsProtected(head))
+        {
+            return (CheckpointPageFile.PageSize, "Encrypted");
+        }
+
+        var prefix = head[..sizeof(long)];
         if (CheckpointPages.IsPaged(prefix))
         {
             await ValidatePageAsync(stream, bytes, token).ConfigureAwait(false);

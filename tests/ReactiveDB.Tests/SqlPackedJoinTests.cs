@@ -38,6 +38,36 @@ public sealed class SqlPackedJoinTests
     /// <summary>Selected columns of joins that return both inputs.</summary>
     private const string Pairs = "a.s AS s, a.k AS ak, b.k AS bk, b.v AS v";
 
+    /// <summary>Repeated composite and numeric values carried through a join.</summary>
+    private const string TypedBuild = "(SELECT i % 9 AS k, [i % 3, NULL] AS l, {'x': i % 5} AS r, CAST(i % 7 AS DECIMAL(10,2)) AS d, "
+        + "CASE WHEN i % 2 = 0 THEN CAST('NaN' AS DOUBLE) ELSE CAST(i AS DOUBLE) END AS f FROM range(240) t(i)) b";
+
+    /// <summary>Sort and grouping replay both sides of a spilled outer join.</summary>
+    /// <param name="sql">Query to compare with the unlimited engine.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments($"SELECT {Pairs} FROM {Probe} FULL JOIN {Build} ON a.k = b.k ORDER BY b.g, a.s DESC NULLS LAST")]
+    [Arguments($"SELECT a.g AS ag, b.g AS bg, COUNT(*) AS n, FIRST(a.s) AS s, LAST(b.v) AS v FROM {Probe} FULL JOIN {Build} ON a.k = b.k GROUP BY a.g, b.g")]
+    [Arguments($"SELECT a.i AS x, b.l AS l, b.r AS y, b.d AS d, b.f AS f FROM range(10) a(i) LEFT JOIN {TypedBuild} ON a.i = b.k ORDER BY b.f, b.d, b.l, b.r")]
+    [Arguments($"SELECT b.l AS l, b.r AS r, b.d AS d, b.f AS f, COUNT(*) AS n FROM range(10) a(i) LEFT JOIN {TypedBuild} ON a.i = b.k GROUP BY b.l, b.r, b.d, b.f")]
+    [Arguments("SELECT a.i AS x, b.i AS y, c.t AS z FROM range(90) a(i) JOIN (SELECT i, 't' || CAST(i AS VARCHAR) AS t FROM range(300) t(i)) c ON a.i = c.i "
+        + "LEFT JOIN (SELECT i * 2 AS i, 'u' AS u FROM range(300) t(i)) b ON b.i = a.i ORDER BY c.t")]
+    [Arguments("SELECT a.i AS x, b.i AS y FROM range(500) a(i) JOIN range(500) b(i) ON a.i = b.i ORDER BY a.i DESC")]
+    public async Task JoinedSpill(string sql)
+    {
+        await SqlSpillFixture.AssertEquivalentAsync(new(), sql, Budget, true);
+        await SqlSpillFixture.AssertFailsAsync(new(), sql, (1, long.MaxValue), "query_memory_bytes");
+    }
+
+    /// <summary>A join frame cannot substitute a scalar for a row.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task JoinedFrameRejectsScalar()
+    {
+        var encoded = SqlSortEntryCodec.Encode(new(0, [], new SqlJoinPair(1, null)));
+        await Assert.That(() => SqlSortEntryCodec.Decode(encoded)).Throws<InvalidDataException>();
+    }
+
     /// <summary>Every join kind keeps the row engine's order, nulls, duplicates and DOUBLE bits.</summary>
     /// <param name="kind">Join kind.</param>
     /// <param name="condition">Join constraint.</param>
@@ -191,6 +221,7 @@ public sealed class SqlPackedJoinTests
     [Arguments("a.k = b.k", true)]
     [Arguments("a.k < b.k", false)]
     [Arguments("a.k < b.k", true)]
+    [Arguments("a.k = b.k ORDER BY b.g, a.s", true)]
     public async Task EarlyExitReleasesTheJoin(string condition, bool cancel)
     {
         var database = new Database();
@@ -210,6 +241,7 @@ public sealed class SqlPackedJoinTests
         }
 
         await SqlSpillFixture.ReleasedAsync(account);
+        await Assert.That(Directory.Exists(account.SpillDirectory)).IsFalse();
     }
 
     /// <summary>The build input is disposed before the probe input is opened.</summary>

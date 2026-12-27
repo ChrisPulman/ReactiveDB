@@ -30,6 +30,12 @@ internal sealed class SqlSpillFile : IDisposable
     /// <summary>Unique temporary file ownership identity.</summary>
     private readonly Guid _owner = Guid.NewGuid();
 
+    /// <summary>Encoded block header size of this file, including any authentication tag.</summary>
+    private readonly int _blockHeader = BlockHeaderLength;
+
+    /// <summary>Cipher with a random key that only this file uses, or null for plaintext blocks.</summary>
+    private readonly SqlSpillCipher? _cipher;
+
     /// <summary>Exclusive temporary file handle.</summary>
     private readonly FileStream _stream;
 
@@ -59,6 +65,11 @@ internal sealed class SqlSpillFile : IDisposable
             _ = _owner.TryWriteBytes(header[BlockHeaderLength..]);
             _stream.Write(header);
             resources.RecordSpillWrite(HeaderLength);
+            if (resources.ProtectSpill)
+            {
+                _cipher = new(_owner);
+                _blockHeader = SqlSpillCipher.HeaderLength;
+            }
         }
         catch
         {
@@ -77,6 +88,7 @@ internal sealed class SqlSpillFile : IDisposable
     /// <summary>Closes the handle, removes the file and returns its quota exactly once.</summary>
     public void Dispose()
     {
+        _cipher?.Dispose();
         _stream.Dispose();
         _resources.CloseSpillFile(Path, _reservedBytes);
     }
@@ -99,13 +111,23 @@ internal sealed class SqlSpillFile : IDisposable
             throw new InvalidOperationException("Sort spill block exceeds its encoding limit.");
         }
 
-        Span<byte> header = stackalloc byte[BlockHeaderLength];
-        BinaryPrimitives.WriteInt32LittleEndian(header, bytes.Length);
-        BinaryPrimitives.WriteUInt32LittleEndian(header[sizeof(int)..], RawCrc32.Checksum(bytes, token));
-        var frameBytes = checked(BlockHeaderLength + bytes.Length);
-        Reserve(frameBytes);
-        _stream.Write(header);
-        _stream.Write(bytes);
+        var frameBytes = checked(_blockHeader + bytes.Length);
+        if (_cipher is null)
+        {
+            Span<byte> header = stackalloc byte[BlockHeaderLength];
+            BinaryPrimitives.WriteInt32LittleEndian(header, bytes.Length);
+            BinaryPrimitives.WriteUInt32LittleEndian(header[sizeof(int)..], RawCrc32.Checksum(bytes, token));
+            Reserve(frameBytes);
+            _stream.Write(header);
+            _stream.Write(bytes);
+        }
+        else
+        {
+            var offset = _reservedBytes;
+            Reserve(frameBytes);
+            _cipher.Write(_stream, offset, bytes);
+        }
+
         _resources.RecordSpillWrite(frameBytes);
         token.ThrowIfCancellationRequested();
     }
@@ -178,7 +200,9 @@ internal sealed class SqlSpillFile : IDisposable
             return null;
         }
 
-        Span<byte> header = stackalloc byte[BlockHeaderLength];
+        var offset = _stream.Position;
+        Span<byte> header = stackalloc byte[SqlSpillCipher.HeaderLength];
+        header = header[.._blockHeader];
         ReadExactly(header);
         var length = BinaryPrimitives.ReadInt32LittleEndian(header);
         if (length < 0 || length > _maxBlockBytes || length > _reservedBytes - _stream.Position)
@@ -188,7 +212,11 @@ internal sealed class SqlSpillFile : IDisposable
 
         var bytes = new byte[length];
         ReadExactly(bytes);
-        if (RawCrc32.Checksum(bytes, token) != BinaryPrimitives.ReadUInt32LittleEndian(header[sizeof(int)..]))
+        if (_cipher is not null)
+        {
+            _cipher.Decrypt(offset, header, bytes);
+        }
+        else if (RawCrc32.Checksum(bytes, token) != BinaryPrimitives.ReadUInt32LittleEndian(header[sizeof(int)..]))
         {
             throw new InvalidDataException("Sort spill block checksum is invalid.");
         }
@@ -210,7 +238,7 @@ internal sealed class SqlSpillFile : IDisposable
             Rewind();
         }
 
-        _stream.Position = HeaderLength + ((long)index * (BlockHeaderLength + payloadBytes));
+        _stream.Position = HeaderLength + ((long)index * (_blockHeader + payloadBytes));
         return ReadBlock(token) ?? throw new InvalidDataException("Join spill block is missing.");
     }
 

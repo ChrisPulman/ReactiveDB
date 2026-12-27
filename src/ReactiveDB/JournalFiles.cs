@@ -25,10 +25,11 @@ internal static class JournalFiles
     /// <param name="path">Database checkpoint.</param>
     /// <param name="schema">Registered codecs.</param>
     /// <param name="snapshot">Last checkpoint state.</param>
+    /// <param name="protection">Keys of an encrypted database, or null.</param>
     /// <param name="cancellationToken">Cancels recovery.</param>
     /// <returns>The final committed catalog.</returns>
     /// <exception cref="InvalidDataException">The journal has a gap or its checkpoint is missing.</exception>
-    internal static async ValueTask<DatabaseSnapshot> RecoverAsync(string path, DatabaseSchema schema, DatabaseSnapshot snapshot, CancellationToken cancellationToken)
+    internal static async ValueTask<DatabaseSnapshot> RecoverAsync(string path, DatabaseSchema schema, DatabaseSnapshot snapshot, DatabaseProtection? protection, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         foreach (var (version, file) in await JournalRecoveryWork.DiscoverAsync(path, cancellationToken).ConfigureAwait(false))
@@ -44,7 +45,9 @@ internal static class JournalFiles
                 throw new InvalidDataException("Missing checkpoint or intermediate journal segment.");
             }
 
-            using var document = await ReadAsync(file, cancellationToken).ConfigureAwait(false);
+            using var document = protection is null
+                ? await ReadAsync(file, cancellationToken).ConfigureAwait(false)
+                : await protection.ReadSegmentAsync(file, version, cancellationToken).ConfigureAwait(false);
             snapshot = schema.Replay(document.RootElement, snapshot, cancellationToken);
         }
 

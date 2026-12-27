@@ -110,6 +110,21 @@ static async Task<string> WriteAsync(string path, string format, CancellationTok
     _ = await database.ExecuteSqlAsync("UPDATE items SET label = 'alpha updated', amount = amount + 1 WHERE id = 1", token).ConfigureAwait(false);
     _ = await database.ExecuteSqlAsync("DELETE FROM items WHERE id = 2", token).ConfigureAwait(false);
     _ = await database.ExecuteReturningAsync("SELECT nextval('ids') AS id", token).ConfigureAwait(false);
+    return await ObserveCommitAsync(database, checkpointVersion, token).ConfigureAwait(false);
+}
+
+static async Task<string> ObserveCommitAsync(DatabaseFile database, long checkpointVersion, CancellationToken token)
+{
+    const int TimeoutSeconds = 30;
+    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+    deadline.CancelAfter(TimeSpan.FromSeconds(TimeoutSeconds));
+    await using var subscription = database.WatchAsync(deadline.Token).GetAsyncEnumerator(token);
+    if (!await subscription.MoveNextAsync().ConfigureAwait(false) || subscription.Current.Version != database.Current.Version)
+    {
+        throw new InvalidDataException("Missing initial subscription snapshot.");
+    }
+
+    var changed = subscription.MoveNextAsync().AsTask();
     _ = await database.WriteAsync(
         static async (transaction, cancellation) =>
         {
@@ -120,8 +135,13 @@ static async Task<string> WriteAsync(string path, string format, CancellationTok
             _ = await readings.DeleteAsync(static row => row.Ratio is null, cancellation).ConfigureAwait(false);
         },
         token).ConfigureAwait(false);
-    var values = await ExchangeRendering.RenderAsync(database.Current, token).ConfigureAwait(false);
-    var typed = await ExchangeRendering.RenderTypedAsync(database.Current, token).ConfigureAwait(false);
+    if (!await changed.ConfigureAwait(false) || subscription.Current.Version != database.Current.Version)
+    {
+        throw new InvalidDataException("Missing committed subscription snapshot.");
+    }
+
+    var values = await ExchangeRendering.RenderAsync(subscription.Current, token).ConfigureAwait(false);
+    var typed = await ExchangeRendering.RenderTypedAsync(subscription.Current, token).ConfigureAwait(false);
     return Report(database.Current.Version, checkpointVersion, values, typed);
 }
 

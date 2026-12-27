@@ -43,8 +43,8 @@ public sealed class ForwardVersionRejectionTests
             var target = journal ? Path.Combine($"{path}.wal", $"{version:D20}.wal") : path;
             var original = await File.ReadAllBytesAsync(target);
             var json = journal
-                ? $"[\"ReactiveDB/WAL9\",{version},\"00000000-0000-0000-0000-000000000001\",\"00000000-0000-0000-0000-000000000002\",[\"items\",0,[],[]]]"
-                : "[\"ReactiveDB/Checkpoint10\",1,\"00000000-0000-0000-0000-000000000001\",[\"items\",0,[]]]";
+                ? $"[\"ReactiveDB/WAL10\",{version},\"00000000-0000-0000-0000-000000000001\",\"00000000-0000-0000-0000-000000000002\",[\"items\",0,[],[]]]"
+                : "[\"ReactiveDB/Checkpoint11\",1,\"00000000-0000-0000-0000-000000000001\",[\"items\",0,[]]]";
             var payload = Encoding.UTF8.GetBytes(json);
             var fixture = kind == Format3 ? FutureSuperblock(original) : EncodeFixture(payload, kind);
             await File.WriteAllBytesAsync(target, fixture);
@@ -107,7 +107,7 @@ public sealed class ForwardVersionRejectionTests
         const int pageSize = 16_384;
         const int majorOffset = 8;
         const int digestOffset = 128;
-        const ushort futureMajor = 4;
+        const ushort futureMajor = 5;
         var image = checkpoint.AsSpan().ToArray();
         BinaryPrimitives.WriteUInt16LittleEndian(image.AsSpan(majorOffset), futureMajor);
         image.AsSpan(digestOffset, SHA256.HashSizeInBytes).Clear();

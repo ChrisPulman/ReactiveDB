@@ -58,7 +58,7 @@ The acceptance rows give explicit test names for results and errors, with replay
 
 ## Acceptance criteria review
 
-All 87 rows cite both outcomes. SQLFRONT-01 fails the position check. For `SELECT 1 /*`, `SqlDiagnostic.Start` is 0 on both targets. The opening slash is at offset 9. SELECT-07 checks all four results and the multiple-row exception from `SingleOrDefaultAsync`. The specification does not require particular exception wording. OPS-12 has Windows evidence for bounded logging, private bundles and portable faults. F1 needs Linux full-volume and combined Linux and macOS drill results.
+All 87 rows cite both outcomes. SQLFRONT-01 passes the position check. For `SELECT 1 /*`, `SqlDiagnostic.Start` is 9, the offset of the opening slash. SELECT-07 checks all four results and the multiple-row exception from `SingleOrDefaultAsync`. The specification does not require particular exception wording. OPS-12 has Windows evidence for bounded logging, private bundles and portable faults. F1 needs Linux full-volume and combined Linux and macOS drill results.
 
 ### Behavior outside the numbered criteria
 

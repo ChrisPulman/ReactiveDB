@@ -110,6 +110,40 @@ public sealed class HttpExportCancellationTests
         await Assert.That(source.CanRead).IsTrue();
     }
 
+    /// <summary>Cancellation after metadata publication starts preserves acknowledgement ambiguity.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CancelDuringManifestReportsUnknownOutcome()
+    {
+        const int expectedRequests = 2;
+        using var cancellation = new CancellationTokenSource();
+        var requests = 0;
+        using var handler = new HttpExportHandler((_, _) =>
+        {
+            requests++;
+            if (requests == 1)
+            {
+                return HttpExportHandler.Created();
+            }
+
+            cancellation.Cancel();
+            throw new TaskCanceledException("secretManifest");
+        });
+        using var client = HttpFixture.Client(handler);
+        await using var source = new MemoryStream(Payload);
+        var error = await Assert.That(async () => await HttpObject.PublishAsync(
+            client,
+            HttpExportHandler.Data,
+            HttpExportHandler.Manifest,
+            source,
+            Payload.Length,
+            cancellation.Token)).Throws<InvalidDataException>();
+        await Assert.That(error!.Message.Contains("outcome is unknown", StringComparison.Ordinal)).IsTrue();
+        await Assert.That(error.Message.Contains("secretManifest", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(error.InnerException).IsNull();
+        await Assert.That(requests).IsEqualTo(expectedRequests);
+    }
+
     /// <summary>Does not probe the data object when cancellation follows the manifest GET.</summary>
     /// <returns>Test completion.</returns>
     [Test]

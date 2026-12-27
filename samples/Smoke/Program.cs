@@ -10,6 +10,8 @@ await Smoke.TypeMatrixChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.QuerySmokeChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.RolesChecks.VerifyAsync().ConfigureAwait(false);
+
 if (!await Smoke.IntegerWindowChecks.VerifyAsync().ConfigureAwait(false))
 {
     return 1;
@@ -40,6 +42,8 @@ if (!await Smoke.SqliteDiagnosticChecks.VerifyAsync().ConfigureAwait(false))
 await Smoke.ParquetScanChecks.VerifyAsync().ConfigureAwait(false);
 
 await Smoke.ParquetEncryptionChecks.VerifyAsync().ConfigureAwait(false);
+
+await Smoke.EncryptedStorageChecks.VerifyAsync().ConfigureAwait(false);
 
 var table = new Table<int, int>(static value => value);
 

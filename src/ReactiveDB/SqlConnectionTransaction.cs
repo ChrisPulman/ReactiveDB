@@ -14,7 +14,7 @@ namespace ReactiveDB;
 internal sealed class SqlConnectionTransaction(ISqlReturningExecutor owner, DatabaseSnapshot basis) : ISqlReturningExecutor
 {
     /// <summary>Staged catalog and transaction clock.</summary>
-    private readonly DatabaseTransaction _staged = new(basis, owner is DatabaseFile);
+    private readonly DatabaseTransaction _staged = new(basis, owner is DatabaseFile or PooledCatalog { IsFile: true });
 
     /// <summary>Live captures, newest last.</summary>
     private readonly List<(string Name, DatabaseTransaction.Savepoint State, long Affected)> _points = [];
@@ -91,6 +91,12 @@ internal sealed class SqlConnectionTransaction(ISqlReturningExecutor owner, Data
         RequireActive();
         try
         {
+            if (owner is PooledCatalog pooled)
+            {
+                await pooled.CommitAsync(_staged, token).ConfigureAwait(false);
+                return;
+            }
+
             _ = owner is Database memory
                 ? await memory.WriteAsync(PublishAsync, token).ConfigureAwait(false)
                 : await ((DatabaseFile)owner).WriteAsync(PublishAsync, token).ConfigureAwait(false);
@@ -130,6 +136,11 @@ internal sealed class SqlConnectionTransaction(ISqlReturningExecutor owner, Data
         var before = _staged.CaptureSavepoint();
         try
         {
+            if (owner is PooledCatalog && !SqlSession.IsQueryVariable(sql) && basis.Session.TryApply(sql, before.Definitions))
+            {
+                return 0;
+            }
+
             var count = await _staged.ExecuteCoreAsync(sql, output, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             return count;

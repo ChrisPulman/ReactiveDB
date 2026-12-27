@@ -108,6 +108,11 @@ internal static class SqlMath
             return (string?)value ?? string.Empty;
         }
 
+        if (value is SqlMap or IReadOnlyDictionary<string, object?> or IReadOnlyList<object?>)
+        {
+            return SqlNestedText.Format(value);
+        }
+
         return SqlSessionZone.For(value) is { } zone ? zone.Text(value) : Convert.ToString(value, CultureInfo.InvariantCulture);
     }
 

@@ -32,12 +32,16 @@ internal static class NativeSettings
     /// <summary>Largest number of digits that the engine accepts.</summary>
     private const int LargestDigits = 100_000;
 
+    /// <summary>Largest number of workers that the engine accepts.</summary>
+    private const int LargestWorkers = 16;
+
     /// <summary>Largest number of log entries that the engine accepts.</summary>
     private const int LargestLog = 65_536;
 
     /// <summary>Settings with a whole number: name, largest value and description.</summary>
     private static readonly (string Name, decimal Maximum, string Text)[] Numbers =
     [
+        ("aggregate_workers", LargestWorkers, "Most workers that calculate the totals of a whole table together. One worker is the default."),
         ("bignum_max_digits", LargestDigits, "Most digits of a BIGNUM value. A lower limit protects against very slow calculations."),
         ("buffer_max_rows", int.MaxValue, "Most rows that one step of a query, such as sorting, may keep in memory before it stops with an error."),
         ("logging_capacity", LargestLog, "Most log entries that stay in memory. The oldest entries make room for new ones."),

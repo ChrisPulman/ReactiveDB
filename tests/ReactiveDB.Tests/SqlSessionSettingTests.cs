@@ -149,7 +149,7 @@ public sealed class SqlSessionSettingTests
         var database = new Database();
         foreach (var name in new[]
         {
-            "BIGNUM_MAX_DIGITS", "BUFFER_MAX_ROWS", "MEMORY_LIMIT", "QUERY_MEMORY_BYTES", "QUERY_SPILL_BYTES", "QUERY_SPILL_DIRECTORY",
+            "AGGREGATE_WORKERS", "BIGNUM_MAX_DIGITS", "BUFFER_MAX_ROWS", "MEMORY_LIMIT", "QUERY_MEMORY_BYTES", "QUERY_SPILL_BYTES", "QUERY_SPILL_DIRECTORY",
             "RECURSIVE_MAX_BYTES", "RECURSIVE_MAX_ITERATIONS", "RECURSIVE_MAX_ROWS", "SCHEMA", "SEARCH_PATH", "TIMEZONE",
         })
         {

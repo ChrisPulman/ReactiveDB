@@ -104,14 +104,6 @@ internal static class SqlJoinChain
         }
     }
 
-    /// <summary>Checks for clauses that must follow the final join.</summary>
-    /// <param name="statement">Intermediate selection.</param>
-    /// <returns>Whether a final clause is present.</returns>
-    private static bool HasTail(Match statement) =>
-        statement.Groups["sample"].Success || statement.Groups["filter"].Success || statement.Groups["group"].Success || statement.Groups["having"].Success
-        || statement.Groups["windows"].Success || statement.Groups["qualify"].Success || statement.Groups["order"].Success
-        || statement.Groups["limit"].Success || statement.Groups["offset"].Success || statement.ValueSpan.TrimEnd().EndsWith(";");
-
     /// <summary>Resolves an input in its lexical scope or creates a generated series.</summary>
     /// <param name="statement">Selection.</param>
     /// <param name="right">Use right-hand source syntax.</param>
@@ -119,11 +111,20 @@ internal static class SqlJoinChain
     /// <param name="bind">Physical or local resolver.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Relation before joining.</returns>
-    private static SqlResult Resolve(Match statement, bool right, Match all, Func<Match, SqlResult> bind, CancellationToken token)
+    internal static SqlResult Resolve(Match statement, bool right, Match all, Func<Match, SqlResult> bind, CancellationToken token)
     {
+        using var plan = SqlExplain.Enter(SqlExplainScope.Input);
         var name = statement.Groups[right ? "right" : "table"].Value;
         return statement.Groups[right ? "rightArgs" : "args"].Success
             ? SqlSeries.Bind(statement, right, all, token)
             : bind(SqlGrammar.Parse($"SELECT * FROM {name}"));
     }
+
+    /// <summary>Checks for clauses that must follow the final join.</summary>
+    /// <param name="statement">Intermediate selection.</param>
+    /// <returns>Whether a final clause is present.</returns>
+    private static bool HasTail(Match statement) =>
+        statement.Groups["sample"].Success || statement.Groups["filter"].Success || statement.Groups["group"].Success || statement.Groups["having"].Success
+        || statement.Groups["windows"].Success || statement.Groups["qualify"].Success || statement.Groups["order"].Success
+        || statement.Groups["limit"].Success || statement.Groups["offset"].Success || statement.ValueSpan.TrimEnd().EndsWith(";");
 }

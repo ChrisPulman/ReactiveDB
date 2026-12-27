@@ -12,7 +12,7 @@ SELECT * FROM reactivedb_database_size();
 
 `PRAGMA database_size` returns `database_name`, `database_size`, `block_size`, `total_blocks`, `used_blocks`, `free_blocks`, `wal_size`, `memory_usage`, and `memory_limit`. The size, WAL, and memory usage values are display strings. `memory_limit` is NULL because ReactiveDB does not expose a configured memory limit.
 
-`pragma_database_size()` uses the same display strings as the command, with binary units and up to two decimal places. `reactivedb_database_size()` returns numeric byte counts for filtering and arithmetic. Block fields are Int64 (`long`). `total_blocks` and `used_blocks` describe allocated blocks and are equal. `free_blocks` is zero. The counts describe whole database blocks in the file, including headers and retained generations. They exclude filesystem allocation overhead. Memory and empty catalogs use zero for disk fields. Legacy checkpoints count as one block spanning the file. `RDBPAGE1` blocks are 4 KiB and `RDBRX003` blocks are 16 KiB.
+`pragma_database_size()` uses the same display strings as the command, with binary units and up to two decimal places. `reactivedb_database_size()` returns numeric byte counts for filtering and arithmetic. Block fields are Int64 (`long`). `total_blocks` and `used_blocks` describe allocated blocks and are equal. `free_blocks` is zero. The counts describe whole database blocks in the file, including headers and retained generations. They exclude filesystem allocation overhead. Memory and empty catalogs use zero for disk fields. Legacy checkpoints count as one block spanning the file. `RDBPAGE1` blocks are 4 KiB. `RDBRX003` blocks and the blocks of [encrypted files](EncryptedStorage.md) are 16 KiB.
 
 ## Metadata summary
 
@@ -26,7 +26,7 @@ The command and relation expose the same summary.
 | Column | Meaning |
 | --- | --- |
 | `database_name` | Database identity |
-| `format` | `Memory`, `Empty`, `Legacy`, `RDBPAGE1`, or `RDBRX003` |
+| `format` | `Memory`, `Empty`, `Legacy`, `RDBPAGE1`, `RDBRX003`, or `Encrypted` |
 | `checkpoint_bytes` | Measured checkpoint file bytes |
 | `block_size` | Allocation block size |
 | `total_blocks` | Allocated block count |

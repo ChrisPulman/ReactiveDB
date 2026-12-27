@@ -127,8 +127,8 @@ internal static class SqlCompound
         }
         else
         {
-            var left = Parse(body[..start].TrimEnd(), bind, depth + 1, cancellationToken, queries);
-            var right = Parse(body[(start + length)..].TrimStart(), bind, depth + 1, cancellationToken, queries);
+            var left = Operand(body[..start].TrimEnd());
+            var right = Operand(body[(start + length)..].TrimStart());
             result = SqlSet.Combine(left, right, text[start..(start + length)], cancellationToken);
         }
 
@@ -145,6 +145,12 @@ internal static class SqlCompound
         }
 
         return SqlExtensions.Bind(result.Rows, SqlGrammar.Parse($"SELECT * FROM combined {text[tail..]}"), columns, cancellationToken, queries: queries) with { Origin = result.Origin };
+
+        SqlResult Operand(string operand)
+        {
+            using var plan = SqlExplain.Enter(SqlExplainScope.Input);
+            return Parse(operand, bind, depth + 1, cancellationToken, queries);
+        }
     }
 
     /// <summary>Normalizes TABLE and source-first operands to ordinary projections.</summary>
@@ -210,8 +216,8 @@ internal static class SqlCompound
         }
 
         var all = SqlGrammar.Parse("SELECT * FROM input");
-        var first = left ? SqlSeries.Bind(statement, false, all, cancellationToken) : bind(SqlGrammar.Parse($"SELECT * FROM {statement.Groups["table"].Value}"));
-        var second = rightGenerated ? SqlSeries.Bind(statement, true, all, cancellationToken) : bind(SqlGrammar.Parse($"SELECT * FROM {statement.Groups["right"].Value}"));
+        var first = SqlJoinChain.Resolve(statement, false, all, bind, cancellationToken);
+        var second = SqlJoinChain.Resolve(statement, true, all, bind, cancellationToken);
         return CatalogQuery.BindJoin(statement, first, second, cancellationToken, queries);
     }
 

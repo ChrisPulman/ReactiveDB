@@ -122,6 +122,21 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal ISqlSource ResolveSource(string name) => ResolveSource(name, null);
 
+    /// <summary>Binds against a resolver that enforces privileges before returning sources.</summary>
+    /// <param name="sql">Query text.</param>
+    /// <param name="permissions">Captured policy.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Authorized query rows.</returns>
+    internal IAsyncEnumerable<IReadOnlyDictionary<string, object?>> QueryAuthorized(string sql, SqlPermissionContext permissions, CancellationToken token)
+    {
+        using var budget = new SqlStatementLimits.Scope(RandomState.Limits);
+        using var types = SqlNamedType.Enter(Definitions);
+        sql = SqlNameBinder.Bind(sql, new(Definitions, permissions.Path, this, false));
+        SqlSecuritySql.CheckQuery(sql, permissions);
+        var result = CatalogQuery.Execute(sql, new(name => permissions.Resolve(name, Tables, Definitions), 0, Random: RandomState), token);
+        return budget.Capture(CaptureTypes(result.Rows));
+    }
+
     /// <summary>Captures a query over connection-local attachments.</summary>
     /// <param name="sql">Statement text.</param>
     /// <param name="route">Statement catalog bindings.</param>

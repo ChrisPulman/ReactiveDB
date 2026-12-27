@@ -51,7 +51,12 @@ internal sealed partial class SqlAttachmentRoute(Dictionary<string, SqlAttachedD
             return null;
         }
 
-        var name = parts is [_, var schema, var table] ? SqlSchemaNames.Key(schema, table) : parts[1];
+        var name = parts switch
+        {
+            [_, var schema, var relation] when schema.Equals("information_schema", StringComparison.OrdinalIgnoreCase) => $"information_schema.{relation}",
+            [_, var schema, var table] => SqlSchemaNames.Key(schema, table),
+            _ => parts[1],
+        };
         var source = bindings.TryGetValue(parts[0], out var attached)
             ? attached.Resolve(name, snapshot)
             : snapshot.ResolveSource(name);

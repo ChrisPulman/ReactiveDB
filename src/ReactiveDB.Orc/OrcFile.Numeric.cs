@@ -29,32 +29,34 @@ public static partial class OrcFile
             return NumericFloatingValues(kind, data, count, token);
         }
 
-        var result = new object?[count];
         if (kind == booleanKind)
         {
             var bits = DecodeBits(data, count, token);
+            var booleans = new object?[count];
             for (var index = 0; index < count; index++)
             {
                 token.ThrowIfCancellationRequested();
-                result[index] = bits[index];
+                booleans[index] = bits[index];
             }
 
-            return result;
+            return booleans;
         }
 
         if (kind == byteKind)
         {
             var bytes = DecodeBytes(data, count, token);
+            var values = new object?[count];
             for (var index = 0; index < count; index++)
             {
                 token.ThrowIfCancellationRequested();
-                result[index] = unchecked((sbyte)bytes[index]);
+                values[index] = unchecked((sbyte)bytes[index]);
             }
 
-            return result;
+            return values;
         }
 
         var integers = Integers(data, count, true, streams.V2, token);
+        var result = new object?[count];
         for (var index = 0; index < count; index++)
         {
             token.ThrowIfCancellationRequested();

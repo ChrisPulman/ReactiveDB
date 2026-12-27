@@ -94,6 +94,7 @@ public sealed class HistogramTests
     {
         await Check("SELECT histogram(i, range(1,4,2)) AS h FROM range(4) t(i)", [1L, (long)Three], [TwoCount, TwoCount]);
         await Check("SELECT histogram(1+0,[1]) AS h", [1], [1UL]);
+        await Check("SELECT histogram('a',[url_decode('%62')]) AS h", ["b"], [1UL]);
         await Check("SELECT list_aggregate([1::BIGINT], 'histogram', [2]) AS h", [(long)Two], [1UL]);
         await Check("SELECT list_aggregate(['a'], 'histogram', [2]) AS h", ["2", string.Empty], [0UL, 1UL]);
         const decimal first = 0.6M;

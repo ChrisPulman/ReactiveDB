@@ -7,6 +7,12 @@ namespace ReactiveDB;
 /// <summary>Captures physical decisions made while binding a query without reading its rows.</summary>
 internal static class SqlExplain
 {
+    /// <summary>Column with the structured plan.</summary>
+    private const string JsonColumn = "explain_json";
+
+    /// <summary>Row counter of a bound scan.</summary>
+    private const string SourceRows = "source_rows";
+
     /// <summary>Binding-local diagnostics and runtime-measurement mode, isolated between concurrent callers.</summary>
     private static readonly AsyncLocal<(List<object?[]> Rows, bool Analyze)?> Capture = new();
 
@@ -22,6 +28,28 @@ internal static class SqlExplain
         {
             capture.Rows.Add([key, SqlQuotedNames.Restore(value)]);
         }
+    }
+
+    /// <summary>Starts one nested binding of the structured plan.</summary>
+    /// <param name="role">Relationship to the enclosing operator.</param>
+    /// <returns>The scope, which records nothing for ordinary statements.</returns>
+    internal static SqlExplainScope Enter(string role) => new(Capture.Value?.Rows, role);
+
+    /// <summary>Names the derived table that was bound last, so its reader becomes its parent.</summary>
+    /// <param name="name">Internal relation name.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static void Define(string name) => Capture.Value?.Rows.Add([null, new SqlExplainLocal(name, true)]);
+
+    /// <summary>Records that the current binding reads a local relation.</summary>
+    /// <param name="name">Internal relation name.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static void Read(string name) => Capture.Value?.Rows.Add([null, new SqlExplainLocal(name, false)]);
+
+    /// <summary>Records an input that shares the scan of an earlier operator.</summary>
+    internal static void Reuse()
+    {
+        using var scope = Enter(SqlExplainScope.Input);
+        Capture.Value?.Rows.Add([SourceRows, null]);
     }
 
     /// <summary>Gets a position that <see cref="Rewind"/> can return to.</summary>
@@ -44,13 +72,20 @@ internal static class SqlExplain
     /// <returns>The original scan, or a counting wrapper while measuring.</returns>
     internal static IAsyncEnumerable<T> Source<T>(IAsyncEnumerable<T> source)
     {
-        if (Capture.Value is not { Analyze: true } capture)
+        if (Capture.Value is not { } capture)
         {
             return source;
         }
 
+        if (!capture.Analyze)
+        {
+            // Keeps the operator identities of EXPLAIN and EXPLAIN ANALYZE equal.
+            capture.Rows.Add([SourceRows, null]);
+            return source;
+        }
+
         var counted = new SqlExplainSource<T>(source, new());
-        capture.Rows.Add(["source_rows", counted.Counter]);
+        capture.Rows.Add([SourceRows, counted.Counter]);
         return counted;
     }
 
@@ -103,9 +138,15 @@ internal static class SqlExplain
         }
 
         capture.Rows.Add(["vectorized", plan?.Operators ?? "none"]);
-        if (plan is not null)
+        if (plan is null)
         {
-            capture.Rows.Add(["vectorized_batches", plan]);
+            return;
+        }
+
+        capture.Rows.Add(["vectorized_batches", plan]);
+        if (plan.Workers > 1)
+        {
+            capture.Rows.Add(["aggregate_workers", plan.MergedStates]);
         }
     }
 
@@ -136,26 +177,7 @@ internal static class SqlExplain
             return null;
         }
 
-        const int keywordLength = 7;
-        text = text[keywordLength..];
-        if (text.IsEmpty || !char.IsWhiteSpace(text[0]))
-        {
-            throw new FormatException("Expected EXPLAIN SELECT or EXPLAIN ANALYZE SELECT.");
-        }
-
-        text = text.TrimStart();
-        var analyze = text.StartsWith("ANALYZE", StringComparison.OrdinalIgnoreCase);
-        if (analyze)
-        {
-            text = text[keywordLength..];
-            if (text.IsEmpty || !char.IsWhiteSpace(text[0]))
-            {
-                throw new FormatException("Expected SELECT after ANALYZE.");
-            }
-
-            text = text.TrimStart();
-        }
-
+        var (analyze, json) = ReadOptions(ref text);
         if (!IsQuery(text))
         {
             throw new FormatException("Expected SELECT after EXPLAIN or EXPLAIN ANALYZE.");
@@ -169,21 +191,101 @@ internal static class SqlExplain
         try
         {
             result = CatalogQuery.Execute(text.ToString(), new(resolve, depth, instant, Bindings: bindings), token, sequences);
-            rows.Add(["result", string.Join(", ", SqlQuotedNames.Decode(result.Names))]);
         }
         finally
         {
             Capture.Value = previous;
         }
 
-        if (!analyze)
+        if (json)
         {
-            _ = rows.RemoveAll(static row => row[1] is SqlVectorizedPlan);
+            List<object?[]> columns = [.. SqlDescribe.Projection(result)];
+            return analyze
+                ? new SqlResult([JsonColumn], AnalyzeJson(result, rows, columns, token))
+                : new SqlMetadata(JsonColumn).Bind([[SqlExplainJson.Write(rows, columns, null)]], SqlGrammar.Parse("SELECT * FROM explanation"), token);
         }
 
+        rows.Add(["result", string.Join(", ", SqlQuotedNames.Decode(result.Names))]);
+
+        // Scope markers and counters that were not measured belong to the structured form only.
+        _ = rows.RemoveAll(row => row[0] is null || row[1] is null || (!analyze && row[1] is not string));
         return analyze
             ? new SqlResult(["explain_key", "explain_value"], Analyze(result, rows, token))
             : new SqlMetadata("explain_key explain_value").Bind(rows, SqlGrammar.Parse("SELECT * FROM explanation"), token);
+    }
+
+    /// <summary>Reads the modifiers and moves the text to the explained statement.</summary>
+    /// <param name="text">Text that starts with EXPLAIN.</param>
+    /// <returns>Whether to execute the statement and whether to report JSON.</returns>
+    /// <exception cref="FormatException">Unknown, repeated or incomplete modifiers.</exception>
+    private static (bool Analyze, bool Json) ReadOptions(ref ReadOnlySpan<char> text)
+    {
+        const int keywordLength = 7;
+        var rest = text[keywordLength..];
+        text = rest.TrimStart();
+        if (text.StartsWith('('))
+        {
+            return ReadList(ref text);
+        }
+
+        if (text.IsEmpty || text.Length == rest.Length)
+        {
+            throw new FormatException("Expected EXPLAIN SELECT or EXPLAIN ANALYZE SELECT.");
+        }
+
+        if (!text.StartsWith("ANALYZE", StringComparison.OrdinalIgnoreCase))
+        {
+            return default;
+        }
+
+        rest = text[keywordLength..];
+        text = rest.TrimStart();
+        return text.IsEmpty || text.Length == rest.Length ? throw new FormatException("Expected SELECT after ANALYZE.") : (true, false);
+    }
+
+    /// <summary>Reads a parenthesized list of ANALYZE and FORMAT options.</summary>
+    /// <param name="text">Text that starts with the list.</param>
+    /// <returns>Whether to execute the statement and whether to report JSON.</returns>
+    /// <exception cref="FormatException">Unknown, repeated or incomplete options.</exception>
+    private static (bool Analyze, bool Json) ReadList(ref ReadOnlySpan<char> text)
+    {
+        bool? analyze = null;
+        bool? json = null;
+        var end = text.IndexOf(')');
+        var options = end < 0 ? [] : text[1..end].ToString().Split(',');
+        var valid = options.Length != 0;
+        foreach (var option in options)
+        {
+            var words = option.ToUpperInvariant().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            switch (words)
+            {
+                case ["ANALYZE"] when analyze is null:
+                    {
+                        analyze = true;
+                        break;
+                    }
+
+                case ["FORMAT", "TEXT" or "JSON"] when json is null:
+                    {
+                        json = words[1] == "JSON";
+                        break;
+                    }
+
+                default:
+                    {
+                        valid = false;
+                        break;
+                    }
+            }
+        }
+
+        if (!valid)
+        {
+            throw new FormatException("Expected ANALYZE, FORMAT TEXT or FORMAT JSON once each in the EXPLAIN options.");
+        }
+
+        text = text[(end + 1)..].TrimStart();
+        return (analyze == true, json == true);
     }
 
     /// <summary>Recognizes a direct or CTE-prefixed query before binding its result.</summary>
@@ -192,7 +294,7 @@ internal static class SqlExplain
     private static bool IsQuery(ReadOnlySpan<char> text) =>
         text.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase) || text.StartsWith("WITH", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Executes the bound stream and reports measured output metrics.</summary>
+    /// <summary>Executes the bound stream once and reports measured output metrics.</summary>
     /// <param name="result">Bound query.</param>
     /// <param name="rows">Plan rows.</param>
     /// <param name="token">Execution cancellation.</param>
@@ -202,31 +304,14 @@ internal static class SqlExplain
         List<object?[]> rows,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
     {
-        token.ThrowIfCancellationRequested();
-        foreach (var row in rows)
-        {
-            if (row[1] is SqlExplainCounter counter)
-            {
-                counter.Reset();
-            }
-        }
-
-        var started = System.Diagnostics.Stopwatch.GetTimestamp();
-        long count = 0;
-        await foreach (var row in result.Rows.WithCancellation(token).ConfigureAwait(false))
-        {
-            token.ThrowIfCancellationRequested();
-            count++;
-        }
-
-        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        var metrics = await MeasureAsync(result, rows, token).ConfigureAwait(false);
         List<object?[]> measured = [.. rows,
-            ["actual_rows", count.ToString(System.Globalization.CultureInfo.InvariantCulture)],
-            ["elapsed_ms", elapsed.ToString("R", System.Globalization.CultureInfo.InvariantCulture)]];
-        if (SqlStatementLimits.Resources is { } resources)
+            ["actual_rows", metrics.Rows.ToString(System.Globalization.CultureInfo.InvariantCulture)],
+            ["elapsed_ms", metrics.Milliseconds.ToString("R", System.Globalization.CultureInfo.InvariantCulture)]];
+        if (metrics is { PeakBytes: { } peak, SpillBytes: { } spilled })
         {
-            measured.Add(["peak_reserved_bytes", resources.PeakMemoryReservedBytes.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
-            measured.Add(["spill_bytes_written", resources.SpillBytesWritten.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+            measured.Add(["peak_reserved_bytes", peak.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
+            measured.Add(["spill_bytes_written", spilled.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
         }
 
         foreach (var row in measured)
@@ -240,5 +325,51 @@ internal static class SqlExplain
             };
             yield return new Dictionary<string, object?> { ["explain_key"] = row[0], ["explain_value"] = value };
         }
+    }
+
+    /// <summary>Executes the bound stream once and reports one JSON document.</summary>
+    /// <param name="result">Bound query.</param>
+    /// <param name="rows">Plan fields and scope markers.</param>
+    /// <param name="columns">Result columns as name and type.</param>
+    /// <param name="token">Execution cancellation.</param>
+    /// <returns>One row with the document.</returns>
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> AnalyzeJson(
+        SqlResult result,
+        List<object?[]> rows,
+        List<object?[]> columns,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token)
+    {
+        var metrics = await MeasureAsync(result, rows, token).ConfigureAwait(false);
+        yield return new Dictionary<string, object?> { [JsonColumn] = SqlExplainJson.Write(rows, columns, metrics) };
+    }
+
+    /// <summary>Resets the counters, then drains the bound stream once.</summary>
+    /// <param name="result">Bound query.</param>
+    /// <param name="rows">Plan rows with live counters.</param>
+    /// <param name="token">Execution cancellation.</param>
+    /// <returns>Measured metrics.</returns>
+    private static async ValueTask<SqlExplainMetrics> MeasureAsync(SqlResult result, List<object?[]> rows, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        foreach (var row in rows)
+        {
+            if (row[1] is SqlExplainCounter counter)
+            {
+                counter.Reset();
+            }
+        }
+
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        long count = 0;
+        await using var cursor = result.Rows.GetAsyncEnumerator(token);
+        while (await cursor.MoveNextAsync().ConfigureAwait(false))
+        {
+            token.ThrowIfCancellationRequested();
+            count++;
+        }
+
+        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        var resources = SqlStatementLimits.Resources;
+        return new(count, elapsed, resources?.PeakMemoryReservedBytes, resources?.SpillBytesWritten);
     }
 }

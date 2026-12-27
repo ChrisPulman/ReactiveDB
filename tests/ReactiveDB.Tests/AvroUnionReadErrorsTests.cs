@@ -19,7 +19,7 @@ public sealed class AvroUnionReadErrorsTests
     /// <summary>Singleton field schema.</summary>
     private const string Singleton = """["int"]""";
 
-    /// <summary>Rejects invalid signed indices before converting them to a narrower integer.</summary>
+    /// <summary>Rejects invalid signed indices and string lengths that exceed the block.</summary>
     /// <param name="schema">Field union schema.</param>
     /// <param name="hex">Independently encoded record datum.</param>
     /// <returns>Test completion.</returns>
@@ -34,7 +34,10 @@ public sealed class AvroUnionReadErrorsTests
     [Arguments(Nullable, "8080808020")]
     [Arguments(NullableReversed, "04")]
     [Arguments(Singleton, "02")]
-    public async Task RejectsInvalidIndices(string schema, string hex)
+    [Arguments(General, "040661")]
+    [Arguments(Nullable, "020661")]
+    [Arguments(NullableReversed, "000661")]
+    public async Task RejectsInvalidIndicesOrLengths(string schema, string hex)
     {
         foreach (var logical in new[] { false, true })
         {
@@ -54,9 +57,6 @@ public sealed class AvroUnionReadErrorsTests
     [Arguments(General, "80")]
     [Arguments(General, "8080")]
     [Arguments(General, "02")]
-    [Arguments(General, "040661")]
-    [Arguments(Nullable, "020661")]
-    [Arguments(NullableReversed, "000661")]
     [Arguments(Singleton, "00")]
     public async Task TruncatedTagOrPayload(string schema, string hex)
     {

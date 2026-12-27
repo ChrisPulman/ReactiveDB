@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "reactivedb-explain-v1",
+  "title": "ReactiveDB structured plan, version 1",
+  "description": "Result of EXPLAIN (FORMAT JSON) and EXPLAIN (ANALYZE, FORMAT JSON). A null number means that the value is not known.",
+  "type": "object",
+  "required": ["format", "version", "mode", "units", "columns", "nodes", "execution"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "const": "reactivedb-explain" },
+    "version": { "const": 1 },
+    "mode": { "enum": ["plan", "analyze"] },
+    "units": {
+      "type": "object",
+      "required": ["rows", "time", "memory"],
+      "additionalProperties": false,
+      "properties": {
+        "rows": { "const": "count" },
+        "time": { "const": "milliseconds" },
+        "memory": { "const": "bytes" }
+      }
+    },
+    "columns": {
+      "description": "Result columns. The list is empty when the columns depend on data that was not read.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "type"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "type": { "type": ["string", "null"] }
+        }
+      }
+    },
+    "nodes": {
+      "description": "Operators in depth-first order. Every parent comes before its children and the first operator is the root.",
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/node" }
+    },
+    "execution": {
+      "description": "Measured totals, or null for a plan that was not executed.",
+      "type": ["object", "null"],
+      "required": ["output_rows", "elapsed_ms", "peak_reserved_bytes", "spill_bytes_written"],
+      "additionalProperties": false,
+      "properties": {
+        "output_rows": { "$ref": "#/$defs/count" },
+        "elapsed_ms": { "type": "number", "minimum": 0 },
+        "peak_reserved_bytes": { "$ref": "#/$defs/optionalCount" },
+        "spill_bytes_written": { "$ref": "#/$defs/optionalCount" }
+      }
+    }
+  },
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "optionalCount": { "type": ["integer", "null"], "minimum": 0 },
+    "optionalNumber": { "type": ["number", "null"], "minimum": 0 },
+    "node": {
+      "type": "object",
+      "required": ["id", "parent", "role", "operator", "estimated_rows", "actual_rows", "properties"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/count" },
+        "parent": { "$ref": "#/$defs/optionalCount" },
+        "role": { "enum": ["root", "input", "subquery", "definition", "step"] },
+        "operator": { "enum": ["query", "projection", "aggregate", "window", "join", "set", "recursion", "scan", "source"] },
+        "estimated_rows": { "$ref": "#/$defs/optionalNumber" },
+        "actual_rows": { "$ref": "#/$defs/optionalCount" },
+        "properties": { "$ref": "#/$defs/properties" }
+      }
+    },
+    "properties": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "properties": {
+        "filter": { "type": "boolean" },
+        "aggregate": { "type": "boolean" },
+        "window": { "type": "boolean" },
+        "statistics_fresh": { "type": "boolean" },
+        "approximate": { "type": "boolean" },
+        "order": { "$ref": "#/$defs/count" },
+        "limit": { "$ref": "#/$defs/optionalCount" },
+        "offset": { "$ref": "#/$defs/count" },
+        "vectorized_batches": { "$ref": "#/$defs/optionalCount" },
+        "aggregate_workers": { "$ref": "#/$defs/optionalCount" },
+        "scan_candidate_rows": { "$ref": "#/$defs/count" },
+        "statistics_version": { "$ref": "#/$defs/optionalCount" },
+        "filter_estimated_rows": { "$ref": "#/$defs/optionalNumber" },
+        "declared_recall": { "$ref": "#/$defs/optionalNumber" },
+        "measured_recall": { "$ref": "#/$defs/optionalNumber" },
+        "search_breadth": { "$ref": "#/$defs/count" },
+        "scan_considered": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+        "scan_rejected": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+      }
+    }
+  }
+}

@@ -37,7 +37,9 @@ public static partial class AvroFile
         byte[] decoded;
         try
         {
-            decoded = RawSnappy.Decompress(payload.AsSpan(0, checksumOffset), MaximumBytes, token);
+            // A copy emits at most 64 bytes per three input bytes, even for overlapping matches.
+            const int expansionBound = 22;
+            decoded = RawSnappy.Decompress(payload.AsSpan(0, checksumOffset), (int)Math.Min(MaximumBytes, (long)checksumOffset * expansionBound), token);
         }
         catch (FormatException error)
         {

@@ -15,11 +15,14 @@ internal sealed partial class SqlSession
     /// <summary>Maximum retained diagnostic entries.</summary>
     private const int MaximumLogCapacity = 65_536;
 
+    /// <summary>Maximum workers of one parallel reduction.</summary>
+    private const int MaximumWorkers = 16;
+
     /// <summary>Optional scope before a setting name.</summary>
     private const string ScopePattern = @"(?:(?<scope>SESSION|GLOBAL)\s+)?";
 
     /// <summary>Supported setting names.</summary>
-    private const string SettingName = "(?<name>bignum_max_digits|buffer_max_rows|memory_limit|query_memory_bytes|query_spill_bytes|query_spill_directory"
+    private const string SettingName = "(?<name>aggregate_workers|bignum_max_digits|buffer_max_rows|memory_limit|query_memory_bytes|query_spill_bytes|query_spill_directory"
         + "|recursive_max_iterations|recursive_max_rows|recursive_max_bytes|timezone|ieee_floating_point_ops|integer_division|arithmetic_profile"
         + "|enable_logging|logging_capacity|logging_level|logging_storage|logging_component|logging_flush)";
 
@@ -79,7 +82,8 @@ internal sealed partial class SqlSession
     /// <summary>Identifies settings that hold a 32-bit integer.</summary>
     /// <param name="name">Setting name.</param>
     /// <returns>Whether the setting has no text form.</returns>
-    private static bool IsCount(string name) => name.StartsWith("RECURSIVE_", StringComparison.Ordinal) || name is "BIGNUM_MAX_DIGITS" or "BUFFER_MAX_ROWS" or "LOGGING_CAPACITY";
+    private static bool IsCount(string name) =>
+        name.StartsWith("RECURSIVE_", StringComparison.Ordinal) || name is "AGGREGATE_WORKERS" or "BIGNUM_MAX_DIGITS" or "BUFFER_MAX_ROWS" or "LOGGING_CAPACITY";
 
     /// <summary>Validates an absolute directory path.</summary>
     /// <param name="path">Requested path.</param>
@@ -101,9 +105,12 @@ internal sealed partial class SqlSession
             throw new FormatException($"{name} requires a positive 32-bit integer.");
         }
 
-        return name == "BIGNUM_MAX_DIGITS" && value > SqlBigNumber.MaximumDigits
-            ? throw new FormatException("bignum_max_digits requires an integer between 1 and 100000.")
-            : value;
+        return name switch
+        {
+            "BIGNUM_MAX_DIGITS" when value > SqlBigNumber.MaximumDigits => throw new FormatException("bignum_max_digits requires an integer between 1 and 100000."),
+            "AGGREGATE_WORKERS" when value > MaximumWorkers => throw new FormatException("aggregate_workers requires an integer between 1 and 16."),
+            _ => value,
+        };
     }
 
     /// <summary>Reads a boolean without accepting numeric or unknown aliases.</summary>
@@ -345,6 +352,7 @@ internal sealed partial class SqlSession
             var current = _limits ?? defaults;
             var updated = name switch
             {
+                "AGGREGATE_WORKERS" => current with { AggregateWorkers = value != 0 ? value : defaults.AggregateWorkers },
                 "BUFFER_MAX_ROWS" => current with { BufferRows = value != 0 ? value : defaults.BufferRows },
                 "RECURSIVE_MAX_ITERATIONS" => current with { Iterations = value != 0 ? value : defaults.Iterations },
                 "RECURSIVE_MAX_ROWS" => current with { Rows = value != 0 ? value : defaults.Rows },
