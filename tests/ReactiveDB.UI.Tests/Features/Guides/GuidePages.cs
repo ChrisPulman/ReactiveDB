@@ -119,29 +119,21 @@ internal static class GuidePages
         return null;
     }
 
-    /// <summary>Selects a value of a choice with the keyboard, as soon as it is offered.</summary>
+    /// <summary>Selects a value of a choice with the keyboard, as soon as it is offered for the present values of the other fields.</summary>
     /// <param name="view">Main view.</param>
     /// <param name="field">Name of the input.</param>
     /// <param name="value">Text of the value.</param>
-    /// <returns>Completion of the selection.</returns>
+    /// <returns>Completion when the value is selected and no field is read any more.</returns>
     /// <exception cref="InvalidOperationException">The value is not offered.</exception>
     internal static async Task ChooseAsync(MainView view, string field, string value)
     {
-        (ComboBox Box, int Index)? found = null;
         try
         {
-            await Interface.UntilAsync(() => (found = Offered(view, field, value)) is not null);
+            await Interface.UntilAsync(() => Choose(view, field, value));
         }
         catch (OperationCanceledException error)
         {
             throw new InvalidOperationException($"{field} does not offer {value}. {Texts(view.Shell.Dialogs)}", error);
-        }
-
-        var (box, index) = found!.Value;
-        _ = box.Focus(NavigationMethod.Tab);
-        for (var steps = box.ItemCount; box.SelectedIndex != index && steps > 0; steps--)
-        {
-            Interface.Press(view, box.SelectedIndex < index ? PhysicalKey.ArrowDown : PhysicalKey.ArrowUp);
         }
     }
 
@@ -211,16 +203,49 @@ internal static class GuidePages
         return string.Join(" / ", texts);
     }
 
+    /// <summary>Moves to a value of a choice. Each key can bring another list, so that the value is looked up again before the next one.</summary>
+    /// <param name="view">Main view.</param>
+    /// <param name="field">Name of the input.</param>
+    /// <param name="value">Text of the value.</param>
+    /// <returns>Whether the value is selected in the present list.</returns>
+    private static bool Choose(MainView view, string field, string value)
+    {
+        for (var steps = 0; Offered(view, field, value) is { } found && steps <= found.Box.ItemCount; steps++)
+        {
+            var (box, index) = found;
+            if (!box.IsKeyboardFocusWithin)
+            {
+                // The form can react to the keyboard, too.
+                _ = box.Focus(NavigationMethod.Tab);
+            }
+            else if (box.SelectedIndex == index)
+            {
+                return true;
+            }
+            else
+            {
+                Interface.Press(view, box.SelectedIndex < index ? PhysicalKey.ArrowDown : PhysicalKey.ArrowUp);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Reports whether a form still reads offered values. Until then a list can belong to the table that was chosen before.</summary>
+    /// <param name="box">Input of the form.</param>
+    /// <returns>Whether the list can change.</returns>
+    private static bool IsReading(ComboBox box) => box.FindAncestorOfType<FormView>()?.WhenLoadedAsync(CancellationToken.None).IsCompleted is false;
+
     /// <summary>Finds a value of a choice.</summary>
     /// <param name="view">Main view.</param>
     /// <param name="field">Name of the input.</param>
     /// <param name="value">Text of the value.</param>
-    /// <returns>The input and the index, or null while the value is not offered.</returns>
+    /// <returns>The input and the index, or null while the value is not offered or the list can still change.</returns>
     private static (ComboBox Box, int Index)? Offered(MainView view, string field, string value)
     {
         foreach (var visual in view.GetVisualDescendants())
         {
-            if (visual is not ComboBox { IsEffectivelyVisible: true } box || AutomationProperties.GetName(box) != field)
+            if (visual is not ComboBox { IsEffectivelyVisible: true } box || AutomationProperties.GetName(box) != field || IsReading(box))
             {
                 continue;
             }

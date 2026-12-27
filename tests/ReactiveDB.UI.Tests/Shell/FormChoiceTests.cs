@@ -124,6 +124,31 @@ public sealed class FormChoiceTests
         await Assert.That((await shown)!.Text(Column)).IsEqualTo("code");
     });
 
+    /// <summary>A column that is chosen right after another table, before the form has noticed the change, stays chosen in the columns of that table.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task QuickChoiceStays() => Interface.RunAsync(static async view =>
+    {
+        FormField[] fields =
+        [
+            FormField.Choice(Table, TableLabel, FormChoice.From(Orders, Stores)),
+            FormField.Choice(Column, ColumnLabel) with
+            {
+                DependsOn = [Table],
+                Load = static (values, _) => Task.FromResult<IReadOnlyList<FormChoice>>(values.Text(Table) == Orders ? FormChoice.From("id", Name) : FormChoice.From("code", Title, Name)),
+            },
+        ];
+        var shown = FormDialog.ShowAsync(view.Shell, new("Data", Compare, fields));
+        var column = Box(view, ColumnLabel);
+        await Interface.UntilAsync(() => column.ItemCount == 1 + 1);
+        (Box(view, TableLabel).SelectedIndex, column.SelectedIndex) = (1, 1);
+        await Interface.UntilAsync(() => column.ItemCount == 1 + 1 + 1);
+        await Assert.That(column.SelectedItem?.ToString()).IsEqualTo(Name);
+        Interface.Click(view.Shell.Dialogs, Compare);
+        await Assert.That((await shown)!.Text(Column)).IsEqualTo(Name);
+    });
+
     /// <summary>A read that fails, and one that succeeds afterwards, keep the chosen column and the marks.</summary>
     /// <returns>Test completion.</returns>
     [Test]
