@@ -22,7 +22,7 @@ internal static class SqlWholeFile
     /// <returns>Filename, content, byte length, and UTC modification timestamp.</returns>
     /// <exception cref="InvalidDataException">The input exceeds the limit or changes length while reading.</exception>
     /// <exception cref="DecoderFallbackException">Text is not valid UTF-8.</exception>
-    internal static async ValueTask<object?[]> ReadAsync(FileStream stream, string filename, bool text, int maxBytes, CancellationToken token)
+    internal static async ValueTask<object?[]> ReadAsync(Stream stream, string filename, bool text, int maxBytes, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var length = stream.Length;
@@ -31,7 +31,7 @@ internal static class SqlWholeFile
             throw new InvalidDataException("Whole-file input exceeds the configured byte limit.");
         }
 
-        var modified = new DateTimeOffset(File.GetLastWriteTimeUtc(stream.SafeFileHandle));
+        DateTimeOffset? modified = stream is FileStream file ? new DateTimeOffset(File.GetLastWriteTimeUtc(file.SafeFileHandle)) : null;
         stream.Position = 0;
         var count = checked((int)length);
         var bytes = text ? ArrayPool<byte>.Shared.Rent(Math.Max(1, count)) : new byte[count];

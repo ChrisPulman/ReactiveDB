@@ -15,11 +15,11 @@ namespace ReactiveDB;
 internal readonly record struct SqlOrder(string Name, bool Descending, bool NullsFirst, SqlCollation? Collation = null)
 {
     /// <summary>Markers that can require a scalar ordering reader.</summary>
-    internal static readonly System.Buffers.SearchValues<char> ExpressionMarkers = System.Buffers.SearchValues.Create("(-+*/%");
+    internal static readonly System.Buffers.SearchValues<char> ExpressionMarkers = System.Buffers.SearchValues.Create("(-+*/%<");
 
     /// <summary>Grammar for a single sort specification.</summary>
     private static readonly Regex Term = new(
-        """\A(?<name>"(?:[^"]|"")*"|\w+(?:\.\w+|\s*\(.*\))?|(?<math>.+?[-+*/%].+?))(?:\s+COLLATE\s+(?<collation>\w+(?:\.\w+)*))?(?:\s+(?<direction>ASC|DESC))?(?:\s+NULLS\s+(?<placement>FIRST|LAST))?\z""",
+        """\A(?<name>"(?:[^"]|"")*"|\w+(?:\.\w+|\s*\(.*\))?|(?<math>.+?(?:[-+*/%]|<=>).+?))(?:\s+COLLATE\s+(?<collation>\w+(?:\.\w+)*))?(?:\s+(?<direction>ASC|DESC))?(?:\s+NULLS\s+(?<placement>FIRST|LAST))?\z""",
         RegexOptions.IgnoreCase | RegexOptions.NonBacktracking | RegexOptions.CultureInvariant | RegexOptions.Singleline,
         TimeSpan.FromSeconds(1));
 

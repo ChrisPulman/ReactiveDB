@@ -5,10 +5,15 @@
     <Description>Managed reader and writer for Avro object container files.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="ReactiveDB.Iceberg" />
+    <InternalsVisibleTo Include="ReactiveDB.Tests" />
     <PackageReference Include="ZstdSharp.Port" />
     <Compile Include="../ReactiveDB/RawCrc32.cs" Link="RawCrc32.cs" />
     <Compile Include="../ReactiveDB/RawMatch.cs" Link="RawMatch.cs" />
     <Compile Include="../ReactiveDB/RawSnappy.cs" Link="RawSnappy.cs" />
     <Compile Include="../ReactiveDB/RawSnappyEncoder.cs" Link="RawSnappyEncoder.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ReactiveDB/ReactiveDB.csproj" />
   </ItemGroup>
 </Project>

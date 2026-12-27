@@ -13,7 +13,7 @@ internal static class SqlMapType
     private const int PairWidth = 2;
 
     /// <summary>Recognizes a named map declaration.</summary>
-    private static readonly Regex Prefix = new(@"\A\w+\s+(?<type>MAP)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+    private static readonly Regex Prefix = new(@"\A\w+\s+(?<type>MAP)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Resolves a composite declaration.</summary>
     /// <param name="text">Declaration.</param>
@@ -115,6 +115,11 @@ internal static class SqlMapType
     /// <exception cref="FormatException">Invalid entry.</exception>
     private static object Decode(object input)
     {
+        if (input is KeyValuePair<object, object?>[] map)
+        {
+            return SqlMap.Create(Array.ConvertAll(map, static pair => (object?)pair.Key), Array.ConvertAll(map, static pair => pair.Value))!;
+        }
+
         if (input is IReadOnlyDictionary<string, object?> envelope && envelope.Count == 1 && envelope.TryGetValue("$map", out var entries) && entries is object?[] pairs)
         {
             var rawKeys = new object?[pairs.Length];

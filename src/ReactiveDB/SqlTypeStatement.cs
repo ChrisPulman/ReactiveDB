@@ -24,6 +24,12 @@ internal static class SqlTypeStatement
     /// <returns>Successful match, or null for other grammar.</returns>
     internal static Match? Match(string sql)
     {
+        var text = sql.AsSpan().TrimStart();
+        if (!text.StartsWith("CREATE", StringComparison.OrdinalIgnoreCase) && !text.StartsWith("DROP", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
         var match = Statement.Match(sql.TrimEnd());
         return match.Success ? match : null;
     }

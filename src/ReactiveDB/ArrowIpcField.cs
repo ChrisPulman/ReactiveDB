@@ -49,13 +49,31 @@ internal readonly record struct ArrowIpcField(string Name, bool Nullable, int By
     internal ArrowChildLayout? Nested { get; init; }
 
     /// <summary>Gets the number of field nodes consumed by the field.</summary>
-    internal int NodeCount => Nested?.Nodes ?? 1;
+    internal int NodeCount => DictionaryId.HasValue ? 1 : Nested?.Nodes ?? 1;
+
+    /// <summary>Gets the logical schema node count, including dictionary value descendants.</summary>
+    internal int SchemaNodeCount
+    {
+        get
+        {
+            var count = 1;
+            if (Nested is { } layout)
+            {
+                foreach (var child in layout.Children)
+                {
+                    count += child.SchemaNodeCount;
+                }
+            }
+
+            return count;
+        }
+    }
 
     /// <summary>Gets the number of body buffers the field consumes.</summary>
-    internal int BufferCount => Nested?.Buffers ?? (DictionaryId.HasValue ? FixedBuffers : ValueBufferCount);
+    internal int BufferCount => DictionaryId.HasValue ? FixedBuffers : Nested?.Buffers ?? ValueBufferCount;
 
     /// <summary>Gets the number of binary or UTF-8 view fields in this field.</summary>
-    internal int ViewCount => Nested?.ViewCount ?? (IsView ? 1 : 0);
+    internal int ViewCount => DictionaryId.HasValue ? 0 : Nested?.ViewCount ?? (IsView ? 1 : 0);
 
     /// <summary>Gets the decimal precision, scale and storage width.</summary>
     internal ArrowDecimalType? DecimalType { get; init; }

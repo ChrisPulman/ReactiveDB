@@ -31,8 +31,8 @@ internal static class SqlIndexScan
         var snapshot = table.Data.Current;
         var rows = snapshot.Rows;
         var statistics = SqlExplain.IsCapturing ? SqlStatistics.Find(table.Layout) : null;
-        var terms = filter.Success && !SqlSampling.Requested(statement) && (table.HasIndexes || statistics is not null)
-            ? SqlPredicateTerms.Bind(table.Layout, filter.Value)
+        var terms = filter.Success && !SqlSampling.Requested(statement) && (table.HasIndexes || table.Methods.Length != 0 || statistics is not null)
+            ? SqlPredicateTerms.Bind(table.Layout, SqlProjection.Source(statement, false), filter.Value)
             : null;
         var paths = Paths(table, rows, terms, token);
         var best = Best(paths);
@@ -127,6 +127,7 @@ internal static class SqlIndexScan
         }
 
         AddLookupEqualities(table.Lookups, equalities, paths, terms);
+        AddCollatedEqualities(table.Methods, equalities, paths);
     }
 
     /// <summary>Adds eligible nonunique equality probes.</summary>
@@ -147,6 +148,30 @@ internal static class SqlIndexScan
             var identities = lookup.Groups.GetValueOrDefault(group, ImmutableHashSet<object>.Empty);
             var consumed = Consumed(equalities, key, lookup.Projection.Functions);
             paths.Add(new("lookup index", lookup.Projection.Name!, key, identities.Count, 1, consumed, (source, cancel) => GroupAsync(source, identities, cancel), lookup.Projection));
+        }
+    }
+
+    /// <summary>Adds the current collated indexes that match an equality.</summary>
+    /// <param name="methods">Spatial, vector and collated indexes.</param>
+    /// <param name="equalities">Equality terms by column and function.</param>
+    /// <param name="paths">Destination.</param>
+    private static void AddCollatedEqualities(SqlMethodIndex[] methods, Dictionary<(int Offset, string? Function), SqlPredicateTerm> equalities, List<SqlAccessPath> paths)
+    {
+        foreach (var method in methods)
+        {
+            if (method is not SqlCollatedIndex index || !equalities.TryGetValue((index.Position, index.Function), out var term))
+            {
+                continue;
+            }
+
+            if (index.Definition.Stale)
+            {
+                SqlExplain.Field("scan_rejected", $"collated index {index.Describe()}: requires REINDEX");
+                continue;
+            }
+
+            var identities = index.Find((string)term.Key!);
+            paths.Add(new("collated index", index.Definition.Name, [index.Position], identities.Count, 1, [term], (source, cancel) => GroupAsync(source, identities, cancel)));
         }
     }
 

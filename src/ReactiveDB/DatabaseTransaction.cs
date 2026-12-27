@@ -100,10 +100,11 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     public void Drop(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
+        name = Contains(name) || SqlQuotedNames.IsEncoded(name) ? name : SqlQuotedNames.Encode(name);
         Relations = SqlRelations.Remove(Relations, name);
         if (!_writes.Remove(name) && !_originals.ContainsKey(name))
         {
-            throw new KeyNotFoundException(name);
+            throw SqlMissingTable.Create(name);
         }
 
         _owners = null;
@@ -155,11 +156,10 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     /// <param name="cancellationToken">Cancellation before publication.</param>
     /// <returns>Affected row count.</returns>
     /// <exception cref="FormatException">Statement and result type disagree.</exception>
-    internal async ValueTask<long> ExecuteStatementAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
-    {
-        using var types = SqlNamedType.Enter(_definitions);
-        return await ExecuteBoundStatementAsync(sql, output, cancellationToken).ConfigureAwait(false);
-    }
+    internal ValueTask<long> ExecuteStatementAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken) =>
+        _definitions.Types.IsEmpty && !SqlNamedType.Active
+            ? ExecuteBoundStatementAsync(sql, output, cancellationToken)
+            : ExecuteTypedStatementAsync(sql, output, cancellationToken);
 
     /// <summary>Dispatches a table, view or index operation.</summary>
     /// <param name="command">Parsed statement.</param>
@@ -204,6 +204,11 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         return Writable(name).ExecuteAsync(command, new(this, null), output, cancellationToken);
     }
 
+    /// <summary>Records the end of this transaction in the log of its database handle.</summary>
+    /// <param name="committed">Whether the transaction was published.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Finish(bool committed) => Basis.RandomState.ActiveLog?.Finished(Started, committed);
+
     /// <summary>Looks up a referenced SQL table including staged changes.</summary>
     /// <param name="name">Parent table name.</param>
     /// <returns>Current parent version.</returns>
@@ -215,7 +220,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
             _ = _originals.TryGetValue(name, out table);
         }
 
-        return table as SqlTable ?? throw new FormatException($"Expected a referenced SQL table '{name}'.");
+        return table as SqlTable ?? throw new FormatException($"Expected a referenced SQL table '{SqlSchemaNames.Display(name)}'.");
     }
 
     /// <summary>Determines whether a write needs referential validation.</summary>
@@ -301,6 +306,17 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     bool ISqlCatalogKeys.Contains(string key) => Contains(key);
 
+    /// <summary>Keeps the named types of the catalog visible until the statement completes.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <param name="output">Returning rows.</param>
+    /// <param name="cancellationToken">Cancellation before publication.</param>
+    /// <returns>Affected row count.</returns>
+    private async ValueTask<long> ExecuteTypedStatementAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
+    {
+        using var types = SqlNamedType.Enter(_definitions);
+        return await ExecuteBoundStatementAsync(sql, output, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Dispatches a statement under the captured catalog.</summary>
     /// <param name="sql">Statement text.</param>
     /// <param name="output">Returning rows.</param>
@@ -347,14 +363,19 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     /// <summary>Resolves a staged table or built-in metadata relation.</summary>
     /// <param name="name">SQL input identifier.</param>
     /// <returns>Staged source.</returns>
-    private ISqlSource ResolveSource(string name) => name.Contains('.')
+    private ISqlSource ResolveSource(string name) => name.Contains('.') && Find(SqlQuotedNames.Encode(name)) is null
         ? new SqlInformation(name, _originals.SetItems(_writes), Sequences, _definitions) { StoragePath = Basis.Extensions?.Storage, StorageSearchPath = Basis.SearchPath }
         : Resolve(name);
 
     /// <summary>Resolves the latest staged entry or the original snapshot.</summary>
     /// <param name="name">Catalog name.</param>
     /// <returns>Current table or view.</returns>
-    private ITableState Resolve(string name) => _writes.TryGetValue(name, out var staged) ? staged : _originals[name];
+    private ITableState Resolve(string name) => Find(name) ?? Find(SqlQuotedNames.DecodeKey(name)) ?? Find(SqlQuotedNames.Encode(name)) ?? throw SqlMissingTable.Create(name);
+
+    /// <summary>Finds a staged or committed relation by its exact catalog key.</summary>
+    /// <param name="name">The catalog key.</param>
+    /// <returns>The relation, or null.</returns>
+    private ITableState? Find(string name) => _writes.TryGetValue(name, out var staged) ? staged : _originals.GetValueOrDefault(name);
 
     /// <summary>Prevents table commands from overwriting views.</summary>
     /// <param name="name">Existing name.</param>
@@ -363,7 +384,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     {
         if (Resolve(name) is SqlView)
         {
-            throw new InvalidOperationException($"'{name}' is a view.");
+            throw new InvalidOperationException($"'{SqlSchemaNames.Display(name)}' is a view.");
         }
     }
 
@@ -379,7 +400,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         var current = Contains(name) ? Resolve(name) : null;
         if (current is not null and not SqlView)
         {
-            throw new InvalidOperationException($"'{name}' is a table.");
+            throw new InvalidOperationException($"'{SqlSchemaNames.Display(name)}' is a table.");
         }
 
         if (groups["create"].Success)
@@ -392,7 +413,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         {
             if (!groups[Optional].Success)
             {
-                throw new KeyNotFoundException(name);
+                throw SqlMissingTable.Create(name);
             }
 
             return 0L;
@@ -469,6 +490,12 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         if (output is null && SqlCreateTable.TryRead(normalized, out var creation))
         {
             return CreateAsync(creation, cancellationToken);
+        }
+
+        if (output is null && SqlMethodStatement.Parse(normalized) is { } method)
+        {
+            ChangeMethod(method, cancellationToken);
+            return new(0L);
         }
 
         var command = SqlCommand.Parse(sql, output is not null);
@@ -600,7 +627,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
             }
             else if (!groups[Optional].Success)
             {
-                throw new KeyNotFoundException(index);
+                throw new KeyNotFoundException($"Unknown index '{SqlSchemaNames.Display(index)}'.");
             }
 
             return;
@@ -613,7 +640,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
                 return;
             }
 
-            throw new InvalidOperationException($"Index '{index}' already exists.");
+            throw new InvalidOperationException($"Index '{SqlSchemaNames.Display(index)}' already exists.");
         }
 
         var destination = Writable(name) as SqlTable ?? throw new FormatException("Indexes require a SQL-created table.");
@@ -634,12 +661,12 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         {
             if (current.FullText is null)
             {
-                throw new KeyNotFoundException($"Full-text index for '{command.Table}' does not exist.");
+                throw new KeyNotFoundException($"Full-text index for '{SqlSchemaNames.Display(command.Table)}' does not exist.");
             }
         }
         else if (current.FullText is not null && !command.Overwrite)
         {
-            throw new InvalidOperationException($"Full-text index for '{command.Table}' already exists.");
+            throw new InvalidOperationException($"Full-text index for '{SqlSchemaNames.Display(command.Table)}' already exists.");
         }
 
         token.ThrowIfCancellationRequested();
@@ -659,7 +686,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
             return existing;
         }
 
-        var table = _originals[name].Fork(_trackChanges);
+        var table = (_originals.GetValueOrDefault(name) ?? throw SqlMissingTable.Create(name)).Fork(_trackChanges);
         _writes.Add(name, table);
         return table;
     }

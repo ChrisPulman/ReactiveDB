@@ -123,7 +123,7 @@ public sealed partial class DatabaseTransaction
             return false;
         }
 
-        var schema = SchemaStatement.Match(sql.TrimEnd());
+        var schema = SchemaStatement.Match(SqlQuotedNames.Lower(sql.TrimEnd()));
         if (!schema.Success)
         {
             return false;
@@ -290,7 +290,7 @@ public sealed partial class DatabaseTransaction
 
         if (builtin || _definitions.Schemas.Contains(name))
         {
-            _ = groups[Preserve].Success ? name : throw new InvalidOperationException($"Schema '{name}' already exists.");
+            _ = groups[Preserve].Success ? name : throw new InvalidOperationException($"Schema '{SqlQuotedNames.Decode(name)}' already exists.");
             return;
         }
 
@@ -312,7 +312,7 @@ public sealed partial class DatabaseTransaction
 
         if (!_definitions.Schemas.TryGetValue(name, out var stored))
         {
-            _ = groups[Optional].Success ? name : throw new KeyNotFoundException($"Unknown schema '{name}'.");
+            _ = groups[Optional].Success ? name : throw new KeyNotFoundException($"Unknown schema '{SqlQuotedNames.Decode(name)}'.");
             return;
         }
 
@@ -322,7 +322,7 @@ public sealed partial class DatabaseTransaction
         var types = SchemaDefinitionKeys(_definitions.Types.Keys, stored);
         if ((members.Count != 0 || macros.Count != 0 || types.Count != 0) && !groups["cascade"].Success)
         {
-            throw new InvalidOperationException($"Schema '{stored}' is not empty. Use CASCADE to drop its objects.");
+            throw new InvalidOperationException($"Schema '{SqlQuotedNames.Decode(stored)}' is not empty. Use CASCADE to drop its objects.");
         }
 
         foreach (var type in types)

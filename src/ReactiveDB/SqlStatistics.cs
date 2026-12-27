@@ -85,8 +85,8 @@ internal static class SqlStatistics
         }
         else
         {
-            var state = snapshot.Tables.TryGetValue(name, out var found) ? found : throw new KeyNotFoundException($"Unknown table '{name}'.");
-            var table = state as SqlTable ?? throw new InvalidOperationException($"ANALYZE requires a SQL table: '{name}'.");
+            var state = snapshot.Tables.TryGetValue(name, out var found) ? found : throw SqlMissingTable.Create(name);
+            var table = state as SqlTable ?? throw new InvalidOperationException($"ANALYZE requires a SQL table: '{SqlSchemaNames.Display(name)}'.");
             collected.Add((table.Layout, Collect(table, token)));
         }
 

@@ -39,8 +39,10 @@ internal static partial class SqlComments
         var depth = 0;
         var parameters = 0;
         var ordinal = 1;
-        foreach (var (start, length, statement) in Source(sql))
+        var tokens = Source(sql);
+        while (tokens.MoveNext())
         {
+            var (start, length, statement) = tokens.Current;
             token.ThrowIfCancellationRequested();
             if (ordinal != statement)
             {
@@ -83,8 +85,10 @@ internal static partial class SqlComments
         (int Start, int Length) last = (sql.Length, 0);
         var first = sql.Length;
         ReadOnlySpan<char> previous = default;
-        foreach (var (start, length, statement) in Source(sql))
+        var tokens = Source(sql);
+        while (tokens.MoveNext())
         {
+            var (start, length, statement) = tokens.Current;
             if (statement != ordinal)
             {
                 continue;
@@ -104,46 +108,10 @@ internal static partial class SqlComments
         return category == SqlDiagnosticCategory.Syntax ? last : (first, last.Start + last.Length - first);
     }
 
-    /// <summary>Enumerates nonempty statements without allocating individual token strings.</summary>
+    /// <summary>Reads the tokens of nonempty statements without allocating.</summary>
     /// <param name="sql">Original text.</param>
-    /// <returns>Source spans and statement numbers.</returns>
-    internal static IEnumerable<(int Start, int Length, int Statement)> Source(string sql)
-    {
-        var ordinal = 0;
-        var first = true;
-        for (var i = 0; i < sql.Length;)
-        {
-            if (char.IsWhiteSpace(sql[i]))
-            {
-                i++;
-                continue;
-            }
-
-            var end = CommentEnd(sql, i);
-            if (end >= 0)
-            {
-                i = end + 1;
-                continue;
-            }
-
-            if (sql[i] == ';')
-            {
-                first = true;
-                i++;
-                continue;
-            }
-
-            if (first)
-            {
-                ordinal++;
-                first = false;
-            }
-
-            var start = i;
-            i = TokenEnd(sql, start);
-            yield return (start, i - start, ordinal);
-        }
-    }
+    /// <returns>Reader before the first token.</returns>
+    internal static Tokens Source(string sql) => new(sql);
 
     /// <summary>Checks a statement budget at the current token.</summary>
     /// <param name="count">Tokens.</param>

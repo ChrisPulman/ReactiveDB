@@ -80,7 +80,7 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
             return columns.GetValueOrDefault(SqlIdentifier.Decode(symbol));
         }
 
-        if (columns.TryGetValue(symbol, out var read))
+        if (SqlQuotedNames.TryFind(columns, symbol, out var read))
         {
             return read;
         }
@@ -92,13 +92,13 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
         }
 
         var second = symbol.IndexOf('.', separator + 1);
-        if (second >= 0 && columns.TryGetValue(symbol[..second], out read))
+        if (second >= 0 && SqlQuotedNames.TryFind(columns, symbol[..second], out read))
         {
             separator = second;
         }
         else
         {
-            read = columns.GetValueOrDefault(symbol[..separator]);
+            _ = SqlQuotedNames.TryFind(columns, symbol[..separator], out read);
         }
 
         var path = symbol.AsSpan(separator + 1);
@@ -206,6 +206,11 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
     /// <returns>Matching field selector, if present.</returns>
     private Func<T, object?>? Field(ReadOnlySpan<char> field)
     {
+        if (field.StartsWith(SqlQuotedNames.Prefix, StringComparison.Ordinal))
+        {
+            field = SqlQuotedNames.Decode(field.ToString());
+        }
+
         for (var i = 0; i < names.Count; i++)
         {
             if (field.Equals(names[i], StringComparison.OrdinalIgnoreCase))

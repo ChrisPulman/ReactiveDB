@@ -65,6 +65,38 @@ internal sealed class SqlCollatedReader<T>(Func<T, object?> source, SqlCollation
         };
     }
 
+    /// <summary>Applies a locale policy to operations that otherwise use the default value order.</summary>
+    /// <param name="fallback">Default value comparison.</param>
+    /// <param name="readers">Operand accessors.</param>
+    /// <returns>Locale comparison, or the default when no operand has a locale policy.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Comparison<object?> CompareLocale(Comparison<object?> fallback, params ReadOnlySpan<Func<T, object?>?> readers) => LocaleOrder(readers) ?? fallback;
+
+    /// <summary>Resolves the locale policy of an operation.</summary>
+    /// <param name="readers">Operand accessors.</param>
+    /// <returns>Locale comparison, or null when no operand has a locale policy.</returns>
+    internal static Comparison<object?>? LocaleOrder(params ReadOnlySpan<Func<T, object?>?> readers)
+    {
+        var locale = false;
+        foreach (var read in readers)
+        {
+            locale |= Policy(read) is { IsLocale: true };
+        }
+
+        if (!locale)
+        {
+            return null;
+        }
+
+        SqlCollation? policy = null;
+        foreach (var read in readers)
+        {
+            policy = Policy(read) is { } current ? SqlCollation.Resolve(policy, current) : policy;
+        }
+
+        return (x, y) => x is string left && y is string right ? policy!.Compare(left, right) : SqlComparison.Compare(x, y);
+    }
+
     /// <summary>Reads the original text, preserving SQL nulls.</summary>
     /// <param name="row">Input row.</param>
     /// <returns>Unmodified text or null.</returns>

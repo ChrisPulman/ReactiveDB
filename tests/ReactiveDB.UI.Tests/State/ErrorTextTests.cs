@@ -25,11 +25,15 @@ public sealed class ErrorTextTests
     /// <summary>Tables and columns of the source.</summary>
     private static readonly string[] Names = ["customers", "items", "price", "id"];
 
+    /// <summary>Missing column used to verify that a string value does not receive the error marker.</summary>
+    private static readonly ArgumentException MissingColumn = new("Unknown mapped column 'prise'.");
+
     /// <summary>Failures with their script, the start of the message, a part of the advice and the marked text.</summary>
     private static readonly (Exception Error, string Sql, string Message, string Hint, string Marked)[] Failures =
     [
         (new KeyNotFoundException("The given key 'custmers' was not present in the dictionary."), WrongTable, "There is no table or view named 'custmers'.", "Did you mean customers?", "custmers"),
-        (new ArgumentException("Unknown mapped column 'prise'."), WrongColumn, "There is no column named 'prise'.", "Did you mean price?", "prise"),
+        (new KeyNotFoundException("Unknown table 'custmers'."), WrongTable, "There is no table or view named 'custmers'.", "Did you mean customers?", "custmers"),
+        (MissingColumn, WrongColumn, "There is no column named 'prise'.", "Did you mean price?", "prise"),
         (new ArgumentException("Expected a column or literal, found 'FROM'."), "SELECT a, FROM t", "A column name or value is expected instead of 'FROM'.", "missing value", "FROM"),
         (new ArgumentException("Expected a column or literal, found 'i.prise'."), "SELECT id FROM items i WHERE i.prise > 1", "There is no column named 'i.prise'.", "Did you mean price?", "i.prise"),
         (new ArgumentException("Unexpected token 'total'."), "SELECT 1 total", "The statement cannot be understood at 'total'.", "AS", "total"),
@@ -135,10 +139,9 @@ public sealed class ErrorTextTests
         }
 
         // The word also appears earlier inside a text value, which is not the mistake.
-        var (failure, script, _, _, _) = Failures[1];
-        await Assert.That(ErrorText.Describe(failure, script).Position).IsEqualTo(script.LastIndexOf("prise", StringComparison.Ordinal));
-        await Assert.That(ErrorText.Describe(failure, script).CanSuggest).IsTrue();
-        await Assert.That(ErrorText.Describe(failure, script, Names).CanSuggest).IsFalse();
+        await Assert.That(ErrorText.Describe(MissingColumn, WrongColumn).Position).IsEqualTo(WrongColumn.LastIndexOf("prise", StringComparison.Ordinal));
+        await Assert.That(ErrorText.Describe(MissingColumn, WrongColumn).CanSuggest).IsTrue();
+        await Assert.That(ErrorText.Describe(MissingColumn, WrongColumn, Names).CanSuggest).IsFalse();
     }
 
     /// <summary>Known and unknown failures lose only the parts that concern programmers.</summary>

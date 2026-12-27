@@ -82,7 +82,7 @@ public sealed class PlanTests
     [Arguments("id = 4711 AND length > 9", "")]
     [Arguments("id = 4711 AND text LIKE 'a%'", "")]
     [Arguments("id = 4711 AND started > '2024-01-01'", "")]
-    [Arguments("\"id\" = 4711", "")]
+    [Arguments("\"id\" = 4711", "id")]
     [Arguments("(id = 4711)", "")]
     [Arguments("id = '4711'", "")]
     [Arguments("id = 4711 OR id = 5", "")]

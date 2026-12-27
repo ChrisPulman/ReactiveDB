@@ -11,6 +11,9 @@ namespace ReactiveDB;
 /// <param name="Capture">Optional pattern match for label substitution.</param>
 internal readonly record struct SqlField(string Source, string Value, string Name, string[]? Capture = null)
 {
+    /// <summary>Gets the name as written, for patterns and labels.</summary>
+    internal string Label => SqlQuotedNames.Decode(Name);
+
     /// <summary>Creates a field from a source binding.</summary>
     /// <param name="source">Mapped name.</param>
     /// <returns>Original column and unqualified label.</returns>
@@ -19,5 +22,6 @@ internal readonly record struct SqlField(string Source, string Value, string Nam
     /// <summary>Checks a qualified or unqualified source reference.</summary>
     /// <param name="name">Requested identifier.</param>
     /// <returns>Whether the column matches.</returns>
-    internal bool Matches(string name) => Source.Equals(name, StringComparison.OrdinalIgnoreCase) || Name.Equals(name, StringComparison.OrdinalIgnoreCase);
+    internal bool Matches(string name) => Source.Equals(name, StringComparison.OrdinalIgnoreCase) || Name.Equals(name, StringComparison.OrdinalIgnoreCase)
+        || (SqlQuotedNames.IsEncoded(Name) && Label.Equals(name, StringComparison.OrdinalIgnoreCase));
 }

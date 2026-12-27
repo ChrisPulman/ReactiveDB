@@ -16,6 +16,12 @@ public sealed class HttpListingArgumentTests
     /// <summary>First unsupported page count.</summary>
     private const int ExcessivePages = MaximumPages + 1;
 
+    /// <summary>Threads that share one bucket address.</summary>
+    private const int SharingThreads = 4;
+
+    /// <summary>New addresses that the threads share in turn.</summary>
+    private const int SharedAddresses = 20_000;
+
     /// <summary>A local bucket address for public-overload validation.</summary>
     private static readonly Uri Bucket = new("http://127.0.0.1/bucket");
 
@@ -133,6 +139,41 @@ public sealed class HttpListingArgumentTests
         var rows = await HttpObject.ListS3Async(client, Bucket, string.Empty, new('*', MaximumPattern), pages, CancellationToken.None).ToArrayAsync();
         await Assert.That(rows.Length).IsEqualTo(0);
         await Assert.That(requests).IsEqualTo(1);
+    }
+
+    /// <summary>Accepts a loopback address that several threads read for the first time together.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task SharedLoopbackAddressIsAccepted()
+    {
+        var address = Bucket;
+        var failures = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+        using var barrier = new Barrier(SharingThreads, _ => address = new(Bucket.OriginalString));
+        void Validate()
+        {
+            for (var round = 0; round < SharedAddresses; round++)
+            {
+                barrier.SignalAndWait();
+                try
+                {
+                    _ = HttpObject.ListS3Async(address, string.Empty, "*", 1, CancellationToken.None);
+                }
+                catch (Exception exception)
+                {
+                    // Every thread must reach the next round, or the others wait at the barrier forever.
+                    failures.Enqueue(exception);
+                }
+            }
+        }
+
+        var threads = new Task[SharingThreads];
+        for (var index = 0; index < threads.Length; index++)
+        {
+            threads[index] = Task.Factory.StartNew(Validate, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+
+        await Task.WhenAll(threads);
+        await Assert.That(failures).IsEmpty();
     }
 
     /// <summary>Provides a trusted loopback URI to the callback listing overload.</summary>

@@ -31,8 +31,8 @@ internal sealed partial class SqlInformation
                 count++;
             }
 
-            var (schema, relation) = SqlSchemaNames.Split(name);
-            yield return [Catalog, 0, schema, SchemaId(schema), relation, id, null, null, false, SqlSchemaNames.IsTemporary(name), count, SqlSchemaNames.Display(view.Definition)];
+            var (schema, relation) = SqlSchemaNames.Present(name);
+            yield return [Catalog, 0, schema, SchemaId(schema), relation, id, null, null, false, SqlSchemaNames.IsTemporary(name), count, SqlQuotedNames.Restore(view.Definition, true)];
         }
     }
 }

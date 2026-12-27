@@ -44,6 +44,16 @@ internal sealed partial class SqlInformation
                 yield return IndexRecord(relation.Name, relation.Id, index.Projection.Fields(table.Layout.Columns), index.Projection.Name, identity, (false, false, index.Projection.Guard));
                 identity++;
             }
+
+            foreach (var index in table.Methods)
+            {
+                token.ThrowIfCancellationRequested();
+                var definition = index.Definition;
+                var record = IndexRecord(relation.Name, relation.Id, [definition.Expression], definition.Name, identity, (false, false, null));
+                record[^1] = definition.Statement(SqlQuotedNames.Restore(definition.Name, true), SqlQuotedNames.Restore(relation.Name, true), SqlQuotedNames.Restore(definition.Expression));
+                yield return record;
+                identity++;
+            }
         }
     }
 
@@ -57,11 +67,12 @@ internal sealed partial class SqlInformation
     /// <returns>Catalog record.</returns>
     private object?[] IndexRecord(string name, long tableId, string[] expressions, string? indexName, int identity, (bool Unique, bool Primary, SqlIndexGuard? Guard) flags)
     {
-        var (schema, relation) = SqlSchemaNames.Split(name);
-        var expression = string.Join(", ", expressions);
+        var (schema, relation) = SqlSchemaNames.Present(name);
+        var expression = SqlQuotedNames.Restore(string.Join(", ", expressions));
+        var target = $"{SqlQuotedNames.Restore(name, true)} ({expression}){SqlQuotedNames.Restore(flags.Guard?.Clause ?? string.Empty)}";
         var sql = indexName is null
             ? null
-            : $"CREATE {(flags.Unique ? "UNIQUE " : string.Empty)}INDEX {SqlSchemaNames.Display(indexName)} ON {SqlSchemaNames.Display(name)} ({expression}){flags.Guard?.Clause}";
-        return [Catalog, 0, schema, SchemaId(schema), relation, tableId, indexName, identity, flags.Unique, flags.Primary, expression, sql];
+            : $"CREATE {(flags.Unique ? "UNIQUE " : string.Empty)}INDEX {SqlQuotedNames.Restore(indexName, true)} ON {target}";
+        return [Catalog, 0, schema, SchemaId(schema), relation, tableId, indexName is null ? null : SqlQuotedNames.Decode(indexName), identity, flags.Unique, flags.Primary, expression, sql];
     }
 }

@@ -126,7 +126,7 @@ public sealed class ArrowNestedMetadataTests
         await Assert.That(() => ReadAsync(field)).Throws<NotSupportedException>();
     }
 
-    /// <summary>Rejects dictionary encodings on every supported nested representation.</summary>
+    /// <summary>Accepts dictionary encodings on every supported nested representation.</summary>
     /// <param name="tag">Container union discriminator.</param>
     /// <returns>Assertion completion.</returns>
     [Test]
@@ -134,22 +134,22 @@ public sealed class ArrowNestedMetadataTests
     [Arguments(StructTag)]
     [Arguments(FixedSizeListTag)]
     [Arguments(LargeListTag)]
-    public async Task RejectsDictionaryOnContainerAsync(byte tag)
+    public async Task AcceptsDictionaryOnContainerAsync(byte tag)
     {
         var field = Container(tag, IntField(ValueName, IntegerBits, false));
         field[DictionarySlot] = Dictionary();
-        await Assert.That(() => ReadAsync(field)).Throws<NotSupportedException>();
+        await Assert.That(await ReadAsync(field)).IsEqualTo(0);
     }
 
-    /// <summary>Rejects a dictionary leaf even through multiple nested containers.</summary>
+    /// <summary>Accepts a dictionary leaf through multiple nested containers.</summary>
     /// <returns>Assertion completion.</returns>
     [Test]
-    public async Task RejectsDictionaryUnderContainerAsync()
+    public async Task AcceptsDictionaryUnderContainerAsync()
     {
         var child = IntField(ValueName, IntegerBits, false);
         child[DictionarySlot] = Dictionary();
         var field = Container(StructTag, Container(ListTag, child));
-        await Assert.That(() => ReadAsync(field)).Throws<NotSupportedException>();
+        await Assert.That(await ReadAsync(field)).IsEqualTo(0);
     }
 
     /// <summary>Rejects a missing nested type descriptor.</summary>
@@ -191,7 +191,7 @@ public sealed class ArrowNestedMetadataTests
         return field;
     }
 
-    /// <summary>Creates a valid dictionary descriptor rejected by nested schema rules.</summary>
+    /// <summary>Creates a valid dictionary descriptor.</summary>
     /// <returns>The dictionary encoding table.</returns>
     private static SortedDictionary<int, object> Dictionary() =>
         new() { [0] = 1L, [1] = new SortedDictionary<int, object> { [0] = IntegerBits, [1] = true } };
@@ -199,9 +199,9 @@ public sealed class ArrowNestedMetadataTests
     /// <summary>Consumes a schema-only fixture through the public reader.</summary>
     /// <param name="field">Root field fixture.</param>
     /// <returns>Read completion.</returns>
-    private static async Task ReadAsync(SortedDictionary<int, object> field)
+    private static async Task<int> ReadAsync(SortedDictionary<int, object> field)
     {
         await using var stream = new MemoryStream(SchemaFrame(field));
-        _ = await ArrowIpcTests.ReadAllAsync(stream, CancellationToken.None);
+        return (await ArrowIpcTests.ReadAllAsync(stream, CancellationToken.None)).Count;
     }
 }

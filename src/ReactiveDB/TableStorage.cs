@@ -106,7 +106,7 @@ public static class TableStorage
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            barrier.Publish(temporaryPath, fullPath, overwrite: true);
+            barrier.Publish(temporaryPath, fullPath, overwrite: true, cancellationToken);
         }
         finally
         {

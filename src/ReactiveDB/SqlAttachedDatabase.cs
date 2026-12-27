@@ -27,6 +27,11 @@ internal sealed class SqlAttachedDatabase
     }
 
     /// <summary>Initializes a new instance of the <see cref="SqlAttachedDatabase"/> class.</summary>
+    /// <param name="database">Explicit live table grants.</param>
+    internal SqlAttachedDatabase(SqlLiveDatabase database)
+        : this(new Database(), true) => Live = database;
+
+    /// <summary>Initializes a new instance of the <see cref="SqlAttachedDatabase"/> class.</summary>
     /// <param name="database">The attached file.</param>
     /// <param name="readOnly">Whether mutations are prohibited.</param>
     /// <param name="owned">Whether the attachment owns the file.</param>
@@ -41,11 +46,31 @@ internal sealed class SqlAttachedDatabase
     /// <summary>Gets the current committed snapshot.</summary>
     internal DatabaseSnapshot Current => _database is { } database ? database.Current : _file!.Current;
 
+    /// <summary>Gets the optional read-only external table registry.</summary>
+    internal SqlLiveDatabase? Live { get; }
+
     /// <summary>Gets a value indicating whether mutations are prohibited.</summary>
     internal bool ReadOnly { get; }
 
     /// <summary>Gets the SQL mutation executor.</summary>
     internal ISqlReturningExecutor Executor { get; }
+
+    /// <summary>Resolves an explicitly granted live table or a local snapshot relation.</summary>
+    /// <param name="name">Qualified relation name.</param>
+    /// <param name="snapshot">Captured local catalog.</param>
+    /// <returns>The bound source.</returns>
+    /// <exception cref="KeyNotFoundException">The live table is not granted.</exception>
+    internal ISqlSource Resolve(string name, DatabaseSnapshot snapshot)
+    {
+        if (Live is not { } live)
+        {
+            return snapshot.ResolveSource(name);
+        }
+
+        return live.Tables.TryGetValue(name, out var function)
+            ? new SqlApplicationTableSource(function, [])
+            : throw new KeyNotFoundException("The live table is not granted.");
+    }
 
     /// <summary>Closes an owned file attachment.</summary>
     /// <returns>The asynchronous close operation, or a completed operation for a borrowed attachment.</returns>

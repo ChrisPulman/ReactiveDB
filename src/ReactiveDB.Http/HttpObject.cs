@@ -10,7 +10,7 @@ namespace ReactiveDB;
 /// <summary>Opens a bounded remote object at a single validated representation.</summary>
 /// <remarks>Use only trusted addresses. Ranged reads require strong entity tags. Redirects are rejected.</remarks>
 [System.Diagnostics.DebuggerDisplay("HTTP object ({Length} bytes)")]
-public sealed partial class HttpObject
+public sealed partial class HttpObject : ISqlRemoteFile
 {
     /// <summary>Maximum size retained when a server ignores ranges.</summary>
     private const int BufferLimit = 16 * 1024 * 1024;
@@ -21,8 +21,14 @@ public sealed partial class HttpObject
     /// <summary>Failure text intentionally omits the address, headers and response body.</summary>
     private const string Failure = "Remote object unavailable, invalid, changed or over the configured limit.";
 
-    /// <summary>Client shared across objects without ambient cookies or redirect handling.</summary>
-    private static readonly HttpClient Transport = new(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = DecompressionMethods.None });
+    /// <summary>Transport without ambient cookies or redirect handling.</summary>
+    private static readonly SocketsHttpHandler Handler = new() { AllowAutoRedirect = false, UseCookies = false, AutomaticDecompression = DecompressionMethods.None };
+
+    /// <summary>Client shared across explicitly trusted object APIs.</summary>
+    private static readonly HttpClient Transport = new(Handler, disposeHandler: false);
+
+    /// <summary>Shares the handler for requests already submitted by a policy client.</summary>
+    private static readonly HttpMessageInvoker AuthorizedTransport = new(Handler, disposeHandler: false);
 
     /// <summary>Transport used for requests.</summary>
     private readonly HttpClient _client;
@@ -120,6 +126,14 @@ public sealed partial class HttpObject
         }
     }
 
+    /// <summary>Sends one request with redirect and cookie handling disabled.</summary>
+    /// <param name="request">Already authorized request.</param>
+    /// <param name="token">Request cancellation.</param>
+    /// <returns>The response before reading its body.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Task<HttpResponseMessage> SendAuthorizedAsync(HttpRequestMessage request, CancellationToken token) =>
+        AuthorizedTransport.SendAsync(request, token);
+
     /// <summary>Opens an object over an explicitly controlled transport.</summary>
     /// <param name="client">Transport with redirects and decompression disabled.</param>
     /// <param name="address">Trusted address.</param>
@@ -131,7 +145,7 @@ public sealed partial class HttpObject
     internal static async Task<HttpObject> OpenAsync(HttpClient client, Uri address, long maxBytes, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(client);
-        ValidateAddress(address);
+        _ = ValidateAddress(address);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maxBytes);
         cancellationToken.ThrowIfCancellationRequested();
         using var deadline = Deadline(cancellationToken);
@@ -150,15 +164,18 @@ public sealed partial class HttpObject
 
     /// <summary>Restricts the address to trusted transport schemes.</summary>
     /// <param name="address">Target address.</param>
+    /// <returns>A private copy whose components no other thread parses.</returns>
     /// <exception cref="ArgumentException">The address cannot be used.</exception>
-    private static void ValidateAddress(Uri address)
+    private static Uri ValidateAddress(Uri address)
     {
         ArgumentNullException.ThrowIfNull(address);
-        if (!address.IsAbsoluteUri || address.UserInfo.Length != 0 || address.Fragment.Length != 0
-            || (address.Scheme != Uri.UriSchemeHttps && !(address.Scheme == Uri.UriSchemeHttp && address.IsLoopback)))
-        {
-            throw new ArgumentException("Expected a trusted HTTPS or loopback HTTP address.", nameof(address));
-        }
+
+        // Uri parses its components on first use. Threads that share an address can then read wrong values or fail.
+        var parsed = address.IsAbsoluteUri ? new Uri(address.OriginalString) : null;
+        return parsed is not null && parsed.UserInfo.Length == 0 && parsed.Fragment.Length == 0
+            && (parsed.Scheme == Uri.UriSchemeHttps || (parsed.Scheme == Uri.UriSchemeHttp && parsed.IsLoopback))
+            ? parsed
+            : throw new ArgumentException("Expected a trusted HTTPS or loopback HTTP address.", nameof(address));
     }
 
     /// <summary>Recognizes errors that may contain transport secrets.</summary>

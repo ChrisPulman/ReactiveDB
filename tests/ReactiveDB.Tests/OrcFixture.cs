@@ -25,6 +25,9 @@ internal static class OrcFixture
     /// <summary>Sixth protobuf field.</summary>
     private const int Sixth = 6;
 
+    /// <summary>Seventh protobuf field.</summary>
+    private const int Seventh = 7;
+
     /// <summary>Struct Kind.</summary>
     private const int StructKind = 12;
 
@@ -81,9 +84,59 @@ internal static class OrcFixture
     /// <param name="zone">Optional writer time zone.</param>
     /// <param name="codec">ORC compression kind.</param>
     /// <returns>A readable file positioned at its start.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static MemoryStream Create(
         int count,
         (int Kind, int[] Children, string[] Names)[] types,
+        (int Column, int Kind, byte[] Bytes)[] streams,
+        (int Encoding, int DictionarySize)[] encodings,
+        int indexLength = 0,
+        string? zone = null,
+        int codec = 0) => CreateEncoded(count, Array.ConvertAll(types, static type => EncodeType(type.Kind, type.Children, type.Names)), streams, encodings, indexLength, zone, codec);
+
+    /// <summary>Encodes one type description.</summary>
+    /// <param name="kind">ORC type.</param>
+    /// <param name="children">Child type indexes.</param>
+    /// <param name="names">Child names.</param>
+    /// <param name="identifier">Iceberg field identifier, or an empty string for none.</param>
+    /// <returns>The encoded description.</returns>
+    internal static byte[] EncodeType(int kind, int[] children, string[] names, string identifier = "")
+    {
+        using var description = new MemoryStream();
+        Integer(description, 1, kind);
+        foreach (var child in children)
+        {
+            Integer(description, Second, child);
+        }
+
+        foreach (var name in names)
+        {
+            Blob(description, Third, Encoding.UTF8.GetBytes(name));
+        }
+
+        if (identifier.Length != 0)
+        {
+            using var attribute = new MemoryStream();
+            Blob(attribute, 1, "iceberg.id"u8.ToArray());
+            Blob(attribute, Second, Encoding.UTF8.GetBytes(identifier));
+            Blob(description, Seventh, attribute.ToArray());
+        }
+
+        return description.ToArray();
+    }
+
+    /// <summary>Creates a container from encoded type descriptions.</summary>
+    /// <param name="count">Row count.</param>
+    /// <param name="types">Encoded type descriptions including the root.</param>
+    /// <param name="streams">Ordered streams.</param>
+    /// <param name="encodings">Ordered column encodings.</param>
+    /// <param name="indexLength">Length of the index region.</param>
+    /// <param name="zone">Optional writer time zone.</param>
+    /// <param name="codec">ORC compression kind.</param>
+    /// <returns>A readable file positioned at its start.</returns>
+    internal static MemoryStream CreateEncoded(
+        int count,
+        byte[][] types,
         (int Column, int Kind, byte[] Bytes)[] streams,
         (int Encoding, int DictionarySize)[] encodings,
         int indexLength = 0,
@@ -127,19 +180,7 @@ internal static class OrcFixture
         Blob(footer, Third, stripe.ToArray());
         foreach (var type in types)
         {
-            using var description = new MemoryStream();
-            Integer(description, 1, type.Kind);
-            foreach (var child in type.Children)
-            {
-                Integer(description, Second, child);
-            }
-
-            foreach (var name in type.Names)
-            {
-                Blob(description, Third, Encoding.UTF8.GetBytes(name));
-            }
-
-            Blob(footer, Fourth, description.ToArray());
+            Blob(footer, Fourth, type);
         }
 
         Integer(footer, Sixth, count);

@@ -14,14 +14,12 @@ internal sealed class SqlLayout
     /// <summary>Beginning of an inline or table-level check.</summary>
     private static readonly Regex Check = new(
         @"\A\s*CHECK\s*\(",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Table-level key declaration.</summary>
     private static readonly Regex KeyClause = new(
         @"\A(?:CONSTRAINT\s+(?<identifier>\w+)\s+)?(?:PRIMARY\s+KEY|(?<unique>UNIQUE))\s*\(\s*(?<names>\w+(?:\s*,\s*\w+)*)\s*\)\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Resolved checks evaluated against converted values.</summary>
     private readonly Func<SqlRecord, bool?>[] _checks;
@@ -50,6 +48,7 @@ internal sealed class SqlLayout
     internal SqlLayout(string declaration, bool bindGenerated)
     {
         using var schema = SqlStatementLimits.EnterSchema();
+        declaration = SqlQuotedNames.Lower(declaration);
         Declaration = declaration;
         var columns = new List<SqlColumn>();
         var keys = new List<string>();
@@ -276,7 +275,7 @@ internal sealed class SqlLayout
         }
         catch (Exception error) when (error is FormatException or OverflowException or InvalidCastException or ArgumentException)
         {
-            throw new FormatException($"CSV record {csvRecord}, column '{column.Name}' cannot be converted to its declared type.");
+            throw new FormatException($"CSV record {csvRecord}, column '{SqlQuotedNames.Decode(column.Name)}' cannot be converted to its declared type.");
         }
     }
 
@@ -394,10 +393,12 @@ internal sealed class SqlLayout
         {
             var offset = index;
             var name = Columns[index].Name;
-            if (!Selectors.TryAdd(name, Columns[index].BindField(row => row.Values[offset])))
+            if (SqlQuotedNames.TryFind(Selectors, name, out _))
             {
-                throw new FormatException($"Repeated column '{name}'.");
+                throw new FormatException($"Repeated column '{SqlQuotedNames.Decode(name)}'.");
             }
+
+            Selectors.Add(name, Columns[index].BindField(row => row.Values[offset]));
 
             if (Columns[index].Guarded)
             {
@@ -432,7 +433,7 @@ internal sealed class SqlLayout
     {
         if (value is null && (column.Required || KeyColumns.Contains(column.Name)))
         {
-            throw SqlDiagnostic.Constraint($"Column '{column.Name}' cannot be null.");
+            throw SqlDiagnostic.Constraint($"Column '{SqlQuotedNames.Decode(column.Name)}' cannot be null.");
         }
     }
 

@@ -37,43 +37,11 @@ internal static class SqlSpatialBounds
         return row => Evaluate(normalized, argument(row));
     }
 
-    /// <summary>Evaluates one operand with bounded, iterative traversal.</summary>
-    /// <param name="name">Normalized function name.</param>
-    /// <param name="value">Geometry operand.</param>
-    /// <returns>The planar bound, envelope, or SQL null.</returns>
-    /// <exception cref="FormatException">The operand is invalid or exceeds the traversal budget.</exception>
-    private static object? Evaluate(string name, object? value)
-    {
-        if (value is null)
-        {
-            return null;
-        }
-
-        if (value is not ManagedGeometry geometry)
-        {
-            throw new FormatException($"{name} requires a geometry operand.");
-        }
-
-        var (minimumX, minimumY, maximumX, maximumY) = Collect(geometry);
-        if (name == "ST_ENVELOPE")
-        {
-            return Envelope(minimumX, minimumY, maximumX, maximumY);
-        }
-
-        return double.IsPositiveInfinity(minimumX) ? null : name switch
-        {
-            "ST_XMIN" => minimumX,
-            "ST_XMAX" => maximumX,
-            "ST_YMIN" => minimumY,
-            _ => maximumY,
-        };
-    }
-
     /// <summary>Collects planar extrema within a fixed traversal budget.</summary>
     /// <param name="geometry">Root geometry.</param>
     /// <returns>The minimum and maximum ordinates.</returns>
     /// <exception cref="FormatException">A component is invalid or exceeds the budget.</exception>
-    private static (double MinimumX, double MinimumY, double MaximumX, double MaximumY) Collect(ManagedGeometry geometry)
+    internal static (double MinimumX, double MinimumY, double MaximumX, double MaximumY) Collect(ManagedGeometry geometry)
     {
         var minimumX = double.PositiveInfinity;
         var minimumY = double.PositiveInfinity;
@@ -116,6 +84,38 @@ internal static class SqlSpatialBounds
         }
 
         return (minimumX, minimumY, maximumX, maximumY);
+    }
+
+    /// <summary>Evaluates one operand with bounded, iterative traversal.</summary>
+    /// <param name="name">Normalized function name.</param>
+    /// <param name="value">Geometry operand.</param>
+    /// <returns>The planar bound, envelope, or SQL null.</returns>
+    /// <exception cref="FormatException">The operand is invalid or exceeds the traversal budget.</exception>
+    private static object? Evaluate(string name, object? value)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (value is not ManagedGeometry geometry)
+        {
+            throw new FormatException($"{name} requires a geometry operand.");
+        }
+
+        var (minimumX, minimumY, maximumX, maximumY) = Collect(geometry);
+        if (name == "ST_ENVELOPE")
+        {
+            return Envelope(minimumX, minimumY, maximumX, maximumY);
+        }
+
+        return double.IsPositiveInfinity(minimumX) ? null : name switch
+        {
+            "ST_XMIN" => minimumX,
+            "ST_XMAX" => maximumX,
+            "ST_YMIN" => minimumY,
+            _ => maximumY,
+        };
     }
 
     /// <summary>Constructs an XY envelope including empty and coincident bounds.</summary>

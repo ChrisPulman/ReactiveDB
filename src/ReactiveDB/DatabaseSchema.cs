@@ -214,6 +214,16 @@ public sealed class DatabaseSchema
     /// <returns>Checkpoint format tag.</returns>
     private static string CheckpointFormat(DatabaseSnapshot snapshot)
     {
+        if (HasMethodIndexes(snapshot))
+        {
+            return RecoveryFraming.IndexCheckpoint;
+        }
+
+        if (HasQuotedNames(snapshot))
+        {
+            return RecoveryFraming.NameCheckpoint;
+        }
+
         if (HasSqlTables(snapshot))
         {
             return RecoveryFraming.ObjectCheckpoint;
@@ -233,6 +243,20 @@ public sealed class DatabaseSchema
     /// <returns>Journal format tag.</returns>
     private static string JournalFormat(DatabaseSnapshot before, DatabaseSnapshot after)
     {
+        if (HasMethodIndexes(before) || HasMethodIndexes(after))
+        {
+            return RecoveryFraming.IndexJournal;
+        }
+
+        return HasQuotedNames(before) || HasQuotedNames(after) ? RecoveryFraming.NameJournal : UnquotedJournalFormat(before, after);
+    }
+
+    /// <summary>Selects the oldest format for a change without quoted names or access methods.</summary>
+    /// <param name="before">Previous catalog.</param>
+    /// <param name="after">Committed catalog.</param>
+    /// <returns>Journal format tag.</returns>
+    private static string UnquotedJournalFormat(DatabaseSnapshot before, DatabaseSnapshot after)
+    {
         if (HasSqlTables(before) || HasSqlTables(after))
         {
             return RecoveryFraming.ObjectJournal;
@@ -245,6 +269,56 @@ public sealed class DatabaseSchema
 
         return HasGenerated(before) || HasGenerated(after) ? RecoveryFraming.DeclarationJournal : RecoveryFraming.ZoneJournal;
     }
+
+    /// <summary>Finds indexes that only readers of the newest format can maintain.</summary>
+    /// <param name="snapshot">Catalog to store.</param>
+    /// <returns>Whether a persistent table has a spatial, vector or collated index.</returns>
+    private static bool HasMethodIndexes(DatabaseSnapshot snapshot)
+    {
+        foreach (var (name, entry) in snapshot.Tables)
+        {
+            if (entry is SqlTable { Methods.Length: > 0 } && !SqlSchemaNames.IsTemporary(name))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Finds names that only readers with quoted-name support can use.</summary>
+    /// <param name="snapshot">Catalog to store.</param>
+    /// <returns>Whether a persistent schema, relation, column, constraint or index has an encoded name.</returns>
+    private static bool HasQuotedNames(DatabaseSnapshot snapshot)
+    {
+        foreach (var schema in snapshot.Definitions.Schemas)
+        {
+            if (SqlQuotedNames.IsEncoded(schema))
+            {
+                return true;
+            }
+        }
+
+        foreach (var (name, entry) in snapshot.Tables)
+        {
+            if (!SqlSchemaNames.IsTemporary(name) && (name.Contains(SqlQuotedNames.Prefix, StringComparison.Ordinal) || UsesQuotedNames(entry)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Finds encoded names inside one relation.</summary>
+    /// <param name="entry">Stored relation.</param>
+    /// <returns>Whether the relation needs quoted-name support.</returns>
+    private static bool UsesQuotedNames(ITableState entry) => entry switch
+    {
+        SqlTable table => table.UsesQuotedNames,
+        SqlView view => view.QualifiesQuotedNames,
+        _ => false,
+    };
 
     /// <summary>Checks whether durable SQL tables require persisted catalog identities.</summary>
     /// <param name="snapshot">Catalog to inspect.</param>

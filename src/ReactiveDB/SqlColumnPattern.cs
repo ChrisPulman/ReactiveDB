@@ -32,7 +32,7 @@ internal static class SqlColumnPattern
         var pattern = (string)SqlConstants.ConvertLiteral(match.Groups["pattern"].ValueSpan)!;
         if (mode is "LIKE" or "ILIKE")
         {
-            _ = fields.RemoveAll(field => SqlLike.Match(field.Name, pattern, string.Empty, mode == "ILIKE") == negate);
+            _ = fields.RemoveAll(field => SqlLike.Match(field.Label, pattern, string.Empty, mode == "ILIKE") == negate);
             return;
         }
 
@@ -48,7 +48,7 @@ internal static class SqlColumnPattern
         var count = 0;
         foreach (ref readonly var field in System.Runtime.InteropServices.CollectionsMarshal.AsSpan(fields))
         {
-            var captures = matcher.Match(field.Name);
+            var captures = matcher.Match(field.Label);
             if ((captures is null) != negate)
             {
                 continue;

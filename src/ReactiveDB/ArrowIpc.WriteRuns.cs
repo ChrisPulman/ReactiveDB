@@ -23,8 +23,16 @@ public static partial class ArrowIpc
     /// <param name="buffers">Buffer offset and length pairs.</param>
     /// <param name="nodes">Node length and null count pairs.</param>
     /// <param name="node">Next node ordinal after the parent.</param>
+    /// <param name="dictionaries">Optional dictionary encoders.</param>
     /// <exception cref="InvalidDataException">The logical length exceeds the run-end integer range.</exception>
-    private static void WriteRuns(ReadOnlySpan<object?> values, ArrowChildLayout layout, MemoryStream body, List<long> buffers, long[] nodes, ref int node)
+    private static void WriteRuns(
+        ReadOnlySpan<object?> values,
+        ArrowChildLayout layout,
+        MemoryStream body,
+        List<long> buffers,
+        long[] nodes,
+        ref int node,
+        Dictionary<long, DictionaryColumn>? dictionaries = null)
     {
         var width = layout.Children[RunEndColumn].ByteWidth;
         if (width == sizeof(short) && values.Length > short.MaxValue)
@@ -69,6 +77,6 @@ public static partial class ArrowIpc
             }
         }
 
-        WriteNestedChild(CollectionsMarshal.AsSpan(compact), layout.Children[RunValueColumn], body, buffers, nodes, ref node);
+        WriteNestedChild(CollectionsMarshal.AsSpan(compact), layout.Children[RunValueColumn], body, buffers, nodes, ref node, dictionaries);
     }
 }

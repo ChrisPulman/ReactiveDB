@@ -186,7 +186,7 @@ internal static class SqlList
 
         if (args.Count != 1)
         {
-            throw new FormatException($"Invalid arguments for {name}.");
+            throw new FormatException($"Invalid arguments for {SqlQuotedNames.Decode(name)}.");
         }
 
         var read = args[0];
@@ -197,7 +197,7 @@ internal static class SqlList
 
         return Unary.TryGetValue(name, out var unary)
             ? SqlDeclaredReader<T>.Bind(row => read(row) is { } value ? unary(List(value)) : null, UnaryDeclaration(name, read))
-            : throw new FormatException($"Unknown unary function {name}.");
+            : throw new FormatException($"Unknown unary function {SqlQuotedNames.Decode(name)}.");
     }
 
     /// <summary>Determines metadata for binary list operations without evaluating operands.</summary>

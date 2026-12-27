@@ -52,7 +52,7 @@ public sealed class ForeignFolderTests
     [Arguments("\"tables\"", "\"others\"", "does not describe an exported database")]
     [Arguments("\"data\": \"json\"", "\"data\": \"exe\"", "does not describe an exported database")]
     [Arguments("ReactiveDB export", "Another export", "does not describe an exported database")]
-    [Arguments("\"version\": 1", "\"version\": 2", "Another version of the application wrote this folder")]
+    [Arguments("\"version\": 1", "\"version\": 4", "Another version of the application wrote this folder")]
     [Arguments("\"version\": 1", "\"version\": \"1\"", "Another version of the application wrote this folder")]
     [Arguments("{", "[", "is damaged")]
     public async Task ChangedDescriptionsAreRefused(string original, string replacement, string message)

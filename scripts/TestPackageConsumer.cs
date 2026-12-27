@@ -4,6 +4,8 @@
 // See the LICENSE file in the project root for full license information.
 
 #:include ReleasePackages.cs
+#:include ConsumerProject.cs
+#:include PackageNotices.cs
 
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -55,26 +57,9 @@ try
     var allPackages = useExistingPackage && Directory.Exists(args[1]);
     var packageIds = allPackages ? ReleasePackages.Ids : ["ReactiveDB"];
 
-    if (allPackages)
+    if (useExistingPackage)
     {
-        ReleasePackages.Validate(Path.GetFullPath(args[1]), args[2]);
-        _ = Directory.CreateDirectory(feed);
-        foreach (var id in packageIds)
-        {
-            var name = $"{id}.{args[2]}.nupkg";
-            File.Copy(Path.Combine(Path.GetFullPath(args[1]), name), Path.Combine(feed, name));
-        }
-    }
-    else if (useExistingPackage)
-    {
-        var supplied = Path.GetFullPath(args[1]);
-        if (!File.Exists(supplied) || !string.Equals(Path.GetFileName(supplied), $"ReactiveDB.{args[2]}.nupkg", StringComparison.Ordinal))
-        {
-            throw new InvalidDataException("Expected an existing package matching the supplied version.");
-        }
-
-        _ = Directory.CreateDirectory(feed);
-        File.Copy(supplied, Path.Combine(feed, Path.GetFileName(supplied)));
+        ConsumerProject.CopyPackages(args[1], args[2], feed, allPackages ? packageIds : null);
     }
     else
     {
@@ -95,6 +80,7 @@ try
         throw new InvalidDataException("Expected one locally built package.");
     }
 
+    await PackageNotices.VerifyAsync(package);
     var version = Path.GetFileNameWithoutExtension(package)["ReactiveDB.".Length..];
     var pattern = new Regex(@"\A[0-9]+\.[0-9]+\.[0-9]+(?:-[a-zA-Z0-9.-]+)?\z", RegexOptions.NonBacktracking);
     if (!pattern.IsMatch(version))
@@ -147,6 +133,7 @@ try
         _ = mappings.AppendLine($"<package pattern=\"{id}\" />");
     }
 
+    await ConsumerProject.IsolateAsync(root.FullName);
     await File.WriteAllTextAsync(project, $"""
         <Project Sdk="Microsoft.NET.Sdk">
           <PropertyGroup>
@@ -208,7 +195,7 @@ try
 }
 finally
 {
-    root.Delete(recursive: true);
+    await ConsumerProject.DeleteAsync(root);
 }
 
 static string GetRepository([CallerFilePath] string path = "") =>

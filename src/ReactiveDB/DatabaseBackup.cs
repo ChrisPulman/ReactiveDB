@@ -89,7 +89,7 @@ public static class DatabaseBackup
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            barrier.Publish(temporary, destination, overwrite: false);
+            barrier.Publish(temporary, destination, overwrite: false, cancellationToken);
         }
         finally
         {

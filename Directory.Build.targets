@@ -1,4 +1,6 @@
 <Project>
+  <Import Project="$(MSBuildThisFileDirectory)eng/AppleSymbols.targets" />
+
   <PropertyGroup Condition="'$(OutputType)' == 'Exe' Or '$(OutputType)' == 'WinExe'">
     <ApplicationIcon>$(MSBuildThisFileDirectory)branding/ReactiveDB.ico</ApplicationIcon>
   </PropertyGroup>

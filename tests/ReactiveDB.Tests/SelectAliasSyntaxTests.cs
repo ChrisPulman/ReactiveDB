@@ -142,6 +142,64 @@ public sealed class SelectAliasSyntaxTests
     public async Task LeavesMalformedItems(string sql) =>
         await Assert.That(SqlSelectAliases.Normalize(sql, CancellationToken.None)).IsSameReferenceAs(sql);
 
+    /// <summary>Lists without an implicit alias return the same text, and a list after them is still read.</summary>
+    /// <param name="marked">Statement with a mark before each alias.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("SELECT a, t.b, 1.5, *, t.* FROM t")]
+    [Arguments("SELECT a AS b,c as d from t x")]
+    [Arguments("SELECT a")]
+    [Arguments("SELECT a AS b; UPDATE t SET a = 1 RETURNING a AS b, c")]
+    [Arguments("SELECT a FROM (SELECT b ^c FROM t) q")]
+    [Arguments("SELECT a FROM t; SELECT b ^c FROM t")]
+    [Arguments("SELECT a AS FROM, b ^c FROM t")]
+    [Arguments("SELECT 1AS FROM, b ^c FROM t")]
+    [Arguments("SELECT a AS , b ^c FROM t")]
+    [Arguments("SELECT alias FROM t")]
+    [Arguments("SELECT a. FROM ^b FROM t")]
+    [Arguments("SELECT é ^b, bé ^c FROM t")]
+    [Arguments("SELECT a ^b$ FROM t")]
+    [Arguments("SELECT a ^FROM$ FROM t")]
+    [Arguments("SELECT , b ^c FROM t")]
+    [Arguments("SELECT a) SELECT b ^c")]
+    [Arguments("SELECT (((a))) ^c, (SELECT (SELECT (SELECT (SELECT (SELECT (SELECT (SELECT (SELECT (SELECT (SELECT a ^b) ^x) ^x) ^x) ^x) ^x) ^x) ^x) ^x) ^x) ^x, (d) ^e FROM t")]
+    [Arguments("INSERT INTO t SELECT a FROM u RETURNING a ^b")]
+    [Arguments("SELECT a ^b FROM t WHERE c = 'apple' AND d = 'RETURNING x y'")]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ReadsPlainLists(string marked) => KeepsPostfixSyntax(marked);
+
+    /// <summary>A malformed token fails in the scan before and after a complete list, but not without a list.</summary>
+    /// <param name="malformed">Malformed end of a statement.</param>
+    /// <param name="message">Reported error.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("/* x", "Unclosed SQL block comment.")]
+    [Arguments("E'x", "Unterminated escape string.")]
+    [Arguments("e'\\", "Incomplete escape.")]
+    public async Task ReportsMalformedTokens(string malformed, string message)
+    {
+        foreach (var list in new[] { "SELECT a FROM t WHERE ", "SELECT a b FROM t WHERE ", "UPDATE t SET a = 1 RETURNING a, " })
+        {
+            await Assert.That(() => SqlSelectAliases.Normalize($"{list}{malformed}", CancellationToken.None)).Throws<FormatException>().WithMessage(message);
+        }
+
+        var plain = $"UPDATE t SET a = {malformed}";
+        await Assert.That(SqlSelectAliases.Normalize(plain, CancellationToken.None)).IsSameReferenceAs(plain);
+    }
+
+    /// <summary>Only a comment or an escape string at the start of a word can make the scan fail.</summary>
+    /// <param name="sql">Text.</param>
+    /// <param name="expected">Whether the scan can fail.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("a = 'apple' AND b = 'e'''", true)]
+    [Arguments("a = 'apple' AND b = 'pie'", false)]
+    [Arguments("E'x'", true)]
+    [Arguments("a / b * c -- d", false)]
+    [Arguments("a /* b */", true)]
+    [Arguments("", false)]
+    public async Task FindsTextThatCanFail(string sql, bool expected) => await Assert.That(SqlComments.CanFail(sql)).IsEqualTo(expected);
+
     /// <summary>A second pass finds nothing to change, and long scans can be cancelled.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -153,5 +211,7 @@ public sealed class SelectAliasSyntaxTests
         using var source = new CancellationTokenSource();
         await source.CancelAsync();
         await Assert.That(() => SqlSelectAliases.Normalize(once, source.Token)).Throws<OperationCanceledException>();
+        await Assert.That(() => SqlSelectAliases.Normalize("SELECT a FROM t", source.Token)).Throws<OperationCanceledException>();
+        await Assert.That(SqlSelectAliases.Normalize("DELETE FROM t", source.Token)).IsEqualTo("DELETE FROM t");
     }
 }

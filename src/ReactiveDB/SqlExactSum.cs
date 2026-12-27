@@ -21,6 +21,12 @@ internal record struct SqlExactSum
     /// <summary>Gets the unscaled sum when only extended integers remain.</summary>
     internal readonly BigInteger Integral => _coefficient;
 
+    /// <summary>Restores contributions captured by <see cref="Save"/>.</summary>
+    /// <param name="cells">Captured cells.</param>
+    /// <returns>Equivalent accumulator.</returns>
+    internal static SqlExactSum Load(ReadOnlySpan<object?> cells) =>
+        new() { _coefficient = (BigInteger)cells[0]!, _scale = (int)cells[1]!, Count = (long)cells[2]! };
+
     /// <summary>Shares the accumulator between wide unsigned integers and exact decimals.</summary>
     /// <param name="value">Unscaled integer.</param>
     /// <param name="remove">Whether to subtract.</param>
@@ -49,6 +55,10 @@ internal record struct SqlExactSum
         _coefficient /= SqlExactDecimal.Power(_scale);
         _scale = 0;
     }
+
+    /// <summary>Captures the exact state for transient storage.</summary>
+    /// <returns>Coefficient, scale and operand count.</returns>
+    internal readonly object?[] Save() => [_coefficient, _scale, Count];
 
     /// <summary>Merges independently accumulated decimal contributions.</summary>
     /// <param name="other">Following segment.</param>

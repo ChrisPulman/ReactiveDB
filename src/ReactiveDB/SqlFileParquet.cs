@@ -14,11 +14,12 @@ internal static class SqlFileParquet
     /// <param name="token">Read cancellation.</param>
     /// <param name="sql">Normalized SQL used for optional row-group pruning.</param>
     /// <param name="options">Optional Parquet scan controls.</param>
+    /// <param name="encryption">Host-registered read capability.</param>
     /// <returns>Column names, declarations and file rows.</returns>
     /// <exception cref="ArgumentNullException">The stream is null.</exception>
     /// <exception cref="ArgumentException">The stream cannot be read or sought.</exception>
     /// <exception cref="FormatException">The schema is invalid or contains duplicate column names.</exception>
-    internal static async ValueTask<SqlFileData> ReadAsync(Stream stream, CancellationToken token, string sql = "", ParquetScanOptions? options = null)
+    internal static async ValueTask<SqlFileData> ReadAsync(Stream stream, CancellationToken token, string sql = "", ParquetScanOptions? options = null, ParquetEncryptionReadOptions? encryption = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
         if (!stream.CanRead || !stream.CanSeek)
@@ -30,7 +31,9 @@ internal static class SqlFileParquet
         IReadOnlyList<ParquetSchemaRow> schema;
         try
         {
-            schema = await Parquet.ReadSchemaAsync(stream, token).ConfigureAwait(false);
+            schema = encryption is null
+                ? await Parquet.ReadSchemaAsync(stream, token).ConfigureAwait(false)
+                : await Parquet.ReadSchemaAsync(stream, encryption, token).ConfigureAwait(false);
         }
         finally
         {
@@ -59,7 +62,7 @@ internal static class SqlFileParquet
         }
 
         var columns = names.ToArray();
-        return new(columns, types.ToArray(), Rows(stream, columns, sql, options, token));
+        return new(columns, types.ToArray(), Rows(stream, columns, sql, options, encryption, token));
     }
 
     /// <summary>Converts each decoded dictionary into a schema-ordered row.</summary>
@@ -67,6 +70,7 @@ internal static class SqlFileParquet
     /// <param name="names">Column order.</param>
     /// <param name="sql">Normalized SQL used for optional row-group pruning.</param>
     /// <param name="options">Optional Parquet scan controls.</param>
+    /// <param name="encryption">Host-registered read capability.</param>
     /// <param name="token">Enumeration cancellation.</param>
     /// <returns>Decoded rows.</returns>
     private static async IAsyncEnumerable<object?[]> Rows(
@@ -74,9 +78,12 @@ internal static class SqlFileParquet
         string[] names,
         string sql,
         ParquetScanOptions? options,
+        ParquetEncryptionReadOptions? encryption,
         [EnumeratorCancellation] CancellationToken token)
     {
-        var rows = await Parquet.ReadFileRowsAsync(stream, sql, options, token).ConfigureAwait(false);
+        var rows = encryption is null
+            ? await Parquet.ReadFileRowsAsync(stream, sql, options, token).ConfigureAwait(false)
+            : Parquet.ReadEncryptedAsync(stream, encryption, token);
         await foreach (var row in rows.WithCancellation(token).ConfigureAwait(false))
         {
             var values = new object?[names.Length];

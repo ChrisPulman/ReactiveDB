@@ -39,6 +39,9 @@ public sealed class SqlSortEntryCodecCorruptionTests
     /// <summary>A composite identity tag.</summary>
     private const byte Composite = 31;
 
+    /// <summary>List tag.</summary>
+    private const byte ListValue = 34;
+
     /// <summary>Names that compare equal under the row identifier rules.</summary>
     private static readonly char[] DuplicateNames = ['a', 'A'];
 
@@ -53,6 +56,11 @@ public sealed class SqlSortEntryCodecCorruptionTests
         await RejectPayload(static writer =>
         {
             writer.Write(Composite);
+            writer.Write(Null);
+        });
+        await RejectPayload(static writer =>
+        {
+            writer.Write(ListValue);
             writer.Write(Null);
         });
     }

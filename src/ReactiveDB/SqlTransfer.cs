@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
@@ -24,30 +25,32 @@ internal static class SqlTransfer
     /// <summary>Path list capture.</summary>
     private const string PathsGroup = "paths";
 
+    // Fixed patterns use the linear matcher with no wall-clock deadline, including when the host sets a default timeout.
     /// <summary>Individual literals in a validated list.</summary>
     private static readonly Regex ListLiteral = new(
         "'(?<path>(?:[^']|'')*)'",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        Regex.InfiniteMatchTimeout);
 
     /// <summary>Statement prefixes handled by this grammar.</summary>
     private static readonly Regex Keyword = new(
         @"\A\s*(?:COPY|EXPORT\s+DATABASE|IMPORT\s+DATABASE)\b",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        Regex.InfiniteMatchTimeout);
 
     /// <summary>Complete transfer grammar.</summary>
     private static readonly Regex Statement = new(
-        @"\A\s*(?:COPY(?:\s+(?<table>\w+)(?:\s*\((?<columns>\s*\w+(?:\s*,\s*\w+)*\s*)\))?|\s*\((?<query>.+)\))\s+(?<direction>TO|FROM)\s+" + "(?:" + PathLiteral + "|" + PathList + ")" + Options
+        @"\A\s*(?:COPY(?:\s+(?<table>\w+(?:\s*\.\s*\w+)*)(?:\s*\((?<columns>\s*\w+(?:\s*,\s*\w+)*\s*)\))?"
+        + @"|\s*\((?<query>.+)\))\s+(?<direction>TO|FROM)\s+" + "(?:" + PathLiteral + "|" + PathList + ")" + Options
         + @"|(?<export>EXPORT)\s+DATABASE\s+" + PathLiteral + Options
         + @"|IMPORT\s+DATABASE\s+" + PathLiteral + @")\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.Singleline,
-        TimeSpan.FromSeconds(1));
+        Regex.InfiniteMatchTimeout);
 
     /// <summary>Determines whether a statement starts with a transfer keyword.</summary>
     /// <param name="sql">Normalized statement.</param>
     /// <returns>Whether the transfer grammar owns the statement.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool Owns(string sql) => Keyword.IsMatch(sql);
 
     /// <summary>Determines whether a statement only reads the catalog, so it needs no commit.</summary>
@@ -55,7 +58,13 @@ internal static class SqlTransfer
     /// <returns>Whether the statement is COPY TO or EXPORT DATABASE.</returns>
     internal static bool IsReadOnly(string sql)
     {
-        var match = Statement.Match(SqlComments.Normalize(sql));
+        var text = SqlComments.Normalize(sql);
+        if (!Owns(text))
+        {
+            return false;
+        }
+
+        var match = Statement.Match(SqlQuotedNames.Lower(text));
         return match.Success && (match.Groups["export"].Success || match.Groups[DirectionGroup].ValueSpan.Equals("TO", StringComparison.OrdinalIgnoreCase));
     }
 
@@ -86,7 +95,7 @@ internal static class SqlTransfer
     /// <summary>Reads the path literal without SQL quote escapes.</summary>
     /// <param name="groups">Statement captures.</param>
     /// <returns>Path text.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static string PathOf(GroupCollection groups) => groups["path"].Value.Replace("''", "'", StringComparison.Ordinal);
 
     /// <summary>Reads the ordered path literals without SQL quote escapes.</summary>
@@ -101,7 +110,7 @@ internal static class SqlTransfer
 
         var matches = ListLiteral.Matches(groups[PathsGroup].Value);
         var paths = new string[matches.Count];
-        for (var i = 0; i < matches.Count; i++)
+        for (var i = 0; i < paths.Length; i++)
         {
             paths[i] = PathOf(matches[i].Groups);
         }

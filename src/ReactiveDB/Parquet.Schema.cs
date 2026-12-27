@@ -12,7 +12,34 @@ public static partial class Parquet
     /// <param name="cancellationToken">Cancels reading.</param>
     /// <returns>The schema rows.</returns>
     /// <exception cref="ArgumentException">The source cannot be read or sought.</exception>
-    public static async Task<IReadOnlyList<ParquetSchemaRow>> ReadSchemaAsync(Stream source, CancellationToken cancellationToken)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static Task<IReadOnlyList<ParquetSchemaRow>> ReadSchemaAsync(Stream source, CancellationToken cancellationToken) =>
+        ReadSchemaCoreAsync(source, null, cancellationToken);
+
+    /// <summary>Reads schema rows after authenticating the Parquet footer with a host-provided key.</summary>
+    /// <param name="source">The readable seekable file.</param>
+    /// <param name="encryption">Encryption credentials and optional expected file identity.</param>
+    /// <param name="cancellationToken">Cancels reading.</param>
+    /// <returns>The schema rows.</returns>
+    public static Task<IReadOnlyList<ParquetSchemaRow>> ReadSchemaAsync(
+        Stream source,
+        ParquetEncryptionReadOptions encryption,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(encryption);
+        return ReadSchemaCoreAsync(source, encryption, cancellationToken);
+    }
+
+    /// <summary>Reads the schema from a validated footer.</summary>
+    /// <param name="source">The readable seekable file.</param>
+    /// <param name="encryption">Optional host-provided encryption credentials.</param>
+    /// <param name="cancellationToken">Cancels reading.</param>
+    /// <returns>The schema rows.</returns>
+    /// <exception cref="ArgumentException">The source cannot be read or sought.</exception>
+    private static async Task<IReadOnlyList<ParquetSchemaRow>> ReadSchemaCoreAsync(
+        Stream source,
+        ParquetEncryptionReadOptions? encryption,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
         if (!source.CanRead || !source.CanSeek)
@@ -20,7 +47,7 @@ public static partial class Parquet
             throw new ArgumentException("A readable seekable stream is required.", nameof(source));
         }
 
-        var (metadata, _) = await ReadFooterAsync(source, cancellationToken).ConfigureAwait(false);
+        var (metadata, _) = await ReadFooterAsync(source, cancellationToken, encryption).ConfigureAwait(false);
         _ = CountFileMetadataLeaves(metadata);
         var rows = new List<ParquetSchemaRow>();
         var index = 0;

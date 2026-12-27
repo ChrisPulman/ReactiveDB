@@ -6,7 +6,7 @@ using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
 
 namespace ReactiveDB;
 
-/// <summary>Retains a small recursive relation in memory and packs larger relations into query-owned storage.</summary>
+/// <summary>Retains a small replayable relation in memory and packs larger relations into query-owned storage.</summary>
 /// <param name="resources">Statement resource account.</param>
 /// <param name="names">Bound output column layout.</param>
 internal sealed class SqlRecursiveSpillBuffer(SqlQueryResources resources, string[] names) : IDisposable, IAsyncEnumerable<Row>
@@ -25,6 +25,9 @@ internal sealed class SqlRecursiveSpillBuffer(SqlQueryResources resources, strin
 
     /// <summary>Maximum packed frame capacity, leaving room for concurrent recursive relations.</summary>
     private readonly int _blockBytes = (int)Math.Clamp(resources.MemoryBudgetBytes / 128, 64, 65_536);
+
+    /// <summary>Measures packed rows before they are admitted.</summary>
+    private readonly SqlSortEntryCodec.Meter _meter = new();
 
     /// <summary>Retained row and writer workspace reservation.</summary>
     private long _reserved;
@@ -51,6 +54,7 @@ internal sealed class SqlRecursiveSpillBuffer(SqlQueryResources resources, strin
     {
         _spill?.Dispose();
         _spill = null;
+        _meter.Dispose();
         _rows.Clear();
         _rows.TrimExcess();
         resources.Release(_reserved);
@@ -65,7 +69,7 @@ internal sealed class SqlRecursiveSpillBuffer(SqlQueryResources resources, strin
     {
         token.ThrowIfCancellationRequested();
         var entry = Pack(row, Count);
-        var size = SqlSortEntryCodec.GetEncodedSize(entry);
+        var size = _meter.Measure(entry);
         var charge = SqlSortEntryCodec.EstimateCharge(size) + (ListSlotsPerRow * IntPtr.Size);
         if (_spill is null && charge <= (resources.MemoryBudgetBytes / RetentionDivisor) - _reserved && resources.TryReserve(charge))
         {
@@ -77,7 +81,7 @@ internal sealed class SqlRecursiveSpillBuffer(SqlQueryResources resources, strin
 
         if (size > _blockBytes - sizeof(int))
         {
-            throw new InvalidOperationException("A recursive spill row exceeds query_memory_bytes.");
+            throw new InvalidOperationException("A replayed spill row exceeds query_memory_bytes.");
         }
 
         if (_spill is null)
@@ -163,7 +167,7 @@ internal sealed class SqlRecursiveSpillBuffer(SqlQueryResources resources, strin
         var workspace = WriterBuffers * (long)_blockBytes;
         if (!resources.TryReserve(workspace))
         {
-            throw new InvalidOperationException("Recursive storage exceeded query_memory_bytes.");
+            throw new InvalidOperationException("Replay storage exceeded query_memory_bytes.");
         }
 
         _reserved += workspace;

@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers.Binary;
+using System.Numerics;
 
 namespace ReactiveDB.Tests;
 
@@ -14,6 +15,9 @@ public sealed class SqlSortEntryCodecTests
 
     /// <summary>Offset of the key tuple item count.</summary>
     private const int TupleCountOffset = TupleTagOffset + sizeof(byte);
+
+    /// <summary>Text inside compound values.</summary>
+    private const string Nested = "nested";
 
     /// <summary>Every supported scalar survives with its precise runtime type and value.</summary>
     /// <returns>Assertion completion.</returns>
@@ -30,11 +34,15 @@ public sealed class SqlSortEntryCodecTests
             DateOnly.MaxValue, TimeOnly.MaxValue, TimeSpan.MinValue, Guid.Empty,
             Int128.MinValue, UInt128.MaxValue, new ExactDecimal(-1, 1),
             new Interval(int.MinValue, int.MaxValue, long.MinValue), '\ud800',
+            BigInteger.Pow(int.MaxValue, sizeof(long)), BigInteger.MinusOne, BigInteger.Zero,
         ];
         var entry = new SqlSortEntry(long.MaxValue, values, long.MinValue);
         var bytes = SqlSortEntryCodec.Encode(entry);
         var restored = SqlSortEntryCodec.Decode(bytes);
         await Assert.That(bytes.Length).IsEqualTo(SqlSortEntryCodec.GetEncodedSize(entry));
+        using var meter = new SqlSortEntryCodec.Meter();
+        _ = meter.Measure(entry);
+        await Assert.That(meter.Measure(entry)).IsEqualTo(bytes.Length);
         await Assert.That(restored.Position).IsEqualTo(entry.Position);
         await Assert.That(restored.Payload).IsEqualTo(entry.Payload);
         await Assert.That(restored.Keys.Length).IsEqualTo(values.Length);
@@ -51,7 +59,7 @@ public sealed class SqlSortEntryCodecTests
     public async Task CompoundPayloadsRoundTrip()
     {
         byte[] binary = [byte.MinValue, byte.MaxValue];
-        object?[] values = [new Blob(binary), binary, BitString.Parse("10001"), new object?[] { null, "nested" }];
+        object?[] values = [new Blob(binary), binary, BitString.Parse("10001"), new object?[] { null, Nested }];
         var record = new SqlRecord(new SqlCompositeKey(["identity", 1L]), values);
         var dictionary = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) { ["Row"] = record };
         var entry = new SqlSortEntry(0, [], dictionary);
@@ -63,8 +71,25 @@ public sealed class SqlSortEntryCodecTests
         await Assert.That(((Blob)row.Values[0]!).Bytes.SequenceEqual(binary)).IsTrue();
         await Assert.That(((byte[])row.Values[1]!).AsSpan().SequenceEqual(binary)).IsTrue();
         await Assert.That(row.Values[2]).IsEqualTo(values[2]);
-        await Assert.That(((object?[])row.Values[3]!)[1]).IsEqualTo("nested");
+        await Assert.That(((object?[])row.Values[3]!)[1]).IsEqualTo(Nested);
         await Assert.That(SqlSortEntryCodec.Encode(restored).AsSpan().SequenceEqual(bytes)).IsTrue();
+    }
+
+    /// <summary>List values keep their immutable type and nested items, and their cyclic form is rejected.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task ListValuesRoundTrip()
+    {
+        var list = Array.AsReadOnly<object?>([1, null, Array.AsReadOnly<object?>([Nested])]);
+        var restored = (System.Collections.ObjectModel.ReadOnlyCollection<object?>)SqlSortEntryCodec.Decode(SqlSortEntryCodec.Encode(new(0, [], list))).Payload!;
+        await Assert.That(restored.Count).IsEqualTo(list.Count);
+        await Assert.That(restored[0]).IsEqualTo(1);
+        await Assert.That(restored[1]).IsNull();
+        await Assert.That(((IReadOnlyList<object?>)restored[^1]!)[0]).IsEqualTo(Nested);
+        object?[] items = [null];
+        var cycle = Array.AsReadOnly(items);
+        items[0] = cycle;
+        await Assert.That(() => SqlSortEntryCodec.GetEncodedSize(new(0, [], cycle))).Throws<InvalidOperationException>();
     }
 
     /// <summary>Every truncation of a valid entry is rejected before it can become a partial row.</summary>

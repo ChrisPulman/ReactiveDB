@@ -18,7 +18,7 @@ internal sealed partial class SqlInformation
     /// <summary>Recognizes catalog function sources without rewriting quoted literals.</summary>
     private static readonly Regex NativeRelation = new(
         """'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[(?:[^\]]|\]\])*\]|(?<prefix>\b(?:FROM|JOIN))\s+(?:reactivedb_"""
-        + @"(?<kind>tables|columns|schemas|views|constraints|indexes|dependencies|sequences|functions|prepared_statements|settings|logs|log_status|variables|rejects|reject_scans|version|keywords|types|databases)|(?<pragma>pragma_(?:show_tables_expanded|show_tables|database_list|version|platform)))\s*\(\s*\)",
+        + @"(?<kind>tables|columns|schemas|views|constraints|indexes|dependencies|sequences|functions|prepared_statements|settings|logs|log_status|variables|rejects|reject_scans|index_methods|version|keywords|types|databases)|(?<pragma>pragma_(?:show_tables_expanded|show_tables|database_list|version|platform)))\s*\(\s*\)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -48,10 +48,13 @@ internal sealed partial class SqlInformation
         var count = entry.RowCount;
 
         var table = entry as SqlTable;
-        var (schema, relation) = SqlSchemaNames.Split(name);
+        var (schema, relation) = SqlSchemaNames.Present(name);
+        var definition = layout is null
+            ? SqlQuotedNames.Restore((entry as SqlView)?.Definition ?? string.Empty, true)
+            : $"CREATE TABLE {SqlQuotedNames.Restore(name, true)} ({SqlQuotedNames.Restore(layout.Declaration, true)})";
         return [Catalog, 0, schema, SchemaId(schema), relation, identity, null, null, false, SqlSchemaNames.IsTemporary(name),
-            layout?.KeyColumns.Count > 0, count, fields.Length, table is null ? null : table.Indexes.Length + table.Lookups.Length + layout!.Positions.Length.CompareTo(0),
-            layout?.CheckExpressions.Length, layout is null ? (entry as SqlView)?.Definition : $"CREATE TABLE {SqlSchemaNames.Display(name)} ({layout.Declaration})"];
+            layout?.KeyColumns.Count > 0, count, fields.Length, table is null ? null : table.Indexes.Length + table.Lookups.Length + table.Methods.Length + layout!.Positions.Length.CompareTo(0),
+            layout?.CheckExpressions.Length, definition.Length == 0 ? null : definition];
     }
 
     /// <summary>Enumerates metadata with shared catalog object identifiers.</summary>
@@ -63,7 +66,7 @@ internal sealed partial class SqlInformation
     {
         foreach (var (name, entry, identity) in Relations(token))
         {
-            if (requested is not null && !SqlSchemaNames.Split(name).Name.Equals(requested, StringComparison.OrdinalIgnoreCase))
+            if (requested is not null && !SqlSchemaNames.Present(name).Name.Equals(requested, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
@@ -94,7 +97,7 @@ internal sealed partial class SqlInformation
     /// <returns>Column metadata.</returns>
     private IEnumerable<object?[]> NativeColumns(string name, ITableState entry, SqlLayout? layout, string[] fields, long identity, CancellationToken token)
     {
-        var (schema, relation) = SqlSchemaNames.Split(name);
+        var (schema, relation) = SqlSchemaNames.Present(name);
         var schemaId = SchemaId(schema);
         var types = (entry as SqlView)?.DeclaredTypes(key => tables.GetValueOrDefault(key));
         for (var index = 0; index < fields.Length; index++)
@@ -102,7 +105,7 @@ internal sealed partial class SqlInformation
             token.ThrowIfCancellationRequested();
             var column = layout?.Columns[index];
             var type = CatalogType(column, types, index);
-            yield return [Catalog, 0, schema, schemaId, relation, identity, fields[index], index, null, false,
+            yield return [Catalog, 0, schema, schemaId, relation, identity, SqlQuotedNames.Decode(fields[index]), index, null, false,
                 column?.DefaultLiteral, !(column?.Required == true || layout?.KeyColumns.Contains(fields[index]) == true),
                 type.Name, CatalogTypeId(column, types, index, type), null, type.Precision, type.Radix, type.Scale];
         }

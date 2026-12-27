@@ -190,7 +190,7 @@ public sealed class SqlBatchTests
     [Arguments("/* unfinished")]
     [Arguments("COMMIT")]
     [Arguments("START_TRANSACTION; COMMIT")]
-    [Arguments("CREATE TABLE \"a;\"\"b\" (id BIGINT)")]
+    [Arguments("CREATE TABLE \"a;\"\"b (id BIGINT)")]
     public async Task Invalid(string sql)
     {
         var db = new Database();

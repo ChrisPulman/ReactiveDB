@@ -20,7 +20,21 @@ internal static class SqlExplain
     {
         if (Capture.Value is { } capture)
         {
-            capture.Rows.Add([key, value]);
+            capture.Rows.Add([key, SqlQuotedNames.Restore(value)]);
+        }
+    }
+
+    /// <summary>Gets a position that <see cref="Rewind"/> can return to.</summary>
+    /// <returns>Number of recorded fields.</returns>
+    internal static int Mark() => Capture.Value?.Rows.Count ?? 0;
+
+    /// <summary>Removes the fields of an access path that is replaced.</summary>
+    /// <param name="mark">Position from <see cref="Mark"/>.</param>
+    internal static void Rewind(int mark)
+    {
+        if (Capture.Value is { } capture)
+        {
+            capture.Rows.RemoveRange(mark, capture.Rows.Count - mark);
         }
     }
 
@@ -65,7 +79,7 @@ internal static class SqlExplain
         }
 
         var rows = capture.Rows;
-        rows.Add(["projection", string.Join(", ", names)]);
+        rows.Add(["projection", string.Join(", ", SqlQuotedNames.Decode(names))]);
         rows.Add(["filter", filter.ToString()]);
         rows.Add(["order", order.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
         rows.Add(["limit", limit.ToString(System.Globalization.CultureInfo.InvariantCulture)]);
@@ -155,7 +169,7 @@ internal static class SqlExplain
         try
         {
             result = CatalogQuery.Execute(text.ToString(), new(resolve, depth, instant, Bindings: bindings), token, sequences);
-            rows.Add(["result", string.Join(", ", result.Names)]);
+            rows.Add(["result", string.Join(", ", SqlQuotedNames.Decode(result.Names))]);
         }
         finally
         {

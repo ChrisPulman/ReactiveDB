@@ -25,12 +25,15 @@ internal sealed class SqlExportPlan
     /// <summary>Manifest version that supports named type declarations.</summary>
     private const long NamedTypeVersion = 2;
 
+    /// <summary>Manifest version for exports with schemas or quoted names.</summary>
+    private const long QuotedNameVersion = 3;
+
     /// <summary>Largest manifest accepted by IMPORT DATABASE.</summary>
     private const long MaxManifestBytes = 16 * 1024 * 1024;
 
     /// <summary>Schema statements that an imported manifest may contain.</summary>
     private static readonly Regex Definition = new(
-        @"\A\s*CREATE\s+(?:UNIQUE\s+INDEX|INDEX|TABLE|VIEW|SEQUENCE|TYPE)\s",
+        @"\A\s*CREATE\s+(?:UNIQUE\s+INDEX|INDEX|TABLE|VIEW|SEQUENCE|TYPE|SCHEMA)\s",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -55,14 +58,14 @@ internal sealed class SqlExportPlan
     /// <summary>Gets the last generated value of each used sequence.</summary>
     internal List<(string Name, long Current)> Sequences { get; } = [];
 
-    /// <summary>Gets the manifest version, preserving legacy exports without named types.</summary>
-    private long ManifestVersion { get; init; } = Version;
+    /// <summary>Gets or sets the manifest version, preserving legacy exports without named types.</summary>
+    private long ManifestVersion { get; set; } = Version;
 
     /// <summary>Plans an export of every persistent SQL object.</summary>
     /// <param name="catalog">Tables and views.</param>
     /// <param name="relations">Foreign keys.</param>
     /// <param name="sequences">Sequences.</param>
-    /// <param name="types">Named declarations.</param>
+    /// <param name="definitions">Schemas and named declarations.</param>
     /// <param name="queryNames">Binds a view definition and returns its natural column names.</param>
     /// <param name="format">Data file format.</param>
     /// <returns>The plan.</returns>
@@ -71,11 +74,13 @@ internal sealed class SqlExportPlan
         IReadOnlyDictionary<string, ITableState> catalog,
         ImmutableArray<SqlRelation> relations,
         ImmutableDictionary<string, SqlSequence> sequences,
-        ImmutableDictionary<string, SqlNamedType> types,
+        SqlDefinitions definitions,
         Func<string, string[]> queryNames,
         SqlTransferFormat format)
     {
+        var types = definitions.Types;
         var plan = new SqlExportPlan { Format = format, ManifestVersion = types.IsEmpty ? Version : NamedTypeVersion };
+        plan.AddSchemas(definitions.Schemas);
         var pendingTypes = new List<string>(types.Keys);
         pendingTypes.Sort(StringComparer.OrdinalIgnoreCase);
         while (pendingTypes.Count != 0)
@@ -103,7 +108,7 @@ internal sealed class SqlExportPlan
             {
                 SqlTable => tables,
                 SqlView => views,
-                _ => throw new NotSupportedException($"EXPORT DATABASE supports SQL tables and views only; '{name}' is a host-registered table."),
+                _ => throw new NotSupportedException($"EXPORT DATABASE supports SQL tables and views only; '{SqlSchemaNames.Display(name)}' is a host-registered table."),
             };
             group.Add(name);
         }
@@ -122,6 +127,7 @@ internal sealed class SqlExportPlan
             plan.AddView(name, (SqlView)catalog[name], queryNames);
         }
 
+        plan.QuoteNames();
         return plan;
     }
 
@@ -171,7 +177,7 @@ internal sealed class SqlExportPlan
         var load = new StringBuilder();
         foreach (var table in Tables)
         {
-            _ = load.Append(CultureInfo.InvariantCulture, $"COPY {table} FROM '{table}{extension}' (FORMAT {format});\n");
+            _ = load.Append(CultureInfo.InvariantCulture, $"COPY {SqlQuotedNames.Restore(table, schemas: true)} FROM '{table}{extension}' (FORMAT {format});\n");
         }
 
         await File.WriteAllTextAsync(Path.Combine(directory, "schema.sql"), schema.ToString(), Utf8, token).ConfigureAwait(false);
@@ -219,7 +225,7 @@ internal sealed class SqlExportPlan
     /// <exception cref="InvalidDataException">The manifest is from another version or contains a disallowed value.</exception>
     private static SqlExportPlan Parse(JsonElement root)
     {
-        if (root.GetProperty("format").GetString() != Marker || root.GetProperty("version").GetInt64() is not (Version or NamedTypeVersion))
+        if (root.GetProperty("format").GetString() != Marker || root.GetProperty("version").GetInt64() is not (>= Version and <= QuotedNameVersion))
         {
             throw Invalid();
         }
@@ -318,6 +324,35 @@ internal sealed class SqlExportPlan
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static string IndexColumns(SqlUniqueIndex index, SqlColumn[] columns) => string.Join(", ", index.Fields(columns));
 
+    /// <summary>Adds the user schemas before the objects that they own.</summary>
+    /// <param name="schemas">Schema names.</param>
+    private void AddSchemas(ImmutableHashSet<string> schemas)
+    {
+        var names = new List<string>(schemas);
+        names.Sort(StringComparer.OrdinalIgnoreCase);
+        foreach (var name in names)
+        {
+            ManifestVersion = QuotedNameVersion;
+            Schema.Add($"CREATE SCHEMA IF NOT EXISTS {name}");
+        }
+    }
+
+    /// <summary>Writes quoted and schema-qualified names as SQL and marks the manifest when it has any.</summary>
+    private void QuoteNames()
+    {
+        for (var index = 0; index < Schema.Count; index++)
+        {
+            var statement = SqlQuotedNames.Restore(Schema[index], schemas: true);
+            if (statement == Schema[index])
+            {
+                continue;
+            }
+
+            ManifestVersion = QuotedNameVersion;
+            Schema[index] = statement;
+        }
+    }
+
     /// <summary>Adds a sequence definition and its last generated value.</summary>
     /// <param name="name">Sequence name.</param>
     /// <param name="sequence">Sequence state.</param>
@@ -350,6 +385,11 @@ internal sealed class SqlExportPlan
         foreach (var lookup in table.Lookups)
         {
             Schema.Add($"CREATE INDEX {lookup.Projection.Name} ON {name} ({IndexColumns(lookup.Projection, columns)}){lookup.Projection.Guard?.Clause}");
+        }
+
+        foreach (var method in table.Methods)
+        {
+            Schema.Add(method.Definition.Statement(method.Definition.Name, name, method.Definition.Expression));
         }
     }
 

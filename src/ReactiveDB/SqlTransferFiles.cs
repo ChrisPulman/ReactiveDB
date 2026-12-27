@@ -61,18 +61,40 @@ internal static partial class SqlTransferFiles
                 BufferSize,
                 FileOptions.Asynchronous | FileOptions.SequentialScan);
             await using var decoder = SqlTextCompression.Decode(file, path, SqlTextCompression.Resolve(path, options), options.MaxDecodedBytes);
-            var stream = decoder ?? file;
-            await using var source = options.Format switch
-            {
-                SqlTransferFormat.Csv => ReadCsvAsync(stream, targets, options, token),
-                SqlTransferFormat.Json => ReadRecordsAsync(new JsonObjectStream(MaxJsonRecordBytes, false).Read(stream, token), json!.Read, token),
-                _ => ReadRecordsAsync(Parquet.ReadAsync(stream, token), record => Project(record, targets), token),
-            };
+            await using var source = ReadStream(decoder ?? file, targets, options, json, token);
 
             while (await source.MoveNextAsync().ConfigureAwait(false))
             {
                 yield return source.Current;
             }
+        }
+    }
+
+    /// <summary>Streams a version-confirmed remote object into COPY FROM.</summary>
+    /// <param name="access">Host grant.</param>
+    /// <param name="location">Remote object URL.</param>
+    /// <param name="targets">Destination names in input order.</param>
+    /// <param name="columns">Destination declarations.</param>
+    /// <param name="options">Format settings.</param>
+    /// <param name="token">Read cancellation.</param>
+    /// <returns>Rows from the granted object.</returns>
+    internal static async IAsyncEnumerable<Row> ReadRemoteAsync(
+        ISqlRemoteFileAccess access,
+        string location,
+        string[] targets,
+        SqlColumn[] columns,
+        SqlTransferOptions options,
+        [EnumeratorCancellation] CancellationToken token)
+    {
+        var remote = await access.OpenAsync(location, token).ConfigureAwait(false);
+        await using var file = remote.OpenRead();
+        var path = SqlRemoteLocation.FormatHint(location);
+        await using var decoder = SqlTextCompression.Decode(file, path, SqlTextCompression.Resolve(path, options), options.MaxDecodedBytes);
+        var json = options.Format == SqlTransferFormat.Json ? new SqlCopyJsonInput(targets, columns) : null;
+        await using var source = ReadStream(decoder ?? file, targets, options, json, token);
+        while (await source.MoveNextAsync().ConfigureAwait(false))
+        {
+            yield return source.Current;
         }
     }
 
@@ -91,46 +113,18 @@ internal static partial class SqlTransferFiles
             throw new IOException("The COPY destination already exists. Use OVERWRITE true to replace it.");
         }
 
-        if (source.Rows is SqlDeferred pending)
-        {
-            source = await pending.ResolveAsync(token).ConfigureAwait(false);
-        }
-
-        ParquetField[] fields = [];
-        if (options.Format == SqlTransferFormat.Parquet)
-        {
-            (fields, var rows) = await SqlCopyParquet.BindAsync(source, token).ConfigureAwait(false);
-            source = source with { Rows = rows };
-        }
-
+        var (prepared, fields) = await PrepareWriteAsync(source, options, token).ConfigureAwait(false);
         var staged = Path.Combine(Path.GetDirectoryName(destination)!, $".{Guid.NewGuid():N}.tmp");
         try
         {
             long count;
             await using (var file = new FileStream(staged, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous))
             {
-                await using (var encoder = SqlTextCompression.Encode(file, destination, options))
-                {
-                    var stream = encoder ?? file;
-                    count = options.Format switch
-                    {
-                        SqlTransferFormat.Csv => await WriteCsvAsync(source, stream, options, token).ConfigureAwait(false),
-                        SqlTransferFormat.Json => await WriteJsonAsync(source, stream, options.Array, token).ConfigureAwait(false),
-                        _ => await Parquet.WriteFieldsAsync(source.Rows, fields, stream, options.Compression, false, false, token).ConfigureAwait(false),
-                    };
-                }
-
-                if (count == 0 && SqlTextCompression.EmptyGzip(options, destination))
-                {
-                    file.SetLength(0);
-                    await file.WriteAsync(ParquetGzip.Compress([]), token).ConfigureAwait(false);
-                }
-
-                await file.FlushAsync(token).ConfigureAwait(false);
+                count = await WriteContentAsync(prepared, fields, file, destination, options, token).ConfigureAwait(false);
             }
 
             token.ThrowIfCancellationRequested();
-            StorageBarrier.Platform.Publish(staged, destination, options.Overwrite);
+            StorageBarrier.Platform.Publish(staged, destination, options.Overwrite, token);
             return count;
         }
         finally
@@ -138,6 +132,122 @@ internal static partial class SqlTransferFiles
             File.Delete(staged);
         }
     }
+
+    /// <summary>Stages complete encoded output beneath the file grant, then publishes it remotely.</summary>
+    /// <param name="source">Bound query.</param>
+    /// <param name="files">Directory grant for private staging.</param>
+    /// <param name="access">Host remote grant.</param>
+    /// <param name="location">Remote object URL.</param>
+    /// <param name="options">Format settings.</param>
+    /// <param name="token">Write cancellation.</param>
+    /// <returns>Rows published.</returns>
+    /// <exception cref="InvalidDataException">The encoded output exceeds the remote limit.</exception>
+    internal static async ValueTask<long> WriteRemoteAsync(
+        SqlResult source,
+        SqlFileAccess files,
+        ISqlRemoteFileAccess access,
+        string location,
+        SqlTransferOptions options,
+        CancellationToken token)
+    {
+        var (prepared, fields) = await PrepareWriteAsync(source, options, token).ConfigureAwait(false);
+        var staged = files.ResolveLocal($".{Guid.NewGuid():N}.tmp");
+        await using var file = new FileStream(staged, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, BufferSize, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+        var count = await WriteContentAsync(prepared, fields, file, SqlRemoteLocation.FormatHint(location), options, token).ConfigureAwait(false);
+        if (file.Length > access.MaxPublicationBytes)
+        {
+            throw new InvalidDataException("The remote SQL output exceeds the configured byte limit.");
+        }
+
+        file.Position = 0;
+        await access.PublishAsync(location, file, file.Length, token).ConfigureAwait(false);
+        return count;
+    }
+
+    /// <summary>Gets the result and any declared Parquet field layout before opening the destination.</summary>
+    /// <param name="source">Bound result.</param>
+    /// <param name="options">Format settings.</param>
+    /// <param name="token">Preparation cancellation.</param>
+    /// <returns>The prepared result and Parquet fields, when applicable.</returns>
+    private static async ValueTask<(SqlResult Source, ParquetField[] Fields)> PrepareWriteAsync(
+        SqlResult source,
+        SqlTransferOptions options,
+        CancellationToken token)
+    {
+        if (source.Rows is SqlDeferred pending)
+        {
+            source = await pending.ResolveAsync(token).ConfigureAwait(false);
+        }
+
+        if (options.Format != SqlTransferFormat.Parquet)
+        {
+            return (source, []);
+        }
+
+        var (fields, rows) = await SqlCopyParquet.BindAsync(source, token).ConfigureAwait(false);
+        return (source with { Rows = rows }, fields);
+    }
+
+    /// <summary>Encodes the query's rows into an owned staging file.</summary>
+    /// <param name="source">Prepared result.</param>
+    /// <param name="fields">Declared Parquet layout.</param>
+    /// <param name="file">Staging handle.</param>
+    /// <param name="path">Format suffix hint.</param>
+    /// <param name="options">Format settings.</param>
+    /// <param name="token">Write cancellation.</param>
+    /// <returns>Rows written.</returns>
+    private static async ValueTask<long> WriteContentAsync(
+        SqlResult source,
+        ParquetField[] fields,
+        FileStream file,
+        string path,
+        SqlTransferOptions options,
+        CancellationToken token)
+    {
+        long count;
+        await using (var encoder = SqlTextCompression.Encode(file, path, options))
+        {
+            var stream = encoder ?? file;
+            count = options.Format switch
+            {
+                SqlTransferFormat.Csv => await WriteCsvAsync(source, stream, options, token).ConfigureAwait(false),
+                SqlTransferFormat.Json => await WriteJsonAsync(source, stream, options.Array, token).ConfigureAwait(false),
+                _ => await Parquet.WriteFieldsAsync(
+                    source.Rows,
+                    fields,
+                    stream,
+                    new ParquetWriteOptions { Compression = options.Compression, Encryption = options.WriteEncryption },
+                    token).ConfigureAwait(false),
+            };
+        }
+
+        if (count == 0 && SqlTextCompression.EmptyGzip(options, path))
+        {
+            file.SetLength(0);
+            await file.WriteAsync(ParquetGzip.Compress([]), token).ConfigureAwait(false);
+        }
+
+        await file.FlushAsync(token).ConfigureAwait(false);
+        return count;
+    }
+
+    /// <summary>Chooses the managed record decoder for the prepared stream.</summary>
+    /// <param name="stream">Local or remote input.</param>
+    /// <param name="targets">Destination names in input order.</param>
+    /// <param name="options">Format settings.</param>
+    /// <param name="json">JSON schema projection, when applicable.</param>
+    /// <param name="token">Read cancellation.</param>
+    /// <returns>The record cursor.</returns>
+    private static IAsyncEnumerator<Row> ReadStream(Stream stream, string[] targets, SqlTransferOptions options, SqlCopyJsonInput? json, CancellationToken token) =>
+        options.Format switch
+        {
+            SqlTransferFormat.Csv => ReadCsvAsync(stream, targets, options, token),
+            SqlTransferFormat.Json => ReadRecordsAsync(new JsonObjectStream(MaxJsonRecordBytes, false).Read(stream, token), json!.Read, token),
+            _ => ReadRecordsAsync(
+                options.ReadEncryption is { } encryption ? Parquet.ReadEncryptedAsync(stream, encryption, token) : Parquet.ReadAsync(stream, token),
+                record => Project(record, targets),
+                token),
+        };
 
     /// <summary>Reads CSV records, skipping an optional header.</summary>
     /// <param name="stream">Source bytes.</param>

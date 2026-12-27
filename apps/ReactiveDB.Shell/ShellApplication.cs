@@ -51,7 +51,7 @@ public static class ShellApplication
                 ? "ReactiveDB shell 1"
                 : "Usage: reactivedb [OPTIONS] [DATABASE|:memory:] [SQL]\n"
                 + "-help -version -readonly -init FILE -no-init -csv -json -header -noheader "
-                + "-separator TEXT -nullvalue TEXT -bail -allow-env NAME";
+                + "-separator TEXT -nullvalue TEXT -bail -allow-env NAME -diagnostics FILE";
             await diagnostics.WriteLineAsync(description.AsMemory(), cancellationToken).ConfigureAwait(false);
             return 0;
         }
@@ -72,9 +72,14 @@ public static class ShellApplication
             {
                 await session.ExecuteAsync(options.Sql, cancellationToken).ConfigureAwait(false);
             }
-            else
+            else if (options.Diagnostics is null)
             {
                 await session.ReadAsync(input, cancellationToken).ConfigureAwait(false);
+            }
+
+            if (options.Diagnostics is not null)
+            {
+                await session.WriteDiagnosticsAsync(options.Diagnostics, cancellationToken).ConfigureAwait(false);
             }
 
             exitCode = session.ExitCode;

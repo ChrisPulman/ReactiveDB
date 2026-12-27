@@ -22,3 +22,41 @@ The binary fixtures use the separate deterministic [GenerateBinary.cs](../../../
 The generator also writes `smoke.arrows` (1176 bytes, SHA-256 `2433583be2650fc6481e4f4151ca97af043cdcc8d5f6389c19b7793c9deb5980`): an `id` Int32, `label` Utf8, `flag` Bool, `ratio` DOUBLE and `scale` SINGLE stream with two rows, including negative zero, NaN, positive infinity and a null float. Its base64 text is embedded in `samples/Smoke/PortableChecks.cs` for the packaged Native AOT consumer.
 
 Apache Arrow is licensed under the Apache License, Version 2.0. The fixture bytes are generated data rather than copied Apache Arrow source.
+
+## Recursive dictionary fixtures
+
+`GenerateNestedDictionaries.py` generates these files using independent Apache
+PyArrow 23.0.0, downloaded as the CPython 3.12 Windows wheel from PyPI. PyArrow
+is Apache-2.0 licensed. Generated values are synthetic and contain no project
+information. The downloaded wheel and Python runtime were treated as untrusted
+tooling, used only for this local generation and independent readback. No
+ReactiveDB writer generated or modified these bytes.
+
+Each file contains dictionary children beneath struct, list and map columns,
+plus dictionaries whose struct/list/map values themselves contain dictionary
+children. Stream update fixtures contain two batches; the file fixture contains
+one batch because dictionary replacement is not permitted in IPC files. The
+delta fixture enables `emit_dictionary_deltas`; the replacement fixture uses
+the default replacement mode. Null indices, empty containers and null child
+values are included. The generator reads every output back using PyArrow.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `nested-dictionary-delta.arrows` | 6768 | `17cace18f14e14b23fceb16206302f70347902463204de339e7eca49a051c15e` |
+| `nested-dictionary-replacement.arrows` | 6816 | `6b318e4c883ab9d6c6333fed1714a5dfff6b355240bc1852cb40391acad58d3e` |
+| `nested-dictionary.arrow` | 5306 | `4c21aec1ebdacfbe219f94b7699ef726eedce884d69c4007330a770c7b9fb059` |
+| `nested-dictionary.arrows` | 3936 | `c3c6604aa6987cac728797cb56d7be571b410d1fade618a2ca6f0d7a38db2b9d` |
+
+`GenerateChildOnlyReplacement.py` independently writes a two-batch PyArrow
+23.0.0 stream whose parent dictionary values are lists containing a child
+string dictionary. It retains the child replacement message (id 1) and omits
+the second parent dictionary message (id 0), without modifying any retained
+message bytes. Independent PyArrow readback resolves the first batch to `red`
+when materialized before the update and the second batch to `gold`. PyArrow's
+earlier raw RecordBatch also reflects the replacement; the materialized first
+Python row remains `red`. The managed test checks materialized row stability.
+This fixture uses the same Apache-2.0 implementation and synthetic data policy.
+
+| File | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `nested-child-only-replacement.arrows` | 1176 | `e6190c76bf0e092d44423729213dd9bc5644143b7d87fb95f8f119f6f5df7f83` |

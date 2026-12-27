@@ -28,6 +28,9 @@ public static partial class Parquet
     /// <summary>Half precision logical union field.</summary>
     private const int SchemaHalf = 15;
 
+    /// <summary>Variant logical union field.</summary>
+    private const int SchemaVariant = 16;
+
     /// <summary>JSON converted type identifier.</summary>
     private const int SchemaConvertedJson = 19;
 
@@ -164,6 +167,7 @@ public static partial class Parquet
             SchemaBson => "BsonType()",
             SchemaUuid => "UUIDType()",
             SchemaHalf => "Float16Type()",
+            SchemaVariant => "VariantType()",
             SchemaFile => "FileType()",
             SchemaFiniteVector => $"FiniteVectorType(num_elements={ReadNumber(fields, 1)})",
             _ => throw new FormatException("Unsupported logical schema annotation.")

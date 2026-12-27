@@ -492,7 +492,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
                 return row?[key];
             }
 
-            var set = new SqlMembership(indexed);
+            var set = new SqlMembership(indexed, input.Origin?.Collations?[0] is { IsLocale: true } policy ? policy : null);
             await using var cursor = input.Rows.GetAsyncEnumerator(token);
             while (await cursor.MoveNextAsync().ConfigureAwait(false))
             {

@@ -23,13 +23,16 @@ To issue a task, send the node: "Read `docs/readiness-audit/NodeTasks.md`. Follo
 
 ## Status
 
-Complete: S1, T1, V1 and X1 in [#788](https://github.com/ChrisPulman/ReactiveDB/pull/788). S2, S3, S9, X2 and X3 in [#790](https://github.com/ChrisPulman/ReactiveDB/pull/790). S4, S5, S8, T2, V2 and X4 in [#792](https://github.com/ChrisPulman/ReactiveDB/pull/792). S6, T3, T4, V4, X5 and X6 in [#793](https://github.com/ChrisPulman/ReactiveDB/pull/793). S7, S11, T5, V5, X7 and X8 in the pull request that follows it, together with parts of three tasks:
+[PR #809](https://github.com/ChrisPulman/ReactiveDB/pull/809) implements S1–S13, T1–T5, V1–V8 and X1–X14. [Engine qualification](EngineQualification.md) records 26,717 passing library tests per target, exact coverage, compiled examples and 22 passing performance cases. [R1](EngineQualification.md#r1-evidence-check) mapped 266 criteria. Three reproduced defects and the [remaining gaps](../ProductionReadiness.md#open-readiness-checklist) prevent sign-off.
 
-- S10: the shell, the bounded log, the resource functions and stable table identifiers are complete. The operational drills (OPS-12) moved to S12.
-- V3: inner and left joins on one integer key are complete. V7 covers the other joins.
-- V6: recursion without `USING KEY` is complete. Keyed state moved to V8.
+**F1 [#342](https://github.com/ChrisPulman/ReactiveDB/issues/342)** remains open. On one merged revision complete the following checks.
 
-D1 and D3 follow the proposals below. The maintainer confirmed D2 and D4 on 26 December 2026.
+1. Review R01–R24 again, including M8, M9 and engine review fixes. Resolve the documented evidence gaps and release defects.
+2. Verify a clean Release build, tests, exact coverage, examples, packages, Native AOT consumers, upgrades and crash recovery. Include the Linux full-volume drill and portable reopen checks.
+3. Confirm all 12 CI lanes, currently running. Record the artifacts and performance comparison. Publish support, compatibility, D2, D4 and spill costs.
+4. Remove each verified blocker in a reviewed change before closing #331, #332, #335 and #336. Close #342 last.
+
+The task tables below record the original starting points and acceptance criteria. They are historical.
 
 ## Order
 
@@ -112,8 +115,8 @@ X9 to X14 are in scope. Only the Arrow C stream is optional. F1 is last.
 
 | ID | Work | After | Accepted when |
 | --- | --- | --- | --- |
-| R1 | Reconcile all inventories and the audits with the evidence. `R09-R16.md` still lists completed work as gaps. | All S, T, V and X1 to X8 | No criterion is without a passing test or an approved limit. |
-| F1 | Complete #342: review R01 to R24 again on the merged code, including clean checkout, packages, upgrade, crash drills and all 12 CI lanes. | R1 and X9 to X14 | All gates pass on one revision. Known limits are published. Then close #331, #332, #335, #336 and #342. |
+| R1 | Reconcile all inventories and the audits with the evidence. Record any unproved behavior. | All S, T, V and X tasks | No criterion is without a passing test or an approved limit. |
+| F1 | Complete #342: review R01 to R24 again on the merged code, including clean checkout, packages, upgrade, crash drills and all 12 CI lanes. | R1 | All gates pass on one revision. Known limits are published. Then close #331, #332, #335, #336 and #342. |
 
 ## Maintainer decisions
 

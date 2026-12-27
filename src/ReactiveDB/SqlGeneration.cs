@@ -39,7 +39,7 @@ internal static class SqlGeneration
 
             if (state[position] == 1)
             {
-                throw new FormatException($"Generated column dependency cycle at '{column.Name}'.");
+                throw new FormatException($"Generated column dependency cycle at '{SqlQuotedNames.Decode(column.Name)}'.");
             }
 
             state[position] = 1;
@@ -94,7 +94,7 @@ internal static class SqlGeneration
         if (column.Inferred)
         {
             var declaration = SqlProjectionReader<SqlRecord>.ResultType(read.Target) ?? SqlCastReader<SqlRecord>.TypeOf(read.Target);
-            column.Infer(declaration ?? throw new FormatException($"Cannot infer generated column '{column.Name}'. Declare its type explicitly."));
+            column.Infer(declaration ?? throw new FormatException($"Cannot infer generated column '{SqlQuotedNames.Decode(column.Name)}'. Declare its type explicitly."));
         }
 
         return read;

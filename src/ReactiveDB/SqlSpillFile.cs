@@ -71,6 +71,9 @@ internal sealed class SqlSpillFile : IDisposable
     /// <summary>Gets the owned path, for diagnostics.</summary>
     internal string Path { get; }
 
+    /// <summary>Gets the offset at which the next block starts.</summary>
+    internal long Length => _reservedBytes;
+
     /// <summary>Closes the handle, removes the file and returns its quota exactly once.</summary>
     public void Dispose()
     {

@@ -80,6 +80,8 @@ internal static class CatalogQuery
     /// <exception cref="ArgumentException">A shared key is unavailable.</exception>
     internal static SqlResult BindJoin(Match statement, SqlResult left, SqlResult right, CancellationToken cancellationToken, SqlSubqueries? queries = null)
     {
+        left = SqlQuotedNames.Name(left, statement.Value, cancellationToken);
+        right = SqlQuotedNames.Name(right, statement.Value, cancellationToken);
         var (pairs, schema) = Stage(statement, left.Rows, (left.Names, left.Origin?.Collations, left.Origin), right, null, queries, cancellationToken);
         return SqlJoinNullability.Bind(SqlExtensions.Bind(pairs, statement, schema.Columns, cancellationToken, schema.Visible, queries), statement, schema, left, right);
     }
@@ -143,7 +145,7 @@ internal static class CatalogQuery
         var test = Predicate(statement, condition, schema, queries);
         var keys = JoinKeys(schema, shared, condition);
         var batch = SqlIntegerJoin.TryBind(left, right, (labels, leftTypes, leftPolicies), rightTypes, keys, (kind, shared), token);
-        return (batch ?? RowJoin(left, right.Rows, schema, (keys, kind, shared, test), token), schema);
+        return (batch ?? GeneralJoin(left, right, schema, (keys, kind, shared, test), token), schema);
     }
 
     /// <summary>Binds one query operand against the captured catalog.</summary>
@@ -165,24 +167,39 @@ internal static class CatalogQuery
         return BindJoin(statement, left.Query(allColumns, catalog, cancellationToken), right.Query(allColumns, catalog, cancellationToken), cancellationToken);
     }
 
-    /// <summary>Builds the row plan for a join outside the partitioned batch path.</summary>
+    /// <summary>Builds the plan for a join outside the partitioned batch path.</summary>
     /// <param name="left">Probe input.</param>
     /// <param name="right">Build input.</param>
     /// <param name="schema">Bound join schema.</param>
     /// <param name="binding">Join keys, kind, shared names and residual predicate.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Matching and preserved rows.</returns>
-    private static IAsyncEnumerable<Pair> RowJoin(
+    private static IAsyncEnumerable<Pair> GeneralJoin(
         IAsyncEnumerable<object> left,
-        IAsyncEnumerable<Row> right,
+        SqlResult right,
         SqlJoinSchema schema,
         ((string Left, string Right, bool NullSafe)? Keys, string Kind, string[] Shared, SqlJoinTest Test) binding,
         CancellationToken token)
     {
-        SqlExplain.Field("join", "row");
-        return binding.Keys is { } names
-            ? KeyJoin(left, right, names, schema.Comparer(binding.Shared, names), binding.Kind, token)
-            : SqlPredicateJoin.Execute(left, right, binding.Test, binding.Kind, token);
+        var (keys, kind, shared, test) = binding;
+        var columns = SqlPackedJoin.Enabled ? SqlPackedJoin.Columns(right) : null;
+        if (keys is not { } names)
+        {
+            SqlExplain.Field("join", columns is null ? "row" : "packed predicate join");
+            return columns is null
+                ? Predicate(right.Rows)
+                : SqlPackedJoin.Execute(right.Rows, columns, Predicate, resources => new SqlPackedPredicateJoin(resources, left, columns, test, kind), token);
+        }
+
+        SqlExplain.Field("join", columns is null ? "row" : "packed key join");
+        var comparer = schema.Comparer(shared, names);
+        return columns is null
+            ? Equal(right.Rows)
+            : SqlPackedJoin.Execute(right.Rows, columns, Equal, resources => new SqlPackedKeyJoin(resources, left, columns, (names.Left, names.Right, shared, comparer), kind), token);
+
+        IAsyncEnumerable<Pair> Predicate(IAsyncEnumerable<Row> rows) => SqlPredicateJoin.Execute(left, rows, test, kind, token);
+
+        IAsyncEnumerable<Pair> Equal(IAsyncEnumerable<Row> rows) => KeyJoin(left, rows, names, comparer, kind, token);
     }
 
     /// <summary>Joins using one or more equality keys.</summary>

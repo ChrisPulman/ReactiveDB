@@ -22,8 +22,16 @@ public static partial class ArrowIpc
     /// <param name="buffers">Buffer offset and length pairs.</param>
     /// <param name="nodes">Node length and null count pairs.</param>
     /// <param name="node">Next node ordinal.</param>
+    /// <param name="dictionaries">Optional dictionary encoders.</param>
     /// <exception cref="InvalidDataException">The entries exceed the batch limit.</exception>
-    private static void WriteMap(ReadOnlySpan<object?> values, ArrowChildLayout layout, MemoryStream body, List<long> buffers, long[] nodes, ref int node)
+    private static void WriteMap(
+        ReadOnlySpan<object?> values,
+        ArrowChildLayout layout,
+        MemoryStream body,
+        List<long> buffers,
+        long[] nodes,
+        ref int node,
+        Dictionary<long, DictionaryColumn>? dictionaries = null)
     {
         var count = 0L;
         foreach (var value in values)
@@ -60,7 +68,7 @@ public static partial class ArrowIpc
         nodes[(ordinal * PairWords) + 1] = 0;
         _ = ReserveBuffer(body, buffers, 0);
         var children = layout.Children[0].Nested!.Children;
-        WriteNestedChild(keys, children[MapKeyColumn], body, buffers, nodes, ref node);
-        WriteNestedChild(items, children[MapValueColumn], body, buffers, nodes, ref node);
+        WriteNestedChild(keys, children[MapKeyColumn], body, buffers, nodes, ref node, dictionaries);
+        WriteNestedChild(items, children[MapValueColumn], body, buffers, nodes, ref node, dictionaries);
     }
 }

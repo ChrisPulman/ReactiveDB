@@ -359,18 +359,18 @@ internal static class CapacitySoakRun
         return new(managed, process.WorkingSet64, handles, length, before.Bytes, before.Count, after.Bytes, total);
     }
 
-    /// <summary>Reads open Windows handles or Linux file descriptors.</summary>
+    /// <summary>Reads open Windows handles, or Linux and macOS file descriptors.</summary>
     /// <param name="process">Current process.</param>
     /// <returns>Number of handles or file descriptors.</returns>
     private static int HandleCount(Process process)
     {
-        if (!OperatingSystem.IsLinux())
+        if (OperatingSystem.IsWindows())
         {
             return process.HandleCount;
         }
 
         var count = 0;
-        foreach (var entry in Directory.EnumerateFileSystemEntries("/proc/self/fd"))
+        foreach (var entry in Directory.EnumerateFileSystemEntries(OperatingSystem.IsMacOS() ? "/dev/fd" : "/proc/self/fd"))
         {
             count++;
         }

@@ -71,6 +71,25 @@ public sealed class ArrowDictionaryComparerTests
         await Assert.That(comparer.Equals(value, "AQID")).IsFalse();
     }
 
+    /// <summary>Nested values hash consistently with null elements and stay distinct from scalar values.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task ComparesNestedValuesAndHashesNullElements()
+    {
+        const string firstField = "a";
+        const string secondField = "b";
+        var comparer = ArrowDictionaryComparer.Instance;
+        object?[] items = [null, StringValue];
+        var fields = new Dictionary<string, object?> { [firstField] = null, [secondField] = StringValue };
+        KeyValuePair<object, object?>[] entries = [new(firstField, null), new(secondField, StringValue)];
+        await AssertEqualAndHash(items, items.Clone());
+        await AssertEqualAndHash(fields, new Dictionary<string, object?> { [secondField] = StringValue, [firstField] = null });
+        await AssertEqualAndHash(entries, new KeyValuePair<object, object?>[] { new(firstField, null), new(secondField, StringValue) });
+        await Assert.That(comparer.Equals(items, StringValue)).IsFalse();
+        await Assert.That(comparer.Equals(fields, StringValue)).IsFalse();
+        await Assert.That(comparer.Equals(entries, StringValue)).IsFalse();
+    }
+
     /// <summary>Half-precision zero signs and NaN payloads remain distinct.</summary>
     /// <returns>Assertion completion.</returns>
     [Test]

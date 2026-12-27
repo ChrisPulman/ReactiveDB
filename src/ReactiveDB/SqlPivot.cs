@@ -77,7 +77,7 @@ internal sealed class SqlPivot
         {
             if (!columns.TryGetValue(_groups[i], out var read))
             {
-                throw new ArgumentException($"Unknown grouping column '{_groups[i]}'.", nameof(syntax));
+                throw new ArgumentException($"Unknown grouping column '{SqlQuotedNames.Decode(_groups[i])}'.", nameof(syntax));
             }
 
             _groupTypes[i] = SqlTypeInspection.Declaration(read);
@@ -140,12 +140,12 @@ internal sealed class SqlPivot
     {
         if (_axes.Length == 0)
         {
-            return alias.Success ? SqlIdentifier.Decode(alias.Groups["output"].Value) : call;
+            return alias.Success ? SqlQuotedNames.Decode(SqlIdentifier.Decode(alias.Groups["output"].Value)) : call;
         }
 
         if (alias.Success)
         {
-            return $"_{SqlIdentifier.Decode(alias.Groups["output"].Value)}";
+            return $"_{SqlQuotedNames.Decode(SqlIdentifier.Decode(alias.Groups["output"].Value))}";
         }
 
         return _empty.Length == 1 ? string.Empty : $"_{call.ToLowerInvariant()}";

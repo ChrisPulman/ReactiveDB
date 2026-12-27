@@ -11,7 +11,7 @@ namespace ReactiveDB;
 internal static class SqlTaggedType
 {
     /// <summary>Recognizes a named tuple or union column.</summary>
-    private static readonly Regex Prefix = new(@"\A\w+\s+(?<type>TUPLE|UNION)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+    private static readonly Regex Prefix = new(@"\A\w+\s+(?<type>TUPLE|UNION)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Extracts tagged composite types while preserving column suffixes.</summary>
     /// <param name="text">Column declaration to normalize.</param>

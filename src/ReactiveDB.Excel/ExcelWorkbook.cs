@@ -671,7 +671,8 @@ public static partial class ExcelWorkbook
         var text = new StringBuilder();
         foreach (var descendant in element.Descendants())
         {
-            if (descendant.Name.LocalName == "t")
+            // Phonetic guides repeat the reading of the visible text.
+            if (descendant.Name.LocalName == "t" && descendant.Parent!.Name.LocalName != "rPh")
             {
                 _ = text.Append(descendant.Value);
             }

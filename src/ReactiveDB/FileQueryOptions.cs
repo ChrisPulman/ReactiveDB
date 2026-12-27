@@ -6,7 +6,7 @@ namespace ReactiveDB;
 
 /// <summary>Bounds whole-file materialization by SQL file table functions.</summary>
 [System.Diagnostics.DebuggerDisplay("Maximum whole-file bytes: {MaxWholeFileBytes}")]
-public sealed class FileQueryOptions
+public sealed partial class FileQueryOptions
 {
     /// <summary>Default whole-file byte limit of sixteen mebibytes.</summary>
     private const int DefaultMaximumBytes = 16 * 1024 * 1024;

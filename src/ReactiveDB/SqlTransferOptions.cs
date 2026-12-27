@@ -12,10 +12,10 @@ namespace ReactiveDB;
 internal sealed class SqlTransferOptions
 {
     /// <summary>Options accepted by COPY TO.</summary>
-    internal const string CopyTo = "FORMAT HEADER DELIMITER QUOTE ESCAPE NULL ARRAY COMPRESSION OVERWRITE APPEND PARTITION_BY";
+    internal const string CopyTo = "FORMAT HEADER DELIMITER QUOTE ESCAPE NULL ARRAY COMPRESSION OVERWRITE APPEND PARTITION_BY ENCRYPTION_CONFIG";
 
     /// <summary>Options accepted by COPY FROM.</summary>
-    internal const string CopyFrom = "FORMAT HEADER DELIMITER QUOTE ESCAPE NULL";
+    internal const string CopyFrom = "FORMAT HEADER DELIMITER QUOTE ESCAPE NULL ENCRYPTION_CONFIG";
 
     /// <summary>Options accepted by EXPORT DATABASE.</summary>
     internal const string Export = "FORMAT";
@@ -78,6 +78,15 @@ internal sealed class SqlTransferOptions
 
     /// <summary>Gets the Parquet page codec.</summary>
     internal ParquetCompression Compression { get; private init; }
+
+    /// <summary>Gets the opaque host profile name.</summary>
+    internal string? EncryptionConfig { get; private init; }
+
+    /// <summary>Gets the resolved input capability.</summary>
+    internal ParquetEncryptionReadOptions? ReadEncryption { get; private set; }
+
+    /// <summary>Gets the resolved output capability.</summary>
+    internal ParquetEncryptionWriteOptions? WriteEncryption { get; private set; }
 
     /// <summary>Gets a value indicating whether an existing destination is replaced.</summary>
     internal bool Overwrite { get; private init; }
@@ -164,6 +173,21 @@ internal sealed class SqlTransferOptions
         _ => throw new FormatException("Unsupported FORMAT. Supported formats: csv, json, parquet."),
     };
 
+    /// <summary>Captures the encryption capability before file access or query consumption.</summary>
+    /// <param name="session">Owning database session.</param>
+    /// <param name="input">Whether COPY reads an input.</param>
+    internal void BindEncryption(SqlSession session, bool input)
+    {
+        if (input)
+        {
+            ReadEncryption = session.ParquetReadEncryption(EncryptionConfig);
+        }
+        else
+        {
+            WriteEncryption = session.ParquetWriteEncryption(EncryptionConfig);
+        }
+    }
+
     /// <summary>Validates remaining options for the selected format.</summary>
     /// <param name="values">Options after removing FORMAT.</param>
     /// <param name="format">Selected data format.</param>
@@ -171,6 +195,7 @@ internal sealed class SqlTransferOptions
     /// <exception cref="FormatException">The selected options conflict.</exception>
     private static SqlTransferOptions Create(Dictionary<string, string> values, SqlTransferFormat format)
     {
+        var encryption = EncryptionProfile(values, format);
         var append = values.Remove("APPEND", out var appendText) && Boolean(appendText);
         var overwrite = values.Remove("OVERWRITE", out var overwriteText) && Boolean(overwriteText);
         if (append && overwrite)
@@ -181,6 +206,7 @@ internal sealed class SqlTransferOptions
         return new()
         {
             Format = format,
+            EncryptionConfig = encryption,
             Header = Flag(values, "HEADER", SqlTransferFormat.Csv, format, true),
             Csv = CreateCsv(values, format),
             Array = Flag(values, "ARRAY", SqlTransferFormat.Json, format, false),
@@ -191,6 +217,22 @@ internal sealed class SqlTransferOptions
             Append = append,
             PartitionBy = values.Remove(PartitionKey, out var partition) ? Partitions(partition) : [],
         };
+    }
+
+    /// <summary>Restricts named host encryption profiles to the Parquet format.</summary>
+    /// <param name="values">Parsed settings.</param>
+    /// <param name="format">Selected format.</param>
+    /// <returns>The opaque profile name, or null.</returns>
+    /// <exception cref="FormatException">Encryption was requested for another format.</exception>
+    private static string? EncryptionProfile(Dictionary<string, string> values, SqlTransferFormat format)
+    {
+        var name = values.GetValueOrDefault("ENCRYPTION_CONFIG");
+        if (name is not null && format != SqlTransferFormat.Parquet)
+        {
+            throw new FormatException("ENCRYPTION_CONFIG applies only to Parquet transfers.");
+        }
+
+        return name;
     }
 
     /// <summary>Validates and decodes partition identifiers.</summary>
@@ -222,7 +264,7 @@ internal sealed class SqlTransferOptions
             name = name.StartsWith('"') ? name[1..^1].Replace("\"\"", "\"", StringComparison.Ordinal) : name;
             if (!seen.Add(name))
             {
-                throw new FormatException($"Partition column '{name}' is repeated.");
+                throw new FormatException($"Partition column '{SqlQuotedNames.Decode(name)}' is repeated.");
             }
 
             names[index] = name;

@@ -115,7 +115,7 @@ public sealed partial class HttpObject
     /// <exception cref="InvalidDataException">Version or length mismatch.</exception>
     internal static async Task<HttpObject> OpenVersionAsync(HttpClient client, Uri dataAddress, long length, EntityTagHeaderValue tag, CancellationToken cancellationToken)
     {
-        ValidateAddress(dataAddress);
+        _ = ValidateAddress(dataAddress);
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -151,9 +151,9 @@ public sealed partial class HttpObject
     private static void ValidateTargets(HttpClient client, Uri dataAddress, Uri manifestAddress)
     {
         ArgumentNullException.ThrowIfNull(client);
-        ValidateAddress(dataAddress);
-        ValidateAddress(manifestAddress);
-        if (dataAddress.GetLeftPart(UriPartial.Path) == manifestAddress.GetLeftPart(UriPartial.Path))
+        var data = ValidateAddress(dataAddress);
+        var manifest = ValidateAddress(manifestAddress);
+        if (data.GetLeftPart(UriPartial.Path) == manifest.GetLeftPart(UriPartial.Path))
         {
             throw new ArgumentException("Use distinct data and manifest paths.", nameof(manifestAddress));
         }

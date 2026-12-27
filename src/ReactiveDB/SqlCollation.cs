@@ -10,6 +10,12 @@ namespace ReactiveDB;
 /// <summary>Immutable native text collation and matching equality/hash policy.</summary>
 internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string>, IEqualityComparer<object?>
 {
+    /// <summary>Pinned data and algorithm version of locale collations. Changing it invalidates persisted orderings.</summary>
+    internal const string LocaleDataVersion = "cldr-46";
+
+    /// <summary>Version of the collations that do not use locale data.</summary>
+    internal const string BuiltInVersion = "1";
+
     /// <summary>Maximum UTF16 code units encoded in one hash block.</summary>
     private const int HashBlockLength = 64;
 
@@ -28,6 +34,9 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
     /// <summary>The optional normalization transform.</summary>
     private readonly string _transform;
 
+    /// <summary>Locale rules, or null for the built-in policies.</summary>
+    private readonly SqlLocaleCollation? _locale;
+
     /// <summary>Initializes a new instance of the <see cref="SqlCollation"/> class.</summary>
     /// <param name="foldCase">Whether case is folded.</param>
     /// <param name="transform">Normalization transform.</param>
@@ -40,11 +49,41 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
         Name = transform.Length == 0 ? simple : combined;
     }
 
+    /// <summary>Initializes a new instance of the <see cref="SqlCollation"/> class.</summary>
+    /// <param name="locale">Locale rules.</param>
+    private SqlCollation(SqlLocaleCollation locale)
+    {
+        _transform = string.Empty;
+        _locale = locale;
+        Name = locale.Name;
+    }
+
     /// <summary>Gets the binary UTF8 collation.</summary>
     internal static SqlCollation Binary { get; } = new(false, string.Empty);
 
+    /// <summary>Gets a value indicating whether locale rules define this collation.</summary>
+    internal bool IsLocale => _locale is not null;
+
     /// <summary>Gets the canonical case insensitive descriptor identity.</summary>
     internal string Name { get; }
+
+    /// <summary>Gets the pinned data version that defines the order.</summary>
+    internal string DataVersion => IsLocale ? LocaleDataVersion : BuiltInVersion;
+
+    /// <summary>Gets the persistent identity: locale, strength, normalization, case behavior and data version.</summary>
+    internal string Identity
+    {
+        get
+        {
+            if (_locale is not null)
+            {
+                return $"{_locale.Description};data={LocaleDataVersion}";
+            }
+
+            var normalization = _transform.Length == 0 ? "none" : _transform;
+            return $"locale=none;strength=binary;normalization={normalization};case={(_case ? "ignored" : "binary")};data={BuiltInVersion}";
+        }
+    }
 
     /// <inheritdoc/>
     public int Compare(string? x, string? y)
@@ -57,6 +96,11 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
         if (y is null)
         {
             return 1;
+        }
+
+        if (_locale is not null)
+        {
+            return _locale.Compare(x, y);
         }
 
         var left = Key(x).AsSpan();
@@ -90,6 +134,11 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
     public int GetHashCode(string obj)
     {
         ArgumentNullException.ThrowIfNull(obj);
+        if (_locale is not null)
+        {
+            return _locale.GetHashCode(obj);
+        }
+
         HashCode hash = default;
         var key = Key(obj).AsSpan();
         Span<byte> buffer = stackalloc byte[(HashBlockLength * MaximumBytesPerCharacter) + HashWordLength - 1];
@@ -133,6 +182,11 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         var parts = name.ToLowerInvariant().Split('.');
+        if (SqlLocaleCollation.Find(parts) is { } locale)
+        {
+            return new(locale);
+        }
+
         var foldCase = false;
         var transform = string.Empty;
         foreach (var part in parts)
@@ -178,9 +232,14 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
 
     /// <summary>Encodes a binary-comparable key whose byte order matches <see cref="Compare(string?, string?)"/>.</summary>
     /// <param name="value">Input text.</param>
-    /// <returns>Contract version byte followed by the UTF-8 comparison key.</returns>
+    /// <returns>Contract version byte followed by the UTF-8 comparison key or the locale weights.</returns>
     internal byte[] SortKey(string value)
     {
+        if (_locale is not null)
+        {
+            return _locale.SortKey(value);
+        }
+
         var key = Key(value);
         var bytes = new byte[Encoding.UTF8.GetByteCount(key) + 1];
         bytes[0] = SortKeyVersion;

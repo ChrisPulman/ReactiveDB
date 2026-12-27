@@ -37,6 +37,8 @@ if (!await Smoke.SqliteDiagnosticChecks.VerifyAsync().ConfigureAwait(false))
 
 await Smoke.ParquetScanChecks.VerifyAsync().ConfigureAwait(false);
 
+await Smoke.ParquetEncryptionChecks.VerifyAsync().ConfigureAwait(false);
+
 var table = new Table<int, int>(static value => value);
 
 var input = new Table<int, int>(static value => value);
@@ -67,6 +69,8 @@ if (!await Smoke.SpatialChecks.VerifyAsync().ConfigureAwait(false))
 }
 
 await Smoke.GeometryStorageChecks.VerifyAsync().ConfigureAwait(false);
+
+await Smoke.IndexMethodChecks.VerifyAsync().ConfigureAwait(false);
 
 if (!await Smoke.SqlCatalogChecks.VerifyAsync().ConfigureAwait(false))
 {

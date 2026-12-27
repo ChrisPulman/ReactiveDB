@@ -14,7 +14,7 @@ namespace ReactiveDB;
 internal sealed class SqlStructType(SqlColumn[] columns, bool align) : ISqlStruct
 {
     /// <summary>Recognizes the start of a named composite field.</summary>
-    private static readonly Regex Prefix = new(@"\A\w+\s+(?<type>STRUCT)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+    private static readonly Regex Prefix = new(@"\A\w+\s+(?<type>STRUCT)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Extracts a structure from a named declaration while retaining outer constraints.</summary>
     /// <param name="text">Declaration to normalize for the scalar grammar.</param>

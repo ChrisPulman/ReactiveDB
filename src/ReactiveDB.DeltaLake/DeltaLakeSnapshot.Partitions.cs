@@ -17,7 +17,7 @@ public sealed partial class DeltaLakeSnapshot
     public IReadOnlyDictionary<string, object?> GetPartitionValues(string path)
     {
         ArgumentNullException.ThrowIfNull(path);
-        return ReadOnlyValues(_partitions[path]);
+        return ReadOnlyValues(_paths[path].Partitions);
     }
 
     /// <summary>Reads only files accepted by a predicate over their typed partition values.</summary>
@@ -32,7 +32,37 @@ public sealed partial class DeltaLakeSnapshot
     {
         ArgumentNullException.ThrowIfNull(resolver);
         ArgumentNullException.ThrowIfNull(predicate);
-        return ReadCoreAsync(resolver, predicate, cancellationToken);
+        return ReadCoreAsync(resolver, predicate, null, cancellationToken);
+    }
+
+    /// <summary>Retains partition strings independently of the transient action document.</summary>
+    /// <param name="file">Add action.</param>
+    /// <returns>Raw partition values, or null when empty.</returns>
+    /// <exception cref="FormatException">Malformed map.</exception>
+    internal static Dictionary<string, object?>? ReadPartitions(JsonElement file)
+    {
+        if (!file.TryGetProperty("partitionValues", out var values) || values.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (values.ValueKind != JsonValueKind.Object)
+        {
+            throw new FormatException("Delta partition values must be an object.");
+        }
+
+        Dictionary<string, object?>? result = null;
+        foreach (var property in values.EnumerateObject())
+        {
+            result ??= [];
+            if (property.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null)
+                || !result.TryAdd(property.Name, property.Value.GetString()))
+            {
+                throw new FormatException("Invalid or repeated Delta partition value.");
+            }
+        }
+
+        return result;
     }
 
     /// <summary>Exposes read-only partition values with isolated binary buffers.</summary>
@@ -60,67 +90,31 @@ public sealed partial class DeltaLakeSnapshot
         return (copy ?? values).AsReadOnly();
     }
 
-    /// <summary>Retains partition strings independently of the transient action document.</summary>
-    /// <param name="file">Add action.</param>
-    /// <returns>Raw partition values, or null when empty.</returns>
-    /// <exception cref="FormatException">Malformed map.</exception>
-    private static Dictionary<string, object?>? ReadPartitions(JsonElement file)
-    {
-        if (!file.TryGetProperty("partitionValues", out var values))
-        {
-            return null;
-        }
-
-        if (values.ValueKind != JsonValueKind.Object)
-        {
-            throw new FormatException("Delta partition values must be an object.");
-        }
-
-        Dictionary<string, object?>? result = null;
-        foreach (var property in values.EnumerateObject())
-        {
-            result ??= [];
-            if (property.Value.ValueKind is not (JsonValueKind.String or JsonValueKind.Null)
-                || !result.TryAdd(property.Name, property.Value.GetString()))
-            {
-                throw new FormatException("Invalid or repeated Delta partition value.");
-            }
-        }
-
-        return result;
-    }
-
     /// <summary>Uses the final snapshot schema even if a file action precedes its metadata.</summary>
-    /// <param name="active">Surviving file actions.</param>
-    /// <param name="schema">Final partition schema.</param>
+    /// <param name="files">Surviving file actions, whose partition values are replaced by typed logical values.</param>
+    /// <param name="metadata">Final table schema.</param>
     /// <param name="token">Cancellation signal.</param>
-    private static void BindPartitions(
-        Dictionary<string, Dictionary<string, object?>?> active,
-        Dictionary<string, string> schema,
-        CancellationToken token)
+    private static void BindPartitions(DeltaFile[] files, DeltaTableMetadata metadata, CancellationToken token)
     {
-        foreach (var file in active)
+        for (var index = 0; index < files.Length; index++)
         {
             token.ThrowIfCancellationRequested();
-            BindFile(file.Value, schema);
+            files[index].Bind(BindFile(files[index].Partitions, metadata));
         }
     }
 
-    /// <summary>Converts one active file's partition values in place before publication.</summary>
-    /// <param name="values">Raw values.</param>
-    /// <param name="schema">Column types.</param>
+    /// <summary>Converts one active file's partition values before publication.</summary>
+    /// <param name="values">Raw values by physical name.</param>
+    /// <param name="metadata">Final table schema.</param>
+    /// <returns>Typed values by logical name, or null for an unpartitioned table.</returns>
     /// <exception cref="FormatException">The file does not match the declared partitions.</exception>
     /// <exception cref="NotSupportedException">Values have no partition schema.</exception>
-    private static void BindFile(Dictionary<string, object?>? values, Dictionary<string, string> schema)
+    private static Dictionary<string, object?>? BindFile(Dictionary<string, object?>? values, DeltaTableMetadata metadata)
     {
+        var schema = metadata.Partitions;
         if (schema.Count == 0)
         {
-            if (values is not null)
-            {
-                throw new NotSupportedException("Delta partition values require partition metadata.");
-            }
-
-            return;
+            return values is null ? null : throw new NotSupportedException("Delta partition values require partition metadata.");
         }
 
         if (values is null || values.Count != schema.Count)
@@ -128,15 +122,18 @@ public sealed partial class DeltaLakeSnapshot
             throw new FormatException("Incorrect number of Delta partition values.");
         }
 
+        var result = new Dictionary<string, object?>(schema.Count, StringComparer.Ordinal);
         foreach (var column in schema)
         {
-            if (!values.TryGetValue(column.Key, out var raw))
+            if (!values.TryGetValue(metadata.Mapping?.PartitionName(column.Key) ?? column.Key, out var raw))
             {
                 throw new FormatException("Missing declared Delta partition value.");
             }
 
-            values[column.Key] = DeltaPartitionValue.Parse(column.Value, (string?)raw);
+            result.Add(column.Key, DeltaPartitionValue.Parse(column.Value, (string?)raw));
         }
+
+        return result;
     }
 
     /// <summary>Checks the physical schema once per file before extending any rows.</summary>

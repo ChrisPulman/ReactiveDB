@@ -2,11 +2,12 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 
 namespace ReactiveDB;
 
-/// <summary>Roots the built-in spatial implementation in an independent database scope.</summary>
+/// <summary>Roots the built-in spatial and locale capabilities in an independent database scope.</summary>
 internal static class DatabaseExtensionFactory
 {
     /// <summary>Current statically compiled engine and extension contract.</summary>
@@ -62,7 +63,15 @@ internal static class DatabaseExtensionFactory
                 "ST_DWithin_Spheroid(geometry,geometry,double,varchar)",
             ],
             ([], [], ["spatial"]),
-            static _ => new())]);
+            static _ => new()),
+        new(
+            "icu",
+            Contract,
+            (Contract, Contract),
+            [],
+            [],
+            ([], [], ["icu"]),
+            static _ => new(false, ImmutableDictionary.Create<string, BoundScalarFunction>(StringComparer.OrdinalIgnoreCase)))]);
 
     /// <summary>Creates one lifecycle without activating its services.</summary>
     /// <returns>A fresh database extension scope.</returns>

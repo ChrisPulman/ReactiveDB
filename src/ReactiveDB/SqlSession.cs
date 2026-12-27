@@ -90,8 +90,13 @@ internal sealed partial class SqlSession(SqlConnectionRandom owner)
             throw new KeyNotFoundException($"Unknown catalog '{parts[0]}'.");
         }
 
-        var schema = parts[^1];
-        return definitions.HasSchema(schema) ? schema : throw new KeyNotFoundException($"Unknown schema '{schema}'.");
+        var schema = SqlQuotedNames.Encode(parts[^1]);
+        if (!definitions.HasSchema(schema) && SqlQuotedNames.Respell(schema) is { } other)
+        {
+            schema = other;
+        }
+
+        return definitions.HasSchema(schema) ? schema : throw new KeyNotFoundException($"Unknown schema '{parts[^1]}'.");
     }
 
     /// <summary>Splits text at delimiters outside double-quoted identifiers.</summary>

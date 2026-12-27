@@ -42,7 +42,7 @@ internal sealed class SqlReturning<T>
 
         SqlClock.MapWrite(command.Groups["output"].Value, started, bindings);
         var aliases = SqlProjection.BindAliases(names, bindings);
-        _projector = new(names, aliases);
+        _projector = new(names, aliases, SqlQuotedNames.Decode(names));
         _rows = rows;
     }
 

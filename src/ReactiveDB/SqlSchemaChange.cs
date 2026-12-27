@@ -47,6 +47,7 @@ internal static class SqlSchemaChange
             Restore(lookup.Projection, false);
         }
 
+        result.RestoreMethods(source, token);
         result.SetFullText(source.FullText, token);
         return result;
 
@@ -106,7 +107,7 @@ internal static class SqlSchemaChange
             token.ThrowIfCancellationRequested();
             if (pair.Value.Values[position] is null)
             {
-                throw new InvalidOperationException($"Column '{name}' contains nulls.");
+                throw new InvalidOperationException($"Column '{SqlQuotedNames.Decode(name)}' contains nulls.");
             }
         }
     }

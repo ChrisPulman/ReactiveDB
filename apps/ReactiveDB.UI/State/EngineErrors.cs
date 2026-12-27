@@ -56,6 +56,7 @@ internal static class EngineErrors
     internal static ErrorRule[] Rules { get; } =
     [
         new(null, "The given key '", "' was not present in the dictionary", "There is no table or view named '{name}'.", Browse, NameKind.Object),
+        new(null, "Unknown table '", Quote, "There is no table or view named '{name}'.", Browse, NameKind.Object),
         new(null, "Unknown schema '", Quote, "There is no schema named '{name}'.", Browse, NameKind.Object),
         new(null, "Unknown mapped column '", Quote, "There is no column named '{name}'.", Browse, NameKind.Object),
         new(null, "Unknown or repeated UPDATE column '", Quote, "The column '{name}' does not exist, or it is set twice.", Browse, NameKind.Object),

@@ -21,15 +21,20 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     private const string Destination = @"(?<table>\w+)(?:\s+(?:AS\s+)?(?<alias>\w+))??";
 
     /// <summary>Statements that can project the affected rows.</summary>
-    private const string Mutation =
-        @"(?:INSERT(?:\s+OR\s+(?<conflict>REPLACE|IGNORE))?\s+INTO\s+(?<table>\w+)"
-        + @"(?:\s*\((?<names>\s*\w+(?:\s*,\s*\w+)*\s*)\)|\s+BY\s+(?<mode>NAME|POSITION))?\s+(?<input>(?<defaultRow>DEFAULT\s+VALUES)|" + Expression + "+?)"
+    private const string Mutation = Insertion + Changes;
+
+    /// <summary>Start of an insertion up to its target.</summary>
+    private const string Insertion = @"(?:INSERT(?:\s+OR\s+(?<conflict>REPLACE|IGNORE))?\s+INTO\s+(?<table>\w+)";
+
+    /// <summary>Insertion input, followed by the other mutations.</summary>
+    private const string Changes =
+        @"(?:\s*\((?<names>\s*\w+(?:\s*,\s*\w+)*\s*)\)|\s+BY\s+(?<mode>NAME|POSITION))?\s+(?<input>(?<defaultRow>DEFAULT\s+VALUES)|" + Expression + "+?)"
         + @"(?:\s+ON\s+CONFLICT(?:\s*\((?<target>\s*\w+(?:\s*,\s*\w+)*\s*)\))?\s+DO\s+"
         + @"(?:(?<skip>NOTHING)|UPDATE\s+SET\s+(?<change>" + Expression + @"+?)(?:\s+WHERE\s+(?<condition>" + Expression + "+?))?))?"
         + @"|MERGE\s+INTO\s+" + Destination + @"\s+USING\s+(?<merge>" + Expression + "+?)"
         + @"|UPDATE\s+" + Destination + @"\s+SET\s+(?<set>" + Expression + "+?)"
         + @"|DELETE\s+FROM\s+(?:" + Destination + @"(?:\s+USING\s+(?<using>" + Expression + @"+?)|\s+WHERE\s+(?<filter>" + Expression + "+?))"
-        + @"|(?<table>\w+)(?:\s+AS\s+(?<alias>\w+))?))";
+        + @"|(?<table>\w+)(?:\s+(?:AS\s+)?(?<alias>\w+))?))";
 
     /// <summary>Shared table and view removal options.</summary>
     private const string DropTarget = @"\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+)(?:\s+(?:(?<cascade>CASCADE)|RESTRICT))?";
@@ -55,18 +60,45 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     /// <summary>Schema alteration with an isolated action parser.</summary>
     private const string Alteration = @"ALTER\s+TABLE\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+)\s+(?<alter>" + Expression + "+?)";
 
+    /// <summary>Statements other than a mutation, and the end of the statement.</summary>
+    private const string Definitions = ")|" + IndexStatement + "|" + Alteration + "|" + ViewStatement + "|" + SequenceStatement
+        + @"|TRUNCATE(?:\s+TABLE)?\s+(?<table>\w+)|(?<drop>DROP)\s+TABLE" + DropTarget + @")\s*;?\s*\z";
+
+    /// <summary>Trailing projection.</summary>
+    private const string Projection = @")\s+RETURNING\s+(?<output>" + Expression + @"+)\s*;?\s*\z";
+
     /// <summary>Single-statement write grammar shared by in-memory and durable transactions.</summary>
     private static readonly Regex Statement = new(
-        @"\A\s*(?:(?<mutation>" + Mutation + ")|" + IndexStatement + "|" + Alteration + "|" + ViewStatement + "|" + SequenceStatement
-        + @"|TRUNCATE(?:\s+TABLE)?\s+(?<table>\w+)|(?<drop>DROP)\s+TABLE" + DropTarget + @")\s*;?\s*\z",
+        @"\A\s*(?:(?<mutation>" + Mutation + Definitions,
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
     /// <summary>Require the trailing projection so a source expression cannot consume it.</summary>
     private static readonly Regex Projected = new(
-        @"\A\s*(?<mutation>" + Mutation + @")\s+RETURNING\s+(?<output>" + Expression + @"+)\s*;?\s*\z",
+        @"\A\s*(?<mutation>" + Mutation + Projection,
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
+
+    /// <summary>Finds the word after an insertion target. It is an alias when it cannot start the input.</summary>
+    private static readonly Regex Inserted = new(
+        @"\A\s*INSERT(?:\s+OR\s+(?:REPLACE|IGNORE))?\s+INTO\s+\w+\s+(?<alias>\w+)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+        TimeSpan.FromSeconds(1));
+
+    /// <summary>Words that can follow an insertion target without being its alias.</summary>
+    private static readonly System.Collections.Frozen.FrozenSet<string> InputWords = System.Collections.Frozen.FrozenSet.ToFrozenSet(
+        [
+            "AS", "BY", "CALL", "DEFAULT", "DESC", "DESCRIBE", "EXECUTE", "EXPLAIN", "FROM", "PIVOT", "PIVOT_WIDER", "PRAGMA", "SELECT", "SHOW", "SUMMARIZE", "TABLE",
+            "UNPIVOT", "VALUES", "WITH",
+        ],
+        StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Reads an input word without allocating its text.</summary>
+    private static readonly System.Collections.Frozen.FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> Inputs = InputWords.GetAlternateLookup<ReadOnlySpan<char>>();
+
+    /// <summary>ASCII characters of a word.</summary>
+    private static readonly System.Buffers.SearchValues<char> WordCharacters =
+        System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_");
 
     /// <summary>Gets the count from the staged statement.</summary>
     internal long Affected { get; private set; }
@@ -80,9 +112,19 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     internal static Match Parse(string text, bool returning)
     {
         ArgumentNullException.ThrowIfNull(text);
-        text = SqlComments.Normalize(text).TrimEnd();
-        var match = (returning ? Projected : Statement).Match(text);
+        text = NameAlias(SqlComments.Normalize(text).TrimEnd(), out var named);
+        var match = named ? NamedGrammar.Match(text, returning) : Match.Empty;
+        if (!match.Success)
+        {
+            match = (returning ? Projected : Statement).Match(text);
+        }
+
         SqlNesting.ValidateAliases(match);
+        if (text.AsSpan().TrimStart().StartsWith("DELETE", StringComparison.OrdinalIgnoreCase))
+        {
+            ValidateDelete(text, match);
+        }
+
         return match.Success ? match : throw SqlInterchangeRejection.Statement(text);
     }
 
@@ -92,4 +134,130 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     /// <returns>Completion of the statement.</returns>
     internal async ValueTask StageAsync(DatabaseTransaction transaction, CancellationToken token) =>
         Affected = await transaction.ExecuteCoreAsync(SqlComments.Blank(sql), output, token).ConfigureAwait(false);
+
+    /// <summary>Rejects a bare alias that is probably a misspelled clause of a DELETE without a condition. As an alias it would remove every row.</summary>
+    /// <param name="text">Normalized statement.</param>
+    /// <param name="match">Parsed DELETE statement.</param>
+    /// <exception cref="FormatException">The alias resembles a clause keyword and does not follow AS.</exception>
+    private static void ValidateDelete(string text, Match match)
+    {
+        if (match.Groups["filter"].Success || match.Groups["using"].Success)
+        {
+            return;
+        }
+
+        var alias = match.Groups["alias"];
+        var table = match.Groups[TableGroup];
+        if (ResemblesClause(alias.Value.ToUpperInvariant())
+            && !text.AsSpan((table.Index + table.Length)..alias.Index).Trim().Equals("AS", StringComparison.OrdinalIgnoreCase))
+        {
+            throw new FormatException(
+                $"'{alias.Value}' after the DELETE target resembles WHERE, USING or RETURNING. As an alias it would delete every row. Correct the keyword, or write AS before the alias.");
+        }
+    }
+
+    /// <summary>Compares a word with the clauses that can follow a DELETE target.</summary>
+    /// <param name="word">Uppercase word.</param>
+    /// <returns>Whether the word has the letters of WHERE or USING, or is within one edit of a clause keyword.</returns>
+    private static bool ResemblesClause(string word)
+    {
+        var letters = word.ToCharArray();
+        Array.Sort(letters);
+        return letters.AsSpan() is "EEHRW" or "GINSU"
+            || SqlEditDistance.Damerau(word, "WHERE") <= 1
+            || SqlEditDistance.Damerau(word, "USING") <= 1
+            || SqlEditDistance.Damerau(word, "RETURNING") <= 1;
+    }
+
+    /// <summary>Writes the optional AS before an insertion alias, so the alias cannot be read as part of the input.</summary>
+    /// <param name="text">Normalized statement.</param>
+    /// <param name="named">Whether the statement has an insertion alias.</param>
+    /// <returns>Statement with an explicit alias, or the same text.</returns>
+    private static string NameAlias(string text, out bool named)
+    {
+        named = false;
+        if (!CanName(text))
+        {
+            return text;
+        }
+
+        var alias = Inserted.Match(text).Groups["alias"];
+        if (!alias.Success)
+        {
+            return text;
+        }
+
+        var written = alias.Value.Equals("AS", StringComparison.OrdinalIgnoreCase);
+        named = written || !InputWords.Contains(alias.Value);
+        return named && !written ? text.Insert(alias.Index, "AS ") : text;
+    }
+
+    /// <summary>Checks for a possible insertion alias without the grammar. Text outside ASCII always needs the grammar.</summary>
+    /// <param name="text">Normalized statement.</param>
+    /// <returns>False when the insertion input directly follows its target, or for another statement.</returns>
+    private static bool CanName(string text)
+    {
+        var rest = text.AsSpan().TrimStart();
+        const string verb = "INSERT";
+        if (!rest.StartsWith(verb, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        rest = rest[verb.Length..];
+        var word = Word(ref rest);
+        if (word.Equals("OR", StringComparison.OrdinalIgnoreCase))
+        {
+            _ = Word(ref rest);
+            word = Word(ref rest);
+        }
+
+        if (!word.Equals("INTO", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        _ = Word(ref rest);
+        word = Word(ref rest);
+        return (!rest.IsEmpty && !char.IsAscii(rest[0]))
+            || (!word.IsEmpty && (word.Equals("AS", StringComparison.OrdinalIgnoreCase) || !Inputs.Contains(word)));
+    }
+
+    /// <summary>Reads the next ASCII word.</summary>
+    /// <param name="text">Remaining text, advanced past the word.</param>
+    /// <returns>The word, or empty text before another character.</returns>
+    private static ReadOnlySpan<char> Word(ref ReadOnlySpan<char> text)
+    {
+        text = text.TrimStart();
+        var end = text.IndexOfAnyExcept(WordCharacters);
+        var word = end < 0 ? text : text[..end];
+        text = text[word.Length..];
+        return word;
+    }
+
+    /// <summary>Grammars for an insertion with a named target, created on first use. Their captures would slow down every other insertion.</summary>
+    private static class NamedGrammar
+    {
+        /// <summary>Mutation whose insertion target has an alias.</summary>
+        private const string Mutations = Insertion + @"\s+AS\s+(?<alias>\w+)" + Changes;
+
+        /// <summary>Statement without a projection.</summary>
+        private static readonly Regex Change = new(
+            @"\A\s*(?:(?<mutation>" + Mutations + Definitions,
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+            TimeSpan.FromSeconds(1));
+
+        /// <summary>Statement with a projection.</summary>
+        private static readonly Regex Returning = new(
+            @"\A\s*(?<mutation>" + Mutations + Projection,
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
+            TimeSpan.FromSeconds(1));
+
+        /// <summary>Parses an insertion with a named target.</summary>
+        /// <param name="text">Statement with an explicit alias.</param>
+        /// <param name="returning">Whether a projection of changed rows is required.</param>
+        /// <returns>Parsed statement, or a failed match when the text after the target is not an alias.</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal static Match Match(string text, bool returning) => (returning ? Returning : Change).Match(text);
+    }
 }

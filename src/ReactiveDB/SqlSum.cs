@@ -28,6 +28,9 @@ internal record struct SqlSum
     /// <summary>Extended operands currently in the window.</summary>
     private long _extendedCount;
 
+    /// <summary>Gets a value indicating whether nothing changed the total. Decimal equality ignores the scale of a zero.</summary>
+    internal readonly bool IsEmpty => this == default && _ordinary.Scale == 0;
+
     /// <summary>Gets the completed sum.</summary>
     internal readonly object Value => _tail.HasValue ? _tail.Total(SqlWideMath.ToDouble(Subtotal)) : Subtotal;
 
@@ -52,6 +55,23 @@ internal record struct SqlSum
                 : checked((decimal)_wide + _ordinary);
         }
     }
+
+    /// <summary>Restores a total captured by <see cref="Save"/>.</summary>
+    /// <param name="cells">Captured cells.</param>
+    /// <returns>Equivalent total that accepts further inputs.</returns>
+    internal static SqlSum Load(object?[] cells) => new()
+    {
+        _exact = SqlExactSum.Load((object?[])cells[0]!),
+        _tail = SqlFloatingTail.Load((object?[])cells[1]!),
+        _ordinary = (decimal)cells[2]!,
+        _wide = (Int128)cells[3]!,
+        _wideCount = (long)cells[4]!,
+        _extendedCount = (long)cells[5]!,
+    };
+
+    /// <summary>Captures every component without rounding or finishing the total.</summary>
+    /// <returns>Cells accepted by the transient row encoding.</returns>
+    internal readonly object?[] Save() => [_exact.Save(), _tail.Save(), _ordinary, _wide, _wideCount, _extendedCount];
 
     /// <summary>Reads an average without truncating fractional results.</summary>
     /// <param name="count">Non-null count.</param>

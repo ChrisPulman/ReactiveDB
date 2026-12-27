@@ -21,6 +21,11 @@ internal record struct SqlFloatingTail
     /// <summary>Gets whether a floating result is needed.</summary>
     internal readonly bool HasValue => _count > 0;
 
+    /// <summary>Restores contributions captured by <see cref="Save"/>.</summary>
+    /// <param name="cells">Captured cells.</param>
+    /// <returns>Equivalent accumulator.</returns>
+    internal static SqlFloatingTail Load(ReadOnlySpan<object?> cells) => new() { _units = (BigInteger)cells[0]!, _count = (long)cells[1]! };
+
     /// <summary>Decomposes a finite double into a signed integer and a power of two.</summary>
     /// <param name="value">Finite input.</param>
     /// <returns>Significand and exponent.</returns>
@@ -36,6 +41,10 @@ internal record struct SqlFloatingTail
         var signed = new BigInteger(magnitude);
         return (double.IsNegative(value) ? -signed : signed, exponent == 0 ? MinimumExponent : exponent - bias);
     }
+
+    /// <summary>Captures the exact state for transient storage.</summary>
+    /// <returns>Subnormal units and contribution count.</returns>
+    internal readonly object?[] Save() => [_units, _count];
 
     /// <summary>Adds a value outside decimal range or precision.</summary>
     /// <param name="value">Input component.</param>

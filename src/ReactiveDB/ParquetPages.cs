@@ -68,7 +68,29 @@ internal static partial class ParquetPages
     /// <returns>The decoded result.</returns>
     /// <exception cref="FormatException">Invalid page data.</exception>
     /// <exception cref="InvalidDataException">A configured scan limit was exceeded.</exception>
-    internal static object?[] DecodeBounded(byte[] data, string type, int width, bool optional, int codec, (int Count, ParquetReadBudget Budget) bounds, CancellationToken token)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static object?[] DecodeBounded(byte[] data, string type, int width, bool optional, int codec, (int Count, ParquetReadBudget Budget) bounds, CancellationToken token) =>
+        DecodeBounded(data, type, width, optional, codec, (bounds.Count, bounds.Budget, null), token);
+
+    /// <summary>Decodes flat pages against a shared scan budget.</summary>
+    /// <param name="data">The data value.</param>
+    /// <param name="type">The type value.</param>
+    /// <param name="width">The width value.</param>
+    /// <param name="optional">The optional value.</param>
+    /// <param name="codec">The codec value.</param>
+    /// <param name="bounds">Expected physical value count and shared scan budget.</param>
+    /// <param name="token">The token value.</param>
+    /// <returns>The decoded result.</returns>
+    /// <exception cref="FormatException">Invalid page data.</exception>
+    /// <exception cref="InvalidDataException">A configured scan limit was exceeded.</exception>
+    internal static object?[] DecodeBounded(
+        byte[] data,
+        string type,
+        int width,
+        bool optional,
+        int codec,
+        (int Count, ParquetReadBudget Budget, ParquetEncryptedPages? Encryption) bounds,
+        CancellationToken token)
     {
         try
         {
@@ -91,11 +113,18 @@ internal static partial class ParquetPages
     /// <returns>The decoded result.</returns>
     /// <exception cref="FormatException">Invalid page data.</exception>
     /// <exception cref="InvalidDataException">A configured scan limit was exceeded.</exception>
-    private static object?[] DecodeCore(byte[] data, string type, int width, bool optional, int codec, (int Count, ParquetReadBudget Budget) bounds, CancellationToken token)
+    private static object?[] DecodeCore(
+        byte[] data,
+        string type,
+        int width,
+        bool optional,
+        int codec,
+        (int Count, ParquetReadBudget Budget, ParquetEncryptedPages? Encryption) bounds,
+        CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(data);
         ArgumentNullException.ThrowIfNull(type);
-        var (count, budget) = bounds;
+        var (count, budget, encryption) = bounds;
         if (count is < 0 or > MaximumValues || !IsSupportedCodec(codec))
         {
             throw new FormatException("Invalid column parameters.");
@@ -107,20 +136,8 @@ internal static partial class ParquetPages
         for (var pageNumber = 0; offset < data.Length; pageNumber++)
         {
             token.ThrowIfCancellationRequested();
-            var pageOffset = offset;
-            var header = ParquetCompact.Read(data, ref offset);
+            var (header, body, rawSize) = ReadPageBody(data, ref offset, pageNumber, budget, encryption);
             var kind = Number(header, 1);
-            var rawSize = Number(header, Tag2);
-            var size = Number(header, Tag3);
-            ValidateSize(rawSize, size, data.Length - offset);
-            budget.ConsumeBytes(rawSize);
-
-            var body = data.AsSpan(offset, size).ToArray();
-            offset += size;
-            if (header.ContainsKey(Tag4) && unchecked((uint)Number(header, Tag4)) != ParquetGzip.Checksum(body))
-            {
-                throw new FormatException($"Parquet checksum mismatch on page {pageNumber} at byte offset {pageOffset}.");
-            }
 
             if (kind == Tag2)
             {

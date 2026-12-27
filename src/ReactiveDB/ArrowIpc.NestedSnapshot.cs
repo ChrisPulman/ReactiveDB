@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 namespace ReactiveDB;
 
 /// <summary>Snapshots nested Arrow values.</summary>
@@ -23,7 +25,39 @@ public static partial class ArrowIpc
     /// <param name="value">Decoded value.</param>
     /// <param name="remaining">Remaining payload bytes, including container slots.</param>
     /// <returns>An independent value.</returns>
-    internal static object? CopyNested(object? value, ref long remaining)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static object? CopyNested(object? value, ref long remaining) => CopyNested(value, ref remaining, null);
+
+    /// <summary>Copies mutable payloads and resolves dictionary children against the current batch's dictionaries.</summary>
+    /// <param name="value">Decoded value or deferred dictionary index.</param>
+    /// <param name="remaining">Remaining copy allowance.</param>
+    /// <param name="dictionaries">Current dictionary state, or null to retain deferred indices.</param>
+    /// <returns>An owned value with current dictionary values when available.</returns>
+    private static object? CopyNested(object? value, ref long remaining, Dictionary<long, List<object?>>? dictionaries)
+    {
+        if (dictionaries is not null)
+        {
+            if (value is DictionaryIndex index)
+            {
+                return ResolveDictionaryIndex(index, dictionaries, ref remaining);
+            }
+
+            if (value is DictionaryMapEntries map)
+            {
+                return ResolveDictionaryMap(map, dictionaries, ref remaining);
+            }
+        }
+
+        return CopyNestedPayload(value, ref remaining, dictionaries);
+    }
+
+    /// <summary>Copies nested container payloads using the current dictionary resolution context.</summary>
+    /// <param name="value">Decoded container or scalar.</param>
+    /// <param name="remaining">Remaining copy allowance.</param>
+    /// <param name="dictionaries">Current dictionaries, or null to retain references.</param>
+    /// <returns>An owned payload.</returns>
+    /// <exception cref="FormatException">A resolved map key is null.</exception>
+    private static object? CopyNestedPayload(object? value, ref long remaining, Dictionary<long, List<object?>>? dictionaries)
     {
         if (value is byte[] binary)
         {
@@ -37,7 +71,8 @@ public static partial class ArrowIpc
             var copy = new KeyValuePair<object, object?>[entries.Length];
             for (var index = 0; index < entries.Length; index++)
             {
-                copy[index] = new(CopyNested(entries[index].Key, ref remaining)!, CopyNested(entries[index].Value, ref remaining));
+                var key = CopyNested(entries[index].Key, ref remaining, dictionaries) ?? throw new FormatException("Arrow map keys cannot be null.");
+                copy[index] = new(key, CopyNested(entries[index].Value, ref remaining, dictionaries));
             }
 
             return copy;
@@ -49,7 +84,7 @@ public static partial class ArrowIpc
             var copy = new object?[items.Length];
             for (var index = 0; index < items.Length; index++)
             {
-                copy[index] = CopyNested(items[index], ref remaining);
+                copy[index] = CopyNested(items[index], ref remaining, dictionaries);
             }
 
             return copy;
@@ -61,7 +96,7 @@ public static partial class ArrowIpc
             var copy = new Dictionary<string, object?>(fields.Count, fields.Comparer);
             foreach (var (name, fieldValue) in fields)
             {
-                copy.Add(name, CopyNested(fieldValue, ref remaining));
+                copy.Add(name, CopyNested(fieldValue, ref remaining, dictionaries));
             }
 
             return copy;

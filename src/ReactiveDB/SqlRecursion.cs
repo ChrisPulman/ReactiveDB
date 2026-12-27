@@ -29,7 +29,7 @@ internal static class SqlRecursion
         var claimed = 0;
         return seed with { Rows = bounded ? ReadSpill(Claim, seed, all, token) : ReadRows(Claim, seed, all, token) };
 
-        (List<Row>? Working, SqlRecursiveSpillState.WorkingRows? Spill, IAsyncEnumerable<Row> Anchor, IAsyncEnumerable<Row> Step, SqlOrigin Origin) Claim()
+        (List<Row>? Working, SqlRecursiveSource? Spill, IAsyncEnumerable<Row> Anchor, IAsyncEnumerable<Row> Step, SqlOrigin Origin) Claim()
         {
             if (Interlocked.Exchange(ref claimed, 1) != 0)
             {
@@ -49,7 +49,7 @@ internal static class SqlRecursion
     /// <param name="cancellationToken">Reader cancellation.</param>
     /// <returns>Admitted rows in generation order.</returns>
     private static async IAsyncEnumerable<Row> ReadRows(
-        Func<(List<Row>? Working, SqlRecursiveSpillState.WorkingRows? Spill, IAsyncEnumerable<Row> Anchor, IAsyncEnumerable<Row> Step, SqlOrigin Origin)> claim,
+        Func<(List<Row>? Working, SqlRecursiveSource? Spill, IAsyncEnumerable<Row> Anchor, IAsyncEnumerable<Row> Step, SqlOrigin Origin)> claim,
         SqlResult seed,
         bool all,
         [EnumeratorCancellation] CancellationToken cancellationToken)
@@ -64,7 +64,7 @@ internal static class SqlRecursion
             budget.BeginGeneration();
             await foreach (var row in input.WithCancellation(cancellationToken).ConfigureAwait(false))
             {
-                budget.Charge(seed.Names, row, iteration, cancellationToken);
+                _ = budget.Charge(seed.Names, row, iteration, cancellationToken);
                 if (seen is not null && !budget.Admit(seen, row))
                 {
                     continue;
@@ -90,7 +90,7 @@ internal static class SqlRecursion
     /// <param name="token">Reader cancellation.</param>
     /// <returns>Admitted rows in generation order.</returns>
     private static async IAsyncEnumerable<Row> ReadSpill(
-        Func<(List<Row>? Working, SqlRecursiveSpillState.WorkingRows? Spill, IAsyncEnumerable<Row> Anchor, IAsyncEnumerable<Row> Step, SqlOrigin Origin)> claim,
+        Func<(List<Row>? Working, SqlRecursiveSource? Spill, IAsyncEnumerable<Row> Anchor, IAsyncEnumerable<Row> Step, SqlOrigin Origin)> claim,
         SqlResult seed,
         bool all,
         [EnumeratorCancellation] CancellationToken token)
@@ -104,8 +104,8 @@ internal static class SqlRecursion
             budget.BeginGeneration();
             await foreach (var row in input.WithCancellation(token).ConfigureAwait(false))
             {
-                budget.Charge(seed.Names, row, iteration, token);
-                if (state.Accept(row, budget))
+                var bytes = budget.Charge(seed.Names, row, iteration, token);
+                if (state.Accept(row, budget, bytes))
                 {
                     yield return row;
                 }
@@ -114,7 +114,7 @@ internal static class SqlRecursion
             input = step;
             iteration++;
         }
-        while (state.Advance());
+        while (await state.AdvanceAsync(budget).ConfigureAwait(false));
     }
 
     /// <summary>Rebinds a recursive step until its common schema reaches a fixed point.</summary>
@@ -125,7 +125,7 @@ internal static class SqlRecursion
     /// <param name="token">Query cancellation.</param>
     /// <returns>Working rows, converted inputs and resolved metadata.</returns>
     /// <exception cref="FormatException">The step width is invalid or type resolution does not converge.</exception>
-    private static (List<Row>? Working, SqlRecursiveSpillState.WorkingRows? Spill, IAsyncEnumerable<Row> Anchor, IAsyncEnumerable<Row> Step, SqlOrigin Origin) Create(
+    private static (List<Row>? Working, SqlRecursiveSource? Spill, IAsyncEnumerable<Row> Anchor, IAsyncEnumerable<Row> Step, SqlOrigin Origin) Create(
         SqlResult anchor,
         SqlResult current,
         Func<SqlResult, SqlResult> bind,
@@ -133,7 +133,7 @@ internal static class SqlRecursion
         CancellationToken token)
     {
         var working = bounded ? null : new List<Row>();
-        var spill = bounded ? new SqlRecursiveSpillState.WorkingRows() : null;
+        var spill = bounded ? new SqlRecursiveSource() : null;
         var source = spill is null ? new SqlRecursiveRows(working!) : new SqlRecursiveRows(spill);
         var attempt = 0;
         while (true)

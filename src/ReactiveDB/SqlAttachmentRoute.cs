@@ -52,7 +52,9 @@ internal sealed partial class SqlAttachmentRoute(Dictionary<string, SqlAttachedD
         }
 
         var name = parts is [_, var schema, var table] ? SqlSchemaNames.Key(schema, table) : parts[1];
-        var source = snapshot.ResolveSource(name);
+        var source = bindings.TryGetValue(parts[0], out var attached)
+            ? attached.Resolve(name, snapshot)
+            : snapshot.ResolveSource(name);
         string key;
         do
         {
@@ -92,7 +94,9 @@ internal sealed partial class SqlAttachmentRoute(Dictionary<string, SqlAttachedD
     {
         if (!name.StartsWith("information_schema.reactivedb_", StringComparison.OrdinalIgnoreCase))
         {
-            return fallback(name);
+            return selection?.Database.Live is not null
+                ? selection.Database.Resolve(name, Active)
+                : fallback(name);
         }
 
         var snapshot = Active;

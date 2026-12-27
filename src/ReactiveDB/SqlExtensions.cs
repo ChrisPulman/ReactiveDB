@@ -37,7 +37,7 @@ public static class SqlExtensions
             var original = sql;
             try
             {
-                sql = SqlComments.Prepare(sql, cancellationToken);
+                sql = SqlQuotedNames.Lower(SqlComments.Prepare(sql, cancellationToken));
                 ArgumentNullException.ThrowIfNull(source);
                 return new SqlDiagnosticRows(original, SqlScope.Execute(sql, BindStream, cancellationToken).Rows);
 
@@ -202,7 +202,7 @@ public static class SqlExtensions
             SqlDependent<T>? operands,
             SqlLayout? layout = null)
         {
-            ArgumentNullException.ThrowIfNull(columns);
+            columns = SqlQuotedNames.Name<T, Func<T, object?>>(columns, match.Value, visible is not null);
             _mapping = new(columns, StringComparer.OrdinalIgnoreCase);
             ValidateColumns(_mapping);
             var selected = SqlGrammar.Projection(match, out var distinct);
@@ -212,7 +212,7 @@ public static class SqlExtensions
             var scanColumns = _mapping;
             _volatileProjection = Array.Exists(_names, SqlRandom.ContainsCall) || ContainsApplicationProjection();
 
-            if (Array.Exists(_names, SqlUnnestSyntax.Required))
+            if (Array.Exists(_names, name => !_mapping.ContainsKey(name) && SqlUnnestSyntax.Required(name)))
             {
                 _pipeline = ExpandLists(match, distinct);
                 _order = [];
@@ -255,7 +255,7 @@ public static class SqlExtensions
                 (_pipeline, _vectorized) = BindOutputDistinct(layout, keys, scanColumns, match.Groups[FilterGroup].Value, queries);
             }
 
-            (_budgetedOrder, _vectorized) = BindExecution(layout, match);
+            (_budgetedOrder, _vectorized) = BindExecution(layout, match, scanColumns);
         }
 
         /// <summary>Gets projected column names, including aggregate aliases.</summary>
@@ -464,12 +464,18 @@ public static class SqlExtensions
         /// <param name="keys">Distinct keys.</param>
         /// <param name="queries">Subquery context.</param>
         /// <returns>Executable result stream.</returns>
+        /// <exception cref="FormatException">A sort key of a grouped result is not projected.</exception>
         private Func<CancellationToken, IAsyncEnumerable<Row>> BindDistinct(string[] keys, SqlSubqueries? queries)
         {
             if (!RequiresMaterialization)
             {
                 var scalar = new SqlDistinct<T>(keys, _mapping, _order, _projector.Project, queries?.HasSequences == true || _volatileProjection);
                 return token => scalar.Run(_source, _filter, (_offset, BoundedLimit, _withTies), token);
+            }
+
+            if (_aggregate?.HasHiddenOrder == true)
+            {
+                throw new FormatException("ORDER BY must reference a projected column when the result is DISTINCT.");
             }
 
             var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
@@ -887,22 +893,23 @@ public static class SqlExtensions
 
             for (var index = _offset; index < results.Count && (index - _offset < BoundedLimit || (_withTies && SqlOrder.Peers(_order, results[index - 1], results[index]))); index++)
             {
-                yield return results[index];
+                yield return _aggregate?.Reveal(results[index]) ?? results[index];
             }
         }
 
         /// <summary>Lowers streaming direct projections while retaining existing aggregate plans.</summary>
         /// <param name="layout">Optional directly scanned layout.</param>
         /// <param name="match">Parsed statement.</param>
+        /// <param name="scanColumns">WHERE inputs before projection aliases were added.</param>
         /// <returns>The supported vector plan, or null.</returns>
-        private SqlVectorizedPlan? VectorizeSelect(SqlLayout? layout, Match match)
+        private SqlVectorizedPlan? VectorizeSelect(SqlLayout? layout, Match match, Dictionary<string, Func<T, object?>> scanColumns)
         {
             if (_pipeline is not null || RequiresMaterialization)
             {
                 return _vectorized;
             }
 
-            var plan = SqlVectorizedPlan.Select(layout, _names, _mapping, match.Groups[FilterGroup].Value);
+            var plan = SqlVectorizedPlan.Select(layout, _names, _mapping, match.Groups[FilterGroup].Value, scanColumns);
             if (plan is null || _order.Length == 0)
             {
                 return plan;
@@ -994,7 +1001,7 @@ public static class SqlExtensions
         {
             if (!_mapping.ContainsKey(name))
             {
-                throw new ArgumentException($"Unknown mapped column '{name}'.", "sql");
+                throw new ArgumentException($"Unknown mapped column '{SqlQuotedNames.DecodePath(name)}'.", "sql");
             }
         }
 
@@ -1062,9 +1069,13 @@ public static class SqlExtensions
         /// <summary>Chooses between the bounded external sort and the ordinary scan plans.</summary>
         /// <param name="layout">Optional directly scanned layout.</param>
         /// <param name="match">Parsed statement.</param>
+        /// <param name="scanColumns">WHERE inputs before projection aliases were added.</param>
         /// <returns>External sort selection and optional vector plan.</returns>
-        private (bool BudgetedOrder, SqlVectorizedPlan? Vectorized) BindExecution(SqlLayout? layout, Match match) =>
-            UsesBudgetedOrder() ? (true, null) : (false, VectorizeSelect(layout, match));
+        private (bool BudgetedOrder, SqlVectorizedPlan? Vectorized) BindExecution(
+            SqlLayout? layout,
+            Match match,
+            Dictionary<string, Func<T, object?>> scanColumns) =>
+            UsesBudgetedOrder() ? (true, null) : (false, VectorizeSelect(layout, match, scanColumns));
 
         /// <summary>Caches keys in a flat buffer. For a bounded page the worst retained key owns the next reusable slot.</summary>
         /// <param name="outputs">Optional retained projections.</param>

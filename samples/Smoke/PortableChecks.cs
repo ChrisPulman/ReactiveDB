@@ -206,7 +206,7 @@ internal static class PortableChecks
         var whole = parquet.ToArray();
         return written == rows.Length && actual.Length == rows.Length && CheckTypedRow(actual[0]) && CheckNullRow(actual[1])
             && await RejectsAsync<FormatException>(whole[..^1]).ConfigureAwait(false)
-            && await RejectsAsync<NotSupportedException>([.. "PARE"u8, .. whole[MagicLength..^MagicLength], .. "PARE"u8]).ConfigureAwait(false);
+            && await RejectsAsync<System.Security.Cryptography.CryptographicException>([.. "PARE"u8, .. whole[MagicLength..^MagicLength], .. "PARE"u8]).ConfigureAwait(false);
     }
 
     /// <summary>Checks exact typed values in the first round-tripped row.</summary>

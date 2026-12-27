@@ -153,7 +153,7 @@ internal static class SqlTableStorage
     /// <summary>Checks whether replay must track the touched row identities.</summary>
     /// <param name="table">Prior snapshot.</param>
     /// <returns>Whether any indexes require incremental maintenance.</returns>
-    private static bool HasIndexes(SqlTable table) => table.Indexes.Length != 0 || table.Lookups.Length != 0 || table.FullText is not null;
+    private static bool HasIndexes(SqlTable table) => table.Indexes.Length != 0 || table.Lookups.Length != 0 || table.Methods.Length != 0 || table.FullText is not null;
 
     /// <summary>Appends the current standalone definitions without serializing index nodes.</summary>
     /// <param name="writer">Destination.</param>
@@ -169,6 +169,11 @@ internal static class SqlTableStorage
         foreach (var lookup in table.Lookups)
         {
             Write(lookup.Projection, false);
+        }
+
+        foreach (var method in table.Methods)
+        {
+            SqlMethodStorage.Write(writer, method.Definition);
         }
 
         if (table.FullText is not null)
@@ -258,9 +263,9 @@ internal static class SqlTableStorage
     /// <returns>Whether identities or index declarations need storage.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static bool HasStoredIndexes(SqlTable table) =>
-        table.PersistObjectId || table.Indexes.Length != table.Layout.EmptyIndexes.Length || table.Lookups.Length != 0 || table.FullText is not null;
+        table.PersistObjectId || table.Indexes.Length != table.Layout.EmptyIndexes.Length || table.Lookups.Length != 0 || table.Methods.Length != 0 || table.FullText is not null;
 
-    /// <summary>Reads an object-shaped identity or full-text index entry.</summary>
+    /// <summary>Reads an object-shaped identity, access method or full-text index entry.</summary>
     /// <param name="item">Stored index entry.</param>
     /// <param name="table">Recovered table.</param>
     /// <param name="token">Recovery cancellation.</param>
@@ -277,6 +282,12 @@ internal static class SqlTableStorage
                 throw new InvalidDataException("Invalid table object identity.");
             }
 
+            return;
+        }
+
+        if (item.TryGetProperty(SqlMethodStorage.Tag, out _))
+        {
+            SqlMethodStorage.Restore(table, item, token);
             return;
         }
 

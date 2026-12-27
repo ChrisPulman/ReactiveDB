@@ -44,14 +44,14 @@ public sealed partial class HttpObject
     /// <exception cref="ArgumentException">Invalid bucket URI or prefix.</exception>
     internal static IAsyncEnumerable<HttpObjectEntry> ListS3Async(HttpClient client, Uri bucketAddress, string prefix, string pattern, int maxPages, CancellationToken cancellationToken)
     {
-        ValidateAddress(bucketAddress);
+        var bucket = ValidateAddress(bucketAddress);
         ArgumentNullException.ThrowIfNull(prefix);
-        if (bucketAddress.Query.Length != 0 || StrictKeyUtf8.GetByteCount(prefix) > MaximumKeyBytes)
+        if (bucket.Query.Length != 0 || StrictKeyUtf8.GetByteCount(prefix) > MaximumKeyBytes)
         {
             throw new ArgumentException("Expected a query-free bucket URL and a prefix of at most 1024 UTF-8 bytes.");
         }
 
-        var start = $"{bucketAddress.AbsoluteUri}?list-type=2&encoding-type=url&prefix={Uri.EscapeDataString(prefix)}";
+        var start = $"{bucket.AbsoluteUri}?list-type=2&encoding-type=url&prefix={Uri.EscapeDataString(prefix)}";
         return ListS3Async(
             client,
             (next, _) => ValueTask.FromResult(new Uri(next is null ? start : $"{start}&continuation-token={Uri.EscapeDataString(next)}")),
@@ -132,7 +132,7 @@ public sealed partial class HttpObject
         try
         {
             var address = await resolver(next, deadline.Token).AsTask().WaitAsync(deadline.Token).ConfigureAwait(false);
-            ValidateAddress(address);
+            _ = ValidateAddress(address);
             deadline.Token.ThrowIfCancellationRequested();
             var bytes = await FetchMetadataAsync(client, address, PageBytes, deadline.Token).ConfigureAwait(false);
             return ParseListing(client, bytes, deadline.Token);

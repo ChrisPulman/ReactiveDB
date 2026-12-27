@@ -220,6 +220,7 @@ public static partial class Parquet
     /// <param name="options">Page codec, checksum and dictionary choices.</param>
     /// <param name="rowGroupSize">Maximum buffered rows per group.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <param name="encryption">Optional encryption credentials.</param>
     /// <returns>Written row count.</returns>
     private static async ValueTask<long> WritePlannedAsync(
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
@@ -227,7 +228,8 @@ public static partial class Parquet
         Stream destination,
         (ParquetCompression Compression, bool Checksums, bool Dictionary, List<byte[]>? Metadata, int BloomBytes) options,
         int rowGroupSize,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        ParquetEncryptionWriteOptions? encryption = null)
     {
         var leaves = new List<WriteLeaf>();
         var nodes = new WriteNode[fields.Length];
@@ -238,7 +240,8 @@ public static partial class Parquet
         }
 
         using var compressor = options.Compression == ParquetCompression.Zstandard ? new ParquetZstandard.Encoder() : null;
-        var writer = new WriteOutput(nodes, [.. leaves], destination, options, compressor, rowGroupSize, cancellationToken);
+        using var crypto = encryption is null ? null : new WriteEncryption(encryption, leaves);
+        var writer = new WriteOutput(nodes, [.. leaves], destination, options, (compressor, crypto), rowGroupSize, cancellationToken);
         return await writer.Run(rows).ConfigureAwait(false);
     }
 
@@ -375,7 +378,7 @@ public static partial class Parquet
     /// <param name="leaves">Planned physical leaves in schema preorder.</param>
     /// <param name="destination">Output stream.</param>
     /// <param name="options">Page codec, checksum and dictionary choices.</param>
-    /// <param name="compressor">Optional export-owned Zstandard compressor.</param>
+    /// <param name="runtime">Optional compressor and encryption state.</param>
     /// <param name="rowGroupSize">Maximum buffered rows per group.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     private sealed class WriteOutput(
@@ -383,7 +386,7 @@ public static partial class Parquet
         WriteLeaf[] leaves,
         Stream destination,
         (ParquetCompression Compression, bool Checksums, bool Dictionary, List<byte[]>? Metadata, int BloomBytes) options,
-        ParquetZstandard.Encoder? compressor,
+        (ParquetZstandard.Encoder? Compressor, WriteEncryption? Crypto) runtime,
         int rowGroupSize,
         CancellationToken cancellationToken)
     {
@@ -402,7 +405,7 @@ public static partial class Parquet
         internal async ValueTask<long> Run(IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows)
         {
             long count = 0;
-            await Emit("PAR1"u8.ToArray());
+            await Emit(runtime.Crypto?.EncryptFooter == true ? "PARE"u8.ToArray() : "PAR1"u8.ToArray());
             await using var enumerator = rows.GetAsyncEnumerator(cancellationToken);
             while (await enumerator.MoveNextAsync().ConfigureAwait(false))
             {
@@ -442,12 +445,21 @@ public static partial class Parquet
             _position += bytes.Length;
         }
 
+        /// <summary>Encrypts one column module with its row-group identity.</summary>
+        /// <param name="bytes">Plain module.</param>
+        /// <param name="module">Module kind.</param>
+        /// <param name="column">Column ordinal.</param>
+        /// <returns>Stored module.</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private byte[] Protect(byte[] bytes, ParquetModule module, int column) =>
+            runtime.Crypto is null ? bytes : runtime.Crypto.Protect(bytes, module, _groups.Count, column);
+
         /// <summary>Compresses one dictionary body with the selected page codec.</summary>
         /// <param name="body">Plain page body.</param>
         /// <returns>Stored bytes.</returns>
         private byte[] Compress(byte[] body) => options.Compression switch
         {
-            ParquetCompression.Zstandard => compressor!.Compress(body),
+            ParquetCompression.Zstandard => runtime.Compressor!.Compress(body),
             ParquetCompression.Brotli => ParquetBrotli.Compress(body),
             ParquetCompression.Lz4Raw => ParquetLz4.Compress(body),
             ParquetCompression.Gzip => ParquetGzip.Compress(body),
@@ -458,15 +470,16 @@ public static partial class Parquet
         /// <summary>Writes an optional dictionary page.</summary>
         /// <param name="dictionary">Dictionary values and data.</param>
         /// <param name="type">Physical type.</param>
+        /// <param name="column">Column ordinal.</param>
         /// <returns>Stored and raw sizes.</returns>
-        private async ValueTask<(int Stored, int Raw)> EmitDictionary((object[] Values, byte[] Body)? dictionary, string type)
+        private async ValueTask<(int Stored, int Raw)> EmitDictionary((object[] Values, byte[] Body)? dictionary, string type, int column)
         {
             var dictionaryStoredSize = 0;
             var dictionaryRawSize = 0;
             if (dictionary is { } entries)
             {
                 var dictionaryBody = ParquetPlain.Encode(type, entries.Values);
-                var dictionaryEncoded = Compress(dictionaryBody);
+                var dictionaryEncoded = Protect(Compress(dictionaryBody), ParquetModule.DictionaryPage, column);
                 var dictionaryPage = new WriteCompact();
                 dictionaryPage.Int(1, WriteValue2);
                 dictionaryPage.Int(WriteValue2, dictionaryBody.Length);
@@ -480,7 +493,7 @@ public static partial class Parquet
                 dictionaryHeader.Int(1, entries.Values.Length);
                 dictionaryHeader.Int(WriteValue2, 0);
                 dictionaryPage.Struct(WriteValue7, dictionaryHeader.Finish());
-                var dictionaryBytes = dictionaryPage.Finish();
+                var dictionaryBytes = Protect(dictionaryPage.Finish(), ParquetModule.DictionaryPageHeader, column);
                 dictionaryStoredSize = dictionaryBytes.Length + dictionaryEncoded.Length;
                 dictionaryRawSize = dictionaryBytes.Length + dictionaryBody.Length;
                 await Emit(dictionaryBytes);
@@ -492,32 +505,18 @@ public static partial class Parquet
 
         /// <summary>Writes one column chunk.</summary>
         /// <param name="leaf">Buffered leaf.</param>
+        /// <param name="column">Column ordinal.</param>
         /// <returns>Chunk metadata and raw size.</returns>
-        private async ValueTask<(byte[] Chunk, long RawSize)> WriteColumn(WriteLeaf leaf)
+        private async ValueTask<(byte[] Chunk, long RawSize)> WriteColumn(WriteLeaf leaf, int column)
         {
             var type = leaf.Physical;
             var dictionary = options.Dictionary && leaf.Field.ClrType == typeof(string) ? WriteDictionary(leaf) : null;
             var body = dictionary is null ? WriteBody(leaf) : dictionary.Value.Body;
             var dictionaryOffset = _position;
-            var (dictionaryStoredSize, dictionaryRawSize) = await EmitDictionary(dictionary, type.Name);
-            var encoded = Compress(body);
-            var page = new WriteCompact();
-            page.Int(1, 0);
-            page.Int(WriteValue2, body.Length);
-            page.Int(WriteValue3, encoded.Length);
-            if (options.Checksums)
-            {
-                page.Int(WriteValue4, unchecked((int)ParquetGzip.Checksum(encoded)));
-            }
-
+            var (dictionaryStoredSize, dictionaryRawSize) = await EmitDictionary(dictionary, type.Name, column);
+            var encoded = Protect(Compress(body), ParquetModule.DataPage, column);
             var levelCount = leaf.Definitions.Count;
-            var data = new WriteCompact();
-            data.Int(1, levelCount);
-            data.Int(WriteValue2, dictionary is null ? 0 : WriteValue8);
-            data.Int(WriteValue3, WriteValue3);
-            data.Int(WriteValue4, WriteValue3);
-            page.Struct(WriteValue5, data.Finish());
-            var header = page.Finish();
+            var header = DataPageHeader(body.Length, encoded, levelCount, dictionary is not null, column);
             var offset = _position;
             var length = header.Length + encoded.Length;
             await Emit(header);
@@ -547,19 +546,77 @@ public static partial class Parquet
             }
 
             WriteSignedStatistics(meta, leaf);
-            await EmitBloomAsync(meta, leaf).ConfigureAwait(false);
+            await EmitBloomAsync(meta, leaf, column).ConfigureAwait(false);
+            var chunk = ColumnChunk(meta.Finish(), offset, leaf.Path, column);
+            leaf.Clear();
+            return (chunk, rawSize);
+        }
+
+        /// <summary>Serializes a data page header.</summary>
+        /// <param name="rawLength">Uncompressed body length.</param>
+        /// <param name="encoded">Stored body.</param>
+        /// <param name="levelCount">Number of values.</param>
+        /// <param name="dictionary">Whether values use dictionary indices.</param>
+        /// <param name="column">Column ordinal.</param>
+        /// <returns>Stored header.</returns>
+        private byte[] DataPageHeader(int rawLength, byte[] encoded, int levelCount, bool dictionary, int column)
+        {
+            var page = new WriteCompact();
+            page.Int(1, 0);
+            page.Int(WriteValue2, rawLength);
+            page.Int(WriteValue3, encoded.Length);
+            if (options.Checksums)
+            {
+                page.Int(WriteValue4, unchecked((int)ParquetGzip.Checksum(encoded)));
+            }
+
+            var data = new WriteCompact();
+            data.Int(1, levelCount);
+            data.Int(WriteValue2, dictionary ? WriteValue8 : 0);
+            data.Int(WriteValue3, WriteValue3);
+            data.Int(WriteValue4, WriteValue3);
+            page.Struct(WriteValue5, data.Finish());
+            return Protect(page.Finish(), ParquetModule.DataPageHeader, column);
+        }
+
+        /// <summary>Serializes a column chunk and protects its metadata.</summary>
+        /// <param name="metadata">Serialized column metadata.</param>
+        /// <param name="offset">Data page offset.</param>
+        /// <param name="path">Physical schema path.</param>
+        /// <param name="column">Column ordinal.</param>
+        /// <returns>Serialized column chunk.</returns>
+        private byte[] ColumnChunk(byte[] metadata, long offset, string[] path, int column)
+        {
             var chunk = new WriteCompact();
             chunk.Int(WriteValue2, offset, true);
-            chunk.Struct(WriteValue3, meta.Finish());
-            leaf.Clear();
-            return (chunk.Finish(), rawSize);
+            if (runtime.Crypto is null)
+            {
+                chunk.Struct(WriteValue3, metadata);
+            }
+            else
+            {
+                var columnCrypto = runtime.Crypto.ColumnMetadata(column, path);
+                if (runtime.Crypto.EncryptFooter && !runtime.Crypto.HasColumnKey(column))
+                {
+                    chunk.Struct(WriteValue3, metadata);
+                }
+
+                chunk.Struct(WriteValue8, columnCrypto);
+                if (!runtime.Crypto.EncryptFooter || runtime.Crypto.HasColumnKey(column))
+                {
+                    chunk.Bytes(WriteValue9, Protect(metadata, ParquetModule.ColumnMetadata, column));
+                }
+            }
+
+            return chunk.Finish();
         }
 
         /// <summary>Appends an uncompressed split-block filter outside the encoded page sizes.</summary>
         /// <param name="metadata">Column metadata to extend.</param>
         /// <param name="leaf">Physical values in this row group.</param>
+        /// <param name="column">Column ordinal.</param>
         /// <returns>Completion of the filter write.</returns>
-        private async ValueTask EmitBloomAsync(WriteCompact metadata, WriteLeaf leaf)
+        private async ValueTask EmitBloomAsync(WriteCompact metadata, WriteLeaf leaf, int column)
         {
             if (options.BloomBytes == 0 || leaf.Physical.Id == 0)
             {
@@ -567,11 +624,12 @@ public static partial class Parquet
             }
 
             var filter = WriteBloom(leaf, options.BloomBytes, cancellationToken);
-            var header = WriteBloomHeader(options.BloomBytes);
+            var header = Protect(WriteBloomHeader(options.BloomBytes), ParquetModule.BloomHeader, column);
+            var blocks = runtime.Crypto is null ? filter.Blocks : Protect(filter.Blocks.ToArray(), ParquetModule.BloomBitset, column).AsMemory();
             metadata.Int(BloomOffsetField, _position, true);
-            metadata.Int(BloomLengthField, header.Length + options.BloomBytes);
+            metadata.Int(BloomLengthField, header.Length + blocks.Length);
             await Emit(header).ConfigureAwait(false);
-            await Emit(filter.Blocks).ConfigureAwait(false);
+            await Emit(blocks).ConfigureAwait(false);
         }
 
         /// <summary>Writes one row group.</summary>
@@ -580,9 +638,9 @@ public static partial class Parquet
         {
             var chunks = new List<byte[]>();
             long size = 0;
-            foreach (var leaf in leaves)
+            for (var column = 0; column < leaves.Length; column++)
             {
-                var (chunk, rawSize) = await WriteColumn(leaf);
+                var (chunk, rawSize) = await WriteColumn(leaves[column], column);
                 chunks.Add(chunk);
                 size += rawSize;
             }
@@ -621,11 +679,22 @@ public static partial class Parquet
             }
 
             WriteSignedColumnOrders(footer, leaves);
+            if (runtime.Crypto is { EncryptFooter: false })
+            {
+                footer.Struct(WriteValue8, runtime.Crypto.AlgorithmMetadata);
+                footer.Bytes(WriteValue9, runtime.Crypto.FooterKeyMetadata);
+            }
+
             var bytes = footer.Finish();
+            if (runtime.Crypto is not null)
+            {
+                bytes = runtime.Crypto.Footer(bytes);
+            }
+
             await Emit(bytes);
             var trailer = new byte[WriteValue8];
             BinaryPrimitives.WriteInt32LittleEndian(trailer, bytes.Length);
-            "PAR1"u8.CopyTo(trailer.AsSpan(WriteValue4));
+            (runtime.Crypto?.EncryptFooter == true ? "PARE"u8 : "PAR1"u8).CopyTo(trailer.AsSpan(WriteValue4));
             await Emit(trailer);
         }
     }

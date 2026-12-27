@@ -81,7 +81,7 @@ internal static class SqlLogSink
             var source = generation == 0 ? path : $"{path}.{generation}";
             if (File.Exists(source))
             {
-                File.Move(source, $"{path}.{generation + 1}", overwrite: true);
+                FileReplacement.Move(source, $"{path}.{generation + 1}", overwrite: true, CancellationToken.None);
             }
         }
     }

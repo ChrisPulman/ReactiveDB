@@ -127,6 +127,7 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest, ubuntu-26.04-arm, windows-11-vs2026-arm, macos-26-intel]
         framework: [net10.0, net11.0]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
     defaults:
       run:
         shell: bash
@@ -279,7 +280,7 @@ jobs:
         if: inputs.releaseVersion == ''
         run: dotnet run --file scripts/TestMinimalApps.cs -- ${{ matrix.framework }}
       - name: Kill and recover an allocated checkpoint writer in Native AOT
-        if: inputs.releaseVersion == '' && (matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest')
+        if: inputs.releaseVersion == ''
         run: |
           out="$RUNNER_TEMP/allocated-checkpoint-drill"
           dotnet publish tests/ReactiveDB.CheckpointDrill -c Release -f "$TFM" --use-current-runtime -p:PublishAot=true -warnaserror -o "$out"
@@ -298,7 +299,6 @@ jobs:
       - name: Drill process-kill crash consistency of durable acknowledgements
         run: dotnet run --file scripts/ProcessKillCrashTest.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
       - name: Run bounded Native AOT capacity soak
-        if: matrix.os == 'ubuntu-latest' || matrix.os == 'windows-latest'
         run: |
           output="$RUNNER_TEMP/reactivedb-capacity"
           if [[ "$RUNNER_OS" == Windows ]]; then output="$(cygpath -u "$output")"; fi
@@ -313,6 +313,12 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Run operational recovery drill
         run: dotnet run --file scripts/RecoveryDrill.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
+      # Each fault reopens the file in all three checkpoint formats and compares every row.
+      - name: Run the portable operational drill matrix
+        run: dotnet run --file scripts/OperationalDrills.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
+      - name: Drill pinned snapshots during checkpoints
+        if: inputs.releaseVersion == ''
+        run: dotnet run --file scripts/PinnedSnapshotDrill.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true -- 2000 5
       - name: Drill abrupt writer termination
         if: inputs.releaseVersion == ''
         run: dotnet run --file scripts/AbruptWriterRecovery.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true

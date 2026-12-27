@@ -43,6 +43,9 @@ internal sealed partial class SqlAggregate<T>
         /// <summary>Gets a value indicating whether this projection accumulates a second moment.</summary>
         internal bool IsDispersion { get; } = SqlDispersion.Supports(Operation);
 
+        /// <summary>Gets the locale order of extrema, or null for the default value order.</summary>
+        internal Comparison<object?>? Order { get; } = SqlCollatedReader<T>.LocaleOrder(Second ?? Read);
+
         /// <summary>Gets a value indicating whether disjoint numeric ranges can be combined.</summary>
         internal bool Invertible => !Distinct && Operation is CountOperation or "SUM" or "AVG";
 

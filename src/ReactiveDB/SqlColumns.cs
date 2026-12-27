@@ -147,13 +147,18 @@ internal readonly record struct SqlColumns(SqlStar Schema)
     /// <exception cref="FormatException">Missing capture.</exception>
     private static string Label(string alias, SqlField field)
     {
-        var template = alias.StartsWith('"') ? SqlIdentifier.Decode(alias) : alias.Trim('\'').Replace("''", "'", StringComparison.Ordinal);
+        var template = alias[0] switch
+        {
+            '"' => SqlIdentifier.Decode(alias),
+            '\'' => alias[1..^1].Replace("''", "'", StringComparison.Ordinal),
+            _ => SqlQuotedNames.Decode(alias),
+        };
         return Capture.Replace(template, match =>
         {
             var index = int.Parse(match.Groups["number"].ValueSpan, System.Globalization.CultureInfo.InvariantCulture);
             if (index == 0)
             {
-                return field.Name;
+                return field.Label;
             }
 
             if (field.Capture is null || index >= field.Capture.Length)

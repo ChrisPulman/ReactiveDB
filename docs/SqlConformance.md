@@ -2,7 +2,7 @@
 
 The source is [TechnicalSpecification.md](../TechnicalSpecification.md), R14 in §25.4. The table covers statement syntax and observable binding, schema, result, effect and diagnostic behavior from chapters 05–09, 15, 20 and 23. It also includes SQL transaction control (§03.3, §03.9) and the correlated JSON follow-up from [#331](https://github.com/ChrisPulman/ReactiveDB/issues/331) (§09.3, §14.7).
 
-The unit of inventory is a grammar or binding feature, not every function overload or execution path. Numerical accuracy and individual type/function catalogs belong to R15; physical plans and storage guarantees belong to their corresponding blockers. These boundaries do not exclude SQL-facing grammar or observable transaction and catalog behavior. This is a verified **subset**, not a claim that the full specification or R14 has been satisfied.
+The unit of inventory is a grammar or binding feature, not every function overload or execution path. Numerical accuracy and individual type/function catalogs belong to R15; physical plans and storage guarantees belong to their corresponding blockers. These boundaries do not exclude SQL-facing grammar or observable transaction and catalog behavior. The 87 acceptance rows below map all 85 numbered SQL criteria and the two DDL-12 extensions to success and error evidence. The executable SQL table is a representative subset. Cross-platform qualification is tracked separately from implemented SQL behavior.
 
 ## Executable entries
 
@@ -111,11 +111,11 @@ rows in the executable inventory table.
 
 This table maps the 85 numbered criteria in §05.10, §06.12, §07, §08, §15.9 and §20.9 of the specification. DDL-12a and DDL-12b extend DDL-12. The test names are `Class.Method` in `tests/ReactiveDB.Tests`. `SqlConformanceScopeTests.InventoryMapsAcceptanceCriteria` compares the identifiers with the specification.
 
-The last column lists what is still missing. S and V identifiers are tasks in [NodeTasks.md](readiness-audit/NodeTasks.md). G identifiers are gaps that no task covers yet. They are described in [the R14 review](readiness-audit/R14-review.md#gaps-without-a-task). `None` means that every clause has a test.
+Each row names success and error or boundary tests. The last column identifies outstanding checks in the [R14 review](readiness-audit/R14-review.md#acceptance-criteria-review).
 
 | Criterion | Success evidence | Error or boundary evidence | Remaining work |
 | --- | --- | --- | --- |
-| SQLFRONT-01 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.RejectsInvalidQuery` | S2: report the position of the opening slash |
+| SQLFRONT-01 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.RejectsInvalidQuery` | Open defect. `SELECT 1 /*` reports offset 0 instead of 9 on both targets. |
 | SQLFRONT-02 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlAdjacentBatchTests.Mutations_AdjacentLiterals_PreserveTextAndStatementBoundaries` | `SqlQueryCriteriaTests.RejectsInvalidQuery` | None |
 | SQLFRONT-03 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlExtendedLiteralTests.EscapeValue` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlExtendedLiteralTests.MalformedLiteral` | None |
 | SQLFRONT-04 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlAdjacentLiteralTests.NewlineSeparatedSegmentsConcatenate` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlAdjacentCommentTests.RejectsSameLineGaps` | None |
@@ -132,7 +132,7 @@ The last column lists what is still missing. S and V identifiers are tasks in [N
 | SQLFRONT-15 | `SqlDiagnosticTests.SyntaxSpanUsesOriginalText` | `SqlDiagnosticTests.PreparedSyntaxKeepsOriginalOffset`, `SqlDiagnosticTests.BatchCountsNonemptyStatements` | None |
 | SQLFRONT-16 | `SqlDiagnosticTests.LimitKeepsSessionUsable` | `SqlDiagnosticTests.ParserBudgetsRemainIndependent`, `SqlSessionCriteriaTests.NestingLimitKeepsSessionUsable` | None |
 | SQLFRONT-17 | `SqlSessionCriteriaTests.ConcurrentExecutionsKeepArguments`, `SqlPreparedStatementTests.ConcurrentArguments` | `SqlSessionCriteriaTests.ConcurrentExecutionsKeepArguments`, `SqlPreparedStatementTests.PreparedReturning` | None |
-| DDL-01 | `SqlSchemaTests.Reads`, `SqlSchemaTests.Resolves`, `SqlSchemaTests.SchemasSurviveReopen` | `SqlSchemaTests.Rejects` | None |
+| DDL-01 | `SqlQuotedIdentifierTests.Changes`, `SqlQuotedStorageTests.Reopens`, `SqlSchemaTests.Reads`, `SqlSchemaTests.Resolves`, `SqlSchemaTests.SchemasSurviveReopen` | `SqlSchemaTests.Rejects` | None |
 | DDL-02 | `SqlDefinitionCriteriaTests.CopiedTableHasNoDefault`, `SqlDeclarationTests.CopyEmptySchema` | `SqlDefinitionCriteriaTests.CopiedTableHasNoDefault`, `SqlDeclarationTests.CreateFromQuery` | None |
 | DDL-03 | `SqlTemporaryTests.Reads`, `SqlTemporaryTests.TemporaryTablesAreNotPersisted` | `SqlTemporaryTests.Rejects` | None |
 | DDL-04 | `SqlCheckTests.ConstraintsAndNulls`, `SqlCreateJournalTests.ConstraintRecovery` | `SqlCheckTests.ConstraintsAndNulls`, `SqlCheckTests.FailedBatchAndUpdateRollBack` | None |
@@ -171,7 +171,7 @@ The last column lists what is still missing. S and V identifiers are tasks in [N
 | SELECT-04 | `QueryDuplicatesTests.OrderedRepresentativeAndCompleteRow` | `DistinctOnTests.InvalidList` | None |
 | SELECT-05 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.NegativeLimitFailsBeforeEnumeration`, `QuerySliceTests.InvalidCounts` | None |
 | SELECT-06 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlQueryCriteriaTests.EmptyResultsKeepNames` | `SamplingTests.Invalid` | None |
-| SELECT-07 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `QuantifierTruthTableTests.ExhaustiveTruthTable` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `ScalarSubqueryTests.MultipleRowsThrowInvalidOperationException` | S2: the error does not name scalar cardinality |
+| SELECT-07 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `QuantifierTruthTableTests.ExhaustiveTruthTable` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `ScalarSubqueryTests.MultipleRowsThrowInvalidOperationException` | None |
 | SELECT-08 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `NestedCorrelationTests.RepeatedOuterKey` | `CorrelatedScalarTests.MultipleMatchingRowsThrow` | None |
 | SELECT-09 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlMaterializationTests.SharedWithinEnumeration` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlVolatileCteTests.AliasArity` | None |
 | SELECT-10 | `SqlRecursionCriteriaTests.ReturnsExpectedRows`, `VolatileRecursionTests.PrefixResumesOnce`, `VolatileRecursionTests.LimitStopsCycle`, `VolatileRecursionTests.SharedCycle`, `SqlRecursionSpillTests.OrdinaryRecursionMatchesRowsAndActuallySpills`, `SqlRecursionSpillTests.EarlyLimitPreservesMaterializationDemand` | `SqlRecursionCriteriaTests.EndlessRecursionStopsOnCancellation`, `RecursiveUnionTests.InvalidShape` | None |
@@ -190,7 +190,7 @@ The last column lists what is still missing. S and V identifiers are tasks in [N
 | AGGREGATE-08 | `SqlGroupedWindowTests.WindowsUseCompletedGroups`, `SqlGroupedWindowTests.GroupKeysResolveBeforePrivateOperands`, `SqlSessionCriteriaTests.ObservedLeadersMatchBatch` | `SqlGroupedWindowTests.RejectsInvalidGroupedWindow` | None |
 | AGGREGATE-09 | `SqlQueryCriteriaTests.ReturnsExpectedRows` | `SqlQueryCriteriaTests.RejectsInvalidQuery`, `SqlWindowSlidingTests.InvalidFunctionThrows` | None |
 | AGGREGATE-10 | `SqlSessionCriteriaTests.ObservedLeadersMatchBatch`, `SqlSessionCriteriaTests.ObservedLeadersAfterSpilledInput`, `ApproximateAggregateMergeTests.SeededDistinctMergeOrders`, `ApproximateAggregateMergeTests.SeededQuantileMergeOrders`, `ApproximateAggregateMergeTests.SeededHeavyHitters`, `SqlWindowSpillTests.FixedRowsUseIntegerBatchUnderForcedSpill`, `SqlWindowSpillTests.PeerFramesAndQualifyMatchRowEngineUnderForcedSpill` | `SqlSessionCriteriaTests.WindowOrderingObservesCancellation`, `SqlWindowSpillTests.UnsupportedOrOversizedWindowReportsMemoryLimit` | None |
-| OPS-01 | `SqlOperationCriteriaTests.DescribeDoesNotScan` | `SqlOperationCriteriaTests.DescribeDoesNotScan`, `SqlDescribeTests.ProjectionDescription` | None |
+| OPS-01 | `SqlViewJoinDeclarationTests.EmptyJoin`, `SqlViewJoinDeclarationTests.RecoveredJoin`, `SqlOperationCriteriaTests.DescribeDoesNotScan` | `SqlOperationCriteriaTests.DescribeDoesNotScan`, `SqlDescribeTests.ProjectionDescription` | None |
 | OPS-02 | `SqlOperationCriteriaTests.ShowTablesUsesSnapshot`, `SqlDescribeTests.ShowCatalog` | `SqlDescribeTests.ShowCatalog` | None |
 | OPS-03 | `SqlQueryCriteriaTests.ReturnsExpectedRows`, `SqlSummarizeTests.EmptyAndNullSummary` | `SqlSummarizeTests.MalformedSummary` | None |
 | OPS-04 | `SqlOperationCriteriaTests.ColumnDefaultsMatchDescribe`, `SqlInformationTests.ColumnsReflectDeclarations`, `SqlTableIdentityTests.RecreatedTableChangesIdentity`, `SqlTableIdentityTests.IdentitySurvivesRecovery` | `SqlTableIdentityTests.StoredIdentityValidation`, `SqlOperationCriteriaTests.ColumnDefaultsMatchDescribe` checks an absent table | None |
@@ -201,19 +201,22 @@ The last column lists what is still missing. S and V identifiers are tasks in [N
 | OPS-09 | `SqlOperationCriteriaTests.ImportPreservesQuotedFields`, `ShellImportTests.PreservesQuotedRecords` | `ShellImportTests.RollsBackDefaultImport`, `ShellImportTests.RejectLimitRollsBackCreation`, `SqlCopyTests.FailedLoadsAreAtomic` | None |
 | OPS-10 | `ShellApplicationTests.OnceOutput`, `ShellCommandTests.OutputDestinations` | `ShellCommandTests.OutputFailureRecovery` | None |
 | OPS-11 | `SqlOperationCriteriaTests.RestoreUsesCapturedRows`, `SnapshotBackupTests.RecoversCapturedCommit` | `SqlOperationCriteriaTests.RestoreUsesCapturedRows`, `MalformedInputRegressionTests.RetainedCheckpointsAreInvalidData` | None |
-| OPS-12 | `SqlDiagnosticLogTests.BoundedAndCancellable`, `SqlDiagnosticLogTests.ResourceCounters`, `SqlDiagnosticLogTests.ReopenAsync`, `SqlLogSinkTests.RotationAndRetention` | `SqlDiagnosticLogTests.SafeSinksAsync`, `SqlDiagnosticLogTests.FetchErrors`, `ProcessRecoveryTests.RecoverAfterExit` | S12: complete drill matrix with validation after reopen |
+| OPS-12 | `SqlDiagnosticLogTests.BoundedAndCancellable`, `SqlDiagnosticLogTests.ReopenAsync`, `SqlDiagnosticEventTests.Correlates`, `SqlDiagnosticEventTests.ShutdownOnce`, `ShellDiagnosticsTests.CommandWritesPrivateBundle`, [`OperationalDrills.cs`](../scripts/OperationalDrills.cs) | `SqlDiagnosticEventTests.ClassifiesFailures`, `SqlDiagnosticEventTests.RetryDeadline`, `ShellDiagnosticsTests.OptionKeepsExistingFile` | Open Linux full-volume drill and combined Linux and macOS runs |
 
 ## Session and projection coverage
 
 - `SqlPreparedCteTests` and `SqlPreparedCteValidationTests` cover parameters in common table expressions and the outer query, snapshot binding and rejection of mutations inside read templates.
 - `SqlPreparedDecimalParameterTests` and `SqlPreparedCompositeTests` exercise declared decimal, list and struct conversions, including null and invalid values.
 - `SqlVariableSubqueryTests` checks one-column scalar assignments against snapshots, staged changes and file-backed handles.
-- `SqlQuotedProjectionAliasTests` checks quoted result names, escaped quotes and malformed aliases. This coverage applies to projection labels. General quoted DDL identifiers need separate evidence.
+- `SqlQuotedProjectionAliasTests` checks quoted result names, escaped quotes and malformed aliases. This coverage applies to projection labels. `SqlQuotedIdentifierTests.Queries`, `Changes` and `Rejections` cover general quoted DDL and DML names; `SqlQuotedStorageTests.Reopens`, `Copies` and `Exports` cover recovery and transfer.
 - `SelectAliasTests` and `SelectAliasSyntaxTests` check select-list aliases without `AS`, including quoted names, stored definitions after reopen, and original error offsets. Reserved words still end the expression and need `AS` to be used as an alias.
 
-## Open conformance areas
+## Qualification and approved limits
 
-- **§05, §03:** [String literals](SqlExtendedLiterals.md) support newline-separated single-quoted segments after comment handling and escape expansion. Same-line adjacency and implicit dollar-string adjacency are rejected. Original-source diagnostics, resource limits, SQL session transaction state and continuation after a recoverable failed statement remain open. The batch API is intentionally atomic and cannot continue a failed script.
-- **§06–07:** Schemas, `USE`, `SET search_path`, temporary tables and views, and scalar and table macros are covered by SQL-30 to SQL-37 and [Schemas](Schemas.md), which lists their limits. Connection-scoped `ATTACH`, `DETACH` and active catalog selection with `USE` are described in [Attached databases](Attachments.md); they are not represented by executable entries in this table. `USE alias` selects an attachment and its `main` schema, `USE alias.schema` selects an explicit schema, and `USE reactivedb` returns to primary `main`. Active attachments cannot be detached, read-only attachments reject writes, and cross-catalog writes are unsupported. Remaining stateful DDL and DML forms (including schema-dependent alterations, conflict clauses, and merge actions) also need individual inventory entries with result, schema, effect and error witnesses.
-- **§08–09:** SQL-38 to SQL-44 cover representative projection, sampling, positional and ASOF joins, pivot, unpivot and quantified subquery behavior. Further variants need paired witnesses. [Calendar series](SqlExtendedLiterals.md#calendar-series-per-input-row) can dispatch `generate_series(t.a,t.b,t.s)` and `range(t.a,t.b,t.s)` from three outer input types without temporal keywords in the call. Lateral binding also supports correlated `sql_tokenize` and registered application table functions, including unmatched left rows and repeated arguments.
-- **§15, §20, §23:** Remaining aggregate/window syntax variants, administration statements and compatibility utilities need entries; the SQL-side resource lifecycle and access rules are not proven by this corpus.
+The S1–S13 SQL implementation work is present in PR #809. The coordinator reports 26,717 library tests passing on each target. See [chapter 23](TypeFunctionConformanceInventory.md#additional-contracts-in-chapter-23) for EXTRA-01 through EXTRA-06.
+
+- SQLFRONT-05, 10, 15 and 16 have separator, ambiguity, original-source span and parser-budget evidence. `SqlConnectionScriptTests`, `SqlConnectionTransactionTests` and `SqlConnectionCancellationTests` cover full-script preflight, state across calls, rollback, cancellation, disposal and recovery.
+- DDL-08, 10, 12a, 12b and 13 have generated-column, dependency, macro-scope and named-type evidence, including rejection and recovery. `SqlViewJoinDeclarationTests.EmptyJoin`, `RecoveredJoin` and `IncompatibleSharedKeys` cover metadata-only join declarations and invalid shared keys.
+- `SqlQuotedIdentifierTests.Queries`, `Changes` and `Rejections` and `SqlQuotedStorageTests.Reopens`, `Copies` and `Exports` cover quoted names, aliases, group ordering, errors and transfer. Computed expressions without a static declaration can still report an unknown type; see `SqlViewExpressionMetadataTests.UnknownExpressions`.
+- D4 is the approved limit of one writable database per transaction. `SqlDefinitionCriteriaTests.ReadOnlyAttachmentKeepsState`, `SqlAttachmentFileTests.WritableSqlAttachmentPersistsAfterDetach` and `SqlConnectionTransactionTests.CatalogGuard` cover attachment effects and rejected access. Explicit connection transactions currently use the primary catalog.
+- OPS-12 has bounded-log, cancellation, private-bundle and portable drill evidence on Windows. Linux full-volume and combined Linux/macOS operational qualification remain for F1. See [engine qualification](readiness-audit/EngineQualification.md). R18 performance and platform release gates remain separate from SQL semantic evidence.

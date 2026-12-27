@@ -16,6 +16,9 @@ internal sealed class ShellOptions
     /// <summary>Gets the optional initialization file.</summary>
     internal string? Init { get; private set; }
 
+    /// <summary>Gets the optional diagnostic bundle destination.</summary>
+    internal string? Diagnostics { get; private set; }
+
     /// <summary>Gets whether initialization is disabled.</summary>
     internal bool NoInit { get; private set; }
 
@@ -166,6 +169,12 @@ internal sealed class ShellOptions
             case "-init":
             {
                 Init = Value(args, ref index);
+                break;
+            }
+
+            case "-diagnostics":
+            {
+                Diagnostics = Value(args, ref index);
                 break;
             }
 

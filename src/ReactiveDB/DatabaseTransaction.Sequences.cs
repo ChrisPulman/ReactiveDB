@@ -80,11 +80,12 @@ public sealed partial class DatabaseTransaction
     /// <returns>Number of rows produced.</returns>
     private static async ValueTask<long> CollectRowsAsync(SqlResult result, List<IReadOnlyDictionary<string, object?>> output, CancellationToken token)
     {
+        Dictionary<string, int>? labels = null;
         await using var cursor = result.Rows.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
-            output.Add(cursor.Current);
+            output.Add(SqlQuotedNames.Present(cursor.Current, ref labels));
         }
 
         return output.Count;
@@ -142,8 +143,13 @@ public sealed partial class DatabaseTransaction
                 var affected = before.IsEmpty
                     ? await ExecuteStatementAsync(sql, output, cancellationToken).ConfigureAwait(false)
                     : await GuardAsync(before, sql, output, cancellationToken).ConfigureAwait(false);
-                Basis.RandomState.ActiveLog?.Completed(Started, "transaction", "statement");
+                Basis.RandomState.ActiveLog?.Completed(Started, SqlDiagnosticLog.TransactionComponent, "statement");
                 return affected;
+            }
+            catch (Exception error)
+            {
+                Basis.RandomState.ActiveLog?.Failed(Started, SqlDiagnosticLog.TransactionComponent, error);
+                throw;
             }
             finally
             {
@@ -265,6 +271,11 @@ public sealed partial class DatabaseTransaction
             return;
         }
 
+        if (SqlQuotedNames.IsEncoded(name))
+        {
+            throw new FormatException("Sequence names must be ordinary words.");
+        }
+
         var sequence = SqlSequence.Parse(groups["options"].Value);
         var replace = groups["replace"].Success;
         if (replace && groups[Preserve].Success)
@@ -303,7 +314,7 @@ public sealed partial class DatabaseTransaction
                 {
                     if (column.DefaultValue is SqlSequenceCall next && name.Equals(next.Name, StringComparison.OrdinalIgnoreCase))
                     {
-                        throw new InvalidOperationException($"Column '{column.Name}' depends on sequence '{name}'.");
+                        throw new InvalidOperationException($"Column '{SqlQuotedNames.Decode(column.Name)}' depends on sequence '{name}'.");
                     }
                 }
             }

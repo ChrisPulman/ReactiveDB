@@ -16,10 +16,16 @@ internal sealed partial class SqlVectorizedPlan
     /// <typeparam name="T">Source row type.</typeparam>
     /// <param name="layout">Direct table layout, or null for other sources.</param>
     /// <param name="names">Projected labels.</param>
-    /// <param name="columns">Bound projection and filter readers.</param>
+    /// <param name="columns">Bound projection readers, including aliases.</param>
     /// <param name="filter">WHERE text.</param>
+    /// <param name="scanColumns">Input readers visible to WHERE when an alias hides one, or null to use the projection readers.</param>
     /// <returns>A lowered plan, or null for the row engine.</returns>
-    internal static SqlVectorizedPlan? Select<T>(SqlLayout? layout, string[] names, Dictionary<string, Func<T, object?>> columns, string filter)
+    internal static SqlVectorizedPlan? Select<T>(
+        SqlLayout? layout,
+        string[] names,
+        Dictionary<string, Func<T, object?>> columns,
+        string filter,
+        Dictionary<string, Func<T, object?>>? scanColumns = null)
     {
         if (layout is null || !SqlVectorization.Enabled)
         {
@@ -35,7 +41,7 @@ internal sealed partial class SqlVectorizedPlan
             }
         }
 
-        return filter.Length == 0 || plan.Filter(filter, name => columns.TryGetValue(name, out var read) ? read : null) ? plan : null;
+        return filter.Length == 0 || plan.Filter(filter, name => (scanColumns ?? columns).GetValueOrDefault(name)) ? plan : null;
     }
 
     /// <summary>Streams matching records in source order without reading beyond the requested page.</summary>

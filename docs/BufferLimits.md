@@ -85,6 +85,16 @@ Other grouping sets, grouped projections with volatile expressions, and grouped 
 
 The spill codec supports common scalar SQL values, enum values of a type in the catalog, arrays and row records. A retained key, grouped input or result that exceeds its spill workspace fails with a memory-limit error. A statement that exhausts the disk quota fails with a `query_spill_bytes` error. The row-count limit also applies. Grouped consumers that request a materialized result retain the final result rows.
 
+## Temporary storage for joins
+
+With a finite `query_memory_bytes`, a join keeps its right input in memory for up to an eighth of the budget. A larger input moves to packed spill blocks. This covers INNER, LEFT, RIGHT, FULL, SEMI and ANTI joins, with equality keys or any other condition. Pairs keep the order of the row engine, including unmatched rows. INNER and LEFT joins `ON` one INTEGER or BIGINT key use a separate [partitioned batch path](vectorized-execution.md) when the right input has only integer columns.
+
+Equality keys that spill are sorted by hash, and each left row reads only the blocks that can hold its key. `USING` and `NATURAL` joins on several columns use this form. Other conditions, including `ON a.x = b.x AND a.y = b.y`, read the whole right input for each left row, so they can be slow once that input spills. SEMI and ANTI joins on equality keys store distinct keys only, and `buffer_max_rows` counts those keys.
+
+Each stored row must fit in 1/128 of the budget, and in the merge workspace when the join has equality keys. A row that is too large, or an exhausted budget, raises an error that names `query_memory_bytes`. Maps, variants, tagged unions, tuples and application values work in memory but cannot be spilled. LATERAL, ASOF and POSITIONAL joins stay on the row engine and are not charged to the budget.
+
+`EXPLAIN` reports `join` as `packed key join`, `packed predicate join` or `row`.
+
 ## Temporary storage for window projections
 
 With a finite `query_memory_bytes`, a projection that shares one window specification can sort its inputs into packed runs and replay one complete partition at a time. The frame engine sees every peer in the partition and supports `ROWS`, `RANGE`, and `GROUPS`, frame exclusions, and `IGNORE NULLS` and `RESPECT NULLS` on eligible value functions. `QUALIFY` runs after the window. Output runs restore encounter order or the requested visible `ORDER BY`, including ties. The row limit still counts matching rows before `QUALIFY`.

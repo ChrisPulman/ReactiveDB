@@ -44,7 +44,7 @@ internal sealed class SqlCopyJsonInput
 
         foreach (var column in columns)
         {
-            if (_positions.TryGetValue(column.Name, out var index))
+            if (_positions.TryGetValue(SqlQuotedNames.Decode(column.Name), out var index))
             {
                 _readers[index] = Bind(column.TypeName);
             }

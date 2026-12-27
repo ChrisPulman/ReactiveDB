@@ -39,7 +39,7 @@ internal static class SqlSignaturesSources
         registry.Add("pragma_table_info pragma_storage_info", tableKind, table, ["table_name:VARCHAR"], volatility: ScalarVolatility.Stable);
         registry.Add("pragma_storage_info", tableKind, table, ["table_name:VARCHAR", "include_segment_info:BOOLEAN"], volatility: ScalarVolatility.Stable);
         const string files = "read_csv read_csv_auto read_json read_json_auto read_json_objects read_ndjson read_ndjson_auto read_ndjson_objects read_parquet parquet_scan "
-            + "parquet_file_metadata parquet_metadata parquet_schema parquet_kv_metadata read_text read_blob glob";
+            + "parquet_file_metadata parquet_metadata parquet_schema parquet_kv_metadata read_text read_blob glob read_xlsx read_avro read_orc iceberg_scan delta_scan";
         registry.Add(files, tableKind, table, ["path:VARCHAR"], volatility: ScalarVolatility.Volatile);
         registry.Add(files, tableKind, table, ["paths:VARCHAR[]"], volatility: ScalarVolatility.Volatile);
     }

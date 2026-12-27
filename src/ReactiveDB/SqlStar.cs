@@ -111,7 +111,7 @@ internal readonly record struct SqlStar(IEnumerable<string> Visible, IEnumerable
         }
 
         var columns = new Dictionary<string, Func<int, object?>>(StringComparer.OrdinalIgnoreCase);
-        columns.Add(lambda.Groups["name"].Value, index => fields[index].Name);
+        columns.Add(lambda.Groups["name"].Value, index => fields[index].Label);
         if (lambda.Groups["index"].Success)
         {
             columns.Add(lambda.Groups["index"].Value, static index => index + 1);
@@ -173,7 +173,7 @@ internal readonly record struct SqlStar(IEnumerable<string> Visible, IEnumerable
         {
             if (fields.RemoveAll(field => field.Matches(item)) == 0)
             {
-                throw new ArgumentException($"Unknown excluded column '{item}'.", nameof(item));
+                throw new ArgumentException($"Unknown excluded column '{SqlQuotedNames.Decode(item)}'.", nameof(item));
             }
 
             return;
@@ -210,13 +210,13 @@ internal readonly record struct SqlStar(IEnumerable<string> Visible, IEnumerable
 
             if (index >= 0)
             {
-                throw new ArgumentException($"Ambiguous column '{name}'.", nameof(name));
+                throw new ArgumentException($"Ambiguous column '{SqlQuotedNames.Decode(name)}'.", nameof(name));
             }
 
             index = i;
         }
 
-        return index >= 0 ? index : throw new ArgumentException($"Unknown field '{name}'.", nameof(name));
+        return index >= 0 ? index : throw new ArgumentException($"Unknown field '{SqlQuotedNames.Decode(name)}'.", nameof(name));
     }
 
     /// <summary>Collects only visible names or one qualified source.</summary>

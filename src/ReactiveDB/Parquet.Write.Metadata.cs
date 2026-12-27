@@ -71,7 +71,7 @@ public static partial class Parquet
         cancellationToken.ThrowIfCancellationRequested();
         var metadata = WriteMetadata(options.KeyValueMetadata);
         var encoding = (options.Compression, options.WritePageChecksums, options.DictionaryEncoding, metadata, options.BloomFilterBytes);
-        return WritePlannedAsync(rows, fields, destination, encoding, options.RowGroupSize, cancellationToken);
+        return WritePlannedAsync(rows, fields, destination, encoding, options.RowGroupSize, cancellationToken, options.Encryption);
     }
 
     /// <summary>Validates and snapshots file entries into compact structures.</summary>

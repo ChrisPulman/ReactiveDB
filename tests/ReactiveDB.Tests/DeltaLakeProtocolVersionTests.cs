@@ -33,8 +33,12 @@ public sealed class DeltaLakeProtocolVersionTests
     [Arguments("{\"protocol\":{\"minReaderVersion\":1,\"minWriterVersion\":5}}")]
     [Arguments("{\"protocol\":{\"minReaderVersion\":1,\"minWriterVersion\":6}}")]
     [Arguments("{\"protocol\":{\"minReaderVersion\":1,\"minWriterVersion\":7,\"writerFeatures\":[\"appendOnly\"]}}")]
+    [Arguments("{\"protocol\":{\"minReaderVersion\":2,\"minWriterVersion\":5}}")]
+    [Arguments("{\"protocol\":{\"minReaderVersion\":2,\"minWriterVersion\":6}}")]
+    [Arguments("{\"protocol\":{\"minReaderVersion\":2,\"minWriterVersion\":7,\"writerFeatures\":[\"columnMapping\"]}}")]
     [Arguments("{\"protocol\":{\"minReaderVersion\":3,\"minWriterVersion\":7,\"readerFeatures\":[],\"writerFeatures\":[]}}")]
     [Arguments("{\"protocol\":{\"minReaderVersion\":3,\"minWriterVersion\":7,\"readerFeatures\":[\"timestampNtz\"],\"writerFeatures\":[\"timestampNtz\"]}}")]
+    [Arguments("{\"protocol\":{\"minReaderVersion\":3,\"minWriterVersion\":7,\"readerFeatures\":[\"vacuumProtocolCheck\"],\"writerFeatures\":[\"vacuumProtocolCheck\"]}}")]
     public async Task LoadAsync_SupportedProtocol_ReplaysCommit(string protocol)
     {
         var snapshot = await LoadAsync(protocol);
@@ -49,7 +53,11 @@ public sealed class DeltaLakeProtocolVersionTests
     /// <returns>Assertion completion.</returns>
     [Test]
     [Arguments("{\"protocol\":{\"minReaderVersion\":0,\"minWriterVersion\":1}}")]
-    [Arguments("{\"protocol\":{\"minReaderVersion\":2,\"minWriterVersion\":6}}")]
+    [Arguments("{\"protocol\":{\"minReaderVersion\":2,\"minWriterVersion\":4}}")]
+    [Arguments("{\"protocol\":{\"minReaderVersion\":2,\"minWriterVersion\":7,\"writerFeatures\":[]}}")]
+    [Arguments("{\"protocol\":{\"minReaderVersion\":2,\"minWriterVersion\":7,\"writerFeatures\":[\"columnMapping\",\"deletionVectors\"]}}")]
+    [Arguments("{\"protocol\":{\"minReaderVersion\":1,\"minWriterVersion\":7,\"writerFeatures\":[\"columnMapping\"]}}")]
+    [Arguments("{\"protocol\":{\"minReaderVersion\":1,\"minWriterVersion\":2,\"readerFeatures\":[]}}")]
     [Arguments("{\"protocol\":{\"minReaderVersion\":4,\"minWriterVersion\":7,\"readerFeatures\":[],\"writerFeatures\":[]}}")]
     [Arguments("{\"protocol\":{\"minReaderVersion\":1,\"minWriterVersion\":0}}")]
     [Arguments("{\"protocol\":{\"minReaderVersion\":1,\"minWriterVersion\":8,\"writerFeatures\":[]}}")]
@@ -60,8 +68,25 @@ public sealed class DeltaLakeProtocolVersionTests
     [Arguments("{\"protocol\":{\"minReaderVersion\":3,\"minWriterVersion\":7,\"readerFeatures\":[\"unknownFeature\"],\"writerFeatures\":[]}}")]
     [Arguments("{\"protocol\":{\"minReaderVersion\":3,\"minWriterVersion\":7,\"readerFeatures\":[\"timestampNtz\"],\"writerFeatures\":[]}}")]
     [Arguments("{\"protocol\":{\"minReaderVersion\":3,\"minWriterVersion\":7,\"readerFeatures\":[],\"writerFeatures\":[\"timestampNtz\"]}}")]
+    [Arguments("{\"protocol\":{\"minReaderVersion\":3,\"minWriterVersion\":7,\"readerFeatures\":[\"vacuumProtocolCheck\"],\"writerFeatures\":[]}}")]
     public async Task LoadAsync_UnsupportedProtocol_Throws(string protocol) =>
         await Assert.That(async () => await LoadAsync(protocol)).Throws<NotSupportedException>();
+
+    /// <summary>Reader features without an implementation are rejected by name.</summary>
+    /// <param name="feature">Feature name.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("typeWidening")]
+    [Arguments("typeWidening-preview")]
+    [Arguments("variantType")]
+    [Arguments("variantShredding-preview")]
+    [Arguments("catalogManaged")]
+    public async Task LoadAsync_UnsupportedFeature_NamesFeature(string feature)
+    {
+        var protocol = $$$"""{"protocol":{"minReaderVersion":3,"minWriterVersion":7,"readerFeatures":["{{{feature}}}"],"writerFeatures":["{{{feature}}}"]}}""";
+
+        await Assert.That(async () => await LoadAsync(protocol)).Throws<NotSupportedException>().WithMessageContaining($"'{feature}'");
+    }
 
     /// <summary>Loads a single in-memory transaction log through the public replay API.</summary>
     /// <param name="protocol">Protocol action JSON.</param>

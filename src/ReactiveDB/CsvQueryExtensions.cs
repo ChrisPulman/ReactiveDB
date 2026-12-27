@@ -11,10 +11,10 @@ namespace ReactiveDB;
 public static partial class CsvQueryExtensions
 {
     /// <summary>Matches an unquoted source function.</summary>
-    private static readonly Regex Source = new(@"\bFROM\s+read_csv\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex Source = new(@"\bFROM\s+read_csv\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Matches the automatic source function.</summary>
-    private static readonly Regex AutoSource = new(@"\bFROM\s+read_csv_auto\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex AutoSource = new(@"\bFROM\s+read_csv_auto\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Extension members for a caller-owned reader.</summary>
     /// <param name="reader">Input reader.</param>

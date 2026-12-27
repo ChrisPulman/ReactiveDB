@@ -58,7 +58,7 @@ public static partial class IcebergTable
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(resolver);
-        return ReadRowsAsync(snapshot, resolver, null, cancellationToken);
+        return ReadRowsAsync(snapshot, resolver, new(), cancellationToken);
     }
 
     /// <summary>Applies position and equality deletes using file-specific schema mappings.</summary>
@@ -76,42 +76,123 @@ public static partial class IcebergTable
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(resolver);
         ArgumentNullException.ThrowIfNull(resolveField);
-        return ReadRowsAsync(snapshot, resolver, resolveField, cancellationToken);
+        return ReadRowsAsync(snapshot, resolver, new() { ResolveField = resolveField }, cancellationToken);
+    }
+
+    /// <summary>Reads rows with optional equality delete mappings and row lineage.</summary>
+    /// <param name="snapshot">Selected snapshot.</param>
+    /// <param name="options">Scan options.</param>
+    /// <param name="resolver">Resolves caller-authorized streams.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>Rows visible at the selected snapshot.</returns>
+    /// <exception cref="NotSupportedException">Row lineage requires a snapshot read from version 3 metadata.</exception>
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(
+        IcebergSnapshot snapshot,
+        IcebergReadOptions options,
+        Func<string, CancellationToken, ValueTask<Stream>> resolver,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentNullException.ThrowIfNull(resolver);
+        ArgumentNullException.ThrowIfNull(options);
+        if (snapshot.Layout is null && (options.IncludeRowId || options.IncludeLastUpdatedSequenceNumber))
+        {
+            throw new NotSupportedException("Iceberg row lineage requires metadata format version 3.");
+        }
+
+        return ReadRowsAsync(snapshot, resolver, options, cancellationToken);
     }
 
     /// <summary>Filters physical rows using the complete delete indexes.</summary>
     /// <param name="snapshot">Selected snapshot.</param>
     /// <param name="resolver">Stream resolver.</param>
-    /// <param name="resolveField">Optional file-specific schema mapping.</param>
+    /// <param name="options">Scan options.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     /// <returns>Surviving rows.</returns>
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
         IcebergSnapshot snapshot,
         Func<string, CancellationToken, ValueTask<Stream>> resolver,
-        Func<string, int, IReadOnlyList<string>?>? resolveField,
+        IcebergReadOptions options,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var equality = resolveField is null ? null : new IcebergEqualityIndex(resolveField);
+        var equality = options.ResolveField is null ? null : new IcebergEqualityIndex(options.ResolveField);
         var index = new IcebergPositionIndex();
-        await foreach (var item in ScanFilesAsync(snapshot, resolver, ManifestDecoder, new(index, equality, cancellationToken)).ConfigureAwait(false))
+        var vectors = new Dictionary<string, IcebergDeletionVector>(StringComparer.Ordinal);
+        var puffin = new IcebergPuffin(resolver);
+        var isSql = options.HasSqlValues && snapshot.Layout is null;
+        var decoder = snapshot.Layout is null ? ManifestDecoder : AvroFile.ReadLogicalAsync;
+        await foreach (var item in ScanFilesAsync(snapshot, resolver, decoder, new(index, equality, vectors, cancellationToken)).ConfigureAwait(false))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var matches = equality?.Bind(item.File.Path, item.Sequence, item.Partition);
-            var positions = index.Find(item.File.Path, item.Partition);
+            using var deletions = await puffin.LoadAsync(FindVector(vectors, item), cancellationToken).ConfigureAwait(false);
+            var filter = new RowFilter(
+                equality?.Bind(item.File.Path, item.Sequence, item.Partition),
+                deletions is null ? index.Find(item.File.Path, item.Partition) : null,
+                deletions,
+                item.Sequence);
             await using var stream = await resolver(item.File.Path, cancellationToken).ConfigureAwait(false);
-            long position = 0;
-            await foreach (var row in DecodeRows(item.File.Format, stream, cancellationToken).ConfigureAwait(false))
+            var reader = new RowReader(await ProjectAsync(snapshot.Layout, item, stream, cancellationToken).ConfigureAwait(false), options, item, snapshot.Layout?.FirstRowId is not null);
+            await foreach (var row in DecodeRows(item.File.Format, stream, isSql, cancellationToken).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if ((positions is null || !positions.TryGetValue(position, out var sequence) || sequence < item.Sequence)
-                    && !IcebergEqualityIndex.Matches(matches, row))
+                if (reader.Read(row, filter) is { } record)
                 {
-                    yield return row;
+                    yield return record;
                 }
-
-                position++;
             }
+
+            reader.Complete(deletions);
         }
+    }
+
+    /// <summary>Binds the selected schema to one data file.</summary>
+    /// <param name="layout">Selected schema, or null for physical rows.</param>
+    /// <param name="item">Data file.</param>
+    /// <param name="stream">Open data file.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>The projection of the physical rows, or null.</returns>
+    /// <exception cref="FormatException">The file does not match its manifest.</exception>
+    private static async ValueTask<IcebergProjection?> ProjectAsync(IcebergLayout? layout, ScanFile item, Stream stream, CancellationToken cancellationToken)
+    {
+        if (layout is null)
+        {
+            return null;
+        }
+
+        var names = await IcebergFileFields.ReadAsync(item.File.Format, stream, cancellationToken).ConfigureAwait(false);
+        return new(layout.Columns, names, ReadConstants(layout, item, names));
+    }
+
+    /// <summary>Gets identity partition values for columns that the file does not contain.</summary>
+    /// <param name="layout">Selected partition specifications.</param>
+    /// <param name="item">Data file.</param>
+    /// <param name="names">Physical names by field identifier.</param>
+    /// <returns>Values by source field identifier.</returns>
+    /// <exception cref="FormatException">The manifest does not match its partition specification.</exception>
+    private static Dictionary<int, object?> ReadConstants(IcebergLayout layout, in ScanFile item, Dictionary<int, string> names)
+    {
+        if (!layout.Partitions.TryGetValue(item.Specification, out var fields))
+        {
+            throw new FormatException("An Iceberg manifest uses an unknown partition specification.");
+        }
+
+        var result = new Dictionary<int, object?>();
+        foreach (var field in fields)
+        {
+            if (names.ContainsKey(field.Key))
+            {
+                continue;
+            }
+
+            if (item.PartitionValues is null || !item.PartitionValues.TryGetValue(field.Value, out var value))
+            {
+                throw new FormatException($"An Iceberg manifest does not contain the partition value '{field.Value}'.");
+            }
+
+            result.Add(field.Key, value);
+        }
+
+        return result;
     }
 
     /// <summary>Enumerates live data files, rejecting delete manifests and unsupported formats.</summary>
@@ -128,7 +209,7 @@ public static partial class IcebergTable
         Func<Stream, CancellationToken, IAsyncEnumerable<IReadOnlyDictionary<string, object?>>> readRecords,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        await foreach (var item in ScanFilesAsync(snapshot, resolver, readRecords, new(null, null, cancellationToken)).ConfigureAwait(false))
+        await foreach (var item in ScanFilesAsync(snapshot, resolver, readRecords, new(null, null, null, cancellationToken)).ConfigureAwait(false))
         {
             yield return item.File;
         }

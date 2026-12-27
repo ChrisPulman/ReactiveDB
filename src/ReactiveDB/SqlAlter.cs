@@ -95,8 +95,14 @@ internal sealed class SqlAlter
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Complete set of replacements.</returns>
     /// <exception cref="InvalidOperationException">Destination already exists.</exception>
+    /// <exception cref="KeyNotFoundException">The table does not exist.</exception>
     internal Dictionary<string, SqlTable> Prepare(DatabaseTransaction transaction, CancellationToken token)
     {
+        if (!transaction.Contains(Source))
+        {
+            throw SqlMissingTable.Create(Source);
+        }
+
         var changes = new Dictionary<string, SqlTable>(StringComparer.OrdinalIgnoreCase);
         var table = transaction.Parent(Source);
         if (Skip(table.Layout))
@@ -106,7 +112,7 @@ internal sealed class SqlAlter
 
         if (!Source.Equals(Destination, StringComparison.OrdinalIgnoreCase) && transaction.Contains(Destination))
         {
-            throw new InvalidOperationException($"Table '{Destination}' already exists.");
+            throw new InvalidOperationException($"Table '{SqlSchemaNames.Display(Destination)}' already exists.");
         }
 
         changes.Add(Destination, SqlSchemaChange.Build(table, this, true, token));
@@ -140,7 +146,7 @@ internal sealed class SqlAlter
             }
         }
 
-        return optional ? true : throw new FormatException($"Unknown constraint '{name}'.");
+        return optional ? true : throw new FormatException($"Unknown constraint '{SqlQuotedNames.Decode(name)}'.");
     }
 
     /// <summary>Checks an addition for multiple fields and existing column names.</summary>
@@ -181,7 +187,7 @@ internal sealed class SqlAlter
 
         if (!layout.Selectors.ContainsKey(Column))
         {
-            return Parts["optional"].Success ? true : throw new FormatException($"Unknown column '{Column}'.");
+            return Parts["optional"].Success ? true : throw new FormatException($"Unknown column '{SqlQuotedNames.Decode(Column)}'.");
         }
 
         if (Parts["remove"].Success && (layout.Columns.Length == 1 || layout.KeyColumns.Contains(Column)))

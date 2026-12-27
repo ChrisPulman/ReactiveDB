@@ -140,7 +140,7 @@ public static partial class ArrowIpc
         var names = new HashSet<string>(count, StringComparer.Ordinal);
         for (var index = 0; index < count; index++)
         {
-            fields[index] = ReadField(schema.ReadVectorTable(start, index), 0, false, ref remainingFields);
+            fields[index] = ReadField(schema.ReadVectorTable(start, index), 0, ref remainingFields);
             if (!names.Add(fields[index].Name))
             {
                 throw new NotSupportedException($"Duplicate Arrow field name '{fields[index].Name}' is not supported.");
@@ -153,27 +153,18 @@ public static partial class ArrowIpc
     /// <summary>Reads one supported field description.</summary>
     /// <param name="field">The field table.</param>
     /// <param name="depth">Number of containing nested fields.</param>
-    /// <param name="insideNested">Whether dictionary encodings are prohibited by a parent.</param>
     /// <param name="remainingFields">Remaining schema field budget.</param>
     /// <returns>The field description.</returns>
     /// <exception cref="FormatException">The field is malformed.</exception>
     /// <exception cref="NotSupportedException">The field type or encoding is unsupported.</exception>
-    private static ArrowIpcField ReadField(ArrowFlatTable field, int depth, bool insideNested, ref int remainingFields)
+    private static ArrowIpcField ReadField(ArrowFlatTable field, int depth, ref int remainingFields)
     {
         var name = field.ReadString(FieldNameField) ?? string.Empty;
         var typeType = field.ReadByte(FieldTypeTypeField);
-        if (IsNestedType(typeType))
-        {
-            return ReadNestedField(field, name, typeType, depth, ref remainingFields);
-        }
-
-        if (insideNested && field.ReadTable(FieldDictionaryField) is not null)
-        {
-            throw new NotSupportedException($"Dictionary encoding within nested Arrow field '{name}' is not supported.");
-        }
-
-        var result = ReadPrimitive(field, name, typeType);
-        if (field.ReadVector(FieldChildrenField, ArrowFlatTable.OffsetSize).Count != 0)
+        var result = IsNestedType(typeType)
+            ? ReadNestedField(field, name, typeType, depth, ref remainingFields)
+            : ReadPrimitive(field, name, typeType);
+        if (result.Nested is null && field.ReadVector(FieldChildrenField, ArrowFlatTable.OffsetSize).Count != 0)
         {
             throw new FormatException($"Primitive Arrow field '{name}' has child fields.");
         }

@@ -57,7 +57,7 @@ internal static class SqlConstraintMetadata
     {
         foreach (var entry in entries)
         {
-            yield return [Catalog, Schema, entry.Name, Catalog, Schema, entry.Table, entry.Kind, No, No, Yes, entry.Kind == "UNIQUE" ? Yes : null];
+            yield return [Catalog, Schema, entry.Name, Catalog, Schema, SqlQuotedNames.DecodeKey(entry.Table), entry.Kind, No, No, Yes, entry.Kind == "UNIQUE" ? Yes : null];
         }
     }
 
@@ -75,7 +75,7 @@ internal static class SqlConstraintMetadata
 
             for (var index = 0; index < entry.Columns.Length; index++)
             {
-                yield return [Catalog, Schema, entry.Name, Catalog, Schema, entry.Table, entry.Columns[index], index + 1, entry.Positions?[index]];
+                yield return [Catalog, Schema, entry.Name, Catalog, Schema, SqlQuotedNames.DecodeKey(entry.Table), SqlQuotedNames.Decode(entry.Columns[index]), index + 1, entry.Positions?[index]];
             }
         }
     }
@@ -90,7 +90,7 @@ internal static class SqlConstraintMetadata
             var owner = entry.Target ?? entry;
             foreach (var column in owner.Columns)
             {
-                yield return [Catalog, Schema, owner.Table, column, Catalog, Schema, entry.Name];
+                yield return [Catalog, Schema, SqlQuotedNames.DecodeKey(owner.Table), SqlQuotedNames.Decode(column), Catalog, Schema, entry.Name];
             }
         }
     }

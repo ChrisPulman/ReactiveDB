@@ -18,14 +18,12 @@ internal sealed record SqlReference(string[] Local, string Parent, string[] Targ
     /// <summary>Standalone table constraint.</summary>
     private static readonly Regex Table = new(
         @"\AFOREIGN\s+KEY\s*\(\s*(?<local>\w+(?:\s*,\s*\w+)*)\s*\)\s*" + Clause + @"\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Inline constraint, possibly followed by other constraints.</summary>
     private static readonly Regex Inline = new(
         @"\A\s+" + Clause,
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Reads a table constraint.</summary>
     /// <param name="text">Complete declaration.</param>

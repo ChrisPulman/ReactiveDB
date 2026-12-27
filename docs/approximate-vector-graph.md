@@ -4,7 +4,7 @@ The graph takes an owned snapshot of finite input vectors. Each node stores up t
 
 Construction compares each pair of vectors. For n vectors of dimension d and degree k, construction takes O(n²d + n² log(k + 1)) time and retains O(nd + nk) memory. Duplicate-key validation and temporary entry storage take O(n) additional space, and the reusable neighbor queue takes O(k). Construction and traversal check cancellation.
 
-The candidateBreadth limit bounds the number of vector evaluations and temporary search storage. A full-corpus budget recovers the exact ranking. A smaller budget may miss neighbors. This single-layer graph has no persistence or SQL integration yet.
+The candidateBreadth limit bounds the number of vector evaluations and temporary search storage. A full-corpus budget recovers the exact ranking. A smaller budget may miss neighbors. This single-layer graph has no persistence or SQL integration. SQL vector indexes use a layered graph with a faster construction, see [Persistent indexes](PersistentIndexes.md).
 
 The benchmark fixture uses 256 two-dimensional points, degree 8, seed 0, breadth 64 and a result limit of five. The recall test compares all five keys in order against exact search for query [16, 1].
 

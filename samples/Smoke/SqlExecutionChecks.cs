@@ -55,7 +55,7 @@ internal static class SqlExecutionChecks
 
         var matched = await database.Current.QuerySql(joinQuery, CancellationToken.None).SingleAsync().ConfigureAwait(false);
 
-        return matched["id"] is 1;
+        return matched["id"] is 1 && await PackedExecutionChecks.VerifyAsync(database).ConfigureAwait(false);
     }
 
     /// <summary>Checks macro scopes, windows, extended math and typed batch operators.</summary>

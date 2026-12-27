@@ -31,6 +31,8 @@ All 12 jobs in the [R12 qualification run](https://github.com/ChrisPulman/Reacti
 
 The [Arm64 macOS .NET 11 job](https://github.com/ChrisPulman/ReactiveDB/actions/runs/50410085649/job/155534017217) recorded four `dsymutil` warnings from the `Microsoft.NETCore.App.Runtime.NativeAOT.osx-arm64` 11.0.1 runtime pack: duplicate debug-map entries for `contract-descriptor.c.o` and `contractpointerdata.cpp.o`, and missing Clang module caches for `_SwiftConcurrencyShims` and `Foundation`. [dotnet/runtime#138018](https://github.com/dotnet/runtime/issues/138018) reproduces these symptoms in a plain console app. These are upstream native tool diagnostics, not ReactiveDB compiler or analyzer warnings. The native executable runs successfully, but its debug information can be incomplete. The warnings remain visible and symbol generation stays enabled.
 
+.NET 10 on macOS prints the same `dsymutil` text when an application links AES-GCM, which encrypted Parquet uses. Unlike .NET 11, its build targets turn that text into an MSBuild warning, so `dotnet publish -warnaserror` fails. This repository imports [AppleSymbols.targets](../eng/AppleSymbols.targets) to create the same symbol bundle without that conversion. An application that publishes with `-warnaserror` for `net10.0` on macOS can copy the file as its `Directory.Build.targets`, or set `StripSymbols` to `false`.
+
 ## Workflow details
 
 Runner labels and CPU architectures follow the [GitHub hosted runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).

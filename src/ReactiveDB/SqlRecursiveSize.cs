@@ -94,6 +94,13 @@ internal ref struct SqlRecursiveSize(long remaining, CancellationToken token)
             throw new InvalidOperationException("recursive_max_bytes cannot measure nested values deeper than 32 levels.");
         }
 
+        // Common scalars skip the interface checks for composite values.
+        if (value is null or string or long or int or double)
+        {
+            Spend(Scalar(value));
+            return;
+        }
+
         switch (value)
         {
             case IReadOnlyDictionary<string, object?> fields:

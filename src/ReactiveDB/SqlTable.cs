@@ -44,6 +44,11 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
     /// <summary>Gets a value indicating whether a keyed query can avoid scanning.</summary>
     internal bool HasIndexes => Layout.Positions.Length != 0 || Indexes.Length != 0 || Lookups.Length != 0;
 
+    /// <summary>Gets a value indicating whether a column, constraint or index name needs quotes. Spatial, vector and collated indexes select a newer format themselves.</summary>
+    internal bool UsesQuotedNames => Layout.Declaration.Contains(SqlQuotedNames.Prefix, StringComparison.Ordinal)
+        || Array.Exists(Indexes, static index => index.Name is { } name && SqlQuotedNames.IsEncoded(name))
+        || Array.Exists(Lookups, static lookup => SqlQuotedNames.IsEncoded(lookup.Projection.Name!));
+
     /// <summary>Gets the non-unique lookup indexes.</summary>
     internal SqlLookupIndex[] Lookups { get; private set; } = [];
 
@@ -67,7 +72,7 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     ITableState ITableState.Fork(bool trackChanges) =>
         new SqlTable(Layout, (Table<object, SqlRecord>)((ITableState)Data).Fork(trackChanges), ObjectId)
-        { PersistObjectId = PersistObjectId, Indexes = Indexes, Lookups = Lookups, FullText = FullText, FullTextIndex = FullTextIndex };
+        { PersistObjectId = PersistObjectId, Indexes = Indexes, Lookups = Lookups, FullText = FullText, FullTextIndex = FullTextIndex, Methods = Methods };
 
     /// <inheritdoc/>
     ITableState ITableState.ForkStaged()
@@ -79,6 +84,7 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
             Lookups = Lookups,
             FullText = FullText,
             FullTextIndex = FullTextIndex,
+            Methods = Methods,
             IndexesChanged = IndexesChanged,
         };
         if (Changes is { } changes)
@@ -96,15 +102,17 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     SqlResult ISqlSource.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
     {
-        var source = SqlIndexScan.Read(this, statement, cancellationToken, out var pointLookup);
-        return SqlExtensions.Bind(source, statement, Layout.Selectors, cancellationToken, scan: (Layout, pointLookup));
+        var pointLookup = false;
+        var source = SqlVectorScan.Read(this, statement, cancellationToken) ?? SqlIndexScan.Read(this, statement, cancellationToken, out pointLookup);
+        var result = SqlExtensions.Bind(source, statement, Layout.Selectors, cancellationToken, scan: (Layout, pointLookup));
+        return Methods.Length == 0 || !SqlVirtualColumns.Bare(statement) ? result : result with { Origin = result.Origin! with { Table = this } };
     }
 
     /// <inheritdoc/>
     ValueTask<long> ITableState.ExecuteAsync(Match command, SqlWriteContext context, List<Row>? output, CancellationToken token)
     {
         var projection = output is null ? null : new SqlReturning<SqlRecord>(command, Layout.Selectors, output, context.Transaction.Started);
-        return Indexes.Length == 0 && Lookups.Length == 0 && FullText is null && !context.Transaction.Related(command.Groups[SqlCommand.TableGroup].Value)
+        return Indexes.Length == 0 && Lookups.Length == 0 && Methods.Length == 0 && FullText is null && !context.Transaction.Related(command.Groups[SqlCommand.TableGroup].Value)
             ? Writer(context, Data, projection).ExecuteAsync(command, context, token)
             : ExecuteIndexedAsync(command, context, projection, token);
     }
@@ -120,6 +128,7 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
             PersistObjectId = PersistObjectId,
             Indexes = Array.ConvertAll(Indexes, index => index.Rebind(schema)),
             Lookups = Array.ConvertAll(Lookups, lookup => lookup with { Projection = lookup.Projection.Rebind(schema) }),
+            Methods = Array.ConvertAll(Methods, method => method.Rebind(schema)),
         };
         rebound.SetFullText(FullText, CancellationToken.None);
         return rebound;
@@ -138,6 +147,11 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
         foreach (var lookup in Lookups)
         {
             owners.Add(lookup.Projection.Name!, name);
+        }
+
+        foreach (var method in Methods)
+        {
+            owners.Add(method.Definition.Name, name);
         }
     }
 
@@ -173,6 +187,10 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
         {
             Indexes = [.. Indexes.AsSpan(0, position), .. Indexes.AsSpan(position + 1)];
         }
+        else if (Array.FindIndex(Methods, item => name.Equals(item.Definition.Name, StringComparison.OrdinalIgnoreCase)) is >= 0 and var method)
+        {
+            Methods = [.. Methods.AsSpan(0, method), .. Methods.AsSpan(method + 1)];
+        }
         else
         {
             position = Array.FindIndex(Lookups, item => name.Equals(item.Projection.Name, StringComparison.OrdinalIgnoreCase));
@@ -189,8 +207,10 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
     internal void RecoverIndexes(SqlTable? previous, ICollection<object> keys, CancellationToken token)
     {
         var before = previous?.Data.Current.Rows ?? ImmutableDictionary<object, SqlRecord>.Empty;
-        Indexes = Apply(previous?.Indexes ?? Indexes, before, Data.Current.Rows, keys, token);
-        Lookups = SqlLookupIndex.Update(previous?.Lookups ?? Lookups, before, Data.Current.Rows, keys, token);
+        var source = previous ?? this;
+        Indexes = Apply(source.Indexes, before, Data.Current.Rows, keys, token);
+        Lookups = SqlLookupIndex.Update(source.Lookups, before, Data.Current.Rows, keys, token);
+        Methods = SqlMethodIndex.Update(source.Methods, before, Data.Current.Rows, keys, token);
         if (previous?.FullText is not { } definition)
         {
             return;
@@ -268,10 +288,19 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
         var count = await Writer(context, candidate, projection, conflict).ExecuteAsync(command, context, token).ConfigureAwait(false);
         var indexes = Apply(Indexes, Data.Current.Rows, candidate.Current.Rows, keys, token);
         var lookups = SqlLookupIndex.Update(Lookups, Data.Current.Rows, candidate.Current.Rows, keys, token);
+        var methods = SqlMethodIndex.Update(Methods, Data.Current.Rows, candidate.Current.Rows, keys, token);
         var fullText = FullText?.Apply(FullTextIndex!, Layout, Data.Current.Rows, candidate.Current.Rows, keys, token);
         if (!context.Transaction.Relations.IsEmpty)
         {
-            var after = new SqlTable(Layout, candidate, ObjectId) { PersistObjectId = PersistObjectId, Indexes = indexes, Lookups = lookups, FullText = FullText, FullTextIndex = fullText };
+            var after = new SqlTable(Layout, candidate, ObjectId)
+            {
+                PersistObjectId = PersistObjectId,
+                Indexes = indexes,
+                Lookups = lookups,
+                FullText = FullText,
+                FullTextIndex = fullText,
+                Methods = methods,
+            };
             context.Transaction.Relations = SqlRelations.Apply(context.Transaction, command.Groups[SqlCommand.TableGroup].Value, this, after, keys, token);
         }
 
@@ -283,6 +312,7 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
         Lookups = lookups;
         Data = candidate;
         Indexes = indexes;
+        Methods = methods;
         FullTextIndex = fullText;
         return count;
     }

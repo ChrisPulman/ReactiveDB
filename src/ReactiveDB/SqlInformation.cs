@@ -38,8 +38,8 @@ internal sealed partial class SqlInformation(
     private static readonly Dictionary<string, Func<Entry, object?>> Tables = new()
     {
         ["table_catalog"] = static _ => Catalog,
-        ["table_schema"] = static pair => SqlSchemaNames.Split(pair.Key).Schema,
-        ["table_name"] = static pair => SqlSchemaNames.Split(pair.Key).Name,
+        ["table_schema"] = static pair => SqlSchemaNames.Present(pair.Key).Schema,
+        ["table_name"] = static pair => SqlSchemaNames.Present(pair.Key).Name,
         ["table_type"] = TableType,
         ["self_referencing_column_name"] = static _ => null,
         ["reference_generation"] = static _ => null,
@@ -82,7 +82,7 @@ internal sealed partial class SqlInformation(
     {
         if (!source.StartsWith("information_schema.", StringComparison.OrdinalIgnoreCase))
         {
-            throw new KeyNotFoundException($"No active recursive relation named '{source}'.");
+            throw new KeyNotFoundException($"No active recursive relation named '{SqlQuotedNames.Decode(source)}'.");
         }
 
         var name = source[(source.IndexOf('.') + 1)..].ToUpperInvariant();
@@ -119,7 +119,7 @@ internal sealed partial class SqlInformation(
         foreach (var name in names)
         {
             var entry = tables[name];
-            string[] columns = [.. entry.ColumnNames];
+            var columns = SqlQuotedNames.Decode([.. entry.ColumnNames]);
             var layout = (entry as SqlTable)?.Layout;
             var declared = (entry as SqlView)?.DeclaredTypes(key => tables.GetValueOrDefault(key));
             var types = new string?[columns.Length];
@@ -128,7 +128,7 @@ internal sealed partial class SqlInformation(
                 types[index] = CatalogType(layout?.Columns[index], declared, index).Name;
             }
 
-            var (schema, table) = SqlSchemaNames.Split(name);
+            var (schema, table) = SqlSchemaNames.Present(name);
             yield return [Catalog, schema, table, Array.AsReadOnly(columns), Array.AsReadOnly(types), SqlSchemaNames.IsTemporary(name)];
         }
     }
@@ -137,7 +137,7 @@ internal sealed partial class SqlInformation(
     /// <param name="schema">Schema name.</param>
     /// <returns>Whether the schema is <c>main</c> or a user schema.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal bool HasSchema(string schema) => definitions.HasSchema(schema);
+    internal bool HasSchema(string schema) => definitions.HasSchema(SqlQuotedNames.Encode(schema)) || definitions.HasSchema(schema);
 
     /// <summary>Lists relation names in a schema without interpreting identifier contents as SQL.</summary>
     /// <param name="schema">Decoded schema name.</param>
@@ -147,7 +147,7 @@ internal sealed partial class SqlInformation(
         var names = new List<string>();
         foreach (var key in tables.Keys)
         {
-            var parts = SqlSchemaNames.Split(key);
+            var parts = SqlSchemaNames.Present(key);
             if (parts.Schema.Equals(schema, StringComparison.OrdinalIgnoreCase))
             {
                 names.Add(parts.Name);
@@ -194,7 +194,7 @@ internal sealed partial class SqlInformation(
         yield return [Catalog, "information_schema", null, null, null, null, null];
         foreach (var schema in definitions.Schemas)
         {
-            yield return [Catalog, schema, null, null, null, null, null];
+            yield return [Catalog, SqlQuotedNames.Decode(schema), null, null, null, null, null];
         }
     }
 
@@ -207,7 +207,8 @@ internal sealed partial class SqlInformation(
         {
             foreach (var schema in definitions.Schemas.Union([Schema, SqlSchemaNames.Temporary]))
             {
-                if (tables.TryGetKey(SqlSchemaNames.Key(schema, name), out var stored))
+                if (tables.TryGetKey(SqlSchemaNames.Key(schema, name), out var stored)
+                    || tables.TryGetKey(SqlSchemaNames.Key(schema, SqlQuotedNames.Encode(name)), out stored))
                 {
                     yield return new(stored, tables[stored]);
                 }
@@ -229,6 +230,7 @@ internal sealed partial class SqlInformation(
     {
         foreach (var (name, entry) in Entries(statement))
         {
+            var (schema, table) = SqlSchemaNames.Present(name);
             var layout = (entry as SqlTable)?.Layout;
             var types = (entry as SqlView)?.DeclaredTypes(name => tables.GetValueOrDefault(name));
             var ordinal = 0;
@@ -240,7 +242,7 @@ internal sealed partial class SqlInformation(
                 ordinal++;
                 yield return
                 [
-                    Catalog, SqlSchemaNames.Split(name).Schema, SqlSchemaNames.Split(name).Name, field, ordinal, column?.DefaultLiteral, required ? No : Yes, type.Name, null, null,
+                    Catalog, schema, table, SqlQuotedNames.Decode(field), ordinal, column?.DefaultLiteral, required ? No : Yes, type.Name, null, null,
                     type.Precision, type.Radix, type.Scale, type.TimePrecision, "NEVER", null,
                 ];
             }
@@ -259,8 +261,8 @@ internal sealed partial class SqlInformation(
                 continue;
             }
 
-            var (schema, table) = SqlSchemaNames.Split(name);
-            yield return [Catalog, schema, table, SqlSchemaNames.Display(view.Definition), "NONE", No, No];
+            var (schema, table) = SqlSchemaNames.Present(name);
+            yield return [Catalog, schema, table, SqlQuotedNames.Restore(view.Definition, true), "NONE", No, No];
         }
     }
 

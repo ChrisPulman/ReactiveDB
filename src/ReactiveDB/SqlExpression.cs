@@ -224,14 +224,24 @@ internal sealed partial class SqlExpression<T>(
             "CONCAT" when args.Count > 0 => row => Concatenate(args, row),
             "COALESCE" when args.Count > 0 => SqlConditional<T>.Bind(args, row => Coalesce(args, row)),
 
-            "NULLIF" when args.Count == pair => SqlConditional<T>.Bind([args[0]], row =>
-            {
-                var first = args[0](row);
-                return SqlComparison.Compare(first, args[1](row)) == 0 ? null : first;
-            }),
+            "NULLIF" when args.Count == pair => NullIf(args[0], args[1]),
             _ => SqlScalarExtrema.OrInteger(name, args) ?? SqlMap.Bind(name, args) ?? SqlStruct.Bind(name, args) ?? SqlDateParts.Bind(name, args)
                 ?? SqlTextSimilarity.Bind(name, args) ?? SqlText.Bind(name, args) ?? SqlList.Bind(name, args),
         };
+    }
+
+    /// <summary>Binds NULLIF with the comparison of its operands.</summary>
+    /// <param name="value">Returned operand.</param>
+    /// <param name="excluded">Operand that yields null when equal.</param>
+    /// <returns>Conditional reader.</returns>
+    private static Func<T, object?> NullIf(Func<T, object?> value, Func<T, object?> excluded)
+    {
+        var compare = SqlCollatedReader<T>.CompareLocale(SqlComparison.Compare, value, excluded);
+        return SqlConditional<T>.Bind([value], row =>
+        {
+            var first = value(row);
+            return compare(first, excluded(row)) == 0 ? null : first;
+        });
     }
 
     /// <summary>Concatenates non-null operands.</summary>
@@ -520,10 +530,10 @@ internal sealed partial class SqlExpression<T>(
 
             if (!predicate && identifier)
             {
-                throw new ArgumentException($"Unknown mapped column '{symbol}'.", "sql");
+                throw new ArgumentException($"Unknown mapped column '{SqlQuotedNames.DecodePath(symbol)}'.", "sql");
             }
 
-            throw new FormatException($"Expected a column or literal, found '{symbol}'.");
+            throw new FormatException($"Expected a column or literal, found '{SqlQuotedNames.DecodePath(symbol)}'.");
         }
 
         return new SqlLiteralReader<T>(SqlConstants.ConvertLiteral(symbol)).Read;
@@ -651,7 +661,7 @@ internal sealed partial class SqlExpression<T>(
         if (separator >= 0 && SqlCatalogFunctions.UsesPath(upper[..separator]))
         {
             var context = name[(separator + 1)..].Split(SqlSchemaNames.Separator);
-            return CatalogCall(upper[..separator], Array.AsReadOnly(context[1..]), context[0]);
+            return CatalogCall(upper[..separator], Array.AsReadOnly(SqlQuotedNames.Decode(context[1..])), context[0]);
         }
 
         return SqlCatalogFunctions.Supports(upper) ? CatalogCall(upper, SqlCatalogFunctions.SearchPath) : ContextCall(name, upper);
@@ -1269,7 +1279,7 @@ internal sealed partial class SqlExpression<T>(
         do
         {
             Require("WHEN");
-            var matches = CaseCondition(searched);
+            var matches = CaseCondition(input);
             Require("THEN");
             choices.Add(matches);
             alternatives.Add(Value());
@@ -1299,18 +1309,19 @@ internal sealed partial class SqlExpression<T>(
     }
 
     /// <summary>Tests a predicate or compares the simple CASE input with a non-null candidate.</summary>
-    /// <param name="searched">Whether WHEN introduces a predicate.</param>
+    /// <param name="input">Simple CASE input, or null for a searched CASE.</param>
     /// <returns>Branch condition.</returns>
-    private Func<T, object?, bool> CaseCondition(bool searched)
+    private Func<T, object?, bool> CaseCondition(Func<T, object?>? input)
     {
-        if (searched)
+        if (input is null)
         {
             var condition = new SqlPredicate<T>(this, SqlComparison.Values, true).Disjunction();
             return (row, _) => condition(row) == true;
         }
 
         var candidate = Value();
-        return (row, value) => value is not null && candidate(row) is { } other && SqlComparison.Compare(value, other) == 0;
+        var compare = SqlCollatedReader<T>.CompareLocale(SqlComparison.Compare, input, candidate);
+        return (row, value) => value is not null && candidate(row) is { } other && compare(value, other) == 0;
     }
 
     /// <summary>Parses IF with a three-valued condition and two lazy alternatives.</summary>
@@ -1341,7 +1352,7 @@ internal sealed partial class SqlExpression<T>(
     {
         if (!Is(expected))
         {
-            throw new FormatException($"Unexpected token '{_current}'.");
+            throw new FormatException($"Unexpected token '{SqlQuotedNames.Decode(_current)}'.");
         }
 
         Advance();

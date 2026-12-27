@@ -79,7 +79,7 @@ public static partial class ArrowIpc
         var codec = ReadCodec(batch);
         using var decoder = codec == ZstdCodec ? new ZstdSharp.Decompressor() : null;
         var dataBuffers = new BatchBuffers(batch, buffers, body, codec.HasValue, decoder, budget);
-        var reader = new BatchReader(batch, nodes, dataBuffers, dictionaries, ordinal, budget, counts);
+        var reader = new BatchReader(batch, nodes, dataBuffers, dictionaries, ordinal, budget, counts) { DeferDictionaries = dictionary };
         for (var column = 0; column < fields.Length; column++)
         {
             columns[column] = reader.Read(fields[column], rows);

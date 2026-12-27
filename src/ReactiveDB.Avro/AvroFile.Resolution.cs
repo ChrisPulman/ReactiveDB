@@ -31,7 +31,7 @@ public static partial class AvroFile
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(readerSchema);
-        return ReadCoreAsync(source, false, readerSchema, cancellationToken);
+        return ReadCoreAsync(source, false, readerSchema, false, cancellationToken);
     }
 
     /// <summary>Resolves physical records and applies the reader logical annotations.</summary>
@@ -56,7 +56,7 @@ public static partial class AvroFile
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(readerSchema);
-        return ReadCoreAsync(source, true, readerSchema, cancellationToken);
+        return ReadCoreAsync(source, true, readerSchema, false, cancellationToken);
     }
 
     /// <summary>Binds an independent reader graph, retaining metadata for deferred union resolution.</summary>

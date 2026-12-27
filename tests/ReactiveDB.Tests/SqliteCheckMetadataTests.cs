@@ -26,8 +26,8 @@ public sealed class SqliteCheckMetadataTests
 
         var checks = await destination.Current.QuerySql(sql, token).ToArrayAsync(token);
         await Assert.That(checks.Length).IsEqualTo(expectedChecks);
-        await Assert.That((string)checks[^1][clause]!).IsEqualTo("id IS NOT NULL");
-        await Assert.That((string)checks[0][clause]!).Contains("\"value\" < 100");
-        await Assert.That((string)checks[1][clause]!).Contains("\"value\" > 0");
+        await Assert.That((string)checks[0][clause]!).IsEqualTo("id IS NOT NULL");
+        await Assert.That((string)checks[1][clause]!).IsEqualTo("value < 100");
+        await Assert.That((string)checks[2][clause]!).IsEqualTo("value > 0");
     }
 }

@@ -96,6 +96,39 @@ public static partial class Parquet
         return ReadCore(source, limits, cancellationToken);
     }
 
+    /// <summary>Reads a Parquet file using host-provided encryption credentials.</summary>
+    /// <param name="source">Caller-owned, readable, seekable input.</param>
+    /// <param name="encryption">Encryption credentials and optional expected file identity.</param>
+    /// <param name="cancellationToken">Read cancellation.</param>
+    /// <returns>Authenticated rows in file order.</returns>
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadEncryptedAsync(
+        Stream source,
+        ParquetEncryptionReadOptions encryption,
+        CancellationToken cancellationToken)
+    {
+        ValidateReadSource(source);
+        ArgumentNullException.ThrowIfNull(encryption);
+        return ReadRowsAsync(source, cancellationToken, options: (null, encryption));
+    }
+
+    /// <summary>Reads a Parquet file using host-provided encryption credentials and decode limits.</summary>
+    /// <param name="source">Caller-owned, readable, seekable input.</param>
+    /// <param name="limits">File and selected row group decode limits.</param>
+    /// <param name="encryption">Encryption credentials and optional expected file identity.</param>
+    /// <param name="cancellationToken">Read cancellation.</param>
+    /// <returns>Authenticated rows in file order.</returns>
+    public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadEncryptedAsync(
+        Stream source,
+        ParquetReadLimits limits,
+        ParquetEncryptionReadOptions encryption,
+        CancellationToken cancellationToken)
+    {
+        ValidateReadSource(source);
+        ArgumentNullException.ThrowIfNull(limits);
+        ArgumentNullException.ThrowIfNull(encryption);
+        return ReadRowsAsync(source, cancellationToken, options: (limits, encryption));
+    }
+
     /// <summary>Validates a column chunk before allocating its buffer.</summary>
     /// <param name="detail">Column metadata.</param>
     /// <param name="footerStart">The end of the data region.</param>
@@ -132,7 +165,7 @@ public static partial class Parquet
     private static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadCore(Stream source, ParquetReadLimits? limits, CancellationToken cancellationToken)
     {
         ValidateReadSource(source);
-        return ReadRowsAsync(source, cancellationToken, limits: limits);
+        return ReadRowsAsync(source, cancellationToken, options: (limits, null));
     }
 
     /// <summary>Requires a seekable input for footer discovery and column reads.</summary>
@@ -152,13 +185,18 @@ public static partial class Parquet
     /// <param name="source">Input file.</param>
     /// <param name="limits">Optional decode limits.</param>
     /// <param name="token">Read cancellation.</param>
+    /// <param name="encryption">Optional host-provided encryption credentials.</param>
     /// <returns>Prepared metadata and row plan.</returns>
-    private static async ValueTask<PreparedRead> PrepareReadAsync(Stream source, ParquetReadLimits? limits, CancellationToken token)
+    private static async ValueTask<PreparedRead> PrepareReadAsync(
+        Stream source,
+        ParquetReadLimits? limits,
+        CancellationToken token,
+        ParquetEncryptionReadOptions? encryption = null)
     {
         token.ThrowIfCancellationRequested();
         var budget = new ParquetReadBudget(limits);
         budget.CheckFile(source.Length);
-        var footer = await ReadFooterAsync(source, token).ConfigureAwait(false);
+        var footer = await ReadFooterAsync(source, token, encryption).ConfigureAwait(false);
         return new(footer, ReadRowPlan(footer.Metadata, token), budget);
     }
 
@@ -169,7 +207,7 @@ public static partial class Parquet
     /// <param name="projection">Optional nested field projection.</param>
     /// <param name="prepared">Optional scan prepared by SQL binding.</param>
     /// <param name="identifiers">Optional identifier projection aliases.</param>
-    /// <param name="limits">Per-enumeration read limits.</param>
+    /// <param name="options">Optional read limits and host-provided encryption credentials.</param>
     /// <returns>The processed result.</returns>
     /// <exception cref="FormatException">The metadata is invalid.</exception>
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
@@ -179,12 +217,13 @@ public static partial class Parquet
         NestedProjection? projection = null,
         PreparedRead? prepared = null,
         Dictionary<string, int>? identifiers = null,
-        ParquetReadLimits? limits = null)
+        (ParquetReadLimits? Limits, ParquetEncryptionReadOptions? Encryption) options = default)
     {
-        var context = prepared ?? await PrepareReadAsync(source, limits, cancellationToken).ConfigureAwait(false);
+        var context = prepared ?? await PrepareReadAsync(source, options.Limits, cancellationToken, options.Encryption).ConfigureAwait(false);
         var budget = context.Budget;
         var (metadata, footerStart) = context.Footer;
         var (schema, schemaRows, plan) = context.Layout;
+        await AuthenticateReadModulesAsync(source, metadata, footerStart, cancellationToken).ConfigureAwait(false);
 
         (projection, var flatProjection, var bindings) = PrepareIdentifierProjection(context, identifiers, projection, cancellationToken);
 
@@ -225,6 +264,24 @@ public static partial class Parquet
         if (total != ReadNumber(metadata, ReadValue3))
         {
             throw new FormatException("File row count mismatch.");
+        }
+    }
+
+    /// <summary>Authenticates auxiliary modules when the footer is encrypted.</summary>
+    /// <param name="source">Input stream.</param>
+    /// <param name="metadata">Validated footer metadata.</param>
+    /// <param name="footerStart">End of the data region.</param>
+    /// <param name="cancellationToken">Read cancellation.</param>
+    /// <returns>A task representing authentication completion.</returns>
+    private static async ValueTask AuthenticateReadModulesAsync(
+        Stream source,
+        Dictionary<int, object> metadata,
+        long footerStart,
+        CancellationToken cancellationToken)
+    {
+        if (IsEncryptedMetadata(metadata))
+        {
+            await AuthenticateFileModulesAsync(source, metadata, footerStart, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -352,7 +409,7 @@ public static partial class Parquet
                 chunk.Type,
                 chunk.Width,
                 chunk.Codec,
-                (chunk.ValueCount, bounds.Budget),
+                (chunk.ValueCount, bounds.Budget, CreateEncryptedPageReader(ReadStruct(chunks[leaf.Ordinal]))),
                 (leaf.MaxRepetitionLevel, leaf.MaxDefinitionLevel),
                 cancellationToken);
             ReadUuidOrConvert(chunk.Field, chunk.Physical, chunk.Width, page.Values);
@@ -431,16 +488,19 @@ public static partial class Parquet
     /// <summary>Validates file markers and decodes the compact metadata footer.</summary>
     /// <param name="source">The readable, seekable stream, which remains open.</param>
     /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
+    /// <param name="encryption">Optional host-provided encryption credentials.</param>
     /// <returns>The processed result.</returns>
     /// <exception cref="FormatException">The metadata is invalid.</exception>
-    /// <exception cref="NotSupportedException">The file uses modular encryption.</exception>
-    private static async Task<(Dictionary<int, object> Metadata, long Start)> ReadFooterAsync(Stream source, CancellationToken cancellationToken)
+    private static async Task<(Dictionary<int, object> Metadata, long Start)> ReadFooterAsync(
+        Stream source,
+        CancellationToken cancellationToken,
+        ParquetEncryptionReadOptions? encryption = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var length = source.Length;
         if (length < ReadMinimumFileBytes)
         {
-            throw new FormatException("Truncated Parquet file.");
+            throw FooterError(encryption is not null, "Truncated Parquet file.");
         }
 
         var header = new byte[ReadValue4];
@@ -449,30 +509,25 @@ public static partial class Parquet
         var trailer = new byte[ReadValue8];
         source.Position = length - ReadValue8;
         await source.ReadExactlyAsync(trailer, cancellationToken).ConfigureAwait(false);
-        RejectEncryptedMagic(header, trailer.AsSpan(ReadValue4));
-        if (!header.AsSpan().SequenceEqual("PAR1"u8) || !trailer.AsSpan(ReadValue4).SequenceEqual("PAR1"u8))
+        var encrypted = header.AsSpan().SequenceEqual("PARE"u8);
+        var magic = encrypted ? "PARE"u8 : "PAR1"u8;
+        if (!header.AsSpan().SequenceEqual(magic) || !trailer.AsSpan(ReadValue4).SequenceEqual(magic))
         {
-            throw new FormatException("Invalid Parquet magic.");
+            throw FooterError(encrypted || encryption is not null, "Invalid Parquet magic.");
         }
 
         var footerLength = BinaryPrimitives.ReadInt32LittleEndian(trailer);
         if (footerLength is <= 0 or > ReadMaximumFooterBytes || footerLength > length - ReadMinimumFileBytes)
         {
-            throw new FormatException("Invalid footer length.");
+            throw FooterError(encrypted || encryption is not null, "Invalid footer length.");
         }
 
         var footerStart = length - ReadValue8 - footerLength;
         var footer = new byte[footerLength];
         source.Position = footerStart;
         await source.ReadExactlyAsync(footer, cancellationToken).ConfigureAwait(false);
-        var offset = 0;
-        var metadata = ParquetCompact.Read(footer, ref offset);
-        if (offset != footer.Length)
-        {
-            throw new FormatException("Trailing footer bytes.");
-        }
-
-        RejectEncryptedMetadata(metadata);
+        var metadata = ReadProtectedFooter(footer, encrypted, encryption);
+        await VerifyFileDigestAsync(source, metadata, cancellationToken).ConfigureAwait(false);
         return (metadata, footerStart);
     }
 
@@ -521,7 +576,14 @@ public static partial class Parquet
         var type = ReadPhysicalType(physical);
 
         var width = field.ContainsKey(ReadValue2) ? checked((int)ReadNumber(field, ReadValue2)) : 0;
-        var values = ParquetPages.DecodeBounded(data, type, width, repetition == 1, checked((int)ReadNumber(detail, ReadValue4)), ((int)rows, budget), cancellationToken);
+        var values = ParquetPages.DecodeBounded(
+            data,
+            type,
+            width,
+            repetition == 1,
+            checked((int)ReadNumber(detail, ReadValue4)),
+            ((int)rows, budget, CreateEncryptedPageReader(chunk)),
+            cancellationToken);
         ReadUuidOrConvert(field, physical, width, values);
         return (name, values);
     }

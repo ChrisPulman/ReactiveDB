@@ -5,11 +5,16 @@
     <Description>Managed Apache ORC asynchronous metadata, row and column batch reader and scalar and nested writer for uncompressed, zlib, Snappy, LZO, LZ4 and Zstandard files.</Description>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="ReactiveDB.Iceberg" />
+    <InternalsVisibleTo Include="ReactiveDB.Tests" />
     <PackageReference Include="ZstdSharp.Port" />
     <Compile Include="../ReactiveDB/RawLz4.cs" Link="RawLz4.cs" />
     <Compile Include="../ReactiveDB/RawMatch.cs" Link="RawMatch.cs" />
     <Compile Include="../ReactiveDB/RawSnappy.cs" Link="RawSnappy.cs" />
     <Compile Include="../ReactiveDB/RawLz4Encoder.cs" Link="RawLz4Encoder.cs" />
     <Compile Include="../ReactiveDB/RawSnappyEncoder.cs" Link="RawSnappyEncoder.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../ReactiveDB/ReactiveDB.csproj" />
   </ItemGroup>
 </Project>

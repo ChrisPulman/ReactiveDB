@@ -14,6 +14,7 @@ SELECT * FROM reactivedb_functions();
 SELECT * FROM reactivedb_types();
 SELECT * FROM reactivedb_keywords();
 SELECT * FROM reactivedb_indexes();
+SELECT * FROM reactivedb_index_methods();
 SELECT * FROM reactivedb_databases();
 SELECT * FROM reactivedb_settings();
 SELECT * FROM reactivedb_version();

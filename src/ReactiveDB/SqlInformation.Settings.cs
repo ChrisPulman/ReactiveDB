@@ -60,8 +60,8 @@ internal sealed partial class SqlInformation
             "RECURSIVE_MAX_BYTES" => limits.Bytes,
             "RECURSIVE_MAX_ITERATIONS" => limits.Iterations,
             "RECURSIVE_MAX_ROWS" => limits.Rows,
-            "SCHEMA" => session.Path[0],
-            "SEARCH_PATH" => string.Join(", ", session.Path),
+            "SCHEMA" => SqlQuotedNames.Decode(session.Path[0]),
+            "SEARCH_PATH" => string.Join(", ", SqlQuotedNames.Decode(session.Path)),
             "TIMEZONE" => TimeZone(limits),
             _ => throw new KeyNotFoundException($"Unknown session setting '{key}'."),
         };
@@ -86,7 +86,7 @@ internal sealed partial class SqlInformation
         var limits = session.Limits ?? SqlStatementLimits.Default;
         var log = session.Log.Settings;
         var logDefaults = SqlLogSettings.Default;
-        var path = session.Path;
+        var path = SqlQuotedNames.Decode(session.Path);
         return
         [
             ["arithmetic_profile", limits.StrictArithmetic ? "v1" : LegacyProfile, "Arithmetic compatibility profile: legacy or v1.", varchar, scope, LegacyProfile],
