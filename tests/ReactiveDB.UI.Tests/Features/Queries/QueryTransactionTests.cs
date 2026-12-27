@@ -68,7 +68,7 @@ public sealed class QueryTransactionTests
             await Interface.UntilAsync(() => Offers(window, RollBack));
             await Assert.That(Offers(window, Commit)).IsFalse();
             await Assert.That(window.Shows("can only be undone")).IsTrue();
-            Interface.Click(window.Query, RollBack);
+            await Interface.ClickWhenReadyAsync(window.Query, RollBack);
             await Interface.UntilAsync(() => window.IsFinished && !window.Query.InTransaction);
 
             // Returning to a savepoint repairs the transaction.
@@ -76,7 +76,7 @@ public sealed class QueryTransactionTests
             _ = await window.ExecuteAsync(Mistake);
             _ = await window.ExecuteAsync("ROLLBACK TO SAVEPOINT one");
             await Interface.UntilAsync(() => Offers(window, Commit));
-            Interface.Click(window.Query, Commit);
+            await Interface.ClickWhenReadyAsync(window.Query, Commit);
             await Interface.UntilAsync(() => window.IsFinished && !window.Query.InTransaction);
             await Assert.That(await window.ExecuteAsync("SELECT name FROM items")).IsEqualTo("c");
         });
@@ -132,7 +132,7 @@ public sealed class QueryTransactionTests
             _ = await window.ExecuteAsync($"BEGIN TRANSACTION\nGO\nCREATE SCHEMA [odd ]] name]\nGO\nCREATE TABLE {table} ([the ]] id] int)\nGO\nINSERT INTO {table} VALUES (7)");
             await Assert.That($"{await window.ExecuteAsync(all)}").IsEqualTo("7");
             await Assert.That(Offers(window, Commit)).IsTrue();
-            Interface.Click(window.Query, RollBack);
+            await Interface.ClickWhenReadyAsync(window.Query, RollBack);
             await Interface.UntilAsync(() => window.IsFinished && !window.Query.InTransaction);
             _ = await window.ExecuteAsync(all);
             await Assert.That(window.Query.Current!.Phase.Value).IsEqualTo(RunPhase.Failed);
@@ -236,7 +236,7 @@ public sealed class QueryTransactionTests
     public Task ButtonsAreNotHistory() => QueryWindow.RunAsync(Items, static async window =>
     {
         _ = await window.ExecuteAsync(Change);
-        Interface.Click(window.Query, Commit);
+        await Interface.ClickWhenReadyAsync(window.Query, Commit);
         await Interface.UntilAsync(() => window.IsFinished && !window.Query.InTransaction);
         _ = window.Shell.Commands.RunAsync("query-history");
         await Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen && window.Shows("BEGIN; UPDATE"));
@@ -250,10 +250,10 @@ public sealed class QueryTransactionTests
     public Task ButtonsReturnTheKeyboard() => QueryWindow.RunAsync(Items, static async window =>
     {
         window.Query.Sql = Change;
-        Interface.Click(window.Query, "Run");
+        await Interface.ClickWhenReadyAsync(window.Query, "Run");
         await Interface.UntilAsync(() => window.IsFinished && window.Query.InTransaction);
         await Assert.That(Interface.Focused(window.View)).IsSameReferenceAs(window.Query.Editor);
-        Interface.Click(window.Query, Commit);
+        await Interface.ClickWhenReadyAsync(window.Query, Commit);
         await Interface.UntilAsync(() => window.IsFinished && !window.Query.InTransaction);
         await Assert.That(Interface.Focused(window.View)).IsSameReferenceAs(window.Query.Editor);
     });

@@ -13,14 +13,12 @@ internal static class SqlFilePredicate
     /// <summary>Recognizes a single simple projection and source followed by a predicate.</summary>
     private static readonly Regex Query = new(
         @"\ASELECT\s+(?:\*|COUNT\(\*\)(?:\s+AS\s+[A-Za-z_][A-Za-z_0-9]*)?|[A-Za-z_][A-Za-z_0-9]*(?:\s*,\s*[A-Za-z_][A-Za-z_0-9]*)*)\s+FROM\s+(?<source>[A-Za-z_][A-Za-z_0-9]*)(?:\s+(?:AS\s+)?(?<alias>[A-Za-z_][A-Za-z_0-9]*))?\s+WHERE\s+(?<predicate>[\s\S]+)\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Separates quoted text from words and statement separators.</summary>
     private static readonly Regex Tokens = new(
         "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|\\[(?:[^\\]]|\\]\\])*\\]|[A-Za-z_][A-Za-z_0-9]*|;",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Keywords that identify unsupported nested or compound statements.</summary>
     private static readonly FrozenSet<string> Unsupported = new[]

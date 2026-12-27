@@ -10,7 +10,7 @@ using ReactiveDB.UI.State;
 namespace ReactiveDB.UI.Views;
 
 /// <summary>Desktop window for the main view.</summary>
-internal sealed class MainWindow : Window
+internal sealed class MainWindow : Window, IDisposable
 {
     /// <summary>Width of the first run.</summary>
     private const double InitialWidth = 1180;
@@ -27,6 +27,9 @@ internal sealed class MainWindow : Window
     /// <summary>Hosted interface.</summary>
     private readonly MainView _view;
 
+    /// <summary>Desktop updates, kept alive until the confirmed close.</summary>
+    private readonly Updates.DesktopUpdates _updates = new();
+
     /// <summary>One while the window asks about unsaved work or closes its sources.</summary>
     private int _closing;
 
@@ -35,7 +38,15 @@ internal sealed class MainWindow : Window
 
     /// <summary>Initializes a new instance of the <see cref="MainWindow"/> class.</summary>
     /// <param name="view">Hosted interface.</param>
-    private MainWindow(MainView view) => _view = view;
+    private MainWindow(MainView view)
+    {
+        _view = view;
+        view.Shell.Updates = _updates;
+    }
+
+    /// <inheritdoc/>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public void Dispose() => _updates.Dispose();
 
     /// <summary>Creates the window with the size of the previous run.</summary>
     /// <param name="view">Hosted interface.</param>
@@ -72,6 +83,22 @@ internal sealed class MainWindow : Window
         Math.Clamp(layout.Height == 0 ? InitialHeight : layout.Height, SmallestHeight, Math.Max(SmallestHeight, space.Height - frame.Height)));
 
     /// <inheritdoc/>
+    protected override void OnOpened(EventArgs e)
+    {
+        base.OnOpened(e);
+        _updates.OnOpened();
+        _updates.Start(_view.Shell.Settings.State.Value.AutomaticUpdates);
+    }
+
+    /// <inheritdoc/>
+    protected override void OnClosed(EventArgs e)
+    {
+        base.OnClosed(e);
+        _updates.OnClosed();
+        Dispose();
+    }
+
+    /// <inheritdoc/>
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         base.OnClosing(e);
@@ -95,6 +122,7 @@ internal sealed class MainWindow : Window
     {
         if (!forced && !await CanCloseAsync())
         {
+            _updates.CancelInstall();
             _ = Interlocked.Exchange(ref _closing, 0);
             return;
         }

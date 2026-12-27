@@ -26,8 +26,7 @@ internal sealed partial class SqlSession
     /// <summary>Recognizes complete setting commands.</summary>
     private static readonly Regex SettingStatement = new(
         @"\A\s*(?:SET\s+" + ScopePattern + SettingName + @"\s*(?:=|TO\b)\s*(?<value>.+?)|RESET\s+" + ScopePattern + SettingName + @")\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline | RegexOptions.NonBacktracking);
 
     /// <summary>Characters of values that need no quotes.</summary>
     private static readonly SearchValues<char> WordCharacters =

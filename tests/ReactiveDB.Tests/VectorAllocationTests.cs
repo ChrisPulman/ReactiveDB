@@ -52,23 +52,36 @@ public sealed class VectorAllocationTests
         var mode = VectorFixture.Mode(vector);
         var values = new long[Capacity];
         var batch = new VectorBatch<long>(VectorColumns.Flat<long>(values, null), null);
-        var batches = Repeat(batch);
-        const int warmups = 3;
-        const int measurements = 3;
-        for (var iteration = 0; iteration < warmups + measurements; iteration++)
+        var shortStream = Repeat(batch);
+        const int growth = 10;
+        var longStream = new VectorBatch<long>[Batches * growth];
+        Array.Fill(longStream, batch);
+        const int statements = 16;
+        _ = await Measure(shortStream);
+        _ = await Measure(longStream);
+        var baseline = await Measure(shortStream);
+        var expanded = await Measure(longStream);
+        await Assert.That(baseline).IsLessThan(StatementBudget * statements);
+        await Assert.That(expanded).IsLessThan(StatementBudget * statements);
+        await Assert.That(expanded - baseline).IsLessThan(StatementBudget);
+
+        async Task<long> Measure(VectorBatch<long>[] batches)
         {
-            // Warm the same call site and measure only a synchronously consumed in-memory stream.
+            // Amortize one-time runtime costs across statements, keeping assertions outside the sample.
+            long count = 0;
+            var completed = true;
             var before = GC.GetAllocatedBytesForCurrentThread();
-            var pending = batches.ToAsyncEnumerable().AggregateAsync(mode, CancellationToken.None);
-            var completed = pending.IsCompletedSuccessfully;
-            var result = await pending;
+            for (var iteration = 0; iteration < statements; iteration++)
+            {
+                var pending = batches.ToAsyncEnumerable().AggregateAsync(mode, CancellationToken.None);
+                completed &= pending.IsCompletedSuccessfully;
+                count += (await pending).Count;
+            }
+
             var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
             await Assert.That(completed).IsTrue();
-            await Assert.That(result.Count).IsEqualTo((long)Capacity * Batches);
-            if (iteration >= warmups)
-            {
-                await Assert.That(allocated).IsLessThan(StatementBudget);
-            }
+            await Assert.That(count).IsEqualTo((long)Capacity * batches.Length * statements);
+            return allocated;
         }
     }
 

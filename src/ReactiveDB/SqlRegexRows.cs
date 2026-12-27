@@ -13,8 +13,7 @@ internal static class SqlRegexRows
     /// <summary>Function calls and quoted tokens that must remain untouched.</summary>
     private static readonly Regex Calls = new(
         "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|\\bregexp_split_to_table\\s*\\(",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Converts row splitting calls into expandable list expressions.</summary>
     /// <param name="sql">Original SQL.</param>

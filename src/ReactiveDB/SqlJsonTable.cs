@@ -31,8 +31,7 @@ internal static class SqlJsonTable
     /// <summary>Finds a JSON source while skipping quoted SQL literals.</summary>
     private static readonly Regex Source = new(
         @"'(?:[^']|'')*'|\bFROM\s+(?<function>json_each|json_tree)\s*\(",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Visible output names in their defined order.</summary>
     private static readonly string[] Names = ["key", "value", "type", "atom", "id", "parent", "fullkey", "path"];

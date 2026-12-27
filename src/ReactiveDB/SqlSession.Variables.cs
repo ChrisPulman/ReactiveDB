@@ -12,8 +12,7 @@ internal sealed partial class SqlSession
     /// <summary>Recognizes complete variable commands.</summary>
     private static readonly Regex VariableStatement = new(
         @"\A\s*(?:(?<set>SET)\s+VARIABLE\s+(?<name>\w+)\s*=\s*(?<value>.+?)|RESET\s+VARIABLE\s+(?<name>\w+))\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline | RegexOptions.NonBacktracking);
 
     /// <summary>Serializes variable and template registry access.</summary>
     private readonly Lock _sessionGate = new();

@@ -14,8 +14,7 @@ internal sealed class SqlUnpivot
     /// <summary>Schema-driven selection.</summary>
     private static readonly Regex Columns = new(
         @"\ACOLUMNS\s*\((?<selector>[\s\S]+)\)\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Source accessors.</summary>
     private readonly Dictionary<string, Func<Row, object?>> _columns;

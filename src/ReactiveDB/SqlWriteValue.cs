@@ -15,8 +15,7 @@ internal static class SqlWriteValue
     /// <summary>One complete counter call or a default keyword, excluding quoted text.</summary>
     private static readonly Regex Field = new(
         @"\A(?:DEFAULT\b|(?:NEXTVAL|CURRVAL)\s*\(\s*'\w+'\s*\))",
-        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking | RegexOptions.CultureInvariant,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
 
     /// <summary>Reads a deferred value at the start of a field.</summary>
     /// <param name="text">Remaining SQL input.</param>

@@ -12,20 +12,27 @@ namespace ReactiveDB.Tests;
 /// <param name="version">Payload version to write.</param>
 /// <param name="name">SQL type name.</param>
 /// <param name="descending">Whether to order by falling amount instead of by encoded bytes.</param>
+[System.Diagnostics.DebuggerDisplay("Money codec version {Version}")]
 public sealed class CodecMoneyCodec(int version = 1, string name = "app_money", bool descending = false) : ExtensionCodec<CodecMoney>(name, version)
 {
     /// <summary>Length of a currency code.</summary>
     private const int CurrencyLength = 3;
 
+    /// <summary>Gets an optional observer for cancellation during CSV conversion.</summary>
+    internal Action<string>? Parsing { get; init; }
+
     /// <inheritdoc/>
     protected override Comparison<CodecMoney>? Ordering => descending ? static (left, right) => right.Cents.CompareTo(left.Cents) : null;
 
     /// <inheritdoc/>
-    protected override CodecMoney Parse(string text) =>
-        text.Length > CurrencyLength + 1 && text[CurrencyLength] == ' '
-        && long.TryParse(text.AsSpan(CurrencyLength + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var cents)
+    protected override CodecMoney Parse(string text)
+    {
+        Parsing?.Invoke(text);
+        return text.Length > CurrencyLength + 1 && text[CurrencyLength] == ' '
+            && long.TryParse(text.AsSpan(CurrencyLength + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var cents)
             ? new(cents, text[..CurrencyLength])
             : throw new FormatException("Expected a currency code and an integer amount.");
+    }
 
     /// <inheritdoc/>
     protected override string Format(CodecMoney value) => string.Create(CultureInfo.InvariantCulture, $"{value.Currency} {value.Cents}");

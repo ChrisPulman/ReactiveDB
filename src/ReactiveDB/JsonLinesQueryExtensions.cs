@@ -13,14 +13,12 @@ public static class JsonLinesQueryExtensions
     /// <summary>Recognizes object source calls and protects quoted tokens.</summary>
     private static readonly Regex ObjectSource = new(
         "'(?:(?:'')|[^'])*'|\"(?:(?:\"\")|[^\"])*\"|\\bread_(?:ndjson|json)_objects\\s*\\(\\s*'input'\\s*\\)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Quoted SQL tokens and the supported stream source.</summary>
     private static readonly Regex Source = new(
         "'(?:(?:'')|[^'])*'|\"(?:(?:\"\")|[^\"])*\"|\\bread_ndjson\\s*\\(\\s*'input'\\s*\\)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Caller-owned stream query members.</summary>
     /// <param name="stream">Readable stream.</param>

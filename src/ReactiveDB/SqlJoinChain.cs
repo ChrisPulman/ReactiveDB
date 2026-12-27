@@ -12,8 +12,7 @@ internal static class SqlJoinChain
     /// <summary>Join starters and nesting tokens, ignoring the contents of quoted strings.</summary>
     private static readonly Regex Tokens = new(
         @"'(?:[^']|'')*'|[()]|\b(?:(?:NATURAL|ASOF)\s+)?(?:(?:INNER|SEMI|ANTI|CROSS|POSITIONAL|(?:LEFT|RIGHT|FULL)(?:\s+OUTER)?)\s+)?JOIN\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Locates multiple top-level joins without allocating on the single-join path.</summary>
     /// <param name="sql">Single query block.</param>

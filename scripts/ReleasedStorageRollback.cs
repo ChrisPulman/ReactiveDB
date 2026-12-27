@@ -5,6 +5,8 @@
 
 #:project ../src/ReactiveDB/ReactiveDB.csproj
 #:include ReleasedCatalogGate.cs
+#:include DirectoryCleanup.cs
+
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
@@ -81,7 +83,7 @@ try
 }
 finally
 {
-    root.Delete(recursive: true);
+    await ReactiveDB.Verification.DirectoryCleanup.DeleteAsync(root);
 }
 
 static async Task VerifyAsync(string root, string cache, string framework, string fixtures, Release release)

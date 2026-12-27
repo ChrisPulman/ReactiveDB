@@ -4,6 +4,8 @@
 // See the LICENSE file in the project root for full license information.
 #:include ReleaseProvenance.cs
 
+#:include DirectoryCleanup.cs
+
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Reflection;
@@ -97,7 +99,7 @@ try
 }
 finally
 {
-    root.Delete(recursive: true);
+    await ReactiveDB.Verification.DirectoryCleanup.DeleteAsync(root);
 }
 
 // Mirrors SafeSign: the package signature is added and every embedded image is re-added with an appended signature.

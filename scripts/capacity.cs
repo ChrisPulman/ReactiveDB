@@ -1,8 +1,11 @@
+#!/usr/bin/env dotnet
 // Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
 #:project ../src/ReactiveDB/ReactiveDB.csproj
+#:include DirectoryCleanup.cs
+
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
@@ -257,7 +260,7 @@ try
 }
 finally
 {
-    Directory.Delete(path, true);
+    await ReactiveDB.Verification.DirectoryCleanup.DeleteAsync(new(path));
 }
 
 namespace Capacity

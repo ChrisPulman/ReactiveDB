@@ -5,6 +5,8 @@
 
 #:project ../src/ReactiveDB/ReactiveDB.csproj
 #:include RecoveryChecks.cs
+#:include DirectoryCleanup.cs
+
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using ReactiveDB;
@@ -171,7 +173,7 @@ catch (Exception error)
 }
 finally
 {
-    Directory.Delete(root, recursive: true);
+    await ReactiveDB.Verification.DirectoryCleanup.DeleteAsync(new(root));
     await Console.Out.WriteLineAsync($"Removed drill directory: {root}");
 }
 

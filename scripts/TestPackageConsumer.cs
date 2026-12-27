@@ -7,6 +7,8 @@
 #:include ConsumerProject.cs
 #:include PackageNotices.cs
 
+#:include DirectoryCleanup.cs
+
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
@@ -195,7 +197,7 @@ try
 }
 finally
 {
-    await ConsumerProject.DeleteAsync(root);
+    await DirectoryCleanup.DeleteAsync(root);
 }
 
 static string GetRepository([CallerFilePath] string path = "") =>

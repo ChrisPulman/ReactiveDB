@@ -10,7 +10,7 @@ namespace ReactiveDB;
 internal static class SqlTableSource
 {
     /// <summary>Only simple identifiers can be used in persisted declarations.</summary>
-    private static readonly Regex Identifier = new(@"\A\w+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+    private static readonly Regex Identifier = new(@"\A\w+\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Copies finite input into an isolated table without inheriting source constraints.</summary>
     /// <param name="source">Bound query.</param>

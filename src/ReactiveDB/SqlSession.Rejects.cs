@@ -12,8 +12,7 @@ internal sealed partial class SqlSession
     /// <summary>Recognizes the command that clears the reject tables.</summary>
     private static readonly Regex RejectStatement = new(
         @"\A\s*RESET\s+REJECTS\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Gets the rejects that queries of this handle stored.</summary>
     internal SqlRejectStore Rejects { get; } = new(SqlRejectStore.DefaultRejects, SqlRejectStore.DefaultCharacters);

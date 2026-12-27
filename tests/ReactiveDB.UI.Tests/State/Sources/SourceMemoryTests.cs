@@ -98,9 +98,12 @@ public sealed class SourceMemoryTests
         first.SaveConnection(new("Work", PostgreSql, PostgreSqlHost, PostgreSqlPort), null);
         first.Update(First, static record => record with { WorkingFolder = Folder });
         await first.FlushAsync();
+        var path = directory.File(FileName);
+        var firstWrite = File.GetLastWriteTimeUtc(path);
         second.SaveConnection(new("Home", MySql, MySqlHost, MySqlPort), null);
         second.Update(Second, static record => record with { WorkingFolder = Folder });
         await second.FlushAsync();
+        File.SetLastWriteTimeUtc(path, firstWrite);
         var last = new SourceMemory(directory.Path);
         await Assert.That(Names(last)).IsEqualTo(Both);
         await Assert.That(last.Find(First).WorkingFolder).IsEqualTo(Folder);

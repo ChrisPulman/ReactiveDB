@@ -100,8 +100,14 @@ internal static class Interface
     {
         using var limit = new CancellationTokenSource(Limit);
         using var timer = new PeriodicTimer(Interval);
-        while (!condition())
+        while (true)
         {
+            Dispatcher.UIThread.RunJobs();
+            if (condition())
+            {
+                return;
+            }
+
             try
             {
                 _ = await timer.WaitForNextTickAsync(limit.Token);
@@ -111,8 +117,6 @@ internal static class Interface
                 throw new OperationCanceledException($"This did not happen in {Limit.TotalSeconds:N0} seconds: {text}", error);
             }
         }
-
-        Dispatcher.UIThread.RunJobs();
     }
 
     /// <summary>Lets the user continue with something else at the moment when an operation starts, however fast it is.</summary>
@@ -219,17 +223,7 @@ internal static class Interface
     {
         // A press draws the window before anything else. A list that was just read would then move the control away from the place that was measured.
         Draw();
-        var window = TopLevel.GetTopLevel(control)!;
-        var point = control.TranslatePoint(new Rect(control.Bounds.Size).Center, window)!.Value;
-        for (var click = 0; click < count; click++)
-        {
-            window.MouseDown(point, button);
-            window.MouseUp(point, button);
-        }
-
-        // The tooltip of the control would cover it, because popups are drawn inside the window here.
-        window.MouseMove(default);
-        Dispatcher.UIThread.RunJobs();
+        ClickAtCenter(control, button, count);
     }
 
     /// <summary>Clicks a button with a text or an accessible name.</summary>
@@ -237,6 +231,39 @@ internal static class Interface
     /// <param name="name">Text or name.</param>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static void Click(Visual root, string name) => Click(Find<Button>(root, button => NameOf(button) == name && button.IsEffectivelyVisible));
+
+    /// <summary>Waits until a named button can receive input, then clicks it.</summary>
+    /// <param name="root">Search root.</param>
+    /// <param name="name">Text or accessible name.</param>
+    /// <returns>Completion of the click.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Task ClickWhenReadyAsync(Visual root, string name) =>
+        UntilAsync(
+            () =>
+            {
+                Draw();
+                foreach (var visual in root.GetVisualDescendants())
+                {
+                    if (visual is Button button && NameOf(button) == name && TryClick(button))
+                    {
+                        return true;
+                    }
+                }
+
+                return false;
+            },
+            $"The button '{name}' can receive input.");
+
+    /// <summary>Waits until a control can receive input, then clicks it.</summary>
+    /// <param name="control">Control to click.</param>
+    /// <returns>Completion of the click.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Task ClickWhenReadyAsync(Control control) =>
+        UntilAsync(() =>
+        {
+            Draw();
+            return TryClick(control);
+        });
 
     /// <summary>Returns the name that a screen reader announces for a button.</summary>
     /// <param name="button">Button.</param>
@@ -267,6 +294,46 @@ internal static class Interface
         Dispatcher.UIThread.RunJobs();
         window.UpdateLayout();
         Dispatcher.UIThread.RunJobs();
+    }
+
+    /// <summary>Sends pointer input after the control has been laid out.</summary>
+    /// <param name="control">Control to click.</param>
+    /// <param name="button">Mouse button.</param>
+    /// <param name="count">Number of clicks.</param>
+    private static void ClickAtCenter(Control control, MouseButton button, int count)
+    {
+        var window = TopLevel.GetTopLevel(control)!;
+        var point = control.TranslatePoint(new Rect(control.Bounds.Size).Center, window)!.Value;
+        for (var click = 0; click < count; click++)
+        {
+            window.MouseDown(point, button);
+            window.MouseUp(point, button);
+        }
+
+        // The tooltip of the control would cover it, because popups are drawn inside the window here.
+        window.MouseMove(default);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    /// <summary>Checks visibility, input state and layout before clicking.</summary>
+    /// <param name="control">Control to check.</param>
+    /// <returns>Whether the control can receive input.</returns>
+    private static bool IsReady(Control control) =>
+        control.IsEffectivelyVisible && control.IsEffectivelyEnabled && control.IsArrangeValid
+        && control.Bounds.Width > 0 && control.Bounds.Height > 0 && TopLevel.GetTopLevel(control) is not null;
+
+    /// <summary>Clicks a control that can receive input.</summary>
+    /// <param name="control">Control to click, if present.</param>
+    /// <returns>Whether a click was sent.</returns>
+    private static bool TryClick(Control? control)
+    {
+        if (control is null || !IsReady(control))
+        {
+            return false;
+        }
+
+        ClickAtCenter(control, MouseButton.Left, 1);
+        return true;
     }
 
     /// <summary>Reads the dialog that is open, or the whole window.</summary>

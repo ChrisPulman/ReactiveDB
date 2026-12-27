@@ -14,20 +14,17 @@ internal readonly record struct SqlColumns(SqlStar Schema)
     /// <summary>Matches modified stars at the start of a projection.</summary>
     private static readonly Regex Wildcard = new(
         @"\A(?:\w+\.)?\*",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Final output alias with optional capture placeholders.</summary>
     private static readonly Regex Alias = new(
         """\s+AS\s+(?<name>\w+|'(?:[^']|'')*'|"(?:[^"]|"")*")\z""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Capture placeholders in an output label.</summary>
     private static readonly Regex Capture = new(
         @"\\(?<number>\d+)",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Checks whether a select list needs advanced expansion.</summary>
     /// <param name="text">Projection text.</param>

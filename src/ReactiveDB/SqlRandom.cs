@@ -12,8 +12,7 @@ internal static class SqlRandom
     /// <summary>Matches string literals before random calls.</summary>
     private static readonly Regex Calls = new(
         """'(?:[^']|'')*'|"(?:[^"]|"")*"|\bRANDOM\s*\(""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Identifies random calls outside quoted literals and identifiers.</summary>
     /// <param name="expression">Original select expression.</param>

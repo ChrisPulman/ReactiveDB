@@ -1,0 +1,120 @@
+name: Recover lost verification runner
+
+on:
+  workflow_run:
+    workflows: [Verify ReactiveDB]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: recover-lost-verification-runner-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      checks: read
+    steps:
+      # workflow_run uses this file from the default branch. Never check out the
+      # candidate, download its artifacts, or execute any candidate-controlled code.
+      - name: Retry only an unambiguous first-attempt runner loss
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          skip() { printf '%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"; exit 0; }
+          api() { gh api -H 'Accept: application/vnd.github+json' -H 'X-GitHub-Api-Version: 2022-11-28' "$@"; }
+
+          run_id=$(jq -er '.workflow_run.id | select(type == "number" and . > 0) | tostring' "$GITHUB_EVENT_PATH")
+          repo_id=$(jq -er '.repository.id' "$GITHUB_EVENT_PATH")
+          workflow_id=$(api "repos/$GH_REPO/actions/workflows/verify.yml" | jq -er '.id')
+          api "repos/$GH_REPO/actions/runs/$run_id" > run.json
+
+          # The name in workflow_run is only a routing filter; validate identity
+          # against the repository's verification workflow and the current run.
+          valid_run() {
+            jq -e --argjson id "$run_id" --argjson repo "$repo_id" --argjson workflow "$workflow_id" '
+              .id == $id and .repository.id == $repo and
+              .workflow_id == $workflow and .path == ".github/workflows/verify.yml" and
+              .event == "pull_request" and .status == "completed" and
+              .conclusion == "failure" and .run_attempt == 1
+            ' "$1" > /dev/null
+          }
+          valid_run run.json || skip 'No retry: the verification run is no longer an eligible first attempt.'
+          jq -e --slurpfile current run.json '
+            .workflow_run.id == $current[0].id and
+            .workflow_run.head_sha == $current[0].head_sha and
+            .workflow_run.workflow_id == $current[0].workflow_id and
+            .workflow_run.check_suite_id == $current[0].check_suite_id
+          ' "$GITHUB_EVENT_PATH" > /dev/null || skip 'No retry: event and API run identities differ.'
+
+          api --paginate --slurp "repos/$GH_REPO/actions/runs/$run_id/attempts/1/jobs?per_page=100" > pages.json
+          jq -e 'length > 0 and all(.[]; (.jobs | type) == "array")' pages.json > /dev/null
+          jq -e '.[0].total_count as $count | [.[].jobs[]] | select(length == $count)' pages.json > jobs.json
+          jq -e --argjson run "$run_id" '
+            length > 0 and
+            (map(.id) | length == (unique | length)) and
+            all(.[]; .run_id == $run and .run_attempt == 1 and .status == "completed" and
+              (.conclusion == "success" or .conclusion == "skipped" or .conclusion == "failure")) and
+            any(.[]; .conclusion == "failure")
+          ' jobs.json > /dev/null || skip 'No retry: jobs are incomplete, unexpected, or include another unsuccessful conclusion.'
+
+          message='The hosted runner lost communication with the server. Anything in your workflow that terminates the runner process, starves it for CPU/Memory, or blocks its network access can cause this error.'
+          jq -c '.[] | select(.conclusion == "failure")' jobs.json > failures.jsonl
+          while IFS= read -r job; do
+            # A completed job with an interrupted step is a server-side signal.
+            # A PR printing ::error:: and exiting leaves a completed failed step.
+            jq -e '
+              (.steps | type) == "array" and
+              ((.steps | length) == 0 or
+                (([.steps[] | select(.status == "in_progress")] | length) == 1 and
+                 all(.steps[];
+                   (.status == "completed" and (.conclusion == "success" or .conclusion == "skipped")) or
+                   ((.status == "pending" or .status == "in_progress") and .conclusion == null))))
+            ' <<< "$job" > /dev/null || skip 'No retry: a failure is not an interrupted job.'
+            check_id=$(jq -er --arg prefix "$GITHUB_API_URL/repos/$GH_REPO/check-runs/" '
+              .check_run_url | select(startswith($prefix)) | ltrimstr($prefix) |
+              select(test("^[0-9]+$"))
+            ' <<< "$job")
+            api "repos/$GH_REPO/check-runs/$check_id" > check.json
+            jq -e --slurpfile run run.json --argjson id "$check_id" '
+              .id == $id and .app.slug == "github-actions" and
+              .check_suite.id == $run[0].check_suite_id and
+              .head_sha == $run[0].head_sha and
+              .status == "completed" and .conclusion == "failure"
+            ' check.json > /dev/null || skip 'No retry: the job check identity is unexpected.'
+            api --paginate --slurp "repos/$GH_REPO/check-runs/$check_id/annotations?per_page=100" > annotations.json
+            jq -e --arg message "$message" --slurpfile check check.json '
+              [.[][]] as $all |
+              ($all | length) == $check[0].output.annotations_count and
+              ([$all[] | select(.annotation_level == "failure")] | length) == 1 and
+              all($all[]; .annotation_level == "notice" or .annotation_level == "warning" or
+                (.annotation_level == "failure" and .message == $message and
+                 .path == ".github" and .start_line == 1 and .end_line == 1 and
+                 .start_column == null and .end_column == null and
+                 .title == "" and .raw_details == ""))
+            ' annotations.json > /dev/null || skip 'No retry: failure annotations do not exclusively identify runner loss.'
+          done < failures.jsonl
+
+          # Re-fetch just before the mutation: do not act on a stale completion
+          # after a person or another recovery has already started a new attempt.
+          # GitHub offers no conditional/attempt-scoped rerun-failed-jobs POST.
+          api "repos/$GH_REPO/actions/runs/$run_id" > current.json
+          valid_run current.json || skip 'No retry: another attempt has started or the run state changed.'
+          jq -e --slurpfile original run.json '
+            .head_sha == $original[0].head_sha and
+            .check_suite_id == $original[0].check_suite_id and
+            .updated_at == $original[0].updated_at
+          ' current.json > /dev/null || skip 'No retry: the run changed during inspection.'
+          api --method POST "repos/$GH_REPO/actions/runs/$run_id/rerun-failed-jobs"
+          printf '%s\n' 'Requested one rerun of failed verification jobs after an unambiguous hosted runner loss.' >> "$GITHUB_STEP_SUMMARY"

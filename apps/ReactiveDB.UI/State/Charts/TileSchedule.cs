@@ -28,7 +28,7 @@ internal sealed class TileSchedule(DashboardTile tile)
     /// <summary>Whether the next run ignores the waiting time.</summary>
     private bool _isForced = true;
 
-    /// <summary>State of the source during the last run.</summary>
+    /// <summary>Version of the snapshot queried during the last run, or the reported changes of another live source.</summary>
     private long _version = Unknown;
 
     /// <summary>Source of the last run.</summary>
@@ -71,7 +71,7 @@ internal sealed class TileSchedule(DashboardTile tile)
 
     /// <summary>Determines whether the tile must run.</summary>
     /// <param name="session">Open source.</param>
-    /// <param name="version">Number of changes that a live source reported, or null for other sources.</param>
+    /// <param name="version">Current snapshot version or reported change count, or null for sources without changes.</param>
     /// <param name="now">Present time.</param>
     /// <returns>Whether to run its query.</returns>
     internal bool IsDue(IDataSession session, long? version, DateTimeOffset now) =>
@@ -79,7 +79,7 @@ internal sealed class TileSchedule(DashboardTile tile)
 
     /// <summary>Notes the start of a run.</summary>
     /// <param name="session">Source.</param>
-    /// <param name="version">Number of reported changes, or null.</param>
+    /// <param name="version">Version of the snapshot being queried or reported change count, or null.</param>
     internal void Start(IDataSession session, long? version)
     {
         _isForced = false;

@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Text;
-
 namespace ReactiveDB.Tests;
 
 /// <summary>Verifies SQL COPY TO and COPY FROM through a host-granted file root.</summary>
@@ -17,12 +15,6 @@ public sealed class SqlCopyTests
 
     /// <summary>Rows in the large JSON array.</summary>
     private const long Large = 2000;
-
-    /// <summary>Rows in the cancellation input.</summary>
-    private const int CancelRows = 400_000;
-
-    /// <summary>Delay before cancellation.</summary>
-    private const int CancelDelay = 20;
 
     /// <summary>One-column table.</summary>
     private const string Single = "CREATE TABLE t (id INTEGER)";
@@ -355,30 +347,45 @@ public sealed class SqlCopyTests
     public async Task CancellationLeavesNoTrace()
     {
         using var root = new TransferRoot();
-        var csv = new StringBuilder("id,v\n");
-        for (var index = 0; index < CancelRows; index++)
+        using var file = new CodecDatabase();
+        using var loadCancellation = new CancellationTokenSource();
+        void StopLoading(string text)
         {
-            _ = csv.Append(index).Append(",value\n");
+            if (text == "EUR 2")
+            {
+                loadCancellation.Cancel();
+            }
         }
 
-        await File.WriteAllTextAsync(root.Combine(Input), csv.ToString());
-        _ = await root.ExecuteAsync("CREATE TABLE t (id INTEGER, v VARCHAR)");
-        using (var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(CancelDelay)))
+        var codec = new CodecMoneyCodec { Parsing = StopLoading };
+        await using var database = await file.OpenAsync(codec);
+        database.FileTransferRoot = root.Path;
+        await File.WriteAllTextAsync(root.Combine(Input), "id,v\n1,EUR 1\n2,EUR 2\n3,EUR 3\n");
+        _ = await database.ExecuteSqlAsync("CREATE TABLE t (id INTEGER, v app_money)", CancellationToken.None);
+        await Assert.That(async () => await database.ExecuteSqlAsync(Load, loadCancellation.Token)).Throws<OperationCanceledException>();
+        await Assert.That(loadCancellation.IsCancellationRequested).IsTrue();
+        await Assert.That(await TransferRoot.RowsAsync(database.Current, "SELECT count(*) AS n FROM t")).IsEquivalentTo(["n=Int64:0;"]);
+
+        using var exportCancellation = new CancellationTokenSource();
+        long Stop(long value)
         {
-            await Assert.That(async () => await root.Database.ExecuteSqlAsync(Load, cancellation.Token)).Throws<OperationCanceledException>();
+            if (value == Two)
+            {
+                exportCancellation.Cancel();
+            }
+
+            return value;
         }
 
-        await Assert.That(await TransferRoot.RowsAsync(root.Database.Current, "SELECT count(*) AS n FROM t")).IsEquivalentTo(["n=Int64:0;"]);
-        using (var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(CancelDelay)))
-        {
-            await Assert.That(async () => await root.Database.ExecuteSqlAsync("COPY (SELECT i, repeat('x', 20) AS v FROM range(2000000) r(i)) TO 'out.json'", cancellation.Token))
-                .Throws<OperationCanceledException>();
-        }
-
+        var export = new Database([new("progress", "1.0.0", [ApplicationScalarFunction.Create<long, long>("app_stop", Stop)])]) { FileTransferRoot = root.Path };
+        _ = await export.ExecuteSqlAsync("LOAD progress", CancellationToken.None);
+        await Assert.That(async () => await export.ExecuteSqlAsync("COPY (SELECT app_stop(i) AS v FROM range(4) r(i)) TO 'out.json'", exportCancellation.Token))
+            .Throws<OperationCanceledException>();
+        await Assert.That(exportCancellation.IsCancellationRequested).IsTrue();
         await Assert.That(Directory.GetFiles(root.Path)).IsEquivalentTo([root.Combine(Input)]);
         using var canceled = new CancellationTokenSource();
         await canceled.CancelAsync();
-        await Assert.That(async () => await root.Database.ExecuteSqlAsync("COPY t TO 'out.csv'", canceled.Token)).Throws<OperationCanceledException>();
+        await Assert.That(async () => await database.ExecuteSqlAsync("COPY t TO 'out.csv'", canceled.Token)).Throws<OperationCanceledException>();
     }
 
     /// <summary>Values without a supported file representation fail before any output is published.</summary>

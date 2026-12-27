@@ -18,6 +18,17 @@ The start page asks what you would like to do. The buttons in the middle are the
 
 When the application starts for the first time, it registers itself for `.dbrx` files, so that a double-click on a ReactiveDB database opens it. [Turn this off](window-and-keyboard.md#open-dbrx-files-with-a-double-click) if you do not want it.
 
+## Update the application
+
+Published desktop releases check for updates when you start the application and once a day while it stays open. To turn this off, clear **Check for updates automatically** in Settings. You can still choose **Check for updates** from the menu or command palette to see the result.
+
+When a newer release is available for your computer, an **Update** icon appears in the top bar. Select it to see the version, download progress and release notes. The download starts automatically.
+
+- Choose **Install** when the download is ready to close and restart. Answer any questions about unsaved edits or transactions. Cancelling the close keeps your session open.
+- Choose **Later** to keep working. After a verified download, closing the application normally installs the update without reopening it. If you have several instances open, replacement waits for the last one to close.
+
+If the location is read-only, use **Download page** to get the [latest release](https://github.com/ChrisPulman/ReactiveDB/releases/latest). Extract it to a writable folder. On macOS, move the application out of the disk image or temporary location before opening it. The updater never asks for administrator rights.
+
 ## Look at sample data
 
 1. On the start page, select **Try sample data**.

@@ -15,14 +15,12 @@ internal readonly record struct SqlAttachmentCommand(string Alias, string? Path,
     /// <summary>Control statement syntax after SQL comment removal.</summary>
     private static readonly Regex Statement = new(
         @"\A\s*(?:ATTACH\s+'(?<path>(?:[^']|'')+)'\s+AS\s+(?<alias>\w+)(?:\s*\(\s*(?<mode>READ_ONLY|READ_WRITE)\s*\))?|DETACH\s+(?<alias>\w+))\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Simple aliases excluding built-in catalogs.</summary>
     private static readonly Regex Identifier = new(
         @"\A[A-Za-z_][A-Za-z_0-9]*\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Parses a control statement without including file names in diagnostics.</summary>
     /// <param name="sql">Statement text.</param>

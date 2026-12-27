@@ -141,8 +141,20 @@ public sealed class ExportDialogTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task TablesAreExported() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        var target = await OpenSampleAsync(view) with { Item = null };
-        var command = view.Shell.Commands.RunAsync(ExportTables, target);
+        var shell = view.Shell;
+        var source = SourceFactory.CreateMemory(1);
+        _ = await source.ExecuteAsync(
+            """
+            CREATE TABLE stores (id INTEGER PRIMARY KEY, name VARCHAR);
+            CREATE TABLE sales (store_id INTEGER REFERENCES stores(id), amount DECIMAL(10,2));
+            INSERT INTO stores VALUES (1, 'shop');
+            INSERT INTO sales VALUES (1, 2.50), (1, 3.50);
+            CREATE VIEW sales_by_store AS SELECT store_id, sum(amount) AS revenue FROM sales GROUP BY store_id;
+            """,
+            CancellationToken.None);
+        await shell.Sources.AddAsync(source, null);
+        var target = new CommandTarget(shell, source);
+        var command = shell.Commands.RunAsync(ExportTables, target);
         await Interface.UntilAsync(() => FormKeys.Shows(view, View));
         FormKeys.Choose(view, Format, "Excel");
         foreach (var (width, height) in Sizes)
@@ -152,17 +164,18 @@ public sealed class ExportDialogTests
         }
 
         FormKeys.Enter(view, "Folder", directory.Path);
-        Interface.Click(view.Shell.Dialogs, Export);
+        await Interface.ClickWhenReadyAsync(view.Shell.Dialogs, Export);
         await Interface.UntilAsync(() => FormKeys.Shows(view, Finished));
         Interface.Press(view, PhysicalKey.Escape);
         await command;
         await Assert.That(Directory.GetFiles(directory.Path, "*.xlsx").Length).IsEqualTo(1);
-        command = view.Shell.Commands.RunAsync(ExportTables, target);
+        command = shell.Commands.RunAsync(ExportTables, target);
         await Interface.UntilAsync(() => FormKeys.Shows(view, View));
         FormKeys.Choose(view, Format, "Parquet");
         FormKeys.Enter(view, "Folder", directory.File("all"));
-        Interface.Click(view.Shell.Dialogs, Export);
-        await Interface.UntilAsync(() => FormKeys.Shows(view, Finished));
+        await Interface.ClickWhenReadyAsync(view.Shell.Dialogs, Export);
+        await Interface.UntilAsync(() => FormKeys.Shows(view, Finished) || command.IsCompleted);
+        await Assert.That(FormKeys.Shows(view, Finished)).IsTrue().Because(shell.Work.Latest.Value.Text);
         Interface.Press(view, PhysicalKey.Escape);
         await command;
         await Assert.That(File.Exists(Path.Combine(directory.File("all"), "sales_by_store.parquet"))).IsTrue();

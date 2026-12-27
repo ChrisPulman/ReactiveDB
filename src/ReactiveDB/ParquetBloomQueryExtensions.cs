@@ -19,8 +19,7 @@ public static class ParquetBloomQueryExtensions
     /// <summary>Matches the stream table function while preserving quoted tokens.</summary>
     private static readonly Regex TablePattern = new(
         "'(''|[^'])*'|\"(\"\"|[^\"])*\"|\\bparquet_bloom_probe\\s*\\(\\s*'input'\\s*\\)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Caller stream extensions.</summary>
     /// <param name="source">Caller-owned seekable stream.</param>

@@ -19,14 +19,12 @@ internal sealed record SqlUnpivotSyntax(string Source, string Items, string Name
     /// <summary>Output names of the simplified form.</summary>
     private static readonly Regex Destination = new(
         @"\A\s*NAME\s+(?<name>\w+)\s+VALUE\s+(?<values>\w+(?:\s*,\s*\w+)*)\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>SQL standard output names and the input list.</summary>
     private static readonly Regex Standard = new(
         @"\A\s*(?<keep>INCLUDE\s+NULLS\s*)?\(\s*(?:\(\s*(?<values>\w+(?:\s*,\s*\w+)*)\s*\)|(?<values>\w+))\s+FOR\s+(?<name>\w+)\s+IN\s*\(",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Locates a reshape without consuming an inner query's clauses.</summary>
     /// <param name="text">Statement after any common table expressions.</param>

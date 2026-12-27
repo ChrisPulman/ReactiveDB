@@ -5,6 +5,8 @@
 
 #:include ../apps/ReactiveDB.UI/Platform/MacBundle.cs
 
+#:include DirectoryCleanup.cs
+
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
@@ -130,14 +132,17 @@ try
 }
 finally
 {
-    temporary?.Delete(recursive: true);
+    if (temporary is not null)
+    {
+        await ReactiveDB.Verification.DirectoryCleanup.DeleteAsync(temporary);
+    }
 }
 
 await Console.Out.WriteLineAsync($"Created {destination}");
 
 await Console.Out.WriteLineAsync(isMac
     ? "The bundle is not signed with a developer certificate or notarised. Gatekeeper blocks downloaded copies until you sign and notarise it."
-    : "The files are not signed.");
+    : "This copy is not signed. The release workflow signs the Windows files and the manifest of all archives.");
 
 return 0;
 

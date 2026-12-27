@@ -269,6 +269,43 @@ public sealed class SqlGroupedAggregateSpillTests
         await Clean(resources);
     }
 
+    /// <summary>Several narrow groups sharing a partition can all grow after admission.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CrowdedPartitionDefersGrowingGroups()
+    {
+        const int budget = 65_536;
+        const int groups = 32;
+        const int width = 96;
+        const long rowsPerGroup = 2;
+        var endpoint = new string('x', width);
+        var rows = new List<Row>();
+        foreach (var value in new[] { "a", endpoint })
+        {
+            for (var key = 0; key < groups; key++)
+            {
+                rows.Add(new Dictionary<string, object?> { ["k"] = key, [LabelColumn] = "k", ["v"] = value });
+            }
+        }
+
+        using var resources = new SqlQueryResources(budget, SmallSpillBudget);
+        using (var account = new SqlStatementLimits.AccountScope(resources))
+        {
+            var aggregate = Aggregate("k, label, COUNT(*) AS n, LAST(v) AS tail");
+            var result = await aggregate.ReduceAsync(rows.ToAsyncEnumerable(), null, SqlComparison.Values, default);
+            await Assert.That(result.Count).IsEqualTo(groups);
+            for (var key = 0; key < groups; key++)
+            {
+                await Assert.That(result[key]["k"]).IsEqualTo(key);
+                await Assert.That(result[key]["n"]).IsEqualTo(rowsPerGroup);
+                await Assert.That(result[key]["tail"]).IsEqualTo(endpoint);
+            }
+        }
+
+        await Assert.That(resources.PeakMemoryReservedBytes).IsLessThanOrEqualTo(budget);
+        await Clean(resources);
+    }
+
     /// <summary>Cancellation after writing some partitions releases their files and reservations.</summary>
     /// <returns>Test completion.</returns>
     [Test]

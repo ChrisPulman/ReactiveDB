@@ -21,6 +21,7 @@ namespace ReactiveDB.UI.State;
 /// <param name="TransferFolder">Folder of the latest export, or null.</param>
 /// <param name="KeepHistory">Whether executed scripts are kept in the query history.</param>
 /// <param name="WebFolder">Folder for files from the web, or null before the first one.</param>
+/// <param name="AutomaticUpdates">Whether desktop updates are checked automatically.</param>
 internal sealed record Settings(
     ThemeChoice Theme,
     int RowLimit,
@@ -37,7 +38,8 @@ internal sealed record Settings(
     string? BackupFolder = null,
     string? TransferFolder = null,
     bool KeepHistory = true,
-    string? WebFolder = null)
+    string? WebFolder = null,
+    bool AutomaticUpdates = true)
 {
     /// <summary>Rows fetched before the user changes the limit.</summary>
     internal const int DefaultRowLimit = 1000;

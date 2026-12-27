@@ -45,14 +45,12 @@ internal static class SqlHistogramTable
     /// <summary>Matches complete bare or quoted identifiers.</summary>
     private static readonly Regex IdentifierPattern = new(
         @"\A(?:'(?<name>[\p{L}\p{Nd}_]+)'|(?<name>[\p{L}\p{Nd}_]+))\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Matches complete quoted technique names.</summary>
     private static readonly Regex TechniquePattern = new(
         @"\A'(?<technique>auto|sample|equi-height|equi-width|equi-width-nice)'\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Dispatches a generated source.</summary>
     /// <param name="statement">Selection.</param>

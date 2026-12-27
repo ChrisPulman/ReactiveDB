@@ -13,33 +13,28 @@ internal static class SqlNesting
     /// <summary>Detects a local name scope or a subquery source.</summary>
     internal static readonly Regex Nested = new(
         @"\A\s*(?:WITH|SUMMARIZE)\b|\b(?:UNPIVOT|PIVOT(?:_WIDER)?)\b|\b(?:FROM|JOIN)\s*\(|\(\s*(?:SELECT|VALUES|WITH|FROM)\b",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>Optional relation alias without a column list.</summary>
     internal static readonly Regex SimpleAlias = new(
         @"\A(?:\s+(?:AS\s+)?\w+)?\z",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>Identifies the recursive modifier after WITH.</summary>
     internal static readonly Regex Recursive = new(
         @"\A\s*RECURSIVE\b",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>CTE name, optional column names, materialization mode and opening parenthesis.</summary>
     internal static readonly Regex Header = new(
         @"\A\s*(?<name>\w+)(?:\s*\((?<names>\s*\w+(?:\s*,\s*\w+)*\s*)\))?"
         + @"(?:\s+USING\s+KEY\s*\((?<keys>(?:[^()]|\([^()]*\))+)\))?\s+AS\s*(?:(?<mode>(?:NOT\s+)?MATERIALIZED)\s*)?\(",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>Finds relation references outside string literals.</summary>
     private static readonly Regex References = new(
         @"'(?:[^']|'')*'|\b(?:FROM|JOIN|TABLE)\s+(?:recurring\.)?(?<source>\w+)",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>Clause starters that cannot serve as implicit table aliases.</summary>
     private static readonly FrozenSet<string> Clauses = new[]
@@ -51,26 +46,22 @@ internal static class SqlNesting
     /// <summary>Skips literals while locating a derived table source.</summary>
     private static readonly Regex Source = new(
         @"'(?:[^']|'')*'|(?:(?:\bFROM|\bJOIN)(?:\s+LATERAL)?|,\s*LATERAL)\s*\(",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>Identifies the active top-level clause before an ambiguous comma.</summary>
     private static readonly Regex ClausesAndGroups = new(
         """'(?:[^']|'')*'|"(?:[^"]|"")*"|[()]|\b(?:SELECT|FROM|WHERE|GROUP|HAVING|WINDOW|QUALIFY|ORDER|LIMIT|OFFSET|UNION|EXCEPT|INTERSECT)\b""",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>Parentheses outside quoted text.</summary>
     private static readonly Regex Delimiters = new(
         """'(?:[^']|'')*'|"(?:[^"]|"")*"|[()]""",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Optional table alias.</summary>
     private static readonly Regex Alias = new(
         """\A\s+(?:(?<explicit>AS)\s+)?(?:"(?<name>\w+)"|(?<name>\w+))(?:\s*\((?<aliases>\s*(?:\w+|"(?:[^"]|"")+")(?:\s*,\s*(?:\w+|"(?:[^"]|"")+"))*\s*)\))?""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Checks whether a definition reads from its own name.</summary>
     /// <param name="text">Definition body.</param>

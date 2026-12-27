@@ -12,8 +12,7 @@ internal static class SqlPragmaShowTables
     /// <summary>Recognizes only supported no-argument table discovery commands.</summary>
     private static readonly Regex Command = new(
         @"\A\s*PRAGMA\s+(?<name>show_tables(?:_expanded)?|database_list|version|platform)\s*(?:\(\s*\))?\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Reuses ordinary table discovery without interpreting arguments as SQL.</summary>
     /// <param name="sql">Incoming statement.</param>

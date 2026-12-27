@@ -12,7 +12,33 @@ on:
         required: true
 permissions:
   contents: read
+env:
+  NUGET_ENHANCED_MAX_NETWORK_TRY_COUNT: '4'
+  NUGET_ENHANCED_NETWORK_RETRY_DELAY_MILLISECONDS: '2000'
 jobs:
+  quick:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        id: setup
+        continue-on-error: true
+        with: &sdk
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - uses: actions/setup-dotnet@v6.1.0
+        if: steps.setup.outcome == 'failure'
+        with: *sdk
+      - run: dotnet run --file scripts/TestPerformanceGate.cs -c Release -p:TreatWarningsAsErrors=true
+      - run: dotnet build ReactiveDB.slnx -c Release -warnaserror
+      - run: dotnet run --file scripts/VerifyDocumentedExamples.cs -- net10.0
+      - run: dotnet run --file scripts/VerifyDocumentedExamples.cs -- net11.0
+
   server-integration:
     name: Live database (${{ matrix.provider }})
     strategy:
@@ -33,10 +59,12 @@ jobs:
           ref: ${{ inputs.sourceSha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-dotnet@v6.1.0
-        with:
-          dotnet-version: |
-            10.0.x
-            11.0.x
+        id: setup
+        continue-on-error: true
+        with: *sdk
+      - uses: actions/setup-dotnet@v6.1.0
+        if: steps.setup.outcome == 'failure'
+        with: *sdk
       - run: dotnet build tests/ReactiveDB.Server.IntegrationTests -c Release -warnaserror
       - run: dotnet run --file scripts/TestLiveServers.cs -- ${{ matrix.provider }}
 
@@ -48,7 +76,7 @@ jobs:
       matrix:
         os: [ubuntu-26.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
@@ -66,10 +94,12 @@ jobs:
           path: performance-main
           persist-credentials: false
       - uses: actions/setup-dotnet@v6.1.0
-        with:
-          dotnet-version: |
-            10.0.x
-            11.0.x
+        id: setup
+        continue-on-error: true
+        with: *sdk
+      - uses: actions/setup-dotnet@v6.1.0
+        if: steps.setup.outcome == 'failure'
+        with: *sdk
       - name: Record environment and build both revisions with the same harness
         run: |
           mkdir -p performance-results
@@ -80,39 +110,27 @@ jobs:
           dotnet publish "$project" -c Release -f net10.0 -warnaserror --artifacts-path gate-build-main \
             -p:ReactiveDbProject="$GITHUB_WORKSPACE/performance-main/src/ReactiveDB/ReactiveDB.csproj" -o gate-main
           dotnet publish "$project" -c Release -f net10.0 -warnaserror --artifacts-path gate-build-candidate -o gate-candidate
-      # Balanced alternating rounds (main first twice, PR first twice) spread runner drift and first-run effects evenly.
-      - name: Measure main and candidate in alternating rounds
+      - name: Measure both revisions in balanced blocks
         run: |
-          for order in "main candidate" "candidate main" "candidate main" "main candidate"; do
-            for revision in $order; do
-              dotnet "gate-$revision/ReactiveDB.PerformanceGate.dll" measure "$MODE" >> "performance-results/$revision.tsv" 2>> "performance-results/$revision-host.txt"
-            done
-          done
-      # Recheck only failures. Each block gives both revisions two first and two second starts.
-      # Use more independent processes on shared macOS runners to sample host variability.
-      - name: Compare agreed performance limits, re-checking failing cases
-        run: |
-          results=performance-results
-          status=0
-          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll compare $results/main.tsv $results/candidate.tsv "$MODE" 4 --failed $results/failed.txt \
-            | tee $results/comparison.md "$GITHUB_STEP_SUMMARY" || status=$?
-          if [ "$status" -eq 0 ]; then exit 0; fi
-          if [ ! -s $results/failed.txt ]; then exit "$status"; fi
-          cases=$(cat $results/failed.txt)
-          orders=("main candidate" "candidate main" "candidate main" "main candidate")
-          blocks=1
-          if [[ "$RUNNER_OS" == macOS ]]; then blocks=3; fi
-          rounds=$((blocks * ${#orders[@]}))
-          for ((block=0; block<blocks; block++)); do
-            for order in "${orders[@]}"; do
+          case "$RUNNER_OS" in
+            Linux) cpu=$(awk -F ': ' '/^model name/ {print $2; exit}' /proc/cpuinfo) ;;
+            macOS) cpu=$(sysctl -n machdep.cpu.brand_string) ;;
+            Windows) cpu=$(pwsh -NoProfile -Command '(Get-CimInstance Win32_Processor)[0].Name' | tr -d '\r') ;;
+          esac
+          test -n "$cpu"
+          printf 'CPU: %s\n\n' "$cpu" | tee performance-results/comparison.md "$GITHUB_STEP_SUMMARY"
+          for block in {1..4}; do
+            for order in "main candidate" "candidate main" "candidate main" "main candidate"; do
               for revision in $order; do
-                dotnet "gate-$revision/ReactiveDB.PerformanceGate.dll" measure long $cases >> "$results/$revision-recheck.tsv" 2>> "$results/$revision-host.txt"
+                dotnet "gate-$revision/ReactiveDB.PerformanceGate.dll" measure "$MODE" >> "performance-results/$revision.tsv" 2>> "performance-results/$revision-host.txt"
               done
             done
           done
-          printf '\n### Re-check of failing cases\n\n' | tee -a $results/comparison.md "$GITHUB_STEP_SUMMARY"
-          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll compare $results/main-recheck.tsv $results/candidate-recheck.tsv long "$rounds" --only $results/failed.txt \
-            | tee -a $results/comparison.md "$GITHUB_STEP_SUMMARY"
+      - name: Compare agreed performance limits
+        run: |
+          results=performance-results
+          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll compare "$results/main.tsv" "$results/candidate.tsv" "$MODE" 16 \
+            | tee -a "$results/comparison.md" "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -120,7 +138,9 @@ jobs:
           path: performance-results
           if-no-files-found: error
   verify:
-    if: github.event_name != 'workflow_dispatch' || inputs.releaseVersion != ''
+    needs: quick
+    # Required jobs must still run after a failed or skipped prerequisite.
+    if: always() && (github.event_name != 'workflow_dispatch' || inputs.releaseVersion != '')
     strategy:
       fail-fast: false
       matrix:
@@ -135,12 +155,24 @@ jobs:
       MinVerVersionOverride: ${{ inputs.releaseVersion }}
       TFM: ${{ matrix.framework }}
     steps:
+      - name: Require successful PR preflight
+        if: always() && github.event_name == 'pull_request' && needs.quick.result != 'success'
+        run: |
+          echo "::error::Preflight did not succeed. See the quick job."
+          exit 1
+      - name: Limit Intel build servers
+        if: matrix.os == 'macos-26-intel'
+        run: |
+          echo 'MSBUILDDISABLENODEREUSE=1' >> "$GITHUB_ENV"
+          echo 'UseSharedCompilation=false' >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
         with:
           ref: ${{ inputs.sourceSha }}
           persist-credentials: false
       - uses: actions/setup-dotnet@v6.1.0
-        with:
+        id: setup
+        continue-on-error: true
+        with: &cached-sdk
           dotnet-version: |
             10.0.x
             11.0.x
@@ -150,10 +182,19 @@ jobs:
             **/*.csproj
             **/global.json
             **/nuget.config
+      - uses: actions/setup-dotnet@v6.1.0
+        if: steps.setup.outcome == 'failure'
+        with: *cached-sdk
       - name: Report and verify native platform
         run: dotnet run --file scripts/ReportPlatform.cs -- ${{ matrix.os }}
       - name: Build
-        run: dotnet build ReactiveDB.slnx -c Release -warnaserror
+        run: |
+          options=()
+          if [[ "${{ matrix.os }}" == macos-26-intel ]]; then
+            export DOTNET_PROCESSOR_COUNT=2
+            options=(-m:2 -nr:false -p:UseSharedCompilation=false -p:BuildInParallel=false)
+          fi
+          dotnet build ReactiveDB.slnx -c Release -warnaserror "${options[@]}"
       - uses: actions/checkout@v7
         if: inputs.releaseVersion != ''
         with:
@@ -188,7 +229,11 @@ jobs:
       - name: Exercise live adapters against in-memory SQLite
         run: dotnet run --no-build --project tests/ReactiveDB.Sqlite.IntegrationTests -c Release -f ${{ matrix.framework }}
       - name: Run TUnit and check library coverage
-        run: dotnet run --no-build --project tests/ReactiveDB.Tests -c Release -f ${{ matrix.framework }} -- --coverage --coverage-output-format cobertura --coverage-output coverage.xml
+        id: library-tests
+        run: |
+          options=()
+          if [[ "$TFM" == 'net11.0' ]]; then options+=(--maximum-parallel-tests 4); fi
+          dotnet run --no-build --project tests/ReactiveDB.Tests -c Release -f "$TFM" -- --coverage --coverage-output-format cobertura --coverage-output coverage.xml "${options[@]}"
       - name: Test the desktop application
         run: dotnet run --no-build --project tests/ReactiveDB.UI.Tests -c Release -f ${{ matrix.framework }}
       # The SQL Server client reports trimming warnings that this repository cannot correct.
@@ -201,6 +246,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.framework == 'net10.0'
         run: dotnet run --file scripts/VerifyOptionalPackages.cs
       - name: Verify exact library coverage
+        if: ${{ !cancelled() && (steps.library-tests.outcome == 'success' || steps.library-tests.outcome == 'failure') }}
         run: dotnet run --file scripts/VerifyCoverage.cs -- tests/ReactiveDB.Tests/bin/Release/${{ matrix.framework }}/TestResults/coverage.xml
       - name: Verify SQL type and function inventory
         if: inputs.releaseVersion == '' && matrix.os == 'ubuntu-latest' && matrix.framework == 'net11.0'
@@ -214,7 +260,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          release=$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" |
+          download_metadata() {
+            local response
+            response=$(gh api "$@") || { sleep 3; response=$(gh api "$@") || return 1; }
+            printf '%s\n' "$response"
+          }
+          release=$(download_metadata --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" |
             jq -r '[.[][] | select(.draft == false and .published_at != null)] | max_by(.published_at).tag_name')
           if [[ ! "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
             echo "::error::Could not identify a published ReactiveDB package release"
@@ -230,7 +281,7 @@ jobs:
           if [[ "$status" == 404 ]]; then
             echo "NuGet has not indexed $version. Checking the signed asset from $release."
             asset="ReactiveDB.$version.nupkg"
-            digest=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$release" \
+            digest=$(download_metadata "repos/$GITHUB_REPOSITORY/releases/tags/$release" \
               --jq ".assets[] | select(.name == \"$asset\") | .digest")
             [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
             curl --fail --silent --show-error --location --retry 3 \
@@ -245,6 +296,7 @@ jobs:
           fi
           echo "Comparing with released ReactiveDB $version"
           dotnet pack src/ReactiveDB/ReactiveDB.csproj -c Release --no-build -warnaserror -o "$work/candidate"
+          dotnet tool restore || { sleep 3; dotnet tool restore; }
           dotnet run --file scripts/CheckApi.cs -- "$work/baseline.nupkg" "$work"/candidate/ReactiveDB.*.nupkg
       # The solution build compiles both targets. Pack its outputs once without rebuilding.
       - name: Pack all release libraries and portable symbols

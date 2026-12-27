@@ -56,6 +56,12 @@ internal static class ShellCommands
     /// <param name="shell">Application.</param>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static void RegisterView(AppShell shell) => shell.Commands.Register(
+        new("check-updates", "Check for updates", CommandGroup.Help, static target => target.Shell.Updates?.Check())
+        {
+            Tip = "Check for a new desktop version",
+            Places = CommandPlaces.ToolsMenu,
+            Applies = static target => target.Shell.Updates is not null,
+        },
         new(CommandIds.Palette, "Search commands", CommandGroup.Help, static target => CommandPalette.ShowAsync(target.Shell))
         {
             Tip = "Find any command, table or page by name",

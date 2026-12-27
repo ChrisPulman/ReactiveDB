@@ -19,8 +19,7 @@ internal sealed record SqlMethodStatement(string Index, string Table, bool Prese
         + @"(?:\s+USING\s+(?<method>\w+)\s*\(\s*(?<column>\w+)\s*\)(?:\s+WITH\s*\((?<options>[^()]*)\))?"
         + @"|\s*\(\s*(?<column>\w+)\s+COLLATE\s+(?<collation>\w+(?:\.\w+)*)\s*\))"
         + @"|REINDEX\s+(?<index>\w+))\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Parses a statement that this grammar owns.</summary>
     /// <param name="sql">Normalized statement with bound names.</param>

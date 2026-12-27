@@ -19,6 +19,26 @@ public sealed class ProfileFileTests
     /// <summary>Changes of each window.</summary>
     private const int Changes = 60;
 
+    /// <summary>Another window can replace content while keeping the same file time.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ReadsChangesWithTheSameTimestamp()
+    {
+        using var directory = new TemporaryDirectory();
+        var path = directory.File(FileName);
+        await File.WriteAllTextAsync(path, "first");
+        var written = File.GetLastWriteTimeUtc(path);
+        var file = Open(path);
+        await Assert.That(file.TryRead(out var first)).IsTrue();
+        await Assert.That(first).IsEqualTo("first");
+
+        await File.WriteAllTextAsync(path, "other");
+        File.SetLastWriteTimeUtc(path, written);
+
+        await Assert.That(file.TryRead(out var other)).IsTrue();
+        await Assert.That(other).IsEqualTo("other");
+    }
+
     /// <summary>Two windows that change the file at the same time lose nothing of each other.</summary>
     /// <returns>Test completion.</returns>
     [Test]

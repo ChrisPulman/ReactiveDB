@@ -22,8 +22,7 @@ internal sealed partial class SqlStatementBindings
     /// <summary>Application calls outside quoted SQL text and identifiers.</summary>
     private static readonly Regex Calls = new(
         """'(?:[^']|'')*'|"(?:[^"]|"")*"|\b(?<function>app_[a-z0-9_]+)\s*\(""",
-        RegexOptions.NonBacktracking | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.NonBacktracking | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>Whether spatial exports were captured.</summary>
     private readonly bool _spatial;

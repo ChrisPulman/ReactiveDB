@@ -14,8 +14,7 @@ internal static class SqlUnnestSyntax
     /// <summary>List expansion or positional enumeration.</summary>
     internal static readonly Regex Calls = new(
         """'(?:[^']|'')*'|"(?:[^"]|"")*"|\b(?:UNNEST|GENERATE_SUBSCRIPTS)\s*\(""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Default list element label.</summary>
     private const string ValuesFunction = "unnest";
@@ -35,8 +34,7 @@ internal static class SqlUnnestSyntax
     /// <summary>Table calls outside string literals.</summary>
     private static readonly Regex Relations = new(
         """'(?:[^']|'')*'|"(?:[^"]|"")*"|(?:\b(?:FROM|JOIN)\s+|,\s*)(?:LATERAL\s+)?(?:UNNEST|GENERATE_SUBSCRIPTS)\s*\(""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Turns each table call into a derived list projection.</summary>
     /// <param name="sql">Statement text.</param>

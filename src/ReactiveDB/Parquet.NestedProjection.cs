@@ -12,8 +12,7 @@ public static partial class Parquet
     /// <summary>Recognizes a direct field selection without other column dependencies.</summary>
     private static readonly Regex NestedProjectionQuery = new(
         @"\ASELECT\s+([A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*)(?:\s+AS\s+[A-Za-z_][A-Za-z_0-9]*)?\s+FROM\s+input\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Exposes ordinary struct fields to SQL binding without materializing rows.</summary>
     /// <param name="schema">Complete preorder schema.</param>

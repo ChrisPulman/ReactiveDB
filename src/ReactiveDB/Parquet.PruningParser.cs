@@ -27,8 +27,7 @@ public static partial class Parquet
         /// <summary>Retain unknown tokens so partial parses cannot prune a group.</summary>
         private static readonly Regex Token = new(
             @"[A-Za-z_][A-Za-z_0-9]*|-?[0-9]+|<>|!=|<=|>=|\S",
-            RegexOptions.NonBacktracking,
-            TimeSpan.FromSeconds(1));
+            RegexOptions.NonBacktracking);
 
         /// <summary>Next unread token.</summary>
         private int _position;

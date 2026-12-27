@@ -24,29 +24,6 @@ internal static class ConsumerProject
         File.Copy(Path.Combine(repository, "eng", "AppleSymbols.targets"), Path.Combine(root, "Directory.Build.targets"));
     }
 
-    /// <summary>Deletes the consumer, waiting while Windows still scans or closes the executable that just ran.</summary>
-    /// <param name="root">Temporary consumer project directory.</param>
-    /// <returns>Completion of the deletion.</returns>
-    internal static async Task DeleteAsync(DirectoryInfo root)
-    {
-        const int retries = 20;
-        const int delayMilliseconds = 500;
-        for (var retry = 0; retry < retries; retry++)
-        {
-            try
-            {
-                root.Delete(recursive: true);
-                return;
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                await Task.Delay(delayMilliseconds);
-            }
-        }
-
-        root.Delete(recursive: true);
-    }
-
     /// <summary>Copies an existing package or complete release set into the private feed.</summary>
     /// <param name="input">Package file or release directory.</param>
     /// <param name="version">Expected package version.</param>

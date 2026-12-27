@@ -19,17 +19,15 @@ internal sealed record SqlFtsCommand(string Table, SqlFtsDefinition? Definition,
     /// <summary>Recognizes full-text pragma prefixes.</summary>
     private static readonly Regex Probe = new(
         @"\A\s*PRAGMA\s+(?:create_fts_index|drop_fts_index)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Bounds a single full-text command.</summary>
     private static readonly Regex Grammar = new(
         @"\A\s*PRAGMA\s+(?<action>create_fts_index|drop_fts_index)\s*\((?<args>[^()]*)\)\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Recognizes quoted simple identifiers and the field wildcard.</summary>
-    private static readonly Regex Identifier = new(@"\A'(?:[A-Za-z_][A-Za-z0-9_]*|\*)'\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+    private static readonly Regex Identifier = new(@"\A'(?:[A-Za-z_][A-Za-z0-9_]*|\*)'\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Parses a supported full-text pragma without consuming unrelated SQL.</summary>
     /// <param name="sql">Statement text.</param>

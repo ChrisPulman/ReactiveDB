@@ -126,8 +126,11 @@ internal sealed partial class SqlAggregate<T>
         /// <summary>Original hash partitions.</summary>
         private readonly SqlPackedSpill?[] _partitions = new SqlPackedSpill?[PartitionCount];
 
+        /// <summary>Largest encoded row in each partition, including later aggregate endpoints.</summary>
+        private readonly int[] _maximumSizes = new int[PartitionCount];
+
         /// <summary>Groups resident in the current pass.</summary>
-        private Dictionary<object?[], (State[] States, long Position, long Charge)> _groups = null!;
+        private Dictionary<object?[], (State[] States, long Position)> _groups = null!;
 
         /// <summary>Group count shared across all partitions and deferred passes.</summary>
         private GroupBudget _budget = new(aggregate._items);
@@ -205,9 +208,14 @@ internal sealed partial class SqlAggregate<T>
             {
                 var pending = _partitions[partition];
                 _partitions[partition] = null;
+
+                // Reserve for later endpoints before admitting a key. A crowded partition must
+                // defer whole groups, never run out of space halfway through a resident group.
+                var charge = GroupOverhead + ((long)StateBytes * aggregate._items.Count)
+                    + (SqlSortEntryCodec.EstimateCharge(_maximumSizes[partition]) * (aggregate._items.Count + 1));
                 while (pending is not null)
                 {
-                    pending = ReducePass(pending);
+                    pending = ReducePass(pending, charge);
                 }
             }
         }
@@ -260,12 +268,14 @@ internal sealed partial class SqlAggregate<T>
             var keys = new object?[aggregate._keys.Count];
             aggregate.ReadKeys(row, keys);
             var entry = new SqlSortEntry(ordinal, keys, row);
-            if (SqlSortEntryCodec.GetEncodedSize(entry) > _blockBytes - sizeof(int))
+            var size = SqlSortEntryCodec.GetEncodedSize(entry);
+            if (size > _blockBytes - sizeof(int))
             {
                 throw new InvalidOperationException("Grouped aggregate row exceeds the query_memory_bytes spill block limit.");
             }
 
             var partition = SqlIntegerJoinIndex.PartitionOf(_equality.GetHashCode(keys), PartitionCount);
+            _maximumSizes[partition] = Math.Max(_maximumSizes[partition], size);
             var file = _partitions[partition] ??= CreateFile();
             file.Append(entry, token);
         }
@@ -281,8 +291,9 @@ internal sealed partial class SqlAggregate<T>
 
         /// <summary>Completes fitting groups and writes all other keys intact to the next pass.</summary>
         /// <param name="input">Current partition or deferred pass.</param>
+        /// <param name="charge">Memory reservation per resident group.</param>
         /// <returns>Deferred keys, or null when all keys were completed.</returns>
-        private SqlPackedSpill? ReducePass(SqlPackedSpill input)
+        private SqlPackedSpill? ReducePass(SqlPackedSpill input, long charge)
         {
             _groups.Clear();
             _deferred = null;
@@ -292,7 +303,7 @@ internal sealed partial class SqlAggregate<T>
                 foreach (var entry in input.Read(token))
                 {
                     token.ThrowIfCancellationRequested();
-                    if (Admit(entry, out var states))
+                    if (Admit(entry, charge, out var states))
                     {
                         AccumulateRow(states!, (T)entry.Payload!);
                     }
@@ -314,16 +325,14 @@ internal sealed partial class SqlAggregate<T>
 
         /// <summary>Admits a key or defers it before any of its rows enter a reduction.</summary>
         /// <param name="entry">Decoded source record.</param>
+        /// <param name="charge">Memory reservation per resident group.</param>
         /// <param name="states">Admitted state, or null when deferred.</param>
         /// <returns>Whether this pass owns the key.</returns>
         /// <exception cref="InvalidOperationException">One group cannot fit under the byte limit.</exception>
-        private bool Admit(SqlSortEntry entry, out State[]? states)
+        private bool Admit(SqlSortEntry entry, long charge, out State[]? states)
         {
-            var charge = GroupOverhead + ((long)StateBytes * aggregate._items.Count)
-                + (SqlSortEntryCodec.EstimateCharge(SqlSortEntryCodec.GetEncodedSize(entry)) * (aggregate._items.Count + 1));
             if (_groups.TryGetValue(entry.Keys, out var group))
             {
-                Grow(entry.Keys, ref group, charge);
                 states = group.States;
                 return true;
             }
@@ -344,31 +353,8 @@ internal sealed partial class SqlAggregate<T>
             _reserved += charge;
             _budget.Reserve();
             states = new State[aggregate._items.Count];
-            _groups.Add(entry.Keys, (states, entry.Position, charge));
+            _groups.Add(entry.Keys, (states, entry.Position));
             return true;
-        }
-
-        /// <summary>Accounts for a larger retained key or endpoint before accumulating it.</summary>
-        /// <param name="key">Existing grouping key.</param>
-        /// <param name="group">Resident state and its charge.</param>
-        /// <param name="charge">New conservative state charge.</param>
-        /// <exception cref="InvalidOperationException">Growing state cannot fit.</exception>
-        private void Grow(object?[] key, ref (State[] States, long Position, long Charge) group, long charge)
-        {
-            if (charge <= group.Charge)
-            {
-                return;
-            }
-
-            var growth = charge - group.Charge;
-            if (!resources.TryReserve(growth))
-            {
-                throw new InvalidOperationException("Grouped aggregate state exceeds query_memory_bytes.");
-            }
-
-            _reserved += growth;
-            group.Charge = charge;
-            _groups[key] = group;
         }
 
         /// <summary>Uses the ordinary state logic and aggregate-local predicates in source order.</summary>

@@ -23,8 +23,7 @@ internal sealed class SqlTokenize(string text, Func<string>? read = null) : IAsy
         + "(?<NUMBER_LITERAL>(?:[0-9]+(?:_[0-9]+)*(?:\\.(?:[0-9]+(?:_[0-9]+)*)?)?|\\.[0-9]+(?:_[0-9]+)*)(?:[eE][+-]?[0-9]+(?:_[0-9]+)*)?)|"
         + "(?<OPERATOR>::|:=|->>|->|<=>|<->|<=|>=|<>|!=|//|\\*\\*|&&|@>|<@|~~~|\\|\\||<<|>>|[+*/%<>=~!@#^&|`?:;,.()\\[\\]{}-])|"
         + "(?<UNKNOWN>[\\s\\S])",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Named lexical groups in matching precedence order.</summary>
     private static readonly string[] Categories = ["SPACE", "COMMENT", "DOLLAR", "STRING_LITERAL", "IDENTIFIER", "NUMBER_LITERAL", "OPERATOR", "UNKNOWN"];

@@ -15,26 +15,22 @@ internal readonly record struct SqlStar(IEnumerable<string> Visible, IEnumerable
     /// <summary>Start of a wildcard projection.</summary>
     private static readonly Regex Star = new(
         @"\A(?<prefix>\w+\.)?\*",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Start of a column modifier.</summary>
     private static readonly Regex Modifier = new(
         @"\A(?<kind>EXCLUDE|EXCEPT|REPLACE|RENAME)\b\s*",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Single unparenthesized exclusion or rename.</summary>
     private static readonly Regex Single = new(
         @"\A\w+(?:\.\w+)?(?:\s+AS\s+\w+)?",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Selector predicate over column names and optional one-based indexes.</summary>
     private static readonly Regex Lambda = new(
         @"\A(?:lambda\s+(?<name>\w+)(?:\s*,\s*(?<index>\w+))?\s*:|(?<name>\w+)\s*->)\s*(?<body>[\s\S]+)\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Applies modifiers from left to right.</summary>
     /// <param name="fields">Current fields.</param>

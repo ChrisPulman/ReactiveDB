@@ -26,8 +26,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     private static readonly Regex Expressions = new(
         @"'(?:[^']|'')*'|\b(?:UNION|INTERSECT|EXCEPT)(?:\s+ALL)?(?:\s+BY\s+NAME)?\s*\(|"
         + @"(?:(?:(?<op><>|!=|>=|<=|[<>=])\s*(?<mode>ANY|ALL|SOME)|(?<mode>\b(?:IN|EXISTS|ARRAY)))\s*)?(?<open>\()\s*(?:SELECT|VALUES|WITH|FROM)\b",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>Operands private to the outer expression binder.</summary>
     private readonly List<Slot> _slots = [];

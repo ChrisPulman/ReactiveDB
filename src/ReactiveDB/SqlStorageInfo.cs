@@ -12,14 +12,12 @@ internal static class SqlStorageInfo
     /// <summary>Recognizes a storage metadata command.</summary>
     private static readonly Regex Command = new(
         @"\A\s*PRAGMA\s+storage_info\s*\(\s*(?:'(?<name>(?:[^']|'')*)'|(?<name>[A-Za-z_][A-Za-z0-9_]*))\s*\)\s*;?\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Skips SQL literals and identifiers while locating metadata relations.</summary>
     private static readonly Regex Relation = new(
         "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`|\\[(?:[^\\]]|\\]\\])*\\]|(?<source>\\b(?:FROM|JOIN))\\s+pragma_storage_info\\s*\\(\\s*'(?<name>(?:[^']|'')*)'\\s*(?:,\\s*(?:include_segment_info\\s*:=\\s*)?(?<detailed>true|false)\\s*)?\\)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Resolves storage relations within the captured catalog.</summary>
     /// <param name="sql">Normalized SQL text.</param>

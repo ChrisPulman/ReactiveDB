@@ -18,8 +18,7 @@ internal static class SqlFromFirst
     /// <summary>Clause boundaries, balanced groups and protected string literals.</summary>
     private static readonly Regex Tokens = new(
         @"'(?:[^']|'')*'|[();]|\b(?:SELECT|FROM|WHERE|GROUP\s+BY|HAVING|WINDOW|QUALIFY|ORDER\s+BY|USING\s+SAMPLE|LIMIT|OFFSET)\b",
-        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking | RegexOptions.CultureInvariant,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
 
     /// <summary>Moves an explicit projection ahead of the source or supplies the wildcard.</summary>
     /// <param name="text">Left-trimmed query beginning with FROM.</param>

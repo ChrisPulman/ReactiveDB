@@ -32,8 +32,7 @@ internal sealed class SqlClock(SqlTransactionContext context, string query)
     /// <summary>Skips quoted literals and matches whole clock expressions.</summary>
     private static readonly Regex Expressions = new(
         @"'(?:[^']|'')*'|\b(?:current_date|current_time|current_timestamp|localtime|localtimestamp)\b|\b(?:txid_current|current_query_id|current_query|current_localtime|current_localtimestamp|age|today|now|transaction_timestamp|get_current_time|get_current_timestamp)\s*\(",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Box once for all rows.</summary>
     private readonly object _timestamp = context.Started;

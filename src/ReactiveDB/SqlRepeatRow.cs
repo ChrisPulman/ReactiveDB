@@ -14,17 +14,15 @@ internal static class SqlRepeatRow
     /// <summary>Quoted tokens and repeated row calls.</summary>
     private static readonly Regex Calls = new(
         "'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|\\brepeat_row\\s*\\(",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>The required named cardinality.</summary>
     private static readonly Regex Count = new(
         @"\Anum_rows\s*(?::=|=)\s*(?<count>\+?\d+)\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Restricts calls to relation introducers.</summary>
-    private static readonly Regex Source = new(@"\b(?:FROM|JOIN)\s*\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+    private static readonly Regex Source = new(@"\b(?:FROM|JOIN)\s*\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Rewrites calls while preserving surrounding aliases.</summary>
     /// <param name="sql">Statement text.</param>

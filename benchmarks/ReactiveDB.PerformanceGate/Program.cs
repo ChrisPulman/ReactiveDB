@@ -61,8 +61,7 @@ foreach (var size in sizes)
 if (args is ["compare", var baseline, var candidate, (Short or "long") and var comparisonMode, var roundsText, .. var options]
     && int.TryParse(roundsText, NumberStyles.None, CultureInfo.InvariantCulture, out var rounds) && rounds > 0)
 {
-    var count = (comparisonMode == Short ? ShortSamples : LongSamples) * rounds;
-    return GateComparison.Run(baseline, candidate, count, expected, output, options);
+    return GateComparison.Run(baseline, candidate, rounds, comparisonMode == Short ? ShortSamples : LongSamples, expected, output, options);
 }
 
 if (args is not ["measure", (Short or "long") and var mode, .. var cases])

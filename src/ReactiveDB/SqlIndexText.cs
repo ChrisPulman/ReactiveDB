@@ -15,8 +15,7 @@ internal static class SqlIndexText
     /// <summary>Full match for a persisted or user-supplied key field.</summary>
     private static readonly Regex Field = new(
         @"\A" + Pattern + @"\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.IgnoreCase,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking | RegexOptions.IgnoreCase);
 
     /// <summary>Resolves the source offset and records the text operation at its key ordinal.</summary>
     /// <param name="fields">Key declarations, normalized in place on a private copy.</param>

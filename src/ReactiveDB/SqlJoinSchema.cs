@@ -12,8 +12,7 @@ internal sealed class SqlJoinSchema
     /// <summary>Equality between two source columns.</summary>
     internal static readonly Regex Equality = new(
         @"\A(?:(?<a>\w+)\.)?(?<x>\w+)\s*(?:=|(?<safe>IS\s+NOT\s+DISTINCT\s+FROM)\s+)\s*(?:(?<b>\w+)\.)?(?<y>\w+)\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Left binding name.</summary>
     private readonly string _left;

@@ -21,38 +21,32 @@ internal static class SqlPredicateTerms
     /// <summary>Column compared with a constant.</summary>
     private static readonly Regex Comparison = new(
         @"\A\s*(?:(?<qualifier>\w+)\.)?(?<column>\w+)\s*(?<operator><>|!=|<=|>=|<|>|=)\s*(?<literal>'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|TRUE|FALSE)\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Exact equality of a supported text transformation and a quoted string.</summary>
     private static readonly Regex TextComparison = new(
         @"\A" + SqlIndexText.Pattern + @"\s*=\s*(?<literal>'(?:[^']|'')*')\z",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>Equality with an explicit collation on either operand.</summary>
     private static readonly Regex CollatedComparison = new(
         @"\A(?:(?<qualifier>\w+)\.)?(?<column>\w+)(?:\s+COLLATE\s+(?<collation>\w+(?:\.\w+)*)\s*=\s*(?<literal>'(?:[^']|'')*')|\s*=\s*(?<literal>'(?:[^']|'')*')\s+COLLATE\s+(?<collation>\w+(?:\.\w+)*))\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Column null test.</summary>
     private static readonly Regex NullTest = new(
         @"\A\s*(?:(?<qualifier>\w+)\.)?(?<column>\w+)\s+IS\s+(?<not>NOT\s+)?NULL\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Column constant-list membership.</summary>
     private static readonly Regex ListPredicate = new(
         @"\A\s*(?:(?<qualifier>\w+)\.)?(?<column>\w+)\s+IN\s*\(\s*(?<list>(?:(?:'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|TRUE|FALSE|NULL)\s*,\s*)*(?:'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|TRUE|FALSE|NULL))\s*\)\s*\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>One list constant.</summary>
     private static readonly Regex ListLiteral = new(
         @"'(?:[^']|'')*'|[+-]?\d+(?:\.\d+)?|TRUE|FALSE|NULL",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Recognizes a predicate made only of failure-free column conjuncts.</summary>
     /// <param name="layout">Table columns.</param>

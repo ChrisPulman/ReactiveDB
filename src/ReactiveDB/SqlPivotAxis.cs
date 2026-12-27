@@ -16,8 +16,7 @@ internal sealed class SqlPivotAxis
     /// <summary>Constant category, including signed numbers.</summary>
     private static readonly Regex Literal = new(
         @"\A(?:'(?:[^']|'')*'|[-+]?\d+(?:\.\d+)?|NULL|TRUE|FALSE)\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Value selector.</summary>
     private readonly Func<Row, object?> _read;

@@ -20,17 +20,15 @@ internal sealed record SqlNamedType(string Name, Guid Id, string Definition, str
     /// <summary>Matches a complete enumeration.</summary>
     private static readonly Regex Enumeration = new(
         @"\AENUM\s*\((?<items>[\s\S]*)\)\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Validates one label.</summary>
-    private static readonly Regex Literal = new(@"\A" + SqlStringLiteral.Pattern + @"\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+    private static readonly Regex Literal = new(@"\A" + SqlStringLiteral.Pattern + @"\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Type position in a declaration, where a named type ends the field or has list dimensions.</summary>
     private static readonly Regex Mention = new(
         @"\b(?<type>\w+(?:\.\w+)?)\s*(?:[\[,)]|\z)",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Gets a value indicating whether parsing must defer catalog-dependent expressions.</summary>
     internal static bool Active => Current.Value is not null;

@@ -68,7 +68,9 @@ internal readonly record struct SqlGroupCell(long? Number, string? Text)
                 }
                 else
                 {
-                    hash.Add(cell.Number.GetValueOrDefault());
+                    // Hash the scalar directly so generic hashing never needs to box a long,
+                    // including while the runtime is executing minimally optimized code.
+                    hash.Add(cell.Number.GetValueOrDefault().GetHashCode());
                 }
 
                 hash.Add(cell.Text, StringComparer.Ordinal);

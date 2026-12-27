@@ -13,14 +13,12 @@ internal static class SqlCompound
     /// <summary>Skips the compound parser for a single SELECT.</summary>
     private static readonly Regex Compound = new(
         @"\A\s*\(|\b(?:UNION|INTERSECT|EXCEPT)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Quoted strings, grouping, set operators and query modifiers.</summary>
     private static readonly Regex Tokens = new(
         """(?:"(?:[^"]|"")*")|'(?:[^']|'')*'|[();]|\b(?:UNION(?:\s+ALL)?(?:\s+BY\s+NAME)?|(?:INTERSECT|EXCEPT)(?:\s+ALL)?|ORDER\s+BY|LIMIT|OFFSET)\b""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Resolves a simple SELECT or a compound statement.</summary>
     /// <param name="sql">SQL text.</param>

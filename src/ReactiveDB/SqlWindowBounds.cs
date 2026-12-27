@@ -18,14 +18,12 @@ internal readonly record struct SqlWindowBounds(bool Rows, bool Groups, long Low
     /// <summary>Frame suffix outside quoted literals.</summary>
     private static readonly Regex Clause = new(
         @"\A(?<prefix>(?:[^']|'(?:[^']|'')*')*?)(?:\A|\s+)(?<unit>ROWS|RANGE|GROUPS)\s+(?:(?:BETWEEN\s+(?<start>.+?\s+(?:PRECEDING|FOLLOWING|ROW))\s+AND\s+(?<end>.+?))|(?<single>CURRENT\s+ROW|.+?\s+(?:PRECEDING|FOLLOWING)))(?:\s+EXCLUDE\s+(?<exclude>CURRENT\s+ROW|GROUP|TIES|NO\s+OTHERS))?\z",
-        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>One inclusive endpoint.</summary>
     private static readonly Regex Endpoint = new(
         @"\A(?:(?<current>CURRENT)\s+ROW|(?<amount>.+?)\s+(?<direction>PRECEDING|FOLLOWING))\z",
-        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Gets the scalar expression for a variable lower edge.</summary>
     internal string? LowerExpression { get; private init; }

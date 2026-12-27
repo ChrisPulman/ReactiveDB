@@ -18,7 +18,7 @@ internal static class AsyncWork
     /// <summary>Resumes the remaining work on the thread pool.</summary>
     /// <returns>An awaitable that always completes asynchronously.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static ConfiguredTaskAwaitable Yield() => Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+    internal static PoolYield Yield() => new(Task.Yield().GetAwaiter());
 
     /// <summary>Counts one scanned item and reports whether the scan should yield.</summary>
     /// <param name="scanned">Items scanned since the last yield.</param>
@@ -107,4 +107,24 @@ internal static class AsyncWork
     /// <returns>A comparison that treats all items as equal after cancellation.</returns>
     private static Comparison<T> Guard<T>(Comparison<T> comparison, CancellationToken token) =>
         (left, right) => token.IsCancellationRequested ? 0 : comparison(left, right);
+
+    /// <summary>Queues scan continuations explicitly, even when runtime async can inline a completed task.</summary>
+    /// <param name="Awaiter">The standard yield awaiter, with scheduling delegated to the pool.</param>
+    internal readonly record struct PoolYield(YieldAwaitable.YieldAwaiter Awaiter) : INotifyCompletion
+    {
+        /// <summary>Gets a value indicating whether execution can continue on the caller.</summary>
+        internal bool IsCompleted => Awaiter.IsCompleted;
+
+        /// <inheritdoc/>
+        public void OnCompleted(Action continuation) =>
+            _ = ThreadPool.QueueUserWorkItem(static action => action(), continuation, preferLocal: false);
+
+        /// <summary>Gets the awaiter for this handoff.</summary>
+        /// <returns>The current awaiter.</returns>
+        internal PoolYield GetAwaiter() => this;
+
+        /// <summary>Completes the handoff without a result.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void GetResult() => Awaiter.GetResult();
+    }
 }

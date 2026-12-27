@@ -68,34 +68,6 @@ internal static class ReleaseProvenance
         }
     }
 
-    /// <summary>Reads every package entry by its full name.</summary>
-    /// <param name="path">The package path.</param>
-    /// <returns>The uncompressed entry contents.</returns>
-    /// <exception cref="InvalidDataException">The package contains duplicate entry names.</exception>
-    private static Dictionary<string, byte[]> ReadEntries(string path)
-    {
-        using var archive = ZipFile.OpenRead(path);
-        var entries = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-        foreach (var entry in archive.Entries)
-        {
-            using var source = entry.Open();
-            using var content = new MemoryStream();
-            source.CopyTo(content);
-            if (!entries.TryAdd(entry.FullName, content.ToArray()))
-            {
-                throw new InvalidDataException($"Duplicate package entry '{entry.FullName}' in {Path.GetFileName(path)}.");
-            }
-        }
-
-        return entries;
-    }
-
-    /// <summary>Decides from the entry name whether signing may add an Authenticode signature.</summary>
-    /// <param name="name">The entry name.</param>
-    /// <returns>True for <c>.dll</c> and <c>.exe</c> entries.</returns>
-    private static bool IsImage(string name) =>
-        name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
-
     /// <summary>
     /// Checks that a signed image only changes the checksum and certificate entry, then appends zero padding to
     /// 8 bytes and one certificate table that ends the file.
@@ -103,7 +75,7 @@ internal static class ReleaseProvenance
     /// <param name="original">The validated unsigned image.</param>
     /// <param name="signed">The signed image.</param>
     /// <returns>Whether the signed image is the validated image plus an Authenticode signature.</returns>
-    private static bool IsSignedImageOf(byte[] original, byte[] signed)
+    internal static bool IsSignedImageOf(byte[] original, byte[] signed)
     {
         int checksum;
         int entry;
@@ -133,4 +105,32 @@ internal static class ReleaseProvenance
             && source[(checksum + ChecksumSize)..entry].SequenceEqual(target[(checksum + ChecksumSize)..entry])
             && source[(entry + CertificateEntrySize)..].SequenceEqual(target[(entry + CertificateEntrySize)..original.Length]);
     }
+
+    /// <summary>Reads every package entry by its full name.</summary>
+    /// <param name="path">The package path.</param>
+    /// <returns>The uncompressed entry contents.</returns>
+    /// <exception cref="InvalidDataException">The package contains duplicate entry names.</exception>
+    private static Dictionary<string, byte[]> ReadEntries(string path)
+    {
+        using var archive = ZipFile.OpenRead(path);
+        var entries = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        foreach (var entry in archive.Entries)
+        {
+            using var source = entry.Open();
+            using var content = new MemoryStream();
+            source.CopyTo(content);
+            if (!entries.TryAdd(entry.FullName, content.ToArray()))
+            {
+                throw new InvalidDataException($"Duplicate package entry '{entry.FullName}' in {Path.GetFileName(path)}.");
+            }
+        }
+
+        return entries;
+    }
+
+    /// <summary>Decides from the entry name whether signing may add an Authenticode signature.</summary>
+    /// <param name="name">The entry name.</param>
+    /// <returns>True for <c>.dll</c> and <c>.exe</c> entries.</returns>
+    private static bool IsImage(string name) =>
+        name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase);
 }

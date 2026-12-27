@@ -171,11 +171,14 @@ public sealed class DashboardFeedTests
         await using var session = await SourceFactory.OpenSqliteAsync(folder.File("a.sqlite"), true, default);
         _ = await session.ExecuteAsync(Script, default);
         var states = new BlockingCollection<TileState>();
-        await using var feed = new DashboardFeed(_ => session, states.Add, TimeProvider.System);
+        var time = new Data.Editing.ManualTime();
+        await using var feed = new DashboardFeed(_ => session, states.Add, time);
         feed.Replace([Tile(session, Number, TileKind.Number, CountSql) with { Seconds = DashboardTile.FewestSeconds }]);
         feed.Resume();
         await Assert.That(await NextAsync(states, Number)).IsEqualTo("1");
         _ = await session.ExecuteAsync("INSERT INTO t VALUES (2);", default);
+        await Assert.That(states.Count).IsEqualTo(0);
+        time.Advance(1);
         await Assert.That(await NextAsync(states, Number)).IsEqualTo("2");
     }
 

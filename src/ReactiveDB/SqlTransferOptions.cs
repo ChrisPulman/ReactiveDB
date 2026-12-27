@@ -35,14 +35,12 @@ internal sealed class SqlTransferOptions
     /// <summary>Partition column identifier.</summary>
     private static readonly Regex Identifier = new(
         "\\A(?:[A-Za-z_][A-Za-z_0-9]*|\"(?:[^\"]|\"\")+\")\\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>One option name with an optional quoted or bare value.</summary>
     private static readonly Regex Item = new(
         "\\A\\s*(?<name>[A-Za-z_]+)(?:\\s+(?<value>'(?:[^']|'')*'|[\\w.+-]+|\\((?:[^()\"]|\"(?:[^\"]|\"\")*\")*\\)))?\\s*\\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Parquet codec names, case-insensitive.</summary>
     private static readonly FrozenDictionary<string, ParquetCompression> Codecs = new Dictionary<string, ParquetCompression>(StringComparer.OrdinalIgnoreCase)

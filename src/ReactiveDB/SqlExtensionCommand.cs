@@ -16,14 +16,12 @@ internal sealed record SqlExtensionCommand(string Name, bool Install, bool Load,
     /// <summary>Recognizes extension command prefixes.</summary>
     private static readonly Regex Probe = new(
         @"\A\s*(?:INSTALL|LOAD|FORCE)\b",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Standalone command grammar; comments are removed only outside quoted text.</summary>
     private static readonly Regex Grammar = new(
         """\A\s*(?:(?<force>FORCE)\s+)?(?:(?<install>INSTALL)(?:\s+AND\s+(?<load>LOAD))?|(?<load>LOAD))\s+(?<name>"(?:[^"]|"")*"|'(?:[^']|'')*'|[^\s;]+)(?<tail>[\s\S]*?)\s*;?\s*\z""",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Recognizes a command without consuming unrelated SQL.</summary>
     /// <param name="sql">Statement text.</param>

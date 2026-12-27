@@ -127,7 +127,7 @@ internal static class DesignWindow
     internal static async Task AcceptAsync(MainView view, string button)
     {
         var layer = Interface.Find<DialogLayer>(view);
-        Interface.Click(layer, button);
+        await Interface.ClickWhenReadyAsync(layer, button);
         await Interface.UntilAsync(() => !layer.IsAttachedToVisualTree() || HasFailure(layer));
         await Assert.That(Text(layer)).IsEmpty();
         await Interface.UntilAsync(() => view.Shell.Work.Items.Value.Count == 0);

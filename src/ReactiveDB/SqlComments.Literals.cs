@@ -11,7 +11,7 @@ namespace ReactiveDB;
 internal static partial class SqlComments
 {
     /// <summary>Dollar tags are case sensitive and may be empty.</summary>
-    private static readonly Regex Tag = new(@"\A\$(?:[A-Za-z_][A-Za-z_0-9]*)?\$", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex Tag = new(@"\A\$(?:[A-Za-z_][A-Za-z_0-9]*)?\$", RegexOptions.NonBacktracking | RegexOptions.CultureInvariant);
 
     /// <summary>Protects SQL inside extended literals while preserving ordinary text and comments.</summary>
     /// <param name="sql">Input SQL.</param>

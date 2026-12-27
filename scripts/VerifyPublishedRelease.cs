@@ -8,6 +8,8 @@
 #:include ReleaseProvenance.cs
 #:include ReleaseSignatures.cs
 
+#:include DirectoryCleanup.cs
+
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
@@ -109,7 +111,7 @@ try
 }
 finally
 {
-    temp.Delete(recursive: true);
+    await ReactiveDB.Verification.DirectoryCleanup.DeleteAsync(temp);
 }
 
 static string? FindReference(string references, string name)

@@ -65,8 +65,7 @@ public sealed class ShareLayoutTests
     /// <returns>Completion of the check.</returns>
     private static async Task CheckDialogAsync(MainView view, string button)
     {
-        await LinkWindow.UntilShownAsync(button, view);
-        Interface.Click(view, button);
+        await Interface.ClickWhenReadyAsync(view, button);
         await CheckDialogAsync(view, button, Task.CompletedTask);
     }
 

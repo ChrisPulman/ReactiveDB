@@ -12,20 +12,17 @@ internal static class SqlWindowExpressions
     /// <summary>Opening calls and complete string literals, including escaped quotes.</summary>
     private static readonly Regex Opening = new(
         @"'(?:[^']|'')*'|\b\w+\s*\(",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Optional aggregate filter immediately following the argument list.</summary>
     private static readonly Regex Filter = new(
         @"\A\s*FILTER\s*\(",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Window definition or reference following a function call.</summary>
     private static readonly Regex Over = new(
         @"\A\s*OVER(?:\s*\(|\s+\w+)",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Finds non-overlapping window calls in projection order.</summary>
     /// <param name="text">Scalar projection.</param>

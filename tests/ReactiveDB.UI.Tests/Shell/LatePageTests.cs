@@ -59,7 +59,7 @@ public sealed class LatePageTests
         await Assert.That(pages.Current).IsSameReferenceAs(own);
         await Assert.That(pages.Items.Count).IsEqualTo(1 + 1);
         await Assert.That(view.Shell.Work.Latest.Value.Text).IsEqualTo("other is open.");
-        Interface.Click(Tab(view, Other));
+        await Interface.ClickWhenReadyAsync(Tab(view, Other));
         await Assert.That(pages.Current!.Key).IsEqualTo(Other);
         await Assert.That(pages.Current.View.IsEffectivelyVisible).IsTrue();
     });
@@ -129,7 +129,7 @@ public sealed class LatePageTests
         await Assert.That(tab.IsSelected).IsFalse();
         if (clicks)
         {
-            Interface.Click(tab);
+            await Interface.ClickWhenReadyAsync(tab);
         }
         else
         {
