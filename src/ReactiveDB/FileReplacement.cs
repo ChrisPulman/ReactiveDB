@@ -75,31 +75,29 @@ internal static class FileReplacement
     /// <summary>Removes a staging file and preserves an earlier failure if cleanup also fails.</summary>
     /// <param name="staged">Staging path.</param>
     /// <param name="failure">Earlier publication failure, if any.</param>
-    internal static void DeleteStaged(string staged, Exception? failure)
-    {
-        try
-        {
-            File.Delete(staged);
-        }
-        catch (Exception cleanup) when (failure is not null && cleanup is IOException or UnauthorizedAccessException)
-        {
-            failure.Data["ReactiveDB.StagingCleanupFailure"] = cleanup;
-        }
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void DeleteStaged(string staged, Exception? failure) => Discard(staged, failure, File.Delete);
 
     /// <summary>Removes a staging directory and preserves an earlier failure if cleanup also fails.</summary>
     /// <param name="staged">Staging directory.</param>
     /// <param name="failure">Earlier publication failure, if any.</param>
     internal static void DeleteStagedDirectory(string staged, Exception? failure)
     {
-        if (!Directory.Exists(staged))
+        if (Directory.Exists(staged))
         {
-            return;
+            Discard(staged, failure, static path => Directory.Delete(path, true));
         }
+    }
 
+    /// <summary>Runs a staging cleanup and attaches its filesystem error to an earlier failure.</summary>
+    /// <param name="staged">Staging path.</param>
+    /// <param name="failure">Earlier publication failure, if any.</param>
+    /// <param name="delete">Filesystem deletion.</param>
+    internal static void Discard(string staged, Exception? failure, Action<string> delete)
+    {
         try
         {
-            Directory.Delete(staged, true);
+            delete(staged);
         }
         catch (Exception cleanup) when (failure is not null && cleanup is IOException or UnauthorizedAccessException)
         {

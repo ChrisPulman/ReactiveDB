@@ -185,6 +185,22 @@ public sealed class StorageReplacementTests
         }
     }
 
+    /// <summary>Attaches each filesystem cleanup error to the publication failure on every platform.</summary>
+    /// <param name="denied">Whether cleanup is denied instead of failing with an input or output error.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task CleanupErrorJoinsPublicationFailure(bool denied)
+    {
+        Exception cleanup = denied ? new UnauthorizedAccessException() : new IOException();
+        var original = new IOException();
+        FileReplacement.Discard(StagedPath, original, _ => throw cleanup);
+        await Assert.That(original.Data[StagingCleanupFailure]).IsSameReferenceAs(cleanup);
+        var thrown = await Assert.That(() => FileReplacement.Discard(StagedPath, null, _ => throw cleanup)).Throws<Exception>();
+        await Assert.That(thrown).IsSameReferenceAs(cleanup);
+    }
+
     /// <summary>Retains cleanup access denied and lets invalid cleanup arguments propagate.</summary>
     /// <returns>Verification completion.</returns>
     [Test]
