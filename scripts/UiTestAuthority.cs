@@ -143,6 +143,8 @@ internal sealed class UiTestAuthority : ISigningProvider, IRfc3161TimestampApi, 
             return request.CreateSelfSigned(now.AddDays(-1), now.AddDays(1));
         }
 
+        // Two test roots have the same name. OpenSSL finds the right one by its key identifier.
+        request.CertificateExtensions.Add(X509AuthorityKeyIdentifierExtension.CreateFromCertificate(issuer, includeKeyIdentifier: true, includeIssuerAndSerial: false));
         using var certificate = request.Create(issuer, issuer.NotBefore, issuer.NotAfter, RandomNumberGenerator.GetBytes(SerialLength));
         return certificate.CopyWithPrivateKey(key);
     }

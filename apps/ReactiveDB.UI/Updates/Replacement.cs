@@ -225,7 +225,7 @@ internal static partial class Replacement
         Copy(incoming, tree, true);
     }
 
-    /// <summary>Validates an absolute installation without following a link.</summary>
+    /// <summary>Validates an absolute directory that is not a link itself.</summary>
     /// <param name="root">The root value.</param>
     /// <returns>The operation result.</returns>
     /// <exception cref="IOException">The filesystem cannot safely complete the operation.</exception>
@@ -237,15 +237,12 @@ internal static partial class Replacement
         }
 
         root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
-        for (var current = new DirectoryInfo(root); current is not null; current = current.Parent)
-        {
-            if (current.Exists && (current.Attributes & FileAttributes.ReparsePoint) != 0)
-            {
-                throw new IOException("Update paths must not traverse links.");
-            }
-        }
 
-        return root;
+        // Parents belong to the system or the user and can be links, such as /var on macOS or a moved /home.
+        var directory = new DirectoryInfo(root);
+        return directory.Exists && (directory.Attributes & FileAttributes.ReparsePoint) != 0
+            ? throw new IOException("An update must not replace a link.")
+            : root;
     }
 
     /// <summary>Gets the installation's reserved sibling transaction directory.</summary>

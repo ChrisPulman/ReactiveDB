@@ -94,6 +94,27 @@ public sealed class ReplacementTests
         await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, UserFile))).IsEqualTo(Database);
     }
 
+    /// <summary>An installation below a linked folder is updated, but a link is never replaced.</summary>
+    /// <returns>The asynchronous assertion completion.</returns>
+    [Test]
+    public async Task LinkedParentIsAccepted()
+    {
+        using var directory = new TemporaryDirectory();
+        var real = Directory.CreateDirectory(directory.File("real")).FullName;
+
+        // Windows needs a special right to create links.
+        var linked = OperatingSystem.IsWindows() ? real : Directory.CreateSymbolicLink(directory.File("linked"), real).FullName;
+        var root = Directory.CreateDirectory(Path.Combine(linked, Installation)).FullName;
+        await File.WriteAllTextAsync(Path.Combine(root, Executable), OldVersion);
+        Replacement.Apply(root, Package(directory), RuntimeIdentifier);
+        Replacement.Confirm(root);
+        await Assert.That(await File.ReadAllTextAsync(Path.Combine(real, Installation, Executable))).IsEqualTo(NewVersion);
+        if (linked != real)
+        {
+            await Assert.That(() => Replacement.Pending(linked)).Throws<IOException>();
+        }
+    }
+
     /// <summary>Rollback preserves files created during the unconfirmed launch.</summary>
     /// <returns>The asynchronous assertion completion.</returns>
     [Test]
