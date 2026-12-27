@@ -4,6 +4,7 @@
 
 using System.Runtime.CompilerServices;
 using Avalonia;
+using ReactiveDB.UI.Updates;
 
 namespace ReactiveDB.UI;
 
@@ -15,7 +16,11 @@ internal static class Program
     /// <returns>The process exit code.</returns>
     [STAThread]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static int Main(string[] args) => BuildApplication().StartWithClassicDesktopLifetime(args);
+    internal static int Main(string[] args)
+    {
+        using var installation = UpdateInstallation.Open(args, out var handled);
+        return handled ? 0 : BuildApplication().StartWithClassicDesktopLifetime(args);
+    }
 
     /// <summary>Configures the platform backend and the bundled fallback font.</summary>
     /// <returns>The configured builder.</returns>

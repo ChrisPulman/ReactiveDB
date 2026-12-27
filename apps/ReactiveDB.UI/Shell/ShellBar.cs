@@ -31,6 +31,9 @@ internal sealed class ShellBar : UserControl, IDisposable
     /// <summary>Opens the actions that do not fit.</summary>
     private readonly Button _more;
 
+    /// <summary>Update button kept outside the overflow actions.</summary>
+    private Updates.UpdateButton? _update;
+
     /// <summary>Initializes a new instance of the <see cref="ShellBar"/> class.</summary>
     /// <param name="shell">Application.</param>
     private ShellBar(AppShell shell)
@@ -42,7 +45,11 @@ internal sealed class ShellBar : UserControl, IDisposable
 
     /// <inheritdoc/>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public void Dispose() => _theme.Dispose();
+    public void Dispose()
+    {
+        _update?.Dispose();
+        _theme.Dispose();
+    }
 
     /// <summary>Creates the toolbar.</summary>
     /// <param name="shell">Application.</param>
@@ -67,9 +74,13 @@ internal sealed class ShellBar : UserControl, IDisposable
             tools,
             search);
         var right = Build.Row(explorer, bar._theme, settings, bar._more);
+        var updates = Updates.UpdateButton.Create(shell);
+        right.Children.Insert(0, updates);
+        bar._update = updates;
         right.HorizontalAlignment = HorizontalAlignment.Right;
-        var layout = new DockPanel { Margin = BarMargin, HorizontalSpacing = Build.Gap };
-        layout.Children.Add(Build.Docked(left, Dock.Left));
+        var layout = new Grid { Margin = BarMargin, ColumnSpacing = Build.Gap, ColumnDefinitions = new("*,Auto") };
+        Grid.SetColumn(right, 1);
+        layout.Children.Add(left);
         layout.Children.Add(right);
         bar.Content = layout;
         return bar;

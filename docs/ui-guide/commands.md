@@ -243,6 +243,7 @@ Long menus keep the commands you need most on the first level and put the others
 | Command | What it does | Shortcut | Where |
 | --- | --- | --- | --- |
 | Function reference… | Search and explain the functions of the selected source | Shift+F1 | Tools, menu above the editor |
+| Check for updates | Check for a new desktop version |  | Tools |
 | Search commands | Find any command, table or page by name | Ctrl+Shift+P | command search |
 | Show keyboard shortcuts | List every shortcut and what it does | F1 | Tools |
 | Settings… | Theme, limits, text sizes and file association | Ctrl+, | Tools |

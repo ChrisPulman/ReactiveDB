@@ -39,6 +39,9 @@ internal sealed class AppShell : IAsyncDisposable
     /// <summary>Gets the preferences.</summary>
     internal SettingsStore Settings { get; }
 
+    /// <summary>Gets or sets the desktop update coordinator; absent on single-view platforms.</summary>
+    internal Updates.DesktopUpdates? Updates { get; set; }
+
     /// <summary>Gets the running operations and their outcome.</summary>
     internal WorkTracker Work { get; } = new();
 

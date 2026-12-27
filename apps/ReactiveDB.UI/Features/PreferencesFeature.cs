@@ -13,6 +13,9 @@ namespace ReactiveDB.UI.Features;
 /// <summary>Changes the preferences and the file association.</summary>
 internal static class PreferencesFeature
 {
+    /// <summary>Automatic update field.</summary>
+    private const string AutomaticUpdates = "automatic-updates";
+
     /// <summary>Theme field.</summary>
     private const string Theme = "theme";
 
@@ -106,7 +109,13 @@ internal static class PreferencesFeature
             GridTextSize = decimal.ToDouble(values.Number(GridText) ?? 0),
             EditorTextSize = decimal.ToDouble(values.Number(EditorText) ?? 0),
             AssociateFiles = values.Flag(Associate),
+            AutomaticUpdates = values.Flag(AutomaticUpdates),
         });
+        if (values.Flag(AutomaticUpdates) != before.AutomaticUpdates)
+        {
+            shell.Updates?.SetAutomatic(values.Flag(AutomaticUpdates));
+        }
+
         if (values.Flag(Associate) == before.AssociateFiles)
         {
             return;
@@ -156,6 +165,7 @@ internal static class PreferencesFeature
                 IsRequired = true,
             },
             FormField.Heading("Files"),
+            FormField.Check(AutomaticUpdates, "Check for updates automatically", settings.AutomaticUpdates),
             FormField.Check(Associate, "Open .dbrx files with this application", settings.AssociateFiles) with { Help = "This applies to your user account only." },
         ];
     }
