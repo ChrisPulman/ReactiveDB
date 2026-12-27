@@ -376,9 +376,10 @@ internal sealed partial class SqlAggregate<T>
         /// <param name="row">Decoded original row.</param>
         private void AccumulateRow(State[] states, T row)
         {
-            for (var index = 0; index < aggregate._items.Count; index++)
+            var items = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(aggregate._items);
+            for (var index = 0; index < items.Length; index++)
             {
-                var item = aggregate._items[index];
+                ref readonly var item = ref items[index];
                 if (item.Filter is null || item.Filter(row) == true)
                 {
                     states[index].Add(item, row, compare);

@@ -576,9 +576,12 @@ internal sealed partial class SqlAggregate<T>
         }
 
         states ??= new State[_items.Count];
-        for (var index = 0; index < _items.Count; index++)
+
+        // Projections are large, so read them in place for every row.
+        var items = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_items);
+        for (var index = 0; index < items.Length; index++)
         {
-            var item = _items[index];
+            ref readonly var item = ref items[index];
             if (item.Accepts(row))
             {
                 if (item.Application is { } application)
