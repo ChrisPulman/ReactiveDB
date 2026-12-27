@@ -137,10 +137,13 @@ public sealed class Format3CheckpointTests
                 await Assert.That(database.Current.Open(Items).Current.Rows.Count).IsEqualTo(InitialRows);
             }
 
+            var imported = await Database.FromCheckpointAsync(image, schema, CancellationToken.None);
+            await Assert.That(imported.Current.Open(Items).Current.Rows.Count).IsEqualTo(InitialRows);
             Write(image, 1, ReaderFeaturesOffset, CheckpointImageFeature | NewerGeneration);
             SignSuperblock(image, 1);
             await File.WriteAllBytesAsync(path, image);
             await Assert.That(async () => await DatabaseFile.OpenAsync(path, schema, CancellationToken.None)).Throws<InvalidDataException>();
+            await Assert.That(async () => await Database.FromCheckpointAsync(image, schema, CancellationToken.None)).Throws<InvalidDataException>();
         }
         finally
         {

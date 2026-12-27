@@ -93,7 +93,7 @@ internal static class CheckpointPages
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Validated JSON payload bytes.</returns>
     /// <exception cref="InvalidDataException">Invalid framing or integrity.</exception>
-    internal static async ValueTask<ReadOnlyMemory<byte>> ReadAsync(FileStream stream, CancellationToken cancellationToken)
+    internal static async ValueTask<ReadOnlyMemory<byte>> ReadAsync(Stream stream, CancellationToken cancellationToken)
     {
         if (stream.Length % PageSize != 0)
         {

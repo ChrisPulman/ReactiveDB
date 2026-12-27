@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFrameworks>net11.0-android;net11.0-ios</TargetFrameworks>
+    <TargetFrameworks Condition="'$(MobileEngineTargetFrameworks)' != ''">$(MobileEngineTargetFrameworks)</TargetFrameworks>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <ApplicationId>org.reactivedb.mobileengine</ApplicationId>
+    <ApplicationTitle>ReactiveDB Engine Smoke</ApplicationTitle>
+    <ApplicationVersion>1</ApplicationVersion>
+    <ApplicationDisplayVersion>1.0</ApplicationDisplayVersion>
+    <RuntimeIdentifiers Condition="'$(TargetFramework)' == 'net11.0-android' And '$(RuntimeIdentifier)' == ''">android-arm64;android-x64</RuntimeIdentifiers>
+    <RuntimeIdentifiers Condition="'$(TargetFramework)' == 'net11.0-ios' And '$(RuntimeIdentifier)' == ''">ios-arm64;iossimulator-arm64;iossimulator-x64</RuntimeIdentifiers>
+    <SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net11.0-android'">26.0</SupportedOSPlatformVersion>
+    <SupportedOSPlatformVersion Condition="'$(TargetFramework)' == 'net11.0-ios'">15.0</SupportedOSPlatformVersion>
+    <ApplicationManifest Condition="'$(TargetFramework)' == 'net11.0-ios'">Platforms/iOS/Info.plist</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/ReactiveDB/ReactiveDB.csproj" GlobalPropertiesToRemove="TargetFrameworks;RuntimeIdentifier;RuntimeIdentifiers" />
+  </ItemGroup>
+</Project>

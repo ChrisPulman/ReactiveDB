@@ -98,7 +98,7 @@ internal static class CheckpointPageFile
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Whether slot one carries the magic and a valid superblock digest.</returns>
     /// <remarks>Legacy JSON payloads cannot contain the raw zero bytes of a superblock, so a valid digest is not a false classification.</remarks>
-    internal static async ValueTask<bool> HasSecondarySuperblockAsync(FileStream stream, CancellationToken cancellationToken)
+    internal static async ValueTask<bool> HasSecondarySuperblockAsync(Stream stream, CancellationToken cancellationToken)
     {
         if (stream.Length < (long)FirstDataPage * PageSize)
         {
@@ -205,7 +205,7 @@ internal static class CheckpointPageFile
     /// <returns>Owned JSON document whose commit sequence and identity match the superblock.</returns>
     /// <exception cref="InvalidDataException">Invalid framing, integrity or unsupported format features.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal static ValueTask<JsonDocument> ReadAsync(FileStream stream, CancellationToken cancellationToken) => ReadAsync(stream, null, cancellationToken);
+    internal static ValueTask<JsonDocument> ReadAsync(Stream stream, CancellationToken cancellationToken) => ReadAsync(stream, null, cancellationToken);
 
     /// <summary>Selects the active superblock, validates its overflow chain and returns the verified checkpoint document.</summary>
     /// <param name="stream">Opened file positioned at zero.</param>
@@ -213,7 +213,7 @@ internal static class CheckpointPageFile
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Owned JSON document whose commit sequence and identity match the superblock.</returns>
     /// <exception cref="InvalidDataException">Invalid framing, integrity or unsupported format features.</exception>
-    internal static async ValueTask<JsonDocument> ReadAsync(FileStream stream, StrongBox<Guid>? identity, CancellationToken cancellationToken)
+    internal static async ValueTask<JsonDocument> ReadAsync(Stream stream, StrongBox<Guid>? identity, CancellationToken cancellationToken)
     {
         var length = stream.Length;
         if (length < ((long)FirstDataPage + 1) * PageSize)
@@ -260,7 +260,7 @@ internal static class CheckpointPageFile
     /// <param name="stream">Checkpoint file.</param>
     /// <param name="token">Cancels the reads.</param>
     /// <returns>Active root, optional predecessor, and active slot index.</returns>
-    internal static async ValueTask<(byte[] Active, byte[]? Prior, int Slot)> ReadRootsAsync(FileStream stream, CancellationToken token)
+    internal static async ValueTask<(byte[] Active, byte[]? Prior, int Slot)> ReadRootsAsync(Stream stream, CancellationToken token)
     {
         var first = new byte[PageSize];
         var second = new byte[PageSize];

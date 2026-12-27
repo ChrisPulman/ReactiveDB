@@ -13,6 +13,8 @@ Follow a production count from a machine to the central office, then follow a re
 
 ## Run the C# examples
 
+For three independent processes with persistent databases, follow [Run the factories and central on separate computers](FactorySites.md). It includes certificate provisioning, network configuration and a disconnect exercise.
+
 From the repository root, use the .NET 11 SDK to run [FactoryFlows](../samples/FactoryFlows/Program.cs). Choose `net10.0` instead if you want to run on the .NET 10 runtime.
 
 ```sh

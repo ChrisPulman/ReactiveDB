@@ -29,17 +29,25 @@ public sealed class StorageBarrierTests
     /// <param name="windows">Windows flag.</param>
     /// <param name="macOS">macOS flag.</param>
     /// <param name="linux">Linux flag.</param>
+    /// <param name="android">Android flag.</param>
+    /// <param name="ios">iOS flag.</param>
+    /// <param name="macCatalyst">Mac Catalyst flag.</param>
+    /// <param name="expected">Expected platform binding type.</param>
     /// <returns>Verification completion.</returns>
     [Test]
-    [Arguments(true, false, false)]
-    [Arguments(false, true, false)]
-    [Arguments(false, false, true)]
-    [Arguments(false, false, false)]
-    public async Task SelectsPlatform(bool windows, bool macOS, bool linux)
+    [Arguments(true, false, false, false, false, false, typeof(WindowsBarrierCalls))]
+    [Arguments(false, true, false, false, false, false, typeof(DarwinBarrierCalls))]
+    [Arguments(false, false, true, false, false, false, typeof(PosixBarrierCalls))]
+    [Arguments(false, false, false, true, false, false, typeof(PosixBarrierCalls))]
+    [Arguments(false, false, false, false, true, false, typeof(DarwinBarrierCalls))]
+    [Arguments(false, false, false, false, false, true, typeof(DarwinBarrierCalls))]
+    [Arguments(false, false, false, false, false, false, typeof(PosixBarrierCalls))]
+    public async Task SelectsPlatform(bool windows, bool macOS, bool linux, bool android, bool ios, bool macCatalyst, Type expected)
     {
-        var barrier = StorageBarrier.Select(windows, macOS, linux);
-        await Assert.That(barrier).IsNotNull();
-        if (windows != OperatingSystem.IsWindows() || macOS != OperatingSystem.IsMacOS() || linux != OperatingSystem.IsLinux())
+        var calls = StorageBarrier.SelectCalls(windows, macOS, linux, android, ios, macCatalyst);
+        await Assert.That(calls.GetType()).IsEqualTo(expected);
+        if (windows != OperatingSystem.IsWindows() || macOS != OperatingSystem.IsMacOS() || linux != OperatingSystem.IsLinux()
+            || android != OperatingSystem.IsAndroid() || ios != OperatingSystem.IsIOS() || macCatalyst != OperatingSystem.IsMacCatalyst())
         {
             return;
         }
@@ -47,6 +55,7 @@ public sealed class StorageBarrierTests
         var directory = Directory.CreateTempSubdirectory();
         try
         {
+            var barrier = new StorageBarrier(calls);
             var file = Path.Combine(directory.FullName, StagedName);
             await File.WriteAllBytesAsync(file, Payload);
             barrier.SyncFile(file);

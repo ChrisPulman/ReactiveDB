@@ -1,5 +1,7 @@
 # Remaining engine tasks
 
+**V1 coordination for all nodes.** Read [M9 and issues #801–808](../V1Expansion.md) before claiming platform, R16 storage, R18 vector execution, M8 transport or synchronization work. Preserve the `.dbrx` extension, current file readers, V1 ordinary and reactive endpoints and public observation APIs. Keep ReactiveDB.UI desktop-only. Do not add 32-bit OS targets. Coordinate changes to storage framing, session authorization, browser recovery and package gates with the M9 owners. Record actual OS, device and TUnit evidence against the relevant issue before marking it verified. Include M9 in R25.
+
 **Coordination update for all nodes.** [M8, RL1–RL5](../ProductionReadiness.md#m8-reactive-database-links) tracks [issues #796–800](https://github.com/ChrisPulman/ReactiveDB/milestone/8). The reactive links team owns the V1 protocol extension, shared snapshot delivery, reconnect, desktop host and client, link tests and diagrams. Check those issues before taking overlapping work. Preserve the ordinary V1 request path and reactive mode together when integrating engine changes. Include M8 evidence in R25 review. The baseline below predates this workstream.
 
 Baseline: `895314cb2`, 25 December 2026. This is the work list for [#331](https://github.com/ChrisPulman/ReactiveDB/issues/331) (R14), [#332](https://github.com/ChrisPulman/ReactiveDB/issues/332) (R15), [#335](https://github.com/ChrisPulman/ReactiveDB/issues/335) (R18), [#336](https://github.com/ChrisPulman/ReactiveDB/issues/336) (R19) and [#342](https://github.com/ChrisPulman/ReactiveDB/issues/342) (R25). Milestones M1, M2 and M6 have no open issues.
@@ -114,6 +116,12 @@ X9 to X14 are in scope. Only the Arrow C stream is optional. F1 is last.
 | X14 | Finish the format tails: nested Arrow dictionaries, the optional Arrow C stream, Iceberg v3, and Delta checkpoints, deletion vectors and column mapping. | X8, D2 | PARQUET-13 and independent files for each feature. |
 
 ## Release
+
+**[M9 handoff](https://github.com/ChrisPulman/ReactiveDB/milestone/9) for R1 and F1.** The M9 team owns `ReactiveDB.Paged`, `ReactiveDB.Browser`, `ReactiveDB.Sync`, the V1 WebSocket transport, qualification probes and M9 documentation. Coordinate changes to shared code with that team before integration.
+
+- R16 reviewers should check demand paging, binary persistence and indexes against existing `.dbrx` files. Coordinate memory budgets with R18 and compare peak memory and spill results for columnar and vectorized execution.
+- Verify WebAssembly storage, optional offline sync and V1 WebSocket links alongside M8. Preserve the existing reactive APIs and all coverage gates.
+- Track engine qualification on desktop, mobile, tablet, embedded, Docker and browser targets. Exclude 32-bit operating systems. Keep `ReactiveDB.UI` desktop-only.
 
 The reactive links team owns [M8](https://github.com/ChrisPulman/ReactiveDB/milestone/8) (RL1–RL5, #796–#800). ReactiveDB is in alpha, and M8 extends the V1 protocol. During F1, review the tests and documentation for push snapshots over mutual TLS, bounded shared watches, reconnects without command replay, and desktop host and dashboard support. Coordinate integration with that team to preserve its work in progress.
 

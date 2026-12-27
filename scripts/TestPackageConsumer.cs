@@ -107,16 +107,19 @@ try
                     [
                         typeof(ReactiveDB.Database),
                         typeof(ReactiveDB.AvroFile),
+                        typeof(ReactiveDB.Browser.BrowserDatabase),
                         typeof(ReactiveDB.DeltaLakeSnapshot),
                         typeof(ReactiveDB.ExcelWorkbook),
                         typeof(ReactiveDB.IcebergSnapshot),
                         typeof(ReactiveDB.MySqlLive),
                         typeof(ReactiveDB.OrcFile),
                         typeof(ReactiveDB.HttpObject),
+                        typeof(ReactiveDB.Paged.PagedDatabase),
                         typeof(ReactiveDB.PostgreSqlLive),
                         typeof(ReactiveDB.RelationalDatabase),
                         typeof(ReactiveDB.SqliteLive),
                         typeof(ReactiveDB.SqlServerLive),
+                        typeof(ReactiveDB.Sync.SyncStore),
                     ];
                     foreach (var type in types)
                     {

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <ReactiveDBReadme>DistributedSync</ReactiveDBReadme>
+    <Description>Optional durable offline application-level synchronization for ReactiveDB.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ReactiveDB.Tests" />
+    <InternalsVisibleTo Include="ReactiveDB.Sync.Tests" />
+    <ProjectReference Include="../ReactiveDB/ReactiveDB.csproj" />
+  </ItemGroup>
+</Project>

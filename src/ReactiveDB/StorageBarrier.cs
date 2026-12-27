@@ -21,26 +21,35 @@ internal sealed class StorageBarrier(IStorageBarrierCalls calls)
     private const nint Invalid = -1;
 
     /// <summary>Gets the barrier for the current operating system.</summary>
-    internal static StorageBarrier Platform { get; } = Select(OperatingSystem.IsWindows(), OperatingSystem.IsMacOS(), OperatingSystem.IsLinux());
+    internal static StorageBarrier Platform { get; } = new(SelectCalls(
+        OperatingSystem.IsWindows(),
+        OperatingSystem.IsMacOS(),
+        OperatingSystem.IsLinux(),
+        OperatingSystem.IsAndroid(),
+        OperatingSystem.IsIOS(),
+        OperatingSystem.IsMacCatalyst()));
 
     /// <summary>Selects the system calls for a platform.</summary>
     /// <param name="windows">Whether the process runs on Windows.</param>
     /// <param name="macOS">Whether the process runs on macOS.</param>
     /// <param name="linux">Whether the process runs on Linux.</param>
-    /// <returns>A barrier bound to the platform calls. Other POSIX systems use fsync(2) without close-on-exec.</returns>
-    internal static StorageBarrier Select(bool windows, bool macOS, bool linux)
+    /// <param name="android">Whether the process runs on Android.</param>
+    /// <param name="ios">Whether the process runs on iOS.</param>
+    /// <param name="macCatalyst">Whether the process runs on Mac Catalyst.</param>
+    /// <returns>The platform calls. Other POSIX systems use fsync(2) without close-on-exec.</returns>
+    internal static IStorageBarrierCalls SelectCalls(bool windows, bool macOS, bool linux, bool android, bool ios, bool macCatalyst)
     {
         if (windows)
         {
-            return new(new WindowsBarrierCalls());
+            return new WindowsBarrierCalls();
         }
 
-        if (macOS)
+        if (macOS || ios || macCatalyst)
         {
-            return new(new DarwinBarrierCalls(DarwinCloseOnExec));
+            return new DarwinBarrierCalls(DarwinCloseOnExec);
         }
 
-        return new(new PosixBarrierCalls(linux ? LinuxCloseOnExec : 0));
+        return new PosixBarrierCalls(linux || android ? LinuxCloseOnExec : 0);
     }
 
     /// <summary>Flushes a closed, fully written file to stable storage.</summary>

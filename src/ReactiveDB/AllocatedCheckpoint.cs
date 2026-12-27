@@ -69,7 +69,7 @@ internal sealed class AllocatedCheckpoint
     /// <param name="forPublication">Indexes fragment digests without assembling the previous image.</param>
     /// <returns>Verified active checkpoint.</returns>
     /// <exception cref="InvalidDataException">Inconsistent predecessor.</exception>
-    internal static async ValueTask<AllocatedCheckpoint> ReadAsync(FileStream stream, byte[] active, byte[]? prior, CancellationToken token, bool forPublication = false)
+    internal static async ValueTask<AllocatedCheckpoint> ReadAsync(Stream stream, byte[] active, byte[]? prior, CancellationToken token, bool forPublication = false)
     {
         var current = new AllocatedCheckpoint();
         await current.LoadAsync(stream, active, forPublication ? ReadMode.Index : ReadMode.Image, token).ConfigureAwait(false);
@@ -304,7 +304,7 @@ internal sealed class AllocatedCheckpoint
     /// <param name="token">Cancels verification.</param>
     /// <returns>Completion of validation.</returns>
     /// <exception cref="InvalidDataException">Invalid allocation map or catalog.</exception>
-    private async ValueTask LoadAsync(FileStream stream, byte[] root, ReadMode mode, CancellationToken token)
+    private async ValueTask LoadAsync(Stream stream, byte[] root, ReadMode mode, CancellationToken token)
     {
         var reader = new PageReader(stream, root);
         var mapRoot = Read(root, AllocationOffset);
@@ -490,7 +490,7 @@ internal sealed class AllocatedCheckpoint
     /// <summary>Traverses one generation and records unique ownership of each reachable page.</summary>
     /// <param name="stream">Opened database file.</param>
     /// <param name="root">Validated root slot.</param>
-    private sealed class PageReader(FileStream stream, byte[] root)
+    private sealed class PageReader(Stream stream, byte[] root)
     {
         /// <summary>Reusable page buffer.</summary>
         private readonly byte[] _page = new byte[PageSize];

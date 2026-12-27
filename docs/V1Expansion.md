@@ -1,0 +1,101 @@
+# ReactiveDB V1 expansion
+
+[Milestone M9](https://github.com/ChrisPulman/ReactiveDB/milestone/9) tracks eight additions to the alpha. Keep the existing reactive APIs, V1 wire protocol and `.dbrx` extension. Applications choose their storage profile explicitly. Existing relational files require no conversion.
+
+## Choose a deployment
+
+| Issue | Available in the working tree | Remaining qualification |
+| --- | --- | --- |
+| [#801 Demand paging](https://github.com/ChrisPulman/ReactiveDB/issues/801) | [PagedDatabase](PagedDatabase.md) opens two commit slots, reads data pages on demand and streams scans. | Run with a file larger than physical RAM and measure peak memory across reopen, scan and seek. |
+| [#802 Memory budgets](https://github.com/ChrisPulman/ReactiveDB/issues/802) | Set the page cache budget in bytes and inspect resident bytes, hits and misses. Configure [SQL resources](SessionSettings.md) separately. | Measure concurrent readers, SQL buffers and caller allocations separately from the cache. |
+| [#803 Binary storage and indexing](https://github.com/ChrisPulman/ReactiveDB/issues/803) | Checksummed binary pages and a clustered primary key support ordered appends and point lookups. | Verify power loss and recovery on each filesystem. Secondary indexes remain future work for this profile. |
+| [#804 Column execution](https://github.com/ChrisPulman/ReactiveDB/issues/804) | Contiguous Int64 columns support vectorized threshold counts, scalar fallback and a streaming SQL table adapter. | Compare scalar and accelerated execution on native Arm64. General SQL plans do not automatically use this kernel. |
+| [#805 Browser storage](https://github.com/ChrisPulman/ReactiveDB/issues/805) | [BrowserDatabase](BrowserStorage.md) saves relational checkpoint images to IndexedDB from WebAssembly. | Verify reload, quota failures, concurrent tabs and persistence across browser engines. Budget for a complete checkpoint in memory. |
+| [#806 Reactive WebSockets](https://github.com/ChrisPulman/ReactiveDB/issues/806) | [V1 WebSocket links](WebSocketLinks.md) carry named operations and push observations over an authenticated connection. | Exercise browser origin and cookie handling, proxy timeouts, authorization changes and reconnects in a deployed host. |
+| [#807 Platform support](https://github.com/ChrisPulman/ReactiveDB/issues/807) | [Native hosts](ExtendedPlatforms.md), [mobile hosts](MobileEngine.md) and browser WebAssembly have separate qualification paths. | Record native results for each target and device. ReactiveDB.UI remains desktop-only. |
+| [#808 Offline synchronization](https://github.com/ChrisPulman/ReactiveDB/issues/808) | [SyncStore](DistributedSync.md) merges durable key/value changes and tombstones across replicas, including after reconnect. | Test partitions and recovery with production-size histories. The entire history must fit one link snapshot for this transport. |
+
+## Which file should I open?
+
+Use the existing relational database for mutable SQL tables, queries and live application state. For example, a factory may store configuration in ordinary tables and stream new readings into a separate ordered column file. The [paged example](PagedDatabase.md) shows how to expose a pinned generation to SQL. Refresh the table binding when a new generation is required. Writes to the two files have independent commit boundaries.
+
+Use separate paths for relational and paged files. The extension alone cannot identify the storage profile. Only the paged profile provides demand loading for the measurement series. The browser adapter persists relational checkpoints. A live subscription delivers current query results while connected and can refresh after reconnect. To reconcile independent offline edits, opt in to the sync store and give each replica a stable, unique identity.
+
+## Verification and handoff
+
+Target 64-bit operating systems only. WebAssembly's linear memory model is independent of the host OS bitness. Run the [platform workflow](../.github/workflows/platform-engine.yml) and keep the [release checks](PlatformVerification.md) in place. Device and browser checks supplement the aggregate TUnit suite.
+
+```powershell
+dotnet build ReactiveDB.slnx -c Release -warnaserror
+foreach ($framework in 'net10.0', 'net11.0') {
+    dotnet run --project tests/ReactiveDB.Tests -c Release -f $framework --no-build -- --maximum-parallel-tests 6 --coverage --coverage-output-format cobertura --coverage-output coverage.xml
+    dotnet run --file scripts/VerifyCoverage.cs -- "tests/ReactiveDB.Tests/bin/Release/$framework/TestResults/coverage.xml"
+    dotnet run --file scripts/TestPackageConsumer.cs -- $framework
+}
+```
+
+Before closing an issue, attach the commit, environment, commands, coverage and any device or recovery evidence. Keep untested paths visible in coverage. Coordinate shared file and protocol changes through the [node task list](readiness-audit/NodeTasks.md).
+
+### M9 review evidence for R25
+
+The review ran on Windows x64 with SDK 11.0.101, .NET 10.0.16 and .NET 11.0.1. Record this evidence with the integrated revision after the coordinator separates the milestone from the combined snapshot.
+
+| Issue | Evidence | Still open |
+| --- | --- | --- |
+| #801 | An 8-million-row, 128,663,552-byte file passed reopen, full column and row scans, and primary-key seeks under a 100,663,296-byte Windows process commit limit. Peak working set was 40,398,848 bytes on the final probe. TUnit exercises prior snapshots during append and reopen. | Repeat across the deployed filesystems and under a physical RAM constraint. |
+| #802 | TUnit exercises cache eviction and concurrent accounting. Cache disposal waits for the active page read, releases resident pages and rejects later requests. The large-file probe retained 65,536 bytes in the page cache. | Measure general SQL operators and subscription pressure with the R18 owner. |
+| #803 | Paged tests cover corrupt data, torn slot fallback and invalid manifest bounds. Allocated-checkpoint tests inject torn writes at physical write boundaries. The process-kill probe recovered exact WAL rows and verified page reuse at all five boundaries on both targets on retry. An earlier Windows run hit a sharing violation during cleanup. | Hardware power loss and filesystem qualification. |
+| #804 | Scalar and SIMD probes agree on both targets on x64. The paged suite also verifies threshold and streamed SQL results. | Native Arm64 and general SQL planner integration. |
+| #805 | Portable tests exercise simultaneous saves, quota failure and retry, legacy and page checkpoint compatibility, and the managed JavaScript adapter contract. Save acknowledgement now waits for the IndexedDB abort event when publication fails. | Real-browser reload, two independent tabs, quota exhaustion and cross-engine coverage on this revision. |
+| #806 | The server exposes a pre-upgrade browser Origin allowlist check and an Origin-aware serving overload. A missing principal releases the owned socket. The ordinary and reactive V1 link paths share operation grants and reconnect semantics. | Browser and reverse-proxy runtime qualification. |
+| #807 | PlatformEngine passed on Windows x64 on both targets. Three independent FactorySites processes passed mTLS, live updates, per-site revisions and restart catch-up on loopback on each target. | Hosted platform workflow, native Arm64, physical mobile devices, and separate-network FactorySites. |
+| #808 | Sync TUnit cases cover shuffled and late batches, tombstones, restart, duplicate identities and clock exhaustion. An authenticated link delivered 1,023 and 1,024 retained changes and surfaced an error at 1,025. Direct exchange and restart recovered all 1,025. | Production-scale fault and latency measurements. |
+
+The documented-example verifier compiled 172 C# blocks as 141 programs on `net10.0`. The optional-package audit passed, and the pull request release rehearsal verified 15 NuGet packages and 15 portable symbol packages against the source commit. The complete `net11.0` Native AOT consumer and the core Native AOT consumers on both targets published and ran. The three M9 packages contain both target frameworks and declare the core dependency at the release version. The browser package ships `contentFiles/any/any/reactivedb-storage.js`.
+
+The optional-package catalog declares the core dependency for Avro, Excel, HTTP, ORC and Relational.
+
+The managed browser adapter accepts asynchronous read and write bindings, which the portable TUnit suite exercises with injected functions. The WebAssembly sample owns the module import and JavaScript binding. Real browsers are required to prove module loading and interop, IndexedDB transaction and quota behavior, persistence across reloads and independent tabs, and WebSocket handling through browser TLS, origin and cookie policy. Browser WebSocket APIs expose an opaque upgrade failure when they withhold the HTTP status, so these failures remain terminal. Native clients can distinguish transport failures from HTTP or TLS authentication denials and retry the transport failures.
+
+Portable TUnit cases exercise the paged byte-order guard, interrupted writes and asynchronous enumeration, the sync JSON wire and storage formats, WebSocket reconnection and denial behavior, and the native storage-barrier selector.
+
+On Windows x64 with SDK 11.0.101, the Release solution built with zero warnings and errors under `-warnaserror`. Each full aggregate TUnit run used six parallel tests and a short temporary-directory alias inside the checkout. `VerifyCoverage.cs` exited zero for both Cobertura reports.
+
+| Verification | `net10.0` | `net11.0` |
+| --- | --- | --- |
+| Aggregate TUnit tests passed | 26,927/26,927 | 26,927/26,927 |
+| Gated lines covered | 70,728/70,728 | 70,444/70,444 |
+| Gated branches covered | 54,497/54,497 | 54,731/54,731 |
+| `ReactiveDB.Paged` lines and branches | 354/354 and 164/164 | 349/349 and 166/166 |
+| `ReactiveDB.Browser` lines and branches | 41/41 and 4/4 | 39/39 and 4/4 |
+| `ReactiveDB.Sync` lines and branches | 202/202 and 83/83 | 202/202 and 85/85 |
+
+### Pull request scope
+
+The following paths are relative to the repository root. Each directory row names the files to include.
+
+| Path | Files |
+| --- | --- |
+| `src/ReactiveDB.Paged/` | `ColumnPage.cs`, `PageCache.cs`, `PageManifest.cs`, `PagedDatabase.cs`, `PagedSnapshot.cs`, `ReactiveDB.Paged.csproj` |
+| `src/ReactiveDB.Browser/` | `BrowserDatabase.cs`, `IBrowserCheckpointStore.cs`, `IndexedDbCheckpointStore.cs`, `ReactiveDB.Browser.csproj`, `reactivedb-storage.js` |
+| `src/ReactiveDB.Sync/` | `ReactiveDB.Sync.csproj`, `SyncChange.cs`, `SyncJson.cs`, `SyncJsonProperty.cs`, `SyncReplica.cs`, `SyncStore.cs` |
+| `src/ReactiveDB/` | `Database.Checkpoint.cs`, `DatabaseLinkClient.WebSocket.cs`, `DatabaseLinkServer.WebSocket.cs`, `DatabaseLinkWebSocketStream.cs` |
+| `tests/ReactiveDB.Paged.Tests/` | `ColumnPageTests.cs`, `PageCacheTests.cs`, `PagedDatabaseTests.cs`, `ReactiveDB.Paged.Tests.csproj` |
+| `tests/ReactiveDB.Paged.Probe/` | `Program.cs`, `ReactiveDB.Paged.Probe.csproj` |
+| `tests/ReactiveDB.Browser.Tests/` | `BrowserStorageTests.cs`, `IndexedDbCheckpointStoreTests.cs`, `ReactiveDB.Browser.Tests.csproj` |
+| `tests/ReactiveDB.Sync.Tests/` | `ReactiveDB.Sync.Tests.csproj`, `SyncJsonTests.cs`, `SyncStoreTests.cs` |
+| `tests/ReactiveDB.Tests/` | `DatabaseLinkSyncTests.cs`, `DatabaseLinkWebSocketTests.cs` |
+| `samples/BrowserStorage/` | `.gitignore`, `BrowserStorage.csproj`, `IndexedDbJavaScript.cs`, `Program.cs`, `wwwroot/index.html`, `wwwroot/main.js` |
+| `samples/FactorySites/` | `FactorySites.csproj`, `Peer.cs`, `Program.cs`, `Provision.cs`, `Site.cs`, `SiteConfig.cs`, `SiteTransport.cs` |
+| `samples/MobileEngine/` | `EngineSmoke.cs`, `HostProgram.cs`, `MobileEngine.csproj`, `Platforms/Android/MainActivity.cs`, `Platforms/iOS/AppDelegate.cs`, `Platforms/iOS/Info.plist`, `Platforms/iOS/Program.cs`, `Platforms/iOS/SceneDelegate.cs` |
+| `samples/PlatformEngine/` | `PlatformEngine.csproj`, `PlatformEngineTests.cs`, `PlatformJsonContext.cs` |
+| `.github/workflows/` | `platform-engine.yml` |
+| `docs/` | `BrowserStorage.md`, `DistributedSync.md`, `ExtendedPlatforms.md`, `FactorySites.md`, `MobileEngine.md`, `PagedDatabase.md`, `V1Expansion.md`, `WebSocketLinks.md` |
+
+When extracting the milestone from the combined snapshot, select its hunks in these shared files:
+
+- `src/ReactiveDB/AllocatedCheckpoint.cs`, `CheckpointPageFile.cs`, and `CheckpointPages.cs` broaden the checkpoint read paths to `Stream` for in-memory import. `tests/ReactiveDB.Tests/Format3CheckpointTests.cs` exercises that import through a recovered secondary slot. `src/ReactiveDB/StorageBarrier.cs` selects the Linux flags for Android and Darwin calls for iOS and Mac Catalyst. `tests/ReactiveDB.Tests/StorageBarrierTests.cs` exercises platform selection on desktop runners.
+- `ReactiveDB.slnx` adds the three libraries, their tests and FactorySites. `tests/ReactiveDB.Tests/ReactiveDB.Tests.csproj` references the three libraries and compiles their shared test sources into the aggregate runner.
+- `scripts/ReleasePackages.cs` lists the three M9 package IDs and their core dependency. `scripts/TestPackageConsumer.cs` references one public type from each package in the full release consumer. `scripts/VerifyCoverage.cs` and `.github/workflows/verify.yml` run and report the aggregate coverage gate, including each M9 library. `scripts/VerifyDocumentedExamples.cs` compiles the M9 examples with the optional packages they use.
+- `README.md` links to V1 expansion and FactorySites. The R25 coordinator owns the milestone cross-references in the general readiness documentation.
+- The WebSocket and sync code depend on the M8 V1 named-operation and subscription implementation. Keep the TCP `DatabaseLink*.cs` implementations, `ReconnectingDatabaseLink.cs`, and `samples/FactoryFlows/` in the M8 scope. The existing `tests/ReactiveDB.RecoveryProbe/` and `tests/ReactiveDB.CheckpointDrill/` are shared verification dependencies.

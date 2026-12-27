@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><AllowUnsafeBlocks>true</AllowUnsafeBlocks><IsAotCompatible>true</IsAotCompatible><IsTrimmable>true</IsTrimmable><ReactiveDBReadme>BrowserStorage</ReactiveDBReadme></PropertyGroup>
+  <ItemGroup><ProjectReference Include="../ReactiveDB/ReactiveDB.csproj" /><Content Include="reactivedb-storage.js" CopyToOutputDirectory="PreserveNewest" Pack="true" PackagePath="contentFiles/any/any" /></ItemGroup>
+  <ItemGroup><InternalsVisibleTo Include="ReactiveDB.Browser.Tests" /><InternalsVisibleTo Include="ReactiveDB.Tests" /></ItemGroup>
+</Project>

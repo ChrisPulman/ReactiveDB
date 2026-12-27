@@ -1,6 +1,12 @@
 <Solution>
   <Project Path="apps/ReactiveDB.Shell/ReactiveDB.Shell.csproj" />
   <Project Path="src/ReactiveDB/ReactiveDB.csproj" />
+  <Project Path="src/ReactiveDB.Paged/ReactiveDB.Paged.csproj" />
+  <Project Path="src/ReactiveDB.Browser/ReactiveDB.Browser.csproj" />
+  <Project Path="src/ReactiveDB.Sync/ReactiveDB.Sync.csproj" />
+  <Project Path="tests/ReactiveDB.Paged.Tests/ReactiveDB.Paged.Tests.csproj" />
+  <Project Path="tests/ReactiveDB.Browser.Tests/ReactiveDB.Browser.Tests.csproj" />
+  <Project Path="tests/ReactiveDB.Sync.Tests/ReactiveDB.Sync.Tests.csproj" />
   <Project Path="tests/ReactiveDB.Server.IntegrationTests/ReactiveDB.Server.IntegrationTests.csproj" />
   <Project Path="tests/ReactiveDB.Sqlite.IntegrationTests/ReactiveDB.Sqlite.IntegrationTests.csproj" />
   <Project Path="tests/ReactiveDB.Tests/ReactiveDB.Tests.csproj" />
@@ -10,6 +16,7 @@
   <Project Path="samples/MinimalScalar/MinimalScalar.csproj" />
   <Project Path="samples/MinimalSearch/MinimalSearch.csproj" />
   <Project Path="samples/FactoryFlows/FactoryFlows.csproj" />
+  <Project Path="samples/FactorySites/FactorySites.csproj" />
   <Project Path="tests/ReactiveDB.RecoveryProbe/ReactiveDB.RecoveryProbe.csproj" />
   <Project Path="tests/ReactiveDB.StorageExchange/ReactiveDB.StorageExchange.csproj" />
   <Project Path="tests/ReactiveDB.CheckpointDrill/ReactiveDB.CheckpointDrill.csproj" />
