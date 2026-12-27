@@ -32,6 +32,9 @@ internal sealed class SqlNarrowRow(Dictionary<string, int> ordinals, object? fir
         }
     }
 
+    /// <summary>Gets the column positions, shared across the result set.</summary>
+    internal Dictionary<string, int> Ordinals => ordinals;
+
     /// <inheritdoc/>
     public object? this[string key] => SqlUnavailableValue.Reveal(ordinals[key] == 0 ? first : second);
 

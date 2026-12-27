@@ -4,6 +4,7 @@
 
 using System.Collections.Frozen;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
@@ -92,16 +93,9 @@ internal static class ShellDiagnostics
     /// <param name="sql">Fixed query.</param>
     /// <param name="token">Execution cancellation.</param>
     /// <returns>All rows.</returns>
-    private static async Task<List<Row>> ReadAsync(DatabaseSnapshot snapshot, string sql, CancellationToken token)
-    {
-        var rows = new List<Row>();
-        await foreach (var row in snapshot.QuerySql(sql, token).ConfigureAwait(false))
-        {
-            rows.Add(row);
-        }
-
-        return rows;
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static ValueTask<List<Row>> ReadAsync(DatabaseSnapshot snapshot, string sql, CancellationToken token) =>
+        snapshot.QuerySql(sql, token).ToListAsync(token);
 
     /// <summary>Describes the runtime and its host without a machine or user name.</summary>
     /// <param name="writer">Bundle writer.</param>

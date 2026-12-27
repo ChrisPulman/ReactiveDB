@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Text.RegularExpressions;
+
 namespace ReactiveDB.Tests;
 
 /// <summary>Checks lexical file-call binding and private source names.</summary>
@@ -56,6 +58,19 @@ public sealed class FileCallBindingTests
         await Assert.That(result.Sources.Count).IsEqualTo(1);
         await Assert.That(result.Sources.ContainsKey("__file_source_2")).IsTrue();
         await Assert.That(result.Sql).IsEqualTo("SELECT id FROM __file_source_2 AS read_csv");
+    }
+
+    /// <summary>Nested recognition errors must never expose the signed source in the input or inner exception.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CatalogLookupTimeoutRedactsSignedInput()
+    {
+        const string sql = "SELECT id FROM read_csv('https://example.test/items.csv?signature=private')";
+        var names = new SortedSet<string>(Comparer<string>.Create(static (_, _) =>
+            throw new RegexMatchTimeoutException(sql, "catalog", TimeSpan.FromSeconds(1)))) { "items" };
+        var error = await Assert.That(() => SqlFileCalls.Bind(sql, names)).Throws<TimeoutException>();
+        await Assert.That(error!.Message).IsEqualTo("SQL file source recognition timed out.");
+        await Assert.That(error.InnerException).IsNull();
     }
 
     /// <summary>Reads the file when an identically named private-source candidate exists on the search path.</summary>

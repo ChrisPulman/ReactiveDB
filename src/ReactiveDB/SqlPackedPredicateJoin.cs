@@ -45,10 +45,18 @@ internal sealed class SqlPackedPredicateJoin(
     public async ValueTask BuildAsync(IAsyncEnumerable<Row> rows, CancellationToken token)
     {
         var limits = SqlStatementLimits.Active;
-        await foreach (var row in rows.WithCancellation(token).ConfigureAwait(false))
+        var reader = rows.GetAsyncEnumerator(token);
+        try
         {
-            limits.CheckBuffer(_rows.Count + 1L);
-            _rows.Add(row, token);
+            while (await reader.MoveNextAsync().ConfigureAwait(false))
+            {
+                limits.CheckBuffer(_rows.Count + 1L);
+                _rows.Add(reader.Current, token);
+            }
+        }
+        finally
+        {
+            await reader.DisposeAsync().ConfigureAwait(false);
         }
 
         if (kind is not ("RIGHT" or "FULL"))
@@ -73,7 +81,8 @@ internal sealed class SqlPackedPredicateJoin(
         {
             token.ThrowIfCancellationRequested();
             var found = false;
-            await foreach (var pair in MatchesAsync(row, token).ConfigureAwait(false))
+            await using var matches = MatchesAsync(row, token);
+            while (await matches.MoveNextAsync().ConfigureAwait(false))
             {
                 found = true;
                 if (kind is "SEMI" or "ANTI")
@@ -81,7 +90,7 @@ internal sealed class SqlPackedPredicateJoin(
                     break;
                 }
 
-                yield return pair;
+                yield return matches.Current;
             }
 
             if (found ? kind == "SEMI" : kind is "LEFT" or "FULL" or "ANTI")
@@ -90,7 +99,7 @@ internal sealed class SqlPackedPredicateJoin(
             }
         }
 
-        await foreach (var row in UnmatchedAsync(token).ConfigureAwait(false))
+        foreach (var row in Unmatched(token))
         {
             yield return new(null, row);
         }
@@ -99,7 +108,7 @@ internal sealed class SqlPackedPredicateJoin(
     /// <summary>Returns the build rows that no probe matched.</summary>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Unmatched rows in encounter order.</returns>
-    private async IAsyncEnumerable<Row> UnmatchedAsync([EnumeratorCancellation] CancellationToken token)
+    private IEnumerable<Row> Unmatched(CancellationToken token)
     {
         if (_matched is not { } matched)
         {
@@ -107,7 +116,7 @@ internal sealed class SqlPackedPredicateJoin(
         }
 
         var index = 0;
-        await foreach (var row in _rows.WithCancellation(token).ConfigureAwait(false))
+        foreach (var row in _rows.Read(token))
         {
             if (!matched[index])
             {
@@ -122,7 +131,7 @@ internal sealed class SqlPackedPredicateJoin(
     /// <param name="row">Probe row.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Qualifying pairs.</returns>
-    private async IAsyncEnumerable<SqlJoinPair> MatchesAsync(object row, [EnumeratorCancellation] CancellationToken token)
+    private async IAsyncEnumerator<SqlJoinPair> MatchesAsync(object row, CancellationToken token)
     {
         if (condition.Left is { } prepare)
         {
@@ -130,7 +139,7 @@ internal sealed class SqlPackedPredicateJoin(
         }
 
         var index = 0;
-        await foreach (var candidate in _rows.WithCancellation(token).ConfigureAwait(false))
+        foreach (var candidate in _rows.Read(token))
         {
             token.ThrowIfCancellationRequested();
             var pair = new SqlJoinPair(row, candidate);

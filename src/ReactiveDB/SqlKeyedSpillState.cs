@@ -121,9 +121,17 @@ internal sealed class SqlKeyedSpillState(
         {
             var history = new SqlRecursiveSpillBuffer(resources, plan.Names);
             _history = history;
-            await foreach (var row in store.ReadAsync(false).ConfigureAwait(false))
+            var reader = store.ReadAsync(false).GetAsyncEnumerator(token);
+            try
             {
-                history.Add(row, token);
+                while (await reader.MoveNextAsync().ConfigureAwait(false))
+                {
+                    history.Add(reader.Current, token);
+                }
+            }
+            finally
+            {
+                await reader.DisposeAsync().ConfigureAwait(false);
             }
 
             sources.History.Rows = history;

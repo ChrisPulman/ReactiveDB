@@ -23,27 +23,28 @@ To issue a task, send the node: "Read `docs/readiness-audit/NodeTasks.md`. Follo
 
 ## Status
 
-Complete: S1, T1, V1 and X1 in [#788](https://github.com/ChrisPulman/ReactiveDB/pull/788). S2, S3, S9, X2 and X3 in [#790](https://github.com/ChrisPulman/ReactiveDB/pull/790). S4, S5, S8, T2, V2 and X4 in [#792](https://github.com/ChrisPulman/ReactiveDB/pull/792). S6, T3, T4, V4, X5 and X6 in [#793](https://github.com/ChrisPulman/ReactiveDB/pull/793). S7, S11, T5, V5, X7 and X8 in [#794](https://github.com/ChrisPulman/ReactiveDB/pull/794), together with parts of three tasks:
+Complete: S1, T1, V1 and X1 in [#788](https://github.com/ChrisPulman/ReactiveDB/pull/788). S2, S3, S9, X2 and X3 in [#790](https://github.com/ChrisPulman/ReactiveDB/pull/790). S4, S5, S8, T2, V2 and X4 in [#792](https://github.com/ChrisPulman/ReactiveDB/pull/792). S6, T3, T4, V4, X5 and X6 in [#793](https://github.com/ChrisPulman/ReactiveDB/pull/793). S7, S11, T5, V5, X7 and X8 merged in [#794](https://github.com/ChrisPulman/ReactiveDB/pull/794), together with parts of three tasks:
 
 - S10: the shell, the bounded log, the resource functions and stable table identifiers are complete. The operational drills (OPS-12) moved to S12.
 - V3: inner and left joins on one integer key are complete. V7 covers the other joins.
 - V6: recursion without `USING KEY` is complete. Keyed state moved to V8.
 
-Combined qualification against `459e58db9` is open. The Windows portable drill
-matrix passed on both targets. The combined test suites and exact coverage
-gate still require a passing run on one revision.
+Draft [#809](https://github.com/ChrisPulman/ReactiveDB/pull/809) implements S12, S13, V7, V8 and X9–X14. On 27 December, the Windows x64 Release build had zero warnings. Both targets passed all 26,781 engine tests and 3,637 UI tests. The engine work, shell and adapters reached exact line and branch coverage. The combined gate remains open for links and the M9 platform work. [Run counts and remaining gaps by file](EngineQualification.md) include the full assembly totals.
+
+S13, V8 and X9–X14 meet their functional acceptance criteria on both Windows targets. S12 and V7 remain open for the qualifications below. These results do not establish release readiness across all platforms.
 
 | Task | Evidence and remaining qualification |
 | --- | --- |
-| S12 | The 11 portable faults pass on both Windows targets, with reopen and content checks for three checkpoint formats. Diagnostic bundle and event tests pass. The Linux full-volume drill and cross-platform CI results remain outstanding for this revision. |
-| S13 | Quoted storage and remote COPY round trips pass. Focused tests pass for escaped schema lookup, capture labels, and dynamic view recovery after the integration fixes. A clean combined run and UI export verification remain open because of intermittent Windows file publication errors. |
-| V7 | Packed join and index suites pass in focused runs. The vectorized matrix passes with separate assertions for child batch stages and outer row fallbacks. Intermittent Windows spill-directory cleanup and exact coverage remain open. Six Windows performance cases exceeded the 15% time limit after a long recheck against `459e58db9`. The forced-spill cost in [R18 qualification](R18-qualification.md#gaps-and-decisions-needed) still needs a decision. |
-| V8 | Keyed recursion differential tests pass. Coverage remains incomplete and the wide-row promotion limit still needs qualification. |
-| X9 | Explicit managed reader registration, rooted access and named rejection tests pass. Adapter branch coverage and the combined gates remain open. |
-| X10 | SQL HTTP file access, request-policy checks, redirect rejection and create-only COPY pass the integration tests, including quoted identifiers and the new rejection cases. `ReactiveDB.Http` reached full line and branch coverage on both targets. The engine transfer coverage and combined gates remain open. |
-| X13 | Live attachment tests pass for parameterized filters, residual comparisons including text, read-only grants and error redaction. Exact coverage still needs verification. |
-
-X11, X12 and X14 remain open.
+| S12 | All 11 portable fault drills passed on Windows on both targets with reopen and content checks for three checkpoint formats. Diagnostic bundle and event tests passed. The Linux full-volume drill and cross-platform CI remain open. |
+| S13 | Quoted names, aliases, group ordering, missing-table diagnostics, remote COPY, escaped schema lookup, capture labels and dynamic view recovery passed alongside UI export tests. |
+| V7 | The vector matrix distinguishes batched child stages from outer row fallbacks. [R18 qualification](R18-qualification.md) records allocations, peak memory, spill and cancellation latency. Slower joins and keyed recursion once they spill are the accepted cost of enforcing the memory limit. Six Windows timing regressions in the long recheck against `459e58db9` still need separate qualification. |
+| V8 | `SqlKeyedRecursionSpillTests` compares replacement order, convergence, reductions and limits with row execution. `WideResidentPrefixReportsMemoryLimitOnPromotion` verifies that a retained row too large for a packed block reports `query_memory_bytes` on promotion and releases its reservations. |
+| X9 | The managed file adapters test explicit registration, granted roots and named rejection of unsupported features. |
+| X10 | HTTP integration tests exercise host policy, redirects, secret redaction, quoted identifiers and create-only COPY. |
+| X11 | [Parquet encryption](../ParquetEncryption.md) covers independent fixtures, incorrect keys and tampering. CTR reads require a trusted whole-file digest. |
+| X12 | [Persistent index](../PersistentIndexes.md) and [locale](../LocaleCollations.md) tests cover rebuild and recovery. Filtered vector queries use an exact scan. |
+| X13 | Live attachments test parameterized filters, residual comparisons, read-only access and redaction. D4 limits writes to one database per transaction. |
+| X14 | [Columnar formats](../ColumnarFormatInventory.md) and [SQL integration](../SqlIntegration.md) describe nested Arrow IPC dictionaries, Iceberg v3 and Delta checkpoint, deletion vector and column mapping support. `ArrowDictionaryMapEntryTests`, `IcebergIndependentTests` and `DeltaIndependentTests` cover independently framed or externally written inputs. The optional Arrow C stream (D2) is not provided. |
 
 D1 and D3 follow the proposals below. The maintainer confirmed D2 and D4 on 26 December 2026.
 

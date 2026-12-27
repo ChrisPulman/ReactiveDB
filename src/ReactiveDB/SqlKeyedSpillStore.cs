@@ -164,13 +164,20 @@ internal sealed class SqlKeyedSpillStore : IDisposable
         }
 
         _changes = null;
-        await foreach (var cells in SortAsync(changed.Read(_token)).ConfigureAwait(false))
+        var reader = SortAsync(changed.Read(_token)).GetAsyncEnumerator(_token);
+        try
         {
-            budget.Stage();
-            changes!.Add(_plan.CreateRow(cells), _token);
+            while (await reader.MoveNextAsync().ConfigureAwait(false))
+            {
+                budget.Stage();
+                changes!.Add(_plan.CreateRow(reader.Current), _token);
+            }
         }
-
-        Close(changed);
+        finally
+        {
+            await reader.DisposeAsync().ConfigureAwait(false);
+            Close(changed);
+        }
     }
 
     /// <summary>Reads every key in discovery order.</summary>

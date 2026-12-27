@@ -7,7 +7,7 @@ using System.Runtime.CompilerServices;
 
 namespace ReactiveDB;
 
-/// <summary>Publishes staged files and directories with a bounded retry for Windows rename denials.</summary>
+/// <summary>Publishes staged paths and removes empty directories with bounded Windows filesystem retries.</summary>
 internal static class FileReplacement
 {
     /// <summary>HRESULT for Win32 ERROR_ACCESS_DENIED.</summary>
@@ -15,6 +15,9 @@ internal static class FileReplacement
 
     /// <summary>HRESULT for Win32 ERROR_SHARING_VIOLATION.</summary>
     private const int SharingViolation = unchecked((int)0x80070020);
+
+    /// <summary>HRESULT for Win32 ERROR_DIR_NOT_EMPTY, including delete-pending children.</summary>
+    private const int DirectoryNotEmpty = unchecked((int)0x80070091);
 
     /// <summary>Initial delay in milliseconds before retrying a rename.</summary>
     private const int InitialDelayMilliseconds = 5;
@@ -44,41 +47,22 @@ internal static class FileReplacement
     /// <param name="windows">Whether to enable the Windows rename policy.</param>
     /// <param name="move">Atomic filesystem rename.</param>
     /// <param name="token">Cancels publication before a rename attempt.</param>
-    internal static void Move(string staged, string destination, bool overwrite, bool windows, Action<string, string, bool> move, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        try
-        {
-            move(staged, destination, overwrite);
-        }
-        catch (Exception error) when (CanRetry(windows, error.HResult))
-        {
-            var started = Stopwatch.GetTimestamp();
-            var delay = InitialDelayMilliseconds;
-            while (true)
-            {
-                var remaining = RetryBudgetMilliseconds - (int)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-                if (remaining <= 0)
-                {
-                    throw;
-                }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void Move(string staged, string destination, bool overwrite, bool windows, Action<string, string, bool> move, CancellationToken token) =>
+        Retry((staged, destination, overwrite, move), static state => state.move(state.staged, state.destination, state.overwrite), windows, false, token);
 
-                _ = token.WaitHandle.WaitOne(Math.Min(remaining, delay));
-                token.ThrowIfCancellationRequested();
-                try
-                {
-                    move(staged, destination, overwrite);
-                    return;
-                }
-                catch (Exception retryError) when (CanRetry(windows, retryError.HResult))
-                {
-                    // Preserve the first rename exception if the denial persists.
-                }
+    /// <summary>Removes an empty directory after its delete-on-close handles have closed.</summary>
+    /// <param name="path">Owned directory; foreign contents are never removed.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void DeleteEmptyDirectory(string path) => DeleteEmptyDirectory(path, OperatingSystem.IsWindows(), Directory.Delete);
 
-                delay = Math.Min(delay * DelayMultiplier, MaximumDelayMilliseconds);
-            }
-        }
-    }
+    /// <summary>Runs empty-directory deletion with the selected platform policy and filesystem operation.</summary>
+    /// <param name="path">Owned directory.</param>
+    /// <param name="windows">Whether to retry Windows delete-pending failures.</param>
+    /// <param name="delete">Nonrecursive filesystem deletion.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static void DeleteEmptyDirectory(string path, bool windows, Action<string> delete) =>
+        Retry((path, delete), static state => state.delete(state.path), windows, true, CancellationToken.None);
 
     /// <summary>Moves a closed directory to a vacant destination on the same volume.</summary>
     /// <param name="source">Directory to rename.</param>
@@ -123,9 +107,54 @@ internal static class FileReplacement
         }
     }
 
-    /// <summary>Identifies the two Windows rename results that can clear on retry.</summary>
-    /// <param name="windows">Whether the rename ran on Windows.</param>
-    /// <param name="result">HRESULT from the rename exception.</param>
-    /// <returns>Whether to retry the rename.</returns>
-    private static bool CanRetry(bool windows, int result) => windows && result is AccessDenied or SharingViolation;
+    /// <summary>Retries transient Windows denials without allocating a closure for the filesystem operation.</summary>
+    /// <typeparam name="TState">Type holding the arguments for each attempt.</typeparam>
+    /// <param name="state">Filesystem operation arguments.</param>
+    /// <param name="operation">Filesystem operation.</param>
+    /// <param name="windows">Whether to use the Windows retry policy.</param>
+    /// <param name="emptyDirectory">Whether delete-pending children may delay an empty-directory removal.</param>
+    /// <param name="token">Cancellation before an operation attempt.</param>
+    private static void Retry<TState>(TState state, Action<TState> operation, bool windows, bool emptyDirectory, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        try
+        {
+            operation(state);
+        }
+        catch (Exception error) when (CanRetry(windows, error.HResult, emptyDirectory))
+        {
+            var started = Stopwatch.GetTimestamp();
+            var delay = InitialDelayMilliseconds;
+            while (true)
+            {
+                var remaining = RetryBudgetMilliseconds - (int)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                if (remaining <= 0)
+                {
+                    throw;
+                }
+
+                _ = token.WaitHandle.WaitOne(Math.Min(remaining, delay));
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    operation(state);
+                    return;
+                }
+                catch (Exception retryError) when (CanRetry(windows, retryError.HResult, emptyDirectory))
+                {
+                    // Preserve the first filesystem exception if the denial persists.
+                }
+
+                delay = Math.Min(delay * DelayMultiplier, MaximumDelayMilliseconds);
+            }
+        }
+    }
+
+    /// <summary>Identifies Windows failures that can clear after a foreign handle closes.</summary>
+    /// <param name="windows">Whether the operation ran on Windows.</param>
+    /// <param name="result">HRESULT from the filesystem exception.</param>
+    /// <param name="emptyDirectory">Whether delete-pending children may delay deletion.</param>
+    /// <returns>Whether to retry the operation.</returns>
+    private static bool CanRetry(bool windows, int result, bool emptyDirectory) =>
+        windows && (result is AccessDenied or SharingViolation || (emptyDirectory && result == DirectoryNotEmpty));
 }

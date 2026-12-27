@@ -19,7 +19,7 @@ internal static class SqlFileCalls
     private static readonly Regex Source = new(
         $$$"""'(?:[^']|'')*'|"(?:[^"]|"")*"|\x60(?:[^\x60]|\x60\x60)*\x60|\[(?:[^\]]|\]\])*\]|\b(?:FROM|JOIN)\s+(?<name>{{{FunctionNames}}})\s*\(""",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        Regex.InfiniteMatchTimeout);
 
     /// <summary>Rewrites file calls and records their function names and parsed options.</summary>
     /// <param name="sql">SQL statement.</param>

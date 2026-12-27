@@ -88,9 +88,17 @@ internal sealed class SqlPackedKeyJoin(
             _ordinals[_columns[index]] = index;
         }
 
-        await foreach (var entry in SortAsync(ReadKeysAsync(rows, token), token).ConfigureAwait(false))
+        var reader = SortAsync(ReadKeysAsync(), token).GetAsyncEnumerator(token);
+        try
         {
-            Store(entry, token);
+            while (await reader.MoveNextAsync().ConfigureAwait(false))
+            {
+                Store(reader.Current, token);
+            }
+        }
+        finally
+        {
+            await reader.DisposeAsync().ConfigureAwait(false);
         }
 
         _index.Seal(token);
@@ -107,6 +115,30 @@ internal sealed class SqlPackedKeyJoin(
 
         _reserved = bytes;
         _matched = new(_count);
+
+        // The sort consumes this sequence with the build's cancellation token.
+        async IAsyncEnumerable<SqlSortEntry> ReadKeysAsync()
+        {
+            await foreach (var row in rows.WithCancellation(token).ConfigureAwait(false))
+            {
+                token.ThrowIfCancellationRequested();
+                if (keys.Comparer.Read(row, keys.Right) is { } key)
+                {
+                    if (!_existence)
+                    {
+                        Retain();
+                    }
+
+                    yield return new(_count, [(long)_comparer.GetHashCode(key)], Array.ConvertAll(_columns, name => row[name]));
+                    _count++;
+                }
+                else if (_preserve)
+                {
+                    Retain();
+                    (_nulls ??= new(resources, _columns)).Add(row, token);
+                }
+            }
+        }
     }
 
     /// <inheritdoc/>
@@ -138,9 +170,10 @@ internal sealed class SqlPackedKeyJoin(
             yield break;
         }
 
-        await foreach (var row in UnmatchedAsync(matched, token).ConfigureAwait(false))
+        await using var unmatched = UnmatchedAsync(matched, token);
+        while (await unmatched.MoveNextAsync().ConfigureAwait(false))
         {
-            yield return new(null, row);
+            yield return new(null, unmatched.Current);
         }
     }
 
@@ -164,7 +197,7 @@ internal sealed class SqlPackedKeyJoin(
     /// <param name="matched">First rows of the matched keys.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Unmatched build rows.</returns>
-    private async IAsyncEnumerable<Row> UnmatchedAsync(BitArray matched, [EnumeratorCancellation] CancellationToken token)
+    private async IAsyncEnumerator<Row> UnmatchedAsync(BitArray matched, CancellationToken token)
     {
         if (_nulls is { } nulls)
         {
@@ -202,33 +235,6 @@ internal sealed class SqlPackedKeyJoin(
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private IAsyncEnumerable<SqlSortEntry> SortAsync(IAsyncEnumerable<SqlSortEntry> entries, CancellationToken token) =>
         new SqlExternalSort(resources, [new("key", false, false)], int.MaxValue, packed: true).PageAsync(entries, 0, int.MaxValue, false, token);
-
-    /// <summary>Hashes comparable keys and sets the other rows aside.</summary>
-    /// <param name="rows">Build rows.</param>
-    /// <param name="token">Statement cancellation.</param>
-    /// <returns>Rows keyed by hash.</returns>
-    private async IAsyncEnumerable<SqlSortEntry> ReadKeysAsync(IAsyncEnumerable<Row> rows, [EnumeratorCancellation] CancellationToken token)
-    {
-        await foreach (var row in rows.WithCancellation(token).ConfigureAwait(false))
-        {
-            token.ThrowIfCancellationRequested();
-            if (keys.Comparer.Read(row, keys.Right) is { } key)
-            {
-                if (!_existence)
-                {
-                    Retain();
-                }
-
-                yield return new(_count, [(long)_comparer.GetHashCode(key)], Array.ConvertAll(_columns, name => row[name]));
-                _count++;
-            }
-            else if (_preserve)
-            {
-                Retain();
-                (_nulls ??= new(resources, _columns)).Add(row, token);
-            }
-        }
-    }
 
     /// <summary>Counts a retained row or key against the statement limit.</summary>
     private void Retain()

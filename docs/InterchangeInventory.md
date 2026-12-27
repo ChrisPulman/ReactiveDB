@@ -121,11 +121,11 @@ Section 19.5.2 specifies immutable database and WAL pair reads through `SqliteSn
 | EXT-05 | Implemented with limits | `ApplicationAggregateTests`, `ApplicationAggregateBindingTests`, `ApplicationAggregateRegistrationTests` | [Explicit typed application aggregates](application-aggregate-extensions.md) with associative partition merging, nullable results and deterministic disposal. Nonspillable reductions reject finite query memory budgets. DISTINCT, argument ordering and window projections fail during binding. |
 | EXT-06 | Implemented | `ApplicationTableEquivalenceTests`, `ApplicationTablePushdownTests`, `ApplicationTableFiltersTests`, `ApplicationTablePredicateTests`, `ApplicationTableCancellationTests` | Readers receive optional projection, comparison and limit hints. SQL applies the full predicate again. See 19.4.3 for the wider contract. |
 | EXT-07 | Implemented with limits | `SqlLiveAttachmentTests.AttachReadsParameterizedLiveAdapter`, `SqlLiveAttachmentTests.ComparisonsKeepResidualSemantics`, `SqlLiveAttachmentTests.AttachRejectsUnknownAndWritableCapabilities`, `SqlLiveAttachmentTests.ProviderFailureRedactsConnectionDetails`, `SqlHttpIntegrationTests` | Explicit [host grants](SqlIntegration.md) enable HTTP transfers and read-only live attachments. Supported filters can be pushed down with parameters and the engine preserves residual semantics. A transaction can write to only one database. |
-| EXT-08 | Partial | `SqlSpatialIntegrationTests.DocumentedPointIntersection`, `SqlSpatialIntegrationTests.CoordinatePredicates` (boundary containment is false, intersection is true), `SpatialEnvelopeIndexTests.MatchesScan`, `SpatialJoinTests.MatchesScan` | Indexed and sequential results are compared only for the component. SQL has no spatial index. Owner: X12. |
+| EXT-08 | Implemented with limits | `SqlSpatialIntegrationTests.DocumentedPointIntersection`, `SpatialIndexSqlTests.PointsMatchTheSequentialScan`, `SpatialIndexSqlTests.SurfacesMatchTheSequentialScan`, `SpatialIndexSqlTests.WritesAndSnapshotsStayExact`, `IndexMethodDifferentialTests.WritesMatchThePlainTable` | SQL [RTREE indexes](PersistentIndexes.md) persist declarations and rebuild derived structures on first use after recovery. Supported predicates recheck the full filter; joins and other documented shapes use sequential scans. |
 | EXT-09 | Implemented | `SqlFtsLifecycleTests`, `SqlFtsRecoveryTests`, `SqlFtsStorageTests`, `SqlFtsSnapshotTests`, `FullTextExhaustiveReferenceTests.SpecificationArticleAcceptance` | [SQL full-text search](SqlFullText.md) rebuilds the versioned index from committed rows during recovery. |
-| EXT-10 | Partial | `ApproximateVectorGraphTests.FixtureRecall`, `ApproximateVectorGraphTests.GraphOwnsInputAndValidatesQuery`, `ExactVectorIndexDifferentialTests.ExhaustiveRanking` | Not available in SQL. The graph is not persisted. Owner: X12. |
-| EXT-11 | Partial | `SqlCollationTests.Policies`, `CollateBindingTests.Columns` | No `icu` descriptor, pinned locale data or index invalidation. Owner: X12. |
-| EXT-12 | Implemented with limits | `ManagedSqlReaderTests`, `ManagedSqlGrantTests`, `IcebergIndependentTests`, `DeltaIndependentTests` | Explicit [SQL reader registrations](SqlIntegration.md) connect the managed XLSX, Avro, ORC, Iceberg and Delta readers to rooted file queries. Unsupported features fail explicitly. X14 tracks qualification of Iceberg v3, Delta checkpoints, deletion vectors and column mapping. |
+| EXT-10 | Implemented with limits | `VectorIndexSqlTests.RecallReachesTheDeclaredValue`, `VectorIndexSqlTests.PlannerFollowsTheRequest`, `VectorIndexSqlTests.WritesAndSnapshotsStayCorrect`, `IndexMethodDifferentialTests.WritesMatchThePlainTable`, `ExactVectorIndexDifferentialTests.ExhaustiveRanking` | SQL [HNSW indexes](PersistentIndexes.md) persist declarations and rebuild after recovery. Approximate queries can miss neighbors; filtered queries use an exact scan, including with `APPROXIMATE`. Declared recall is an average, not a per-query guarantee. |
+| EXT-11 | Implemented with limits | `LocaleCollationOrderTests.Fixtures`, `LocaleCollationAgreementTests.PinnedData`, `LocaleCollationQueryTests.IcuExtension`, `LocaleCollationIndexTests.EqualityMatchesTheGroup`, `LocaleCollationIndexTests.OtherDataRequiresARebuild` | [Locale collations](LocaleCollations.md) use pinned data and versioned index identities. Collated indexes answer equality only; other documented collation limits apply. |
+| EXT-12 | Implemented with limits | `ManagedSqlReaderTests`, `ManagedSqlGrantTests`, `IcebergIndependentTests`, `IcebergLineageTests`, `IcebergVariantTests`, `DeltaIndependentTests`, `DeltaCheckpointTests`, `DeltaDeletionVectorTests`, `DeltaColumnMappingTests` | Explicit [SQL reader registrations](SqlIntegration.md) connect the managed XLSX, Avro, ORC, Iceberg and Delta readers to rooted file queries. Iceberg v3 and Delta checkpoints, deletion vectors and column mapping are supported within the documented bounds; unsupported features fail by name. |
 | EXT-13 | Partial | `HttpExportCancellationTests.CancelAfterDataAcceptedDoesNotPublishManifest`, `HttpExportCommitTests`, `HttpExportLoopbackTests`, `SqlHttpIntegrationTests.DoesNotSendManifestAfterRejectionOrCancellation` | SQL remote COPY uses create-only, manifest-based publication. Cancellation before the manifest leaves no committed object. Automatic recovery after a lost acknowledgement remains open. |
 | EXT-14 | Implemented with limits | `samples/MinimalScalar`, `samples/MinimalSearch`, `scripts/TestMinimalApps.cs`, `ExtensionRegistrationRollbackTests.OmittedFunctionsReportTheCapability` | Both applications are published from packages with Native AOT and run on net10.0 and net11.0. They check that dynamic code is unavailable and that no managed library is beside the executable. An `app_` function that is not registered reports `ExtensionNotBundled`. The core package always contains the spatial and full-text code. Without `LOAD spatial`, a spatial function reports `ExtensionNotLoaded`. |
 
@@ -142,17 +142,17 @@ Section 19.5.2 specifies immutable database and WAL pair reads through `SqliteSn
 | 19.4.2 aggregate UDF | Implemented with limits | `ApplicationAggregateTests`, `ApplicationAggregateBindingTests`, `ApplicationAggregateRegistrationTests` | The limits of EXT-05 apply. See [application aggregates](application-aggregate-extensions.md). |
 | 19.4.3 table UDF | Partial | `ApplicationTableBindingTests`, `ApplicationTableRowsTests`, `ApplicationTableArgumentsTests`, `ApplicationTableSchemaTests`, `ApplicationTablePushdownTests`, `ApplicationTableRegistrationTests`, `ApplicationTableBundleTests` | [Asynchronous scans](application-table-extensions.md) with a fixed schema, typed literal arguments and optional pushdown. Dynamic schemas, partition-local state and planner use of estimates remain open. No task. |
 | 19.5 connectors and languages | Implemented with limits | EXT-07 | HTTP objects and read-only live attachments are explicit host capabilities. |
-| 19.6 spatial | Partial | WKT, WKB and GeoJSON: `WktGeometryTests.RoundTrip`, `WkbGeometryTests.RejectsInvalid`, `SqlSpatialGeoJsonTests.RoundTrip`. Transforms: `SqlSpatialTransformTests.Shapes`. Geodesics: `EllipsoidGeodesicTests.DeclaredModels`. | Predicates are point-against-polygon. Small built-in CRS set. In-memory envelope index only. |
+| 19.6 spatial | Partial | WKT, WKB and GeoJSON: `WktGeometryTests.RoundTrip`, `WkbGeometryTests.RejectsInvalid`, `SqlSpatialGeoJsonTests.RoundTrip`. Transforms: `SqlSpatialTransformTests.Shapes`. Geodesics: `EllipsoidGeodesicTests.DeclaredModels`. | Predicates are point-against-polygon. Small built-in CRS set. SQL RTREE index declarations persist and rebuild after recovery; see EXT-08. |
 | 19.7 full text | Partial | EXT-09 | Main-schema indexes support inline and table-backed stopwords, Porter stemming, field selection and configurable BM25 ranking. Additional language stemmers remain open. |
-| 19.8 vectors | Partial | `VectorTests.Metrics`, `VectorTests.Invalid`, EXT-10 | No SQL index or persistence. Owner: X12. |
-| 19.9 locale | Partial | EXT-11 | Built-in collations only. Owner: X12. |
-| 19.10 adapters and lakehouse | Partial | [Managed SQL sources](SqlIntegration.md) for XLSX, Avro, ORC, Iceberg and Delta. The [Iceberg reader](IcebergHistory.md) supports versioned metadata and Parquet, Avro and ORC data. Delta supports log replay, [history](DeltaLakeHistory.md) and [partition pruning](DeltaLakePartitions.md). Tests: EXT-12 | Unsupported table features fail. Combined qualification of the remaining format features stays with X14. |
+| 19.8 vectors | Implemented with limits | `VectorTests.Metrics`, `VectorTests.Invalid`, EXT-10 | SQL HNSW indexes support approximate nearest-neighbor queries. Filtered queries use exact scans. See [persistent indexes](PersistentIndexes.md) for planner and recall limits. |
+| 19.9 locale | Implemented with limits | EXT-11 | [Pinned locale collations](LocaleCollations.md) and versioned collated indexes are available with documented operation limits. |
+| 19.10 adapters and lakehouse | Implemented with limits | [Managed SQL sources](SqlIntegration.md) for XLSX, Avro, ORC, Iceberg and Delta; tests: EXT-12 | Iceberg versions 1–3 and Delta checkpoints, deletion vectors and column mapping are supported with the limits in [SQL integration](SqlIntegration.md). Unsupported features fail explicitly. |
 | 19.11 advanced families | Partial | Custom types: [extension codecs](ExtensionCodecs.md) with `ExtensionCodecTests`, `ExtensionCodecSqlTests`, `ExtensionCodecStorageTests` and `ExtensionCodecSchemaTests`. Built-in HLL and recursive CTEs. | No sketch-merge or experimental-flag contracts. No task. |
 
 Counts for chapter 19:
 
-- Acceptance IDs: 5 implemented, 5 implemented with limits, 4 partial.
-- Sections: 1 implemented, 3 implemented with limits, 11 partial.
+- Acceptance IDs: 5 implemented, 8 implemented with limits, 1 partial.
+- Sections: 1 implemented, 6 implemented with limits, 8 partial.
 
 The acceptance cases and the 15 specification sections are tracked separately. Passing the EXT-06 scan fixture leaves the broader table-function contract in section 19.4.3 partially implemented.
 
@@ -164,15 +164,15 @@ The list below covers gaps in the full SQL contracts. Fixed-schema application t
 
 - Live external database attachments are read-only and require host registration.
 - Avro, ORC, XLSX, Iceberg and Delta SQL sources require explicit registration and a file root. See EXT-12 for format limits.
-- Parquet decryption (encrypted files are rejected; see [ColumnarFormatInventory](ColumnarFormatInventory.md)).
+- AES-GCM-CTR Parquet reads require an independently trusted whole-file digest; see [Parquet encryption](ParquetEncryption.md).
 - The Arrow C Stream bridge.
 - Extend public scalar registration to vectors (EXT-04). Application aggregates support explicit registration with the limits documented under EXT-05.
-- ICU locale data (EXT-11).
+- Locale collations and collated indexes have the operation limits in [Locale collations](LocaleCollations.md).
 - HTTP readers and COPY accept a single granted object. Remote COPY TO requires a local staging root and a host-configured completion manifest. Overwrite, append, partition output and transfer globs are limited to local paths.
 
 R19 also tracks optional integrations and the unresolved columnar and extension requirements.
 
 Still open, for a later change:
 
-- Persisted vector and spatial indexes and locale data (EXT-08, EXT-10 and EXT-11; X12).
+- Spatial and vector indexes use the query and recovery limits documented in [persistent indexes](PersistentIndexes.md).
 - The remaining full-text analyzer options (19.7). No task.

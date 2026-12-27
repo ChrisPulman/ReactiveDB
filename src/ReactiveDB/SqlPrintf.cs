@@ -21,7 +21,7 @@ internal static class SqlPrintf
     private const int DefaultPrecision = 6;
 
     /// <summary>Bounded conversion pattern.</summary>
-    private static readonly Regex Conversion = new(@"^([1-9][0-9]{0,6}\$)?(-)?([0-9]{0,7})(\.[0-9]{1,3})?([sdxXfeE])", RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1));
+    private static readonly Regex Conversion = new(@"^([1-9][0-9]{0,6}\$)?(-)?([0-9]{0,7})(\.[0-9]{1,3})?([sdxXfeE])", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Binds percent formatting arguments.</summary>
     /// <typeparam name="T">Row type.</typeparam>

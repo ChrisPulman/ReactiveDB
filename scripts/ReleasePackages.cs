@@ -30,11 +30,11 @@ internal static class ReleasePackages
     /// <exception cref="InvalidDataException">The ID is unknown.</exception>
     internal static string[] Dependencies(string? id) => id switch
     {
-        Core or Relational or Avro or "ReactiveDB.Http" or "ReactiveDB.Excel" or "ReactiveDB.Orc" => [],
+        Core => [],
+        Relational or Avro or "ReactiveDB.Http" or "ReactiveDB.Excel" or "ReactiveDB.Orc" or "ReactiveDB.DeltaLake" => [Core],
         "ReactiveDB.Sqlite" => [Core, Relational],
         "ReactiveDB.PostgreSql" or "ReactiveDB.MySql" or "ReactiveDB.SqlServer" => [Relational],
         "ReactiveDB.Iceberg" => [Core, Avro, "ReactiveDB.Orc"],
-        "ReactiveDB.DeltaLake" => [Core],
         _ => throw new InvalidDataException($"Unclassified release package '{id}'."),
     };
 

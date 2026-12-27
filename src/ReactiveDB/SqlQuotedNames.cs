@@ -25,6 +25,9 @@ internal static class SqlQuotedNames
     /// <summary>The number of digits that follow each marker.</summary>
     private const int Digits = 4;
 
+    /// <summary>Shared conversion for column names, path components and catalog keys.</summary>
+    private static readonly Converter<string, string> DecodeWord = Decode;
+
     /// <summary>Words that the grammar reads as syntax where a name can stand.</summary>
     private static readonly FrozenSet<string> Reserved = FrozenSet.ToFrozenSet(
         [
@@ -42,6 +45,9 @@ internal static class SqlQuotedNames
 
     /// <summary>Types whose quoted field names stay part of the type text.</summary>
     private static readonly FrozenSet<string> Composites = FrozenSet.ToFrozenSet(["ROW", "STRUCT", "UNION"], StringComparer.Ordinal);
+
+    /// <summary>Marks results whose rows already carry their written names. Always empty.</summary>
+    private static readonly Dictionary<string, int> Written = [];
 
     /// <summary>Lowers each quoted name in a comment-free statement.</summary>
     /// <param name="sql">The statement or fragment.</param>
@@ -138,19 +144,19 @@ internal static class SqlQuotedNames
     /// <summary>Reads each written name.</summary>
     /// <param name="words">The words.</param>
     /// <returns>The same array when no word is encoded, otherwise the written names.</returns>
-    internal static string[] Decode(string[] words) => Array.Exists(words, HasEncoded) ? Array.ConvertAll(words, Decode) : words;
+    internal static string[] Decode(string[] words) => Array.Exists(words, HasEncoded) ? Array.ConvertAll(words, DecodeWord) : words;
 
     /// <summary>Reads the written names from a dotted path of words.</summary>
     /// <param name="path">The words, separated by dots.</param>
     /// <returns>The written names, separated by dots.</returns>
     internal static string DecodePath(string path) =>
-        path.Contains(Prefix, StringComparison.Ordinal) ? string.Join('.', Array.ConvertAll(path.Split('.'), Decode)) : path;
+        path.Contains(Prefix, StringComparison.Ordinal) ? string.Join('.', Decode(path.Split('.'))) : path;
 
     /// <summary>Reads the written names from a catalog key and keeps its schema separator.</summary>
     /// <param name="key">The catalog key.</param>
     /// <returns>The key with written names.</returns>
     internal static string DecodeKey(string key) =>
-        key.Contains(Prefix, StringComparison.Ordinal) ? string.Join(SqlSchemaNames.Separator, Array.ConvertAll(key.Split(SqlSchemaNames.Separator), Decode)) : key;
+        key.Contains(Prefix, StringComparison.Ordinal) ? string.Join(SqlSchemaNames.Separator, Decode(key.Split(SqlSchemaNames.Separator))) : key;
 
     /// <summary>Determines whether a word is an encoded name.</summary>
     /// <param name="word">The word.</param>
@@ -259,6 +265,11 @@ internal static class SqlQuotedNames
     /// <exception cref="FormatException">Two columns have the same written name.</exception>
     internal static Row Present(Row row, ref Dictionary<string, int>? ordinals)
     {
+        if (ordinals is null && IsWritten(row))
+        {
+            ordinals = Written;
+        }
+
         if (ordinals is null)
         {
             var encoded = false;
@@ -308,6 +319,33 @@ internal static class SqlQuotedNames
         }
 
         return false;
+    }
+
+    /// <summary>Checks a projected row for encoded labels. Its shared positions already prove that the labels are distinct.</summary>
+    /// <param name="row">The row.</param>
+    /// <returns>Whether the row can be returned unchanged, or false when its labels need a complete check.</returns>
+    private static bool IsWritten(Row row)
+    {
+        var labels = row switch
+        {
+            SqlNarrowRow narrow => narrow.Ordinals,
+            SqlOutputRow output => output.Ordinals,
+            _ => null,
+        };
+        if (labels is null)
+        {
+            return false;
+        }
+
+        foreach (var label in labels)
+        {
+            if (HasEncoded(label.Key))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Checks whether a character stays readable in an encoded name.</summary>

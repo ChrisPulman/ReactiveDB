@@ -12,6 +12,9 @@ public sealed class SqlRecursionSpillTests
     /// <summary>Working memory shared by all recursive members.</summary>
     private const int Budget = 65_536;
 
+    /// <summary>Setting named by replay memory errors.</summary>
+    private const string MemorySetting = "query_memory_bytes";
+
     /// <summary>Physical plan field reported when binding recursion.</summary>
     private const string ExecutionField = "recursion_execution";
 
@@ -221,8 +224,37 @@ public sealed class SqlRecursionSpillTests
             await Assert.That(account.TryReserve(blocked)).IsTrue();
             await using var reader = buffer.GetAsyncEnumerator();
             var error = await Assert.That(async () => await reader.MoveNextAsync()).Throws<InvalidOperationException>();
-            await Assert.That(error!.Message).Contains("query_memory_bytes");
+            await Assert.That(error!.Message).Contains(MemorySetting);
             account.Release(blocked);
+        }
+
+        await Released(account);
+    }
+
+    /// <summary>A resident prefix can exceed the packed block limit when a later row forces promotion.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task WideResidentPrefixReportsMemoryLimitOnPromotion()
+    {
+        const int memory = 32 * 1024 * 1024;
+        const int block = 65_536;
+        using var account = new SqlQueryResources(memory, long.MaxValue);
+        using (var buffer = new SqlRecursiveSpillBuffer(account, ["v"]))
+        {
+            var prefix = new Dictionary<string, object?> { ["v"] = new byte[block] };
+            buffer.Add(prefix, default);
+            using (var reader = buffer.Read(default).GetEnumerator())
+            {
+                await Assert.That(reader.MoveNext()).IsTrue();
+                await Assert.That(reader.Current).IsSameReferenceAs(prefix);
+                await Assert.That(reader.MoveNext()).IsFalse();
+            }
+
+            const int triggerWidth = 32_768;
+            var next = new Dictionary<string, object?> { ["v"] = new byte[triggerWidth] };
+            var error = await Assert.That(() => buffer.Add(next, default)).Throws<InvalidOperationException>();
+            await Assert.That(error!.Message).Contains(MemorySetting);
+            await Assert.That(buffer.Count).IsEqualTo(1);
         }
 
         await Released(account);
@@ -238,7 +270,7 @@ public sealed class SqlRecursionSpillTests
         const int oversizedWidth = 1_024;
         var row = new Dictionary<string, object?> { ["v"] = new string('x', oversizedWidth) };
         var error = await Assert.That(() => buffer.Add(row, default)).Throws<InvalidOperationException>();
-        await Assert.That(error!.Message).Contains("query_memory_bytes");
+        await Assert.That(error!.Message).Contains(MemorySetting);
         await Released(account);
     }
 
@@ -360,7 +392,7 @@ public sealed class SqlRecursionSpillTests
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments(0, 24L, "query_spill_bytes")]
-    [Arguments(Budget, long.MaxValue, "query_memory_bytes")]
+    [Arguments(Budget, long.MaxValue, MemorySetting)]
     public async Task ResourceFailuresReleaseOwnedRuns(int parentCharge, long diskBudget, string setting)
     {
         var database = new Database();

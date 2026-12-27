@@ -170,17 +170,32 @@ internal sealed record SqlNamedType(string Name, Guid Id, string Definition, str
         /// <summary>Outer statement binding.</summary>
         private readonly Binding? _previous;
 
+        /// <summary>Whether this scope changed the binding.</summary>
+        private readonly bool _entered;
+
         /// <summary>Initializes a new instance of the <see cref="Scope"/> struct.</summary>
         /// <param name="definitions">Visible catalog.</param>
         /// <param name="dependencies">Optional references to collect.</param>
         internal Scope(SqlDefinitions definitions, HashSet<string>? dependencies)
         {
             _previous = Current.Value;
+            if (_previous is null && definitions.Types.IsEmpty)
+            {
+                return;
+            }
+
+            _entered = true;
             Current.Value = definitions.Types.IsEmpty ? null : new(definitions, dependencies);
         }
 
         /// <inheritdoc/>
-        public void Dispose() => Current.Value = _previous;
+        public void Dispose()
+        {
+            if (_entered)
+            {
+                Current.Value = _previous;
+            }
+        }
     }
 
     /// <summary>Catalog captured during binding.</summary>

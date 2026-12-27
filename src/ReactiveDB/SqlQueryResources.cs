@@ -322,7 +322,7 @@ internal sealed class SqlQueryResources : IDisposable
         {
             try
             {
-                Directory.Delete(SpillDirectory, recursive: false);
+                FileReplacement.DeleteEmptyDirectory(SpillDirectory);
                 _directoryCreated = false;
             }
             catch (Exception error)

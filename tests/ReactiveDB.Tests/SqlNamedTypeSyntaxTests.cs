@@ -26,6 +26,52 @@ public sealed class SqlNamedTypeSyntaxTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task Accepts(string setup) => ReadsAsync(setup, "SELECT 1", "1");
 
+    /// <summary>A scope hides the outer types, and a scope without types changes nothing.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ScopesRestoreTheOuterCatalog()
+    {
+        var database = new Database();
+        await SetupAsync(database, "CREATE TYPE n AS INTEGER");
+        using (SqlNamedType.Enter(SqlDefinitions.Empty))
+        {
+            await Assert.That(SqlNamedType.Active).IsFalse();
+        }
+
+        using (SqlNamedType.Enter(database.Current.Definitions))
+        {
+            await Assert.That(SqlNamedType.Active).IsTrue();
+            using (SqlNamedType.Enter(SqlDefinitions.Empty))
+            {
+                await Assert.That(SqlNamedType.Active).IsFalse();
+                var other = new Database();
+                await SetupAsync(other, "CREATE TABLE t (a INTEGER)");
+                await Assert.That(async () => await other.ExecuteSqlAsync("CREATE TABLE u (a n)", CancellationToken.None)).Throws<FormatException>();
+            }
+
+            // A catalog without types must not see the types of the caller.
+            var inner = new Database();
+            await Assert.That(async () => await inner.ExecuteSqlAsync("CREATE TABLE u (a n)", CancellationToken.None)).Throws<FormatException>();
+            await SetupAsync(inner, "CREATE TABLE u (a INTEGER)");
+            await Assert.That(SqlNamedType.Active).IsTrue();
+        }
+
+        await Assert.That(SqlNamedType.Active).IsFalse();
+    }
+
+    /// <summary>Only a type statement has a type match.</summary>
+    /// <param name="sql">Statement.</param>
+    /// <param name="expected">Whether the statement defines or drops a type.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(" create type n AS INTEGER ", true)]
+    [Arguments("\nDROP TYPE n", true)]
+    [Arguments("CREATE TABLE n (a INTEGER)", false)]
+    [Arguments("DROP TABLE n", false)]
+    [Arguments("SELECT 1", false)]
+    [Arguments("", false)]
+    public async Task MatchesTypeStatements(string sql, bool expected) => await Assert.That(SqlTypeStatement.Match(sql) is not null).IsEqualTo(expected);
+
     /// <summary>Invalid definitions and names fail with stable error types.</summary>
     /// <param name="setup">Existing catalog.</param>
     /// <param name="sql">Rejected statement.</param>

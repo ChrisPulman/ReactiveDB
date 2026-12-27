@@ -156,11 +156,10 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     /// <param name="cancellationToken">Cancellation before publication.</param>
     /// <returns>Affected row count.</returns>
     /// <exception cref="FormatException">Statement and result type disagree.</exception>
-    internal async ValueTask<long> ExecuteStatementAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
-    {
-        using var types = SqlNamedType.Enter(_definitions);
-        return await ExecuteBoundStatementAsync(sql, output, cancellationToken).ConfigureAwait(false);
-    }
+    internal ValueTask<long> ExecuteStatementAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken) =>
+        _definitions.Types.IsEmpty && !SqlNamedType.Active
+            ? ExecuteBoundStatementAsync(sql, output, cancellationToken)
+            : ExecuteTypedStatementAsync(sql, output, cancellationToken);
 
     /// <summary>Dispatches a table, view or index operation.</summary>
     /// <param name="command">Parsed statement.</param>
@@ -306,6 +305,17 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     /// <inheritdoc/>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     bool ISqlCatalogKeys.Contains(string key) => Contains(key);
+
+    /// <summary>Keeps the named types of the catalog visible until the statement completes.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <param name="output">Returning rows.</param>
+    /// <param name="cancellationToken">Cancellation before publication.</param>
+    /// <returns>Affected row count.</returns>
+    private async ValueTask<long> ExecuteTypedStatementAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
+    {
+        using var types = SqlNamedType.Enter(_definitions);
+        return await ExecuteBoundStatementAsync(sql, output, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <summary>Dispatches a statement under the captured catalog.</summary>
     /// <param name="sql">Statement text.</param>

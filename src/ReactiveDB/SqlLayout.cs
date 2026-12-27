@@ -14,14 +14,12 @@ internal sealed class SqlLayout
     /// <summary>Beginning of an inline or table-level check.</summary>
     private static readonly Regex Check = new(
         @"\A\s*CHECK\s*\(",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Table-level key declaration.</summary>
     private static readonly Regex KeyClause = new(
         @"\A(?:CONSTRAINT\s+(?<identifier>\w+)\s+)?(?:PRIMARY\s+KEY|(?<unique>UNIQUE))\s*\(\s*(?<names>\w+(?:\s*,\s*\w+)*)\s*\)\z",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Resolved checks evaluated against converted values.</summary>
     private readonly Func<SqlRecord, bool?>[] _checks;

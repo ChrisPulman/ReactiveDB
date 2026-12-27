@@ -47,6 +47,48 @@ public sealed class SqlMutationAliasTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task Sources(string sql, string expected) => ReadsAsync(Setup, sql, expected);
 
+    /// <summary>An insertion separates its target, its alias and its input.</summary>
+    /// <param name="sql">Statement.</param>
+    /// <param name="returning">Whether changed rows are projected.</param>
+    /// <param name="alias">Expected alias, or empty text.</param>
+    /// <param name="input">Expected input.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("INSERT INTO t VALUES (1)", false, "", "VALUES (1)")]
+    [Arguments("insert or ignore into t values (1)", false, "", "values (1)")]
+    [Arguments("INSERT INTO t (a) VALUES (1) RETURNING a", true, "", "VALUES (1)")]
+    [Arguments("INSERT INTO t x VALUES (1)", false, "x", "VALUES (1)")]
+    [Arguments("INSERT INTO t as x VALUES (1) RETURNING a", true, "x", "VALUES (1)")]
+    [Arguments("INSERT OR REPLACE INTO t x VALUES (1) RETURNING a", true, "x", "VALUES (1)")]
+    [Arguments("INSERT INTO é VALUES (1)", false, "", "VALUES (1)")]
+    [Arguments("INSERT INTO é x VALUES (1)", false, "x", "VALUES (1)")]
+    [Arguments("INSERT INTO t é VALUES (1)", false, "é", "VALUES (1)")]
+    [Arguments("INSERT INTO t valuesé VALUES (1)", false, "valuesé", "VALUES (1)")]
+    [Arguments("INSERT INTO t x", false, "", "AS x")]
+    [Arguments("INSERT INTO t x RETURNING a", true, "", "AS x")]
+    public async Task InsertionParts(string sql, bool returning, string alias, string input)
+    {
+        var match = SqlCommand.Parse(sql, returning);
+        await Assert.That(match.Groups[nameof(alias)].Value).IsEqualTo(alias);
+        await Assert.That(match.Groups[nameof(input)].Value).IsEqualTo(input);
+    }
+
+    /// <summary>Text that is not an insertion fails with the statement error.</summary>
+    /// <param name="sql">Statement.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("INSERT")]
+    [Arguments("INSERT INTO")]
+    [Arguments("INSERT INTO t")]
+    [Arguments("INSERT t VALUES (1)")]
+    [Arguments("INSERT OR REPLACE t VALUES (1)")]
+    [Arguments("INSERTS INTO t VALUES (1)")]
+    public async Task InsertionErrors(string sql)
+    {
+        await Assert.That(() => SqlCommand.Parse(sql, returning: false)).Throws<FormatException>();
+        await Assert.That(() => SqlCommand.Parse(sql, returning: true)).Throws<FormatException>();
+    }
+
     /// <summary>A malformed alias or a misspelled clause changes no row.</summary>
     /// <param name="sql">Statement.</param>
     /// <returns>Test completion.</returns>

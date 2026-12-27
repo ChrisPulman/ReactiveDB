@@ -10,6 +10,9 @@ public sealed class SqlQuotedNamesTests
     /// <summary>An encoded name with one space.</summary>
     private const string Spaced = "_\u02BAa\u02BA0020b";
 
+    /// <summary>Second value of a projected row.</summary>
+    private const string Second = "second";
+
     /// <summary>Each name returns unchanged and its word has only word characters.</summary>
     /// <param name="name">Written name.</param>
     /// <param name="plain">Whether the name is its own word.</param>
@@ -57,8 +60,10 @@ public sealed class SqlQuotedNamesTests
     {
         var key = $"s{SqlSchemaNames.Separator}{Spaced}";
         await Assert.That(SqlQuotedNames.DecodePath($"t.{Spaced}")).IsEqualTo("t.a b");
+        await Assert.That(SqlQuotedNames.DecodePath($"{Spaced}.t")).IsEqualTo("a b.t");
         await Assert.That(SqlQuotedNames.DecodePath("t.a")).IsEqualTo("t.a");
         await Assert.That(SqlQuotedNames.DecodeKey(key)).IsEqualTo($"s{SqlSchemaNames.Separator}a b");
+        await Assert.That(SqlQuotedNames.DecodeKey($"{Spaced}{SqlSchemaNames.Separator}t")).IsEqualTo($"a b{SqlSchemaNames.Separator}t");
         await Assert.That(SqlQuotedNames.DecodeKey("s")).IsEqualTo("s");
         await Assert.That(SqlQuotedNames.Restore($"SELECT 'x', {Spaced} FROM {key}")).IsEqualTo($"SELECT 'x', \"a b\" FROM {key}");
         await Assert.That(SqlQuotedNames.Restore($"SELECT 1 FROM {key}", schemas: true)).IsEqualTo("SELECT 1 FROM s.\"a b\"");
@@ -81,6 +86,7 @@ public sealed class SqlQuotedNamesTests
     [Arguments("SELECT \"a b\" FROM t", $"SELECT {Spaced} FROM t")]
     [Arguments("SELECT '\"a\"'", "SELECT '\"a\"'")]
     [Arguments("SELECT {\"a\": 1}", "SELECT {\"a\": 1}")]
+    [Arguments("SELECT {\"a\":", "SELECT {\"a\":")]
     [Arguments("SELECT \"a\"::INTEGER", "SELECT a::INTEGER")]
     [Arguments("SELECT \"a\" COLLATE \"NOCASE\"", "SELECT a COLLATE \"NOCASE\"")]
     [Arguments("CREATE TABLE t (\"s\" STRUCT(\"a b\" INTEGER))", "CREATE TABLE t (s STRUCT(\"a b\" INTEGER))")]
@@ -128,6 +134,27 @@ public sealed class SqlQuotedNamesTests
         await Assert.That(static () => SqlQuotedNames.Name<int, int>(null!, Spaced, joined: false)).Throws<ArgumentNullException>();
     }
 
+    /// <summary>Join inputs are renamed only when a label is not an ordinary word, and equal names are rejected.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task NamesJoinInputs()
+    {
+        IReadOnlyDictionary<string, object?>[] rows = [new Dictionary<string, object?> { ["a b"] = Second, ["c"] = null }];
+        var input = new SqlResult(["a b", "c"], rows.ToAsyncEnumerable());
+        for (var pass = 0; pass <= 1; pass++)
+        {
+            var named = SqlQuotedNames.Name(input, Spaced, CancellationToken.None);
+            await Assert.That(string.Join(',', named.Names)).IsEqualTo($"{Spaced},c");
+            await Assert.That((await named.Rows.SingleAsync())[Spaced]).IsEqualTo(Second);
+        }
+
+        await Assert.That(ReferenceEquals(SqlQuotedNames.Name(input, "a", CancellationToken.None).Names, input.Names)).IsTrue();
+        var plain = new SqlResult([Spaced, "c"], rows.ToAsyncEnumerable());
+        await Assert.That(ReferenceEquals(SqlQuotedNames.Name(plain, Spaced, CancellationToken.None).Names, plain.Names)).IsTrue();
+        var twice = SqlQuotedNames.Name(new(["a b", "A B"], rows.ToAsyncEnumerable()), Spaced, CancellationToken.None);
+        await Assert.That(async () => await twice.Rows.SingleAsync()).Throws<ArgumentException>();
+    }
+
     /// <summary>Rows without encoded names are not copied, and equal written names are rejected.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -144,5 +171,30 @@ public sealed class SqlQuotedNamesTests
         labels = null;
         var twice = new Dictionary<string, object?> { [Spaced] = 1, ["a b"] = 1 };
         await Assert.That(() => SqlQuotedNames.Present(twice, ref labels)).Throws<FormatException>();
+    }
+
+    /// <summary>Projected rows show written names, and rows without encoded names are returned unchanged.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task PresentsProjectedRows()
+    {
+        var plain = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["a"] = 0, ["b"] = 1 };
+        var encoded = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["a"] = 0, [Spaced] = 1 };
+        var twice = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["a b"] = 0, [Spaced] = 1 };
+        foreach (var create in new Func<Dictionary<string, int>, IReadOnlyDictionary<string, object?>>[]
+        {
+            static names => new SqlNarrowRow(names, null, Second),
+            static names => new SqlOutputRow(names, [null, Second]),
+        })
+        {
+            Dictionary<string, int>? labels = null;
+            var row = create(plain);
+            await Assert.That(SqlQuotedNames.Present(row, ref labels)).IsSameReferenceAs(row);
+            await Assert.That(SqlQuotedNames.Present(row, ref labels)).IsSameReferenceAs(row);
+            labels = null;
+            await Assert.That(SqlQuotedNames.Present(create(encoded), ref labels)["a b"]).IsEqualTo(Second);
+            labels = null;
+            await Assert.That(() => SqlQuotedNames.Present(create(twice), ref labels)).Throws<FormatException>();
+        }
     }
 }

@@ -13,7 +13,7 @@ internal static class SqlMapType
     private const int PairWidth = 2;
 
     /// <summary>Recognizes a named map declaration.</summary>
-    private static readonly Regex Prefix = new(@"\A\w+\s+(?<type>MAP)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking, TimeSpan.FromSeconds(1));
+    private static readonly Regex Prefix = new(@"\A\w+\s+(?<type>MAP)\s*\(", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Resolves a composite declaration.</summary>
     /// <param name="text">Declaration.</param>

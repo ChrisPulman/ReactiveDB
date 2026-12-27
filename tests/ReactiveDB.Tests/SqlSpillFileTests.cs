@@ -54,6 +54,8 @@ public sealed class SqlSpillFileTests
         await Assert.That(File.Exists(path)).IsFalse();
         await Assert.That(resources.SpillReservedBytes).IsEqualTo(0L);
         await Assert.That(resources.OwnedSpillFileCount).IsEqualTo(0);
+        await Assert.That(Directory.Exists(resources.SpillDirectory)).IsFalse();
+        await Assert.That(resources.CleanupFailures).IsEmpty();
     }
 
     /// <summary>Disk reservations reject a write before any bytes reach the file.</summary>
@@ -86,6 +88,8 @@ public sealed class SqlSpillFileTests
         await Assert.That(resources.OwnedSpillFileCount).IsEqualTo(0);
         await Assert.That(resources.SpillReservedBytes).IsEqualTo(0L);
         await Assert.That(() => file.ReadBlock()).Throws<ObjectDisposedException>();
+        await Assert.That(Directory.Exists(resources.SpillDirectory)).IsFalse();
+        await Assert.That(resources.CleanupFailures).IsEmpty();
     }
 
     /// <summary>Corrupt headers, checksums, lengths and truncated blocks fail before exposure.</summary>

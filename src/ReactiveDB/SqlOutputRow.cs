@@ -21,6 +21,9 @@ internal sealed class SqlOutputRow(Dictionary<string, int> ordinals, object?[] v
     /// <inheritdoc/>
     public IEnumerable<object?> Values => SqlUnavailableValue.RevealAll(values);
 
+    /// <summary>Gets the column positions, shared across the result set.</summary>
+    internal Dictionary<string, int> Ordinals => ordinals;
+
     /// <inheritdoc/>
     public object? this[string key] => SqlUnavailableValue.Reveal(values[ordinals[key]]);
 

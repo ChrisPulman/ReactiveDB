@@ -166,11 +166,11 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
     /// <param name="replay">Optional shared producer.</param>
     /// <param name="cancellationToken">Reader cancellation.</param>
     /// <returns>Selected keyed results.</returns>
-    private static async IAsyncEnumerable<Row> FinalSpillRows(
+    private static async IAsyncEnumerator<Row> FinalSpillRows(
         ISqlRecursiveState[] states,
         int index,
         SqlRecursiveReplay? replay,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        CancellationToken cancellationToken)
     {
         for (var i = 0; i < states.Length; i++)
         {
@@ -269,9 +269,10 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
             }
             while (active);
 
-            await foreach (var row in FinalSpillRows(states, index, replay, cancellationToken).ConfigureAwait(false))
+            await using var final = FinalSpillRows(states, index, replay, cancellationToken);
+            while (await final.MoveNextAsync().ConfigureAwait(false))
             {
-                yield return row;
+                yield return final.Current;
             }
         }
         finally

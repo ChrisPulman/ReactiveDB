@@ -10,30 +10,28 @@ namespace ReactiveDB;
 /// <summary>Converts SQL column values and enforces nullability before publication.</summary>
 internal sealed class SqlColumn
 {
+    // These fixed declaration patterns use the linear matcher. A wall-clock deadline can expire
+    // while a loader is descheduled during import or checkpoint recovery.
     /// <summary>One identifier, a scalar or list type, and optional column constraints.</summary>
     private static readonly Regex Declaration = new(
         @"\A(?<name>\w+)\s+(?<type>(?i:(?:TIME|TIMESTAMP)\s+WITH\s+TIME\s+ZONE)|\w+(?:\.\w+)?)(?:\s*\(\s*(?<width>\d+)(?:\s*,\s*(?<scale>\d+))?\s*\))?(?<lists>(?:\[\s*\d*\s*\])*)(?<rest>(?:\s+[\s\S]*)?)\z",
-        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Consumes a single constraint without splitting inside a quoted literal.</summary>
     private static readonly Regex Constraint = new(
         @"\A\s+(?:(?<key>PRIMARY\s+KEY)|(?<required>NOT\s+NULL)|(?<unique>UNIQUE)|DEFAULT\s+(?<literal>\[|NEXTVAL\s*\(\s*'(?<sequence>\w+)'\s*\)|"
         + SqlStringLiteral.Pattern + @"|[+-]?\d+(?:\.\d+)?|NULL|TRUE|FALSE))",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>Beginning of a virtual column constraint.</summary>
     private static readonly Regex Generation = new(
         @"\A\s+GENERATED\s+ALWAYS\s+AS\s*\(",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>Optional storage mode following the balanced expression.</summary>
     private static readonly Regex Storage = new(
         @"\A\s+(?:VIRTUAL|(?<stored>STORED))\b",
-        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking,
-        TimeSpan.FromSeconds(1));
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
     /// <summary>Bound converter for the declared type.</summary>
     private Func<object, object?> _convert;

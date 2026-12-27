@@ -13,22 +13,30 @@ when registering so it has the same SQL type for empty and populated inputs.
 SQL projection happens after the reader binds.
 
 ```csharp
-var database = new Database { FileTransferRoot = inputDirectory };
-var columns = new Dictionary<string, string> { ["id"] = "INTEGER" };
-var options = new FileQueryOptions(16 * 1024 * 1024)
-{
-    Readers = new Dictionary<string, SqlFileReader>
-    {
-        ["read_avro"] = AvroFile.CreateSqlReader(columns),
-    },
-};
+using ReactiveDB;
 
-await foreach (var row in database.QueryFilesSqlAsync(
-    "SELECT id FROM read_avro('imports/events.avro') WHERE id > 0",
-    options,
-    cancellationToken))
+public static class ManagedFiles
 {
-    Console.WriteLine(row["id"]);
+    public static async Task PrintEventsAsync(string inputDirectory, CancellationToken cancellationToken)
+    {
+        var database = new Database { FileTransferRoot = inputDirectory };
+        var columns = new Dictionary<string, string> { ["id"] = "INTEGER" };
+        var options = new FileQueryOptions(16 * 1024 * 1024)
+        {
+            Readers = new Dictionary<string, SqlFileReader>
+            {
+                ["read_avro"] = AvroFile.CreateSqlReader(columns),
+            },
+        };
+
+        await foreach (var row in database.QueryFilesSqlAsync(
+            "SELECT id FROM read_avro('imports/events.avro') WHERE id > 0",
+            options,
+            cancellationToken))
+        {
+            Console.WriteLine(row["id"]);
+        }
+    }
 }
 ```
 
@@ -98,18 +106,24 @@ Reference `ReactiveDB.Http` and configure a host-owned `HttpSqlFileAccess` on
 the host can also provide `FileQueryOptions.RemoteFiles`.
 
 ```csharp
-using var access = new HttpSqlFileAccess(
-    (method, uri) => uri.Scheme == "https" && uri.IdnHost == "files.example.net"
-        && uri.IsDefaultPort && uri.AbsolutePath.StartsWith("/exports/", StringComparison.Ordinal)
-        && (method == HttpMethod.Get || method == HttpMethod.Put),
-    maxBytes: 64L * 1024 * 1024,
-    manifest: data => new Uri(data.GetLeftPart(UriPartial.Path) + ".commit"));
+using ReactiveDB;
 
-var database = new Database
+public static class RemoteFiles
 {
-    FileTransferRoot = stagingDirectory,
-    RemoteFiles = access,
-};
+    public static HttpSqlFileAccess CreateAccess() => new(
+        (method, uri) => uri.Scheme == "https" && uri.IdnHost == "files.example.net"
+            && uri.IsDefaultPort && uri.AbsolutePath.StartsWith("/exports/", StringComparison.Ordinal)
+            && (method == HttpMethod.Get || method == HttpMethod.Put),
+        maxBytes: 64L * 1024 * 1024,
+        manifest: data => new Uri(data.GetLeftPart(UriPartial.Path) + ".commit"));
+
+    // The caller owns the access object and disposes it after the last statement.
+    public static Database Open(HttpSqlFileAccess access, string stagingDirectory) => new()
+    {
+        FileTransferRoot = stagingDirectory,
+        RemoteFiles = access,
+    };
+}
 ```
 
 ```sql
@@ -155,14 +169,25 @@ as one of the provider adapters described in [Live Databases](LiveDatabases.md).
 For example, register a table backed by an existing live SQLite connection.
 
 ```csharp
-var items = RelationalSqlTable.Create(
-    [new ApplicationTableColumn("id", typeof(int))],
-    (scan, token) => SqliteLive.ScanAsync(remoteConnection, "items", "main", scan, token));
+using ReactiveDB;
 
-await connection.RegisterLiveDatabaseAsync(
-    "source",
-    new SqlLiveDatabase([new("items", items)]),
-    cancellationToken);
+public static class LiveAttachment
+{
+    public static async Task RegisterAsync(
+        DatabaseConnection connection,
+        RelationalDatabase remoteConnection,
+        CancellationToken cancellationToken)
+    {
+        var items = RelationalSqlTable.Create(
+            [new ApplicationTableColumn("id", typeof(int))],
+            (scan, token) => SqliteLive.ScanAsync(remoteConnection, "items", "main", scan, token));
+
+        await connection.RegisterLiveDatabaseAsync(
+            "source",
+            new SqlLiveDatabase([new("items", items)]),
+            cancellationToken);
+    }
+}
 ```
 
 ```sql
