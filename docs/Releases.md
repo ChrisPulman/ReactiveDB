@@ -21,8 +21,9 @@ echo '{"verifyOnly":true,"bump":"patch","channel":"rc","sourceRef":"b746f7484bd3
 
 Record the run URL and confirm all of the following in that same run.
 
-- The run succeeded, and the `version` job summary records the expected source SHA and calculated version. The `build` matrix, `sign`, `verify-signatures`, and both `verify-installed-package` jobs (`net10.0` and `net11.0`) succeeded.
+- The run succeeded, and the `version` job summary records the expected source SHA and calculated version. The `build` matrix, all six `Application` jobs, `sign`, the three `Verify application` jobs, `verify-signatures`, and both `verify-installed-package` jobs (`net10.0` and `net11.0`) succeeded.
 - The `signed-nuget` Actions artifact contains all 11 `.nupkg` and 11 `.snupkg` files at the calculated version. Record all 22 SHA-256 checksums from the `verify-signatures` summary. The install summaries record the core package hash and restored dependency inventory. Each installed archive is compared with its signed input.
+- The `signed-ui` artifact contains the eight application files that [Desktop application](#desktop-application) lists, and the six `ui-symbols-<rid>` artifacts exist.
 - Both `publish-nuget` and `create-release` are **skipped** after the successful prerequisite jobs. The rehearsal does not publish to NuGet, create a GitHub release or tag, or reserve the version. Skipped publishing jobs on a failed or cancelled run do not count as a successful rehearsal.
 
 For an intentional publication, dispatch again with **verifyOnly** unchecked (`false`) and set **sourceRef** to the rehearsal's full SHA to build the same source. The version is calculated again from current tags. Review the new run's checksums because it signs new packages.
@@ -31,12 +32,74 @@ The release runs the Windows, Linux and macOS checks for both target frameworks 
 
 For each target framework, an isolated consumer restores all 11 signed packages into an empty package cache, verifies their hashes, publishes with Native AOT and runs the smoke checks. The run records the restored dependency inventory.
 
+## Desktop application
+
+Every run also builds ReactiveDB.UI with Native AOT from the same source commit and with the same version. A release has these files:
+
+| File | Content |
+| --- | --- |
+| `ReactiveDB.UI-<version>-win-x64.zip`, `-win-arm64.zip` | Folder `ReactiveDB/` |
+| `ReactiveDB.UI-<version>-linux-x64.tar.gz`, `-linux-arm64.tar.gz` | Folder `ReactiveDB/` with executable permissions |
+| `ReactiveDB.UI-<version>-osx-x64.tar.gz`, `-osx-arm64.tar.gz` | Folder `ReactiveDB.app/` with executable permissions |
+| `ReactiveDB.UI-<version>-manifest.json` | Name, size and SHA-256 of each archive |
+| `ReactiveDB.UI-<version>-manifest.json.p7s` | Detached signature over the exact bytes of the manifest |
+
+The jobs work in this order:
+
+1. `build-ui` compiles each package on a runner of its own system and processor, lays it out with `PackageUi.cs`, creates the archive and starts the application from it for 20 seconds. It has no secrets.
+2. `sign` signs every `.exe` and `.dll` of the Windows packages that has no signature. A file with a signature of its publisher stays as it is. The job then writes the final archives, the manifest and its signature. All of this uses one Certum sign-in. It starts 65 seconds after the packages were signed, because Certum accepts a one-time code only once.
+3. `verify-ui` compares the signed files with the unsigned archives of `build-ui` on Windows, Linux and macOS, checks the manifest and its signature, and starts the released application once more. Windows checks the Authenticode signature, the timestamp of every program and library, the pinned certificate of those that the release signed, and the version and commit of the application. Linux repeats the check of the manifest signature with OpenSSL.
+4. `publish-nuget` and `create-release` wait for `verify-ui`. The release stays a draft until all files are attached: first the packages and archives, then the manifest and last its signature. If the job fails, run it again. It replaces the draft and never changes a published release.
+
+The updater asks for `releases/latest`, which GitHub answers only with stable releases. Users do not get prereleases as updates.
+
+### Manifest signature
+
+The signature is CMS `SignedData` in DER, without the content, with SHA-256, the Certum certificate, its intermediate certificate and an RFC 3161 timestamp in the attribute `1.2.840.113549.1.9.16.2.14`. The root certificate is not included, as usual. Check a download with OpenSSL and the root list of the .NET SDK:
+
+```sh
+openssl cms -verify -binary -inform DER -in ReactiveDB.UI-1.0.0-manifest.json.p7s \
+  -content ReactiveDB.UI-1.0.0-manifest.json -purpose any -signer signer.pem -out /dev/null \
+  -CAfile "$(dirname "$(readlink -f "$(which dotnet)")")/sdk/$(dotnet --version)/trustedroots/codesignctl.pem"
+openssl x509 -in signer.pem -noout -fingerprint -sha256
+```
+
+The fingerprint must be the one in `BuildDeploy.yml`. When the certificate is replaced, installed applications must already accept the new fingerprint, or they reject the next update.
+
+### Kept files
+
+`signed-ui` and `ui-symbols-<rid>` stay available for 90 days, also after a verification-only run. GitHub does not allow a longer time for public repositories. Released files stay with the release. Debug symbols are not released, so download those of a release before the 90 days end if you want to analyze crashes later.
+
+### Oldest supported systems
+
+| System | Minimum | Reason |
+| --- | --- | --- |
+| Linux | glibc 2.28, for example RHEL 8, Debian 10 or Ubuntu 20.04 | The packages are compiled in an AlmaLinux 8 container, and the build fails when a file needs a newer C library. Alpine Linux is not supported. |
+| macOS | 14 | Default of Native AOT in .NET 11 |
+
+### macOS signing
+
+The bundle has only an ad-hoc signature, which Apple silicon requires to run a program. Gatekeeper blocks a copy that was downloaded with a browser until the user allows it in the system settings.
+
+A signature by Apple needs membership in the Apple Developer Program, a **Developer ID Application** certificate and these secrets in the **release** environment:
+
+- `APPLE_CERTIFICATE_P12` and `APPLE_CERTIFICATE_PASSWORD`: the exported certificate with its key, in Base64, and its password
+- `APPLE_API_KEY_P8`, `APPLE_API_KEY_ID` and `APPLE_API_ISSUER_ID`: an App Store Connect API key for the notary service
+
+Add it as a separate job on macOS between `build-ui` and `sign`, because the manifest covers the final archive. For each of the two bundles, the job must:
+
+1. Import the certificate into a temporary keychain.
+2. Sign the libraries and then the bundle with `codesign --force --options runtime --timestamp --sign "Developer ID Application: …"`.
+3. Send a ZIP archive made with `ditto -c -k --keepParent` to `xcrun notarytool submit --wait`.
+4. Attach the ticket with `xcrun stapler staple` and check the result with `spctl --assess --type execute`.
+5. Create the archive again with `ArchiveUi.cs`, replace the unsigned one for `sign` and `verify-ui`, and delete the keychain.
+
 ## Release configuration
 
 - The **release** environment controls signing and NuGet publication. Restrict access to trusted release operators.
-- Signing uses `CERTUM_USER_ID` and `CERTUM_OTP_URI`. The public SHA-256 certificate fingerprint in `BuildDeploy.yml` matches AppLocalisation. Update it when rotating the certificate.
+- Signing the packages and the application uses `CERTUM_USER_ID` and `CERTUM_OTP_URI`. Only the `sign` job reads them. The public SHA-256 certificate fingerprint in `BuildDeploy.yml` matches AppLocalisation. Update it when rotating the certificate.
 - NuGet trusted publishing uses `NUGET_USER` and GitHub OIDC. The NuGet.org policy must match owner `ChrisPulman`, repository `ReactiveDB`, workflow `BuildDeploy.yml` and environment `release`. Ensure the trusted publisher and account have publishing permissions for every one of the 11 package IDs before dispatch.
-- The workflow publishes dependencies before dependent packages and publishes their symbols. After all uploads succeed, it creates the GitHub release at the tested SHA and attaches all 22 files. Publication can fail partway through the set. Check every package and symbol upload on NuGet before deciding how to recover. A published version cannot be overwritten.
+- The workflow publishes dependencies before dependent packages and publishes their symbols. After all uploads succeed, it creates a draft of the GitHub release for the tested SHA, attaches the packages, the symbols and the application files, and then publishes it. Publication can fail partway through the set. Check every package and symbol upload on NuGet before deciding how to recover. A published version cannot be overwritten.
 
 ## Running release checks locally
 
@@ -46,6 +109,8 @@ Use the .NET 11 SDK from the repository root. These checks run independently of 
 - `scripts/ReleasePackages.cs` defines the package catalog. `ReleaseVersion.cs` checks the selected solution against that catalog before the build starts. Each library must appear exactly once under `src/<package ID>/<package ID>.csproj`. `ReleasePackagesTests` checks solution membership, exact package IDs and publication order and rejects missing, unexpected, empty and mixed-version artifacts. Run `dotnet run --file scripts/VerifyOptionalPackages.cs` to compare the catalog with source projects.
 - Run `dotnet run --file scripts/VerifyReleaseOutputs.cs -- <directory> <version> <source-sha>` to validate the full release set before signing.
 - On Windows with the x64 Windows SDK SignTool installed, place all signed packages and matching symbols in `packages/` and the unsigned build artifacts in `unsigned-packages/`. Set `VERSION` to the package version and `CERTUM_CERT_FINGERPRINT` to the public SHA-256 fingerprint in the workflow. Run `dotnet run --file scripts/VerifySignatures.cs`. A missing timestamp, unexpected signer, invalid signature, missing or mismatched symbols, incomplete package, or unexpected change from the unsigned artifacts fails verification.
+- `dotnet run --file scripts/TestUiRelease.cs` packs, signs and verifies a small application with test certificates and a local timestamp service. Changed, missing and unexpected files, a wrong certificate, a missing timestamp and a missing intermediate certificate must fail. It needs OpenSSL and no secrets. Pull requests that change the release tools run it in `UiRelease.yml`.
+- `dotnet run --file scripts/VerifyUiRelease.cs -- <version> <source-sha> <unsigned directory> <signed directory>` repeats the checks for downloaded `unsigned-ui-<rid>` and `signed-ui` artifacts. Put all six unsigned archives into one directory and set `CERTUM_CERT_FINGERPRINT`.
 - `dotnet run --file scripts/TestReleaseProvenance.cs` checks that fixture packages signed like SafeSign pass and modified metadata, files, symbols and images fail. It needs no certificate.
 
 The release workflow takes these checks from the workflow commit, even when the selected source commit predates the scripts.

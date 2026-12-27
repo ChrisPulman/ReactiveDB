@@ -142,7 +142,7 @@ await Console.Out.WriteLineAsync($"Created {destination}");
 
 await Console.Out.WriteLineAsync(isMac
     ? "The bundle is not signed with a developer certificate or notarised. Gatekeeper blocks downloaded copies until you sign and notarise it."
-    : "The files are not signed.");
+    : "This copy is not signed. The release workflow signs the Windows files and the manifest of all archives.");
 
 return 0;
 

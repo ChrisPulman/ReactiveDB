@@ -1,0 +1,41 @@
+name: Verify application release tools
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/BuildDeploy.yml
+      - .github/workflows/UiRelease.yml
+      - Directory.Build.props
+      - Directory.Packages.props
+      - apps/ReactiveDB.UI/Platform/MacBundle.cs
+      - branding/**
+      - scripts/*Ui*.cs
+      - scripts/DirectoryCleanup.cs
+      - scripts/PortablePdbIdentity.cs
+      - scripts/Release*.cs
+      - scripts/StartedProgram.cs
+
+permissions:
+  contents: read
+
+jobs:
+  # Uses certificates that the test creates. It needs no secrets and does not compile the application.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - name: Compile the release scripts without warnings
+        shell: bash
+        run: |
+          set -euo pipefail
+          for script in ArchiveUi PackageUi SignUiRelease StartUi VerifyUiRelease; do
+            dotnet build "scripts/$script.cs" -c Release -p:TreatWarningsAsErrors=true
+          done
+      - name: Pack, sign and verify a test release and reject damaged ones
+        run: dotnet run --file scripts/TestUiRelease.cs -c Release -p:TreatWarningsAsErrors=true

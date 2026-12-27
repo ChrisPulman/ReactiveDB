@@ -89,8 +89,108 @@ jobs:
       sourceSha: ${{ needs.version.outputs.sha }}
       releaseVersion: ${{ needs.version.outputs.version }}
 
+  build-ui:
+    name: Application (${{ matrix.rid }})
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - rid: win-x64
+            os: windows-latest
+          - rid: win-arm64
+            os: windows-11-vs2026-arm
+          # Native AOT needs at least the C library of its build system. AlmaLinux 8 has glibc 2.28, the oldest that Node.js 24 of the actions accepts.
+          - rid: linux-x64
+            os: ubuntu-latest
+            container: &old-linux almalinux:8@sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342
+          - rid: linux-arm64
+            os: ubuntu-26.04-arm
+            container: *old-linux
+          - rid: osx-x64
+            os: macos-26-intel
+          - rid: osx-arm64
+            os: macos-latest
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      RID: ${{ matrix.rid }}
+      VERSION: ${{ needs.version.outputs.version }}
+      MinVerVersionOverride: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Install the Linux compiler, the libraries of the application and a virtual display
+        if: matrix.container != ''
+        run: >-
+          dnf install -y git tar gzip findutils binutils clang zlib-devel libicu openssl-libs fontconfig
+          libX11 libXext libXcursor libXi libXrandr libICE libSM mesa-libGL mesa-libEGL xorg-x11-server-Xvfb xorg-x11-xauth
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: release-tools
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      # The SQL Server client reports trimming warnings that this repository cannot correct.
+      - name: Publish with Native AOT
+        run: dotnet publish apps/ReactiveDB.UI -c Release -f net11.0 -r "$RID" -o published
+      - name: Check the oldest supported C library
+        if: matrix.container != ''
+        run: |
+          set -euo pipefail
+          needed=$(find published -type f \( -name ReactiveDB.UI -o -name '*.so' \) -exec objdump -T {} + |
+            grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -n 1)
+          echo "The package needs ${needed:?No C library version found}."
+          test "$(printf '%s\n' GLIBC_2.28 "$needed" | sort -V | tail -n 1)" = GLIBC_2.28
+      # The layout, the bundle description and the icons belong to the application, so they come from the source commit.
+      - name: Lay out the package
+        run: dotnet run --file scripts/PackageUi.cs -- "$RID" layout "$VERSION" --published published
+      # Apple signing and notarisation are not built yet. docs/Releases.md describes the job that would replace this step's result
+      # before the sign job, because the signed manifest covers the final archive.
+      - name: Sign the macOS bundle without an identity, which Apple silicon requires
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          bundle=layout/ReactiveDB.app
+          find "$bundle/Contents/MacOS" -name '*.dylib' -exec codesign --force --timestamp=none --sign - {} +
+          codesign --force --timestamp=none --sign - "$bundle"
+          codesign --verify --deep --strict --verbose=2 "$bundle"
+      # Artifacts lose Unix permissions, so the archives are created here.
+      - name: Create the archive
+        run: dotnet run --file release-tools/scripts/ArchiveUi.cs -- "$RID" "$VERSION" layout archive
+      - name: Start the packaged application
+        run: |
+          set -euo pipefail
+          archives=(archive/*)
+          display=()
+          if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run --auto-servernum); fi
+          "${display[@]}" dotnet run --file release-tools/scripts/StartUi.cs -- "$RID" "${archives[0]}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-ui-${{ matrix.rid }}
+          path: archive/*
+          if-no-files-found: error
+          compression-level: 0
+      - name: Keep the debug symbols, which are not released
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-symbols-${{ matrix.rid }}
+          path: |
+            published/*.pdb
+            published/*.dbg
+            published/*.dSYM
+          if-no-files-found: error
+          retention-days: 90
+
   sign:
-    needs: [version, build]
+    needs: [version, build, build-ui]
     runs-on: ubuntu-latest
     environment: release
     steps:
@@ -151,6 +251,98 @@ jobs:
             packages/*.${{ needs.version.outputs.version }}.nupkg
             packages/*.${{ needs.version.outputs.version }}.snupkg
           if-no-files-found: error
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: release-tools
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: unsigned-ui-*
+          merge-multiple: true
+          path: unsigned-ui
+      # Compilers and analyzers run here, in a step that cannot read the secrets.
+      - name: Compile the application signer
+        run: dotnet build release-tools/scripts/SignUiRelease.cs
+      - name: Sign the Windows application files and the update manifest in one Certum session
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          CERTUM_USER_ID: ${{ secrets.CERTUM_USER_ID }}
+          CERTUM_OTP_URI: ${{ secrets.CERTUM_OTP_URI }}
+        run: |
+          : "${CERTUM_USER_ID:?Missing Certum user ID}" "${CERTUM_OTP_URI:?Missing Certum OTP URI}"
+          set -euo pipefail
+          # Certum accepts a one-time code once. Two periods of 30 seconds separate this sign-in from the previous one.
+          sleep 65
+          dotnet run --no-build --file release-tools/scripts/SignUiRelease.cs -- "$VERSION" unsigned-ui signed-ui
+      # Verification-only runs keep these files too. 90 days is the longest time that GitHub allows for a public repository.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: signed-ui
+          path: signed-ui/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+
+  verify-ui:
+    name: Verify application (${{ matrix.os }})
+    needs: [version, sign]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Only Windows can check the Authenticode signatures. Linux repeats the manifest check with OpenSSL.
+          - os: windows-latest
+            rid: win-x64
+          - os: ubuntu-latest
+            rid: linux-x64
+          - os: macos-latest
+            rid: osx-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: signed-ui
+          path: signed-ui
+      # Taken from the build jobs, not the sign job, so the signed output is compared with the original input.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: unsigned-ui-*
+          merge-multiple: true
+          path: unsigned-ui
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: release-tools
+      - name: Verify archives, manifest, signatures and unchanged contents
+        env:
+          SOURCE_SHA: ${{ needs.version.outputs.sha }}
+        run: dotnet run --file release-tools/scripts/VerifyUiRelease.cs -- "$VERSION" "$SOURCE_SHA" unsigned-ui signed-ui
+      - name: Install a virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libice6 libsm6 libfontconfig1
+      - name: Start the released application
+        env:
+          RID: ${{ matrix.rid }}
+        run: |
+          set -euo pipefail
+          archives=(signed-ui/ReactiveDB.UI-"$VERSION"-"$RID".*)
+          display=()
+          if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run --auto-servernum); fi
+          "${display[@]}" dotnet run --file release-tools/scripts/StartUi.cs -- "$RID" "${archives[0]}"
 
   verify-signatures:
     needs: [version, sign]
@@ -213,7 +405,7 @@ jobs:
 
   publish-nuget:
     if: ${{ !inputs.verifyOnly }}
-    needs: [version, verify-signatures, verify-installed-package]
+    needs: [version, verify-signatures, verify-installed-package, verify-ui]
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -247,15 +439,72 @@ jobs:
             dotnet nuget push "packages/$id.$VERSION.snupkg" --source "$feed" --api-key "$NUGET_API_KEY"
           done
 
+  # The shared release workflow publishes at once and attaches only packages, so the application needs its own job.
+  # A draft is invisible to the updater until every file is attached.
   create-release:
-    needs: [version, publish-nuget]
+    needs: [version, publish-nuget, verify-ui]
     if: ${{ !inputs.verifyOnly }}
+    runs-on: ubuntu-latest
     permissions:
       contents: write
-    uses: reactiveui/actions-common/.github/workflows/workflow-common-create-release.yml@328a9bc8c0403e44969e5283389622094ceddd16
-    with:
-      version: ${{ needs.version.outputs.version }}
-      tag: v${{ needs.version.outputs.version }}
-      target: ${{ needs.version.outputs.sha }}
-      prerelease: ${{ inputs.channel != 'none' }}
-      artifactName: signed-nuget
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: signed-nuget
+          path: packages
+      - uses: actions/download-artifact@v8
+        with:
+          name: signed-ui
+          path: signed-ui
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - *check-inventory
+      - name: Check all downloaded application files
+        shell: bash
+        working-directory: signed-ui
+        run: |
+          set -euo pipefail
+          manifest="ReactiveDB.UI-$VERSION-manifest.json"
+          test -s "$manifest.p7s"
+          jq -r '.files[] | "\(.sha256)  \(.name)"' "$manifest" | tee "$RUNNER_TEMP/ui.sha256"
+          sha256sum --check --strict "$RUNNER_TEMP/ui.sha256"
+          shopt -s nullglob dotglob
+          files=(*)
+          test "$(wc -l < "$RUNNER_TEMP/ui.sha256")" -eq 6
+          test "${#files[@]}" -eq 8
+      - name: Generate release notes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          dotnet tool install --tool-path ./tools GitReleaseNoteGenerator --version 5.1.0
+          ./tools/git-release-notes --release-version "$VERSION" --output-file release-notes.md
+      - name: Attach all files to a draft and publish it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v${{ needs.version.outputs.version }}
+          TARGET: ${{ needs.version.outputs.sha }}
+          PRERELEASE: ${{ inputs.channel != 'none' }}
+        run: |
+          set -euo pipefail
+          # A failed attempt can leave a draft. A published release is never replaced.
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2> /dev/null); then
+            if [[ "$draft" != true ]]; then
+              echo "::error::$TAG is already published."
+              exit 1
+            fi
+            gh release delete "$TAG" --yes
+          fi
+          gh release create "$TAG" --draft --prerelease="$PRERELEASE" --target "$TARGET" --title "$VERSION" --notes-file release-notes.md
+          gh release upload "$TAG" packages/*.nupkg packages/*.snupkg
+          # The updater trusts the manifest, so it and its signature follow the archives.
+          manifest="signed-ui/ReactiveDB.UI-$VERSION-manifest.json"
+          gh release upload "$TAG" signed-ui/*.zip signed-ui/*.tar.gz
+          gh release upload "$TAG" "$manifest"
+          gh release upload "$TAG" "$manifest.p7s"
+          # Publication creates the tag at the tested commit.
+          gh release edit "$TAG" --draft=false

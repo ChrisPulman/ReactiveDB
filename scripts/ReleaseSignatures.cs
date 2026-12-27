@@ -135,8 +135,7 @@ internal static class ReleaseSignatures
                 await library.ExtractToFileAsync(path);
                 await symbol.ExtractToFileAsync(symbolPath);
 
-                // /tw reports missing timestamps as warnings (exit code 2), which also fail RunAsync.
-                _ = await RunAsync(signTool, null, "verify", "/pa", "/all", "/tw", path);
+                await VerifyAuthenticodeAsync(signTool, path);
                 await using var stream = File.OpenRead(path);
                 using var pe = new PEReader(stream);
                 var cms = ReadAuthenticode(pe, stream);
@@ -155,6 +154,22 @@ internal static class ReleaseSignatures
         {
             await DirectoryCleanup.DeleteAsync(temp);
         }
+    }
+
+    /// <summary>Verifies the Authenticode signature of one program or library with SignTool.</summary>
+    /// <param name="path">Path to the signed image.</param>
+    /// <param name="pin">SHA-256 fingerprint of the signing certificate, or null for a file that another publisher signed.</param>
+    /// <param name="label">The name for the evidence.</param>
+    /// <returns>The verified identity for the evidence.</returns>
+    internal static async Task<string> VerifyImageAsync(string path, string? pin, string label)
+    {
+        await VerifyAuthenticodeAsync(FindSignTool(), path);
+        await using var stream = File.OpenRead(path);
+        using var pe = new PEReader(stream);
+        var signer = GetSingleSigner(ReadAuthenticode(pe, stream));
+        return pin is null
+            ? $"{label}: kept the trusted and timestamped signature of {signer.Certificate?.Subject}."
+            : VerifySigner(signer, pin, AuthenticodeTimestamp, label);
     }
 
     /// <summary>Returns the SHA-256 of a file in uppercase hexadecimal.</summary>
@@ -205,6 +220,14 @@ internal static class ReleaseSignatures
 
         return report;
     }
+
+    /// <summary>Requires trusted and timestamped Authenticode signatures.</summary>
+    /// <param name="signTool">Path to SignTool.</param>
+    /// <param name="path">Path to the signed image.</param>
+    /// <returns>A task that completes after verification.</returns>
+    /// <remarks><c>/tw</c> reports missing timestamps as warnings with exit code 2, which also fail the tool run.</remarks>
+    private static async Task VerifyAuthenticodeAsync(string signTool, string path) =>
+        _ = await RunAsync(signTool, null, "verify", "/pa", "/all", "/tw", path);
 
     /// <summary>Checks the ReactiveDB package identity and version.</summary>
     /// <param name="package">The library package.</param>
