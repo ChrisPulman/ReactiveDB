@@ -139,13 +139,19 @@ public static class DatabaseLinkTls
     /// <exception cref="AuthenticationException">Peer authentication or protocol is insufficient.</exception>
     internal static void CheckSession(SslStream stream)
     {
-        if (!stream.IsAuthenticated || !stream.IsEncrypted || !stream.IsSigned
-            || !stream.IsMutuallyAuthenticated || stream.RemoteCertificate is null
-            || (int)stream.SslProtocol < MinimumProtocol)
+        if (!IsSecure(stream))
         {
             throw new AuthenticationException("A mutually authenticated TLS 1.2 or later session is required.");
         }
     }
+
+    /// <summary>Checks the authentication and the negotiated protocol of a session.</summary>
+    /// <param name="stream">TLS stream.</param>
+    /// <returns>Whether both peers proved their identity over an accepted protocol.</returns>
+    internal static bool IsSecure(SslStream stream) =>
+        stream.IsAuthenticated && stream.IsEncrypted && stream.IsSigned
+        && stream.IsMutuallyAuthenticated && stream.RemoteCertificate is not null
+        && (int)stream.SslProtocol >= MinimumProtocol;
 
     /// <summary>Checks local key availability before taking transport ownership.</summary>
     /// <param name="certificate">Local certificate.</param>

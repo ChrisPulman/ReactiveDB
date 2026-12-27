@@ -4,6 +4,7 @@
 
 using System.Runtime.InteropServices;
 using ReactiveDB.UI.Data;
+using ReactiveUI.Primitives;
 
 namespace ReactiveDB.UI.State.Charts;
 
@@ -13,6 +14,12 @@ namespace ReactiveDB.UI.State.Charts;
 /// <param name="time">Clock.</param>
 internal sealed class DashboardFeed(Func<TileSource, IDataSession?> find, Action<TileState> show, TimeProvider time) : IAsyncDisposable
 {
+    /// <summary>Text of a tile that shows earlier rows while its connection is lost.</summary>
+    private const string Interrupted = "The connection was lost. You see the earlier rows until it is back.";
+
+    /// <summary>Text of a tile whose shared query ended without an error.</summary>
+    private const string Ended = "The shared query ended. It starts again shortly.";
+
     /// <summary>Time between two looks at the schedule.</summary>
     private static readonly TimeSpan Tick = TimeSpan.FromMilliseconds(250);
 
@@ -21,6 +28,9 @@ internal sealed class DashboardFeed(Func<TileSource, IDataSession?> find, Action
 
     /// <summary>Subscriptions by source. Only the running loop uses them.</summary>
     private readonly Dictionary<IDataSession, LiveSource?> _live = [];
+
+    /// <summary>Owns the pushed query subscription of each remote tile.</summary>
+    private readonly Dictionary<TileSchedule, (DashboardTile Settings, LinkSession Session, CancellationTokenSource Stop, Task Task)> _remote = [];
 
     /// <summary>Tiles in reading order.</summary>
     private List<TileSchedule> _tiles = [];
@@ -36,6 +46,9 @@ internal sealed class DashboardFeed(Func<TileSource, IDataSession?> find, Action
 
     /// <summary>Gets a value indicating whether the queries run.</summary>
     internal bool IsRunning => _stop is { IsCancellationRequested: false };
+
+    /// <summary>Gets the running loop, which completes when no query runs after a pause.</summary>
+    internal Task Loop => _loop;
 
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
@@ -141,6 +154,7 @@ internal sealed class DashboardFeed(Func<TileSource, IDataSession?> find, Action
             }
 
             _live.Clear();
+            await StopRemoteAsync().ConfigureAwait(false);
             lock (_gate)
             {
                 foreach (var tile in _tiles)
@@ -148,6 +162,51 @@ internal sealed class DashboardFeed(Func<TileSource, IDataSession?> find, Action
                     tile.Forget();
                 }
             }
+        }
+    }
+
+    /// <summary>Ends every remote subscription when the dashboard becomes hidden.</summary>
+    /// <returns>Completion after all watches have released their resources.</returns>
+    private async Task StopRemoteAsync()
+    {
+        foreach (var watch in _remote.Values)
+        {
+            await watch.Stop.CancelAsync().ConfigureAwait(false);
+        }
+
+        foreach (var watch in _remote.Values)
+        {
+            await watch.Task.ConfigureAwait(false);
+            watch.Stop.Dispose();
+        }
+
+        _remote.Clear();
+    }
+
+    /// <summary>Ends watches whose source or tile settings have changed, and those that failed long enough ago to try again.</summary>
+    /// <param name="tiles">Current tiles.</param>
+    /// <returns>Completion after obsolete subscriptions have ended.</returns>
+    private async Task PruneRemoteAsync(TileSchedule[] tiles)
+    {
+        KeyValuePair<TileSchedule, (DashboardTile Settings, LinkSession Session, CancellationTokenSource Stop, Task Task)>[] watches = [.. _remote];
+        foreach (var (tile, watch) in watches)
+        {
+            bool keep;
+            lock (_gate)
+            {
+                keep = !tile.IsForced && tile.Asks(watch.Settings) && Array.IndexOf(tiles, tile) >= 0
+                    && !(watch.Task.IsCompleted && tile.IsDue(watch.Session, null, time.GetUtcNow()));
+            }
+
+            if (keep && ReferenceEquals(find(watch.Settings.Source), watch.Session))
+            {
+                continue;
+            }
+
+            await watch.Stop.CancelAsync().ConfigureAwait(false);
+            await watch.Task.ConfigureAwait(false);
+            watch.Stop.Dispose();
+            _ = _remote.Remove(tile);
         }
     }
 
@@ -161,6 +220,8 @@ internal sealed class DashboardFeed(Func<TileSource, IDataSession?> find, Action
         {
             tiles = [.. _tiles];
         }
+
+        await PruneRemoteAsync(tiles).ConfigureAwait(false);
 
         // Tiles of the same database show the same moment.
         var snapshots = new Dictionary<IDataSession, DatabaseSnapshot>();
@@ -228,6 +289,18 @@ internal sealed class DashboardFeed(Func<TileSource, IDataSession?> find, Action
     /// <returns>A task that completes with the query.</returns>
     private async Task RunDueAsync(TileSchedule tile, IDataSession session, Dictionary<IDataSession, DatabaseSnapshot> snapshots, CancellationToken cancellationToken)
     {
+        if (session is LinkSession { SupportsLiveQueries: true } remote)
+        {
+            if (!_remote.ContainsKey(tile))
+            {
+                var stop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                var settings = tile.Tile;
+                _remote.Add(tile, (settings, remote, stop, WatchRemoteAsync(tile, settings, remote, stop.Token)));
+            }
+
+            return;
+        }
+
         var current = session is NativeSession { Attachments.Items.Count: 0 } database ? database.Snapshot : null;
         var version = current?.Version ?? Version(session);
         if (!tile.IsDue(session, version, time.GetUtcNow()))
@@ -306,6 +379,85 @@ internal sealed class DashboardFeed(Func<TileSource, IDataSession?> find, Action
                 }
             }
         }
+    }
+
+    /// <summary>Applies remote snapshots directly as they arrive.</summary>
+    /// <param name="tile">Tile state.</param>
+    /// <param name="settings">Subscribed settings.</param>
+    /// <param name="session">Remote source.</param>
+    /// <param name="cancellationToken">Ends the subscription.</param>
+    /// <returns>Subscription lifetime.</returns>
+    /// <exception cref="InputException">The tile does not name a read-only operation.</exception>
+    private async Task WatchRemoteAsync(TileSchedule tile, DashboardTile settings, LinkSession session, CancellationToken cancellationToken)
+    {
+        try
+        {
+            lock (_gate)
+            {
+                tile.Start(session, null);
+            }
+
+            if (TileQuery.Problem(session, settings.Sql) is { } problem)
+            {
+                throw new InputException(problem);
+            }
+
+            show(tile.State);
+            using var connection = session.ConnectionState!.Subscribe(state => Interrupt(tile, settings, state, cancellationToken));
+            await foreach (var observation in session.WatchQueryAsync(settings.Sql, cancellationToken).ConfigureAwait(false))
+            {
+                var result = await TileQuery.FromObservationAsync(settings, observation, session.Find(settings.Sql)?.Columns ?? [], cancellationToken).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    if (!tile.Asks(settings) || cancellationToken.IsCancellationRequested)
+                    {
+                        return;
+                    }
+
+                    tile.Finish(result, time.GetUtcNow(), true);
+                }
+
+                show(tile.State);
+            }
+
+            throw new InputException(Ended);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The tile changed or the dashboard was hidden.
+        }
+        catch (Exception exception)
+        {
+            lock (_gate)
+            {
+                if (!tile.Asks(settings) || cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                tile.Fail(ErrorText.For(exception), TimeSpan.Zero, time.GetUtcNow(), true);
+            }
+
+            show(tile.State);
+        }
+    }
+
+    /// <summary>Marks the rows of a tile as earlier ones while its connection is lost.</summary>
+    /// <param name="tile">Tile state.</param>
+    /// <param name="settings">Subscribed settings.</param>
+    /// <param name="state">State of the connection.</param>
+    /// <param name="cancellationToken">Signaled after the subscription has ended.</param>
+    private void Interrupt(TileSchedule tile, DashboardTile settings, DatabaseLinkConnectionState state, CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            if (cancellationToken.IsCancellationRequested || !tile.Asks(settings) || !tile.Interrupt(Interrupted, state == DatabaseLinkConnectionState.Reconnecting))
+            {
+                return;
+            }
+        }
+
+        show(tile.State);
     }
 
     /// <summary>Counts the changes of a source.</summary>

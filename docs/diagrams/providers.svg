@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="755" viewBox="0 0 960 755" role="img" aria-labelledby="title desc" font-family="Arial, sans-serif">
+<title id="title">Working with other databases</title>
+<desc id="desc">Your app supplies an ADO.NET provider and connection factory for each live adapter.</desc>
+<rect x="0" y="0" width="960" height="755" rx="0" fill="#f2f6fc" stroke="none" stroke-width="2"/>
+<rect x="0" y="0" width="960" height="114" rx="0" fill="#112948" stroke="none" stroke-width="2"/>
+<text x="28" y="46" font-size="33" font-weight="700" text-anchor="start" fill="#fff" data-width="804">Working with other databases</text>
+<text x="28" y="86" font-size="21" font-weight="400" text-anchor="start" fill="#d3e6ff" data-width="895">Your app supplies an ADO.NET provider and connection factory for each live adapter.</text>
+<text x="923" y="46" font-size="31" font-weight="700" text-anchor="end" fill="#65e6cf" data-width="66">09</text>
+<path d="M802 37h18l6-13 9 28 8-20 5 5h16" stroke="#65e6cf" fill="none" stroke-width="3"/>
+<rect x="24" y="136" width="278" height="178" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="40" y="151" width="54" height="54" rx="13" fill="#e3edff" stroke="none" stroke-width="2"/>
+<path transform="translate(49 160)" d="M12 8L2 18 12 28 M24 8L34 18 24 28 M21 4L15 32" stroke="#2155b5" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="107" y="186" font-size="23" font-weight="700" text-anchor="start" fill="#2155b5" data-width="184">Host code</text>
+<text x="42" y="234" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="246">Register selected</text>
+<text x="42" y="263" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="246">table readers and</text>
+<text x="42" y="292" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="246">their column types.</text>
+<path d="M306 224H327" stroke="#2155b5" stroke-width="3"/><path d="M337 224l-14 -8v16Z" fill="#2155b5"/>
+<rect x="341" y="136" width="278" height="178" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="357" y="151" width="54" height="54" rx="13" fill="#efe7ff" stroke="none" stroke-width="2"/>
+<path transform="translate(366 160)" d="M3 4H33V32H3Z M3 13H33 M3 23H33 M13 13V32 M23 13V32" stroke="#683daf" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="424" y="186" font-size="23" font-weight="700" text-anchor="start" fill="#683daf" data-width="184">SQL alias</text>
+<text x="359" y="234" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="246">Attach the grant</text>
+<text x="359" y="263" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="246">as READ_ONLY.</text>
+<text x="359" y="292" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="246">Query by alias.</text>
+<path d="M623 224H644" stroke="#2155b5" stroke-width="3"/><path d="M654 224l-14 -8v16Z" fill="#2155b5"/>
+<rect x="658" y="136" width="278" height="178" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="674" y="151" width="54" height="54" rx="13" fill="#d8f5ed" stroke="none" stroke-width="2"/>
+<path transform="translate(683 160)" d="M4 8a14 5 0 1 0 28 0a14 5 0 1 0-28 0v20a14 5 0 0 0 28 0V8 M4 18a14 5 0 0 0 28 0" stroke="#006e69" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="741" y="186" font-size="23" font-weight="700" text-anchor="start" fill="#006e69" data-width="184">Live reads</text>
+<text x="676" y="234" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="246">The adapter reads</text>
+<text x="676" y="263" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="246">the provider when</text>
+<text x="676" y="292" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="246">the query runs.</text>
+<rect x="24" y="334" width="912" height="53" rx="9" fill="#fff" stroke="none" stroke-width="2"/>
+<text x="44" y="369" font-size="22" font-weight="700" text-anchor="start" fill="#112948" data-width="215">SQLite</text>
+<text x="274" y="369" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="644">SqliteLive  •  .db, .db3, .sqlite, .sqlite3</text>
+<rect x="24" y="394" width="912" height="53" rx="9" fill="#fff" stroke="none" stroke-width="2"/>
+<text x="44" y="429" font-size="22" font-weight="700" text-anchor="start" fill="#112948" data-width="215">PostgreSQL</text>
+<text x="274" y="429" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="644">PostgreSqlLive  •  server connection</text>
+<rect x="24" y="454" width="912" height="53" rx="9" fill="#fff" stroke="none" stroke-width="2"/>
+<text x="44" y="489" font-size="22" font-weight="700" text-anchor="start" fill="#112948" data-width="215">MySQL</text>
+<text x="274" y="489" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="644">MySqlLive  •  server connection</text>
+<rect x="24" y="514" width="912" height="53" rx="9" fill="#fff" stroke="none" stroke-width="2"/>
+<text x="44" y="549" font-size="22" font-weight="700" text-anchor="start" fill="#112948" data-width="215">SQL Server</text>
+<text x="274" y="549" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="644">SqlServerLive  •  server connection</text>
+<rect x="24" y="583" width="912" height="92" rx="14" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="43" y="602" width="54" height="54" rx="13" fill="#d8f5ed" stroke="none" stroke-width="2"/>
+<path transform="translate(52 611)" d="M3 4H33V15H3Z M3 21H33V32H3Z M8 10h2m5 0h11M8 27h2m5 0h11" stroke="#006e69" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="116" y="619" font-size="23" font-weight="700" text-anchor="start" fill="#006e69" data-width="800">Direct provider access  •  separate from ATTACH</text>
+<text x="116" y="651" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="800">Use RelationalDatabase for queries, parameterized writes and transactions.</text>
+<rect x="24" y="688" width="912" height="51" rx="12" fill="#dfe9f8" stroke="none" stroke-width="2"/>
+<text x="480" y="721" font-size="20" font-weight="700" text-anchor="middle" fill="#112948" data-width="882">The desktop app also lists MariaDB. SQLite files can be read as snapshots.</text>
+</svg>

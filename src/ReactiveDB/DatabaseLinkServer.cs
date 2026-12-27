@@ -27,6 +27,12 @@ public sealed class DatabaseLinkServer
     /// <summary>The database protected by this endpoint.</summary>
     private readonly ISqlExecutor _database;
 
+    /// <summary>Queries explicitly enabled for observation on this endpoint.</summary>
+    private readonly HashSet<string> _subscriptions = [];
+
+    /// <summary>Shares bounded results only within this endpoint and database.</summary>
+    private readonly DatabaseLinkSubscriptionManager _manager = new();
+
     /// <summary>Captures the current snapshot for each named query.</summary>
     private readonly Func<DatabaseSnapshot> _snapshot;
 
@@ -35,6 +41,40 @@ public sealed class DatabaseLinkServer
 
     /// <summary>Explicit authorization evaluated for every request.</summary>
     private readonly Func<string, string, CancellationToken, ValueTask<bool>>? _authorize;
+
+    /// <summary>Initializes a new instance of the <see cref="DatabaseLinkServer"/> class with reactive queries.</summary>
+    /// <param name="database">Host-owned database.</param>
+    /// <param name="queries">Trusted query names and SQL.</param>
+    /// <param name="commands">Trusted command names and SQL.</param>
+    /// <param name="authorize">Checks each operation and each update for a certificate identity.</param>
+    /// <param name="subscriptions">Subset of the queries available for observation.</param>
+    public DatabaseLinkServer(
+        DatabaseFile database,
+        IReadOnlyDictionary<string, string> queries,
+        IReadOnlyDictionary<string, string> commands,
+        Func<string, string, CancellationToken, ValueTask<bool>> authorize,
+        IEnumerable<string> subscriptions)
+        : this(database, queries, commands, authorize)
+    {
+        EnableSubscriptions(subscriptions);
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="DatabaseLinkServer"/> class with reactive queries.</summary>
+    /// <param name="database">Host-owned database.</param>
+    /// <param name="queries">Trusted query names and SQL.</param>
+    /// <param name="commands">Trusted command names and SQL.</param>
+    /// <param name="authorize">Checks each operation and each update for a certificate identity.</param>
+    /// <param name="subscriptions">Subset of the queries available for observation.</param>
+    public DatabaseLinkServer(
+        Database database,
+        IReadOnlyDictionary<string, string> queries,
+        IReadOnlyDictionary<string, string> commands,
+        Func<string, string, CancellationToken, ValueTask<bool>> authorize,
+        IEnumerable<string> subscriptions)
+        : this(database, queries, commands, authorize)
+    {
+        EnableSubscriptions(subscriptions);
+    }
 
     /// <summary>Initializes a new instance of the <see cref="DatabaseLinkServer"/> class denying every operation.</summary>
     /// <param name="database">Host-owned database.</param>
@@ -88,6 +128,7 @@ public sealed class DatabaseLinkServer
     /// <param name="queries">Trusted queries.</param>
     /// <param name="commands">Trusted commands.</param>
     /// <param name="authorize">Explicit authorization.</param>
+    /// <exception cref="ArgumentException">An operation uses the reserved reactive capability name.</exception>
     private DatabaseLinkServer(
         ISqlExecutor database,
         Func<DatabaseSnapshot> snapshot,
@@ -115,6 +156,39 @@ public sealed class DatabaseLinkServer
             ArgumentException.ThrowIfNullOrWhiteSpace(item.Value);
             _operations.Add(item.Key, (item.Value, false));
         }
+
+        // A capability probe must never accidentally execute an ordinary command.
+        if (_operations.ContainsKey("reactivedb.subscribe"))
+        {
+            throw new ArgumentException("The protocol capability name is reserved.");
+        }
+    }
+
+    /// <summary>Serves reactive V1 after a custom host receives the capability request on its authenticated server stream.</summary>
+    /// <param name="stream">Mutually authenticated server transport owned by the host.</param>
+    /// <param name="authorize">Checks the operation and whether it is a subscription for the current client.</param>
+    /// <param name="execute">Executes an authorized operation.</param>
+    /// <param name="watch">Provides committed snapshots for an authorized query.</param>
+    /// <param name="cancellationToken">Connection lifetime.</param>
+    /// <returns>Session completion.</returns>
+    /// <exception cref="InvalidOperationException">The transport is not an authenticated TLS server stream.</exception>
+    public static Task ServeReactiveAsync(
+        SslStream stream,
+        Func<string, bool, CancellationToken, ValueTask<bool>> authorize,
+        Func<string, CancellationToken, Task<byte[]>> execute,
+        Func<string, CancellationToken, IAsyncEnumerable<DatabaseLinkUpdate>> watch,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentNullException.ThrowIfNull(authorize);
+        ArgumentNullException.ThrowIfNull(execute);
+        ArgumentNullException.ThrowIfNull(watch);
+        if (!stream.IsServer || !DatabaseLinkTls.IsSecure(stream))
+        {
+            throw new InvalidOperationException("Reactive links require an authenticated TLS 1.2 or later server stream.");
+        }
+
+        return DatabaseLinkSession.ServeAsync(stream, authorize, execute, watch, cancellationToken);
     }
 
     /// <summary>Authenticates and serves one owned duplex transport until cancellation, EOF or failure.</summary>
@@ -159,20 +233,24 @@ public sealed class DatabaseLinkServer
             }
 
             var name = Encoding.ASCII.GetString(request, 1, request.Length - 1);
-            DatabaseLinkFrame.ValidateName(name);
-            if (!_operations.TryGetValue(name, out var operation) || _authorize is null
-                || !await _authorize(identity, name, cancellationToken).ConfigureAwait(false))
+            try
             {
-                await DatabaseLinkFrame.WriteAsync(stream, Denied, cancellationToken).ConfigureAwait(false);
-                continue;
+                DatabaseLinkFrame.ValidateName(name);
+            }
+            catch (ArgumentException error)
+            {
+                throw new InvalidDataException("Invalid link operation.", error);
             }
 
-            var response = operation.Query
-                ? await QueryAsync(operation.Sql, cancellationToken).ConfigureAwait(false)
-                : Encoding.UTF8.GetBytes((await _database.ExecuteSqlAsync(operation.Sql, cancellationToken).ConfigureAwait(false)).ToString(CultureInfo.InvariantCulture));
-            var frame = new byte[response.Length + 1];
-            response.CopyTo(frame, 1);
-            await DatabaseLinkFrame.WriteAsync(stream, frame, cancellationToken).ConfigureAwait(false);
+            // A reactive session owns the stream until it ends, which also ends this loop with the reason.
+            await (name == "reactivedb.subscribe" && _subscriptions.Count != 0
+                ? ServeReactiveAsync(
+                    stream,
+                    (operationName, observing, token) => AuthorizeAsync(identity, operationName, observing, token),
+                    ExecuteAsync,
+                    (operationName, token) => _manager.WatchAsync(operationName, ct => ObserveAsync(operationName, ct), token),
+                    cancellationToken)
+                : RespondAsync(stream, identity, name, cancellationToken)).ConfigureAwait(false);
         }
     }
 
@@ -267,17 +345,18 @@ public sealed class DatabaseLinkServer
     }
 
     /// <summary>Materializes a bounded query as UTF-8 JSON without reflection.</summary>
+    /// <param name="snapshot">Committed version to read.</param>
     /// <param name="sql">Trusted registered SQL.</param>
     /// <param name="cancellationToken">Query cancellation.</param>
     /// <returns>Bounded UTF-8 JSON array.</returns>
     /// <exception cref="InvalidDataException">Result exceeds limits.</exception>
-    private async Task<byte[]> QueryAsync(string sql, CancellationToken cancellationToken)
+    private static async Task<byte[]> QueryAsync(DatabaseSnapshot snapshot, string sql, CancellationToken cancellationToken)
     {
         await using var output = new MemoryStream();
         await using var writer = new Utf8JsonWriter(output);
         writer.WriteStartArray();
         var rows = 0;
-        var cursor = _snapshot().QuerySql(sql, cancellationToken).GetAsyncEnumerator(cancellationToken);
+        var cursor = snapshot.QuerySql(sql, cancellationToken).GetAsyncEnumerator(cancellationToken);
         try
         {
             while (await cursor.MoveNextAsync().ConfigureAwait(false))
@@ -312,5 +391,80 @@ public sealed class DatabaseLinkServer
         writer.WriteEndArray();
         await writer.FlushAsync(cancellationToken).ConfigureAwait(false);
         return output.ToArray();
+    }
+
+    /// <summary>Rejects operations outside the selected capability before checking the identity.</summary>
+    /// <param name="identity">Authenticated client fingerprint.</param>
+    /// <param name="name">Requested operation.</param>
+    /// <param name="observing">Whether subscription permission is needed.</param>
+    /// <param name="cancellationToken">Session cancellation.</param>
+    /// <returns>The authorization decision.</returns>
+    private ValueTask<bool> AuthorizeAsync(string identity, string name, bool observing, CancellationToken cancellationToken)
+    {
+        var registered = observing ? _subscriptions.Contains(name) : _operations.ContainsKey(name);
+        return registered ? _authorize!(identity, name, cancellationToken) : ValueTask.FromResult(false);
+    }
+
+    /// <summary>Validates opt-in names before accepting any connections.</summary>
+    /// <param name="subscriptions">Requested query names.</param>
+    /// <exception cref="ArgumentException">A name does not identify a query.</exception>
+    private void EnableSubscriptions(IEnumerable<string> subscriptions)
+    {
+        ArgumentNullException.ThrowIfNull(subscriptions);
+        ArgumentNullException.ThrowIfNull(_authorize);
+        foreach (var name in subscriptions)
+        {
+            if (!_operations.TryGetValue(name, out var operation) || !operation.Query)
+            {
+                throw new ArgumentException("Subscriptions require registered queries.", nameof(subscriptions));
+            }
+
+            _ = _subscriptions.Add(name);
+        }
+    }
+
+    /// <summary>Authorizes and answers one ordinary request.</summary>
+    /// <param name="stream">Authenticated transport.</param>
+    /// <param name="identity">Certificate fingerprint of the client.</param>
+    /// <param name="name">Requested operation.</param>
+    /// <param name="cancellationToken">Session cancellation.</param>
+    /// <returns>Completion when the response is written.</returns>
+    private async Task RespondAsync(Stream stream, string identity, string name, CancellationToken cancellationToken)
+    {
+        if (!_operations.ContainsKey(name) || _authorize is null
+            || !await _authorize(identity, name, cancellationToken).ConfigureAwait(false))
+        {
+            await DatabaseLinkFrame.WriteAsync(stream, Denied, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var response = await ExecuteAsync(name, cancellationToken).ConfigureAwait(false);
+        var frame = new byte[response.Length + 1];
+        response.CopyTo(frame, 1);
+        await DatabaseLinkFrame.WriteAsync(stream, frame, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Executes one authorized operation using the same limits on both protocols.</summary>
+    /// <param name="name">Registered operation.</param>
+    /// <param name="cancellationToken">Session cancellation.</param>
+    /// <returns>Encoded rows or affected count.</returns>
+    private async Task<byte[]> ExecuteAsync(string name, CancellationToken cancellationToken)
+    {
+        var operation = _operations[name];
+        return operation.Query
+            ? await QueryAsync(_snapshot(), operation.Sql, cancellationToken).ConfigureAwait(false)
+            : Encoding.UTF8.GetBytes((await _database.ExecuteSqlAsync(operation.Sql, cancellationToken).ConfigureAwait(false)).ToString(CultureInfo.InvariantCulture));
+    }
+
+    /// <summary>Encodes each observed snapshot once, preserving the exact version used by the query.</summary>
+    /// <param name="name">Registered query.</param>
+    /// <param name="cancellationToken">Shared watch cancellation.</param>
+    /// <returns>Latest versioned results.</returns>
+    private IAsyncEnumerable<DatabaseLinkUpdate> ObserveAsync(string name, CancellationToken cancellationToken)
+    {
+        var sql = _operations[name].Sql;
+        var snapshots = _database is Database database ? database.WatchAsync(cancellationToken) : ((DatabaseFile)_database).WatchAsync(cancellationToken);
+        return snapshots.Select(async (snapshot, token) =>
+            new DatabaseLinkUpdate(snapshot.Version, await QueryAsync(snapshot, sql, token).ConfigureAwait(false)));
     }
 }

@@ -10,6 +10,9 @@ namespace ReactiveDB.UI.Data.Links;
 /// <param name="Description">Explanation by the administrator, or null.</param>
 internal sealed record LinkOperation(string Name, bool IsCommand, string? Description)
 {
+    /// <summary>Gets a value indicating whether the host can push this query's results.</summary>
+    internal bool SupportsSnapshots { get; init; }
+
     /// <summary>Gets the largest number of rows in one answer, or null when the server does not tell it.</summary>
     internal long? Rows { get; init; }
 

@@ -12,11 +12,14 @@ namespace ReactiveDB.UI.Tests.Data;
 /// <summary>A loopback database link server.</summary>
 internal sealed class LinkServer : IAsyncDisposable
 {
-    /// <summary>Loopback listener.</summary>
-    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-
     /// <summary>Stops the server.</summary>
     private readonly CancellationTokenSource _stopping = new();
+
+    /// <summary>Loopback listener.</summary>
+    private TcpListener _listener = new(IPAddress.Loopback, 0);
+
+    /// <summary>Completes while the server listens.</summary>
+    private TaskCompletionSource _listening = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Accept loop.</summary>
     private Task _serving = Task.CompletedTask;
@@ -45,8 +48,29 @@ internal sealed class LinkServer : IAsyncDisposable
     {
         var server = new LinkServer();
         server._listener.Start();
+        server._listening.SetResult();
         server._serving = server.ServeAsync(new(new Database(), queries, commands ?? [], static (_, _, _) => ValueTask.FromResult(true)));
         return server;
+    }
+
+    /// <summary>Stops listening for a while.</summary>
+    /// <returns>The port to listen at again.</returns>
+    internal int Suspend()
+    {
+        var port = Port;
+        Volatile.Write(ref _listening, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        _listener.Dispose();
+        return port;
+    }
+
+    /// <summary>Listens again.</summary>
+    /// <param name="port">Port of the server before.</param>
+    internal void Resume(int port)
+    {
+        var listener = new TcpListener(IPAddress.Loopback, port);
+        listener.Start();
+        Volatile.Write(ref _listener, listener);
+        _listening.SetResult();
     }
 
     /// <summary>Serves connections until the server stops.</summary>
@@ -58,7 +82,8 @@ internal sealed class LinkServer : IAsyncDisposable
         {
             try
             {
-                using var socket = await _listener.AcceptTcpClientAsync(_stopping.Token);
+                await Volatile.Read(ref _listening).Task.WaitAsync(_stopping.Token);
+                using var socket = await Volatile.Read(ref _listener).AcceptTcpClientAsync(_stopping.Token);
                 await server.ServeAsync(socket.GetStream(), Certificates.Server, [Certificates.Root], X509RevocationMode.NoCheck, _stopping.Token);
             }
             catch (Exception error) when (error is not OutOfMemoryException)

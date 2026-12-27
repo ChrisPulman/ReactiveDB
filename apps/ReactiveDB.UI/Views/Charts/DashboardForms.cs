@@ -81,7 +81,7 @@ internal static class DashboardForms
             IsRequired = true,
             Validate = values => TileQuery.Problem(Find(values.Choice<TileSource>(SourceField), sources), values.Text(SqlField)),
             Suggest = statements.Count == 0 ? null : static values => values.Text(FromField),
-            Help = "One query that only reads data. A number tile shows the last row, and earlier rows become its trend.",
+            Help = "Enter one read-only query. For a shared database, enter the name of a live query. A number tile shows the last row and uses earlier rows for its trend.",
         });
         FormChoice[] kinds = [new("Number with trend", TileKind.Number), new("Chart", TileKind.Chart), new("Table", TileKind.Table)];
         fields.Add(FormField.Choice(KindField, "Show as", kinds) with { Default = tile.Kind });
@@ -91,10 +91,10 @@ internal static class DashboardForms
             IsRequired = true,
             Minimum = DashboardTile.FewestSeconds,
             Maximum = DashboardTile.MostSeconds,
-            IsVisible = values => Find(values.Choice<TileSource>(SourceField), sources) is not { Changes: not null },
+            IsVisible = values => Find(values.Choice<TileSource>(SourceField), sources) is not ({ Changes: not null } or LinkSession { SupportsLiveQueries: true }),
             Help = "A tile with a slow query waits longer.",
         });
-        return new(title, action, [.. fields]) { IsWide = true, Text = "ReactiveDB sources update after every commit. Other sources run again after a time." };
+        return new(title, action, [.. fields]) { IsWide = true, Text = "ReactiveDB databases and live shared queries update on commit. Other sources use a refresh interval." };
     }
 
     /// <summary>Reads the settings of a tile from a dialog.</summary>

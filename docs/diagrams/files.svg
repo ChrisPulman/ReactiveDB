@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="823" viewBox="0 0 960 823" role="img" aria-labelledby="title desc" font-family="Arial, sans-serif">
+<title id="title">How file data moves</title>
+<desc id="desc">Choose a query for a temporary result or an import to keep a local copy.</desc>
+<rect x="0" y="0" width="960" height="823" rx="0" fill="#f2f6fc" stroke="none" stroke-width="2"/>
+<rect x="0" y="0" width="960" height="114" rx="0" fill="#112948" stroke="none" stroke-width="2"/>
+<text x="28" y="46" font-size="33" font-weight="700" text-anchor="start" fill="#fff" data-width="804">How file data moves</text>
+<text x="28" y="86" font-size="21" font-weight="400" text-anchor="start" fill="#d3e6ff" data-width="895">Choose a query for a temporary result or an import to keep a local copy.</text>
+<text x="923" y="46" font-size="31" font-weight="700" text-anchor="end" fill="#65e6cf" data-width="66">11</text>
+<path d="M802 37h18l6-13 9 28 8-20 5 5h16" stroke="#65e6cf" fill="none" stroke-width="3"/>
+<rect x="24" y="136" width="310" height="148" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="40" y="151" width="54" height="54" rx="13" fill="#e3edff" stroke="none" stroke-width="2"/>
+<path transform="translate(49 160)" d="M6 3H22L31 12V33H6Z M22 3V12H31 M12 18H25 M12 24H25" stroke="#2155b5" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="107" y="186" font-size="23" font-weight="700" text-anchor="start" fill="#2155b5" data-width="216">Local sources</text>
+<text x="42" y="234" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="278">Files, folders and</text>
+<text x="42" y="263" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="278">supported patterns.</text>
+<text x="480" y="167" font-size="20" font-weight="700" text-anchor="middle" fill="#2155b5" data-width="262">Read rows</text>
+<path d="M345 181H605" stroke="#2155b5" stroke-width="3"/><path d="M615 181l-14 -8v16Z" fill="#2155b5"/>
+<path d="M615 226H355" stroke="#006e69" stroke-width="3"/><path d="M345 226l14 -8v16Z" fill="#006e69"/>
+<text x="480" y="256" font-size="20" font-weight="700" text-anchor="middle" fill="#006e69" data-width="262">COPY TO</text>
+<rect x="626" y="136" width="310" height="148" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="642" y="151" width="54" height="54" rx="13" fill="#d8f5ed" stroke="none" stroke-width="2"/>
+<path transform="translate(651 160)" d="M12 8L2 18 12 28 M24 8L34 18 24 28 M21 4L15 32" stroke="#006e69" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="709" y="186" font-size="23" font-weight="700" text-anchor="start" fill="#006e69" data-width="216">SQL file access</text>
+<text x="644" y="234" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="278">Grant a file root and</text>
+<text x="644" y="263" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="278">choose a reader.</text>
+<rect x="24" y="302" width="310" height="148" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="40" y="317" width="54" height="54" rx="13" fill="#e3edff" stroke="none" stroke-width="2"/>
+<path transform="translate(49 326)" d="M10 29a8 8 0 0 1 0-16a10 10 0 0 1 19 3a7 7 0 0 1-1 13Z M13 21l5-5 5 5M18 16v9" stroke="#2155b5" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="107" y="352" font-size="23" font-weight="700" text-anchor="start" fill="#2155b5" data-width="216">Web objects</text>
+<text x="42" y="400" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="278">Host-approved URLs</text>
+<text x="42" y="429" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="278">and byte limits.</text>
+<text x="480" y="333" font-size="20" font-weight="700" text-anchor="middle" fill="#2155b5" data-width="262">Bytes from GET</text>
+<path d="M345 347H605" stroke="#2155b5" stroke-width="3"/><path d="M615 347l-14 -8v16Z" fill="#2155b5"/>
+<path d="M615 392H355" stroke="#006e69" stroke-width="3"/><path d="M345 392l14 -8v16Z" fill="#006e69"/>
+<text x="480" y="422" font-size="20" font-weight="700" text-anchor="middle" fill="#006e69" data-width="262">Authorized PUT</text>
+<rect x="626" y="302" width="310" height="148" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="642" y="317" width="54" height="54" rx="13" fill="#d8f5ed" stroke="none" stroke-width="2"/>
+<path transform="translate(651 326)" d="M3 4H33V15H3Z M3 21H33V32H3Z M8 10h2m5 0h11M8 27h2m5 0h11" stroke="#006e69" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="709" y="352" font-size="23" font-weight="700" text-anchor="start" fill="#006e69" data-width="216">HTTP adapter</text>
+<text x="644" y="400" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="278">Enable remote reads</text>
+<text x="644" y="429" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="278">and writes separately.</text>
+<rect x="24" y="468" width="310" height="148" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="40" y="483" width="54" height="54" rx="13" fill="#e3edff" stroke="none" stroke-width="2"/>
+<path transform="translate(49 492)" d="M10 29a8 8 0 0 1 0-16a10 10 0 0 1 19 3a7 7 0 0 1-1 13Z M13 21l5-5 5 5M18 16v9" stroke="#2155b5" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="107" y="518" font-size="23" font-weight="700" text-anchor="start" fill="#2155b5" data-width="216">S3 storage</text>
+<text x="42" y="566" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="278">A listable bucket on</text>
+<text x="42" y="595" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="278">a compatible service.</text>
+<text x="480" y="499" font-size="20" font-weight="700" text-anchor="middle" fill="#2155b5" data-width="262">Download files</text>
+<path d="M345 513H605" stroke="#2155b5" stroke-width="3"/><path d="M615 513l-14 -8v16Z" fill="#2155b5"/>
+<text x="480" y="588" font-size="20" font-weight="700" text-anchor="middle" fill="#006e69" data-width="262"></text>
+<rect x="626" y="468" width="310" height="148" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="642" y="483" width="54" height="54" rx="13" fill="#d8f5ed" stroke="none" stroke-width="2"/>
+<path transform="translate(651 492)" d="M2 5H34V27H2Z M2 11H34 M7 8h1m4 0h1 M12 32H24 M18 27v5 M9 22l5-5 5 4 7-6" stroke="#006e69" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="709" y="518" font-size="23" font-weight="700" text-anchor="start" fill="#006e69" data-width="216">Desktop app</text>
+<text x="644" y="566" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="278">Open downloaded</text>
+<text x="644" y="595" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="278">copies locally.</text>
+<rect x="24" y="634" width="912" height="92" rx="14" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="43" y="653" width="54" height="54" rx="13" fill="#efe7ff" stroke="none" stroke-width="2"/>
+<path transform="translate(52 662)" d="M4 8a14 5 0 1 0 28 0a14 5 0 1 0-28 0v20a14 5 0 0 0 28 0V8 M4 18a14 5 0 0 0 28 0" stroke="#683daf" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="116" y="670" font-size="23" font-weight="700" text-anchor="start" fill="#683daf" data-width="800">Keep a copy in ReactiveDB</text>
+<text x="116" y="702" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="800">Import rows into a local table. Later source changes need a fresh read or import.</text>
+<rect x="24" y="756" width="912" height="51" rx="12" fill="#dfe9f8" stroke="none" stroke-width="2"/>
+<text x="480" y="789" font-size="20" font-weight="700" text-anchor="middle" fill="#112948" data-width="882">Export support varies by format. A database rollback cannot undo a remote upload.</text>
+</svg>

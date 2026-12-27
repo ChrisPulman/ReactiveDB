@@ -199,6 +199,7 @@ public sealed class DatabaseLinkTests
         await Assert.That(async () => await DatabaseLinkTls.ConnectAsync(output, string.Empty, certificate.Client, null, CancellationToken.None)).Throws<ArgumentException>();
         await Assert.That(async () => await DatabaseLinkTls.AcceptAsync(output, publicOnly, null, CancellationToken.None)).Throws<ArgumentException>();
         await Assert.That(async () => await DatabaseLinkClient.ConnectAsync(output, Localhost, publicOnly, null, CancellationToken.None)).Throws<ArgumentException>();
+        await Assert.That(async () => await DatabaseLinkClient.ConnectReactiveAsync(output, Localhost, publicOnly, null, CancellationToken.None)).Throws<ArgumentException>();
         var closedEndpoint = new DatabaseLinkServer(new Database(), new Dictionary<string, string>(), new Dictionary<string, string>());
         await Assert.That(async () => await closedEndpoint.ServeAsync(output, publicOnly, null, CancellationToken.None)).Throws<ArgumentException>();
     }
@@ -230,6 +231,8 @@ public sealed class DatabaseLinkTests
     [Arguments("cancel")]
     [Arguments("protocol")]
     [Arguments("ascii")]
+    [Arguments("unnamed")]
+    [Arguments("spaced")]
     [Arguments("rows")]
     [Arguments("value")]
     [Arguments("name")]
@@ -271,6 +274,8 @@ public sealed class DatabaseLinkTests
         {
             "protocol" => new byte[] { InvalidProtocol, (byte)'r' },
             "ascii" => new byte[] { 1, 0xff },
+            "unnamed" => new byte[] { 1 },
+            "spaced" => new byte[] { 1, (byte)'a', (byte)' ' },
             _ => DatabaseLinkFrame.Request("read"),
         };
         await DatabaseLinkFrame.WriteAsync(client, request, timeout.Token);
@@ -381,7 +386,7 @@ public sealed class DatabaseLinkTests
     }
 
     /// <summary>Disposable private PKI used only by tests.</summary>
-    private sealed class Certificates : IDisposable
+    internal sealed class Certificates : IDisposable
     {
         /// <summary>Certificate key size.</summary>
         private const int KeySize = 2048;

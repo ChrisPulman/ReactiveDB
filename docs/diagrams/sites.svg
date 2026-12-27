@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="703" viewBox="0 0 960 703" role="img" aria-labelledby="title desc" font-family="Arial, sans-serif">
+<title id="title">Linking independent databases</title>
+<desc id="desc">A hub application acts as a client of two sites. Each site owns its data.</desc>
+<rect x="0" y="0" width="960" height="703" rx="0" fill="#f2f6fc" stroke="none" stroke-width="2"/>
+<rect x="0" y="0" width="960" height="114" rx="0" fill="#112948" stroke="none" stroke-width="2"/>
+<text x="28" y="46" font-size="33" font-weight="700" text-anchor="start" fill="#fff" data-width="804">Linking independent databases</text>
+<text x="28" y="86" font-size="21" font-weight="400" text-anchor="start" fill="#d3e6ff" data-width="895">A hub application acts as a client of two sites. Each site owns its data.</text>
+<text x="923" y="46" font-size="31" font-weight="700" text-anchor="end" fill="#65e6cf" data-width="66">05</text>
+<path d="M802 37h18l6-13 9 28 8-20 5 5h16" stroke="#65e6cf" fill="none" stroke-width="3"/>
+<rect x="24" y="138" width="288" height="326" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="40" y="153" width="54" height="54" rx="13" fill="#e3edff" stroke="none" stroke-width="2"/>
+<path transform="translate(49 162)" d="M12 3H24V13H12Z M2 24H14V34H2Z M22 24H34V34H22Z M18 13V19 M8 24V19H28V24" stroke="#2155b5" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="107" y="188" font-size="23" font-weight="700" text-anchor="start" fill="#2155b5" data-width="194">Hub app</text>
+<text x="42" y="236" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="256">Open a client session</text>
+<text x="42" y="265" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="256">to each site. Process</text>
+<text x="42" y="294" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="256">each reply in code.</text>
+<text x="42" y="323" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="256"> </text>
+<text x="42" y="352" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="256">Save a local summary</text>
+<text x="42" y="381" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="256">in a separate write.</text>
+<rect x="42" y="385" width="54" height="54" rx="13" fill="#e3edff" stroke="none" stroke-width="2"/>
+<path transform="translate(51 394)" d="M4 8a14 5 0 1 0 28 0a14 5 0 1 0-28 0v20a14 5 0 0 0 28 0V8 M4 18a14 5 0 0 0 28 0" stroke="#2155b5" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="111" y="419" font-size="22" font-weight="700" text-anchor="start" fill="#112948" data-width="176">hub.dbrx</text>
+<text x="472" y="171" font-size="20" font-weight="700" text-anchor="middle" fill="#2155b5" data-width="284">stock.list</text>
+<path d="M326 185H608" stroke="#2155b5" stroke-width="3"/><path d="M618 185l-14 -8v16Z" fill="#2155b5"/>
+<path d="M618 230H336" stroke="#006e69" stroke-width="3"/><path d="M326 230l14 -8v16Z" fill="#006e69"/>
+<text x="472" y="260" font-size="20" font-weight="700" text-anchor="middle" fill="#006e69" data-width="284">JSON rows</text>
+<rect x="632" y="138" width="304" height="150" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="648" y="153" width="54" height="54" rx="13" fill="#d8f5ed" stroke="none" stroke-width="2"/>
+<path transform="translate(657 162)" d="M3 4H33V15H3Z M3 21H33V32H3Z M8 10h2m5 0h11M8 27h2m5 0h11" stroke="#006e69" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="715" y="188" font-size="23" font-weight="700" text-anchor="start" fill="#006e69" data-width="210">Depot A</text>
+<text x="650" y="236" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="272">Read a snapshot</text>
+<text x="650" y="265" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="272">from a.dbrx.</text>
+<text x="472" y="347" font-size="20" font-weight="700" text-anchor="middle" fill="#2155b5" data-width="284">stock.reserve</text>
+<path d="M326 361H608" stroke="#2155b5" stroke-width="3"/><path d="M618 361l-14 -8v16Z" fill="#2155b5"/>
+<path d="M618 406H336" stroke="#006e69" stroke-width="3"/><path d="M326 406l14 -8v16Z" fill="#006e69"/>
+<text x="472" y="436" font-size="20" font-weight="700" text-anchor="middle" fill="#006e69" data-width="284">Row count</text>
+<rect x="632" y="314" width="304" height="150" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="648" y="329" width="54" height="54" rx="13" fill="#d8f5ed" stroke="none" stroke-width="2"/>
+<path transform="translate(657 338)" d="M3 4H33V15H3Z M3 21H33V32H3Z M8 10h2m5 0h11M8 27h2m5 0h11" stroke="#006e69" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="715" y="364" font-size="23" font-weight="700" text-anchor="start" fill="#006e69" data-width="210">Depot B</text>
+<text x="650" y="412" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="272">Run a fixed command</text>
+<text x="650" y="441" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="272">against b.dbrx.</text>
+<rect x="24" y="486" width="912" height="92" rx="14" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="43" y="505" width="54" height="54" rx="13" fill="#efe7ff" stroke="none" stroke-width="2"/>
+<path transform="translate(52 514)" d="M6 15H30V33H6Z M11 15V10a7 7 0 0 1 14 0V15 M18 22v5" stroke="#683daf" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="116" y="522" font-size="23" font-weight="700" text-anchor="start" fill="#683daf" data-width="800">Use the same pattern on a LAN or across routed networks</text>
+<text x="116" y="554" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="800">Each site hosts a link server. Reverse calls require another authorized link.</text>
+<rect x="24" y="636" width="912" height="51" rx="12" fill="#dfe9f8" stroke="none" stroke-width="2"/>
+<text x="480" y="669" font-size="20" font-weight="700" text-anchor="middle" fill="#112948" data-width="882">The application coordinates the sites. Each database commits independently.</text>
+</svg>

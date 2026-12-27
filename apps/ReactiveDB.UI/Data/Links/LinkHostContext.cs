@@ -19,8 +19,8 @@ internal sealed class LinkHostContext(
     LinkActivity activity,
     SemaphoreSlim running) : IDisposable
 {
-    /// <summary>Current rules.</summary>
-    private volatile LinkRules _rules = new([], []);
+    /// <summary>Current rules with the observations that they allow, replaced as one value.</summary>
+    private volatile LinkGrants _grants = new(new([], []), new());
 
     /// <summary>Gets the shared database.</summary>
     internal IDataSession Session => session;
@@ -37,11 +37,14 @@ internal sealed class LinkHostContext(
     /// <summary>Gets the limit of simultaneous operations.</summary>
     internal SemaphoreSlim Running => running;
 
+    /// <summary>Gets the current rules with the observations that they allow. An observation must use both from one read.</summary>
+    internal LinkGrants Grants => _grants;
+
     /// <summary>Gets or sets the operations and clients that apply to the next request.</summary>
     internal LinkRules Rules
     {
-        get => _rules;
-        set => _rules = value;
+        get => _grants.Rules;
+        set => _grants = new(value, new());
     }
 
     /// <inheritdoc/>

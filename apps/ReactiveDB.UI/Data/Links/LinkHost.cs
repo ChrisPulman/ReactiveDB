@@ -83,6 +83,13 @@ internal sealed class LinkHost : IAsyncDisposable
         }
 
         await Task.WhenAll(open).ConfigureAwait(false);
+
+        // A shared evaluation ends after its last watcher and can still read the database, which its owner closes next.
+        for (var slot = 0; slot < MaximumRunning; slot++)
+        {
+            await _context.Running.WaitAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+
         _context.Dispose();
         _slots.Dispose();
         _stopping.Dispose();

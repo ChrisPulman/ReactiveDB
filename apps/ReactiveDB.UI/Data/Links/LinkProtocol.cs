@@ -16,6 +16,9 @@ internal static class LinkProtocol
     /// <summary>Reserved query that lists the operations of a server.</summary>
     internal const string ListOperation = "reactivedb.operations";
 
+    /// <summary>Reserved operation that upgrades an authenticated connection to subscriptions.</summary>
+    internal const string SubscribeOperation = "reactivedb.subscribe";
+
     /// <summary>Start of the names that only the application can offer.</summary>
     internal const string ReservedPrefix = "reactivedb.";
 

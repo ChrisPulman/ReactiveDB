@@ -4,6 +4,7 @@
 
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Charts;
+using ReactiveDB.UI.Data.Links;
 using ReactiveDB.UI.Data.Native;
 using ReactiveDB.UI.Data.Results;
 
@@ -28,6 +29,9 @@ internal static class TileQuery
     internal static string? Problem(IDataSession? session, string sql) => SqlScript.Split(sql).Count switch
     {
         0 => "Write a query.",
+        1 when session is LinkSession link => link.Find(sql) is { IsCommand: false, SupportsSnapshots: true }
+            ? null
+            : "Choose a shared query that supports live results.",
         1 when SafeQuery.Applies(session, sql) => null,
         1 => "A tile can only read data.",
         _ => "Use one query for each tile.",
@@ -47,9 +51,40 @@ internal static class TileQuery
             throw new InputException(problem);
         }
 
+        if (session is LinkSession link)
+        {
+            // Even a one-off preview must use a subscription. The server can change
+            // the operation after discovery, and a tile must never run a command.
+            await using var watch = link.WatchQueryAsync(tile.Sql, cancellationToken).GetAsyncEnumerator(cancellationToken);
+            if (!await watch.MoveNextAsync().ConfigureAwait(false))
+            {
+                throw new InputException("The shared query ended before sending rows.");
+            }
+
+            return await FromObservationAsync(tile, watch.Current, link.Find(tile.Sql)?.Columns ?? [], cancellationToken).ConfigureAwait(false);
+        }
+
         var started = TimeProvider.System.GetTimestamp();
         var result = await ReadAsync(tile, session, snapshot, cancellationToken).ConfigureAwait(false);
         result = result with { Duration = TimeProvider.System.GetElapsedTime(started) };
+        return tile.Kind switch
+        {
+            TileKind.Chart => await DrawAsync(tile, result, cancellationToken).ConfigureAwait(false),
+            TileKind.Number => Measure(result),
+            _ => result,
+        };
+    }
+
+    /// <summary>Builds a tile from pushed rows without executing another operation.</summary>
+    /// <param name="tile">Tile settings.</param>
+    /// <param name="observation">Committed remote result.</param>
+    /// <param name="columns">Declared names and SQL types.</param>
+    /// <param name="cancellationToken">Stops chart construction.</param>
+    /// <returns>The rendered tile result.</returns>
+    internal static async Task<TileResult> FromObservationAsync(DashboardTile tile, QueryObservation observation, IReadOnlyList<SharedColumn> columns, CancellationToken cancellationToken)
+    {
+        var statement = LinkSnapshotChannel.CreateResult(tile.Sql, observation, columns, cancellationToken);
+        var result = await CollectAsync(statement, tile.Kind, cancellationToken).ConfigureAwait(false);
         return tile.Kind switch
         {
             TileKind.Chart => await DrawAsync(tile, result, cancellationToken).ConfigureAwait(false),

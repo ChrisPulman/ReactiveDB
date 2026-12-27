@@ -6,10 +6,13 @@ using System.Security.Authentication;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Threading;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Links;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.State;
 using ReactiveDB.UI.Views;
+using ReactiveUI.Primitives;
 using ReactiveUI.Primitives.Signals;
 
 namespace ReactiveDB.UI.Features.Links;
@@ -47,6 +50,9 @@ internal sealed class OperationPage : IPage, IRowsOwner
     /// <summary>Stops the query or the attempts to connect.</summary>
     private readonly Button _cancel;
 
+    /// <summary>Updates the displayed connection lifecycle.</summary>
+    private readonly IDisposable? _connectionState;
+
     /// <summary>Latest run, or null.</summary>
     private QueryRun? _current;
 
@@ -58,6 +64,15 @@ internal sealed class OperationPage : IPage, IRowsOwner
 
     /// <summary>Whether the page was closed.</summary>
     private bool _closed;
+
+    /// <summary>Ends the active push observation.</summary>
+    private CancellationTokenSource? _liveStop;
+
+    /// <summary>Description of the live rows that are shown, or null before the first ones.</summary>
+    private string? _liveStatus;
+
+    /// <summary>Tracks observation completion before page disposal.</summary>
+    private Task _liveTask = Task.CompletedTask;
 
     /// <summary>Initializes a new instance of the <see cref="OperationPage"/> class.</summary>
     /// <param name="shell">Application.</param>
@@ -75,6 +90,13 @@ internal sealed class OperationPage : IPage, IRowsOwner
         _run = Build.Action("Run again", "Ask for the rows again (F5)", Run);
         _cancel = Build.Action("Cancel", "Stop waiting for the answer (Esc)", Cancel);
         View = CreateLayout();
+        _connectionState = session.ConnectionState?.Subscribe(state => Dispatcher.UIThread.Post(
+            static payload =>
+            {
+                var (page, connectionState) = ((OperationPage, DatabaseLinkConnectionState))payload!;
+                page.ShowConnectionState(connectionState);
+            },
+            (this, state)));
     }
 
     /// <inheritdoc/>
@@ -108,7 +130,15 @@ internal sealed class OperationPage : IPage, IRowsOwner
     public async ValueTask DisposeAsync()
     {
         _closed = true;
+        _connectionState?.Dispose();
         StopWaiting();
+        if (_liveStop is not null)
+        {
+            await _liveStop.CancelAsync();
+        }
+
+        await _liveTask;
+        _liveStop?.Dispose();
         _results.Dispose();
         Title.Dispose();
 
@@ -161,6 +191,20 @@ internal sealed class OperationPage : IPage, IRowsOwner
             return;
         }
 
+        if (_session.SupportsLiveQueries)
+        {
+            if (!_liveTask.IsCompleted)
+            {
+                return;
+            }
+
+            _liveStop?.Dispose();
+            _liveStop = new();
+            _liveStatus = null;
+            _liveTask = WatchAsync(_liveStop.Token);
+            return;
+        }
+
         StopWaiting();
         var previous = _current;
         var run = new QueryRun(_session.OpenChannel(), Item.Name, ExecutionOptions.Everything);
@@ -169,10 +213,93 @@ internal sealed class OperationPage : IPage, IRowsOwner
         _ = FinishAsync(run, previous);
     }
 
+    /// <summary>Shows a connection interruption while keeping the last complete result visible.</summary>
+    /// <param name="state">Current transport state. It can arrive later than the rows of the same connection.</param>
+    internal void ShowConnectionState(DatabaseLinkConnectionState state)
+    {
+        if (_closed || _liveStop is not { IsCancellationRequested: false } || _liveTask.IsCompleted)
+        {
+            return;
+        }
+
+        if (state != DatabaseLinkConnectionState.Connected)
+        {
+            SetRunning($"Live query · {state}. Earlier rows remain visible.");
+        }
+        else if (_liveStatus is not null)
+        {
+            SetRunning(_liveStatus);
+        }
+    }
+
+    /// <summary>Shows each pushed snapshot through the existing result view.</summary>
+    /// <param name="cancellationToken">Stops the live query.</param>
+    /// <returns>The observation lifetime.</returns>
+    private async Task WatchAsync(CancellationToken cancellationToken)
+    {
+        SetRunning($"Connecting to {_session.Name} for live results…");
+        try
+        {
+            await foreach (var observation in _session.WatchQueryAsync(Item.Name, cancellationToken))
+            {
+                if (_closed || cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                var previous = _current;
+                var run = new QueryRun(new LinkSnapshotChannel(observation, _session.Find(Item.Name)?.Columns ?? []), Item.Name, ExecutionOptions.Everything);
+                _current = run;
+                await FinishAsync(run, previous);
+                if (_closed || cancellationToken.IsCancellationRequested)
+                {
+                    return;
+                }
+
+                _liveStatus = $"Live · version {observation.Version} · {RunText.Outcome(run)}";
+                SetRunning(_liveStatus);
+            }
+
+            ShowEnd();
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The user stopped the live query or closed the page.
+        }
+        catch (Exception exception)
+        {
+            if (!_closed && !cancellationToken.IsCancellationRequested)
+            {
+                KeepKeyboard(() =>
+                {
+                    SetStopped(ErrorText.For(exception));
+                    _results.Show([], false);
+                    _results.ShowError(ErrorText.Describe(exception, null), null);
+                });
+            }
+        }
+    }
+
+    /// <summary>Tells the user that the server ended the live query, so that the rows are not taken for current ones.</summary>
+    private void ShowEnd()
+    {
+        if (!_closed)
+        {
+            SetStopped("The shared query ended. Run again to resume.");
+        }
+    }
+
     /// <summary>Stops the query or the attempts to connect.</summary>
     private void Cancel()
     {
+        _liveStop?.Cancel();
         _current?.Cancel();
+        if (_session.SupportsLiveQueries)
+        {
+            SetStopped("Live query stopped. Run again to resume.");
+            return;
+        }
+
         if (_waiting is null)
         {
             return;

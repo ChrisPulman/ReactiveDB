@@ -4,7 +4,9 @@
 
 using System.Diagnostics;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using ReactiveDB.UI.State;
@@ -19,6 +21,9 @@ internal sealed class LinkConversation : IDisposable
 
     /// <summary>Reason of a failure when the client did not wait.</summary>
     private const string Left = "the client closed the connection before the answer was complete";
+
+    /// <summary>Reason of a failure when the owner changed the rules after a request was accepted.</summary>
+    private const string Outdated = "The sharing rules changed.";
 
     /// <summary>Text of an answer that nobody received.</summary>
     private const string Unanswered = "Completed, but the client did not receive the answer";
@@ -53,6 +58,9 @@ internal sealed class LinkConversation : IDisposable
     /// <summary>Whether the client went away while its operation was running.</summary>
     private volatile bool _hasLeft;
 
+    /// <summary>Whether this connection has upgraded to live requests.</summary>
+    private volatile bool _isReactive;
+
     /// <summary>Client, or null before it has proved its identity and after the connection was closed.</summary>
     private volatile SharedClient? _client;
 
@@ -86,7 +94,7 @@ internal sealed class LinkConversation : IDisposable
     /// <param name="rules">New rules.</param>
     internal void Recheck(LinkRules rules)
     {
-        if (_client is not { } client || rules.Client(client.Fingerprint) is not null)
+        if (_client is not { } client || (!_isReactive && rules.Client(client.Fingerprint) is not null))
         {
             return;
         }
@@ -177,7 +185,7 @@ internal sealed class LinkConversation : IDisposable
     /// <summary>Answers requests until the client closes the connection or an operation fails.</summary>
     /// <param name="stream">Encrypted connection.</param>
     /// <returns>Completion of the conversation.</returns>
-    private async Task ServeAsync(Stream stream)
+    private async Task ServeAsync(SslStream stream)
     {
         _closing.CancelAfter(QuietTime);
         var next = LinkProtocol.ReadAsync(stream, _closing.Token);
@@ -186,6 +194,13 @@ internal sealed class LinkConversation : IDisposable
             while (await next.ConfigureAwait(false) is { } name)
             {
                 _closing.CancelAfter(Timeout.InfiniteTimeSpan);
+
+                if (name == LinkProtocol.SubscribeOperation && _context.Session is NativeSession)
+                {
+                    _isReactive = true;
+                    await DatabaseLinkServer.ServeReactiveAsync(stream, CheckAsync, ExecuteReactiveAsync, WatchReactiveAsync, _closing.Token).ConfigureAwait(false);
+                    return;
+                }
 
                 // Waiting for the next request at once also shows when the client leaves while its operation is running.
                 next = LinkProtocol.ReadAsync(stream, _closing.Token);
@@ -227,7 +242,7 @@ internal sealed class LinkConversation : IDisposable
         LinkAnswer? answer = null;
         try
         {
-            answer = operation is null ? await LinkRunner.ListAsync(rules.For(client)).ConfigureAwait(false) : await ExecuteAsync(operation, next).ConfigureAwait(false);
+            answer = operation is null ? await ListAsync(rules, client).ConfigureAwait(false) : await ExecuteAsync(operation, next).ConfigureAwait(false);
             _closing.CancelAfter(AnswerTime);
             await LinkProtocol.AnswerAsync(stream, answer.Data, _closing.Token).ConfigureAwait(false);
             Record(name, answer.Rows, started, answer.IsLimited ? $"First {StatusText.Rows(answer.Rows)}, the limit of this operation" : Done, null);
@@ -262,9 +277,16 @@ internal sealed class LinkConversation : IDisposable
     /// <summary>Runs an operation within its time limit, after others when the computer is busy.</summary>
     /// <param name="operation">Operation.</param>
     /// <returns>The answer.</returns>
-    private async Task<LinkAnswer> RunAsync(SharedOperation operation)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private Task<LinkAnswer> RunAsync(SharedOperation operation) => RunAsync(operation, _closing.Token);
+
+    /// <summary>Runs one evaluation with its caller's lifetime and the host concurrency limit.</summary>
+    /// <param name="operation">Fixed shared operation.</param>
+    /// <param name="cancellationToken">Stops the execution.</param>
+    /// <returns>The bounded answer.</returns>
+    private async Task<LinkAnswer> RunAsync(SharedOperation operation, CancellationToken cancellationToken)
     {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         await _context.Running.WaitAsync(limit.Token).ConfigureAwait(false);
         try
         {
@@ -275,6 +297,104 @@ internal sealed class LinkConversation : IDisposable
         {
             _ = _context.Running.Release();
         }
+    }
+
+    /// <summary>Lists operations and the optional upgrade capability.</summary>
+    /// <param name="rules">Current sharing rules.</param>
+    /// <param name="client">Authenticated client.</param>
+    /// <returns>Operation discovery rows.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private Task<LinkAnswer> ListAsync(LinkRules rules, SharedClient client) => LinkRunner.ListAsync(rules.For(client), _context.Session is NativeSession);
+
+    /// <summary>Checks a multiplexed request and records a denial, as for an ordinary request.</summary>
+    /// <param name="name">Requested operation.</param>
+    /// <param name="subscription">Whether the request observes future results.</param>
+    /// <param name="cancellationToken">Stops authorization.</param>
+    /// <returns>Whether the current grants allow the request.</returns>
+    private ValueTask<bool> CheckAsync(string name, bool subscription, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var isAllowed = Allows(_context.Rules, name, subscription);
+        if (!isAllowed)
+        {
+            Record(name, null, Stopwatch.GetTimestamp(), _context.Rules.Operation(name) is null ? "Denied: not shared" : "Denied: not allowed for this client", string.Empty);
+        }
+
+        return ValueTask.FromResult(isAllowed);
+    }
+
+    /// <summary>Checks the certificate grants for one multiplexed request.</summary>
+    /// <param name="rules">Rules that apply to the request.</param>
+    /// <param name="name">Requested operation.</param>
+    /// <param name="subscription">Whether the request observes future results.</param>
+    /// <returns>Whether the rules allow the request. Only queries can be observed.</returns>
+    private bool Allows(LinkRules rules, string name, bool subscription)
+    {
+        if (rules.Client(_client!.Fingerprint) is not { } client)
+        {
+            return false;
+        }
+
+        return name == LinkProtocol.ListOperation
+            ? !subscription
+            : rules.Operation(name) is { } operation && client.CanRun(name) && !(subscription && operation.IsCommand);
+    }
+
+    /// <summary>Executes a named request on the upgraded connection and records its outcome.</summary>
+    /// <param name="name">Requested operation.</param>
+    /// <param name="cancellationToken">Stops the execution.</param>
+    /// <returns>JSON rows or command result.</returns>
+    /// <exception cref="UnauthorizedAccessException">The current client cannot run this operation.</exception>
+    private async Task<byte[]> ExecuteReactiveAsync(string name, CancellationToken cancellationToken)
+    {
+        var started = Stopwatch.GetTimestamp();
+        var rules = _context.Rules;
+        var operation = rules.Operation(name);
+        try
+        {
+            // The rules can have changed after the check of the session.
+            if (!Allows(rules, name, false))
+            {
+                throw new UnauthorizedAccessException(Outdated);
+            }
+
+            var answer = operation is null
+                ? await ListAsync(rules, rules.Client(_client!.Fingerprint)!).ConfigureAwait(false)
+                : await RunAsync(operation, cancellationToken).ConfigureAwait(false);
+            Record(name, answer.Rows, started, answer.IsLimited ? $"First {StatusText.Rows(answer.Rows)}, the limit of this operation" : Done, null);
+            return answer.Data.ToArray();
+        }
+        catch (Exception error)
+        {
+            Record(name, null, started, $"Failed: {Reason(error, operation)}", string.Empty);
+            throw;
+        }
+    }
+
+    /// <summary>Shares a fixed query only with watchers having the same certificate and grants.</summary>
+    /// <param name="name">Named query.</param>
+    /// <param name="cancellationToken">Stops this watcher.</param>
+    /// <returns>Committed query snapshots.</returns>
+    /// <exception cref="UnauthorizedAccessException">The client grants or sharing rules no longer allow this query.</exception>
+    private IAsyncEnumerable<DatabaseLinkUpdate> WatchReactiveAsync(string name, CancellationToken cancellationToken)
+    {
+        var grants = _context.Grants;
+        if (!Allows(grants.Rules, name, true))
+        {
+            throw new UnauthorizedAccessException(Outdated);
+        }
+
+        var operation = grants.Rules.Operation(name)!;
+        Record(name, null, Stopwatch.GetTimestamp(), "Subscribed", null);
+        return grants.Subscriptions.WatchAsync(
+            $"{_client!.Fingerprint}:{name}",
+            token => LinkObservation.WatchAsync(
+                _context.Session,
+                evaluationToken => ReferenceEquals(grants, _context.Grants)
+                    ? RunAsync(operation, evaluationToken)
+                    : throw new UnauthorizedAccessException(Outdated),
+                token),
+            cancellationToken);
     }
 
     /// <summary>Selects the reason of a failure.</summary>

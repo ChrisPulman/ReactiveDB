@@ -29,11 +29,11 @@ public sealed class DashboardFeedTests
     /// <summary>Tile without an open source.</summary>
     private const string Closed = "closed";
 
+    /// <summary>Looks at the schedule in which a tile without a change must not run.</summary>
+    private const int QuietLooks = 7;
+
     /// <summary>Longest wait for a state.</summary>
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
-
-    /// <summary>Time in which a paused dashboard must stay quiet.</summary>
-    private static readonly TimeSpan Quiet = TimeSpan.FromSeconds(1.5);
 
     /// <summary>A tile updates after a commit, not without one, and never while the dashboard is hidden.</summary>
     /// <returns>Test completion.</returns>
@@ -48,13 +48,24 @@ public sealed class DashboardFeedTests
         // The report of the last statement would run the tiles a second time when it comes after them.
         await Eventually.HoldsAsync(() => Volatile.Read(ref reported) == session.Snapshot.Version);
         var states = new BlockingCollection<TileState>();
-        await using var feed = new DashboardFeed(source => source.Fits(session) ? session : null, states.Add, TimeProvider.System);
+        var looks = 0;
+        await using var feed = new DashboardFeed(
+            source =>
+            {
+                _ = Interlocked.Increment(ref looks);
+                return source.Fits(session) ? session : null;
+            },
+            states.Add,
+            TimeProvider.System);
         feed.Replace([Tile(session, Number, TileKind.Number, CountSql), Tile(session, "rows", TileKind.Table, "SELECT * FROM t"), Tile(session, Wrong, TileKind.Table, "SELECT * FROM missing")]);
         feed.Resume();
         await Assert.That(await NextAsync(states, Number)).IsEqualTo("1");
         await Assert.That(await NextAsync(states, "rows")).IsEqualTo("1 rows");
         await Assert.That(await NextAsync(states, Wrong)).Contains("missing");
-        await Task.Delay(Quiet);
+
+        // The feed asks for the source of each of the three tiles whenever it looks at the schedule.
+        var enough = Volatile.Read(ref looks) + (QuietLooks * (1 + 1 + 1));
+        await Eventually.HoldsAsync(() => Volatile.Read(ref looks) >= enough);
         while (states.TryTake(out var extra))
         {
             // The tile with the problem may try again. The good ones must not run without a change.
@@ -65,15 +76,16 @@ public sealed class DashboardFeedTests
         await Assert.That(await NextAsync(states, Number)).IsEqualTo("3");
         await Assert.That(TileText.Trend(feed.State(Number).Result!)).IsEqualTo("Up 2 from 1");
         feed.Pause();
-        await Task.Delay(Quiet);
+        await feed.Loop.WaitAsync(Patience);
+        var last = Volatile.Read(ref looks);
         while (states.TryTake(out _))
         {
             // Earlier states are not part of the next check.
         }
 
         _ = await session.ExecuteAsync("INSERT INTO t VALUES (4);", default);
-        await Task.Delay(Quiet);
         await Assert.That(states.Count).IsEqualTo(0);
+        await Assert.That(Volatile.Read(ref looks)).IsEqualTo(last);
         feed.Resume();
         await Assert.That(await NextAsync(states, Number)).IsEqualTo("4");
     }
@@ -130,16 +142,14 @@ public sealed class DashboardFeedTests
         feed.Replace([Tile(session, Number, TileKind.Number, CountSql)]);
         feed.Resume();
         await Assert.That(await NextAsync(states, Number)).IsEqualTo("1");
-        await Task.Delay(Quiet);
         feed.Pause();
-        await Task.Delay(Quiet);
+        await feed.Loop.WaitAsync(Patience);
         while (states.TryTake(out _))
         {
             // Earlier states are not part of the next check.
         }
 
         _ = await session.ExecuteAsync("INSERT INTO t VALUES (2);", default);
-        await Task.Delay(Quiet);
         feed.Resume();
         await Assert.That(await NextAsync(states, Number)).IsEqualTo("2");
     }

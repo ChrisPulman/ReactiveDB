@@ -92,6 +92,27 @@ internal sealed class LinkConnection(LinkTarget target, LinkIdentity identity) :
         }
     }
 
+    /// <summary>Opens a persistent reactive connection using the existing certificate and address selection.</summary>
+    /// <param name="cancellationToken">Stops connection establishment.</param>
+    /// <returns>The owned reactive client.</returns>
+    internal async Task<DatabaseLinkClient> ConnectReactiveAsync(CancellationToken cancellationToken)
+    {
+        var socket = await ReachAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await SecureAsync(
+                socket,
+                waiting => DatabaseLinkClient.ConnectReactiveAsync(new NetworkStream(socket, true), ServerName, identity.Certificate, identity.Authorities, Mode, waiting),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (IOException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // A revoked client and a dropped connection can both see EOF during negotiation.
+            _ = await ListAsync(cancellationToken).ConfigureAwait(false);
+            throw;
+        }
+    }
+
     /// <summary>Finds out why no answer came: a server that still answers has failed to run the operation.</summary>
     /// <param name="operation">Operation.</param>
     /// <param name="error">Failure.</param>

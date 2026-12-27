@@ -55,6 +55,7 @@ internal static class LinkResponse
                 operations.Add(new(name, row.GetValueOrDefault("kind") is "command", row.GetValueOrDefault("description") as string)
                 {
                     Rows = row.GetValueOrDefault("rows") as long?,
+                    SupportsSnapshots = row.GetValueOrDefault("snapshots") is true,
                     Columns = LinkColumns.Read(row.GetValueOrDefault("columns") as string),
                 });
             }

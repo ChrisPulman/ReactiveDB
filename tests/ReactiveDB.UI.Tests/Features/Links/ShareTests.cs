@@ -2,12 +2,14 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Security.Cryptography.X509Certificates;
 using Avalonia.Controls;
 using Avalonia.Input;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Links;
 using ReactiveDB.UI.Features.Links;
 using ReactiveDB.UI.Shell;
+using ReactiveDB.UI.Tests.Data;
 using ReactiveDB.UI.Tests.Features.Transfer;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
@@ -78,10 +80,7 @@ public sealed class ShareTests
         Interface.Press(view, PhysicalKey.End, RawInputModifiers.Control);
         await Assert.That(window.Table.Selected).IsEqualTo(count - 1);
         var details = await DetailsAsync();
-        await window.RunAsync(remote, LinkWindow.Operation);
-        await window.UntilStatusAsync(AllRows);
-        _ = window.Shell.OpenSource(shop, ShareSection.Id);
-        window.Go(ShareView.ActivityTab);
+        _ = await remote.ExecuteAsync(LinkWindow.Operation, CancellationToken.None);
         await Interface.UntilAsync(() => window.Table.Count > count);
         window.Table.FocusRows();
         await Assert.That(window.Table.Selected).IsEqualTo(window.Table.Count - 1);
@@ -174,22 +173,79 @@ public sealed class ShareTests
         var grid = page.Results.Grid;
         await Assert.That(grid.Focus()).IsTrue();
         grid.Select(1, 1);
-        var target = new CommandTarget(window.Shell, shop);
-        await window.Shell.Commands.RunAsync(StopSharing, target);
-        Interface.Press(view, PhysicalKey.F5);
-        await window.UntilStatusAsync("cannot be reached");
+        await StopWithClientAsync(window, new(window.Shell, shop));
+        await window.UntilStatusAsync("Reconnecting");
         await Assert.That(grid.IsEffectivelyVisible).IsTrue();
         await Assert.That(grid.IsFocused).IsTrue();
         await Assert.That(grid.Current).IsEqualTo((1, 1));
-        _ = window.Shell.OpenSource(shop, ShareSection.Id);
-        await LinkWindow.UntilShownAsync("Start sharing", view);
-        Interface.Click(view, "Start sharing");
-        await LinkWindow.UntilShownAsync("Stop sharing", view);
+        await StartAgainAsync(window, view, shop);
         window.Shell.Pages.Activate(page);
         await window.UntilStatusAsync(AllRows);
         await Assert.That(grid.Current).IsEqualTo((1, 1));
         await Assert.That(grid.IsFocused).IsTrue();
         await Assert.That(grid.Source!.Count).IsEqualTo(1 + 1 + 1);
+    });
+
+    /// <summary>An earlier server without live queries is asked once for each run, and again after an interruption.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task AsksAnOrdinaryServer() => Interface.RunAsync(static async view =>
+    {
+        await using var server = LinkServer.Start(new()
+        {
+            [LinkWindow.Operation] = "SELECT range AS id FROM range(3)",
+            [LinkProtocol.ListOperation] = $"SELECT '{LinkWindow.Operation}' AS name, 'query' AS kind",
+        });
+        var window = new LinkWindow(view);
+        var identity = new LinkIdentity(
+            X509CertificateLoader.LoadPkcs12(server.Certificates.Client.Export(X509ContentType.Pkcs12), null, X509KeyStorageFlags.Exportable),
+            [X509CertificateLoader.LoadCertificate(server.Certificates.Root.RawData)]);
+        var remote = await LinkSession.OpenAsync(new("Earlier shop", [LinkAddresses.Localhost], server.Port), identity, CancellationToken.None);
+        await window.Shell.Sources.AddAsync(remote, null);
+        await Assert.That(remote.SupportsLiveQueries).IsFalse();
+        await Assert.That(remote.ConnectionState).IsNull();
+        await Assert.That(() => remote.WatchQueryAsync(LinkWindow.Operation, CancellationToken.None)).Throws<NotSupportedException>();
+        await window.RunAsync(remote, LinkWindow.Operation);
+        await window.UntilStatusAsync(AllRows);
+        var page = (OperationPage)window.Shell.Pages.Current!;
+        var grid = page.Results.Grid;
+        var cancel = Interface.Find<Button>(page.View, static button => Interface.NameOf(button) == "Cancel");
+        await Assert.That(cancel.IsEnabled).IsFalse();
+        var port = server.Suspend();
+        page.Run();
+        await window.UntilStatusAsync("you see the earlier rows");
+        await Assert.That(grid.IsEffectivelyVisible).IsTrue();
+        Interface.Click(cancel);
+        await Assert.That(page.Status).Contains("Run the query again when it is available.");
+        page.Run();
+        await window.UntilStatusAsync("you see the earlier rows");
+        server.Resume(port);
+        await window.UntilStatusAsync(AllRows);
+        await Assert.That(grid.Source!.Count).IsEqualTo(1 + 1 + 1);
+    });
+
+    /// <summary>A connection state that arrives after its rows does not hide that they are live, and the end of the query does.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ShowsLateStatesAndTheEnd() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        var window = new LinkWindow(view);
+        var shop = await window.AddShopAsync();
+        await window.ShareAsync(shop);
+        var remote = await window.ConnectAsync(directory.File(Invitation), await window.InviteAsync(directory.File(Invitation)));
+        await window.RunAsync(remote, LinkWindow.Operation);
+        await window.UntilStatusAsync(AllRows);
+        var page = (OperationPage)window.Shell.Pages.Current!;
+        page.ShowConnectionState(DatabaseLinkConnectionState.Connecting);
+        await Assert.That(page.Status).Contains("Connecting. Earlier rows remain visible.");
+        page.ShowConnectionState(DatabaseLinkConnectionState.Connected);
+        await Assert.That(page.Status).StartsWith("Live").And.Contains(AllRows);
+        await shop.DisposeAsync();
+        await window.UntilStatusAsync("The shared query ended. Run again to resume.");
+        page.ShowConnectionState(DatabaseLinkConnectionState.Reconnecting);
+        await Assert.That(page.Status).Contains("ended");
     });
 
     /// <summary>The buttons above the rows of a shared query keep their places and the keyboard, so that a late click on Cancel does not ask for the rows again.</summary>
@@ -198,7 +254,7 @@ public sealed class ShareTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task ButtonsKeepTheirPlaces() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        const string stopped = "Run the query again when it is available.";
+        const string stopped = "Live query stopped. Run again to resume.";
         var window = new LinkWindow(view);
         var shop = await window.AddShopAsync();
         await window.ShareAsync(shop);
@@ -208,17 +264,17 @@ public sealed class ShareTests
         var page = (OperationPage)window.Shell.Pages.Current!;
         var run = Interface.Find<Button>(page.View, static button => Interface.NameOf(button) == "Run again");
         var cancel = Interface.Find<Button>(page.View, static button => Interface.NameOf(button) == "Cancel");
-        await Assert.That(cancel is { IsEffectivelyVisible: true, IsEnabled: false }).IsTrue();
-        var changes = 0;
-        cancel.PropertyChanged += (_, e) => changes += e.Property == InputElement.IsEnabledProperty ? 1 : 0;
+        await Assert.That(cancel is { IsEffectivelyVisible: true, IsEnabled: true }).IsTrue();
+        Interface.Click(cancel);
+        await window.UntilStatusAsync(stopped);
+        await Assert.That(cancel.IsEnabled).IsFalse();
         await Assert.That(run.Focus()).IsTrue();
         Interface.Press(view, PhysicalKey.Enter);
-        await Interface.UntilAsync(() => changes == 1 + 1);
+        await Interface.UntilAsync(() => cancel.IsEnabled);
         await Assert.That(run is { IsFocused: true, IsEffectivelyVisible: true }).IsTrue();
         await window.UntilStatusAsync(AllRows);
-        await window.Shell.Commands.RunAsync(StopSharing, new(window.Shell, shop));
-        Interface.Press(view, PhysicalKey.F5);
-        await window.UntilStatusAsync("cannot be reached");
+        await StopWithClientAsync(window, new(window.Shell, shop));
+        await window.UntilStatusAsync("Reconnecting");
         Interface.Click(cancel);
         await Assert.That(page.Status).EndsWith(stopped);
         await Assert.That(page.Results.Grid.IsFocused).IsTrue();
@@ -241,7 +297,6 @@ public sealed class ShareTests
         var page = (OperationPage)window.Shell.Pages.Current!;
         await Assert.That(page.Results.Grid.Focus()).IsTrue();
         _ = await shop.ExecuteAsync("DROP TABLE items", CancellationToken.None);
-        Interface.Press(view, PhysicalKey.F5);
         await Interface.UntilAsync(() => !page.Results.Grid.IsEffectivelyVisible);
         await Assert.That(Interface.Focused(view) is Button button && Interface.NameOf(button) == "Run again").IsTrue();
         _ = await shop.ExecuteAsync("CREATE TABLE items (id INTEGER, name VARCHAR); INSERT INTO items VALUES (4, 'Nib')", CancellationToken.None);
@@ -361,4 +416,29 @@ public sealed class ShareTests
         await window.UntilTextAsync("The certificates of this computer were replaced.");
         await Assert.That(window.Shell.Dialogs.IsOpen).IsFalse();
     });
+
+    /// <summary>Shares a database again with its button.</summary>
+    /// <param name="window">Window.</param>
+    /// <param name="view">Main view.</param>
+    /// <param name="database">Database that was shared before.</param>
+    /// <returns>Completion when clients can connect.</returns>
+    private static async Task StartAgainAsync(LinkWindow window, MainView view, IDataSession database)
+    {
+        _ = window.Shell.OpenSource(database, ShareSection.Id);
+        await LinkWindow.UntilShownAsync("Start sharing", view);
+        Interface.Click(view, "Start sharing");
+        await LinkWindow.UntilShownAsync("Stop sharing", view);
+    }
+
+    /// <summary>Confirms closing the persistent connection while the query is live.</summary>
+    /// <param name="window">Sharing window.</param>
+    /// <param name="target">Database to take offline.</param>
+    /// <returns>Completion of the host shutdown.</returns>
+    private static async Task StopWithClientAsync(LinkWindow window, CommandTarget target)
+    {
+        var stopping = window.Shell.Commands.RunAsync(StopSharing, target);
+        await Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen);
+        Interface.Click(window.Shell.Dialogs, "Stop sharing");
+        await stopping;
+    }
 }

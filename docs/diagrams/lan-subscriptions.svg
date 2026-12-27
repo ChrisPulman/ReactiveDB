@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600" role="img" aria-labelledby="title desc" font-family="Arial, sans-serif">
+<title id="title">Multiplexed LAN subscriptions</title><desc id="desc">Two authorized query subscriptions and command replies share a mutual TLS session.</desc>
+<rect width="960" height="600" fill="#f2f6fc"/><rect width="960" height="114" fill="#112948"/>
+<text x="28" y="46" font-size="33" font-weight="700" fill="#fff">Multiplexed LAN subscriptions</text>
+<text x="28" y="86" font-size="21" fill="#d3e6ff">One session carries named operations and independent query subscriptions.</text>
+<rect x="24" y="140" width="300" height="338" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="636" y="140" width="300" height="338" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<text x="44" y="184" font-size="23" font-weight="700" fill="#2155b5">LAN dashboard</text>
+<text x="656" y="184" font-size="23" font-weight="700" fill="#006e69">Warehouse host</text>
+<text x="44" y="235" font-size="21" fill="#334d69">Watch orders.list</text>
+<text x="44" y="267" font-size="21" fill="#334d69">Watch stock.summary</text>
+<text x="44" y="330" font-size="21" fill="#334d69">Run orders.markSent</text>
+<text x="44" y="362" font-size="21" fill="#334d69">when the user chooses.</text>
+<text x="656" y="235" font-size="21" fill="#334d69">Authorize each query.</text>
+<text x="656" y="267" font-size="21" fill="#334d69">Keep SQL on the host.</text>
+<text x="656" y="330" font-size="21" fill="#334d69">Observe committed state.</text>
+<text x="656" y="362" font-size="21" fill="#334d69">Bound snapshot delivery.</text>
+<text x="480" y="207" text-anchor="middle" font-size="20" font-weight="700" fill="#2155b5">Subscribe by name</text>
+<path d="M337 224H612" stroke="#2155b5" stroke-width="3"/><path d="M622 224l-14 -8v16Z" fill="#2155b5"/>
+<path d="M622 300H347" stroke="#006e69" stroke-width="3"/><path d="M337 300l14 -8v16Z" fill="#006e69"/>
+<text x="480" y="331" text-anchor="middle" font-size="20" font-weight="700" fill="#006e69">Full query snapshots</text>
+<path d="M622 391H347" stroke="#683daf" stroke-width="3"/><path d="M337 391l14 -8v16Z" fill="#683daf"/>
+<text x="480" y="423" text-anchor="middle" font-size="20" font-weight="700" fill="#683daf">Command replies</text>
+<rect x="24" y="505" width="912" height="66" rx="12" fill="#dfe9f8"/>
+<text x="480" y="546" text-anchor="middle" font-size="20" font-weight="700" fill="#112948">Latest state is coalesced per subscription. No polling or durable replay.</text>
+</svg>
