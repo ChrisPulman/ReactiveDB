@@ -228,24 +228,29 @@ internal sealed class DashboardFeed(Func<TileSource, IDataSession?> find, Action
     /// <returns>A task that completes with the query.</returns>
     private async Task RunDueAsync(TileSchedule tile, IDataSession session, Dictionary<IDataSession, DatabaseSnapshot> snapshots, CancellationToken cancellationToken)
     {
-        var version = Version(session);
+        var current = session is NativeSession { Attachments.Items.Count: 0 } database ? database.Snapshot : null;
+        var version = current?.Version ?? Version(session);
         if (!tile.IsDue(session, version, time.GetUtcNow()))
         {
             return;
         }
 
-        if (session is NativeSession { Attachments.Items.Count: 0 } database && !snapshots.ContainsKey(session))
+        DatabaseSnapshot? snapshot = null;
+        if (current is not null)
         {
-            snapshots[session] = database.Snapshot;
+            _ = snapshots.TryAdd(session, current);
+            snapshot = snapshots[session];
         }
 
-        await RunTileAsync(tile, session, version, snapshots.GetValueOrDefault(session), cancellationToken).ConfigureAwait(false);
+        // Later tiles can share an earlier snapshot even if a commit arrived during this refresh.
+        // Remember the version actually queried so the next refresh still sees that commit.
+        await RunTileAsync(tile, session, snapshot?.Version ?? version, snapshot, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Runs the query of a tile. A problem stays inside the tile.</summary>
     /// <param name="tile">Tile.</param>
     /// <param name="session">Source.</param>
-    /// <param name="version">Number of reported changes, or null.</param>
+    /// <param name="version">Version of the queried snapshot or count of reported changes, if available.</param>
     /// <param name="snapshot">State of the database, or null.</param>
     /// <param name="cancellationToken">Stops the query.</param>
     /// <returns>A task that completes with the query.</returns>

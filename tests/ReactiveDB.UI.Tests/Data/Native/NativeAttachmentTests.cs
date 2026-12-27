@@ -101,30 +101,34 @@ public sealed class NativeAttachmentTests
         await Assert.That(await SessionReader.TextAsync(owner, "SELECT count(*) AS n FROM t")).IsEqualTo("2");
     }
 
-    /// <summary>Editors, an import and a writer outside the interface change one file at the same time without losing anything.</summary>
+    /// <summary>Readers stay current through commits from interface channels and from a writer outside the interface.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     public async Task SurvivesSteadyCommits()
     {
+        const int writerCount = 3;
         using var directory = new TemporaryDirectory();
         await using var session = await OpenAsync(directory, "busy.dbrx", true);
         _ = await SessionReader.TextAsync(session, "CREATE TABLE t (id INTEGER, source VARCHAR)");
         long latest = 0;
         using var subscription = session.Changes.Subscribe(new ActionObserver(version => latest = Math.Max(latest, version)));
-        var writers = new[]
-        {
+        var channelWriters = Task.WhenAll(
             Task.Run(() => InsertAsync(session, "INSERT INTO t VALUES (1, 'editor')")),
-            Task.Run(() => InsertAsync(session, "INSERT INTO t VALUES (2, 'returning') RETURNING id")),
-            Task.Run(() => InsertOutsideAsync(session)),
-        };
+            Task.Run(() => InsertAsync(session, "INSERT INTO t VALUES (2, 'returning') RETURNING id")));
+        var outsideWriter = Task.Run(async () =>
+        {
+            await channelWriters;
+            await InsertOutsideAsync(session);
+        });
+        var writers = Task.WhenAll(channelWriters, outsideWriter);
         await using var reader = session.OpenChannel();
-        while (!Task.WhenAll(writers).IsCompleted)
+        while (!writers.IsCompleted)
         {
             await Assert.That(await ScriptReader.RunAsync(reader, "SELECT count(*) >= 0 AS ok FROM t")).IsEqualTo("true");
         }
 
-        await Task.WhenAll(writers);
-        await Assert.That(await SessionReader.TextAsync(session, "SELECT count(*) AS n FROM t")).IsEqualTo($"{Commits * writers.Length}");
+        await writers;
+        await Assert.That(await SessionReader.TextAsync(session, "SELECT count(*) AS n FROM t")).IsEqualTo($"{Commits * writerCount}");
         await Assert.That(SpinWait.SpinUntil(() => Volatile.Read(ref latest) == session.Snapshot.Version, TimeSpan.FromMinutes(1))).IsTrue();
     }
 

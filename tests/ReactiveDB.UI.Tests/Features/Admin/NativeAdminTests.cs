@@ -62,11 +62,11 @@ public sealed class NativeAdminTests
             var text = AdminPage.TextOf(overview.View);
             await Assert.That(text).Contains("Used of the 2 GiB limit").And.Contains("1 table without a primary key").And.Contains("items");
             await Assert.That(text).DoesNotContain("Loading");
-            Interface.Click(overview.View, "Show all: Largest tables");
+            await Interface.ClickWhenReadyAsync(overview.View, "Show all: Largest tables");
             await Assert.That(((SectionPageOf(view)).Current as ReportSection)?.Current).IsEqualTo(NativeHealth.TablesReport);
             Interface.Press(view, PhysicalKey.Digit1, (RawInputModifiers)Gestures.SectionModifier);
             await Assert.That(SectionPageOf(view).Current).IsSameReferenceAs(overview);
-            Interface.Click(overview.View, "Open table items");
+            await Interface.ClickWhenReadyAsync(overview.View, "Open table items");
             await Interface.UntilAsync(() => view.Shell.Pages.Current?.Title.Value.Text == "items");
         });
     }
@@ -122,7 +122,7 @@ public sealed class NativeAdminTests
             filter.Text = string.Empty;
             _ = lists.Grid.Focus();
             Interface.Press(view, PhysicalKey.ArrowDown);
-            Interface.Click(lists.View, "Inspect storage");
+            await Interface.ClickWhenReadyAsync(lists.View, "Inspect storage");
             await Interface.UntilAsync(() => lists is { Current: NativeAdmin.SegmentsReport, IsLoading: false });
             await Assert.That(AdminPage.TextOf(lists.View)).Contains("main.notes");
             var choice = Interface.Find<ComboBox>(lists.View, static box => Avalonia.Automation.AutomationProperties.GetName(box) == AdminNames.Table);
@@ -160,7 +160,7 @@ public sealed class NativeAdminTests
             Interface.Press(view, PhysicalKey.Enter);
             await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen && !lists.IsLoading);
             await Assert.That(lists.Rows[setting].Text(AdminNames.Value)).IsEqualTo("500");
-            Interface.Click(lists.View, "Reset");
+            await Interface.ClickWhenReadyAsync(lists.View, "Reset");
             await Interface.UntilAsync(() => !lists.IsLoading && lists.Rows[setting].Text(AdminNames.Value) == "100000");
         });
     }
@@ -183,7 +183,7 @@ public sealed class NativeAdminTests
             Interface.Press(view, PhysicalKey.ArrowDown);
             Interface.Press(view, PhysicalKey.ArrowDown);
             var earlier = lists.Rows[Earlier].Whole(AdminNames.Version);
-            Interface.Click(lists.View, "Compare with now");
+            await Interface.ClickWhenReadyAsync(lists.View, "Compare with now");
             await Interface.UntilAsync(() => lists is { Current: NativeVersions.CompareReport, IsLoading: false });
             await Assert.That(lists.Rows[0].Whole(NativeReports.Removed)).IsEqualTo(1);
 
@@ -224,7 +224,7 @@ public sealed class NativeAdminTests
                     _ = shell.OpenSource(session, AdminSections.Versions);
                     await Interface.UntilAsync(() => !lists.IsLoading);
                     lists.Grid.Select(1, 0);
-                    Interface.Click(lists.View, "Look at this version");
+                    await Interface.ClickWhenReadyAsync(lists.View, "Look at this version");
                     await AdminPage.OpenedAsync(view, count + 1);
                 }
             }
@@ -269,21 +269,21 @@ public sealed class NativeAdminTests
             var session = await AdminPage.CreateAsync(view.Shell, directory.File(Shop));
             var lists = await AdminPage.OpenAsync(view, session, AdminSections.Versions, NativeHealth.SnapshotReport);
             await Assert.That(AdminPage.TextOf(lists.View)).Contains("No snapshots.");
-            Interface.Click(lists.View, "Take snapshot…");
+            await Interface.ClickWhenReadyAsync(lists.View, "Take snapshot…");
             await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
             Interface.Press(view, PhysicalKey.A, RawInputModifiers.Control);
             Interface.Type(view, "safe");
             Interface.Press(view, PhysicalKey.Enter);
             await Interface.UntilAsync(() => session.Pins.Items.Count == 1 && !lists.IsLoading && lists.Rows.Count == 1);
             _ = await session.ExecuteAsync("INSERT INTO items VALUES (3, 'plum');", CancellationToken.None);
-            Interface.Click(lists.View, "Compare with now");
+            await Interface.ClickWhenReadyAsync(lists.View, "Compare with now");
             await Interface.UntilAsync(() => lists is { Current: NativeVersions.CompareReport, IsLoading: false });
             await Assert.That(lists.Rows[0].Whole(NativeReports.Added)).IsEqualTo(1);
             lists.Select(NativeHealth.SnapshotReport);
             await Interface.UntilAsync(() => !lists.IsLoading);
-            Interface.Click(lists.View, "Release");
+            await Interface.ClickWhenReadyAsync(lists.View, "Release");
             await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
-            Interface.Click(view.Shell.Dialogs, "Release");
+            await Interface.ClickWhenReadyAsync(view.Shell.Dialogs, "Release");
             await Interface.UntilAsync(() => session.Pins.Items.Count == 0);
         });
     }
@@ -321,10 +321,10 @@ public sealed class NativeAdminTests
             var session = await AdminPage.CreateAsync(view.Shell, directory.File(Shop));
             using var pin = session.Pins.Add("safe", session.Snapshot);
             var lists = await AdminPage.OpenAsync(view, session, AdminSections.Versions, NativeHealth.SnapshotReport);
-            Interface.Click(lists.View, "Save as…");
+            await Interface.ClickWhenReadyAsync(lists.View, "Save as…");
             await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
             await Assert.That(AdminPage.TextOf(view.Shell.Dialogs)).Contains("Save snapshot safe");
-            Interface.Click(view.Shell.Dialogs, "Save");
+            await Interface.ClickWhenReadyAsync(view.Shell.Dialogs, "Save");
             await Interface.UntilAsync(() => view.Shell.Sources.Items.Count == 2);
             await Assert.That(view.Shell.Sources.Items[1].Location).StartsWith(directory.Path);
         });
@@ -385,23 +385,23 @@ public sealed class NativeAdminTests
             var session = await AdminPage.CreateAsync(shell, directory.File(Shop));
             var lists = await AdminPage.OpenAsync(view, session, AdminSections.Backups);
             await Assert.That(lists.Current).IsEqualTo(Backups.BackupsReport);
-            Interface.Click(lists.View, "Back up…");
+            await Interface.ClickWhenReadyAsync(lists.View, "Back up…");
             await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
-            Interface.Click(shell.Dialogs, BackUp);
+            await Interface.ClickWhenReadyAsync(shell.Dialogs, BackUp);
             await Interface.UntilAsync(() => shell.Work.Latest.Value.Text.StartsWith("Backed up to", StringComparison.Ordinal) && !lists.IsLoading && lists.Rows.Count == 1);
             await Assert.That(shell.Work.Latest.Value.Text).EndsWith("The copy has no errors.");
             await Assert.That(shell.Settings.State.Value.BackupFolder).IsEqualTo(directory.Path);
-            Interface.Click(lists.View, "Restore…");
+            await Interface.ClickWhenReadyAsync(lists.View, "Restore…");
             await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
-            Interface.Click(shell.Dialogs, "Restore");
+            await Interface.ClickWhenReadyAsync(shell.Dialogs, "Restore");
             await Interface.UntilAsync(() => shell.Sources.Items.Count == 2);
             await Assert.That(shell.Sources.Items[1].Name).Contains("-restored");
 
             // The name of the first copy is taken, so another one is suggested.
             _ = shell.OpenSource(session, AdminSections.Backups);
-            Interface.Click(lists.View, "Restore…");
+            await Interface.ClickWhenReadyAsync(lists.View, "Restore…");
             await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
-            Interface.Click(shell.Dialogs, "Restore");
+            await Interface.ClickWhenReadyAsync(shell.Dialogs, "Restore");
             await Interface.UntilAsync(() => shell.Sources.Items.Count == Copies - 1);
             await Assert.That(shell.Sources.Items[Copies - 1 - 1].Name).IsNotEqualTo(shell.Sources.Items[1].Name);
         });
@@ -425,12 +425,12 @@ public sealed class NativeAdminTests
             });
             var written = Backups.WriteAsync(shell, session);
             await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
-            Interface.Click(shell.Dialogs, BackUp);
+            await Interface.ClickWhenReadyAsync(shell.Dialogs, BackUp);
             await Interface.UntilAsync(() => written.IsCompleted || AdminPage.TextOf(shell.Dialogs).Contains("or cancel it: Merging the change log.", StringComparison.Ordinal));
             await Assert.That(shell.Dialogs.IsOpen).IsTrue();
             end.SetResult();
             _ = await work;
-            Interface.Click(shell.Dialogs, BackUp);
+            await Interface.ClickWhenReadyAsync(shell.Dialogs, BackUp);
             await Assert.That(await written).IsTrue();
         });
     }
@@ -450,7 +450,7 @@ public sealed class NativeAdminTests
             var merged = shell.Commands.RunAsync(CommandNames.MergeLog, new(shell, session));
             await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
             await Assert.That(AdminPage.TextOf(shell.Dialogs)).Contains("can no longer be opened or restored");
-            Interface.Click(shell.Dialogs, "Merge");
+            await Interface.ClickWhenReadyAsync(shell.Dialogs, "Merge");
             await merged;
             await Assert.That(shell.Work.Latest.Value.Text).IsEqualTo($"The change log of {session.Name} was merged.");
 
@@ -462,7 +462,7 @@ public sealed class NativeAdminTests
             var done = shell.Commands.RunAsync(CommandNames.ConvertFormat, new(shell, session));
             await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
             Interface.Press(view, PhysicalKey.ArrowDown);
-            Interface.Click(Interface.Find<Button>(shell.Dialogs, static button => button.IsDefault));
+            await Interface.ClickWhenReadyAsync(Interface.Find<Button>(shell.Dialogs, static button => button.IsDefault));
             await done;
             var converted = await NativeMaintenance.FormatAsync(session.Store, CancellationToken.None);
             await Assert.That(converted).IsNotEqualTo(format);

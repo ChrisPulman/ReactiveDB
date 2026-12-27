@@ -74,7 +74,7 @@ public sealed class CompareTests
         Interface.Press(view, PhysicalKey.Space);
         await Assert.That(DesignWindow.Texts(view)).Contains("Chosen: 3 of 3 tables and views that differ.");
         await Assert.That(string.Join('\n', LayoutCheck.Problems(view.Shell.Pages.Current!.View))).IsEmpty();
-        Interface.Click(view, Review);
+        await Interface.ClickWhenReadyAsync(view, Review);
         var dialog = await DesignWindow.DialogAsync(view);
         await Assert.That(DesignWindow.Texts(dialog)).Contains("Deletes data");
         await Assert.That(DesignWindow.Texts(dialog)).Contains("people: Add column email");
@@ -99,7 +99,7 @@ public sealed class CompareTests
         Interface.Press(view, PhysicalKey.ArrowDown);
         Interface.Press(view, PhysicalKey.Space);
         await Assert.That(DesignWindow.Texts(view)).Contains("Chosen: 1 of 3 tables and views that differ.");
-        Interface.Click(view, Review);
+        await Interface.ClickWhenReadyAsync(view, Review);
         _ = await DesignWindow.DialogAsync(view);
         await DesignWindow.AcceptAsync(view, RunAll);
         await Interface.UntilAsync(() => DesignWindow.Texts(view).Contains("of 2 tables and views that differ.", StringComparison.Ordinal));
@@ -141,7 +141,7 @@ public sealed class CompareTests
         _ = await ListAsync(view);
         var closing = view.Shell.Sources.CloseAsync(closesFirst ? view.Shell.Sources.Items[0] : archive);
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
-        Interface.Click(Interface.Find<DialogLayer>(view), closesFirst ? "Discard memory" : "Discard archive");
+        await Interface.ClickWhenReadyAsync(Interface.Find<DialogLayer>(view), closesFirst ? "Discard memory" : "Discard archive");
         await Assert.That(await closing).IsTrue();
         await Interface.UntilAsync(() => view.Shell.Pages.Items.Count == 0);
     });
@@ -156,7 +156,7 @@ public sealed class CompareTests
         await DesignWindow.RunAsync(view, Command, session, null);
         var dialog = await DesignWindow.DialogAsync(view);
         await Assert.That(DesignWindow.Texts(dialog)).Contains("Only memory is open. To compare it with another database, open that one first.");
-        Interface.Click(dialog, Compare);
+        await Interface.ClickWhenReadyAsync(dialog, Compare);
         await Interface.UntilAsync(() => DesignWindow.Texts(dialog).Contains("This would be compared with itself. Choose something else.", StringComparison.Ordinal));
         Interface.Press(view, PhysicalKey.Escape);
         await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
@@ -176,9 +176,9 @@ public sealed class CompareTests
         _ = await DesignWindow.DialogAsync(view);
         await DesignWindow.AcceptAsync(view, Compare);
         _ = await ListAsync(view);
-        Interface.Click(view, "Swap");
+        await Interface.ClickWhenReadyAsync(view, "Swap");
         await Interface.UntilAsync(() => DesignWindow.Texts(view).Contains("Remove column email", StringComparison.Ordinal));
-        Interface.Click(view, Editor);
+        await Interface.ClickWhenReadyAsync(view, Editor);
         await Interface.UntilAsync(() => script.Length != 0);
         await Assert.That(script).Contains("people DROP COLUMN email");
     });
@@ -213,9 +213,9 @@ public sealed class CompareTests
         {
             await CompareAsync(view);
             var writing = archive.Hold(nameof(ISchemaCatalog.DescribeAsync));
-            Interface.Click(view, button);
+            await Interface.ClickWhenReadyAsync(view, button);
             await Interface.UntilAsync(() => writing.IsReached);
-            Interface.Click(view, "Swap");
+            await Interface.ClickWhenReadyAsync(view, "Swap");
             view.Shell.Work.Report("Waiting.");
             writing.Open();
             await Interface.ReportsAsync(view.Shell.Work, "The direction was swapped in the meantime.");
@@ -225,9 +225,9 @@ public sealed class CompareTests
 
         // The other direction can be used as soon as it is compared.
         await CompareAsync(view);
-        Interface.Click(view, "Swap");
+        await Interface.ClickWhenReadyAsync(view, "Swap");
         await Interface.UntilAsync(() => DesignWindow.Texts(view).Contains("Remove column email", StringComparison.Ordinal));
-        Interface.Click(view, Editor);
+        await Interface.ClickWhenReadyAsync(view, Editor);
         await Interface.UntilAsync(() => script.Length != 0);
         await Assert.That(script).StartsWith("memory: -- Changes memory to match archive");
     });
@@ -245,9 +245,9 @@ public sealed class CompareTests
         var list = await ListAsync(view);
         foreach (var button in (string[])[Review, Editor])
         {
-            Interface.Click(view, "Choose all");
+            await Interface.ClickWhenReadyAsync(view, "Choose all");
             var writing = archive.Hold(nameof(ISchemaCatalog.DescribeAsync));
-            Interface.Click(view, button);
+            await Interface.ClickWhenReadyAsync(view, button);
             await Interface.UntilAsync(() => writing.IsReached);
 
             // The first row is the table that would be deleted.
@@ -263,7 +263,7 @@ public sealed class CompareTests
                 continue;
             }
 
-            Interface.Click(view.Shell.Dialogs, "Cancel");
+            await Interface.ClickWhenReadyAsync(view.Shell.Dialogs, "Cancel");
             await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
         }
     });
@@ -278,9 +278,9 @@ public sealed class CompareTests
         var (_, archive) = await OpenHeldAsync(view);
         await CompareAsync(view);
         var writing = archive.Hold(nameof(ISchemaCatalog.DescribeAsync));
-        Interface.Click(view, Review);
+        await Interface.ClickWhenReadyAsync(view, Review);
         await Interface.UntilAsync(() => writing.IsReached);
-        Interface.Click(view, "Choose none");
+        await Interface.ClickWhenReadyAsync(view, "Choose none");
         writing.Open();
         await Interface.ReportsAsync(view.Shell.Work, nothing);
         await Assert.That(view.Shell.Dialogs.IsOpen).IsFalse();
@@ -290,12 +290,12 @@ public sealed class CompareTests
         list.ChooseAll(true);
         await EnterRowAsync(view, archive, new(CatalogKind.Table, "logs", DesignWindow.Schema), "1");
         view.Shell.Pages.Activate(view.Shell.Pages.Items[0]);
-        Interface.Click(view, Review);
+        await Interface.ClickWhenReadyAsync(view, Review);
         var dialog = await DesignWindow.DialogAsync(view);
         await Assert.That(DesignWindow.Texts(dialog)).Contains("Save the changes?");
         list.ChooseAll(false);
         view.Shell.Work.Report("Waiting.");
-        Interface.Click(dialog, "Save");
+        await Interface.ClickWhenReadyAsync(dialog, "Save");
         await Interface.ReportsAsync(view.Shell.Work, nothing);
         await Assert.That(view.Shell.Dialogs.IsOpen).IsFalse();
         await Assert.That(DesignWindow.Columns(await DesignWindow.DescribeAsync(archive, People))).IsEqualTo("id");
@@ -313,7 +313,7 @@ public sealed class CompareTests
         var (_, archive) = await OpenHeldAsync(view);
         await CompareAsync(view);
         var writing = archive.Hold(nameof(ISchemaCatalog.DescribeAsync));
-        Interface.Click(view, Review);
+        await Interface.ClickWhenReadyAsync(view, Review);
         await Interface.UntilAsync(() => writing.IsReached);
 
         // Two clicks at once would be a double-click, which is one step.
@@ -334,9 +334,9 @@ public sealed class CompareTests
         var (memory, archive) = await OpenHeldAsync(view);
         await CompareAsync(view);
         var writing = archive.Hold(nameof(ISchemaCatalog.DescribeAsync));
-        Interface.Click(view, "Save script…");
+        await Interface.ClickWhenReadyAsync(view, "Save script…");
         await Assert.That(view.Shell.Work.Items.Value).IsEmpty();
-        Interface.Click(view, Editor);
+        await Interface.ClickWhenReadyAsync(view, Editor);
         await Interface.UntilAsync(() => writing.IsReached);
         var page = view.Shell.OpenTable(memory, new(CatalogKind.Table, People, DesignWindow.Schema), SectionIds.Data);
         Interface.Press(view, PhysicalKey.ArrowDown);
@@ -397,7 +397,7 @@ public sealed class CompareTests
         var logs = new CatalogItem(CatalogKind.Table, "logs", DesignWindow.Schema);
         await EnterRowAsync(view, archive, logs, "1");
         await CompareAsync(view);
-        Interface.Click(view, Review);
+        await Interface.ClickWhenReadyAsync(view, Review);
         var dialog = await DesignWindow.DialogAsync(view);
         await Assert.That(DesignWindow.Texts(dialog)).Contains("Save the changes?");
         Interface.Press(view, PhysicalKey.Escape);
@@ -405,12 +405,12 @@ public sealed class CompareTests
         await Assert.That((await TablePage.OpenAsync(view, archive, logs)).Section.IsChanged).IsTrue();
 
         view.Shell.Pages.Activate(view.Shell.Pages.Items[^1]);
-        Interface.Click(view, Review);
+        await Interface.ClickWhenReadyAsync(view, Review);
         dialog = await DesignWindow.DialogAsync(view);
-        Interface.Click(dialog, "Save");
+        await Interface.ClickWhenReadyAsync(dialog, "Save");
         await Interface.UntilAsync(() => DesignWindow.Texts(view.Shell.Dialogs).Contains("Change archive?", StringComparison.Ordinal));
         var listing = archive.Hold(nameof(ISchemaCatalog.BrowseAsync));
-        Interface.Click(Interface.Find<DialogLayer>(view), RunAll);
+        await Interface.ClickWhenReadyAsync(Interface.Find<DialogLayer>(view), RunAll);
         await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
         await Interface.UntilAsync(() => listing.IsReached);
         await EnterRowAsync(view, archive, logs, "2");

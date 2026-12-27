@@ -54,7 +54,7 @@ public sealed class DatabaseFolderDialogTests
         FormKeys.Enter(view, "Create the folder in", directory.Path);
         FormKeys.Enter(view, "Name of the new folder", Prices);
         FormKeys.Choose(view, "Format of the rows", "Parquet");
-        Interface.Click(shell.Dialogs, "Export");
+        await Interface.ClickWhenReadyAsync(shell.Dialogs, "Export");
         await Interface.UntilAsync(() => FormKeys.Shows(view, "cannot store prices.total (HUGEINT)"));
         foreach (var (width, height) in Sizes)
         {
@@ -63,7 +63,7 @@ public sealed class DatabaseFolderDialogTests
         }
 
         FormKeys.Choose(view, "Format of the rows", "CSV");
-        Interface.Click(shell.Dialogs, "Export");
+        await Interface.ClickWhenReadyAsync(shell.Dialogs, "Export");
         await Interface.UntilAsync(() => FormKeys.Shows(view, "Export finished"));
         Interface.Press(view, PhysicalKey.Escape);
         await command;
@@ -72,7 +72,7 @@ public sealed class DatabaseFolderDialogTests
         command = shell.Commands.RunAsync(ImportCommand, new(shell, source));
         await Interface.UntilAsync(() => FormKeys.Shows(view, Into));
         FormKeys.Enter(view, Folder, directory.Path);
-        Interface.Click(shell.Dialogs, Import);
+        await Interface.ClickWhenReadyAsync(shell.Dialogs, Import);
         await Interface.UntilAsync(() => FormKeys.Shows(view, "has no manifest.json"));
         FormKeys.Enter(view, Folder, Path.Combine(directory.Path, Prices));
         foreach (var (width, height) in Sizes)
@@ -81,7 +81,7 @@ public sealed class DatabaseFolderDialogTests
             await Assert.That(LayoutCheck.Problems(shell.Dialogs)).IsEmpty();
         }
 
-        Interface.Click(shell.Dialogs, Import);
+        await Interface.ClickWhenReadyAsync(shell.Dialogs, Import);
         await command;
         var opened = shell.Sources.Items[^1];
         await Assert.That(opened.Name).IsEqualTo("prices.dbrx");
@@ -110,7 +110,7 @@ public sealed class DatabaseFolderDialogTests
         _ = await shell.Sources.CloseAsync(shell.Sources.Items[^1]);
         await StartAsync(view, folder, path);
         await Interface.UntilAsync(() => FormKeys.Shows(view, "again.dbrx already exists in this folder"));
-        Interface.Click(shell.Dialogs, "Cancel");
+        await Interface.ClickWhenReadyAsync(shell.Dialogs, "Cancel");
         await Interface.UntilAsync(() => !shell.Dialogs.IsOpen);
 
         // A source of another kind can be selected, because the folder does not have to go there.
@@ -124,7 +124,7 @@ public sealed class DatabaseFolderDialogTests
         await Interface.UntilAsync(() => FormKeys.Shows(view, Into));
         FormKeys.Choose(view, Into, empty.Name);
         FormKeys.Enter(view, Folder, folder);
-        Interface.Click(shell.Dialogs, Import);
+        await Interface.ClickWhenReadyAsync(shell.Dialogs, Import);
         await command;
         await Assert.That(await SessionReader.TextAsync(empty, PriceQuery)).IsEqualTo("2.50");
     });
@@ -140,6 +140,6 @@ public sealed class DatabaseFolderDialogTests
         await Interface.UntilAsync(() => FormKeys.Shows(view, Into));
         FormKeys.Enter(view, Folder, folder);
         FormKeys.Enter(view, "New database", path);
-        Interface.Click(view.Shell.Dialogs, Import);
+        await Interface.ClickWhenReadyAsync(view.Shell.Dialogs, Import);
     }
 }

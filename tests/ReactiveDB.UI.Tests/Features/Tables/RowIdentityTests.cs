@@ -402,12 +402,14 @@ public sealed class RowIdentityTests
     {
         const int many = RowFollower.MaximumRows + 1;
         await FillAsync(page);
-        page.Section.RefreshAutomatically(true);
         page.Select(1, Name);
         page.Grid.Offset = new(0, many * page.Grid.RowHeight);
         Interface.Draw();
         await Interface.UntilAsync(() => page.Rows.Pages.Loaded(many) is not null);
         page.Grid.Follow(1, many);
+
+        // The fill can still have a sampled change notification on its way. Protect the selection before enabling automatic refresh.
+        page.Section.RefreshAutomatically(true);
         var (range, count) = (page.Grid.Range, page.Rows.Pages.Count);
         _ = await session.ExecuteAsync(Earlier, CancellationToken.None);
         await Interface.UntilAsync(() => page.Layout.Notice.IsVisible);

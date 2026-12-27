@@ -23,12 +23,6 @@ internal sealed class ProfileFile<T>(string path, Func<byte[], T?> parse, Func<T
     /// <summary>Changes that were not saved yet.</summary>
     private readonly List<Func<T, T>> _waiting = [];
 
-    /// <summary>Latest known content.</summary>
-    private T? _content;
-
-    /// <summary>Time of the latest known content.</summary>
-    private DateTime _written;
-
     /// <summary>Reads the file. A damaged one is copied first, because the next change replaces it.</summary>
     /// <param name="content">Content with the changes that were not saved yet, or null when the file is missing or damaged.</param>
     /// <returns>Whether the file may be replaced. One that exists and cannot be read or copied at the moment must stay as it is.</returns>
@@ -42,13 +36,9 @@ internal sealed class ProfileFile<T>(string path, Func<byte[], T?> parse, Func<T
                 return true;
             }
 
-            var written = File.GetLastWriteTimeUtc(path);
-            if (_content is null || written != _written)
-            {
-                (_content, _written) = (parse(File.ReadAllBytes(path)), written);
-            }
-
-            content = _content is null ? null : Resume(_content);
+            // Another window can replace the file without changing its timestamp.
+            var present = parse(File.ReadAllBytes(path));
+            content = present is null ? null : Resume(present);
             return true;
         }
         catch (JsonException error)
@@ -78,8 +68,6 @@ internal sealed class ProfileFile<T>(string path, Func<byte[], T?> parse, Func<T
             AtomicFile.CreatePrivateFolder(folder);
             await using var turn = await ProfileLock.EnterAsync(folder).ConfigureAwait(false);
 
-            // Two changes within a few milliseconds can leave the same time on the file, so the time does not prove that it is the known one.
-            _content = null;
             if (!TryRead(out var present))
             {
                 throw new IOException($"'{Path.GetFileName(path)}' cannot be read at the moment, so the change was not saved.");
@@ -87,7 +75,6 @@ internal sealed class ProfileFile<T>(string path, Func<byte[], T?> parse, Func<T
 
             var changed = present is null ? content : change(present);
             _ = await AtomicFile.WritePrivateAsync(path, format(changed), CancellationToken.None).ConfigureAwait(false);
-            (_content, _written) = (changed, File.GetLastWriteTimeUtc(path));
             _waiting.Clear();
             return changed;
         }
