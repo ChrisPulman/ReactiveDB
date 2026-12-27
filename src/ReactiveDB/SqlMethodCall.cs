@@ -9,6 +9,9 @@ namespace ReactiveDB;
 /// <summary>Recognizes calls and constants that an access method can answer.</summary>
 internal static class SqlMethodCall
 {
+    /// <summary>Regex group of a table qualifier.</summary>
+    private const string QualifierGroup = "qualifier";
+
     /// <summary>A function name before its argument list.</summary>
     private static readonly Regex Header = new(
         @"\A(?<name>\w+)\s*\(",
@@ -17,7 +20,7 @@ internal static class SqlMethodCall
 
     /// <summary>A column with an optional source alias.</summary>
     private static readonly Regex Column = new(
-        @"\A\s*(?:\w+\s*\.\s*)?(?<name>\w+)\s*\z",
+        @"\A\s*(?:(?<qualifier>\w+)\s*\.\s*)?(?<name>\w+)\s*\z",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking,
         TimeSpan.FromSeconds(1));
 
@@ -38,10 +41,17 @@ internal static class SqlMethodCall
 
     /// <summary>Resolves an argument to a table column.</summary>
     /// <param name="layout">Table declaration.</param>
+    /// <param name="source">Table name or alias of the statement.</param>
     /// <param name="text">Argument.</param>
-    /// <returns>Column position, or a negative number.</returns>
-    internal static int Position(SqlLayout layout, string text) =>
-        Column.Match(text) is { Success: true } match ? layout.Selectors.IndexOf(match.Groups["name"].Value) : -1;
+    /// <returns>Column position, or a negative number for a struct field, an outer column or another expression.</returns>
+    internal static int Position(SqlLayout layout, string source, string text)
+    {
+        var groups = Column.Match(text).Groups;
+        var qualifier = groups[QualifierGroup];
+        return qualifier.Success && !qualifier.Value.Equals(source, StringComparison.OrdinalIgnoreCase)
+            ? -1
+            : layout.Selectors.IndexOf(groups["name"].Value);
+    }
 
     /// <summary>Evaluates an argument that needs neither a row nor statement state.</summary>
     /// <param name="text">Argument.</param>

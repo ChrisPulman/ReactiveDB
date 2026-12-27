@@ -10,7 +10,8 @@ namespace ReactiveDB;
 /// <summary>Schema information required to read a snapshot.</summary>
 /// <param name="Partitions">Partition names and primitive types.</param>
 /// <param name="Mapping">Optional logical column mapping.</param>
-internal sealed record DeltaTableMetadata(Dictionary<string, string> Partitions, DeltaColumnMapping? Mapping)
+/// <param name="Schema">Schema text of a table without column mapping, when present.</param>
+internal sealed record DeltaTableMetadata(Dictionary<string, string> Partitions, DeltaColumnMapping? Mapping, string? Schema = null)
 {
     /// <summary>Prefix of properties interpreted by table readers and writers.</summary>
     private const string PropertyPrefix = "delta.";
@@ -72,7 +73,7 @@ internal sealed record DeltaTableMetadata(Dictionary<string, string> Partitions,
         var partitions = DeltaPartitionSchema.Parse(value);
         if (mode is "none")
         {
-            return new(partitions, null);
+            return new(partitions, null, value.TryGetProperty("schemaString", out var text) && text.ValueKind == JsonValueKind.String ? text.GetString() : null);
         }
 
         if (mode is not ("name" or "id"))
@@ -82,6 +83,19 @@ internal sealed record DeltaTableMetadata(Dictionary<string, string> Partitions,
 
         using var schema = DeltaPartitionSchema.ReadSchema(value);
         return new(partitions, new(DeltaPartitionSchema.GetFields(schema.RootElement), partitions, mode is "id"));
+    }
+
+    /// <summary>Finds the columns that every row has, including those added after its file was written.</summary>
+    /// <returns>Data columns in schema order, or null when a mapping or no schema applies.</returns>
+    internal DeltaColumn[]? ReadColumns()
+    {
+        if (Schema is null)
+        {
+            return null;
+        }
+
+        using var document = JsonDocument.Parse(Schema);
+        return DeltaColumnMapping.Unmapped(DeltaPartitionSchema.GetFields(document.RootElement), Partitions);
     }
 
     /// <summary>Rejects properties that could change how rows are read.</summary>

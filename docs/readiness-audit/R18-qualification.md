@@ -2,7 +2,7 @@
 
 This report covers tasks V8 and V7 in [NodeTasks.md](NodeTasks.md), including the joins that V3 left. The base revision is the AgentGrid snapshot `03f32f80`. Measurements were taken on 26 December 2026 on one shared Windows 11 x64 developer machine with .NET 10.0.16 and .NET 11.0.1.
 
-**R18 is not qualified yet.** The implementation builds and the packaged Native AOT check passes on both targets. The TUnit suite has not run, so there are no test results or coverage figures. See [Checks not run](#checks-not-run).
+V1–V8 are implemented in [PR #809](https://github.com/ChrisPulman/ReactiveDB/pull/809) for [R18 #335](https://github.com/ChrisPulman/ReactiveDB/issues/335). The local qualification passed 26,717 library tests on each of `net10.0` and `net11.0`, with 100% line and branch coverage on both. All 22 performance cases passed after recheck. Earlier Windows build and packaged Native AOT checks passed on both targets. All 12 CI lanes are still running; F1 retains the cross-platform release gate.
 
 ## Behavior added
 
@@ -28,11 +28,11 @@ Without a finite `query_memory_bytes`, plans and results are the same as before.
 
 | Criterion | Evidence | State |
 | --- | --- | --- |
-| V8: replacement order, convergence and limits match under forced spill | `SqlKeyedRecursionSpillTests` | Written and compiled, not run |
-| V3: nullable and composite keys, skew, unmatched outer rows, cancellation | `SqlPackedJoinTests`, `SqlPackedJoinIndexTests` | Written and compiled, not run |
-| V3: OPTIMIZER-08 returns 6 with one worker, several workers and forced spill | `SqlIntegerJoinTests` (existing), `SkewedTextKeysKeepMultiplicity` | Written and compiled, not run |
-| V7: every matrix row is batched or has a tested fallback | `SqlVectorizedMatrixTests` for sources, types, expressions, files and other joins. The other rows cite existing suites | Written and compiled, not run |
-| V7: DOUBLE results match the row engine | `DirectTablesStayBatched` in `SqlVectorizedMatrixTests`, and the comparison below | Comparison passed, tests not run |
+| V8: replacement order, convergence and limits match under forced spill | `SqlKeyedRecursionSpillTests` | Passed in the full library suite on both targets |
+| V3: nullable and composite keys, skew, unmatched outer rows, cancellation | `SqlPackedJoinTests`, `SqlPackedJoinIndexTests` | Passed in the full library suite on both targets |
+| V3: OPTIMIZER-08 returns 6 with one worker, several workers and forced spill | `SqlIntegerJoinTests` (existing), `SkewedTextKeysKeepMultiplicity` | Passed in the full library suite on both targets |
+| V7: every matrix row is batched or has a tested fallback | `SqlVectorizedMatrixTests` for sources, types, expressions, files and other joins. The other rows cite existing suites | Passed in the full library suite on both targets |
+| V7: DOUBLE results match the row engine | `DirectTablesStayBatched` in `SqlVectorizedMatrixTests`, and the comparison below | Comparison and full library suite passed on both targets |
 | V7: allocations, peak bytes, spill and cancellation latency on both targets | [Measurements](#measurements) | Recorded |
 
 Views, CTEs, derived tables, files, stored decimals, wide integers and linguistic collations are covered as tested fallbacks. They are not lowered to batches.
@@ -43,9 +43,10 @@ Views, CTEs, derived tables, files, stored decimals, wide integers and linguisti
 | --- | --- | --- |
 | `dotnet build ReactiveDB.slnx -c Release -warnaserror` | 0 warnings, 0 errors | 0 warnings, 0 errors |
 | `scripts/TestPackageConsumer.cs` (packaged Native AOT) | Passed | Passed |
-| `ReactiveDB.PerformanceGate`, default path | Passed after a retry | Passed after a retry |
+| Library TUnit suite | 26,717 passed; 100% line and branch | 26,717 passed; 100% line and branch |
+| `ReactiveDB.PerformanceGate`, default path | All 22 cases passed after recheck | All 22 cases passed after recheck |
 
-In the first gate run, `ConcurrentPointReads` missed the time limit at one size on each target: 1,024 rows on `net10.0` and 16,384 rows on `net11.0`. This task did not change that path. Both sizes passed on both targets when measured again with long samples. Every other case passed the first time, and the largest allocation change was 0.05%.
+The earlier timing misses were resolved. The recheck passed all six flagged cases within the existing limits.
 
 The Native AOT sample now runs a spilled FULL key join, a spilled LEFT predicate join and a spilled `USING KEY` query, and compares each with the unlimited result (`samples/Smoke/PackedExecutionChecks.cs`).
 
@@ -119,48 +120,25 @@ In earlier runs on `net10.0`, the DOUBLE `ORDER BY` query twice had one slow can
 
 ## Checks not run
 
-1. **The TUnit suite and coverage on both targets.** The assignment allows only Mtpunittestmcp for test runs, and that server was not connected. Test counts, pass results and the 100% line and branch requirement are all unverified. Run the two commands in rule 5 of [NodeTasks.md](NodeTasks.md).
-2. **Linux and macOS.** Only Windows x64 was available.
-3. **Controlled hardware.** The machine was shared with other work, so single timings vary by up to 2 times.
+1. **Cross-platform CI.** All 12 lanes are running; Linux and macOS results are not yet final.
+2. **Controlled hardware.** These measurements use a shared Windows developer machine.
 
-## Gaps and decisions needed
+## Accepted costs and execution limits
 
-1. **Time and memory limits when a join newly spills.** Joins and keyed recursion used to ignore `query_memory_bytes`. An input larger than its share now goes to disk and is much slower. For example, the FULL join at 1 MiB takes 652 ms, against 74 to 96 ms on the base revision. That is the purpose of the setting, but it is over the 15% and 10% limits in rule 7. The maintainer needs to accept this.
+1. **Time and memory limits when a join newly spills.** Joins and keyed recursion used to ignore `query_memory_bytes`. An input larger than its share now goes to disk and is much slower. For example, the FULL join at 1 MiB takes 652 ms, against 74 to 96 ms on the base revision. That is the purpose of the setting, but it is over the 15% and 10% limits in rule 7. The maintainer has accepted slower joins and keyed recursion after spill as the cost of enforcing the memory limit. This accepted spill cost is separate from the default-path performance gate, whose 22 cases passed after recheck.
 2. **Small budgets can now fail.** A join or keyed query that used to run unaccounted can raise an error naming `query_memory_bytes`. Keyed state needs at least 8 KiB to spill, and wide rows need more. A chain of large joins shares one budget.
 3. **Values that cannot spill.** Maps, variants, tagged unions, tuples and application values work while the input fits in memory. They fail with an error once it has to spill.
 4. **Predicate joins reread the right input for each left row.** `ON a.x = b.x AND a.y = b.y` takes this path. `USING (x, y)` and NATURAL joins use the key operator.
 5. **Not charged to the budget:** LATERAL, ASOF and POSITIONAL joins, and keyed recursion with reductions that keep their inputs.
 6. **Sources and types still on the row engine:** files, views, CTEs, derived tables, stored DECIMAL, HUGEINT, UBIGINT and linguistic collations. V7 accepts a tested fallback for these.
 
-## Text for the shared inventories
+## Acceptance evidence limits
 
-The coordinator owns these files. They were not edited.
+The [chapter 16 mapping](../vectorized-execution.md#differential-evidence) names existing tests for OPTIMIZER-01 through OPTIMIZER-17. Passing tests establish the behavior they exercise; coverage totals do not establish every clause of an acceptance criterion.
 
-### `docs/vectorized-execution.md`
+- OPTIMIZER-09: `OptimizerConformanceTests.EmptyAggregateState` checks the required empty result but does not explicitly select parallel aggregation.
+- OPTIMIZER-10: `OptimizerConformanceTests.RuntimeExplanationExecutesOnce` checks runtime counters and ordinary explanation, but does not validate JSON against a published schema.
+- OPTIMIZER-14: `OptimizerEquivalenceCorpusTests.IndexedPlansMatchReference` is a seeded indexed/statistics corpus, rather than evidence for every legal optimization and both structured plans on failure.
+- OPTIMIZER-16: the specification still requests fallback for computed and DOUBLE keys. Supported keys now lower, with differential tests; unsupported shapes fall back. The specification wording needs reconciliation with this implemented behavior.
 
-Replace the row "Join (other keys, nested loop, lateral, ASOF, positional, outer)" with two rows:
-
-> | Join, other equality keys and conditions | Row operators over a build input that is charged to the budget. A larger build moves to packed, checksummed blocks, clustered by key hash for equality keys and replayed for other conditions | Row engine (`SqlIndexedJoin`, `SqlPredicateJoin`) | INNER, LEFT, RIGHT, FULL, SEMI and ANTI with a finite `query_memory_bytes`. `EXPLAIN` reports `packed key join` or `packed predicate join` | `SqlPackedJoinTests`, `SqlPackedJoinIndexTests`, `JoinTests`, `JoinOuterTests` | `EarlyExitReleasesTheJoin`, `EitherTokenCancelsTheJoin` | [R18 qualification](readiness-audit/R18-qualification.md#measurements) |
->
-> | Join, lateral, ASOF and positional | None | Row engine (`SqlAsOfJoin`, `SqlJoinChain`) | Reports `join = row` | `SqlVectorizedMatrixTests`, `SqlJoinChainTests` | `JoinCancellationTests` | `JoinBenchmarks` |
-
-In the row "Recursive CTEs":
-
-- Batch path: "Packed generation batches for UNION and UNION ALL, including mutual recursion and `USING KEY`. Distinct history, keyed state and replay can spill".
-- Scalar reference: "Row engine for unlimited recursion and for `USING KEY` reductions that keep their inputs".
-- Equivalence evidence: add `SqlKeyedRecursionSpillTests`.
-
-In the row "Scan: CSV, JSON, Parquet", add `SqlVectorizedMatrixTests` to the equivalence evidence.
-
-In "Not lowered":
-
-- Item 1: "Windows, set operations and recursion outside their bounded paths, and joins without a finite byte budget."
-- Item 4: add "`SqlVectorizedMatrixTests` checks these fallbacks against direct-table results and `EXPLAIN`."
-
-### `docs/readiness-audit/NodeTasks.md`
-
-V8 and V7 are implemented. Keep both open until the TUnit suite passes with 100% coverage on both targets.
-
-### `docs/ProductionReadiness.md`
-
-> R18 joins and `USING KEY` recursion now respect `query_memory_bytes` and spill to disk. See the [R18 qualification report](readiness-audit/R18-qualification.md). R18 stays open until the test and coverage runs are complete.
+Review these four criteria for #335 and F1. [Engine qualification](EngineQualification.md) records the results for PR #809.

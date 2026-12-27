@@ -32,6 +32,13 @@ internal static class SqlEditDistance
             : null;
     }
 
+    /// <summary>Counts the insertions, deletions, substitutions and transpositions between two words.</summary>
+    /// <param name="a">First word.</param>
+    /// <param name="b">Second word.</param>
+    /// <returns>Number of edits.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static long Damerau(string a, string b) => Compute("DAMERAU_LEVENSHTEIN", a, b);
+
     /// <summary>Validates a text operand.</summary>
     /// <param name="value">Input operand.</param>
     /// <returns>Text value.</returns>

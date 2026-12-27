@@ -1,12 +1,12 @@
 # R14 SQL witness review
 
-At `bed4da13`, the [executable inventory](../SqlConformance.md) cites 26 of the 73 level-three headings assigned to the SQL review in chapters 05–09, 15, 20 and 23 of the [specification](../../TechnicalSpecification.md). The following 47 headings lacked direct citations at that revision. A citation shows traceability only. A missing citation can mean that an existing test needs linking, an implementation is incomplete or a heading describes scope rather than a testable behavior.
+The [SQL inventory](../SqlConformance.md#acceptance-criteria) maps all 85 numbered SQL criteria, plus DDL-12a and DDL-12b, to existing success and error tests. S1–S13 are implemented in PR #809. The coordinator reports 26,717 library tests passing on each target. The following heading register preserves traceability for sections whose full prose is broader than the representative executable SQL table; a registered heading is not an outstanding implementation task.
 
-For each heading, identify the individual behaviors and add paired success and failure cases with expected values, types, state changes and error classes. Include a reopen check for persistent changes. Link cross-cutting acceptance criteria to the relevant executable evidence and record any unresolved decision in [#331](https://github.com/ChrisPulman/ReactiveDB/issues/331). A new citation alone does not establish completeness. Retire a review entry after checking its full scope.
+The acceptance rows give explicit test names for results and errors, with replay and checkpoint witnesses for persistent changes. [Query evidence](../QueryConformanceInventory.md) supplies additional variants. D4 approves one writable database per transaction. Platform and operational gates remain in [engine qualification](EngineQualification.md).
 
 `SqlConformanceScopeTests` checks current headings against the union of executable citations and this review list. It rejects unresolved references and newly untracked headings. A review entry may overlap a new citation while implementation and semantic review are underway.
 
-| Section | Scope to review |
+| Section | Traceability scope |
 | --- | --- |
 | §05.1 | Contract and verified starting point |
 | §05.4 | Literal forms |
@@ -58,28 +58,11 @@ For each heading, identify the individual behaviors and add paired success and f
 
 ## Acceptance criteria review
 
-At `895314cb2`, all 85 numbered SQL criteria are mapped in the [criteria table](../SqlConformance.md#acceptance-criteria). DDL-12a and DDL-12b have their own rows, so the table has 87 rows. In 67 rows every clause has a test. The other 20 rows name the work that remains. The section entries above stay open, because a criterion does not cover all the text in its section.
-
-### Gaps and their tasks
-
-The review found these gaps. [NodeTasks.md](NodeTasks.md) now lists each one in the acceptance of the task in the last column.
-
-| Gap | Criteria | Current behavior | Task |
-| --- | --- | --- | --- |
-| G1 | SQLFRONT-05 | Resolved. Separators between digits are accepted in every process culture. A misplaced separator reports `SQL_LEX_NUMBER` at its position. | S2 |
-| G2 | SQLFRONT-10 | Resolved. An ambiguous column reports `SQL_BIND_AMBIGUOUS` and lists the qualified candidates. | S2 |
-| G3 | SQLFRONT-11, 13 and 14 | Resolved. `ExecuteScriptAsync` checks the syntax of the whole script first and returns ordered results. Transactions stay open across calls. | S3 |
-| G4 | AGGREGATE-08 and 10 | Resolved. Windows, ranking and `QUALIFY` work over grouped results. | S5 |
-| G5 | AGGREGATE-10 | Seeded HyperLogLog and quantile-digest tests compare forward, reverse and balanced merges. Seeded top-k tests verify dominant keys. Top-k and reservoir sampling have no merge operation. | V4 |
-| G6 | OPS-04 | Resolved. SQL table identifiers survive writes and recovery. A table that is dropped and created again gets a new identifier. | S10 |
-
-### Macro scope
-
-S5 corrected DDL-12b. A caller column keeps its value when an inner variable, lambda parameter or nested macro binding has the same name.
+All 87 rows cite both outcomes. SQLFRONT-01 fails the position check. For `SELECT 1 /*`, `SqlDiagnostic.Start` is 0 on both targets. The opening slash is at offset 9. SELECT-07 checks all four results and the multiple-row exception from `SingleOrDefaultAsync`. The specification does not require particular exception wording. OPS-12 has Windows evidence for bounded logging, private bundles and portable faults. F1 needs Linux full-volume and combined Linux and macOS drill results.
 
 ### Behavior outside the numbered criteria
 
-- A projection that repeats an unaliased expression fails with `Duplicate projection column.` This includes `INSERT INTO t SELECT i, i FROM range(2) r(i)`, which §07.2 maps by position.
-- `CREATE TABLE "o k" (i INTEGER)` fails. Quoted names in table definitions do not accept spaces or quote characters.
-- `DESCRIBE` returns a null type for a computed column such as `id + 1`.
-- `PRAGMA storage_info` reports `persistent = false` and no block location, also after a checkpoint.
+- Quoted DDL and DML names are covered by `SqlQuotedIdentifierTests.Queries`, `Changes` and `Rejections`; `SqlQuotedStorageTests.Reopens`, `Copies` and `Exports` cover recovery and transfer.
+- Join-view types are covered by `SqlViewJoinDeclarationTests.EmptyJoin`, `RecoveredJoin` and `IncompatibleSharedKeys`. Unknown expression declarations remain explicitly tested in `SqlViewExpressionMetadataTests.UnknownExpressions`.
+- Persistent storage inspection is covered by `SqlStorageFormatTests.CheckpointDiagnosticsMatchPhysicalFile` and `SqlOperationCriteriaTests.CheckpointStorageIsInspectable`; views are rejected by `SqlStorageLogicalTests.StorageInfoRejectsView`.
+- `SqlPrimaryProbeTests.InvalidProjection` confirms that repeated projection labels remain a binding error. Positional insertion of repeated unaliased expressions still requires review against §07.2; this reconciliation does not infer an approved exception.

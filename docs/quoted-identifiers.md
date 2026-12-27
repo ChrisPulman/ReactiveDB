@@ -24,7 +24,7 @@ INSERT INTO items x VALUES (1, 5) ON CONFLICT (id) DO UPDATE SET qty = x.qty + e
 SELECT "x".id FROM items "x";
 ```
 
-`DELETE FROM items WHEER` stays an error, because the word has the letters of a clause that would limit the change.
+`DELETE FROM items WHER` is an error, because an alias there would delete every row. Without a `WHERE` or `USING` clause, `DELETE` rejects a bare alias that is within one edit of `WHERE`, `USING` or `RETURNING`, or that has the letters of `WHERE` or `USING` in another order. Other aliases such as `x` or `w` work. To use a rejected word as an alias, write `AS` before it: `DELETE FROM items AS here`.
 
 ## Order of grouped results
 

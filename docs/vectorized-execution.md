@@ -1,6 +1,6 @@
 # Vectorized execution (R18)
 
-This page records SQL binder eligibility, physical batch operators, row fallbacks, and the tests for R18 ([#335](https://github.com/ChrisPulman/ReactiveDB/issues/335)). V1 covers OPTIMIZER-07, 15, 16 and 17 in [TechnicalSpecification.md](../TechnicalSpecification.md). Cancellation and allocation evidence is included for the operators available today.
+This page records SQL binder eligibility, physical batch operators, row fallbacks, and the tests for R18 ([#335](https://github.com/ChrisPulman/ReactiveDB/issues/335)). V1 covers OPTIMIZER-07, 15, 16 and 17 in [TechnicalSpecification.md](../TechnicalSpecification.md). Chapter 16 acceptance IDs are mapped below. V1–V8 are implemented in [PR #809](https://github.com/ChrisPulman/ReactiveDB/pull/809). The local qualification passed 26,717 library tests on each target with 100% line and branch coverage, and all 22 performance cases passed after recheck. All 12 CI lanes are still running; cross-platform release qualification remains with F1.
 
 ## Status in one paragraph
 
@@ -214,13 +214,27 @@ For example, `scan, filter, aggregate filter, computed input, grouped aggregate`
 
 | Criterion | Tests and observable results |
 | --- | --- |
+| OPTIMIZER-01 | `OptimizerConformanceTests.BindingPrecedesElimination` checks binding errors before elimination and explanation without evaluation. |
+| OPTIMIZER-02 | `OptimizerConformanceTests.NullLogicSurvivesAccessPaths` compares indexed and unindexed NULL logic. |
+| OPTIMIZER-03 | `OptimizerConformanceTests.OuterJoinPreservesNullExtension` checks outer rows and the post-join NULL filter. |
+| OPTIMIZER-04 | `OptimizerConformanceTests.IndexResidualsRemainExact` checks results, candidates and retained residuals across access paths. |
+| OPTIMIZER-05 | `OptimizerConformanceTests.TopNRespectsOffset` checks offset and zero source reads; `SqlExternalSortMergeTests.StablePagesMatchReference` checks external pages. |
+| OPTIMIZER-06 | `OptimizerConformanceTests.StatisticsAlterEstimatesOnly` checks statistics publication, unchanged answers and canceled analysis. |
 | OPTIMIZER-07 | `VectorRepresentationTests` checks the SQL row reference and scalar/vector kernels at capacities 1, 2 and 2048 across flat, constant and dictionary encodings. It checks NULL validity, filtering, repeated physical indices and invalid representations. |
-| OPTIMIZER-11 and 13 | `SqlExternalSortTests` sorts 100,000 rows under a 256 KiB budget and checks spill diagnostics, statement and consumer cancellation, and that reservations and files reach zero after disposal, quota failure and corrupt spill data. |
+| OPTIMIZER-08 | `SqlIntegerJoinTests.Optimizer08Multiplicity` returns six with one worker, multiple workers and forced spill; `ParallelBuildPreservesMultiplicity` covers skew. |
+| OPTIMIZER-09 | `OptimizerConformanceTests.EmptyAggregateState` checks `(0,NULL)` for empty input. This test does not explicitly select parallel aggregation. |
+| OPTIMIZER-10 | `OptimizerConformanceTests.RuntimeExplanationExecutesOnce` checks runtime source/output rows and their absence from ordinary explanation. It does not validate a JSON schema. |
+| OPTIMIZER-11 | `SqlExternalSortTests.SeriesSpillsAndReturnsEveryRow`, `BudgetedSqlReleasesRunsOnEarlyDisposeAndQuotaFailure` and `CorruptFinalFrameReleasesAllResources` cover bounded output and cleanup. |
+| OPTIMIZER-12 | `OptimizerConformanceTests.SnapshotCorrectnessSurvivesPlanReuse` compares the captured query with a later committed view. |
+| OPTIMIZER-13 | `SqlExternalSortTests.SeriesCancellationReleasesSpillFiles` and `SqlExternalSortMergeTests.IntermediateMergeCancellationReleasesEveryRun` cover both tokens and merge cleanup. |
+| OPTIMIZER-14 | `OptimizerEquivalenceCorpusTests.IndexedPlansMatchReference` compares seeded indexed and statistics-informed plans with an unindexed reference. It does not exercise every legal optimization or record both structured plans. |
 | OPTIMIZER-15 | `SqlVectorizedV1Tests.NullableTuplesKeepCountsAndDistinctValues` asserts the specification's four typed groups and the empty result. `MixedGroupReductionsRetainTheFilteredTail` uses BIGINT, VARCHAR and INTEGER keys with a repeated key term and selects one row from each of two full batches and a one-row tail. `SqlVectorizedGroupPairsTests`, `SqlVectorizedWideKeysTests`, `SqlVectorizedMixedKeysTests` and `SqlVectorizedEmptyKeysTests` cover reordered, wider and all-null keys and an empty selection. |
 | OPTIMIZER-16 | `SqlVectorizedV1Tests` compares mixed-key integral, text and DOUBLE reductions, duplicate and NULL inputs, NaN, both infinities, decimal accumulation overflow and finite inputs outside decimal range. The error fixture checks that an aggregate-local filter excludes the failing value while `COUNT(d)` still counts it. `SqlVectorizedEquivalenceTests` binds supported computed and DOUBLE keys, and checks that collated and grouping-set keys, `SUM(DISTINCT ...)` and `MEDIAN` report `none`. `SqlVectorizedExecutionTests` and `SqlVectorizedDoubleCancellationTests` cover cancellation. |
 | OPTIMIZER-17 | `SqlVectorizedV1Tests.MixedOrderKeepsCrossBatchPeers` checks typed results, stable peers and full-tuple ties for mixed INTEGER, BIGINT, DOUBLE, VARCHAR and TEXT terms with explicit direction and null placement. It checks the `int.MaxValue` boundary, percentage pages and zero source reads at 0%. `MixedOrderWithCollationFallsBack` checks the row plan on the same fixture. `SqlVectorizedTiesTests`, `SqlVectorizedFullSortTests`, `SqlVectorizedPercentOrderTests` and `SqlVectorizedSortFallbackTests` exercise empty input, additional page shapes and unsupported sort terms. |
 
 The packaged Native AOT smoke entry point calls [grouped DOUBLE and distinct checks](../samples/Smoke/VectorizedGroupChecks.cs) and [mixed ordering and paging checks](../samples/Smoke/VectorizedSortChecks.cs). The TUnit differential tests select the three execution paths through internal switches. The packaged consumer exercises the default SQL path through the public API.
+
+OPTIMIZER-16 retains older wording that expects computed and DOUBLE grouping keys to fall back. Supported keys now lower; `SqlVectorizedEquivalenceTests` checks that behavior, while unsupported shapes retain tested fallbacks. The remaining literal acceptance evidence limits (parallel empty aggregation, JSON schema validation and the full optimizer corpus) are recorded in the [qualification report](readiness-audit/R18-qualification.md#acceptance-evidence-limits).
 
 ### Evidence
 

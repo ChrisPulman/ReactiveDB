@@ -170,6 +170,14 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
         return new SqlDiagnosticRows(sql, budget.Capture(SqlQueryScope.Apply(sql, result.Rows, Extensions, token)));
     }
 
+    /// <summary>Finds a table or view by its catalog key, its written name or its encoded name.</summary>
+    /// <param name="name">The requested name.</param>
+    /// <returns>The relation.</returns>
+    /// <exception cref="KeyNotFoundException">The catalog has no such relation.</exception>
+    internal ITableState ResolveTable(string name) =>
+        Tables.GetValueOrDefault(name) ?? Tables.GetValueOrDefault(SqlQuotedNames.DecodeKey(name)) ?? Tables.GetValueOrDefault(SqlQuotedNames.Encode(name))
+        ?? throw SqlMissingTable.Create(name);
+
     /// <summary>Creates the uninstrumented query.</summary>
     /// <param name="sql">SQL statement.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -253,14 +261,6 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     private ISqlSource ResolveSource(string name, SqlAttachmentRoute? route) => name.Contains('.') && !Tables.ContainsKey(SqlQuotedNames.Encode(name))
         ? new SqlInformation(name, Tables, Sequences, Definitions) { StoragePath = Extensions?.Storage, StorageRoute = route, StorageSearchPath = SearchPath }
         : ResolveTable(name);
-
-    /// <summary>Finds a table or view by its catalog key, its written name or its encoded name.</summary>
-    /// <param name="name">The requested name.</param>
-    /// <returns>The relation.</returns>
-    /// <exception cref="KeyNotFoundException">The catalog has no such relation.</exception>
-    private ITableState ResolveTable(string name) =>
-        Tables.GetValueOrDefault(name) ?? Tables.GetValueOrDefault(SqlQuotedNames.Decode(name)) ?? Tables.GetValueOrDefault(SqlQuotedNames.Encode(name))
-        ?? throw SqlMissingTable.Create(name);
 
     /// <summary>Resolves virtual relations without adding them to the persisted catalog.</summary>
     /// <param name="capture">Atomic statement state.</param>

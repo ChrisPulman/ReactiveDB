@@ -52,11 +52,19 @@ internal sealed class DeltaColumnMapping
         var result = new Dictionary<string, object?>(columns.Length, StringComparer.Ordinal);
         foreach (var column in columns)
         {
-            result.Add(column.Name, column.Physical is { } name && row.TryGetValue(name, out var value) ? Project(value, column.Type) : null);
+            result.Add(column.Name, column.Physical is { } name ? Project(Find(row, name), column.Type) : null);
         }
 
         return result;
     }
+
+    /// <summary>Binds the schema of a table without column mapping, whose files use the logical names.</summary>
+    /// <param name="fields">Schema fields.</param>
+    /// <param name="partitions">Logical partition names.</param>
+    /// <returns>Data columns in schema order.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static DeltaColumn[] Unmapped(JsonElement fields, Dictionary<string, string> partitions) =>
+        Array.FindAll(ParseFields(fields, null), column => !partitions.ContainsKey(column.Name));
 
     /// <summary>Gets the name used by partition values in the log.</summary>
     /// <param name="name">Logical partition name.</param>
@@ -88,6 +96,28 @@ internal sealed class DeltaColumnMapping
         return names.Count == 0
             ? throw new FormatException("Delta column mapping by id requires Parquet field identifiers in every data file.")
             : Bind(_columns, names);
+    }
+
+    /// <summary>Finds a physical value. Column names are unique regardless of case.</summary>
+    /// <param name="row">Physical record.</param>
+    /// <param name="name">Physical name.</param>
+    /// <returns>The value, or null when the file does not have the column.</returns>
+    private static object? Find(IReadOnlyDictionary<string, object?> row, string name)
+    {
+        if (row.TryGetValue(name, out var value))
+        {
+            return value;
+        }
+
+        foreach (var pair in row)
+        {
+            if (pair.Key.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return pair.Value;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Renames fields inside a nested value.</summary>
@@ -155,10 +185,10 @@ internal sealed class DeltaColumnMapping
 
     /// <summary>Reads the fields of one struct.</summary>
     /// <param name="fields">Schema fields.</param>
-    /// <param name="ids">Identifiers used by the table.</param>
+    /// <param name="ids">Identifiers used by the table, or null when it has no column mapping.</param>
     /// <returns>Mapped columns.</returns>
     /// <exception cref="FormatException">A name or identifier is missing or repeated.</exception>
-    private static DeltaColumn[] ParseFields(JsonElement fields, HashSet<long> ids)
+    private static DeltaColumn[] ParseFields(JsonElement fields, HashSet<long>? ids)
     {
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var physicalNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -166,14 +196,7 @@ internal sealed class DeltaColumnMapping
         foreach (var field in fields.EnumerateArray())
         {
             var name = DeltaPartitionSchema.ReadString(DeltaPartitionSchema.ReadProperty(field, "name"));
-            var metadata = DeltaPartitionSchema.ReadProperty(field, "metadata");
-            var physical = DeltaPartitionSchema.ReadString(DeltaPartitionSchema.ReadProperty(metadata, "delta.columnMapping.physicalName"));
-            var identifier = DeltaPartitionSchema.ReadProperty(metadata, "delta.columnMapping.id");
-            if (identifier.ValueKind != JsonValueKind.Number || !identifier.TryGetInt64(out var id) || !ids.Add(id))
-            {
-                throw new FormatException("Delta column mapping identifiers must be unique integers.");
-            }
-
+            var (physical, id) = ids is null ? (name, 0) : ParseIdentity(field, ids);
             DeltaPartitionSchema.AddUnique(names, name);
             DeltaPartitionSchema.AddUnique(physicalNames, physical);
             result.Add(new(name, physical, id, ParseType(DeltaPartitionSchema.ReadProperty(field, "type"), ids)));
@@ -182,12 +205,27 @@ internal sealed class DeltaColumnMapping
         return [.. result];
     }
 
+    /// <summary>Reads the column mapping of one field.</summary>
+    /// <param name="field">Schema field.</param>
+    /// <param name="ids">Identifiers used by the table.</param>
+    /// <returns>Physical name and identifier.</returns>
+    /// <exception cref="FormatException">The name or identifier is missing or repeated.</exception>
+    private static (string Physical, long Id) ParseIdentity(JsonElement field, HashSet<long> ids)
+    {
+        var metadata = DeltaPartitionSchema.ReadProperty(field, "metadata");
+        var physical = DeltaPartitionSchema.ReadString(DeltaPartitionSchema.ReadProperty(metadata, "delta.columnMapping.physicalName"));
+        var identifier = DeltaPartitionSchema.ReadProperty(metadata, "delta.columnMapping.id");
+        return identifier.ValueKind == JsonValueKind.Number && identifier.TryGetInt64(out var id) && ids.Add(id)
+            ? (physical, id)
+            : throw new FormatException("Delta column mapping identifiers must be unique integers.");
+    }
+
     /// <summary>Finds named fields inside a type.</summary>
     /// <param name="schema">Schema type.</param>
-    /// <param name="ids">Identifiers used by the table.</param>
+    /// <param name="ids">Identifiers used by the table, or null when it has no column mapping.</param>
     /// <returns>Nested mapping, or null when the type has no named fields.</returns>
     /// <exception cref="NotSupportedException">The nested type is unknown.</exception>
-    private static DeltaColumnType? ParseType(JsonElement schema, HashSet<long> ids)
+    private static DeltaColumnType? ParseType(JsonElement schema, HashSet<long>? ids)
     {
         if (schema.ValueKind != JsonValueKind.Object)
         {

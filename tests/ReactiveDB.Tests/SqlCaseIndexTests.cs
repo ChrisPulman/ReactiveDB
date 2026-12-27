@@ -102,8 +102,8 @@ public sealed class SqlCaseIndexTests
     public async Task RejectInexactPredicates()
     {
         var table = new SqlTable("id INTEGER, label VARCHAR");
-        await Assert.That(SqlPredicateTerms.Bind(table.Layout, "UPPER(id) = '1'")).IsNull();
-        await Assert.That(SqlPredicateTerms.Bind(table.Layout, "lower(missing) = 'a'")).IsNull();
+        await Assert.That(SqlPredicateTerms.Bind(table.Layout, "t", "UPPER(id) = '1'")).IsNull();
+        await Assert.That(SqlPredicateTerms.Bind(table.Layout, "t", "lower(missing) = 'a'")).IsNull();
     }
 
     /// <summary>Invalid and duplicate terms fail before publication.</summary>

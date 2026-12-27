@@ -276,12 +276,26 @@ internal static class IcebergVariant
         var offsets = Take(ref data, (long)count * width);
         var size = ReadInteger(ref data, width);
         var values = Slice(data, 0, size);
-        var result = new Dictionary<string, object?>(StringComparer.Ordinal);
+        var starts = new int[count];
         for (var index = 0; index < count; index++)
         {
+            starts[index] = ReadInteger(ref offsets, width);
+        }
+
+        // Every value ends before the next one starts. Shared bytes would let a small file expand without limit.
+        int[] bounds = [.. starts, size];
+        Array.Sort(bounds);
+        if (new HashSet<int>(starts).Count != count)
+        {
+            throw new FormatException("The fields of an Iceberg variant object share a value.");
+        }
+
+        var result = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var start in starts)
+        {
             var identifier = ReadInteger(ref identifiers, identifierWidth);
-            var offset = ReadInteger(ref offsets, width);
-            if (identifier >= names.Length || !result.TryAdd(names[identifier], ReadValue(names, Slice(values, offset, values.Length), depth + 1)))
+            var end = bounds[Math.Min(Array.BinarySearch(bounds, start) + 1, count)];
+            if (identifier >= names.Length || !result.TryAdd(names[identifier], ReadValue(names, Slice(values, start, end), depth + 1)))
             {
                 throw new FormatException("An Iceberg variant object has an unknown or repeated field.");
             }

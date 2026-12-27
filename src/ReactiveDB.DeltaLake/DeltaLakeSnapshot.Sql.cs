@@ -34,7 +34,7 @@ public sealed partial class DeltaLakeSnapshot
         }
 
         var snapshot = await LoadAsync(version, Resolve, (directory, cancellation) => ListSqlFiles(context, directory, cancellation), token).ConfigureAwait(false);
-        await foreach (var record in snapshot.ReadAsync(Resolve, token).WithCancellation(token).ConfigureAwait(false))
+        await foreach (var record in snapshot.ReadCoreAsync(Resolve, null, snapshot._metadata.ReadColumns(), token).WithCancellation(token).ConfigureAwait(false))
         {
             yield return record;
         }

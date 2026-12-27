@@ -83,7 +83,13 @@ internal sealed partial class SqlNameBinder(string sql, SqlNameScope scope, SqlA
         if (!scope.Active && !sql.Contains('.') && !sql.Contains("TEMP", StringComparison.OrdinalIgnoreCase)
             && (route?.Catalog is null || !UsesCatalogContext(sql)))
         {
-            return sql.Contains('"') ? SqlQuotedNames.Lower(SqlComments.Normalize(sql)) : sql;
+            if (!sql.Contains('"'))
+            {
+                return sql;
+            }
+
+            sql = SqlQuotedNames.Lower(SqlComments.Normalize(sql));
+            return SqlQuotedNames.HasEncoded(sql) ? new SqlNameBinder(sql, scope, route).Run() : sql;
         }
 
         sql = SqlMacroExpander.Expand(SqlComments.Normalize(sql).TrimEnd(), scope.Definitions.Macros, scope.Definitions.TemporaryMacros, scope.Path);
@@ -350,7 +356,7 @@ internal sealed partial class SqlNameBinder(string sql, SqlNameScope scope, SqlA
         }
 
         var last = call && _tokens[end + NextPart].Kind == SqlTokenKind.Close ? end + NextPart : end;
-        _edits.Add(Span(index, last, $"'{(schema ? scope.Path[0] : catalog).Replace("'", "''", StringComparison.Ordinal)}'"));
+        _edits.Add(Span(index, last, $"'{(schema ? SqlQuotedNames.Decode(scope.Path[0]) : catalog).Replace("'", "''", StringComparison.Ordinal)}'"));
         return last;
     }
 
@@ -430,10 +436,10 @@ internal sealed partial class SqlNameBinder(string sql, SqlNameScope scope, SqlA
     {
         if (parts is [var schema, var name])
         {
-            return SqlSchemaNames.Key(scope.Schema(schema), name);
+            return scope.Key(scope.Schema(schema), name);
         }
 
-        return creation ? SqlSchemaNames.Key(Owner(rename), parts[0]) : scope.Find(parts[0]) ?? parts[0];
+        return creation ? scope.Key(Owner(rename), parts[0]) : scope.Find(parts[0]) ?? parts[0];
     }
 
     /// <summary>Enforces temporary placement and dependency rules.</summary>

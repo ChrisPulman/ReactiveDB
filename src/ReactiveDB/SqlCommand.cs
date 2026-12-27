@@ -122,7 +122,7 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
         SqlNesting.ValidateAliases(match);
         if (text.AsSpan().TrimStart().StartsWith("DELETE", StringComparison.OrdinalIgnoreCase))
         {
-            ValidateDelete(match);
+            ValidateDelete(text, match);
         }
 
         return match.Success ? match : throw SqlInterchangeRejection.Statement(text);
@@ -135,22 +135,38 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     internal async ValueTask StageAsync(DatabaseTransaction transaction, CancellationToken token) =>
         Affected = await transaction.ExecuteCoreAsync(SqlComments.Blank(sql), output, token).ConfigureAwait(false);
 
-    /// <summary>Rejects a misspelled WHERE or USING at the end of a DELETE. As an alias it would remove every row.</summary>
+    /// <summary>Rejects a bare alias that is probably a misspelled clause of a DELETE without a condition. As an alias it would remove every row.</summary>
+    /// <param name="text">Normalized statement.</param>
     /// <param name="match">Parsed DELETE statement.</param>
-    /// <exception cref="FormatException">The alias has the letters of a clause keyword.</exception>
-    private static void ValidateDelete(Match match)
+    /// <exception cref="FormatException">The alias resembles a clause keyword and does not follow AS.</exception>
+    private static void ValidateDelete(string text, Match match)
     {
         if (match.Groups["filter"].Success || match.Groups["using"].Success)
         {
             return;
         }
 
-        var letters = match.Groups["alias"].Value.ToUpperInvariant().ToCharArray();
-        Array.Sort(letters);
-        if (letters.AsSpan() is "EEHRW" or "GINSU")
+        var alias = match.Groups["alias"];
+        var table = match.Groups[TableGroup];
+        if (ResemblesClause(alias.Value.ToUpperInvariant())
+            && !text.AsSpan((table.Index + table.Length)..alias.Index).Trim().Equals("AS", StringComparison.OrdinalIgnoreCase))
         {
-            throw new FormatException("Expected WHERE or USING after the DELETE target.");
+            throw new FormatException(
+                $"'{alias.Value}' after the DELETE target resembles WHERE, USING or RETURNING. As an alias it would delete every row. Correct the keyword, or write AS before the alias.");
         }
+    }
+
+    /// <summary>Compares a word with the clauses that can follow a DELETE target.</summary>
+    /// <param name="word">Uppercase word.</param>
+    /// <returns>Whether the word has the letters of WHERE or USING, or is within one edit of a clause keyword.</returns>
+    private static bool ResemblesClause(string word)
+    {
+        var letters = word.ToCharArray();
+        Array.Sort(letters);
+        return letters.AsSpan() is "EEHRW" or "GINSU"
+            || SqlEditDistance.Damerau(word, "WHERE") <= 1
+            || SqlEditDistance.Damerau(word, "USING") <= 1
+            || SqlEditDistance.Damerau(word, "RETURNING") <= 1;
     }
 
     /// <summary>Writes the optional AS before an insertion alias, so the alias cannot be read as part of the input.</summary>

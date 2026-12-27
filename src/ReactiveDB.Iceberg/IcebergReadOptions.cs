@@ -16,4 +16,7 @@ public sealed record IcebergReadOptions
 
     /// <summary>Gets a value indicating whether each row has a 64-bit <c>_last_updated_sequence_number</c> value. This requires metadata format version 3.</summary>
     public bool IncludeLastUpdatedSequenceNumber { get; init; }
+
+    /// <summary>Gets a value indicating whether physical rows contain SQL values instead of the value types of their file format.</summary>
+    internal bool HasSqlValues { get; init; }
 }

@@ -44,7 +44,7 @@ internal static class SqlQuotedNames
     private static readonly FrozenSet<string> Opaque = FrozenSet.ToFrozenSet(["ATTACH", "DETACH", "PRAGMA", "RESET", "SET", "SHOW", "USE"], StringComparer.Ordinal);
 
     /// <summary>Types whose quoted field names stay part of the type text.</summary>
-    private static readonly FrozenSet<string> Composites = FrozenSet.ToFrozenSet(["ROW", "STRUCT", "UNION"], StringComparer.Ordinal);
+    private static readonly FrozenSet<string> Composites = FrozenSet.ToFrozenSet(["STRUCT", "UNION"], StringComparer.Ordinal);
 
     /// <summary>Marks results whose rows already carry their written names. Always empty.</summary>
     private static readonly Dictionary<string, int> Written = [];
@@ -102,6 +102,20 @@ internal static class SqlQuotedNames
         }
 
         return result.ToString();
+    }
+
+    /// <summary>Gets the other stored form of a reserved word, which is a plain word when it was written without quotes or by an earlier release.</summary>
+    /// <param name="name">The word, encoded or not.</param>
+    /// <returns>The other form, or null when the name has only one form.</returns>
+    internal static string? Respell(string name)
+    {
+        var plain = Decode(name);
+        if (!Reserved.Contains(plain))
+        {
+            return null;
+        }
+
+        return IsEncoded(name) ? plain : Encode(name);
     }
 
     /// <summary>Reads the written name from a word or from the label of an expression.</summary>

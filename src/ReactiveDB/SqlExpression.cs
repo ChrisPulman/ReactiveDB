@@ -661,7 +661,7 @@ internal sealed partial class SqlExpression<T>(
         if (separator >= 0 && SqlCatalogFunctions.UsesPath(upper[..separator]))
         {
             var context = name[(separator + 1)..].Split(SqlSchemaNames.Separator);
-            return CatalogCall(upper[..separator], Array.AsReadOnly(context[1..]), context[0]);
+            return CatalogCall(upper[..separator], Array.AsReadOnly(SqlQuotedNames.Decode(context[1..])), context[0]);
         }
 
         return SqlCatalogFunctions.Supports(upper) ? CatalogCall(upper, SqlCatalogFunctions.SearchPath) : ContextCall(name, upper);

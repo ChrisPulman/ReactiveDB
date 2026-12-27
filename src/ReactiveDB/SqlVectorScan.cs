@@ -89,7 +89,7 @@ internal static class SqlVectorScan
     private static (List<SqlRecord> Rows, SqlVectorIndex Index)? Candidates(SqlTable table, Match statement, CancellationToken token)
     {
         var count = Count(statement);
-        if (count == 0 || Distance(statement) is not { } distance || Match(table.Layout, distance) is not ({ } metric, var position, { } query)
+        if (count == 0 || Distance(statement) is not { } distance || Match(table.Layout, SqlProjection.Source(statement, false), distance) is not ({ } metric, var position, { } query)
             || Find(table, position, metric) is not { } index
             || index.Read(SqlMethodCall.Constant(query, null)) is not { } vector)
         {
@@ -166,9 +166,10 @@ internal static class SqlVectorScan
 
     /// <summary>Splits a distance into its column and query argument.</summary>
     /// <param name="layout">Table declaration.</param>
+    /// <param name="source">Table name or alias of the statement.</param>
     /// <param name="distance">Expression and direction.</param>
     /// <returns>Metric, column position and query text, or null for another expression.</returns>
-    private static (VectorSearchMetric? Metric, int Position, string Query)? Match(SqlLayout layout, (string Expression, bool Descending, string[] Projection) distance)
+    private static (VectorSearchMetric? Metric, int Position, string Query)? Match(SqlLayout layout, string source, (string Expression, bool Descending, string[] Projection) distance)
     {
         var infix = Operator.Match(distance.Expression);
         var call = infix.Success
@@ -179,8 +180,8 @@ internal static class SqlVectorScan
             return null;
         }
 
-        var first = SqlMethodCall.Position(layout, arguments[0]);
-        var position = first >= 0 ? first : SqlMethodCall.Position(layout, arguments[1]);
+        var first = SqlMethodCall.Position(layout, source, arguments[0]);
+        var position = first >= 0 ? first : SqlMethodCall.Position(layout, source, arguments[1]);
         return position < 0 || Hides(distance.Projection, layout.Columns[position].Name)
             ? null
             : (function.Metric, position, arguments[first >= 0 ? 1 : 0]);

@@ -168,8 +168,10 @@ public sealed partial class HttpObject : ISqlRemoteFile
     private static void ValidateAddress(Uri address)
     {
         ArgumentNullException.ThrowIfNull(address);
+
+        // The first IsLoopback read can return false while another thread parses the same Uri, so ask a private copy.
         if (!address.IsAbsoluteUri || address.UserInfo.Length != 0 || address.Fragment.Length != 0
-            || (address.Scheme != Uri.UriSchemeHttps && !(address.Scheme == Uri.UriSchemeHttp && address.IsLoopback)))
+            || (address.Scheme != Uri.UriSchemeHttps && !(address.Scheme == Uri.UriSchemeHttp && new Uri(address.OriginalString).IsLoopback)))
         {
             throw new ArgumentException("Expected a trusted HTTPS or loopback HTTP address.", nameof(address));
         }

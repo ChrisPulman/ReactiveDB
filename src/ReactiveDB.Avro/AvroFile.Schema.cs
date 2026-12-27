@@ -61,6 +61,9 @@ public static partial class AvroFile
         /// <summary>Gets or sets the logical conversion for this definition.</summary>
         internal Logical? Conversion { get; set; }
 
+        /// <summary>Gets or sets a value indicating whether a nanosecond count is an instant rather than a local clock.</summary>
+        internal bool IsInstant { get; set; }
+
         /// <summary>Gets the primitive reader.</summary>
         internal Func<Stream, CancellationToken, object?>? Reader { get; init; }
     }
@@ -147,6 +150,7 @@ public static partial class AvroFile
         {
             node.DecimalShape = DecimalShape(node, schema);
             node.Conversion = logical ? BindLogical(schema, node.Kind, node.Size) : null;
+            node.IsInstant = node.Conversion is not null && schema.GetProperty("logicalType").ValueEquals("timestamp-nanos");
             return node;
         }
 

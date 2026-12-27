@@ -148,7 +148,9 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
             columns[index] = RecoveryContent.Text(entry[index + 1]);
         }
 
-        var definition = SqlQuotedNames.Lower(RecoveryContent.Text(entry[0]));
+        var text = RecoveryContent.Text(entry[0]);
+        var definition = SqlQuotedNames.Lower(text);
+        categories = Unquote(categories ?? columns, text, definition) ?? categories;
         return new(definition, Encode(columns, definition), categories is null ? null : Encode(categories, definition));
     }
 
@@ -198,6 +200,42 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
         }
 
         return labels;
+    }
+
+    /// <summary>Gets the labels that a query from an earlier release now produces. That release kept the quotes of an ordinary name in a label.</summary>
+    /// <param name="labels">Stored column labels.</param>
+    /// <param name="text">Stored query.</param>
+    /// <param name="definition">Lowered query.</param>
+    /// <returns>The new labels, or null when no label changes.</returns>
+    private static string[]? Unquote(string[] labels, string text, string definition)
+    {
+        if (!Array.Exists(labels, static label => label.Contains('"')))
+        {
+            return null;
+        }
+
+        string[]? result = null;
+        foreach (var token in SqlTokens.Tokenize(text))
+        {
+            var quoted = SqlTokens.Text(text, token);
+            if (token.Kind != SqlTokenKind.Quoted || definition.Contains(quoted, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            var name = SqlIdentifier.Decode(quoted);
+            if (SqlQuotedNames.IsEncoded(SqlQuotedNames.Encode(name)))
+            {
+                continue;
+            }
+
+            // A pivot writes its measure in lower case.
+            result = Array.ConvertAll(result ?? labels, label => label
+                .Replace(quoted, name, StringComparison.Ordinal)
+                .Replace(quoted.ToLowerInvariant(), name.ToLowerInvariant(), StringComparison.Ordinal));
+        }
+
+        return result;
     }
 
     /// <summary>Resolves the catalog declarations for a joined source.</summary>

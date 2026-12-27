@@ -241,10 +241,10 @@ public sealed class SqlStatisticsTests
         var layout = new SqlLayout("id INT PRIMARY KEY, k INT, s TEXT");
         foreach (var text in new[] { "missing = 1", "k = 'abc'", "k > 'abc'", "missing IS NULL", "missing IN (1)", "k IN ('a', 1)", "k + 1 = 2", "\"k\" = 1", "k = 1 OR k = 2" })
         {
-            await Assert.That(SqlPredicateTerms.Bind(layout, text)).IsNull();
+            await Assert.That(SqlPredicateTerms.Bind(layout, "t", text)).IsNull();
         }
 
-        var terms = SqlPredicateTerms.Bind(layout, "k IN (1, NULL, 1) AND k IS NOT NULL AND s IS NULL AND k >= 1 AND t.k = 2")!;
+        var terms = SqlPredicateTerms.Bind(layout, "t", "k IN (1, NULL, 1) AND k IS NOT NULL AND s IS NULL AND k >= 1 AND t.k = 2")!;
         await Assert.That(string.Join(",", Array.ConvertAll(terms, static term => term.Kind))).IsEqualTo("List,IsNotNull,IsNull,Comparison,Equality");
         await Assert.That(terms[0].Keys!.Count).IsEqualTo(1);
     }

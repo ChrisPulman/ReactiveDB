@@ -100,7 +100,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     public void Drop(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
-        name = Contains(name) ? name : SqlQuotedNames.Encode(name);
+        name = Contains(name) || SqlQuotedNames.IsEncoded(name) ? name : SqlQuotedNames.Encode(name);
         Relations = SqlRelations.Remove(Relations, name);
         if (!_writes.Remove(name) && !_originals.ContainsKey(name))
         {
@@ -370,7 +370,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     /// <summary>Resolves the latest staged entry or the original snapshot.</summary>
     /// <param name="name">Catalog name.</param>
     /// <returns>Current table or view.</returns>
-    private ITableState Resolve(string name) => Find(name) ?? Find(SqlQuotedNames.Decode(name)) ?? Find(SqlQuotedNames.Encode(name)) ?? throw SqlMissingTable.Create(name);
+    private ITableState Resolve(string name) => Find(name) ?? Find(SqlQuotedNames.DecodeKey(name)) ?? Find(SqlQuotedNames.Encode(name)) ?? throw SqlMissingTable.Create(name);
 
     /// <summary>Finds a staged or committed relation by its exact catalog key.</summary>
     /// <param name="name">The catalog key.</param>

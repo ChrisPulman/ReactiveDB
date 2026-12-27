@@ -32,7 +32,7 @@ internal static class SqlIndexScan
         var rows = snapshot.Rows;
         var statistics = SqlExplain.IsCapturing ? SqlStatistics.Find(table.Layout) : null;
         var terms = filter.Success && !SqlSampling.Requested(statement) && (table.HasIndexes || table.Methods.Length != 0 || statistics is not null)
-            ? SqlPredicateTerms.Bind(table.Layout, filter.Value)
+            ? SqlPredicateTerms.Bind(table.Layout, SqlProjection.Source(statement, false), filter.Value)
             : null;
         var paths = Paths(table, rows, terms, token);
         var best = Best(paths);

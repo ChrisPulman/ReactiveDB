@@ -119,6 +119,7 @@ public static partial class IcebergTable
         var index = new IcebergPositionIndex();
         var vectors = new Dictionary<string, IcebergDeletionVector>(StringComparer.Ordinal);
         var puffin = new IcebergPuffin(resolver);
+        var isSql = options.HasSqlValues && snapshot.Layout is null;
         var decoder = snapshot.Layout is null ? ManifestDecoder : AvroFile.ReadLogicalAsync;
         await foreach (var item in ScanFilesAsync(snapshot, resolver, decoder, new(index, equality, vectors, cancellationToken)).ConfigureAwait(false))
         {
@@ -131,7 +132,7 @@ public static partial class IcebergTable
                 item.Sequence);
             await using var stream = await resolver(item.File.Path, cancellationToken).ConfigureAwait(false);
             var reader = new RowReader(await ProjectAsync(snapshot.Layout, item, stream, cancellationToken).ConfigureAwait(false), options, item, snapshot.Layout?.FirstRowId is not null);
-            await foreach (var row in DecodeRows(item.File.Format, stream, cancellationToken).ConfigureAwait(false))
+            await foreach (var row in DecodeRows(item.File.Format, stream, isSql, cancellationToken).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (reader.Read(row, filter) is { } record)

@@ -20,6 +20,12 @@ public sealed class SqlMutationAliasTests
     [Test]
     [Arguments("DELETE FROM t x", "SELECT a FROM t", "")]
     [Arguments("DELETE FROM t AS x", "SELECT a FROM t", "")]
+    [Arguments("DELETE FROM t w", "SELECT a FROM t", "")]
+    [Arguments("DELETE FROM t us", "SELECT a FROM t", "")]
+    [Arguments("DELETE FROM t AS wher", "SELECT a FROM t", "")]
+    [Arguments("DELETE FROM t \"where\"", "SELECT a FROM t", "")]
+    [Arguments("DELETE FROM t here WHERE here.a = 1", "SELECT a FROM t", "2")]
+    [Arguments("DELETE FROM t sing USING (VALUES (1)) AS s(v) WHERE sing.a = s.v", "SELECT a FROM t", "2")]
     [Arguments("DELETE FROM t \"x y\" WHERE \"x y\".a = 1", "SELECT a FROM t", "2")]
     [Arguments("DELETE FROM t x WHERE x.a = 1", "SELECT a FROM t", "2")]
     [Arguments("INSERT INTO t x VALUES (3, 30)", "SELECT a FROM t ORDER BY a", "1,2,3")]
@@ -95,6 +101,13 @@ public sealed class SqlMutationAliasTests
     [Test]
     [Arguments("DELETE FROM t WHEER")]
     [Arguments("DELETE FROM t usign")]
+    [Arguments("DELETE FROM t WHER")]
+    [Arguments("DELETE FROM t HERE")]
+    [Arguments("DELETE FROM t WHERRE;")]
+    [Arguments("DELETE FROM t whwre")]
+    [Arguments("DELETE FROM t USIN")]
+    [Arguments("DELETE FROM t RETURNIN")]
+    [Arguments("DELETE FROM t WHER RETURNING a")]
     [Arguments("DELETE FROM t WHERE")]
     [Arguments("DELETE FROM t x y")]
     [Arguments("INSERT INTO t x y VALUES (3, 30)")]
@@ -106,5 +119,15 @@ public sealed class SqlMutationAliasTests
         await SetupAsync(database, Setup);
         await Assert.That(async () => await database.ExecuteSqlAsync(sql, CancellationToken.None)).Throws<FormatException>();
         await Assert.That(await ReadAsync(database.Current, "SELECT b FROM t ORDER BY a")).IsEqualTo("10,20");
+    }
+
+    /// <summary>The error for a probable misspelling names the word and the way to keep it as an alias.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task MisspellingMessage()
+    {
+        var error = await Assert.That(static () => SqlCommand.Parse("DELETE FROM t wher", returning: false)).Throws<FormatException>();
+        await Assert.That(static () => SqlCommand.Parse("DELETE FROM t wher RETURNING a", returning: true)).Throws<FormatException>().WithMessageContaining("wher");
+        await Assert.That(error!.Message).Contains("'wher' after the DELETE target").And.Contains("write AS before the alias");
     }
 }

@@ -528,7 +528,7 @@ internal ref struct SqlSelectAliases
         ReadQuantity();
         Reject();
         _item.Interval = _item.Interval && KeepsInterval(symbol);
-        if (symbol == '*' && _item.State == SqlSelectState.Operand)
+        if (symbol == '*' && _item.State == SqlSelectState.Operand && _previous != SqlSelectWord.Symbol)
         {
             _item.Star = true;
             _item.State = SqlSelectState.Closed;

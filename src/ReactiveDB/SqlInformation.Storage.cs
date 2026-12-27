@@ -71,15 +71,15 @@ internal sealed partial class SqlInformation : ISqlCatalogKeys
     /// <exception cref="KeyNotFoundException">An explicitly named catalog is missing.</exception>
     internal ITableState StorageTable(List<string> parts)
     {
+        var scope = new SqlNameScope(definitions, StorageRoute?.Path ?? StorageSearchPath, this, definitions.HasTemporary);
         if (parts.Count == 1)
         {
-            var scope = new SqlNameScope(definitions, StorageRoute?.Path ?? StorageSearchPath, this, definitions.HasTemporary);
-            return tables[scope.Find(parts[0]) ?? throw SqlMissingTable.Create(parts[0])];
+            return Stored(scope.Find(parts[0]) ?? parts[0]);
         }
 
         if (StorageRoute?.ExplicitSnapshot(parts[0]) is { } snapshot)
         {
-            return snapshot.Tables[parts.Count == 2 ? parts[1] : SqlSchemaNames.Key(parts[1], parts[2])];
+            return snapshot.ResolveTable(parts.Count == 2 ? parts[1] : SqlSchemaNames.Key(parts[1], parts[2]));
         }
 
         if (parts.Count == 3 && !parts[0].Equals(Catalog, StringComparison.OrdinalIgnoreCase))
@@ -88,8 +88,14 @@ internal sealed partial class SqlInformation : ISqlCatalogKeys
         }
 
         const int schemaPosition = 2;
-        return tables[SqlSchemaNames.Key(parts[^schemaPosition], parts[^1])];
+        return Stored(scope.Key(scope.Schema(parts[^schemaPosition]), parts[^1]));
     }
+
+    /// <summary>Gets a relation by its catalog key.</summary>
+    /// <param name="key">Catalog key.</param>
+    /// <returns>The relation.</returns>
+    /// <exception cref="KeyNotFoundException">The catalog has no such relation.</exception>
+    private ITableState Stored(string key) => tables.GetValueOrDefault(key) ?? throw SqlMissingTable.Create(key);
 
     /// <summary>Captures each catalog at bind time before any asynchronous file access.</summary>
     /// <param name="name">Report identifier.</param>

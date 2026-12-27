@@ -32,7 +32,7 @@ public sealed class SqlFileReaderContext
     public Stream Open(string? reference)
     {
         var resolved = reference is null ? Path : Resolve(reference);
-        return new FileStream(_files.Resolve(resolved), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        return new FileStream(_files.ResolveLocal(resolved), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, BufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
     }
 
     /// <summary>Opens the input. The caller disposes the stream.</summary>
@@ -51,7 +51,8 @@ public sealed class SqlFileReaderContext
             throw new NotSupportedException("InterchangeUnsupported: managed SQL readers require local child resources.");
         }
 
-        return _files.Resolve(System.IO.Path.GetFullPath(reference, System.IO.Path.GetDirectoryName(Path)!));
+        // The granted root and referenced names are literal paths, even when they contain pattern characters.
+        return _files.ResolveLocal(System.IO.Path.GetFullPath(reference, System.IO.Path.GetDirectoryName(Path)!));
     }
 
     /// <summary>Opens a table resource relative to an input directory, retaining the same host grant.</summary>

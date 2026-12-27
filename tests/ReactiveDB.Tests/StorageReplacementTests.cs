@@ -190,11 +190,6 @@ public sealed class StorageReplacementTests
     [Test]
     public async Task CleanupFailurePreservesPublicationError()
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-
         var directory = Directory.CreateTempSubdirectory();
         try
         {

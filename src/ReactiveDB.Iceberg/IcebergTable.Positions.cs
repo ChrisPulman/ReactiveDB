@@ -306,7 +306,7 @@ public static partial class IcebergTable
         var writer = ManifestInteger(file, ContentField) == EqualityDeletes ? PrepareEquality(equality, item, file) : null;
         await using var stream = await resolver(item.File.Path, token).ConfigureAwait(false);
         var remaining = item.File.RecordCount;
-        await using var rows = DecodeRows(item.File.Format, stream, token).GetAsyncEnumerator(token);
+        await using var rows = DecodeRows(item.File.Format, stream, false, token).GetAsyncEnumerator(token);
         while (await rows.MoveNextAsync().ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
@@ -336,11 +336,14 @@ public static partial class IcebergTable
     /// <summary>Decodes either kind of physical file using the declared format.</summary>
     /// <param name="format">Format from the manifest.</param>
     /// <param name="stream">Physical file.</param>
+    /// <param name="isSql">Whether to replace the value types of the format with SQL values.</param>
     /// <param name="token">Cancellation signal.</param>
     /// <returns>Physical rows in source order.</returns>
-    private static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> DecodeRows(IcebergFileFormat format, Stream stream, CancellationToken token) =>
+    private static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> DecodeRows(IcebergFileFormat format, Stream stream, bool isSql, CancellationToken token) =>
         format switch
         {
+            IcebergFileFormat.Avro when isSql => AvroFile.ReadSqlAsync(stream, token),
+            IcebergFileFormat.Orc when isSql => OrcFile.ReadSqlAsync(stream, token),
             IcebergFileFormat.Avro => AvroFile.ReadLogicalAsync(stream, token),
             IcebergFileFormat.Orc => OrcFile.ReadAsync(stream, token),
             _ => Parquet.ReadAsync(stream, token),

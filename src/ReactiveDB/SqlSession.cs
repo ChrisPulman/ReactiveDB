@@ -91,6 +91,11 @@ internal sealed partial class SqlSession(SqlConnectionRandom owner)
         }
 
         var schema = SqlQuotedNames.Encode(parts[^1]);
+        if (!definitions.HasSchema(schema) && SqlQuotedNames.Respell(schema) is { } other)
+        {
+            schema = other;
+        }
+
         return definitions.HasSchema(schema) ? schema : throw new KeyNotFoundException($"Unknown schema '{parts[^1]}'.");
     }
 

@@ -77,7 +77,7 @@ public static partial class AvroFile
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(Stream source, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return ReadCoreAsync(source, false, null, cancellationToken);
+        return ReadCoreAsync(source, false, null, false, cancellationToken);
     }
 
     /// <summary>Reads records with recognized Avro logical types converted to their .NET representations.</summary>
@@ -87,13 +87,14 @@ public static partial class AvroFile
     public static IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadLogicalAsync(Stream source, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
-        return ReadCoreAsync(source, true, null, cancellationToken);
+        return ReadCoreAsync(source, true, null, false, cancellationToken);
     }
 
     /// <summary>Streams decoded records from a validated source.</summary>
     /// <param name="source">Readable container stream.</param>
     /// <param name="logical">Whether to bind logical type annotations.</param>
     /// <param name="readerSchema">Optional reader schema.</param>
+    /// <param name="sql">Whether to replace Avro value types with SQL values.</param>
     /// <param name="cancellationToken">Execution cancellation.</param>
     /// <returns>Decoded records.</returns>
     /// <exception cref="InvalidDataException">The container is malformed.</exception>
@@ -101,6 +102,7 @@ public static partial class AvroFile
         Stream source,
         bool logical,
         string? readerSchema,
+        bool sql,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var magic = new byte[4];
@@ -142,7 +144,7 @@ public static partial class AvroFile
             for (long index = 0; index < count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                yield return (IReadOnlyDictionary<string, object?>)Value(block, schema, 0, cancellationToken)!;
+                yield return RootRecord(block, schema, sql, cancellationToken);
             }
 
             if (block.Position != block.Length)
@@ -150,6 +152,18 @@ public static partial class AvroFile
                 throw new InvalidDataException("Avro block size and record count disagree.");
             }
         }
+    }
+
+    /// <summary>Decodes one top-level record.</summary>
+    /// <param name="source">Decoded block.</param>
+    /// <param name="schema">Record schema.</param>
+    /// <param name="sql">Whether to replace Avro value types with SQL values.</param>
+    /// <param name="token">Execution cancellation.</param>
+    /// <returns>The record.</returns>
+    private static IReadOnlyDictionary<string, object?> RootRecord(Stream source, Node schema, bool sql, CancellationToken token)
+    {
+        var record = Value(source, schema, 0, token)!;
+        return (IReadOnlyDictionary<string, object?>)(sql ? SqlValue(schema, record)! : record);
     }
 
     /// <summary>Reads bounded header metadata blocks.</summary>

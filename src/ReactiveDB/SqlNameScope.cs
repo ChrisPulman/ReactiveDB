@@ -33,7 +33,25 @@ internal readonly record struct SqlNameScope(SqlDefinitions Definitions, string[
             return SqlInformation.Schema;
         }
 
-        return Definitions.Schemas.TryGetValue(name, out var stored) ? stored : throw new KeyNotFoundException($"Unknown schema '{SqlQuotedNames.Decode(name)}'.");
+        return Definitions.Schemas.TryGetValue(name, out var stored) || (SqlQuotedNames.Respell(name) is { } other && Definitions.Schemas.TryGetValue(other, out stored))
+            ? stored
+            : throw new KeyNotFoundException($"Unknown schema '{SqlQuotedNames.Decode(name)}'.");
+    }
+
+    /// <summary>Builds the catalog key of a relation. An existing relation keeps the form of a reserved word that it was stored with.</summary>
+    /// <param name="schema">Stored schema name.</param>
+    /// <param name="name">Relation name.</param>
+    /// <returns>Catalog key.</returns>
+    internal string Key(string schema, string name)
+    {
+        var key = SqlSchemaNames.Key(schema, name);
+        if (Catalog.Contains(key) || SqlQuotedNames.Respell(name) is not { } other)
+        {
+            return key;
+        }
+
+        var stored = SqlSchemaNames.Key(schema, other);
+        return Catalog.Contains(stored) ? stored : key;
     }
 
     /// <summary>Finds an unqualified relation in the temporary namespace, then along the search path.</summary>
@@ -41,7 +59,7 @@ internal readonly record struct SqlNameScope(SqlDefinitions Definitions, string[
     /// <returns>Catalog key, or null when not found.</returns>
     internal string? Find(string name)
     {
-        var temporary = SqlSchemaNames.TemporaryPrefix + name;
+        var temporary = Key(SqlSchemaNames.Temporary, name);
         if (HasTemporary && Catalog.Contains(temporary))
         {
             return temporary;
@@ -49,7 +67,7 @@ internal readonly record struct SqlNameScope(SqlDefinitions Definitions, string[
 
         foreach (var schema in Path)
         {
-            var key = SqlSchemaNames.Key(schema, name);
+            var key = Key(schema, name);
             if (Catalog.Contains(key))
             {
                 return key;

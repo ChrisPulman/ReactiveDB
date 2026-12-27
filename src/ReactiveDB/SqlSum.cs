@@ -28,6 +28,9 @@ internal record struct SqlSum
     /// <summary>Extended operands currently in the window.</summary>
     private long _extendedCount;
 
+    /// <summary>Gets a value indicating whether nothing changed the total. Decimal equality ignores the scale of a zero.</summary>
+    internal readonly bool IsEmpty => this == default && _ordinary.Scale == 0;
+
     /// <summary>Gets the completed sum.</summary>
     internal readonly object Value => _tail.HasValue ? _tail.Total(SqlWideMath.ToDouble(Subtotal)) : Subtotal;
 

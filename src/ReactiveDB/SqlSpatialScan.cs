@@ -26,7 +26,7 @@ internal static class SqlSpatialScan
     {
         var filter = statement.Groups["filter"];
         if (bindings is null || relation.Origin?.Table is not { } table || !filter.Success || SqlSampling.Requested(statement)
-            || Search(table, filter.Value, bindings, token) is not { } found)
+            || Search(table, SqlProjection.Source(statement, false), filter.Value, bindings, token) is not { } found)
         {
             return relation;
         }
@@ -40,11 +40,12 @@ internal static class SqlSpatialScan
 
     /// <summary>Finds the smallest candidate set of a conjunction.</summary>
     /// <param name="table">Table version.</param>
+    /// <param name="source">Table name or alias of the statement.</param>
     /// <param name="filter">Complete filter.</param>
     /// <param name="bindings">Loaded extension functions.</param>
     /// <param name="token">Cancellation token.</param>
     /// <returns>Candidates and their index, or null when a complete scan is required.</returns>
-    private static (List<SqlRecord> Rows, SqlSpatialIndex Index)? Search(SqlTable table, string filter, SqlStatementBindings bindings, CancellationToken token)
+    private static (List<SqlRecord> Rows, SqlSpatialIndex Index)? Search(SqlTable table, string source, string filter, SqlStatementBindings bindings, CancellationToken token)
     {
         if (SqlPredicateTerms.Split(filter) is not { } parts)
         {
@@ -54,12 +55,12 @@ internal static class SqlSpatialScan
         (List<SqlRecord> Rows, SqlSpatialIndex Index)? best = null;
         foreach (var part in parts)
         {
-            if (SqlPredicateTerms.Bind(table.Layout, part) is not null)
+            if (SqlPredicateTerms.Bind(table.Layout, source, part) is not null)
             {
                 continue;
             }
 
-            if (Candidates(table, part.Trim(), bindings, token) is not { } found)
+            if (Candidates(table, source, part.Trim(), bindings, token) is not { } found)
             {
                 return null;
             }
@@ -75,27 +76,30 @@ internal static class SqlSpatialScan
 
     /// <summary>Searches the index of one spatial predicate.</summary>
     /// <param name="table">Table version.</param>
+    /// <param name="source">Table name or alias of the statement.</param>
     /// <param name="text">Conjunct.</param>
     /// <param name="bindings">Loaded extension functions.</param>
     /// <param name="token">Cancellation token.</param>
     /// <returns>Candidates and their index, or null for another predicate.</returns>
-    private static (List<SqlRecord> Rows, SqlSpatialIndex Index)? Candidates(SqlTable table, string text, SqlStatementBindings bindings, CancellationToken token)
+    private static (List<SqlRecord> Rows, SqlSpatialIndex Index)? Candidates(SqlTable table, string source, string text, SqlStatementBindings bindings, CancellationToken token)
     {
         if (SqlMethodCall.Read(text) is not ({ } name, { } arguments) || name is not ("ST_INTERSECTS" or "ST_CONTAINS" or "ST_WITHIN"))
         {
             return null;
         }
 
-        var first = SqlMethodCall.Position(table.Layout, arguments[0]);
-        var position = first >= 0 ? first : SqlMethodCall.Position(table.Layout, arguments[1]);
+        var first = SqlMethodCall.Position(table.Layout, source, arguments[0]);
+        var position = first >= 0 ? first : SqlMethodCall.Position(table.Layout, source, arguments[1]);
         if (Find(table, position) is not { } index
             || SqlMethodCall.Constant(arguments[first >= 0 ? 1 : 0], bindings) is not ManagedGeometry geometry)
         {
             return null;
         }
 
-        _ = SqlSpatialHierarchy.Inspect(geometry, out var bounds);
-        var accepted = Accepted(name, first >= 0, 1 << (int)geometry.Kind);
+        var kind = SqlSpatialHierarchy.Inspect(geometry, out var bounds);
+
+        // A constant with unknown bounds accepts no stored kind, so the complete scan compares it.
+        var accepted = Accepted(name, first >= 0, kind);
         return index.Search(table.Data.Current.Rows, bounds, accepted, token) is { } rows ? (rows, index) : null;
     }
 

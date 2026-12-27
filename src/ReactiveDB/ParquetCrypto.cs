@@ -96,13 +96,13 @@ internal static partial class ParquetCrypto
         suffix[0] = (byte)module;
         if (module != ParquetModule.Footer)
         {
-            BinaryPrimitives.WriteInt16LittleEndian(suffix[1..], checked((short)rowGroup));
-            BinaryPrimitives.WriteInt16LittleEndian(suffix[ColumnAadOffset..], checked((short)column));
+            BinaryPrimitives.WriteInt16LittleEndian(suffix[1..], Ordinal(rowGroup));
+            BinaryPrimitives.WriteInt16LittleEndian(suffix[ColumnAadOffset..], Ordinal(column));
         }
 
         if (hasPage)
         {
-            BinaryPrimitives.WriteInt16LittleEndian(suffix[PageAadOffset..], checked((short)page));
+            BinaryPrimitives.WriteInt16LittleEndian(suffix[PageAadOffset..], Ordinal(page));
         }
 
         return aad;
@@ -208,4 +208,13 @@ internal static partial class ParquetCrypto
 
         return plaintext;
     }
+
+    /// <summary>Narrows a module ordinal to the 16 bits stored by the format.</summary>
+    /// <param name="value">Zero-based ordinal.</param>
+    /// <returns>The stored ordinal.</returns>
+    /// <exception cref="NotSupportedException">The ordinal is outside the format range.</exception>
+    private static short Ordinal(int value) => value <= short.MaxValue
+        ? (short)value
+        : throw new NotSupportedException(
+            "Parquet encryption supports at most 32768 row groups, columns, and pages in a column chunk. Increase the row group size or write more files.");
 }

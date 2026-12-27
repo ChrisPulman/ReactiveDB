@@ -20,6 +20,7 @@ public static partial class IcebergTable
         ArgumentNullException.ThrowIfNull(columns);
         var options = new IcebergReadOptions
         {
+            HasSqlValues = true,
             IncludeRowId = columns.ContainsKey(IcebergProjection.RowIdName),
             IncludeLastUpdatedSequenceNumber = columns.ContainsKey(IcebergProjection.LastUpdatedName),
         };

@@ -18,18 +18,18 @@ public sealed partial class DeltaLakeSnapshot
     /// <summary>Live files indexed by the original log path.</summary>
     private readonly Dictionary<string, DeltaFile> _paths;
 
-    /// <summary>Logical column mapping, or null when physical names are logical names.</summary>
-    private readonly DeltaColumnMapping? _mapping;
+    /// <summary>Metadata of the selected version.</summary>
+    private readonly DeltaTableMetadata _metadata;
 
     /// <summary>Initializes a new instance of the <see cref="DeltaLakeSnapshot"/> class.</summary>
     /// <param name="version">Transaction version.</param>
     /// <param name="files">Files with typed partition values.</param>
-    /// <param name="mapping">Optional column mapping.</param>
-    private DeltaLakeSnapshot(long version, DeltaFile[] files, DeltaColumnMapping? mapping)
+    /// <param name="metadata">Metadata of the selected version.</param>
+    private DeltaLakeSnapshot(long version, DeltaFile[] files, DeltaTableMetadata metadata)
     {
         Version = version;
         _files = files;
-        _mapping = mapping;
+        _metadata = metadata;
         var paths = new Dictionary<string, DeltaFile>(files.Length, StringComparer.Ordinal);
         foreach (var file in files)
         {
@@ -97,7 +97,7 @@ public sealed partial class DeltaLakeSnapshot
     public IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadAsync(Func<string, CancellationToken, ValueTask<Stream>> resolver, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(resolver);
-        return ReadCoreAsync(resolver, null, cancellationToken);
+        return ReadCoreAsync(resolver, null, null, cancellationToken);
     }
 
     /// <summary>Replays contiguous JSON commits over an initial state.</summary>
@@ -129,17 +129,19 @@ public sealed partial class DeltaLakeSnapshot
 
         var files = state.GetFiles();
         BindPartitions(files, state.Metadata, cancellationToken);
-        return new(version, files, state.Metadata.Mapping);
+        return new(version, files, state.Metadata);
     }
 
     /// <summary>Reads active Parquet files using only the supplied resource resolver.</summary>
     /// <param name="resolver">Opens relative data paths; returned streams are disposed.</param>
     /// <param name="predicate">Optional partition filter.</param>
+    /// <param name="schema">Columns of a table without column mapping, or null to keep the columns of each file.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
     /// <returns>Active data rows in ordinal path order.</returns>
     private async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadCoreAsync(
         Func<string, CancellationToken, ValueTask<Stream>> resolver,
         Func<IReadOnlyDictionary<string, object?>, bool>? predicate,
+        DeltaColumn[]? schema,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         foreach (var file in _files)
@@ -152,7 +154,7 @@ public sealed partial class DeltaLakeSnapshot
 
             using var deletions = file.Deletions is null ? null : await file.Deletions.LoadAsync(resolver, cancellationToken).ConfigureAwait(false);
             await using var stream = await resolver(file.Path, cancellationToken).ConfigureAwait(false);
-            var columns = _mapping is null ? null : await _mapping.BindAsync(stream, cancellationToken).ConfigureAwait(false);
+            var columns = _metadata.Mapping is null ? schema : await _metadata.Mapping.BindAsync(stream, cancellationToken).ConfigureAwait(false);
             var reader = new RowReader(file.Partitions, columns, deletions);
             await foreach (var row in Parquet.ReadAsync(stream, cancellationToken).ConfigureAwait(false))
             {

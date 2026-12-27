@@ -23,30 +23,16 @@ To issue a task, send the node: "Read `docs/readiness-audit/NodeTasks.md`. Follo
 
 ## Status
 
-Complete: S1, T1, V1 and X1 in [#788](https://github.com/ChrisPulman/ReactiveDB/pull/788). S2, S3, S9, X2 and X3 in [#790](https://github.com/ChrisPulman/ReactiveDB/pull/790). S4, S5, S8, T2, V2 and X4 in [#792](https://github.com/ChrisPulman/ReactiveDB/pull/792). S6, T3, T4, V4, X5 and X6 in [#793](https://github.com/ChrisPulman/ReactiveDB/pull/793). S7, S11, T5, V5, X7 and X8 merged in [#794](https://github.com/ChrisPulman/ReactiveDB/pull/794), together with parts of three tasks:
+[PR #809](https://github.com/ChrisPulman/ReactiveDB/pull/809) implements S1–S13, T1–T5, V1–V8 and X1–X14. [Engine qualification](EngineQualification.md) records 26,717 passing library tests per target, exact coverage, compiled examples and 22 passing performance cases. [R1](EngineQualification.md#r1-evidence-check) mapped 266 criteria. Three reproduced defects and the [remaining gaps](../ProductionReadiness.md#open-readiness-checklist) prevent sign-off.
 
-- S10: the shell, the bounded log, the resource functions and stable table identifiers are complete. The operational drills (OPS-12) moved to S12.
-- V3: inner and left joins on one integer key are complete. V7 covers the other joins.
-- V6: recursion without `USING KEY` is complete. Keyed state moved to V8.
+**F1 [#342](https://github.com/ChrisPulman/ReactiveDB/issues/342)** remains open. On one merged revision complete the following checks.
 
-Draft [#809](https://github.com/ChrisPulman/ReactiveDB/pull/809) implements S12, S13, V7, V8 and X9–X14. On 27 December, the Windows x64 Release build had zero warnings. Both targets passed all 26,781 engine tests and 3,637 UI tests. The engine work, shell and adapters reached exact line and branch coverage. The combined gate remains open for links and the M9 platform work. [Run counts and remaining gaps by file](EngineQualification.md) include the full assembly totals.
+1. Review R01–R24 again, including M8, M9 and engine review fixes. Resolve the documented evidence gaps and release defects.
+2. Verify a clean Release build, tests, exact coverage, examples, packages, Native AOT consumers, upgrades and crash recovery. Include the Linux full-volume drill and portable reopen checks.
+3. Confirm all 12 CI lanes, currently running. Record the artifacts and performance comparison. Publish support, compatibility, D2, D4 and spill costs.
+4. Remove each verified blocker in a reviewed change before closing #331, #332, #335 and #336. Close #342 last.
 
-S13, V8 and X9–X14 meet their functional acceptance criteria on both Windows targets. S12 and V7 remain open for the qualifications below. These results do not establish release readiness across all platforms.
-
-| Task | Evidence and remaining qualification |
-| --- | --- |
-| S12 | All 11 portable fault drills passed on Windows on both targets with reopen and content checks for three checkpoint formats. Diagnostic bundle and event tests passed. The Linux full-volume drill and cross-platform CI remain open. |
-| S13 | Quoted names, aliases, group ordering, missing-table diagnostics, remote COPY, escaped schema lookup, capture labels and dynamic view recovery passed alongside UI export tests. |
-| V7 | The vector matrix distinguishes batched child stages from outer row fallbacks. [R18 qualification](R18-qualification.md) records allocations, peak memory, spill and cancellation latency. Slower joins and keyed recursion once they spill are the accepted cost of enforcing the memory limit. Six Windows timing regressions in the long recheck against `459e58db9` still need separate qualification. |
-| V8 | `SqlKeyedRecursionSpillTests` compares replacement order, convergence, reductions and limits with row execution. `WideResidentPrefixReportsMemoryLimitOnPromotion` verifies that a retained row too large for a packed block reports `query_memory_bytes` on promotion and releases its reservations. |
-| X9 | The managed file adapters test explicit registration, granted roots and named rejection of unsupported features. |
-| X10 | HTTP integration tests exercise host policy, redirects, secret redaction, quoted identifiers and create-only COPY. |
-| X11 | [Parquet encryption](../ParquetEncryption.md) covers independent fixtures, incorrect keys and tampering. CTR reads require a trusted whole-file digest. |
-| X12 | [Persistent index](../PersistentIndexes.md) and [locale](../LocaleCollations.md) tests cover rebuild and recovery. Filtered vector queries use an exact scan. |
-| X13 | Live attachments test parameterized filters, residual comparisons, read-only access and redaction. D4 limits writes to one database per transaction. |
-| X14 | [Columnar formats](../ColumnarFormatInventory.md) and [SQL integration](../SqlIntegration.md) describe nested Arrow IPC dictionaries, Iceberg v3 and Delta checkpoint, deletion vector and column mapping support. `ArrowDictionaryMapEntryTests`, `IcebergIndependentTests` and `DeltaIndependentTests` cover independently framed or externally written inputs. The optional Arrow C stream (D2) is not provided. |
-
-D1 and D3 follow the proposals below. The maintainer confirmed D2 and D4 on 26 December 2026.
+The task tables below record the original starting points and acceptance criteria. They are historical.
 
 ## Order
 
@@ -129,8 +115,8 @@ X9 to X14 are in scope. Only the Arrow C stream is optional. F1 is last.
 
 | ID | Work | After | Accepted when |
 | --- | --- | --- | --- |
-| R1 | Reconcile all inventories and the audits with the evidence. `R09-R16.md` still lists completed work as gaps. | All S, T, V and X1 to X8 | No criterion is without a passing test or an approved limit. |
-| F1 | Complete #342: review R01 to R24 again on the merged code, including clean checkout, packages, upgrade, crash drills and all 12 CI lanes. | R1 and X9 to X14 | All gates pass on one revision. Known limits are published. Then close #331, #332, #335, #336 and #342. |
+| R1 | Reconcile all inventories and the audits with the evidence. Record any unproved behavior. | All S, T, V and X tasks | No criterion is without a passing test or an approved limit. |
+| F1 | Complete #342: review R01 to R24 again on the merged code, including clean checkout, packages, upgrade, crash drills and all 12 CI lanes. | R1 | All gates pass on one revision. Known limits are published. Then close #331, #332, #335, #336 and #342. |
 
 ## Maintainer decisions
 

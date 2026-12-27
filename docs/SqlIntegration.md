@@ -54,6 +54,11 @@ are rejected. Lakehouse metadata and its referenced files stay under the
 granted root, including checks on paths that traverse links.
 Errors for unavailable format features come from the managed adapters.
 
+Avro and ORC decimals, nanosecond timestamps, durations, maps and unions
+become SQL values of the declared type, also in Avro and ORC data files of an
+Iceberg table. A decimal with more than 38 digits is an error. An ORC
+timestamp without a time zone requires a file with a UTC writer time zone.
+
 ### Delta tables
 
 `delta_scan` and `DeltaLakeSnapshot` read reader versions 1 to 3 with the
@@ -70,6 +75,9 @@ feature is rejected by name. See the [Delta VACUUM Protocol Check specification]
   checksum, row count and position of each vector are checked.
 - Column mapping: `name` and `id` mode, also inside nested types. The result
   has only the logical names. `id` mode requires Parquet field identifiers.
+- Added columns: `delta_scan` returns NULL for a column of the table schema
+  that an older data file does not have. The direct API without column mapping
+  returns the columns of each file.
 
 In the direct API, the `LoadAsync` overload with a `listFiles` callback uses
 checkpoints. The callback returns the file names in `_delta_log`. The overload

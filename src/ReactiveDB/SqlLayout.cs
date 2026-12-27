@@ -393,10 +393,12 @@ internal sealed class SqlLayout
         {
             var offset = index;
             var name = Columns[index].Name;
-            if (!Selectors.TryAdd(name, Columns[index].BindField(row => row.Values[offset])))
+            if (SqlQuotedNames.TryFind(Selectors, name, out _))
             {
                 throw new FormatException($"Repeated column '{SqlQuotedNames.Decode(name)}'.");
             }
+
+            Selectors.Add(name, Columns[index].BindField(row => row.Values[offset]));
 
             if (Columns[index].Guarded)
             {

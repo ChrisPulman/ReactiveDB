@@ -32,7 +32,7 @@ public sealed partial class DeltaLakeSnapshot
     {
         ArgumentNullException.ThrowIfNull(resolver);
         ArgumentNullException.ThrowIfNull(predicate);
-        return ReadCoreAsync(resolver, predicate, cancellationToken);
+        return ReadCoreAsync(resolver, predicate, null, cancellationToken);
     }
 
     /// <summary>Retains partition strings independently of the transient action document.</summary>
@@ -41,7 +41,7 @@ public sealed partial class DeltaLakeSnapshot
     /// <exception cref="FormatException">Malformed map.</exception>
     internal static Dictionary<string, object?>? ReadPartitions(JsonElement file)
     {
-        if (!file.TryGetProperty("partitionValues", out var values))
+        if (!file.TryGetProperty("partitionValues", out var values) || values.ValueKind == JsonValueKind.Null)
         {
             return null;
         }

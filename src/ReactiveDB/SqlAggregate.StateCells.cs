@@ -15,7 +15,7 @@ internal sealed partial class SqlAggregate<T>
         internal readonly object?[] Save()
         {
             var moments = Selected as SqlDispersion;
-            return [Count, _sum == default ? null : _sum.Save(), moments is null ? Selected : null, moments?.Save()];
+            return [Count, _sum.IsEmpty ? null : _sum.Save(), moments is null ? Selected : null, moments?.Save()];
         }
 
         /// <summary>Restores a captured reduction.</summary>
