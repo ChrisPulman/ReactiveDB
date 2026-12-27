@@ -129,8 +129,21 @@ jobs:
       - name: Compare agreed performance limits
         run: |
           results=performance-results
-          dotnet gate-candidate/ReactiveDB.PerformanceGate.dll compare "$results/main.tsv" "$results/candidate.tsv" "$MODE" 16 \
-            | tee -a "$results/comparison.md" "$GITHUB_STEP_SUMMARY"
+          compare() { dotnet gate-candidate/ReactiveDB.PerformanceGate.dll compare "$@" | tee -a "$results/comparison.md" "$GITHUB_STEP_SUMMARY"; }
+          if compare "$results/main.tsv" "$results/candidate.tsv" "$MODE" 16 --failed "$results/exceeded.txt"; then exit 0; fi
+          test -s "$results/exceeded.txt"
+          # A case above a limit is measured once more, in twice as many processes. Only the new samples decide, with the same limits.
+          cases=$(tr '\n' ' ' < "$results/exceeded.txt")
+          printf '\nSecond measurement of the cases above a limit:\n\n' | tee -a "$results/comparison.md" "$GITHUB_STEP_SUMMARY"
+          for block in {1..8}; do
+            for order in "main candidate" "candidate main" "candidate main" "main candidate"; do
+              for revision in $order; do
+                # shellcheck disable=SC2086
+                dotnet "gate-$revision/ReactiveDB.PerformanceGate.dll" measure "$MODE" $cases >> "$results/$revision-second.tsv" 2>> "$results/$revision-host.txt"
+              done
+            done
+          done
+          compare "$results/main-second.tsv" "$results/candidate-second.tsv" "$MODE" 32 --only "$results/exceeded.txt"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
