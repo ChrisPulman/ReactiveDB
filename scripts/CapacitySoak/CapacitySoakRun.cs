@@ -109,7 +109,7 @@ internal static class CapacitySoakRun
         }
         finally
         {
-            root.Delete(recursive: true);
+            await ReactiveDB.Verification.DirectoryCleanup.DeleteAsync(root);
         }
     }
 

@@ -153,7 +153,7 @@ internal static class ReleaseSignatures
         }
         finally
         {
-            temp.Delete(recursive: true);
+            await DirectoryCleanup.DeleteAsync(temp);
         }
     }
 

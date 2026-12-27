@@ -7,6 +7,8 @@
 #:include AbruptWriterRecoveryJson.cs
 #:include AbruptWriterRecoveryGate.cs
 #:property IsAotCompatible=true
+#:include DirectoryCleanup.cs
+
 using System.Diagnostics;
 using System.Globalization;
 using ReactiveDB;
@@ -100,7 +102,7 @@ finally
     }
     else
     {
-        root.Delete(recursive: true);
+        await ReactiveDB.Verification.DirectoryCleanup.DeleteAsync(root);
         await Console.Out.WriteLineAsync($"Removed drill directory: {root.FullName}");
     }
 }

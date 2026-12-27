@@ -5,6 +5,8 @@
 
 #:property TreatWarningsAsErrors=true
 
+#:include DirectoryCleanup.cs
+
 using System.Diagnostics;
 using System.IO.Compression;
 using System.Runtime.CompilerServices;
@@ -196,7 +198,7 @@ try
 }
 finally
 {
-    root.Delete(recursive: true);
+    await ReactiveDB.Verification.DirectoryCleanup.DeleteAsync(root);
 }
 
 return 0;

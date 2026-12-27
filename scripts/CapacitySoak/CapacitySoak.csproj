@@ -6,6 +6,7 @@
     <PublishDocumentationFile>false</PublishDocumentationFile>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\DirectoryCleanup.cs" Link="DirectoryCleanup.cs" />
     <ProjectReference Include="..\..\src\ReactiveDB\ReactiveDB.csproj" />
   </ItemGroup>
 </Project>

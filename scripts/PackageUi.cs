@@ -5,6 +5,8 @@
 
 #:include ../apps/ReactiveDB.UI/Platform/MacBundle.cs
 
+#:include DirectoryCleanup.cs
+
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
@@ -130,7 +132,10 @@ try
 }
 finally
 {
-    temporary?.Delete(recursive: true);
+    if (temporary is not null)
+    {
+        await ReactiveDB.Verification.DirectoryCleanup.DeleteAsync(temporary);
+    }
 }
 
 await Console.Out.WriteLineAsync($"Created {destination}");

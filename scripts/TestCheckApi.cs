@@ -4,6 +4,8 @@
 // See the LICENSE file in the project root for full license information.
 #:package TUnit
 
+#:include DirectoryCleanup.cs
+
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
@@ -60,7 +62,7 @@ public sealed class TestCheckApi
         }
         finally
         {
-            directory.Delete(true);
+            await ReactiveDB.Verification.DirectoryCleanup.DeleteAsync(directory);
         }
     }
 

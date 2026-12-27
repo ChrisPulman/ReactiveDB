@@ -9,6 +9,8 @@
 #:include ReleaseSignatures.cs
 #:include ReleasePackages.cs
 
+#:include DirectoryCleanup.cs
+
 using System.Security.Cryptography;
 using ReactiveDB.Verification;
 

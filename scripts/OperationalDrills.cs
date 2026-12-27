@@ -6,6 +6,8 @@
 #:project ../src/ReactiveDB/ReactiveDB.csproj
 #:include OperationalFixture.cs
 #:include OperationalFaults.cs
+#:include DirectoryCleanup.cs
+
 using OperationalDrill;
 
 const int UsageError = 2;
@@ -40,5 +42,5 @@ try
 }
 finally
 {
-    root.Delete(recursive: true);
+    await ReactiveDB.Verification.DirectoryCleanup.DeleteAsync(root);
 }

@@ -118,7 +118,7 @@ try
     }
     finally
     {
-        directory.Delete(recursive: true);
+        await ReactiveDB.Verification.DirectoryCleanup.DeleteAsync(directory);
     }
 
     await Console.Out.WriteLineAsync("PASS: uncapped retry published all three rows and pruned the journal; drill directory removed.");

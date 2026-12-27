@@ -9,6 +9,8 @@
 #:include ProcessKillCrashChild.cs
 #:include ../tests/ReactiveDB.PowerLoss/SeededSequence.cs
 #:property IsAotCompatible=true
+#:include DirectoryCleanup.cs
+
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -96,7 +98,7 @@ finally
     }
     else
     {
-        root.Delete(recursive: true);
+        await ReactiveDB.Verification.DirectoryCleanup.DeleteAsync(root);
     }
 }
 

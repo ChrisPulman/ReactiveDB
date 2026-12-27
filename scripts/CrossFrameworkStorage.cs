@@ -7,6 +7,8 @@
 #:include StorageExchangeFiles.cs
 #:include StorageExchangeProcess.cs
 
+#:include DirectoryCleanup.cs
+
 using System.Runtime.CompilerServices;
 using ReactiveDB.Verification;
 
@@ -30,7 +32,7 @@ try
 }
 finally
 {
-    root.Delete(recursive: true);
+    await ReactiveDB.Verification.DirectoryCleanup.DeleteAsync(root);
 }
 
 static string GetRepository([CallerFilePath] string path = "") =>
