@@ -133,15 +133,8 @@ internal static partial class SqlFileCsv
         {
             var type = Merge(_type, Kind(text, ref _isWide));
             _type = type == Double && _isWide ? Varchar : type;
-            if (_date?.Read(text) is null)
-            {
-                _date = null;
-            }
-
-            if (_timestamp?.Read(text) is null)
-            {
-                _timestamp = null;
-            }
+            _date = Matching(_date, text);
+            _timestamp = Matching(_timestamp, text);
         }
 
         /// <summary>Selects the remaining type, preferring the configured layouts.</summary>
@@ -160,5 +153,11 @@ internal static partial class SqlFileCsv
 
             return _timestamp?.Type ?? (_type == TimestampType && replacesDefault ? Varchar : _type);
         }
+
+        /// <summary>Keeps a layout only while it matches.</summary>
+        /// <param name="layout">Remaining layout.</param>
+        /// <param name="text">Field text.</param>
+        /// <returns>The layout, or null after a contradiction.</returns>
+        private static SqlDateLayout? Matching(SqlDateLayout? layout, string text) => layout?.Read(text) is null ? null : layout;
     }
 }
