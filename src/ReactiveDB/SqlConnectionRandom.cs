@@ -10,11 +10,8 @@ internal sealed class SqlConnectionRandom
     /// <summary>Unforgeable binding label.</summary>
     internal const string Key = "\0connection-random";
 
-    /// <summary>Serializes seed changes and draws.</summary>
-    private readonly Lock _gate = new();
-
-    /// <summary>Current generator.</summary>
-    private SqlSampleRandom _random = new(null);
+    /// <summary>Allocated only for connections that use the random stream.</summary>
+    private StreamState? _stream;
 
     /// <summary>Name resolution settings, created on first use.</summary>
     private SqlSession? _session;
@@ -94,9 +91,10 @@ internal sealed class SqlConnectionRandom
     /// <returns>A real in the half-open unit interval.</returns>
     internal double Next()
     {
-        lock (_gate)
+        var stream = LazyInitializer.EnsureInitialized(ref _stream, static () => new StreamState());
+        lock (stream.Gate)
         {
-            return _random.NextDouble();
+            return stream.Next();
         }
     }
 
@@ -117,9 +115,10 @@ internal sealed class SqlConnectionRandom
             throw new ArgumentOutOfRangeException(nameof(value));
         }
 
-        lock (_gate)
+        var stream = LazyInitializer.EnsureInitialized(ref _stream, static () => new StreamState());
+        lock (stream.Gate)
         {
-            _random = new(BitConverter.DoubleToInt64Bits(seed == 0D ? 0D : seed));
+            stream.Reset(BitConverter.DoubleToInt64Bits(seed == 0D ? 0D : seed));
         }
 
         return null;
@@ -128,4 +127,23 @@ internal sealed class SqlConnectionRandom
     /// <summary>Creates session state for this connection.</summary>
     /// <returns>The new settings.</returns>
     private SqlSession CreateSession() => new(this);
+
+    /// <summary>Serializes seed changes and draws on one connection.</summary>
+    private sealed class StreamState
+    {
+        /// <summary>Current generator.</summary>
+        private SqlSampleRandom _random = new(null);
+
+        /// <summary>Gets the stream lock.</summary>
+        internal Lock Gate { get; } = new();
+
+        /// <summary>Draws under the stream lock.</summary>
+        /// <returns>The next sample.</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal double Next() => _random.NextDouble();
+
+        /// <summary>Resets under the stream lock.</summary>
+        /// <param name="seed">Seed bits.</param>
+        internal void Reset(long seed) => _random = new(seed);
+    }
 }

@@ -14,6 +14,9 @@ namespace ReactiveDB.UI.Tests.Updates;
 /// <summary>Exercises Apple's actual signing, APFS exchange and post-update executable loading.</summary>
 public sealed class MacBundleReplacementTests
 {
+    /// <summary>Pause between two checks of a started application.</summary>
+    private const int PollMilliseconds = 250;
+
     /// <summary>Native signature verifier.</summary>
     private const string Codesign = "/usr/bin/codesign";
 
@@ -146,15 +149,13 @@ public sealed class MacBundleReplacementTests
             ?? throw new InvalidOperationException("The packaged application could not start.");
         try
         {
-            const int startupSeconds = TestHangGuard.Seconds;
-            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(startupSeconds));
-            try
+            // A failing start ends the process soon. A running update must also be confirmed, which can take longer on a slow computer.
+            const int stableSeconds = 20;
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(TestHangGuard.Seconds));
+            var started = Stopwatch.GetTimestamp();
+            while (!process.HasExited && (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(stableSeconds) || Replacement.Pending(root)))
             {
-                await process.WaitForExitAsync(limit.Token);
-            }
-            catch (OperationCanceledException) when (limit.IsCancellationRequested)
-            {
-                // Loading the native libraries, creating the desktop and confirming the update must finish before this deadline.
+                await Task.Delay(TimeSpan.FromMilliseconds(PollMilliseconds), limit.Token);
             }
 
             await Assert.That(process.HasExited).IsFalse();

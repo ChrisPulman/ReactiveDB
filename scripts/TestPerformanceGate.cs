@@ -23,7 +23,8 @@ public sealed class TestPerformanceGate
     /// <returns>The asynchronous assertion.</returns>
     [Test]
     [Arguments(18_800, 23_800, 100, 0)]
-    [Arguments(21_620, 27_370, 110, 0)]
+    [Arguments(21_619, 27_369, 110, 0)]
+    [Arguments(21_620, 27_370, 110, 1)]
     [Arguments(21_808, 27_608, 100, 1)]
     [Arguments(18_800, 27_608, 100, 1)]
     [Arguments(18_800, 23_800, 111, 1)]
@@ -111,6 +112,20 @@ public sealed class TestPerformanceGate
         await Assert.That(result.Split).IsFalse();
     }
 
+    /// <summary>Opposite scheduling stalls must cancel without masking a uniform slowdown.</summary>
+    /// <returns>The asynchronous assertions.</returns>
+    [Test]
+    public async Task OppositeStallsAsync()
+    {
+        const decimal Stall = 2M;
+        const decimal Regression = 1.15M;
+        decimal[] baseline = [1, Stall];
+        var equal = GateComparison.TimeRatio(baseline, [Stall, 1]);
+        var slower = GateComparison.TimeRatio(baseline, [Stall * Regression, Regression]);
+        await Assert.That(equal.Ratio).IsEqualTo(1M);
+        await Assert.That(slower.Ratio).IsEqualTo(Regression);
+    }
+
     /// <summary>Broad shared drift with isolated stalls cannot establish two compact modes.</summary>
     /// <returns>The asynchronous assertions.</returns>
     [Test]
@@ -162,7 +177,7 @@ public sealed class TestPerformanceGate
             detections += Fails(both);
             slowOnly += Fails(slow);
 
-            int Fails(decimal[] values) => GateComparison.TimeRatio(baseline, values).Ratio > Limit ? 1 : 0;
+            int Fails(decimal[] values) => GateComparison.TimeRatio(baseline, values).Ratio >= Limit ? 1 : 0;
         }
 
         await Console.Out.WriteLineAsync($"Trials {Trials}, false failures {falseFailures}, detected {detections}, slow only {slowOnly}");

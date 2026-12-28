@@ -56,7 +56,7 @@ public sealed class DatabaseLinkTests
     [Test]
     public async Task ExecutesNamedDatabaseOperations()
     {
-        using var certificates = new Certificates(TimeProvider.System);
+        var certificates = SharedLinkCertificates.Value;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(TestTimeoutSeconds));
         var database = new Database();
         _ = await database.ExecuteSqlAsync("CREATE TABLE link_items (id INTEGER PRIMARY KEY)", timeout.Token);
@@ -92,7 +92,7 @@ public sealed class DatabaseLinkTests
     [Arguments("rejected")]
     public async Task DeniesUnauthorizedOperations(string mode)
     {
-        using var certificates = new Certificates(TimeProvider.System);
+        var certificates = SharedLinkCertificates.Value;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(TestTimeoutSeconds));
         var database = new Database();
         var endpoint = new DatabaseLinkServer(
@@ -126,7 +126,7 @@ public sealed class DatabaseLinkTests
     [Arguments("expired")]
     public async Task RejectsInvalidPeer(string failure)
     {
-        using var certificates = new Certificates(TimeProvider.System);
+        var certificates = SharedLinkCertificates.Value;
         using var other = new Certificates(TimeProvider.System);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(HandshakeTimeoutSeconds));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -193,7 +193,7 @@ public sealed class DatabaseLinkTests
         using var canceled = new CancellationTokenSource();
         await canceled.CancelAsync();
         await Assert.That(async () => await DatabaseLinkFrame.ReadAsync(output, MaximumName, canceled.Token)).Throws<OperationCanceledException>();
-        using var certificate = new Certificates(TimeProvider.System);
+        var certificate = SharedLinkCertificates.Value;
         using var publicOnly = X509CertificateLoader.LoadCertificate(certificate.Client.RawData);
         await Assert.That(async () => await DatabaseLinkTls.ConnectAsync(output, Localhost, publicOnly, null, CancellationToken.None)).Throws<ArgumentException>();
         await Assert.That(async () => await DatabaseLinkTls.ConnectAsync(output, string.Empty, certificate.Client, null, CancellationToken.None)).Throws<ArgumentException>();
@@ -209,7 +209,7 @@ public sealed class DatabaseLinkTests
     [Test]
     public async Task RequiresClientCertificate()
     {
-        using var certificates = new Certificates(TimeProvider.System);
+        var certificates = SharedLinkCertificates.Value;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(HandshakeTimeoutSeconds));
         using var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -240,7 +240,7 @@ public sealed class DatabaseLinkTests
     [Arguments("columns")]
     public async Task TerminatesInvalidSessions(string scenario)
     {
-        using var certificates = new Certificates(TimeProvider.System);
+        var certificates = SharedLinkCertificates.Value;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(TestTimeoutSeconds));
         var sql = scenario switch
         {
@@ -292,7 +292,7 @@ public sealed class DatabaseLinkTests
         var path = Path.Combine(directory, "links.dbrx");
         try
         {
-            using var certificates = new Certificates(TimeProvider.System);
+            var certificates = SharedLinkCertificates.Value;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(TestTimeoutSeconds));
             await using (var database = await DatabaseFile.OpenAsync(path, new(), timeout.Token))
             {
