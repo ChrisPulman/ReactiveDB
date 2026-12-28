@@ -9,7 +9,7 @@ namespace ReactiveDB;
 
 /// <summary>Publishes atomic, in-memory transactions spanning multiple named tables.</summary>
 [System.Diagnostics.DebuggerDisplay("Version = {Current.Version}")]
-public sealed class Database : ISqlReturningExecutor
+public sealed partial class Database : ISqlReturningExecutor
 {
     /// <summary>All tables and their common commit sequence.</summary>
     private DatabaseSnapshot _current = new(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase)) { Extensions = DatabaseExtensionFactory.Create() };

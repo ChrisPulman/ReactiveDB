@@ -35,6 +35,15 @@
     <ProjectReference Include="../../src/ReactiveDB.PostgreSql/ReactiveDB.PostgreSql.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.MySql/ReactiveDB.MySql.csproj" />
     <ProjectReference Include="../../src/ReactiveDB.SqlServer/ReactiveDB.SqlServer.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.Paged/ReactiveDB.Paged.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.Browser/ReactiveDB.Browser.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.Sync/ReactiveDB.Sync.csproj" />
     <ProjectReference Include="../ReactiveDB.RecoveryProbe/ReactiveDB.RecoveryProbe.csproj" />
+  </ItemGroup>
+  <!-- Run optional-library suites in the aggregate runner so its report covers every release library. -->
+  <ItemGroup>
+    <Compile Include="../ReactiveDB.Paged.Tests/**/*.cs" Exclude="../ReactiveDB.Paged.Tests/bin/**;../ReactiveDB.Paged.Tests/obj/**" Link="PagedTests/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="../ReactiveDB.Browser.Tests/**/*.cs" Exclude="../ReactiveDB.Browser.Tests/bin/**;../ReactiveDB.Browser.Tests/obj/**" Link="BrowserTests/%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="../ReactiveDB.Sync.Tests/**/*.cs" Exclude="../ReactiveDB.Sync.Tests/bin/**;../ReactiveDB.Sync.Tests/obj/**" Link="SyncTests/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

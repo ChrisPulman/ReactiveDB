@@ -71,6 +71,7 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 - [M6 – Performance & Security](https://github.com/ChrisPulman/ReactiveDB/milestone/6)
 - [M7 – Production Release](https://github.com/ChrisPulman/ReactiveDB/milestone/7)
 - [M8 – Reactive database links](https://github.com/ChrisPulman/ReactiveDB/milestone/8)
+- [M9 – ReactiveDB V1 storage, connectivity and platform expansion](https://github.com/ChrisPulman/ReactiveDB/milestone/9) covers [eight workstreams and their acceptance conditions](V1Expansion.md). These extend the earlier inventory and remain open until independently verified.
 
 ### M8 Reactive database links
 

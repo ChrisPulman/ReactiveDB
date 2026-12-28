@@ -20,6 +20,10 @@ Track the remaining release blockers in the [production readiness checklist](doc
 
 [Follow six factory data flows](docs/FactoryFlows.md) and [run the C# examples](docs/FactoryFlows.md#run-the-c-examples) to see local writes, live dashboards, two-way factory links and automatic reconnection without polling.
 
+[Run Factory A, Factory B and central on separate computers](docs/FactorySites.md) with persistent storage, per-site certificates and LAN or internet configuration.
+
+[Review the V1 expansion](docs/V1Expansion.md) for the opt-in paged column store, browser persistence, WebSocket links, offline synchronization and extended engine platform targets. The desktop application remains desktop-only.
+
 [Subscribe to a remote query](docs/ReactiveLinks.md) over a V1 database link. Receive committed snapshots in multiple applications without polling, and restore subscriptions after a connection loss.
 
 [Install](#installation) · [Quick start](#getting-started) · [Database files](#file-backed-databases) · [API guide](#api-guide) · [SQL examples](#more-sql-examples) · [Desktop application](#desktop-application)

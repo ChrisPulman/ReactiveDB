@@ -1,0 +1,111 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+using ReactiveDB.Browser;
+
+namespace ReactiveDB.Browser.Tests;
+
+/// <summary>Portable tests of the managed interop boundary.</summary>
+public sealed class IndexedDbCheckpointStoreTests
+{
+    /// <summary>Image storage key.</summary>
+    private const string ImageKey = "image";
+
+    /// <summary>Small publication payload.</summary>
+    private static readonly byte[] Payload = [1];
+
+    /// <summary>Rejects missing application bindings before accessing storage.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RejectsMissingBindings()
+    {
+        await Assert.That(static () => new IndexedDbCheckpointStore(null!, static (_, _) => Task.CompletedTask)).Throws<ArgumentNullException>();
+        await Assert.That(static () => new IndexedDbCheckpointStore(static _ => Task.FromResult(string.Empty), null!)).Throws<ArgumentNullException>();
+    }
+
+    /// <summary>Reads missing and present images and encodes complete writes.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task EncodesAndDecodesImages()
+    {
+        var encoded = string.Empty;
+        var readName = string.Empty;
+        var writeName = string.Empty;
+        var store = new IndexedDbCheckpointStore(
+            name =>
+            {
+                readName = name;
+                return Task.FromResult(encoded);
+            },
+            (name, image) =>
+            {
+                writeName = name;
+                encoded = image;
+                return Task.CompletedTask;
+            });
+        await Assert.That(await store.ReadAsync("missing", default)).IsNull();
+        byte[] bytes = [0, 1, 128, 255];
+        await store.WriteAsync(ImageKey, bytes, default);
+        await Assert.That(writeName).IsEqualTo(ImageKey);
+        await Assert.That(encoded).IsEqualTo(Convert.ToBase64String(bytes));
+        var restored = await store.ReadAsync(ImageKey, default);
+        await Assert.That(readName).IsEqualTo(ImageKey);
+        await Assert.That(restored!.SequenceEqual(bytes)).IsTrue();
+        encoded = "invalid base64";
+        await Assert.That(async () => await store.ReadAsync("bad", default)).Throws<FormatException>();
+    }
+
+    /// <summary>Cancellation prevents work before calls and rejects reads canceled in flight.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CancellationBoundaries()
+    {
+        using var canceled = new CancellationTokenSource();
+        await canceled.CancelAsync();
+        var calls = 0;
+        var store = new IndexedDbCheckpointStore(
+            _ =>
+            {
+                calls++;
+                return Task.FromResult(string.Empty);
+            },
+            (_, _) =>
+            {
+                calls++;
+                return Task.CompletedTask;
+            });
+        await Assert.That(async () => await store.ReadAsync("test", canceled.Token)).Throws<OperationCanceledException>();
+        await Assert.That(async () => await store.WriteAsync("test", Payload, canceled.Token)).Throws<OperationCanceledException>();
+        await Assert.That(calls).IsEqualTo(0);
+        using var inFlight = new CancellationTokenSource();
+        var canceling = new IndexedDbCheckpointStore(
+            async _ =>
+            {
+                await inFlight.CancelAsync();
+                return string.Empty;
+            },
+            static (_, _) => Task.CompletedTask);
+        await Assert.That(async () => await canceling.ReadAsync("test", inFlight.Token)).Throws<OperationCanceledException>();
+    }
+
+    /// <summary>Quota and read errors propagate; a completed write remains acknowledged after cancellation.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task PublicationErrorsAndAcknowledgment()
+    {
+        var error = new IOException("Quota exceeded.");
+        var failing = new IndexedDbCheckpointStore(_ => Task.FromException<string>(error), (_, _) => Task.FromException(error));
+        await Assert.That(async () => await failing.ReadAsync("test", default)).Throws<IOException>();
+        await Assert.That(async () => await failing.WriteAsync("test", Payload, default)).Throws<IOException>();
+        using var cancellation = new CancellationTokenSource();
+        var published = false;
+        var store = new IndexedDbCheckpointStore(static _ => Task.FromResult(string.Empty), async (_, _) =>
+        {
+            published = true;
+            await cancellation.CancelAsync();
+        });
+        await store.WriteAsync("test", Payload, cancellation.Token);
+        await Assert.That(published).IsTrue();
+        await Assert.That(cancellation.IsCancellationRequested).IsTrue();
+    }
+}

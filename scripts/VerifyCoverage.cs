@@ -25,11 +25,30 @@ var document = new XmlDocument { XmlResolver = null };
 
 document.Load(args[0]);
 
-await Console.Out.WriteLineAsync(CoverageGate.Verify(document, "ReactiveDB"));
+var projects = new List<string> { "ReactiveDB", "ReactiveDB.Shell" };
 
-await Console.Out.WriteLineAsync(CoverageGate.Verify(document, "ReactiveDB.Shell"));
-
-foreach (var project in Directory.EnumerateFiles("src", "ReactiveDB.*.csproj", SearchOption.AllDirectories))
+foreach (var path in Directory.EnumerateFiles("src", "ReactiveDB.*.csproj", SearchOption.AllDirectories))
 {
-    await Console.Out.WriteLineAsync(CoverageGate.Verify(document, Path.GetFileNameWithoutExtension(project)));
+    projects.Add(Path.GetFileNameWithoutExtension(path));
+}
+
+projects.Sort(StringComparer.Ordinal);
+
+var failures = new List<string>();
+
+foreach (var name in projects)
+{
+    try
+    {
+        await Console.Out.WriteLineAsync(CoverageGate.Verify(document, name));
+    }
+    catch (InvalidDataException error)
+    {
+        failures.Add($"{name}: {error.Message}");
+    }
+}
+
+if (failures.Count > 0)
+{
+    throw new InvalidDataException(string.Join(Environment.NewLine, failures));
 }

@@ -22,6 +22,7 @@ internal static class ReleasePackages
         Core, Relational, Avro, "ReactiveDB.Http", "ReactiveDB.Excel", "ReactiveDB.Orc",
         "ReactiveDB.DeltaLake", "ReactiveDB.Iceberg", "ReactiveDB.MySql",
         "ReactiveDB.PostgreSql", "ReactiveDB.Sqlite", "ReactiveDB.SqlServer",
+        "ReactiveDB.Paged", "ReactiveDB.Browser", "ReactiveDB.Sync",
     ];
 
     /// <summary>Returns the required direct project dependencies for a package.</summary>
@@ -31,11 +32,10 @@ internal static class ReleasePackages
     internal static string[] Dependencies(string? id) => id switch
     {
         Core => [],
-        Relational or Avro or "ReactiveDB.Http" or "ReactiveDB.Excel" or "ReactiveDB.Orc" or "ReactiveDB.DeltaLake" => [Core],
         "ReactiveDB.Sqlite" => [Core, Relational],
         "ReactiveDB.PostgreSql" or "ReactiveDB.MySql" or "ReactiveDB.SqlServer" => [Relational],
         "ReactiveDB.Iceberg" => [Core, Avro, "ReactiveDB.Orc"],
-        _ => throw new InvalidDataException($"Unclassified release package '{id}'."),
+        _ => CoreDependencies(id),
     };
 
     /// <summary>Checks the selected Git tree independently of solution membership.</summary>
@@ -105,4 +105,15 @@ internal static class ReleasePackages
             throw new InvalidDataException($"Missing release artifacts: {string.Join(", ", missing)}.");
         }
     }
+
+    /// <summary>Validates libraries whose sole project dependency is the engine.</summary>
+    /// <param name="id">Release package ID.</param>
+    /// <returns>The core project reference.</returns>
+    /// <exception cref="InvalidDataException">The ID is unknown.</exception>
+    private static string[] CoreDependencies(string? id) => id switch
+    {
+        Relational or Avro or "ReactiveDB.Http" or "ReactiveDB.Excel" or "ReactiveDB.Orc"
+            or "ReactiveDB.DeltaLake" or "ReactiveDB.Paged" or "ReactiveDB.Browser" or "ReactiveDB.Sync" => [Core],
+        _ => throw new InvalidDataException($"Unclassified release package '{id}'."),
+    };
 }

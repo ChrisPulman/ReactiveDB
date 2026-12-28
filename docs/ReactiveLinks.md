@@ -6,6 +6,8 @@ Use a reactive session when a screen should update after another application com
 
 See the [factory flow diagrams](FactoryFlows.md) for examples of two operators sharing a line, a dashboard observing both factories and a service applying configuration updates.
 
+The [three-computer sample](FactorySites.md) includes a listener, reconnecting clients, certificate setup and per-site query grants.
+
 ## Publish a query
 
 Start with the [certificate and transport setup](SecureDatabaseLinks.md#hosting-and-calling). Assume the host owns an open `Database` or `DatabaseFile` named `database` with an `orders` table. Create one endpoint for the database and reuse it across accepted connections.

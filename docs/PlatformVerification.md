@@ -40,3 +40,7 @@ Runner labels and CPU architectures follow the [GitHub hosted runner reference](
 The reusable release inputs and Windows x64/net11 unsigned-nuget artifact remain unchanged. No additional artifact uploads are introduced.
 
 [setup-dotnet](https://github.com/actions/setup-dotnet) defaults to host OS architecture; runtime checks reject an emulated SDK. The [Windows Arm image inventory](https://github.com/actions/runner-images/blob/main/images/windows/Windows11-VS2026-Arm64-Readme.md) includes Bash, supporting the existing shell contract. SDK and available clang/cmake versions are captured by C# with checked process status. Tools absent from PATH are reported explicitly; Native AOT compilation remains mandatory.
+
+## Extended V1 engine targets
+
+The table above records the strict hosted release qualification and its historical evidence. Additional V1 desktop, server, Linux distribution, glibc/musl container and embedded 64-bit targets now have a separate [repeatable engine qualification workflow](../.github/workflows/platform-engine.yml) and [deployment instructions](ExtendedPlatforms.md). A target becomes qualified for a particular deployment baseline only after its native lane passes and the run evidence is retained. Adding these lanes does not retroactively establish successful execution on unavailable hardware, widen the historical Native AOT evidence, support 32-bit hosts, or extend ReactiveDB.UI beyond desktop systems.

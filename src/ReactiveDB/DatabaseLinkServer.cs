@@ -13,7 +13,7 @@ namespace ReactiveDB;
 
 /// <summary>An immutable, server-side allowlist of parameterless named database operations.</summary>
 [System.Diagnostics.DebuggerDisplay("Operations = {_operations.Count}")]
-public sealed class DatabaseLinkServer
+public sealed partial class DatabaseLinkServer
 {
     /// <summary>Maximum materialized rows.</summary>
     private const int MaximumRows = 1024;

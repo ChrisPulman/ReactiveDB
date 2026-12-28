@@ -19,6 +19,8 @@ Follow the arrowheads to see which way requests, results or data travel. Select 
 
 [Follow all six flows](FactoryFlows.md) to see how the applications read, write and subscribe at each site, including what happens when a connection drops.
 
+[Deploy the three sites](FactorySites.md) to try these flows across a LAN or routed internet connection.
+
 ## Local reads and writes
 
 [![An order screen reads a committed snapshot while checkout writes to the same in-memory or file-backed database.](diagrams/embedded.svg)](diagrams/embedded.svg)

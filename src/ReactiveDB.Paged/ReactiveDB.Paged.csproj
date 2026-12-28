@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsTrimmable>true</IsTrimmable>
+    <ReactiveDBReadme>PagedDatabase</ReactiveDBReadme>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="ReactiveDB.Paged.Tests" />
+    <InternalsVisibleTo Include="ReactiveDB.Tests" />
+    <ProjectReference Include="../ReactiveDB/ReactiveDB.csproj" />
+  </ItemGroup>
+</Project>

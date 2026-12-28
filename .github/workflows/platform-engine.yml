@@ -1,0 +1,262 @@
+name: Extended engine platforms
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      runner_profile:
+        description: Registered native hardware qualification runner
+        type: choice
+        default: none
+        options: [none, windows10, windows11, windowsserver, rhel, fedora, raspberrypi, embedded]
+      architecture:
+        description: Native 64-bit architecture of the registered runner
+        type: choice
+        default: x64
+        options: [x64, arm64]
+
+permissions:
+  contents: read
+
+jobs:
+  application-hosts-stage:
+    if: github.event_name != 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            workload: wasm-tools-net10
+            arguments: samples/BrowserStorage -f net10.0
+          - runner: ubuntu-latest
+            workload: android
+            arguments: samples/MobileEngine -f net11.0-android -p:MobileEngineTargetFrameworks=net11.0-android -r android-arm64
+          - runner: xcode-27
+            workload: ios
+            arguments: samples/MobileEngine -f net11.0-ios -p:MobileEngineTargetFrameworks=net11.0-ios -r iossimulator-arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Select supported Xcode
+        if: matrix.workload == 'ios'
+        run: sudo xcode-select --switch /Applications/Xcode_27.2.app/Contents/Developer
+      - name: Record selected Xcode
+        if: matrix.workload == 'ios'
+        run: xcodebuild -version
+      - name: Install workload
+        if: matrix.workload != 'ios'
+        run: dotnet workload install ${{ matrix.workload }}
+      - name: Install pinned iOS workload
+        if: matrix.workload == 'ios'
+        run: dotnet workload install ios --version 11.0.101.1
+      - name: Compile host with analyzers
+        run: dotnet build ${{ matrix.arguments }} -c Release -warnaserror
+
+  application-hosts-full:
+    if: github.event_name == 'workflow_dispatch' && inputs.runner_profile == 'none'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            workload: wasm-tools-net10
+            arguments: samples/BrowserStorage -f net10.0
+          - runner: ubuntu-latest
+            workload: android
+            arguments: samples/MobileEngine -f net11.0-android -p:MobileEngineTargetFrameworks=net11.0-android -r android-arm64
+          - runner: xcode-27
+            workload: ios
+            arguments: samples/MobileEngine -f net11.0-ios -p:MobileEngineTargetFrameworks=net11.0-ios -r iossimulator-arm64
+          - runner: ubuntu-latest
+            workload: android
+            arguments: samples/MobileEngine -f net11.0-android -p:MobileEngineTargetFrameworks=net11.0-android -r android-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Select supported Xcode
+        if: matrix.workload == 'ios'
+        run: sudo xcode-select --switch /Applications/Xcode_27.2.app/Contents/Developer
+      - name: Record selected Xcode
+        if: matrix.workload == 'ios'
+        run: xcodebuild -version
+      - name: Install workload
+        if: matrix.workload != 'ios'
+        run: dotnet workload install ${{ matrix.workload }}
+      - name: Install pinned iOS workload
+        if: matrix.workload == 'ios'
+        run: dotnet workload install ios --version 11.0.101.1
+      - name: Compile host with analyzers
+        run: dotnet build ${{ matrix.arguments }} -c Release -warnaserror
+
+  desktop-stage:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      REACTIVEDB_EXPECT_OS: linux
+      REACTIVEDB_EXPECT_ARCH: x64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Record native host
+        run: dotnet --info
+      - name: Run durable reactive qualification
+        run: dotnet run --project samples/PlatformEngine -c Release -f net11.0 -p:TreatWarningsAsErrors=true -- --report-trx --results-directory artifacts/platform
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: platform-linux-x64-net11.0-stage
+          path: artifacts/platform
+
+  desktop-full:
+    if: github.event_name == 'workflow_dispatch' && inputs.runner_profile == 'none'
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [net10.0, net11.0]
+        target:
+          - runner: windows-latest
+            os: windows
+            arch: x64
+          - runner: macos-26-intel
+            os: macos
+            arch: x64
+          - runner: macos-latest
+            os: macos
+            arch: arm64
+          - runner: ubuntu-latest
+            os: linux
+            arch: x64
+          - runner: ubuntu-26.04-arm
+            os: linux
+            arch: arm64
+    runs-on: ${{ matrix.target.runner }}
+    timeout-minutes: 30
+    env:
+      REACTIVEDB_EXPECT_OS: ${{ matrix.target.os }}
+      REACTIVEDB_EXPECT_ARCH: ${{ matrix.target.arch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Record native host
+        run: dotnet --info
+      - name: Run durable reactive qualification
+        run: dotnet run --project samples/PlatformEngine -c Release -f ${{ matrix.framework }} -p:TreatWarningsAsErrors=true -- --report-trx --results-directory artifacts/platform
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: platform-${{ matrix.target.os }}-${{ matrix.target.arch }}-${{ matrix.framework }}
+          path: artifacts/platform
+
+  linux-container-stage:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      REACTIVEDB_EXPECT_OS: linux
+      REACTIVEDB_EXPECT_ARCH: x64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run on the default .NET 10 SDK container
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work \
+            -e REACTIVEDB_EXPECT_OS -e REACTIVEDB_EXPECT_ARCH \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/work \
+            mcr.microsoft.com/dotnet/sdk:10.0 \
+            sh -ec 'cat /etc/os-release; dotnet --info; ldd --version 2>&1; dotnet run --project samples/PlatformEngine -c Release -f net10.0 -p:TargetFrameworks=net10.0 -p:TreatWarningsAsErrors=true -- --report-trx --results-directory artifacts/platform'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: platform-container-10.0-stage
+          path: artifacts/platform
+
+  linux-container-full:
+    if: github.event_name == 'workflow_dispatch' && inputs.runner_profile == 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: ['10.0', '11.0']
+        image: ['', '-alpine']
+    env:
+      REACTIVEDB_EXPECT_OS: linux
+      REACTIVEDB_EXPECT_ARCH: x64
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run on the native container libc
+        run: |
+          docker run --rm -v "$PWD:/work" -w /work \
+            -e REACTIVEDB_EXPECT_OS -e REACTIVEDB_EXPECT_ARCH \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/work \
+            mcr.microsoft.com/dotnet/sdk:${{ matrix.sdk }}${{ matrix.image }} \
+            sh -ec 'cat /etc/os-release; dotnet --info; (ldd --version 2>&1 || test -e /etc/alpine-release); dotnet run --project samples/PlatformEngine -c Release -f net${{ matrix.sdk }} -p:TargetFrameworks=net${{ matrix.sdk }} -p:TreatWarningsAsErrors=true -- --report-trx --results-directory artifacts/platform'
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: platform-container-${{ matrix.sdk }}${{ matrix.image }}
+          path: artifacts/platform
+
+  hardware:
+    if: github.event_name == 'workflow_dispatch' && inputs.runner_profile != 'none'
+    runs-on: [self-hosted, 'reactivedb-${{ inputs.runner_profile }}']
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        framework: [net10.0, net11.0]
+    env:
+      REACTIVEDB_EXPECT_ARCH: ${{ inputs.architecture }}
+      REACTIVEDB_EXPECT_PROFILE: ${{ inputs.runner_profile }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Record native host
+        run: dotnet --info
+      - name: Run durable reactive qualification
+        run: dotnet run --project samples/PlatformEngine -c Release -f ${{ matrix.framework }} -p:TreatWarningsAsErrors=true -- --report-trx --results-directory artifacts/platform
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: platform-${{ inputs.runner_profile }}-${{ inputs.architecture }}-${{ matrix.framework }}
+          path: artifacts/platform
