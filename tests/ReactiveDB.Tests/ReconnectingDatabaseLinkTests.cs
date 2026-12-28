@@ -17,7 +17,7 @@ public sealed class ReconnectingDatabaseLinkTests
     private const string WriteOperation = "write";
 
     /// <summary>Maximum test lifetime in seconds.</summary>
-    private const int TimeoutSeconds = 30;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Initial connection plus one replacement.</summary>
     private const int ExpectedConnectionAttempts = 2;
@@ -182,12 +182,14 @@ public sealed class ReconnectingDatabaseLinkTests
         using var socket = new TcpClient();
         await socket.ConnectAsync((IPEndPoint)listener.LocalEndpoint, deadline.Token);
         using var accepted = await listener.AcceptTcpClientAsync(deadline.Token);
-        var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var server = AcceptCommandAndDropResponseAsync(accepted.GetStream(), received, deadline.Token);
+        var database = new Database();
+        _ = await database.ExecuteSqlAsync("CREATE TABLE committed_commands (id INTEGER)", deadline.Token);
+        var server = AcceptCommandAndDropResponseAsync(accepted.GetStream(), database, deadline.Token);
         var firstClient = await DatabaseLinkClient.OpenReactiveAsync(socket.GetStream(), deadline.Token);
+        await using var replacementStream = new ControlledLinkStream();
+        var replacement = await replacementStream.OpenAsync(deadline.Token);
         var attempts = 0;
         var retried = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var pending = new TaskCompletionSource<DatabaseLinkClient>(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var link = new ReconnectingDatabaseLink(token =>
         {
             if (Interlocked.Increment(ref attempts) == 1)
@@ -196,13 +198,20 @@ public sealed class ReconnectingDatabaseLinkTests
             }
 
             _ = retried.TrySetResult();
-            return pending.Task.WaitAsync(token);
+            return Task.FromResult(replacement);
         });
-        await Assert.That(async () => await link.ExecuteAsync(WriteOperation, deadline.Token)).Throws<IOException>();
-        await received.Task.WaitAsync(deadline.Token);
+        var failure = await Assert.That(async () => await link.ExecuteAsync(WriteOperation, deadline.Token)).Throws<IOException>();
+        await Assert.That(failure!.Message).Contains("may have completed");
         await server.WaitAsync(deadline.Token);
         await retried.Task.WaitAsync(deadline.Token);
+        var read = link.ExecuteAsync("read", deadline.Token);
+        var request = await DatabaseLinkWire.ReadAsync(replacementStream.PeerInput, true, deadline.Token);
+        await Assert.That(System.Text.Encoding.ASCII.GetString(request.Payload)).IsEqualTo("read");
+        await DatabaseLinkWire.WriteAsync(replacementStream.PeerOutput, DatabaseLinkKind.Result, request.Id, 0, "1"u8.ToArray(), deadline.Token);
+        _ = await read;
         await Assert.That(attempts).IsEqualTo(ExpectedConnectionAttempts);
+        var committed = await database.Current.QuerySql("SELECT count(*) AS writes FROM committed_commands", deadline.Token).SingleAsync();
+        await Assert.That(committed["writes"]).IsEqualTo(1L);
     }
 
     /// <summary>Checks that every delay stays inside its bounds and keeps its jitter at the cap.</summary>
@@ -272,7 +281,8 @@ public sealed class ReconnectingDatabaseLinkTests
         var command = link.ExecuteAsync(WriteOperation, deadline.Token);
         _ = await DatabaseLinkWire.ReadAsync(stream.PeerInput, true, deadline.Token);
         await client.DisposeAsync();
-        await Assert.That(async () => await command).Throws<IOException>();
+        var failure = await Assert.That(async () => await command).Throws<IOException>();
+        await Assert.That(failure!.Message).Contains("may have completed");
         var next = link.ExecuteAsync("read", deadline.Token);
         var request = await DatabaseLinkWire.ReadAsync(second.PeerInput, true, deadline.Token);
         await Assert.That(System.Text.Encoding.ASCII.GetString(request.Payload)).IsEqualTo("read");
@@ -380,17 +390,28 @@ public sealed class ReconnectingDatabaseLinkTests
 
     /// <summary>Negotiates a test stream, accepts one command, and drops its response.</summary>
     /// <param name="stream">Server-owned test transport.</param>
-    /// <param name="received">Signals that one command was received.</param>
+    /// <param name="database">Database in which the accepted command commits.</param>
     /// <param name="token">Test deadline.</param>
     /// <returns>Server completion.</returns>
-    private static async Task AcceptCommandAndDropResponseAsync(Stream stream, TaskCompletionSource received, CancellationToken token)
+    private static async Task AcceptCommandAndDropResponseAsync(Stream stream, Database database, CancellationToken token)
     {
         _ = await DatabaseLinkFrame.ReadAsync(stream, DatabaseLinkFrame.MaximumLength, token);
-        byte[] acknowledgement = [0, 1];
-        await DatabaseLinkFrame.WriteAsync(stream, acknowledgement, token);
-        _ = await DatabaseLinkFrame.ReadAsync(stream, DatabaseLinkFrame.MaximumLength, token);
-        received.SetResult();
-        await stream.DisposeAsync();
+        using var connection = CancellationTokenSource.CreateLinkedTokenSource(token);
+        await Assert.That(async () => await DatabaseLinkSession.ServeAsync(
+            stream,
+            static (name, observing, _) => ValueTask.FromResult(name == WriteOperation && !observing),
+            async (name, cancellation) =>
+            {
+                await Assert.That(name).IsEqualTo(WriteOperation);
+                _ = await database.ExecuteSqlAsync("INSERT INTO committed_commands VALUES (1)", cancellation);
+
+                // Stop the server after commit but before the session can write the result frame.
+                await connection.CancelAsync();
+                return [];
+            },
+            static (_, _) => AsyncEnumerable.Empty<DatabaseLinkUpdate>(),
+            connection.Token)).Throws<OperationCanceledException>();
+        token.ThrowIfCancellationRequested();
     }
 
     /// <summary>Captures lifecycle notifications without timing-based polling.</summary>

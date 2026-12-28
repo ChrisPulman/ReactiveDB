@@ -42,7 +42,7 @@ public sealed class LinkReactiveTests
     private const int UpdatedRows = 2;
 
     /// <summary>Longest wait for a network update.</summary>
-    private const int TimeoutSeconds = 30;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>A query receives its initial result and a committed change without another request.</summary>
     /// <returns>Test completion.</returns>

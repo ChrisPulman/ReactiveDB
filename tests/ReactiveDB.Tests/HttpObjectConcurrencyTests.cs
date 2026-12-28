@@ -24,7 +24,7 @@ public sealed class HttpObjectConcurrencyTests
     [Test]
     public async Task ReversedCompletionPreservesIndependentBuffers()
     {
-        const int timeoutSeconds = 30;
+        const int timeoutSeconds = TestHangGuard.Seconds;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
         var token = deadline.Token;
         using var handler = new OverlappingHandler();

@@ -16,7 +16,7 @@ namespace ReactiveDB.UI.Tests.Shell;
 internal sealed class FakePage(string name, IDataSession? session = null) : IPage
 {
     /// <summary>Longest wait for the work that disposal waits for.</summary>
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan Limit = TestHangGuard.Duration;
 
     /// <summary>Input of the page.</summary>
     private readonly TextBox _input = new();

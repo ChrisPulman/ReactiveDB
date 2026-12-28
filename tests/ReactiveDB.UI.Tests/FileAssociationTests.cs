@@ -10,6 +10,12 @@ namespace ReactiveDB.UI.Tests;
 /// <summary>Exercises file association against temporary directories and in-memory operating system services.</summary>
 public sealed class FileAssociationTests
 {
+    /// <summary>Relative desktop installation path.</summary>
+    private const string DesktopFile = "applications/reactivedb-ui.desktop";
+
+    /// <summary>Maximum time for the isolated listener.</summary>
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
+
     /// <summary>An ordinary Linux executable.</summary>
     private const string Executable = "/opt/reactivedb/ReactiveDB.UI";
 
@@ -37,6 +43,62 @@ public sealed class FileAssociationTests
     /// <summary>A Launch Services failure.</summary>
     private const int LaunchServicesError = -10_814;
 
+    /// <summary>Installs and removes a Linux association while its document reaches one running-profile request.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task LinuxIsolatedAssociationRoundTrip()
+    {
+        using var directory = new TemporaryDirectory();
+        var association = CreateLinux(directory, new());
+        await Assert.That((await association.RegisterAsync(CancellationToken.None)).State).IsEqualTo(AssociationState.Registered);
+        await Assert.That(await File.ReadAllTextAsync(directory.Data(DesktopFile)))
+            .Contains($"Exec={Executable} %F");
+
+        await AssertOneOpenRequestAsync(directory);
+
+        await Assert.That((await association.UnregisterAsync(CancellationToken.None)).State).IsEqualTo(AssociationState.Removed);
+        await Assert.That(File.Exists(directory.Data(DesktopFile))).IsFalse();
+        await Assert.That(File.Exists(directory.Data("mime/packages/reactivedb.xml"))).IsFalse();
+        await Assert.That(ReadDefaults(directory)).DoesNotContain(DefaultEntry);
+    }
+
+    /// <summary>Exercises Windows registration and removal without accessing the user's registry.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task WindowsIsolatedAssociationRoundTrip()
+    {
+        using var directory = new TemporaryDirectory();
+        var shell = new MemoryShell();
+        var association = new WindowsAssociation(shell, WindowsExecutable, directory.Root);
+        await Assert.That((await association.RegisterAsync(CancellationToken.None)).State).IsEqualTo(AssociationState.Registered);
+        await Assert.That(shell.Read($@"{WindowsAssociation.Classes}\{WindowsAssociation.ProgramId}\shell\open\command", string.Empty))
+            .IsEqualTo($"\"{WindowsExecutable}\" \"%1\"");
+
+        await AssertOneOpenRequestAsync(directory);
+
+        await Assert.That((await association.UnregisterAsync(CancellationToken.None)).State).IsEqualTo(AssociationState.Removed);
+        await Assert.That(shell.Describe()).IsEmpty();
+        await Assert.That(File.Exists(Path.Combine(directory.Root, IconName))).IsFalse();
+    }
+
+    /// <summary>Checks the macOS registration and explicit bundle-managed removal contract in an isolated service.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task MacIsolatedAssociationRoundTrip()
+    {
+        using var directory = new TemporaryDirectory();
+        var services = new MemoryLaunchServices();
+        var association = new MacAssociation(services, MacExecutable);
+        await Assert.That((await association.RegisterAsync(CancellationToken.None)).State).IsEqualTo(AssociationState.Registered);
+        await Assert.That(services.Bundle).IsEqualTo("/Applications/ReactiveDB.app");
+
+        await AssertOneOpenRequestAsync(directory);
+
+        var removal = await association.UnregisterAsync(CancellationToken.None);
+        await Assert.That(removal.State).IsEqualTo(AssociationState.Unsupported);
+        await Assert.That(removal.Message).Contains("delete ReactiveDB.app");
+    }
+
     /// <summary>Installs every file, refreshes both caches and writes the default.</summary>
     /// <returns>Assertion completion.</returns>
     [Test]
@@ -53,7 +115,7 @@ public sealed class FileAssociationTests
             .IsEquivalentTo(AssociationAssets.Read("reactivedb-file.svg"));
         await Assert.That(await File.ReadAllBytesAsync(directory.Data("icons/hicolor/scalable/apps/reactivedb-ui.svg"))).IsEquivalentTo(AssociationAssets.Read("reactivedb.svg"));
 
-        var entry = await File.ReadAllTextAsync(directory.Data("applications/reactivedb-ui.desktop"));
+        var entry = await File.ReadAllTextAsync(directory.Data(DesktopFile));
         await Assert.That(entry).Contains($"\nExec={Executable} %F\n");
         await Assert.That(entry).Contains("\nMimeType=application/x-reactivedb;\n");
         await Assert.That(tools.Calls).IsEquivalentTo(
@@ -89,7 +151,7 @@ public sealed class FileAssociationTests
         var result = await CreateLinux(directory, tools, "/usr/bin/reactivedb").RegisterAsync(CancellationToken.None);
 
         await Assert.That(result.State).IsEqualTo(AssociationState.Registered);
-        await Assert.That(await File.ReadAllTextAsync(directory.Data("applications/reactivedb-ui.desktop"))).Contains("\nExec=/usr/bin/reactivedb %F\n");
+        await Assert.That(await File.ReadAllTextAsync(directory.Data(DesktopFile))).Contains("\nExec=/usr/bin/reactivedb %F\n");
         await Assert.That(tools.Calls).IsEquivalentTo([$"update-desktop-database {directory.Data("applications")}"]);
     }
 
@@ -423,6 +485,37 @@ public sealed class FileAssociationTests
         // A cancelled token returns before any platform code runs.
         await Assert.That((await FileAssociation.RegisterAsync(new(canceled: true))).State).IsEqualTo(AssociationState.Failed);
         await Assert.That((await FileAssociation.UnregisterAsync(new(canceled: true))).State).IsEqualTo(AssociationState.Failed);
+    }
+
+    /// <summary>Sends a portable filename with spaces and literal quotes to a unique running profile exactly once.</summary>
+    /// <param name="directory">The isolated profile directory.</param>
+    /// <returns>Assertion completion.</returns>
+    private static async Task AssertOneOpenRequestAsync(TemporaryDirectory directory)
+    {
+        var path = Path.Combine(directory.Root, "sales 'quoted' database.dbrx");
+        await File.WriteAllTextAsync(path, string.Empty);
+        var instance = new RunningInstance(Path.Combine(directory.Root, "settings.json"));
+        var requests = new List<string[]>();
+        using var closing = new CancellationTokenSource(TimeSpan.FromSeconds(TimeoutSeconds));
+        var listening = instance.ListenAsync(requests.Add, closing.Token);
+        try
+        {
+            while (!await instance.TryHandOverAsync([]))
+            {
+                closing.Token.ThrowIfCancellationRequested();
+                await Task.Yield();
+            }
+
+            await Assert.That(await instance.TryHandOverAsync([path])).IsTrue();
+        }
+        finally
+        {
+            await closing.CancelAsync();
+            await listening;
+        }
+
+        await Assert.That(requests.Count).IsEqualTo(1);
+        await Assert.That(requests[0]).IsEquivalentTo([path]);
     }
 
     /// <summary>Creates the Linux implementation over temporary directories.</summary>

@@ -61,6 +61,14 @@ public sealed partial class DatabaseConnection : ISqlReturningExecutor, IAsyncDi
         _ = _gate.Writer.TryWrite(0);
     }
 
+    /// <summary>Initializes a new instance of the <see cref="DatabaseConnection"/> class.</summary>
+    /// <param name="catalog">Lease-local catalog without ambient file grants.</param>
+    internal DatabaseConnection(PooledCatalog catalog)
+    {
+        _primary = new(catalog);
+        _ = _gate.Writer.TryWrite(0);
+    }
+
     /// <summary>Gets a copy of the attached catalog names, excluding the primary database.</summary>
     public IReadOnlyList<string> AttachedDatabases => [.. State.Bindings.Keys];
 
@@ -288,11 +296,29 @@ public sealed partial class DatabaseConnection : ISqlReturningExecutor, IAsyncDi
             var database = borrowed ?? LiveAttachment(path!, readOnly) ?? (path == ":memory:"
                 ? new SqlAttachedDatabase(new Database(), readOnly)
                 : new SqlAttachedDatabase(await SqlAttachmentFile.OpenAsync(_grant, path!, readOnly, token).ConfigureAwait(false), readOnly, true));
-            _state = new(new(bindings, bindings.Comparer) { [alias] = database }, state.Selection);
+            var updated = new Dictionary<string, SqlAttachedDatabase>(bindings, bindings.Comparer) { [alias] = database };
+            ProtectTemporary(updated.Values);
+            _state = new(updated, state.Selection);
         }
         finally
         {
             _ = _gate.Writer.TryWrite(0);
+        }
+    }
+
+    /// <summary>Requires encrypted temporary files for every catalog when queries can combine it with an encrypted one.</summary>
+    /// <param name="attached">Attached catalogs.</param>
+    private void ProtectTemporary(IEnumerable<SqlAttachedDatabase> attached)
+    {
+        var states = new List<SqlConnectionRandom> { _primary.Current.RandomState };
+        foreach (var database in attached)
+        {
+            states.Add(database.Current.RandomState);
+        }
+
+        if (states.Exists(static state => state.ProtectTemporary))
+        {
+            states.ForEach(static state => state.MarkProtected());
         }
     }
 

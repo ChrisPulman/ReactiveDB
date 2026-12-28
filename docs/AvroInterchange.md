@@ -13,6 +13,8 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 
+namespace Examples;
+
 public static class AvroExample
 {
     public static async Task RoundTripAsync(CancellationToken token)
@@ -66,6 +68,8 @@ This schema describes a device and its components. It reuses the named `Status` 
 A corresponding value can be supplied to `WriteAsync` as an `IReadOnlyDictionary<string, object?>`.
 
 ```csharp
+namespace Examples;
+
 public static class DeviceRecord
 {
     public static IReadOnlyDictionary<string, object?> Create() => new Dictionary<string, object?>
@@ -127,6 +131,8 @@ This example builds a complete record for the named branch and passes it back to
 using ReactiveDB;
 using System.Collections.Generic;
 
+namespace Examples;
+
 public static class UnionRecord
 {
     public static IReadOnlyDictionary<string, object?> Create()
@@ -156,6 +162,8 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
+
+namespace Examples;
 
 public static class AvroResolutionExample
 {
@@ -210,6 +218,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
 
+namespace Examples;
+
 public static class AvroResolvedLogicalExample
 {
     public static async Task PrintAsync(Stream input, CancellationToken token)
@@ -263,6 +273,8 @@ using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
+
+namespace Examples;
 
 public static class AvroLogicalExample
 {

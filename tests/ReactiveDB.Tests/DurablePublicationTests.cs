@@ -78,23 +78,23 @@ public sealed class DurablePublicationTests
             {
                 _ = await database.ExecuteSqlAsync("CREATE TABLE items (id INTEGER)", CancellationToken.None);
                 var calls = new ScriptedBarrierCalls { Error = AccessDenied, FailFiles = true };
-                await Assert.That(async () => await DatabaseBackup.WriteAsync(database.Current, backup, new(), new(calls), CancellationToken.None)).Throws<IOException>();
+                await Assert.That(async () => await DatabaseBackup.WriteAsync(database.Current, backup, new(), new StorageBarrier(calls), CancellationToken.None)).Throws<IOException>();
                 await Assert.That(File.Exists(backup)).IsFalse();
 
                 calls = new() { Error = AccessDenied, FailDirectory = static _ => true };
-                var error = await Assert.That(async () => await DatabaseBackup.WriteAsync(database.Current, backup, new(), new(calls), CancellationToken.None)).Throws<IOException>();
+                var error = await Assert.That(async () => await DatabaseBackup.WriteAsync(database.Current, backup, new(), new StorageBarrier(calls), CancellationToken.None)).Throws<IOException>();
                 await Assert.That(error!.Message).Contains(Indeterminate);
                 await Assert.That(File.Exists(backup)).IsTrue();
             }
 
             await using var source = File.OpenRead(backup);
             var failing = new ScriptedBarrierCalls { Error = AccessDenied, FailFiles = true };
-            await Assert.That(async () => await DatabaseRestore.RestoreAsync(source, restored, new(), new(failing), CancellationToken.None)).Throws<IOException>();
+            await Assert.That(async () => await DatabaseRestore.RestoreAsync(source, restored, new(), new StorageBarrier(failing), CancellationToken.None)).Throws<IOException>();
             await Assert.That(File.Exists(restored)).IsFalse();
 
             source.Position = 0;
-            var directoryFails = new ScriptedBarrierCalls { Error = AccessDenied, FailDirectory = static _ => true };
-            var restoreError = await Assert.That(async () => await DatabaseRestore.RestoreAsync(source, restored, new(), new(directoryFails), CancellationToken.None)).Throws<IOException>();
+            var directoryBarrier = new StorageBarrier(new ScriptedBarrierCalls { Error = AccessDenied, FailDirectory = static _ => true });
+            var restoreError = await Assert.That(async () => await DatabaseRestore.RestoreAsync(source, restored, new(), directoryBarrier, CancellationToken.None)).Throws<IOException>();
             await Assert.That(restoreError!.Message).Contains(Indeterminate);
             await using (var database = await DatabaseFile.OpenAsync(restored, new(), CancellationToken.None))
             {

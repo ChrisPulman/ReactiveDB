@@ -13,7 +13,7 @@ public sealed class RecursivePolicyGroupTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>Test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("nocase.noaccent", "24")]
     [Arguments("binary", "222")]
     public async Task GroupByRecursiveColumn(string policy, string expected, CancellationToken cancellationToken)
@@ -33,7 +33,7 @@ public sealed class RecursivePolicyGroupTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>Test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("nocase.noaccent", 2L)]
     [Arguments("binary", 3L)]
     public async Task DistinctAggregateRecursiveColumn(string policy, long expected, CancellationToken cancellationToken)
@@ -51,7 +51,7 @@ public sealed class RecursivePolicyGroupTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>Test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("nocase.noaccent", "224444")]
     [Arguments("binary", "222222")]
     public async Task WindowPartitionRecursiveColumn(string policy, string expected, CancellationToken cancellationToken)

@@ -11,7 +11,7 @@ public sealed class RecursivePolicyMutualKeyTests
     /// <param name="token">Reader cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task PolicyReachesOtherMember(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(id, v) USING KEY (id) AS ("
@@ -26,7 +26,7 @@ public sealed class RecursivePolicyMutualKeyTests
     /// <param name="token">Reader cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task CaseInsensitiveKeysMergeDistinctPayloadUpdates(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(id, v) USING KEY (id) AS ("

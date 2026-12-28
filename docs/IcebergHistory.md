@@ -7,6 +7,8 @@ The `ReactiveDB.Iceberg` package selects snapshots from caller-owned Iceberg met
 ```csharp
 using ReactiveDB;
 
+namespace Examples;
+
 public static class ReleaseReference
 {
     public static async Task ReadAsync(CancellationToken cancellationToken)
@@ -31,6 +33,8 @@ Reference names are case-sensitive. Both branch and tag references select the sn
 
 ```csharp
 using ReactiveDB;
+
+namespace Examples;
 
 public static class HistoricalSnapshot
 {
@@ -59,6 +63,8 @@ The selection methods read metadata only. Pass a non-null snapshot to `ReadDataF
 
 ```csharp
 using ReactiveDB;
+
+namespace Examples;
 
 public static class MainFiles
 {

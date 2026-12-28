@@ -19,6 +19,8 @@ Pass a seekable file stream. The caller retains ownership. This example counts n
 ```csharp
 using ReactiveDB;
 
+namespace Examples;
+
 public static class OrcExample
 {
     public static async Task<long> CountReadingsAsync(Stream input, CancellationToken token)
@@ -43,6 +45,8 @@ This example skips ten rows and reads at most one hundred, selecting two root fi
 
 ```csharp
 using ReactiveDB;
+
+namespace Examples;
 
 public static class OrcPage
 {
@@ -69,6 +73,8 @@ public static class OrcPage
 ```csharp
 using ReactiveDB;
 
+namespace Examples;
+
 public static class PrintSheetExample
 {
     public static async Task PrintSheetAsync(Stream input, string name, CancellationToken token)
@@ -85,6 +91,8 @@ public static class PrintSheetExample
 
 ```csharp
 using ReactiveDB;
+
+namespace Examples;
 
 public static class PrintReadingsExample
 {

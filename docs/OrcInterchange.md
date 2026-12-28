@@ -6,6 +6,8 @@ Install `ReactiveDB.Orc` and import `ReactiveDB`. Use [the asynchronous example]
 
 `OrcFile.ReadAsync(stream, cancellationToken)` returns an `IAsyncEnumerable<IReadOnlyDictionary<string, object?>>`. The reader seeks from file offset zero and leaves the stream open. Give the enumerator exclusive access to the stream position. For non-seekable input, first copy the file to a seekable store with an application-defined size limit.
 
+Integer and byte streams reject declared counts beyond their encoded expansion capacity before allocating value buffers. Numeric columns allocate their boxed output after decoding the underlying values.
+
 The reader loads the tail and decodes one stripe at a time. It creates each top-level dictionary on demand. With no projection, fields are in file order. Stopping early avoids loading later stripes. A corrupt later stripe can fail after earlier rows have been delivered. Stage results before committing if an import must be atomic.
 
 Use [`OrcReadOptions`](OptionalFileReaders.md#project-an-orc-page) to select columns and a window of rows.
@@ -27,6 +29,8 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
+
+namespace Examples;
 
 public static class OrcNestedProjectionExample
 {
@@ -69,6 +73,8 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+
+namespace Examples;
 
 public static class OrcBatchExample
 {
@@ -184,6 +190,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
 
+namespace Examples;
+
 public static class OrcExportExample
 {
     public static async Task RoundTripAsync(CancellationToken token)
@@ -231,6 +239,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
 
+namespace Examples;
+
 public static class CompressedOrcExample
 {
     public static Task WriteAsync(Stream destination, IAsyncEnumerable<object?[]> rows, CancellationToken token)
@@ -259,6 +269,8 @@ See [nested schemas and limits](OrcExport.md#nested-telemetry).
 
 ```csharp
 using ReactiveDB;
+
+namespace Examples;
 
 public static class NestedOrcExample
 {

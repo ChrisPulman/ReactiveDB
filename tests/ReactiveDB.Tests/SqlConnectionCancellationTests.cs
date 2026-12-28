@@ -131,7 +131,7 @@ public sealed class SqlConnectionCancellationTests
         _ = await db.ExecuteSqlAsync("LOAD signals", token);
         await using var connection = new DatabaseConnection(db);
         var running = Task.Run(async () => await connection.ExecuteScriptAsync("BEGIN; CREATE TABLE pending (id INT); SELECT app_signal(i), sleep_ms(60000) FROM range(1) r(i)", token));
-        await entered.Task.WaitAsync(TimeSpan.FromMinutes(1));
+        await entered.Task.WaitAsync(TestHangGuard.Duration);
         await connection.DisposeAsync();
         await Assert.That(async () => await running).Throws<OperationCanceledException>();
         await Assert.That(connection.InTransaction).IsFalse();

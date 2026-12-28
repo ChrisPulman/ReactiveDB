@@ -33,6 +33,9 @@ internal sealed record SqlStatementLimits
     /// <summary>Gets the optional absolute spill directory.</summary>
     internal string? QuerySpillDirectory { get; init; }
 
+    /// <summary>Gets a value indicating whether temporary query files must be encrypted.</summary>
+    internal bool ProtectSpill { get; init; }
+
     /// <summary>Gets the optional precision override.</summary>
     internal SqlBigNumberLimit? BigNumber { get; init; }
 
@@ -50,6 +53,9 @@ internal sealed record SqlStatementLimits
 
     /// <summary>Gets the maximum retained rows per supported buffering operator.</summary>
     internal int BufferRows { get; init; } = int.MaxValue;
+
+    /// <summary>Gets the number of workers that an eligible global reduction may use.</summary>
+    internal int AggregateWorkers { get; init; } = 1;
 
     /// <summary>Gets the last permitted recursive generation.</summary>
     internal int Iterations { get; init; } = 1_000_000;
@@ -103,7 +109,7 @@ internal sealed record SqlStatementLimits
     internal SqlQueryResources? CreateAccount() =>
         QueryMemoryBytes == long.MaxValue || QueryAccount.Value is not null
             ? null
-            : new(QueryMemoryBytes, QuerySpillBytes, QuerySpillDirectory);
+            : new(QueryMemoryBytes, QuerySpillBytes, QuerySpillDirectory, ProtectSpill);
 
     /// <summary>Buffers one input, stopping before the first row beyond the configured limit.</summary>
     /// <typeparam name="T">Retained element type.</typeparam>

@@ -129,7 +129,7 @@ public sealed class NativeAttachmentTests
 
         await writers;
         await Assert.That(await SessionReader.TextAsync(session, "SELECT count(*) AS n FROM t")).IsEqualTo($"{Commits * writerCount}");
-        await Assert.That(SpinWait.SpinUntil(() => Volatile.Read(ref latest) == session.Snapshot.Version, TimeSpan.FromMinutes(1))).IsTrue();
+        await Assert.That(SpinWait.SpinUntil(() => Volatile.Read(ref latest) == session.Snapshot.Version, TestHangGuard.Duration)).IsTrue();
     }
 
     /// <summary>Transactions, imports and scripts of the interface wait for each other instead of failing.</summary>

@@ -34,6 +34,7 @@ internal sealed partial class SqlAggregate<T>
             return null;
         }
 
+        plan.Parallelize(SqlStatementLimits.Active);
         _vectorized = plan;
         return plan;
     }
@@ -84,7 +85,10 @@ internal sealed partial class SqlAggregate<T>
         Action<Dictionary<string, object?>>? sink,
         CancellationToken token)
     {
-        var groups = await plan.ExecuteAsync((IAsyncEnumerable<SqlRecord>)source, token).ConfigureAwait(false);
+        var records = (IAsyncEnumerable<SqlRecord>)source;
+        var groups = plan.Workers > 1
+            ? await plan.ExecuteParallelAsync(records, token).ConfigureAwait(false)
+            : await plan.ExecuteAsync(records, token).ConfigureAwait(false);
         var results = new List<Dictionary<string, object?>>(sink is null ? groups.Count : 0);
         foreach (var values in groups)
         {

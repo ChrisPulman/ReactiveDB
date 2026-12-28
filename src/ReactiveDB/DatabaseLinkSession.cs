@@ -128,6 +128,7 @@ internal static class DatabaseLinkSession
         /// <summary>Runs the reader until disconnect, joins all workers and releases the session.</summary>
         /// <returns>Asynchronous operation completion.</returns>
         /// <exception cref="IOException">The peer stopped sending or accepting messages.</exception>
+        /// <exception cref="OperationCanceledException">The host stopped the session.</exception>
         internal async Task RunAsync()
         {
             try
@@ -141,6 +142,11 @@ internal static class DatabaseLinkSession
                     await PruneCompletedAsync().ConfigureAwait(false);
                     await DispatchAsync(message).ConfigureAwait(false);
                 }
+            }
+            catch (IOException error) when (_stopping.IsCancellationRequested)
+            {
+                // Windows can report a canceled socket read as an aborted transfer.
+                throw new OperationCanceledException("The host stopped the reactive link.", error, _stopping);
             }
             catch (OperationCanceledException error) when (!_stopping.IsCancellationRequested)
             {

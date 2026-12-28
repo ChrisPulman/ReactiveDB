@@ -53,11 +53,22 @@ internal static class CheckpointPages
     /// <returns>Completion of durable output.</returns>
     internal static async ValueTask WriteAsync(string path, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
     {
-        var totalLength = (long)payload.Length + SHA256.HashSizeInBytes;
-        var count = checked((int)((totalLength + Capacity - 1) / Capacity));
-        _ = JournalFiles.ValidateLength((long)count * PageSize);
+        _ = PageCount(payload.Length);
         var digest = await JournalRecoveryWork.HashAsync(payload, cancellationToken).ConfigureAwait(false);
         await using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, PageSize, FileOptions.Asynchronous | FileOptions.SequentialScan | FileOptions.WriteThrough);
+        await WriteAsync(stream, payload, digest, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Writes checksummed pages sequentially to an open destination.</summary>
+    /// <param name="stream">Empty destination.</param>
+    /// <param name="payload">Serialized checkpoint.</param>
+    /// <param name="digest">Payload digest.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Completion of flushed output.</returns>
+    internal static async ValueTask WriteAsync(Stream stream, ReadOnlyMemory<byte> payload, byte[] digest, CancellationToken cancellationToken)
+    {
+        var totalLength = (long)payload.Length + SHA256.HashSizeInBytes;
+        var count = PageCount(payload.Length);
         var page = new byte[PageSize];
         for (var index = 0; index < count; index++)
         {
@@ -86,6 +97,16 @@ internal static class CheckpointPages
         }
 
         await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Counts the pages for a payload and checks the resulting file length.</summary>
+    /// <param name="length">Payload length.</param>
+    /// <returns>Page count.</returns>
+    internal static int PageCount(int length)
+    {
+        var count = checked((int)(((long)length + SHA256.HashSizeInBytes + Capacity - 1) / Capacity));
+        _ = JournalFiles.ValidateLength((long)count * PageSize);
+        return count;
     }
 
     /// <summary>Reads and validates every page before returning the reconstructed checkpoint.</summary>

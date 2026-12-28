@@ -27,6 +27,8 @@ This method accepts your configured factory and cancellation token explicitly; i
 using System.Data.Common;
 using ReactiveDB;
 
+namespace Examples;
+
 public static class PrintSqliteTablesExample
 {
     public static async Task PrintSqliteTablesAsync(
@@ -54,6 +56,8 @@ The caller supplies an `Action<DbCommand>` that configures command text and prov
 ```csharp
 using System.Data.Common;
 using ReactiveDB;
+
+namespace Examples;
 
 public static class PrintQueryExample
 {
@@ -93,6 +97,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
 
+namespace Examples;
+
 public static class MultipleResultsExample
 {
     public static async Task PrintAsync(RelationalDatabase database,
@@ -121,6 +127,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
 
+namespace Examples;
+
 public static class MultipleProjectedExample
 {
     public static async Task PrintAsync(RelationalDatabase database,
@@ -144,6 +152,8 @@ Both `RelationalDatabase` and `RelationalSession` expose these overloads. Enumer
 
 ```csharp
 using ReactiveDB;
+
+namespace Examples;
 
 public static class TypedQueryExample
 {
@@ -171,14 +181,18 @@ For a SQLite table or view, the typed `SqliteLive.ReadTableAsync<T>` overload pr
 ```csharp
 using ReactiveDB;
 
+namespace Examples;
+
 public static class TypedTableExample
 {
+    private static readonly string[] SelectedColumns = ["seq", "temperature"];
+
     public sealed record Reading(long Sequence, double? Temperature);
 
     public static async Task PrintAsync(RelationalDatabase database, CancellationToken token)
     {
         await foreach (var reading in SqliteLive.ReadTableAsync(
-            database, "readings", "main", new[] { "seq", "temperature" },
+            database, "readings", "main", SelectedColumns,
             static row => new Reading(row.GetInt64(0), row.IsDBNull(1) ? null : row.GetDouble(1)),
             token))
         {
@@ -195,6 +209,8 @@ Supply a factory for a fresh, closed SQLite connection to a persistent file. For
 ```csharp
 using System.Data.Common;
 using ReactiveDB;
+
+namespace Examples;
 
 public static class StoreReadingExample
 {
@@ -253,6 +269,8 @@ Create the table once during initialization in a long-running service. Group rel
 using System.Data.Common;
 using ReactiveDB;
 
+namespace Examples;
+
 public static class ExecutePairExample
 {
     public static Task ExecutePairAsync(
@@ -279,6 +297,8 @@ using System.Data;
 using System.Data.Common;
 using ReactiveDB;
 
+namespace Examples;
+
 public static class IsolatedWriteExample
 {
     public static Task ExecuteAsync(RelationalDatabase database, Action<DbCommand> configure,
@@ -298,6 +318,8 @@ Within a transaction, `session.SavepointAsync(action, cancellationToken)` create
 using System.Data;
 using System.Data.Common;
 using ReactiveDB;
+
+namespace Examples;
 
 public static class SavepointExample
 {
@@ -328,6 +350,8 @@ For a standalone atomic batch, `RelationalDatabase.ExecuteBatchAsync<T>` takes t
 using System.Data.Common;
 using ReactiveDB;
 
+namespace Examples;
+
 public static class AtomicBatchExample
 {
     public static Task<long> ExecuteAsync<T>(RelationalDatabase database,
@@ -341,6 +365,8 @@ public static class AtomicBatchExample
 using System.Data;
 using System.Data.Common;
 using ReactiveDB;
+
+namespace Examples;
 
 public static class PreparedReadingsExample
 {
@@ -393,6 +419,8 @@ The example expects a table that permits null temperatures. All input enumeratio
 ```csharp
 using ReactiveDB;
 
+namespace Examples;
+
 public static class ImportLiveExample
 {
     public static ValueTask<SqliteMigrationResult> ImportLiveAsync<TKey, TRow>(
@@ -420,6 +448,8 @@ valid only for the duration of the callback.
 ```csharp
 using System.Data;
 using ReactiveDB;
+
+namespace Examples;
 
 public static class ProjectedImportExample
 {
@@ -451,6 +481,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
 
+namespace Examples;
+
 public static class ScanDictionaryExample
 {
     public static async Task PrintAsync(RelationalDatabase database, string device, CancellationToken token)
@@ -479,6 +511,8 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
+
+namespace Examples;
 
 public static class ScanTypedExample
 {
@@ -517,6 +551,8 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
+
+namespace Examples;
 
 public static class SeekPagesExample
 {

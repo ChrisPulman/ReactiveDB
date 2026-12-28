@@ -20,7 +20,7 @@ public sealed class SqlKeyedRecursionTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task LastValueWins(CancellationToken cancellationToken)
     {
         const string sql = "WITH RECURSIVE t(id, v) USING KEY (id) AS (SELECT 1, 0 UNION ALL SELECT id, v + 1 FROM t WHERE v < 3) SELECT * FROM t";
@@ -34,7 +34,7 @@ public sealed class SqlKeyedRecursionTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task UnionConvergesOnUnchangedPayload(CancellationToken cancellationToken)
     {
         const string sql = "WITH RECURSIVE t(id, v) USING KEY (id) AS (SELECT 1, 10 UNION SELECT id, v FROM t) SELECT * FROM t";
@@ -48,7 +48,7 @@ public sealed class SqlKeyedRecursionTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task CompositeKeys(CancellationToken cancellationToken)
     {
         const string sql = "WITH RECURSIVE t(a, b, v) USING KEY (a, b) AS (VALUES (1, 1, 0), (1, 2, 0) UNION ALL SELECT a, b, v + 1 FROM t WHERE v < 2) SELECT * FROM t ORDER BY a, b";
@@ -66,7 +66,7 @@ public sealed class SqlKeyedRecursionTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task RepeatedEnumeration(CancellationToken cancellationToken)
     {
         const string sql = "WITH RECURSIVE t(id, v) USING KEY (id) AS (SELECT 1, 0 UNION ALL SELECT id, v + 1 FROM t WHERE v < 2) SELECT * FROM t";
@@ -84,7 +84,7 @@ public sealed class SqlKeyedRecursionTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task RecurringReadsEarlierGenerations(CancellationToken cancellationToken)
     {
         const string sql = "WITH RECURSIVE t(id, v) USING KEY (id) AS (SELECT 1, 0 UNION ALL SELECT d.id + 1, d.v + 1 "
@@ -102,7 +102,7 @@ public sealed class SqlKeyedRecursionTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task FeedsInsert(CancellationToken cancellationToken)
     {
         var db = new Database();

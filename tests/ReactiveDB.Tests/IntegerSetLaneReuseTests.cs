@@ -44,9 +44,8 @@ public sealed class IntegerSetLaneReuseTests
         var lanes = new SqlIntegerSetLanes(width);
         var key = lanes.Key;
         var acceptedDuringWarmup = Probe(Warmup);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var acceptedDuringMeasurement = Probe(Iterations);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var acceptedDuringMeasurement = 0;
+        var allocated = AllocationSamples.Measure(() => acceptedDuringMeasurement += Probe(Iterations));
 
         await Assert.That(acceptedDuringWarmup).IsEqualTo(DistinctKeys);
         await Assert.That(acceptedDuringMeasurement).IsEqualTo(0);

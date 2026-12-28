@@ -41,7 +41,6 @@ static class Flows
     const int NextCount = 43;
     const int RecoveredCount = 46;
     static readonly CancellationTokenSource _stop = new();
-    static readonly (X509Certificate2 Server, X509Certificate2 Root) _keys = default;
 
     static Task<long> ReadAsync(IAsyncEnumerator<QueryObservation> rows, int expected) => Task.FromResult((long)expected);
 
@@ -52,32 +51,32 @@ static class Flows
     static DatabaseLinkServer Publish(Database database, string client) =>
         new(database, new Dictionary<string, string>(), new Dictionary<string, string>());
 
-    sealed class Network
+    interface INetwork
     {
-        internal string A => "A";
+        string A { get; }
 
-        internal string B => "B";
+        string B { get; }
 
-        internal void Disconnect() => _stop.Cancel();
+        void Disconnect();
 
-        internal Task<DatabaseLinkClient> ConnectAsync(DatabaseLinkServer server, string client, CancellationToken token) =>
-            Task.FromException<DatabaseLinkClient>(new NotSupportedException());
+        Task<DatabaseLinkClient> ConnectAsync(DatabaseLinkServer server, string client, CancellationToken token);
     }
 
     static async Task<DatabaseLinkClient> ConnectAsync(
-        DatabaseLinkServer server, TcpClient host, TcpClient client, X509Certificate2 certificate, CancellationToken token)
+        DatabaseLinkServer server, TcpClient host, TcpClient client, X509Certificate2 certificate,
+        (X509Certificate2 Server, X509Certificate2 Root) keys, CancellationToken token)
     {
 ```
 -->
 
 ```csharp continue: flows
 // Host task, one per accepted connection
-await server.ServeAsync(host.GetStream(), _keys.Server, [_keys.Root],
+await server.ServeAsync(host.GetStream(), keys.Server, [keys.Root],
     X509RevocationMode.NoCheck, _stop.Token);
 
 // Client task, using the certificate for this application
 return await DatabaseLinkClient.ConnectReactiveAsync(
-    client.GetStream(), "localhost", certificate, [_keys.Root],
+    client.GetStream(), "localhost", certificate, [keys.Root],
     X509RevocationMode.NoCheck, token);
 ```
 
@@ -107,7 +106,7 @@ The collection service subscribes to both hosts. The `Publish` helper registers 
 ```csharp continue: flows
     }
 
-    static async Task FactoriesAsync(Database first, Database second, Database central, Network collection, CancellationToken token)
+    static async Task FactoriesAsync(Database first, Database second, Database central, INetwork collection, CancellationToken token)
     {
 ```
 -->
@@ -193,7 +192,7 @@ Register fixed SQL on the host. Only `line.status` is subscribable. Each client 
 ```csharp continue: flows
     }
 
-    static async Task LanAsync(Database db, Network network, CancellationToken token)
+    static async Task LanAsync(Database db, INetwork network, CancellationToken token)
     {
         static Task BothAsync(int paused) => Task.CompletedTask;
 ```
@@ -250,7 +249,7 @@ Each host uses the same query name. Keep a separate connection and cursor per si
 ```csharp continue: flows
     }
 
-    static async Task RemoteAsync(Database first, Database second, Network network, CancellationToken token)
+    static async Task RemoteAsync(Database first, Database second, INetwork network, CancellationToken token)
     {
 ```
 -->
@@ -303,7 +302,7 @@ The host grants `recipe.a` only to client A. The service reads the initial revis
 
 <!-- Compiled with the examples, not shown.
 ```csharp continue: flows
-    static async Task ConfigAsync(Database central, Database factory, DatabaseLinkServer server, Network network, CancellationToken token)
+    static async Task ConfigAsync(Database central, Database factory, DatabaseLinkServer server, INetwork network, CancellationToken token)
     {
 ```
 -->
@@ -341,7 +340,7 @@ The connection factory opens a fresh socket on every attempt. A gate holds the r
 ```csharp continue: flows
     }
 
-    static async Task ReconnectAsync(Database db, DatabaseLinkServer server, Network network, CancellationToken token)
+    static async Task ReconnectAsync(Database db, DatabaseLinkServer server, INetwork network, CancellationToken token)
     {
 ```
 -->

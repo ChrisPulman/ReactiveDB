@@ -14,7 +14,7 @@ public sealed class RecursiveLimitMutualTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task RowLimitIsSharedAcrossMembers(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM b WHERE n < 1), "
@@ -35,7 +35,7 @@ public sealed class RecursiveLimitMutualTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task RowLimitCountsDuplicateCandidatesAcrossMembers(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(n) AS (SELECT 0 UNION SELECT n FROM b), "
@@ -55,7 +55,7 @@ public sealed class RecursiveLimitMutualTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task IterationLimitCountsGenerationsAfterAnchor(CancellationToken token)
     {
         const string oneGeneration = "WITH RECURSIVE a(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM b WHERE n < 1), "

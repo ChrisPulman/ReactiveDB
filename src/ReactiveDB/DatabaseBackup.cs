@@ -30,6 +30,21 @@ public static class DatabaseBackup
     public static ValueTask WriteAsync(DatabaseSnapshot snapshot, string path, DatabaseSchema schema, CancellationToken cancellationToken) =>
         WriteAsync(snapshot, path, schema, StorageBarrier.Platform, cancellationToken);
 
+    /// <summary>Backs up one captured commit to a new encrypted checkpoint file.</summary>
+    /// <param name="snapshot">Immutable committed catalog to capture, from an encrypted or unencrypted database.</param>
+    /// <param name="path">Destination file; extensionless paths receive .dbrx.</param>
+    /// <param name="schema">Serialization registrations for typed tables.</param>
+    /// <param name="keyProvider">Source of the wrapping key. Its current key protects the backup.</param>
+    /// <param name="cancellationToken">Cancels before publication.</param>
+    /// <returns>Completion of staging and durable publication.</returns>
+    /// <exception cref="DatabaseKeyException">The provider did not supply its current key.</exception>
+    /// <remarks>The backup has its own database identity and random data key. The publication guarantees match an unencrypted backup.</remarks>
+    public static ValueTask WriteAsync(DatabaseSnapshot snapshot, string path, DatabaseSchema schema, IDatabaseKeyProvider keyProvider, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(keyProvider);
+        return WriteAsync(snapshot, path, schema, StorageBarrier.Platform, cancellationToken, keyProvider);
+    }
+
     /// <summary>Writes a standalone checkpoint to a caller-owned writable stream, leaving it open.</summary>
     /// <param name="snapshot">Immutable committed catalog to capture.</param>
     /// <param name="destination">Writable destination; seeking is not required.</param>
@@ -37,8 +52,86 @@ public static class DatabaseBackup
     /// <param name="cancellationToken">Cancels serialization and output; partial output may remain.</param>
     /// <returns>Completion of checkpoint output and flushing.</returns>
     /// <exception cref="ArgumentException">The destination is not writable.</exception>
+    /// <exception cref="InvalidOperationException">The snapshot belongs to an encrypted database.</exception>
     /// <remarks>For large snapshots, serialization and stream output do not resume on the caller's context.</remarks>
-    public static async ValueTask WriteToStreamAsync(DatabaseSnapshot snapshot, Stream destination, DatabaseSchema schema, CancellationToken cancellationToken)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ValueTask WriteToStreamAsync(DatabaseSnapshot snapshot, Stream destination, DatabaseSchema schema, CancellationToken cancellationToken) =>
+        WriteToStreamCoreAsync(snapshot, destination, schema, null, cancellationToken);
+
+    /// <summary>Writes an encrypted standalone checkpoint to a caller-owned writable stream, leaving it open.</summary>
+    /// <param name="snapshot">Immutable committed catalog to capture, from an encrypted or unencrypted database.</param>
+    /// <param name="destination">Writable destination; seeking is not required.</param>
+    /// <param name="schema">Serialization registrations for typed tables.</param>
+    /// <param name="keyProvider">Source of the wrapping key. Its current key protects the backup.</param>
+    /// <param name="cancellationToken">Cancels serialization and output; partial output may remain.</param>
+    /// <returns>Completion of checkpoint output and flushing.</returns>
+    /// <exception cref="ArgumentException">The destination is not writable.</exception>
+    /// <exception cref="DatabaseKeyException">The provider did not supply its current key.</exception>
+    /// <remarks>The backup has its own database identity and random data key, so it does not depend on the source database.</remarks>
+    public static ValueTask WriteToStreamAsync(
+        DatabaseSnapshot snapshot,
+        Stream destination,
+        DatabaseSchema schema,
+        IDatabaseKeyProvider keyProvider,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(keyProvider);
+        return WriteToStreamCoreAsync(snapshot, destination, schema, keyProvider, cancellationToken);
+    }
+
+    /// <summary>Backs up one captured commit to a new checkpoint file through a supplied stable-storage barrier.</summary>
+    /// <param name="snapshot">Immutable committed catalog to capture.</param>
+    /// <param name="path">Destination file; extensionless paths receive .dbrx.</param>
+    /// <param name="schema">Serialization registrations for typed tables.</param>
+    /// <param name="barrier">Stable-storage barrier for the staged file and its directory.</param>
+    /// <param name="cancellationToken">Cancels before publication.</param>
+    /// <param name="keyProvider">Host key source, or null for plaintext.</param>
+    /// <returns>Completion of staging and durable publication.</returns>
+    internal static async ValueTask WriteAsync(
+        DatabaseSnapshot snapshot,
+        string path,
+        DatabaseSchema schema,
+        StorageBarrier barrier,
+        CancellationToken cancellationToken,
+        IDatabaseKeyProvider? keyProvider = null)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(schema);
+        cancellationToken.ThrowIfCancellationRequested();
+        var destination = Path.GetFullPath(Path.HasExtension(path) ? path : path + DatabaseFile.FileExtension);
+        var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous | FileOptions.WriteThrough))
+            {
+                await WriteToStreamCoreAsync(snapshot, stream, schema, keyProvider, cancellationToken).ConfigureAwait(false);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            barrier.Publish(temporary, destination, overwrite: false, cancellationToken);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+    }
+
+    /// <summary>Writes a standalone checkpoint in plaintext or encrypted form.</summary>
+    /// <param name="snapshot">Immutable committed catalog to capture.</param>
+    /// <param name="destination">Writable destination.</param>
+    /// <param name="schema">Serialization registrations for typed tables.</param>
+    /// <param name="keyProvider">Host key source, or null for plaintext.</param>
+    /// <param name="cancellationToken">Cancels serialization and output.</param>
+    /// <returns>Completion of checkpoint output and flushing.</returns>
+    /// <exception cref="ArgumentException">The destination is not writable.</exception>
+    /// <exception cref="InvalidOperationException">A plaintext backup of an encrypted database was requested.</exception>
+    private static async ValueTask WriteToStreamCoreAsync(
+        DatabaseSnapshot snapshot,
+        Stream destination,
+        DatabaseSchema schema,
+        IDatabaseKeyProvider? keyProvider,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
         ArgumentNullException.ThrowIfNull(destination);
@@ -48,6 +141,12 @@ public static class DatabaseBackup
             throw new ArgumentException("The destination must be writable.", nameof(destination));
         }
 
+        if (keyProvider is null && snapshot.RandomState.Encrypted)
+        {
+            throw new InvalidOperationException("The snapshot belongs to an encrypted database. Supply a key provider for its backup.");
+        }
+
+        using var protection = keyProvider is null ? null : await DatabaseProtection.CreateAsync(keyProvider, cancellationToken).ConfigureAwait(false);
         if (StagingWork.RequiresYield(snapshot, null, cancellationToken))
         {
             await Task.CompletedTask.ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
@@ -61,39 +160,14 @@ public static class DatabaseBackup
         }
 
         var digest = await JournalRecoveryWork.HashAsync(payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
+        if (protection is not null)
+        {
+            _ = await protection.WriteAsync(destination, new(ProtectedRole.Checkpoint, [digest, payload.WrittenMemory]), null, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         await destination.WriteAsync(digest, cancellationToken).ConfigureAwait(false);
         await destination.WriteAsync(payload.WrittenMemory, cancellationToken).ConfigureAwait(false);
         await destination.FlushAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    /// <summary>Backs up one captured commit to a new checkpoint file through a supplied stable-storage barrier.</summary>
-    /// <param name="snapshot">Immutable committed catalog to capture.</param>
-    /// <param name="path">Destination file; extensionless paths receive .dbrx.</param>
-    /// <param name="schema">Serialization registrations for typed tables.</param>
-    /// <param name="barrier">Stable-storage barrier for the staged file and its directory.</param>
-    /// <param name="cancellationToken">Cancels before publication.</param>
-    /// <returns>Completion of staging and durable publication.</returns>
-    internal static async ValueTask WriteAsync(DatabaseSnapshot snapshot, string path, DatabaseSchema schema, StorageBarrier barrier, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(snapshot);
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        ArgumentNullException.ThrowIfNull(schema);
-        cancellationToken.ThrowIfCancellationRequested();
-        var destination = Path.GetFullPath(Path.HasExtension(path) ? path : path + DatabaseFile.FileExtension);
-        var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
-        try
-        {
-            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous | FileOptions.WriteThrough))
-            {
-                await WriteToStreamAsync(snapshot, stream, schema, cancellationToken).ConfigureAwait(false);
-            }
-
-            cancellationToken.ThrowIfCancellationRequested();
-            barrier.Publish(temporary, destination, overwrite: false, cancellationToken);
-        }
-        finally
-        {
-            File.Delete(temporary);
-        }
     }
 }

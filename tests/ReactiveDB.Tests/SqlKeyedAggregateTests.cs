@@ -11,7 +11,7 @@ public sealed class SqlKeyedAggregateTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task MaximumRetainsOneRowPerKey(CancellationToken cancellationToken)
     {
         const string sql = "WITH RECURSIVE t(id, v) USING KEY (id, MAX(v)) AS ("
@@ -33,7 +33,7 @@ public sealed class SqlKeyedAggregateTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("UNION ALL", 14)]
     [Arguments("UNION", 4)]
     public async Task RecursiveInputDependsOnSetOperator(string setOperator, int expected, CancellationToken cancellationToken)
@@ -55,7 +55,7 @@ public sealed class SqlKeyedAggregateTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task MixedValuesAndNulls(CancellationToken cancellationToken)
     {
         const string sql = "WITH RECURSIVE t(id, label, mean, total, low) USING KEY (id, AVG(mean), SUM(total), MIN(low)) AS ("
@@ -88,7 +88,7 @@ public sealed class SqlKeyedAggregateTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task ShortestPathsReachFixedPoint(CancellationToken cancellationToken)
     {
         const string sql = "WITH RECURSIVE paths(node, distance) USING KEY (node, MIN(distance)) AS ("

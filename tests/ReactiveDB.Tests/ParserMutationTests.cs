@@ -14,7 +14,7 @@ public sealed class ParserMutationTests
     private const int MaxEdits = 4;
 
     /// <summary>Watchdog for each corpus, in milliseconds.</summary>
-    private const int CorpusTimeout = 30_000;
+    private const int CorpusTimeout = TestHangGuard.Milliseconds;
 
     /// <summary>Parses statements without binding or executing the generated SQL.</summary>
     /// <param name="token">The corpus timeout token.</param>

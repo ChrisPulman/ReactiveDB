@@ -11,7 +11,7 @@ internal sealed class TemporaryDirectory : IDisposable
     private const string OpenFiles = "/proc/self/fd";
 
     /// <summary>Time in which work that was stopped has to close its files.</summary>
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan Limit = TestHangGuard.Duration;
 
     /// <summary>Gets the directory path.</summary>
     internal string Path { get; } = Directory.CreateTempSubdirectory("reactivedb-ui-").FullName;

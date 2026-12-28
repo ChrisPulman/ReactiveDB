@@ -159,10 +159,13 @@ internal static class SqlMacroExpander
 
             var start = index;
             var macro = ResolveCall(sql, tokens, ref index, macros, temporary, path);
-            if (macro is not null)
+            if (macro is null)
             {
-                index = Expand(sql, tokens, index, start, macro, edits, ref remaining);
+                continue;
             }
+
+            SqlPermissionContext.Current?.Macro(macro, macros);
+            index = Expand(sql, tokens, index, start, macro, edits, ref remaining);
         }
     }
 

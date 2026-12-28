@@ -29,7 +29,7 @@ public sealed class ModelLayoutTests
     private const int Alone = 40;
 
     /// <summary>Longest arrangement on a slow build machine without optimized code.</summary>
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan Limit = TestHangGuard.Duration;
 
     /// <summary>A thousand tables are arranged without overlaps, and always in the same way.</summary>
     /// <returns>Test completion.</returns>

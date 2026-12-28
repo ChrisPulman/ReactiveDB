@@ -241,7 +241,7 @@ public sealed class TemporalUtilityConformanceTests
     public async Task SleepAndEnvironment()
     {
         var snapshot = new Database().Current;
-        const int bound = 30;
+        const int bound = TestHangGuard.Seconds;
         using var cancellation = new CancellationTokenSource();
         var sleep = Task.Run(() =>
         {

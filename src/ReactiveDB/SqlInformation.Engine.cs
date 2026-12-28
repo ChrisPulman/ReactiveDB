@@ -69,7 +69,7 @@ internal sealed partial class SqlInformation
         ["REACTIVEDB_TYPES"] = static (info, _, statement, token) => TypesMetadata.Bind(info.TypesRows(token), statement, token),
         ["REACTIVEDB_DATABASES"] = static (info, _, statement, token) => DatabasesMetadata.Bind(info.DatabasesRows(token), statement, token),
         ["REACTIVEDB_PRAGMA_DATABASE_LIST"] = static (info, _, statement, token) => DatabaseListMetadata.Bind(info.DatabaseListRows(token), statement, token),
-        ["REACTIVEDB_PRAGMA_SHOW_TABLES"] = static (info, _, statement, token) => TableListing.Bind(info.TableNames(info.Discovery?.ListingSchema ?? Schema), statement, token),
+        ["REACTIVEDB_PRAGMA_SHOW_TABLES"] = static (info, _, statement, token) => TableListing.Bind(info.TableNames(info.Discovery?.ListingSchema ?? Schema, includeTemporary: true), statement, token),
         ["REACTIVEDB_PRAGMA_SHOW_TABLES_EXPANDED"] = static (info, _, statement, token) => ExpandedListing.Bind(info.Discovery?.ExpandedTables(token) ?? info.AllTables(), statement, token),
         ["REACTIVEDB_PRAGMA_VERSION"] = static (_, _, statement, token) => VersionMetadata.Bind(VersionRows(token), statement, token),
         ["REACTIVEDB_PRAGMA_PLATFORM"] = static (_, _, statement, token) => PlatformMetadata.Bind([[System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier]], statement, token),

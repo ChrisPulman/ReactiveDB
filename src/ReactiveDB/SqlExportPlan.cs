@@ -19,6 +19,9 @@ internal sealed class SqlExportPlan
     /// <summary>Manifest format marker.</summary>
     private const string Marker = "ReactiveDB export";
 
+    /// <summary>Manifest version property name.</summary>
+    private const string VersionProperty = "version";
+
     /// <summary>Supported manifest version.</summary>
     private const long Version = 1;
 
@@ -27,6 +30,9 @@ internal sealed class SqlExportPlan
 
     /// <summary>Manifest version for exports with schemas or quoted names.</summary>
     private const long QuotedNameVersion = 3;
+
+    /// <summary>Manifest version carrying the persistent security catalog.</summary>
+    private const long SecurityVersion = 4;
 
     /// <summary>Largest manifest accepted by IMPORT DATABASE.</summary>
     private const long MaxManifestBytes = 16 * 1024 * 1024;
@@ -47,6 +53,9 @@ internal sealed class SqlExportPlan
 
     /// <summary>Gets the data file format.</summary>
     internal SqlTransferFormat Format { get; private init; }
+
+    /// <summary>Gets the exported roles, memberships and privileges.</summary>
+    internal SqlSecurityCatalog Security { get; private init; } = SqlSecurityCatalog.Empty;
 
     /// <summary>Gets the schema statements in dependency order.</summary>
     internal List<string> Schema { get; } = [];
@@ -78,7 +87,7 @@ internal sealed class SqlExportPlan
         SqlTransferFormat format)
     {
         var types = definitions.Types;
-        var plan = new SqlExportPlan { Format = format, ManifestVersion = types.IsEmpty ? Version : NamedTypeVersion };
+        var plan = new SqlExportPlan { Format = format, ManifestVersion = types.IsEmpty ? Version : NamedTypeVersion, Security = definitions.Security };
         plan.AddSchemas(definitions.Schemas);
         var pendingTypes = new List<string>(types.Keys);
         pendingTypes.Sort(StringComparer.OrdinalIgnoreCase);
@@ -127,6 +136,11 @@ internal sealed class SqlExportPlan
         }
 
         plan.QuoteNames();
+        if (!plan.Security.IsEmpty)
+        {
+            plan.ManifestVersion = SecurityVersion;
+        }
+
         return plan;
     }
 
@@ -185,7 +199,7 @@ internal sealed class SqlExportPlan
         await using var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true });
         writer.WriteStartObject();
         writer.WriteString("format", Marker);
-        writer.WriteNumber("version", ManifestVersion);
+        writer.WriteNumber(VersionProperty, ManifestVersion);
         writer.WriteString("data", Format.ToString().ToLowerInvariant());
         writer.WriteStartArray("schema");
         Schema.ForEach(writer.WriteStringValue);
@@ -210,6 +224,12 @@ internal sealed class SqlExportPlan
         }
 
         writer.WriteEndArray();
+        if (!Security.IsEmpty)
+        {
+            writer.WritePropertyName("security");
+            Security.Write(writer);
+        }
+
         writer.WriteEndObject();
         await writer.FlushAsync(token).ConfigureAwait(false);
     }
@@ -224,12 +244,24 @@ internal sealed class SqlExportPlan
     /// <exception cref="InvalidDataException">The manifest is from another version or contains a disallowed value.</exception>
     private static SqlExportPlan Parse(JsonElement root)
     {
-        if (root.GetProperty("format").GetString() != Marker || root.GetProperty("version").GetInt64() is not (>= Version and <= QuotedNameVersion))
+        if (root.GetProperty("format").GetString() != Marker || root.GetProperty(VersionProperty).GetInt64() is not (>= Version and <= SecurityVersion))
         {
             throw Invalid();
         }
 
-        var plan = new SqlExportPlan { Format = SqlTransferOptions.ParseFormat(root.GetProperty("data").GetString()!) };
+        var version = root.GetProperty(VersionProperty).GetInt64();
+        var security = root.TryGetProperty("security", out var value);
+        if (security != (version == SecurityVersion))
+        {
+            throw Invalid();
+        }
+
+        var plan = new SqlExportPlan
+        {
+            Format = SqlTransferOptions.ParseFormat(root.GetProperty("data").GetString()!),
+            ManifestVersion = version,
+            Security = security ? SqlSecurityCatalog.Read(value) : SqlSecurityCatalog.Empty,
+        };
         foreach (var item in root.GetProperty("schema").EnumerateArray())
         {
             plan.Schema.Add(Require(Definition, item.GetString()!));

@@ -140,14 +140,15 @@ internal sealed partial class SqlInformation(
 
     /// <summary>Lists relation names in a schema without interpreting identifier contents as SQL.</summary>
     /// <param name="schema">Decoded schema name.</param>
+    /// <param name="includeTemporary">Whether to include temporary relations in the unqualified listing.</param>
     /// <returns>Names ordered by their stored spelling.</returns>
-    internal IEnumerable<object?[]> TableNames(string schema)
+    internal IEnumerable<object?[]> TableNames(string schema, bool includeTemporary = false)
     {
         var names = new List<string>();
         foreach (var key in tables.Keys)
         {
             var parts = SqlSchemaNames.Present(key);
-            if (parts.Schema.Equals(schema, StringComparison.OrdinalIgnoreCase))
+            if (parts.Schema.Equals(schema, StringComparison.OrdinalIgnoreCase) || (includeTemporary && SqlSchemaNames.IsTemporary(key)))
             {
                 names.Add(parts.Name);
             }
@@ -189,7 +190,12 @@ internal sealed partial class SqlInformation(
     /// <returns>Schema descriptions.</returns>
     private static IEnumerable<object?[]> SchemaRows(SqlDefinitions definitions)
     {
-        yield return [Catalog, Schema, null, null, null, null, null];
+        var permissions = SqlPermissionContext.Current;
+        if (permissions is null || permissions.Policy.Allows(permissions.Principal, SqlSecurityObjectKind.Schema, Schema, SqlPrivilege.Usage))
+        {
+            yield return [Catalog, Schema, null, null, null, null, null];
+        }
+
         yield return [Catalog, "information_schema", null, null, null, null, null];
         foreach (var schema in definitions.Schemas)
         {

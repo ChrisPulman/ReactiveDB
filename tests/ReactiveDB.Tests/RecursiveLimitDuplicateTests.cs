@@ -14,7 +14,7 @@ public sealed class RecursiveLimitDuplicateTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("VALUES (1), (1) UNION SELECT n FROM t WHERE n < 0", 1, true)]
     [Arguments("VALUES (1), (1) UNION SELECT n FROM t WHERE n < 0", 2, false)]
     [Arguments("SELECT 1 UNION SELECT r.n FROM t r JOIN (VALUES (1), (2)) e(x) ON r.n = 1", 2, true)]
@@ -42,7 +42,7 @@ public sealed class RecursiveLimitDuplicateTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task EmptyAnchorDoesNotConsumeRows(CancellationToken cancellationToken)
     {
         var database = new Database();

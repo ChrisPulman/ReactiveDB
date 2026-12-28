@@ -17,7 +17,7 @@ public sealed class WriteRetryConcurrencyTests
     private const int MaximumAttempts = 3;
 
     /// <summary>Bounds coordination if a writer fails before reaching a gate.</summary>
-    private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan WaitLimit = TestHangGuard.Duration;
 
     /// <summary>Table shared by both writers.</summary>
     private static readonly TableDefinition<int, int> Items = new("items", static id => id);

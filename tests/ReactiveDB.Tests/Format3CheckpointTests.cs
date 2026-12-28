@@ -306,7 +306,7 @@ public sealed class Format3CheckpointTests
 
         yield return static bytes =>
         {
-            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(MajorOffset), MajorFormat + 1);
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(MajorOffset), ProtectedHead.MajorFormat + 1);
             SignSuperblock(bytes, 0);
         };
         yield return static bytes =>

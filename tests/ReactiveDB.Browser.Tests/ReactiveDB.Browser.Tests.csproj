@@ -1,4 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="../ReactiveDB.Tests/TestHangGuard.cs" Link="TestHangGuard.cs" />
+  </ItemGroup>
   <PropertyGroup><OutputType>Exe</OutputType><IsPackable>false</IsPackable></PropertyGroup>
   <ItemGroup><ProjectReference Include="../../src/ReactiveDB.Browser/ReactiveDB.Browser.csproj" /><PackageReference Include="TUnit" /><PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" /></ItemGroup>
 </Project>

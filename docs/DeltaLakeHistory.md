@@ -13,6 +13,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
 
+namespace Examples;
+
 public static class DeltaHistoryExample
 {
     public static async Task InspectAsync(

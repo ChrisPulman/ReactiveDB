@@ -32,7 +32,7 @@ public sealed class IoTIngestionTests
     private const int DrainWindowSeconds = 30;
 
     /// <summary>Bounded test signal wait.</summary>
-    private const int TimeoutSeconds = 10;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Second telemetry key.</summary>
     private const int SecondRow = 2;
@@ -349,7 +349,7 @@ public sealed class IoTIngestionTests
     private sealed class StagingGate(bool conflict)
     {
         /// <summary>Maximum storage gate wait.</summary>
-        private const int StorageTimeoutSeconds = 20;
+        private const int StorageTimeoutSeconds = TestHangGuard.Seconds;
 
         /// <summary>Number of staging attempts.</summary>
         private int _calls;

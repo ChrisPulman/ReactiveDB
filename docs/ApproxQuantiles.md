@@ -15,7 +15,8 @@ The result for `api` is `[20, 30, 30]`. The aggregate also supports `FILTER` and
 ```csharp
 using ReactiveDB;
 
-var readings = new[] { 10, 20, 30 }.ToAsyncEnumerable();
+int[] samples = [10, 20, 30];
+var readings = samples.ToAsyncEnumerable();
 double? median = await readings.ApproxQuantileAsync(0.5, CancellationToken.None);
 ```
 

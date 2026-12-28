@@ -333,6 +333,7 @@ public static partial class AvroFile
     /// <returns>The decoded or validated result.</returns>
     private static Dictionary<string, object?> Record(Stream source, Node schema, int depth, CancellationToken token)
     {
+        ChargeAllocation(source, RecordAllocationBytes * (1L + schema.Fields.Length));
         var record = new Dictionary<string, object?>(schema.Fields.Length, StringComparer.Ordinal);
         foreach (var (name, type) in schema.Fields)
         {
@@ -367,7 +368,8 @@ public static partial class AvroFile
                 throw new InvalidDataException("Avro array exceeds the entry limit.");
             }
 
-            using var block = sized ? ReadBlock(Bytes(source, token)) : null;
+            ChargeAllocation(source, count * ArrayAllocationBytes);
+            using var block = sized ? ReadCollectionBlock(source, token) : null;
             for (long index = 0; index < count; index++)
             {
                 result.Add(Value(block ?? source, items, depth, token));
@@ -503,12 +505,26 @@ public static partial class AvroFile
     /// <param name="scratch">Single-byte buffer.</param>
     /// <param name="token">Cancellation signal.</param>
     /// <returns>The payload.</returns>
+    /// <exception cref="InvalidDataException">The declared payload exceeds the available bytes.</exception>
     private static async ValueTask<byte[]> ReadBytesAsync(Stream source, byte[] scratch, CancellationToken token)
     {
         var size = await ReadLongAsync(source, scratch, -1, token).ConfigureAwait(false);
-        var payload = new byte[ByteCount(size)];
-        await source.ReadExactlyAsync(payload, token).ConfigureAwait(false);
-        return payload;
+        var remaining = ByteCount(size);
+        await using var payload = new MemoryStream();
+        var buffer = new byte[Math.Min(remaining, DecodeBufferBytes)];
+        while (remaining > 0)
+        {
+            var read = await source.ReadAsync(buffer.AsMemory(0, Math.Min(remaining, buffer.Length)), token).ConfigureAwait(false);
+            if (read == 0)
+            {
+                throw new InvalidDataException("Avro payload length exceeds the available input.");
+            }
+
+            await payload.WriteAsync(buffer.AsMemory(0, read), token).ConfigureAwait(false);
+            remaining -= read;
+        }
+
+        return payload.ToArray();
     }
 
     /// <summary>Reads a length-prefixed byte sequence.</summary>
@@ -517,7 +533,13 @@ public static partial class AvroFile
     /// <returns>The decoded or validated result.</returns>
     /// <exception cref="InvalidDataException">The encoded data or schema is invalid or unsupported.</exception>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static byte[] Bytes(Stream source, CancellationToken token) => Fixed(source, ByteCount(Long(source, token)), token);
+    private static byte[] Bytes(Stream source, CancellationToken token)
+    {
+        var length = ByteCount(Long(source, token));
+        return length > source.Length - source.Position
+            ? throw new InvalidDataException("Avro byte sequence exceeds the remaining block.")
+            : Fixed(source, length, token);
+    }
 
     /// <summary>Checks the declared byte count before allocation.</summary>
     /// <param name="size">Encoded count.</param>
@@ -541,20 +563,14 @@ public static partial class AvroFile
     /// <exception cref="EndOfStreamException">The encoded input is truncated.</exception>
     private static byte[] Fixed(Stream source, int size, CancellationToken token)
     {
-        var bytes = new byte[size];
-        var offset = 0;
-        while (offset < size)
+        if (size > source.Length - source.Position)
         {
-            token.ThrowIfCancellationRequested();
-            var read = source.Read(bytes, offset, size - offset);
-            if (read == 0)
-            {
-                throw new EndOfStreamException();
-            }
-
-            offset += read;
+            throw new EndOfStreamException();
         }
 
+        token.ThrowIfCancellationRequested();
+        var bytes = new byte[size];
+        source.ReadExactly(bytes);
         return bytes;
     }
 
@@ -597,6 +613,7 @@ public static partial class AvroFile
     /// <exception cref="InvalidDataException">The root type is unsupported.</exception>
     private static Node ParseSchema(byte[] bytes, bool logical)
     {
+        CheckSize(bytes.Length);
         using var schema = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = MaximumDepth });
         var root = new Binder(logical).Bind(schema.RootElement, string.Empty);
         return root.Kind == "record" ? root : throw new InvalidDataException("The root Avro schema must be a record.");

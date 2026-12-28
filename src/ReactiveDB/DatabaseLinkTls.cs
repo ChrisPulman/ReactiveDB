@@ -63,6 +63,9 @@ public static class DatabaseLinkTls
                 CertificateChainPolicy = Policy(trustedRoots, revocationMode, "1.3.6.1.5.5.7.3.1"),
                 EnabledSslProtocols = SslProtocols.None,
                 AllowRenegotiation = false,
+
+                // A resumed session does not present the client certificate again. .NET 10 on Linux then reports no mutual authentication.
+                AllowTlsResume = false,
             },
                 cancellationToken).ConfigureAwait(false);
             CheckSession(stream);

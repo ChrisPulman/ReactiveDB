@@ -181,7 +181,7 @@ public sealed class PagedDatabaseTests
     public async Task WatchPublishesIsolatedSnapshots()
     {
         using var file = new TemporaryFile();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        using var deadline = new CancellationTokenSource(TestHangGuard.Duration);
         await using var database = await PagedDatabase.OpenAsync(file.Path, Columns, CacheBytes, deadline.Token);
         await using var watch = database.WatchAsync(deadline.Token).GetAsyncEnumerator(deadline.Token);
         await Assert.That(await watch.MoveNextAsync()).IsTrue();

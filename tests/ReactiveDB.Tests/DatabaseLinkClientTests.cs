@@ -13,7 +13,7 @@ namespace ReactiveDB.Tests;
 public sealed class DatabaseLinkClientTests
 {
     /// <summary>Bounded transport test deadline.</summary>
-    private const int TimeoutSeconds = 20;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Initial committed result version.</summary>
     private const long SnapshotVersion = 7;

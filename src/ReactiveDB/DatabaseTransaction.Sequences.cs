@@ -125,7 +125,7 @@ public sealed partial class DatabaseTransaction
         {
             sql = SqlComments.Prepare(sql, cancellationToken);
             using var budget = new SqlStatementLimits.Scope(limits);
-            if (SqlSession.IsExecute(sql))
+            if (SqlPermissionContext.Current is null && SqlSession.IsExecute(sql))
             {
                 return await Basis.Session.Execute(sql, cancellationToken).ExecutePreparedAsync(this, output, cancellationToken).ConfigureAwait(false);
             }
@@ -134,7 +134,7 @@ public sealed partial class DatabaseTransaction
             Started = transaction.Statement(sql, SqlSequenceBindings.UsesConnection(sql) ? Basis.RandomState : null);
             try
             {
-                if (await Basis.Session.TryApplyQueryVariableAsync(sql, this, cancellationToken).ConfigureAwait(false))
+                if (SqlPermissionContext.Current is null && await Basis.Session.TryApplyQueryVariableAsync(sql, this, cancellationToken).ConfigureAwait(false))
                 {
                     return 0;
                 }
@@ -175,7 +175,7 @@ public sealed partial class DatabaseTransaction
         try
         {
             var body = scope.OpenWrite();
-            if (output is not null && SqlSequenceQuery.IsSelection(body))
+            if (SqlPermissionContext.Current is null && output is not null && SqlSequenceQuery.IsSelection(body))
             {
                 return scope.HasSequences
                     ? await CollectRowsAsync(scope.Input(body), output, token).ConfigureAwait(false)
@@ -188,7 +188,9 @@ public sealed partial class DatabaseTransaction
                 throw new FormatException("Expected a row mutation after WITH.");
             }
 
-            var destination = Writable(command.Groups[SqlCommand.TableGroup].Value);
+            var name = command.Groups[SqlCommand.TableGroup].Value;
+            AuthorizeMutation(command, name);
+            var destination = Writable(name);
             return await destination.ExecuteAsync(command, new(this, scope), output, token).ConfigureAwait(false);
         }
         finally

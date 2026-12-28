@@ -21,7 +21,7 @@ public sealed class RelationalCleanupTests
     {
         const int twoFailures = 2;
         const int threeFailures = 3;
-        const int timeoutSeconds = 5;
+        const int timeoutSeconds = TestHangGuard.Seconds;
         var timeout = TimeSpan.FromSeconds(timeoutSeconds);
         var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

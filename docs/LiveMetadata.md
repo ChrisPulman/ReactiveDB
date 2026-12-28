@@ -12,6 +12,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
 
+namespace Examples;
+
 public static class LiveMetadataExample
 {
     public static async Task InspectAsync(RelationalDatabase database, CancellationToken token)

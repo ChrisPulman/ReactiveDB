@@ -10,20 +10,36 @@ internal sealed class SqlConnectionRandom
     /// <summary>Unforgeable binding label.</summary>
     internal const string Key = "\0connection-random";
 
-    /// <summary>Serializes seed changes and draws.</summary>
-    private readonly Lock _gate = new();
-
-    /// <summary>Current generator.</summary>
-    private SqlSampleRandom _random = new(null);
+    /// <summary>Allocated only for connections that use the random stream.</summary>
+    private StreamState? _stream;
 
     /// <summary>Name resolution settings, created on first use.</summary>
     private SqlSession? _session;
+
+    /// <summary>Whether the catalog came from encrypted storage.</summary>
+    private bool _encrypted;
+
+    /// <summary>Whether temporary files of this connection's queries must be encrypted.</summary>
+    private bool _protectTemporary;
+
+    /// <summary>Gets a value indicating whether the catalog came from encrypted storage, so plaintext copies need an explicit export.</summary>
+    internal bool Encrypted => Volatile.Read(ref _encrypted);
+
+    /// <summary>Gets a value indicating whether temporary files must not hold plaintext.</summary>
+    internal bool ProtectTemporary => Volatile.Read(ref _protectTemporary);
 
     /// <summary>Gets the connection's name resolution settings, created on first use.</summary>
     internal SqlSession Session => Volatile.Read(ref _session) ?? LazyInitializer.EnsureInitialized(ref _session, CreateSession);
 
     /// <summary>Gets the statement limits without creating session settings.</summary>
-    internal SqlStatementLimits? Limits => Volatile.Read(ref _session)?.Limits?.Begin();
+    internal SqlStatementLimits? Limits
+    {
+        get
+        {
+            var limits = Volatile.Read(ref _session)?.Limits?.Begin();
+            return limits is not null && ProtectTemporary ? limits with { ProtectSpill = true } : limits;
+        }
+    }
 
     /// <summary>Gets the extension types of the handle without creating settings.</summary>
     internal SqlExtensionTypes? Types => Volatile.Read(ref _session)?.Limits?.Types;
@@ -50,6 +66,17 @@ internal sealed class SqlConnectionRandom
             _ => null,
         };
 
+    /// <summary>Records that the catalog came from encrypted storage.</summary>
+    internal void MarkEncrypted()
+    {
+        Volatile.Write(ref _encrypted, true);
+        MarkProtected();
+    }
+
+    /// <summary>Records that queries can read encrypted storage, for example through an attachment.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void MarkProtected() => Volatile.Write(ref _protectTemporary, true);
+
     /// <summary>Returns the connection owner to a bound scalar.</summary>
     /// <typeparam name="T">Input type.</typeparam>
     /// <param name="row">Ignored row.</param>
@@ -64,9 +91,10 @@ internal sealed class SqlConnectionRandom
     /// <returns>A real in the half-open unit interval.</returns>
     internal double Next()
     {
-        lock (_gate)
+        var stream = LazyInitializer.EnsureInitialized(ref _stream, static () => new StreamState());
+        lock (stream.Gate)
         {
-            return _random.NextDouble();
+            return stream.Next();
         }
     }
 
@@ -87,9 +115,10 @@ internal sealed class SqlConnectionRandom
             throw new ArgumentOutOfRangeException(nameof(value));
         }
 
-        lock (_gate)
+        var stream = LazyInitializer.EnsureInitialized(ref _stream, static () => new StreamState());
+        lock (stream.Gate)
         {
-            _random = new(BitConverter.DoubleToInt64Bits(seed == 0D ? 0D : seed));
+            stream.Reset(BitConverter.DoubleToInt64Bits(seed == 0D ? 0D : seed));
         }
 
         return null;
@@ -98,4 +127,23 @@ internal sealed class SqlConnectionRandom
     /// <summary>Creates session state for this connection.</summary>
     /// <returns>The new settings.</returns>
     private SqlSession CreateSession() => new(this);
+
+    /// <summary>Serializes seed changes and draws on one connection.</summary>
+    private sealed class StreamState
+    {
+        /// <summary>Current generator.</summary>
+        private SqlSampleRandom _random = new(null);
+
+        /// <summary>Gets the stream lock.</summary>
+        internal Lock Gate { get; } = new();
+
+        /// <summary>Draws under the stream lock.</summary>
+        /// <returns>The next sample.</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        internal double Next() => _random.NextDouble();
+
+        /// <summary>Resets under the stream lock.</summary>
+        /// <param name="seed">Seed bits.</param>
+        internal void Reset(long seed) => _random = new(seed);
+    }
 }

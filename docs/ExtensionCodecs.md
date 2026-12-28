@@ -46,9 +46,9 @@ await using (var database = await DatabaseFile.OpenAsync(path, new DatabaseSchem
 directory.Delete(recursive: true);
 
 // Prints: -40C, 21.5C, 1: app_temperature version 1
-public sealed record Temperature(double Celsius);
+internal sealed record Temperature(double Celsius);
 
-public sealed class TemperatureCodec() : ExtensionCodec<Temperature>("app_temperature", 1)
+internal sealed class TemperatureCodec() : ExtensionCodec<Temperature>("app_temperature", 1)
 {
     protected override Comparison<Temperature>? Ordering =>
         static (left, right) => left.Celsius.CompareTo(right.Celsius);

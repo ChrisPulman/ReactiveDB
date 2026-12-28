@@ -42,7 +42,7 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     /// <summary>Read-only catalog definitions with optional column lists.</summary>
     private const string ViewStatement =
         @"(?<create>CREATE)\s+(?:OR\s+(?<replace>REPLACE)\s+)?(?<view>VIEW)\s+(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?<table>\w+)"
-        + @"(?:\s*\(\s*(?<labels>\w+(?:\s*,\s*\w+)*)\s*\))?\s+AS\s+(?<query>" + Expression + "+)"
+        + @"(?:\s*\(\s*(?<labels>\w+(?:\s*,\s*\w+)*)\s*\))?(?:\s+SQL\s+SECURITY\s+(?<viewSecurity>DEFINER|INVOKER))?\s+AS\s+(?<query>" + Expression + "+)"
         + @"|(?<drop>DROP)\s+(?<view>VIEW)" + DropTarget
         + @"|ALTER\s+(?<view>VIEW)\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+)\s+RENAME\s+TO\s+(?<destination>\w+)";
 
@@ -61,15 +61,20 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     private const string Alteration = @"ALTER\s+TABLE\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+)\s+(?<alter>" + Expression + "+?)";
 
     /// <summary>Statements other than a mutation, and the end of the statement.</summary>
-    private const string Definitions = ")|" + IndexStatement + "|" + Alteration + "|" + ViewStatement + "|" + SequenceStatement
+    private const string Definitions = IndexStatement + "|" + Alteration + "|" + ViewStatement + "|" + SequenceStatement
         + @"|TRUNCATE(?:\s+TABLE)?\s+(?<table>\w+)|(?<drop>DROP)\s+TABLE" + DropTarget + @")\s*;?\s*\z";
 
     /// <summary>Trailing projection.</summary>
     private const string Projection = @")\s+RETURNING\s+(?<output>" + Expression + @"+)\s*;?\s*\z";
 
+    /// <summary>Keep schema captures out of the non-backtracking matcher's per-character mutation state.</summary>
+    private static readonly Regex DataChange = new(
+        @"\A\s*(?<mutation>" + Mutation + @")\s*;?\s*\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     /// <summary>Single-statement write grammar shared by in-memory and durable transactions.</summary>
     private static readonly Regex Statement = new(
-        @"\A\s*(?:(?<mutation>" + Mutation + Definitions,
+        @"\A\s*(?:" + Definitions,
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Require the trailing projection so a source expression cannot consume it.</summary>
@@ -113,7 +118,11 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
         var match = named ? NamedGrammar.Match(text, returning) : Match.Empty;
         if (!match.Success)
         {
-            match = (returning ? Projected : Statement).Match(text);
+            match = (returning ? Projected : DataChange).Match(text);
+            if (!match.Success && !returning)
+            {
+                match = Statement.Match(text);
+            }
         }
 
         SqlNesting.ValidateAliases(match);
@@ -123,6 +132,19 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
         }
 
         return match.Success ? match : throw SqlInterchangeRejection.Statement(text);
+    }
+
+    /// <summary>Rejects a likely clause typo before an unfiltered source can change every row.</summary>
+    /// <param name="alias">Potential alias of the mutation source.</param>
+    /// <param name="explicitAlias">Optional AS keyword.</param>
+    /// <exception cref="FormatException">A bare alias resembles a clause keyword.</exception>
+    internal static void ValidateSourceAlias(Group alias, Group explicitAlias)
+    {
+        const int shortestTypo = 4;
+        if (alias.Length >= shortestTypo && !explicitAlias.Success && ResemblesClause(alias.Value.ToUpperInvariant()))
+        {
+            throw new FormatException($"'{alias.Value}' after the mutation source resembles a clause keyword. Correct the keyword, or write AS before the alias.");
+        }
     }
 
     /// <summary>Runs the command in a database-owned transaction.</summary>
@@ -153,7 +175,7 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
         }
     }
 
-    /// <summary>Compares a word with the clauses that can follow a DELETE target.</summary>
+    /// <summary>Checks a potential alias against mutation clause keywords.</summary>
     /// <param name="word">Uppercase word.</param>
     /// <returns>Whether the word has the letters of WHERE or USING, or is within one edit of a clause keyword.</returns>
     private static bool ResemblesClause(string word)
@@ -240,7 +262,7 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
 
         /// <summary>Statement without a projection.</summary>
         private static readonly Regex Change = new(
-            @"\A\s*(?:(?<mutation>" + Mutations + Definitions,
+            @"\A\s*(?<mutation>" + Mutations + @")\s*;?\s*\z",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
         /// <summary>Statement with a projection.</summary>

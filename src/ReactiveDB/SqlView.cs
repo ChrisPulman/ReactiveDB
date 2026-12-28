@@ -59,41 +59,9 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
 
     /// <inheritdoc/>
     /// <exception cref="FormatException">Recursive expansion or incompatible projection.</exception>
-    SqlResult ISqlSource.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
-    {
-        const int maximumDepth = 64;
-        if (catalog.Depth >= maximumDepth)
-        {
-            throw new FormatException("Recursive view or too many nested views.");
-        }
-
-        if (_source.Length != 0 && catalog.Resolve(_source) is SqlTable table && Matches(table.Layout.Columns))
-        {
-            return ((ITableState)table).Query(statement, catalog, cancellationToken);
-        }
-
-        var context = SqlSequenceBindings.Bind(definition, SqlSequence.Empty, null, catalog.Random);
-        var input = CatalogQuery.Execute(definition, catalog with { Depth = catalog.Depth + 1 }, cancellationToken, context);
-        if (input.Rows is SqlDeferred pending)
-        {
-            return pending.Then(resolved =>
-            {
-                if (!SqlQuotedNames.Decode(resolved.Names).AsSpan().SequenceEqual(SqlQuotedNames.Decode(categories ?? names)))
-                {
-                    throw new FormatException("The dynamic view changed columns. Replace the view to bind its new columns.");
-                }
-
-                var renamed = resolved with
-                {
-                    Names = names,
-                    Rows = names.AsSpan().SequenceEqual(resolved.Names) ? resolved.Rows : SqlSet.Remap(resolved.Rows, names, resolved.Names, cancellationToken)
-                };
-                return BindInput(renamed, statement, catalog, cancellationToken);
-            });
-        }
-
-        return BindInput(input, statement, catalog, cancellationToken);
-    }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    SqlResult ISqlSource.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken) =>
+        QueryCore(statement, catalog, null, cancellationToken);
 
     /// <summary>Resolves the projection before a definition becomes visible.</summary>
     /// <param name="query">Stored SQL.</param>
@@ -184,6 +152,16 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
         writer.WriteEndArray();
     }
 
+    /// <summary>Binds the stored input with its pinned owner while binding the caller's expressions as the caller.</summary>
+    /// <param name="statement">Caller projection.</param>
+    /// <param name="catalog">Caller catalog.</param>
+    /// <param name="resolve">Owner resolver.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Projected rows.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal SqlResult QueryOwner(Match statement, in SqlCatalog catalog, Func<string, ISqlSource> resolve, CancellationToken token) =>
+        QueryCore(statement, catalog, resolve, token);
+
     /// <summary>Encodes stored labels that the query wrote as quoted names. A label that is query text stays as it is.</summary>
     /// <param name="labels">Stored column labels.</param>
     /// <param name="definition">Lowered query.</param>
@@ -253,6 +231,65 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
         return dependency is SqlView joinedView && joinedView.DeclaredTypes(resolve, active) is { } declarations
             ? ((string[])[.. ((ITableState)joinedView).ColumnNames], declarations)
             : null;
+    }
+
+    /// <summary>Binds a stored view and its caller projection under the appropriate authorization.</summary>
+    /// <param name="statement">Statement.</param>
+    /// <param name="catalog">Catalog.</param>
+    /// <param name="owner">Owner.</param>
+    /// <param name="cancellationToken">CancellationToken.</param>
+    /// <returns>The operation result.</returns>
+    /// <exception cref="FormatException">The view is recursive or its projection changed.</exception>
+    private SqlResult QueryCore(Match statement, SqlCatalog catalog, Func<string, ISqlSource>? owner, CancellationToken cancellationToken)
+    {
+        const int maximumDepth = 64;
+        if (catalog.Depth >= maximumDepth)
+        {
+            throw new FormatException("Recursive view or too many nested views.");
+        }
+
+        if (owner is null && _source.Length != 0 && catalog.Resolve(_source) is SqlTable table && Matches(table.Layout.Columns))
+        {
+            return ((ITableState)table).Query(statement, catalog, cancellationToken);
+        }
+
+        var permissions = SqlPermissionContext.Current;
+        SqlResult input;
+        if (owner is null)
+        {
+            if (permissions is not null)
+            {
+                SqlSecuritySql.CheckQuery(definition, permissions);
+            }
+
+            var context = SqlSequenceBindings.Bind(definition, SqlSequence.Empty, null, catalog.Random);
+            input = CatalogQuery.Execute(definition, catalog with { Depth = catalog.Depth + 1 }, cancellationToken, context);
+        }
+        else
+        {
+            using var invocation = SqlPermissionContext.Suspend();
+            input = CatalogQuery.Execute(definition, new(owner, catalog.Depth + 1, Random: catalog.Random), cancellationToken);
+        }
+
+        if (input.Rows is SqlDeferred pending)
+        {
+            return pending.Then(resolved =>
+            {
+                if (!SqlQuotedNames.Decode(resolved.Names).AsSpan().SequenceEqual(SqlQuotedNames.Decode(categories ?? names)))
+                {
+                    throw new FormatException("The dynamic view changed columns. Replace the view to bind its new columns.");
+                }
+
+                var renamed = resolved with
+                {
+                    Names = names,
+                    Rows = names.AsSpan().SequenceEqual(resolved.Names) ? resolved.Rows : SqlSet.Remap(resolved.Rows, names, resolved.Names, cancellationToken)
+                };
+                return BindInput(renamed, statement, catalog, cancellationToken);
+            });
+        }
+
+        return BindInput(input, statement, catalog, cancellationToken);
     }
 
     /// <summary>Caches only catalog-independent declarations and keeps the returned array private to the caller.</summary>

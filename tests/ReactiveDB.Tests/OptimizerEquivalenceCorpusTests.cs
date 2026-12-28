@@ -3,13 +3,11 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Globalization;
-using System.Text;
-using Row = System.Collections.Generic.IReadOnlyDictionary<string, object?>;
 
 namespace ReactiveDB.Tests;
 
 /// <summary>OPTIMIZER-14: seeded differential corpus comparing indexed and statistics-informed plans with an unindexed reference.</summary>
-public sealed class OptimizerEquivalenceCorpusTests
+public sealed partial class OptimizerEquivalenceCorpusTests
 {
     /// <summary>Indexed table.</summary>
     private const string Indexed = "ix";
@@ -81,10 +79,13 @@ public sealed class OptimizerEquivalenceCorpusTests
     private static readonly int[] Seeds = [11, 23, 47];
 
     /// <summary>Generated conjunct shapes, weighted toward index-eligible forms.</summary>
-    private static readonly string[] TermKinds = ["equal", "equal", "equal", "list", "list", "range", "differ", "null", "text", "or", "arithmetic", "mismatch", "between", "key"];
+    private static readonly string[] TermKinds =
+    [
+        "equal", "equal", "equal", "list", "list", "range", "differ", "null", "text", "or", "arithmetic", "mismatch", "between", "key", "collated", "collated",
+    ];
 
     /// <summary>Generated statement shapes.</summary>
-    private static readonly string[] Shapes = ["page", "aggregate", "group", "rows", "rows"];
+    private static readonly string[] Shapes = ["page", "page", "aggregate", "aggregate", "group", "group", "rows", "rows", "rows", "scalar", "exists", "member"];
 
     /// <summary>Generated constant sources.</summary>
     private static readonly string[] ConstantKinds = ["boundary", "stored", "small", "small"];
@@ -122,13 +123,14 @@ public sealed class OptimizerEquivalenceCorpusTests
     /// <returns>Seed completion.</returns>
     private static async Task RunSeedAsync(string distribution, int seed)
     {
-        var random = new Generator(seed);
+        var random = new OptimizerCorpusGenerator(seed);
         var database = new Database();
         var token = CancellationToken.None;
         _ = await database.ExecuteSqlAsync($"CREATE TABLE {Indexed}(id INT PRIMARY KEY, k INT, u INT UNIQUE, v INT, s TEXT)", token);
         _ = await database.ExecuteSqlAsync($"CREATE TABLE {Reference}(id INT, k INT, u INT, v INT, s TEXT)", token);
         _ = await database.ExecuteSqlAsync($"CREATE INDEX {Indexed}_k ON {Indexed}(k)", token);
         _ = await database.ExecuteSqlAsync($"CREATE INDEX {Indexed}_v ON {Indexed}(v)", token);
+        _ = await database.ExecuteSqlAsync($"CREATE INDEX {Indexed}_s ON {Indexed}(s COLLATE nocase)", token);
         _ = await database.ExecuteSqlAsync($"CREATE INDEX {Indexed}_kv ON {Indexed}(k, v)", token);
         var rows = Rows(distribution, random);
         if (rows.Count != 0)
@@ -144,20 +146,20 @@ public sealed class OptimizerEquivalenceCorpusTests
             queries[index] = Query(random);
         }
 
-        var indexedPlans = await CompareAsync(database.Current, distribution, seed, queries, "before ANALYZE");
+        var indexedPlans = await CompareAsync(database, distribution, seed, queries, "before ANALYZE");
         _ = await database.ExecuteSqlAsync("ANALYZE", token);
-        indexedPlans += await CompareAsync(database.Current, distribution, seed, queries, "after ANALYZE");
+        indexedPlans += await CompareAsync(database, distribution, seed, queries, "after ANALYZE");
         await Assert.That(indexedPlans).IsGreaterThan(0);
     }
 
     /// <summary>Compares each query on the indexed and reference tables.</summary>
-    /// <param name="snapshot">Catalog.</param>
+    /// <param name="database">Input database.</param>
     /// <param name="distribution">Distribution name.</param>
     /// <param name="seed">Generator seed.</param>
     /// <param name="queries">Query templates naming the table as <c>{0}</c>.</param>
     /// <param name="phase">Statistics phase.</param>
     /// <returns>Number of queries that used an indexed access path.</returns>
-    private static async Task<int> CompareAsync(DatabaseSnapshot snapshot, string distribution, int seed, string[] queries, string phase)
+    private static async Task<int> CompareAsync(Database database, string distribution, int seed, string[] queries, string phase)
     {
         var indexed = 0;
         foreach (var template in queries)
@@ -165,83 +167,23 @@ public sealed class OptimizerEquivalenceCorpusTests
             var optimized = string.Format(CultureInfo.InvariantCulture, template, Indexed);
             var reference = string.Format(CultureInfo.InvariantCulture, template, Reference);
             var ordered = template.Contains("ORDER BY id", StringComparison.Ordinal);
-            var actual = await CanonicalAsync(snapshot, optimized, ordered);
-            var expected = await CanonicalAsync(snapshot, reference, ordered);
-            var plan = await PlanAsync(snapshot, optimized);
-            indexed += plan.Contains("scan=sequential", StringComparison.Ordinal) || plan.StartsWith('!') ? 0 : 1;
-            if (actual == expected)
+            var context = $"seed={seed} distribution={distribution} phase={phase}";
+            var (mismatch, plan, _) = await OptimizerCorpus.CompareAsync(database, context, new(optimized) { Measured = false }, new(reference) { Measured = false }, ordered);
+            indexed += plan.Contains(" index", StringComparison.Ordinal) ? 1 : 0;
+            if (mismatch is not null)
             {
-                continue;
+                Assert.Fail(mismatch);
             }
-
-            var message = $"seed={seed} distribution={distribution} phase={phase}{Environment.NewLine}"
-                + $"optimized SQL: {optimized}{Environment.NewLine}result: {actual}{Environment.NewLine}plan: {plan}{Environment.NewLine}"
-                + $"reference SQL: {reference}{Environment.NewLine}result: {expected}{Environment.NewLine}plan: {await PlanAsync(snapshot, reference)}";
-            Assert.Fail(message);
         }
 
         return indexed;
-    }
-
-    /// <summary>Formats a typed result multiset, an ordered sequence, or an exception category.</summary>
-    /// <param name="snapshot">Catalog.</param>
-    /// <param name="sql">Query.</param>
-    /// <param name="ordered">Whether the query fully orders its output.</param>
-    /// <returns>Canonical text.</returns>
-    private static async Task<string> CanonicalAsync(DatabaseSnapshot snapshot, string sql, bool ordered)
-    {
-        try
-        {
-            var rows = await snapshot.QuerySql(sql, CancellationToken.None).Select(Format).ToListAsync();
-            if (!ordered)
-            {
-                rows.Sort(StringComparer.Ordinal);
-            }
-
-            return string.Join(" | ", rows);
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or OverflowException or FormatException or ArgumentException or InvalidCastException)
-        {
-            return $"!{exception.GetType().Name}";
-        }
-    }
-
-    /// <summary>Formats an EXPLAIN plan for failure messages.</summary>
-    /// <param name="snapshot">Catalog.</param>
-    /// <param name="sql">Query.</param>
-    /// <returns>Plan fields or the binding failure.</returns>
-    private static async Task<string> PlanAsync(DatabaseSnapshot snapshot, string sql)
-    {
-        try
-        {
-            var plan = await snapshot.QuerySql($"EXPLAIN {sql}", CancellationToken.None).ToArrayAsync();
-            return string.Join("; ", Array.ConvertAll(plan, static row => $"{row["explain_key"]}={row["explain_value"]}"));
-        }
-        catch (Exception exception) when (exception is InvalidOperationException or OverflowException or FormatException or ArgumentException or InvalidCastException)
-        {
-            return $"!{exception.GetType().Name}";
-        }
-    }
-
-    /// <summary>Formats one row with value types.</summary>
-    /// <param name="row">Result row.</param>
-    /// <returns>Canonical row text.</returns>
-    private static string Format(Row row)
-    {
-        var text = new StringBuilder();
-        foreach (var (name, value) in row)
-        {
-            _ = text.Append(name).Append('=').Append(value is null ? "NULL" : $"{Convert.ToString(value, CultureInfo.InvariantCulture)}:{value.GetType().Name}").Append(';');
-        }
-
-        return text.ToString();
     }
 
     /// <summary>Generates VALUES tuples for one distribution.</summary>
     /// <param name="distribution">Distribution name.</param>
     /// <param name="random">Seeded generator.</param>
     /// <returns>Row literals.</returns>
-    private static List<string> Rows(string distribution, Generator random)
+    private static List<string> Rows(string distribution, OptimizerCorpusGenerator random)
     {
         var count = distribution switch
         {
@@ -270,7 +212,7 @@ public sealed class OptimizerEquivalenceCorpusTests
     /// <summary>Generates one query template with the table name as <c>{0}</c>.</summary>
     /// <param name="random">Seeded generator.</param>
     /// <returns>Template.</returns>
-    private static string Query(Generator random)
+    private static string Query(OptimizerCorpusGenerator random)
     {
         var terms = new string[random.Next(MaximumTerms) + 1];
         for (var index = 0; index < terms.Length; index++)
@@ -285,6 +227,9 @@ public sealed class OptimizerEquivalenceCorpusTests
                 + $"LIMIT {Integer(random.Next(MaximumLimit + 1))} OFFSET {Integer(random.Next(MaximumOffset + 1))}",
             "aggregate" => $"SELECT COUNT(*) AS c, SUM(v) AS t, MIN(k) AS m FROM {{0}} WHERE {predicate}",
             "group" => $"SELECT k, COUNT(*) AS c FROM {{0}} WHERE {predicate} GROUP BY k",
+            "scalar" => $"SELECT id, (SELECT MAX(i.v) FROM {{0}} i WHERE i.k = o.k) AS m FROM {{0}} o WHERE o.id < 12 AND {predicate}",
+            "exists" => $"SELECT id FROM {{0}} o WHERE o.id < 12 AND {predicate} AND EXISTS (SELECT 1 FROM {{0}} i WHERE i.k = o.v)",
+            "member" => $"SELECT id FROM {{0}} o WHERE o.id < 12 AND {predicate} AND o.v NOT IN (SELECT i.v FROM {{0}} i WHERE i.k = o.id)",
             _ => $"SELECT id, k, u, v, s FROM {{0}} WHERE {predicate}",
         };
     }
@@ -292,7 +237,7 @@ public sealed class OptimizerEquivalenceCorpusTests
     /// <summary>Generates one conjunct, mostly index-eligible, sometimes residual-only or failing.</summary>
     /// <param name="random">Seeded generator.</param>
     /// <returns>Conjunct text.</returns>
-    private static string Term(Generator random)
+    private static string Term(OptimizerCorpusGenerator random)
     {
         var column = random.Pick(Columns);
         return random.Pick(TermKinds) switch
@@ -303,6 +248,7 @@ public sealed class OptimizerEquivalenceCorpusTests
             "differ" => $"{column} <> {Constant(random)}",
             "null" => $"{column} IS {(random.Chance(Half) ? string.Empty : "NOT ")}NULL",
             "text" => $"s = '{random.Pick(Texts)}'",
+            "collated" => $"s COLLATE nocase = '{random.Pick(Texts)}'",
             "or" => $"({column} = {Constant(random)} OR k = {Constant(random)})",
             "arithmetic" => $"{column} + 1 > {Constant(random)}",
             "mismatch" => $"{column} = 'text'",
@@ -314,7 +260,7 @@ public sealed class OptimizerEquivalenceCorpusTests
     /// <summary>Generates a constant list that may repeat values or contain NULL.</summary>
     /// <param name="random">Seeded generator.</param>
     /// <returns>List text.</returns>
-    private static string List(Generator random)
+    private static string List(OptimizerCorpusGenerator random)
     {
         var items = new string[random.Next(MaximumList) + 1];
         for (var index = 0; index < items.Length; index++)
@@ -328,7 +274,7 @@ public sealed class OptimizerEquivalenceCorpusTests
     /// <summary>Generates an integer constant from boundaries, stored ranges or small values.</summary>
     /// <param name="random">Seeded generator.</param>
     /// <returns>Literal text.</returns>
-    private static string Constant(Generator random) => random.Pick(ConstantKinds) switch
+    private static string Constant(OptimizerCorpusGenerator random) => random.Pick(ConstantKinds) switch
     {
         "boundary" => Integer(random.Pick(Boundaries)),
         "stored" => Integer(UniqueOrigin + random.Next(PopulatedRows * UniqueStride)),
@@ -340,57 +286,11 @@ public sealed class OptimizerEquivalenceCorpusTests
     /// <param name="nullPercent">Probability of NULL.</param>
     /// <param name="value">Non-null value.</param>
     /// <returns>Literal text.</returns>
-    private static string Nullable(Generator random, int nullPercent, long value) => random.Chance(nullPercent) ? "NULL" : Integer(value);
+    private static string Nullable(OptimizerCorpusGenerator random, int nullPercent, long value) => random.Chance(nullPercent) ? "NULL" : Integer(value);
 
     /// <summary>Formats an invariant integer literal.</summary>
     /// <param name="value">Value.</param>
     /// <returns>Literal text.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static string Integer(long value) => value.ToString(CultureInfo.InvariantCulture);
-
-    /// <summary>Deterministic xorshift generator, so every seed reproduces the same corpus on every runtime.</summary>
-    /// <param name="seed">Corpus seed.</param>
-    private sealed class Generator(int seed)
-    {
-        /// <summary>Percent scale for generated probabilities.</summary>
-        private const int Percent = 100;
-
-        /// <summary>First xorshift shift.</summary>
-        private const int First = 13;
-
-        /// <summary>Second xorshift shift.</summary>
-        private const int Second = 7;
-
-        /// <summary>Third xorshift shift.</summary>
-        private const int Third = 17;
-
-        /// <summary>Odd multiplier spreading small seeds across the state space.</summary>
-        private const ulong Spread = 0x9E3779B97F4A7C15UL;
-
-        /// <summary>Current nonzero state.</summary>
-        private ulong _state = ((ulong)seed * Spread) | 1UL;
-
-        /// <summary>Returns a value in [0, bound).</summary>
-        /// <param name="bound">Exclusive upper bound.</param>
-        /// <returns>Next value.</returns>
-        internal int Next(int bound)
-        {
-            _state ^= _state << First;
-            _state ^= _state >> Second;
-            _state ^= _state << Third;
-            return (int)(_state % (ulong)bound);
-        }
-
-        /// <summary>Picks one item.</summary>
-        /// <typeparam name="T">Item type.</typeparam>
-        /// <param name="items">Choices.</param>
-        /// <returns>Chosen item.</returns>
-        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        internal T Pick<T>(T[] items) => items[Next(items.Length)];
-
-        /// <summary>Returns true with the given probability.</summary>
-        /// <param name="percent">Probability in percent.</param>
-        /// <returns>Outcome.</returns>
-        internal bool Chance(int percent) => Next(Percent) < percent;
-    }
 }

@@ -13,7 +13,7 @@ public sealed class ApplicationTableCancellationTests
     private const string Query = "SELECT id FROM app_waiting()";
 
     /// <summary>The bounded diagnostic timeout for deterministic gates.</summary>
-    private static readonly TimeSpan GateTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan GateTimeout = TestHangGuard.Duration;
 
     /// <summary>Cancels a pending asynchronous source read through statement or consumer tokens.</summary>
     /// <param name="consumerCancellation">Whether cancellation comes from the enumerator token.</param>

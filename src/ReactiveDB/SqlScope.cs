@@ -340,7 +340,7 @@ internal sealed class SqlScope(
             var close = SqlNesting.Close(text, open + 1);
             var body = text[(open + 1)..close];
             var correlation = Capture(expression, join, parameters, cancellationToken);
-            var result = Build(body, new(tables, StringComparer.OrdinalIgnoreCase), depth + 1, correlation);
+            var result = Nested(expression is null ? SqlExplainScope.Input : SqlExplainScope.Subquery, body, new(tables, StringComparer.OrdinalIgnoreCase), depth + 1, correlation);
             if (expression is not null)
             {
                 queries ??= new();
@@ -352,6 +352,19 @@ internal sealed class SqlScope(
         }
 
         return BindOuter(text, tables, queries);
+    }
+
+    /// <summary>Builds a nested query as its own plan operator.</summary>
+    /// <param name="role">Relationship to the enclosing operator.</param>
+    /// <param name="text">Query text.</param>
+    /// <param name="tables">Visible relations.</param>
+    /// <param name="depth">Nesting depth.</param>
+    /// <param name="parameters">Optional bindings from the enclosing query.</param>
+    /// <returns>Bound query.</returns>
+    private SqlResult Nested(string role, string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters = null)
+    {
+        using var plan = SqlExplain.Enter(role);
+        return Build(text, tables, depth, parameters);
     }
 
     /// <summary>Completes dynamic schemas before binding projections and joins.</summary>
@@ -399,6 +412,7 @@ internal sealed class SqlScope(
         var suffix = text[(close + 1)..];
         var position = suffix.AsSpan().TrimStart().StartsWith("WITH", StringComparison.OrdinalIgnoreCase) ? SqlLateralSources.Ordinality.Match(suffix) : Match.Empty;
         var remaining = SqlNesting.SkipAlias(suffix[position.Length..], out var columns, out var alias);
+        SqlExplain.Define(name);
         tables.Add(name, position.Success ? SqlSourceOrdinality.Append(result, cancellationToken, columns) : Rename(result, columns));
         if (correlation?.Required == true)
         {
@@ -477,6 +491,7 @@ internal sealed class SqlScope(
                 continue;
             }
 
+            using var plan = SqlExplain.Enter(SqlExplainScope.Definition);
             var recursion = Mutual(group, new(tables, StringComparer.OrdinalIgnoreCase), depth);
             var replay = group.Exists(item => SqlCteSafety.RequiresMaterialization(item.Body, bindings))
                 ? Share(recursion.Share)
@@ -518,7 +533,7 @@ internal sealed class SqlScope(
 
             var (anchor, step, retain) = SqlCte.Split(item.Body, before);
             var labels = item.Header[Labels].Value;
-            var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Build(anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth), labels);
+            var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Nested(SqlExplainScope.Input, anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth), labels);
             steps[i] = step;
             var keys = item.Header["keys"];
             var initial = new SqlSetPlan(seed, seed, seed.Names, false, cancellationToken);
@@ -545,7 +560,7 @@ internal sealed class SqlScope(
                 }
             }
 
-            return Array.ConvertAll(steps, step => Build(step, new(scope, StringComparer.OrdinalIgnoreCase), depth));
+            return Array.ConvertAll(steps, step => Nested(SqlExplainScope.Step, step, new(scope, StringComparer.OrdinalIgnoreCase), depth));
         }
     }
 
@@ -559,6 +574,7 @@ internal sealed class SqlScope(
     /// <exception cref="FormatException">Keyed input without a recursive step.</exception>
     private SqlResult Definition(GroupCollection header, string text, bool enabled, Dictionary<string, SqlResult> tables, int depth)
     {
+        using var plan = SqlExplain.Enter(SqlExplainScope.Definition);
         var name = header["name"].Value;
         var recursive = enabled && SqlNesting.Reads(text, name);
         var keyed = header["keys"].Success;
@@ -618,7 +634,7 @@ internal sealed class SqlScope(
         var name = header["name"].Value;
         var (anchor, step, all) = SqlCte.Split(text, SqlNesting.FirstRead(text, name));
         var labels = header[Labels].Value;
-        var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Build(anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth), labels);
+        var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Nested(SqlExplainScope.Input, anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth), labels);
         var keys = header["keys"];
         return keys.Success
             ? SqlKeyedRecursion.Bind(seed, keys.Value, all, step.Contains("recurring.", StringComparison.OrdinalIgnoreCase), BindStep, cancellationToken)
@@ -632,7 +648,7 @@ internal sealed class SqlScope(
                 scope[$"recurring.{name}"] = accumulated;
             }
 
-            return Build(step, scope, depth);
+            return Nested(SqlExplainScope.Step, step, scope, depth);
         }
     }
 
@@ -677,7 +693,11 @@ internal sealed class SqlScope(
             return CatalogQuery.BindJoin(statement, left, right, cancellationToken, queries);
         }
 
-        if (!tables.TryGetValue(name, out var relation))
+        if (tables.TryGetValue(name, out var relation))
+        {
+            SqlExplain.Read(name);
+        }
+        else
         {
             if (queries is null)
             {
@@ -690,7 +710,16 @@ internal sealed class SqlScope(
 
         return SqlVirtualColumns.Select(relation, statement, queries, cancellationToken);
 
-        SqlResult Resolve(string table) => tables.TryGetValue(table, out var local) ? local : Physical(SqlGrammar.Parse($"SELECT * FROM {table}"));
+        SqlResult Resolve(string table)
+        {
+            if (!tables.TryGetValue(table, out var local))
+            {
+                return Physical(SqlGrammar.Parse($"SELECT * FROM {table}"));
+            }
+
+            SqlExplain.Read(table);
+            return local;
+        }
     }
 
     /// <summary>Captures a physical leaf once during initial binding.</summary>
@@ -699,7 +728,11 @@ internal sealed class SqlScope(
     private SqlResult Physical(Match statement)
     {
         ref var input = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(_inputs, statement.Value, out var exists);
-        if (!exists)
+        if (exists)
+        {
+            SqlExplain.Reuse();
+        }
+        else
         {
             input = bind(statement);
         }

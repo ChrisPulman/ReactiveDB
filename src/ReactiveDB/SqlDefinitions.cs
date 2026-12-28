@@ -18,6 +18,9 @@ internal sealed record SqlDefinitions(ImmutableHashSet<string> Schemas, Immutabl
     /// <summary>Catalog key prefix of a stored macro entry.</summary>
     internal const string MacroEntry = "\0macro";
 
+    /// <summary>Catalog key of the complete persistent security catalog.</summary>
+    internal const string SecurityEntry = "\0security";
+
     /// <summary>Catalog key prefix of a stored named type.</summary>
     internal const string TypeEntry = "\0type";
 
@@ -29,6 +32,9 @@ internal sealed record SqlDefinitions(ImmutableHashSet<string> Schemas, Immutabl
     /// <summary>Gets the persistent named types.</summary>
     internal ImmutableDictionary<string, SqlNamedType> Types { get; init; } = ImmutableDictionary.Create<string, SqlNamedType>(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Gets the persistent role, membership and privilege catalog.</summary>
+    internal SqlSecurityCatalog Security { get; init; } = SqlSecurityCatalog.Empty;
+
     /// <summary>Gets database-local macros that shadow persisted definitions and never enter a journal or checkpoint.</summary>
     internal ImmutableDictionary<string, SqlMacro> TemporaryMacros { get; init; } = ImmutableDictionary.Create<string, SqlMacro>(StringComparer.OrdinalIgnoreCase);
 
@@ -36,7 +42,7 @@ internal sealed record SqlDefinitions(ImmutableHashSet<string> Schemas, Immutabl
     internal bool HasTemporary { get; init; }
 
     /// <summary>Gets a value indicating whether the catalog has no user schema or macro, so it can be stored in the oldest payload versions.</summary>
-    internal bool IsEmpty => Schemas.IsEmpty && Macros.IsEmpty && Types.IsEmpty;
+    internal bool IsEmpty => Schemas.IsEmpty && Macros.IsEmpty && Types.IsEmpty && Security.IsEmpty;
 
     /// <summary>Writes schema and macro changes as reserved catalog entries.</summary>
     /// <param name="writer">Checkpoint or journal writer.</param>
@@ -74,6 +80,16 @@ internal sealed record SqlDefinitions(ImmutableHashSet<string> Schemas, Immutabl
         }
 
         WriteMacros(writer, before, after);
+        if (ReferenceEquals(before.Security, after.Security) || (before.Security.IsEmpty && after.Security.IsEmpty))
+        {
+            return;
+        }
+
+        writer.WriteStartArray();
+        writer.WriteStringValue(SecurityEntry);
+        writer.WriteStringValue("security");
+        after.Security.Write(writer);
+        writer.WriteEndArray();
     }
 
     /// <summary>Tests whether a stored entry is a reserved schema or macro entry, whose key starts with NUL.</summary>
@@ -98,6 +114,7 @@ internal sealed record SqlDefinitions(ImmutableHashSet<string> Schemas, Immutabl
         var removed = entry.GetArrayLength() == removal;
         return kind switch
         {
+            SecurityEntry => this with { Security = SqlSecurityCatalog.Read(entry[2]) },
             SchemaEntry => this with { Schemas = removed ? Schemas.Remove(name) : Schemas.Add(name) },
             MacroEntry => ReadMacro(name, removed ? null : RecoveryContent.Text(entry[2])),
             TypeEntry => removed ? this with { Types = Types.Remove(name) } : ReadType(name, entry),

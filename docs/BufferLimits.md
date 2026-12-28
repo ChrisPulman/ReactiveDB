@@ -87,6 +87,8 @@ The spill codec supports common scalar SQL values, enum values of a type in the 
 
 ## Temporary storage for joins
 
+An `ORDER BY` or supported `GROUP BY` above a join uses the same query account. Sort runs use the space left by concurrent operators. Spill frames preserve both input rows, including missing sides of outer joins and the column bindings from earlier joins. The complete pair and its keys must fit the receiving operator's row limit.
+
 With a finite `query_memory_bytes`, a join keeps its right input in memory for up to an eighth of the budget. A larger input moves to packed spill blocks. This covers INNER, LEFT, RIGHT, FULL, SEMI and ANTI joins, with equality keys or any other condition. Pairs keep the order of the row engine, including unmatched rows. INNER and LEFT joins `ON` one INTEGER or BIGINT key use a separate [partitioned batch path](vectorized-execution.md) when the right input has only integer columns.
 
 Equality keys that spill are sorted by hash, and each left row reads only the blocks that can hold its key. `USING` and `NATURAL` joins on several columns use this form. Other conditions, including `ON a.x = b.x AND a.y = b.y`, read the whole right input for each left row, so they can be slow once that input spills. SEMI and ANTI joins on equality keys store distinct keys only, and `buffer_max_rows` counts those keys.
@@ -104,3 +106,11 @@ Unfiltered `COUNT(value)`, `SUM`, `AVG`, scalar `MIN`, and scalar `MAX` over dec
 A finite limit raises a `query_memory_bytes` error for multiple window specifications, hidden final sort keys, output `DISTINCT`, volatile expressions, and sources without a supported spill representation. Unsupported calls include `FILL`, functions with aggregate-local or function-local ordering, `DISTINCT` reductions, and window reductions other than `COUNT`, `SUM`, `AVG`, scalar `MIN` and scalar `MAX`. This includes collection, string, JSON and VARIANT aggregates, ranked or associated extrema, approximate aggregates, distribution statistics, frequency tables and bitwise reductions.
 
 Each complete partition must fit its byte allowance, including its keys, inputs, output slots and frame workspace. When grouping precedes windows, the completed groups also occupy charged memory. Nonempty window results use packed temporary storage and can exhaust `query_spill_bytes`. `EXPLAIN` reports `window_execution` as `row`, `integer-batch-spill`, `partition-spill` or `memory-limit-error`.
+
+## Avro input limits
+
+Avro readers accept at most 64 MiB per encoded block, decompressed block, byte sequence, UTF-8 string or schema. A block contains at most 1,000,000 records. Arrays, maps, metadata and schema field or union lists each accept at most 1,000,000 entries, and nesting is limited to 64 levels. Deflate, Snappy and Zstandard decoding enforce the decompressed block limit. Zstandard also limits its decoder window to 64 MiB.
+
+Decoded containers share a cumulative materialization allowance per block equal to the smaller of 64 MiB and the larger of 8 KiB or 1,024 times the actual decoded byte count. Records and map entries charge a conservative 128 bytes per record or entry, record fields charge 128 bytes each, and arrays charge 24 bytes per entry for builder and final array storage. Nested byte-delimited collections and reader default expansion share their enclosing allowance. These estimates bound container amplification, including arrays of records that consume no wire bytes. Total process memory can be higher.
+
+The reader checks available decoded bytes before allocating fixed, string or byte values. Container payloads are read incrementally in chunks of at most 8 KiB, so truncated nonseekable inputs cannot allocate the declared payload size. Invalid counts, impossible length prefixes and exhausted materialization allowances raise `InvalidDataException`. Truncated fixed-width scalars and framing can still raise `EndOfStreamException`. A streaming reader can yield earlier records before a later record exhausts its block allowance.

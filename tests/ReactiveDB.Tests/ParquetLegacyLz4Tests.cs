@@ -51,9 +51,8 @@ public sealed class ParquetLegacyLz4Tests
 
         var page = stream.ToArray();
         _ = ParquetLegacyLz4.Decompress(page, ChunkCount);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var decoded = ParquetLegacyLz4.Decompress(page, ChunkCount);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        byte[] decoded = [];
+        var allocated = AllocationSamples.Measure(() => decoded = ParquetLegacyLz4.Decompress(page, ChunkCount));
         var expected = new byte[ChunkCount];
         expected.AsSpan().Fill(0x61);
         await Assert.That(decoded).IsEquivalentTo(expected);

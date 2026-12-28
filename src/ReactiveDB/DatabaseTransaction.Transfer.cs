@@ -72,6 +72,7 @@ public sealed partial class DatabaseTransaction
         }
 
         var groups = SqlTransfer.Parse(sql);
+        AuthorizeTransfer(groups);
         var columns = groups["columns"].Success ? groups["columns"].Value.Split(',', StringSplitOptions.TrimEntries) : null;
         if (RemoteFiles is { } remote && groups[DirectionGroup].Success)
         {
@@ -84,6 +85,52 @@ public sealed partial class DatabaseTransaction
 
         var files = Files ?? throw SqlInterchangeRejection.Statement(sql);
         return await TransferLocalAsync(groups, columns, files, token).ConfigureAwait(false);
+    }
+
+    /// <summary>Checks capabilities for COPY, the only transfer available to restricted sessions.</summary>
+    /// <param name="groups">Parsed transfer statement.</param>
+    private void AuthorizeTransfer(GroupCollection groups)
+    {
+        if (SqlPermissionContext.Current is not { } permissions)
+        {
+            return;
+        }
+
+        foreach (var destination in SqlTransfer.PathsOf(groups))
+        {
+            if (destination.Contains('*') || destination.Contains('?'))
+            {
+                throw SqlSecurityCatalog.Denied();
+            }
+
+            permissions.Require(SqlSecurityObjectKind.Destination, destination, SqlPrivilege.Use);
+        }
+
+        if (!groups[DirectionGroup].ValueSpan.Equals("FROM", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var name = groups[TableGroup].Value;
+        var target = Resolve(name);
+        permissions.Relation(name, target, SqlPrivilege.Insert);
+        AuthorizeStoredExpressions(target, SqlPrivilege.Insert, permissions);
+        if (Related(name))
+        {
+            throw SqlSecurityCatalog.Denied();
+        }
+    }
+
+    /// <summary>Requires an empty destination for an import that includes authorization.</summary>
+    /// <param name="plan">Validated export manifest.</param>
+    /// <exception cref="InvalidOperationException">Authorization metadata would overlap existing catalog objects.</exception>
+    private void ValidateSecurityImport(SqlExportPlan plan)
+    {
+        if (!plan.Security.IsEmpty && (!_definitions.Security.IsEmpty || !_originals.IsEmpty || _writes.Count != 0
+            || !_definitions.IsEmpty || !Sequences.IsEmpty))
+        {
+            throw new InvalidOperationException("Importing a security catalog requires an empty database.");
+        }
     }
 
     /// <summary>Runs a transfer over the granted local directory.</summary>
@@ -161,7 +208,8 @@ public sealed partial class DatabaseTransaction
         }
 
         var files = Files ?? throw new UnauthorizedAccessException("Remote COPY TO requires a local file transfer root for staging.");
-        return await SqlTransferFiles.WriteRemoteAsync(Written(BindSql(CopyQuery(groups, columns), token), token), files, remote, location, options, token).ConfigureAwait(false);
+        var source = Written(BindSql(CopyQuery(groups, columns), token), token);
+        return await SqlTransferFiles.WriteRemoteAsync(source, files, remote, location, options, Basis.RandomState.ProtectTemporary, token).ConfigureAwait(false);
     }
 
     /// <summary>Loads all sources through the INSERT path so defaults, constraints and statement atomicity apply.</summary>
@@ -240,6 +288,8 @@ public sealed partial class DatabaseTransaction
     private async ValueTask<long> ImportAsync(string directory, CancellationToken token)
     {
         var plan = SqlExportPlan.Read(Path.Combine(directory, SqlExportPlan.ManifestName));
+        ValidateSecurityImport(plan);
+
         var extension = SqlTransferOptions.Extension(plan.Format);
         var files = new string[plan.Tables.Count];
         for (var index = 0; index < files.Length; index++)
@@ -266,6 +316,11 @@ public sealed partial class DatabaseTransaction
         foreach (var (name, current) in plan.Sequences)
         {
             _sequences = Sequences.SetItem(name, Sequences[name] with { Current = current });
+        }
+
+        if (!plan.Security.IsEmpty)
+        {
+            _definitions = _definitions with { Security = plan.Security };
         }
 
         return total;

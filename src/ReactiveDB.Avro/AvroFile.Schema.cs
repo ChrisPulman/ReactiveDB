@@ -226,7 +226,7 @@ public static partial class AvroFile
                 throw new InvalidDataException("Avro fields must be an array.");
             }
 
-            var result = new (string, Node)[fields.GetArrayLength()];
+            var result = new (string, Node)[(int)Count(fields.GetArrayLength())];
             var names = new HashSet<string>(StringComparer.Ordinal);
             var index = 0;
             foreach (var field in fields.EnumerateArray())

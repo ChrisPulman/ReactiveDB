@@ -27,15 +27,38 @@ public static class DatabaseRestore
     public static ValueTask RestoreAsync(Stream source, string destination, DatabaseSchema schema, CancellationToken cancellationToken) =>
         RestoreAsync(source, destination, schema, StorageBarrier.Platform, cancellationToken);
 
+    /// <summary>Validates and atomically publishes a caller-owned encrypted backup stream.</summary>
+    /// <param name="source">Readable encrypted backup; ownership remains with the caller.</param>
+    /// <param name="destination">New checkpoint path; extensionless paths receive .dbrx.</param>
+    /// <param name="schema">Registrations required to recover the checkpoint.</param>
+    /// <param name="keyProvider">Source of the wrapping key named in the backup.</param>
+    /// <param name="cancellationToken">Cancels transfer and validation before publication.</param>
+    /// <returns>Completion of validated, durable publication.</returns>
+    /// <exception cref="DatabaseKeyException">The backup is not encrypted, or its key is missing or incorrect.</exception>
+    /// <exception cref="IOException">The destination or its journal already exists, its lease is unavailable, or a barrier failed.</exception>
+    /// <remarks>The restored file keeps the encrypted bytes of the backup. Rotate its keys after opening it if needed.</remarks>
+    public static ValueTask RestoreAsync(Stream source, string destination, DatabaseSchema schema, IDatabaseKeyProvider keyProvider, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(keyProvider);
+        return RestoreAsync(source, destination, schema, StorageBarrier.Platform, cancellationToken, keyProvider);
+    }
+
     /// <summary>Validates and durably publishes a caller-owned backup stream through a supplied stable-storage barrier.</summary>
     /// <param name="source">Readable standalone backup; ownership remains with the caller.</param>
     /// <param name="destination">New checkpoint path; extensionless paths receive .dbrx.</param>
     /// <param name="schema">Registrations required to recover the checkpoint.</param>
     /// <param name="barrier">Stable-storage barrier for the staged file and its directory.</param>
     /// <param name="cancellationToken">Cancels transfer and validation before publication.</param>
+    /// <param name="keyProvider">Host key source, or null for plaintext.</param>
     /// <returns>Completion of validated, durable publication.</returns>
     /// <exception cref="IOException">The destination or its journal already exists, its lease is unavailable, or a barrier failed.</exception>
-    internal static async ValueTask RestoreAsync(Stream source, string destination, DatabaseSchema schema, StorageBarrier barrier, CancellationToken cancellationToken)
+    internal static async ValueTask RestoreAsync(
+        Stream source,
+        string destination,
+        DatabaseSchema schema,
+        StorageBarrier barrier,
+        CancellationToken cancellationToken,
+        IDatabaseKeyProvider? keyProvider = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentException.ThrowIfNullOrWhiteSpace(destination);
@@ -67,7 +90,7 @@ public static class DatabaseRestore
                 await output.FlushAsync(cancellationToken).ConfigureAwait(false);
             }
 
-            using var document = await JournalFiles.ReadAsync(temporary, cancellationToken).ConfigureAwait(false);
+            using var document = await DatabaseProtection.VerifyAsync(temporary, keyProvider, cancellationToken).ConfigureAwait(false);
             var checkpoint = schema.Read(document.RootElement, cancellationToken);
             _ = await SqlRelations.RestoreAsync(checkpoint, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();

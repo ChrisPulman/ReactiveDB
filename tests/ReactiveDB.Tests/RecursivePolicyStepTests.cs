@@ -12,7 +12,7 @@ public sealed class RecursivePolicyStepTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("UNION")]
     [Arguments("UNION ALL")]
     public async Task StepCollationPromotesSeedOutput(string operation, CancellationToken cancellationToken)
@@ -30,7 +30,7 @@ public sealed class RecursivePolicyStepTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("UNION")]
     [Arguments("UNION ALL")]
     public async Task StepCollationPropagatesAcrossOutputPositions(string operation, CancellationToken cancellationToken)

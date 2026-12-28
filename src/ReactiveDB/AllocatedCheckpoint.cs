@@ -93,7 +93,7 @@ internal sealed class AllocatedCheckpoint
     }
 
     /// <summary>Writes an initial checkpoint or publishes a new generation in the open file.</summary>
-    /// <param name="stream">Exclusive write-through stream.</param>
+    /// <param name="stream">Exclusive write-through file, or a memory image without a write seam.</param>
     /// <param name="payload">Serialized checkpoint payload.</param>
     /// <param name="publication">Identity, sequence and destination slot.</param>
     /// <param name="previous">Validated prior allocation view.</param>
@@ -102,7 +102,7 @@ internal sealed class AllocatedCheckpoint
     /// <param name="publishing">Optional callback after the data barrier, immediately before the superblock write starts.</param>
     /// <returns>Completion of the two-barrier publication.</returns>
     internal static async ValueTask PublishAsync(
-        FileStream stream,
+        Stream stream,
         ReadOnlyMemory<byte> payload,
         Publication publication,
         AllocatedCheckpoint? previous,
@@ -142,9 +142,9 @@ internal sealed class AllocatedCheckpoint
     }
 
     /// <summary>Flushes file contents and file length to stable storage.</summary>
-    /// <param name="stream">Checkpoint file.</param>
+    /// <param name="stream">Checkpoint file. A memory image needs no flush.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void FlushToDisk(FileStream stream) => stream.Flush(flushToDisk: true);
+    private static void FlushToDisk(Stream stream) => (stream as FileStream)?.Flush(flushToDisk: true);
 
     /// <summary>Reuses unchanged records and writes the remainder.</summary>
     /// <param name="payload">Checkpoint image.</param>
@@ -451,7 +451,7 @@ internal sealed class AllocatedCheckpoint
     /// <param name="stream">Exclusive output.</param>
     /// <param name="generation">New allocation incarnation.</param>
     /// <param name="write">Optional physical write seam.</param>
-    private sealed class PageWriter(FileStream stream, ulong generation, Func<FileStream, ReadOnlyMemory<byte>, CancellationToken, ValueTask>? write)
+    private sealed class PageWriter(Stream stream, ulong generation, Func<FileStream, ReadOnlyMemory<byte>, CancellationToken, ValueTask>? write)
     {
         /// <summary>Reusable page buffer.</summary>
         private readonly byte[] _page = new byte[PageSize];
@@ -483,7 +483,7 @@ internal sealed class AllocatedCheckpoint
         internal ValueTask WriteAsync(ulong id, ReadOnlyMemory<byte> page, CancellationToken token)
         {
             stream.Position = checked((long)id * PageSize);
-            return write is null ? stream.WriteAsync(page, token) : write(stream, page, token);
+            return write is null ? stream.WriteAsync(page, token) : write((FileStream)stream, page, token);
         }
     }
 

@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Immutable;
+
 namespace ReactiveDB;
 
 /// <summary>Declares explicitly granted read-only live tables without discovering providers or credentials.</summary>
@@ -28,8 +30,15 @@ public sealed class SqlLiveDatabase
         }
 
         Tables = copy;
+        Metadata = copy.ToImmutableDictionary(
+            static table => SqlQuotedNames.Encode(table.Key),
+            static ITableState (table) => SqlApplicationTableSource.Describe(table.Value),
+            StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>Gets the immutable granted table registry.</summary>
     internal Dictionary<string, ApplicationTableFunction> Tables { get; }
+
+    /// <summary>Gets read-only definitions without rows, for schema discovery only.</summary>
+    internal ImmutableDictionary<string, ITableState> Metadata { get; }
 }

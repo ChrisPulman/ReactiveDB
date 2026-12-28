@@ -15,7 +15,7 @@ public sealed class DatabaseLinkSyncTests
     [Test]
     public async Task RestoresChangesAfterDisconnect()
     {
-        const int seconds = 30;
+        const int seconds = TestHangGuard.Seconds;
         const string operation = "factory.changes";
         const string key = "shift";
         var folder = Directory.CreateTempSubdirectory();
@@ -69,7 +69,7 @@ public sealed class DatabaseLinkSyncTests
     {
         const int belowLimit = 1023;
         const int atLimit = 1024;
-        const int seconds = 30;
+        const int seconds = TestHangGuard.Seconds;
         const string operation = "history.changes";
         var folder = Directory.CreateTempSubdirectory();
         var sourcePath = Path.Combine(folder.FullName, "history-source.dbrx");

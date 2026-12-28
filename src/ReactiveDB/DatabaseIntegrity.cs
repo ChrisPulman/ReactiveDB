@@ -12,7 +12,30 @@ public static class DatabaseIntegrity
     /// <param name="schema">Registered recovery codecs.</param>
     /// <param name="token">Cancels verification.</param>
     /// <returns>The verified immutable snapshot, including its recovered version.</returns>
-    public static async ValueTask<DatabaseSnapshot> CheckAsync(string path, DatabaseSchema schema, CancellationToken token)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public static ValueTask<DatabaseSnapshot> CheckAsync(string path, DatabaseSchema schema, CancellationToken token) => CheckCoreAsync(path, schema, null, token);
+
+    /// <summary>Authenticates an encrypted checkpoint and its journal, replays the journal, and restores relation indexes.</summary>
+    /// <param name="path">Existing checkpoint path.</param>
+    /// <param name="schema">Registered recovery codecs.</param>
+    /// <param name="keyProvider">Source of the wrapping key named in the checkpoint.</param>
+    /// <param name="token">Cancels verification.</param>
+    /// <returns>The verified immutable snapshot, including its recovered version.</returns>
+    /// <exception cref="DatabaseKeyException">The database is not encrypted, or its key is missing or incorrect.</exception>
+    /// <exception cref="InvalidDataException">A file is damaged or modified.</exception>
+    public static ValueTask<DatabaseSnapshot> CheckAsync(string path, DatabaseSchema schema, IDatabaseKeyProvider keyProvider, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(keyProvider);
+        return CheckCoreAsync(path, schema, keyProvider, token);
+    }
+
+    /// <summary>Verifies a plaintext or encrypted database.</summary>
+    /// <param name="path">Existing checkpoint path.</param>
+    /// <param name="schema">Registered recovery codecs.</param>
+    /// <param name="keyProvider">Host key source, or null for plaintext.</param>
+    /// <param name="token">Cancels verification.</param>
+    /// <returns>The verified snapshot.</returns>
+    private static async ValueTask<DatabaseSnapshot> CheckCoreAsync(string path, DatabaseSchema schema, IDatabaseKeyProvider? keyProvider, CancellationToken token)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(schema);
@@ -24,11 +47,28 @@ public static class DatabaseIntegrity
         }
 
         using var lease = File.OpenHandle($"{fullPath}.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-        using var document = await JournalFiles.ReadAsync(fullPath, token).ConfigureAwait(false);
+        DatabaseProtection? protection = null;
+        System.Text.Json.JsonDocument document;
+        if (keyProvider is null)
+        {
+            document = await JournalFiles.ReadAsync(fullPath, token).ConfigureAwait(false);
+        }
+        else
+        {
+            (document, protection) = await DatabaseProtection.ReadAsync(fullPath, keyProvider, token).ConfigureAwait(false);
+        }
+
+        using var ownedDocument = document;
+        using var ownedProtection = protection;
         var checkpoint = schema.Read(document.RootElement, token);
-        var recovered = await JournalFiles.RecoverAsync(fullPath, schema, checkpoint, token).ConfigureAwait(false);
+        var recovered = await JournalFiles.RecoverAsync(fullPath, schema, checkpoint, protection, token).ConfigureAwait(false);
         var restored = await SqlRelations.RestoreAsync(recovered, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
+        if (protection is not null)
+        {
+            restored.RandomState.MarkEncrypted();
+        }
+
         return restored;
     }
 }

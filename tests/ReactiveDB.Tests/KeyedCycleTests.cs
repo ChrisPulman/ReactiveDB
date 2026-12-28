@@ -23,7 +23,7 @@ public sealed class KeyedCycleTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task TwoKeyedMembers(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(id, v) USING KEY (id) AS (SELECT 1, 0 UNION ALL SELECT id, v + 1 FROM b WHERE v < 3), "
@@ -36,7 +36,7 @@ public sealed class KeyedCycleTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task MixedKeyedAndUnkeyed(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(id, v) USING KEY (id) AS (SELECT 1, 0 UNION ALL SELECT id, v + 1 FROM b WHERE v < 3), "
@@ -49,7 +49,7 @@ public sealed class KeyedCycleTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task UnionForwardsOnlyChanges(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(id, v) USING KEY (id) AS (SELECT 1, 0 UNION SELECT id, v FROM b), "
@@ -61,7 +61,7 @@ public sealed class KeyedCycleTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task UnionAllForwardsRawRows(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(id, v) USING KEY (id) AS (SELECT 1, 0 UNION ALL SELECT id, v + 1 FROM b WHERE v < 2), "
@@ -73,7 +73,7 @@ public sealed class KeyedCycleTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task RecurringReadsPreviousSnapshot(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(id, v) USING KEY (id) AS (SELECT 1, 0 UNION ALL "
@@ -88,7 +88,7 @@ public sealed class KeyedCycleTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task MinimumConverges(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(id, v) USING KEY (id, MIN(v)) AS (SELECT 1, 3 UNION SELECT id, v FROM b), "
@@ -100,7 +100,7 @@ public sealed class KeyedCycleTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task MixedHistory(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(id, v) USING KEY (id) AS (SELECT 1, 0 UNION SELECT id, v FROM b), "
@@ -112,7 +112,7 @@ public sealed class KeyedCycleTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task NotMaterialized(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(id, v) USING KEY (id) AS NOT MATERIALIZED (SELECT 1, 0 UNION ALL SELECT id, v + 1 FROM b WHERE v < 3), "

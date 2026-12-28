@@ -48,7 +48,8 @@ internal static unsafe partial class NativeMethods
     /// <returns>The handle, or INVALID_HANDLE_VALUE (-1), and the captured Win32 error.</returns>
     internal static (nint Handle, int Error) OpenWindows(string path)
     {
-        fixed (char* pointer = &path.GetPinnableReference())
+        var nativePath = WindowsNativePath.FromFullPath(Path.GetFullPath(path));
+        fixed (char* pointer = &nativePath.GetPinnableReference())
         {
             return (CreateFile(pointer, GenericWrite, ShareAll, 0, OpenExisting, BackupSemantics, 0), Marshal.GetLastSystemError());
         }

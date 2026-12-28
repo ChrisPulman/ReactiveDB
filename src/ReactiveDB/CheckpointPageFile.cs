@@ -302,11 +302,17 @@ internal static class CheckpointPageFile
     /// <param name="count">Physical page count.</param>
     /// <returns>Whether the slot holds a checksum-valid supported superblock; torn or empty slots return false.</returns>
     /// <exception cref="InvalidDataException">A checksum-valid superblock is unsupported or inconsistent.</exception>
+    /// <exception cref="DatabaseKeyException">The file is an encrypted checkpoint.</exception>
     internal static bool IsSuperblock(byte[] page, ulong count)
     {
         if (!IsFormat3(page.AsSpan(0, MajorOffset)) || !HasDigest(page, SuperblockDigestOffset))
         {
             return false;
+        }
+
+        if (ProtectedHead.IsProtected(page))
+        {
+            throw DatabaseKeyException.Required();
         }
 
         if (!IsSupported(page))

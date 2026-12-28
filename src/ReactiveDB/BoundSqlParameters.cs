@@ -140,7 +140,7 @@ public sealed class BoundSqlParameters
     /// <param name="query">Catalog query delegate.</param>
     /// <param name="cancellationToken">Enumeration cancellation.</param>
     /// <returns>Result stream.</returns>
-    private async IAsyncEnumerable<Row> QueryCore(Func<string, CancellationToken, IAsyncEnumerable<Row>> query, [EnumeratorCancellation] CancellationToken cancellationToken)
+    internal async IAsyncEnumerable<Row> QueryCore(Func<string, CancellationToken, IAsyncEnumerable<Row>> query, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         IAsyncEnumerator<Row> enumerator;
         var previous = Current.Value;

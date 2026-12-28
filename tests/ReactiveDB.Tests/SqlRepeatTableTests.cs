@@ -64,7 +64,7 @@ public sealed class SqlRepeatTableTests
     [Test]
     public async Task HugeCountLimit()
     {
-        const int seconds = 10;
+        const int seconds = TestHangGuard.Seconds;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         await GroupingAssertions.CheckAsync("SELECT r.v, r.p FROM repeat('x', 9223372036854775807) WITH ORDINALITY r(v,p) LIMIT 2", [["x", 1L], ["x", Second]], timeout.Token);
     }

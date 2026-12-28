@@ -29,7 +29,7 @@ public sealed class ArrowExportCancellationTests
     [Arguments(false)]
     public async Task CancelWhileRetained(bool cancelEnumerator)
     {
-        const int timeoutSeconds = 10;
+        const int timeoutSeconds = TestHangGuard.Seconds;
         using var pool = new ArrowCountingPool();
         using var request = new CancellationTokenSource();
         using var enumeration = new CancellationTokenSource();

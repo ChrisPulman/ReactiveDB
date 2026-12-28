@@ -22,7 +22,7 @@ public sealed class ServerConcurrencyTests
     private const int SecondReading = 22;
 
     /// <summary>Upper bound for the transaction gates and cleanup.</summary>
-    private const int TimeoutSeconds = 30;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Identifier parameter name.</summary>
     private const string IdParameter = "@id";

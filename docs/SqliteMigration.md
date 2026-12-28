@@ -168,7 +168,7 @@ if (snapshot.Rows.TryGetValue(wantedReadingId, out var reading))
     Console.WriteLine(reading.Device);
 }
 
-public sealed record Reading(long Id, string Device, double? Value, long RecordedTicks);
+internal sealed record Reading(long Id, string Device, double? Value, long RecordedTicks);
 ```
 
 `supportedSourceDefinition` is the exact CREATE TABLE text from the application's

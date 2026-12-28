@@ -16,7 +16,7 @@ public sealed class ArrowExportBackpressureTests
         const int budget = 4096;
         var batch = new ArrowManagedBatch([new("id", false, sizeof(int), true, false)], [[0, 1]], 0, rows);
         using var pool = new ArrowCountingPool();
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        using var deadline = new CancellationTokenSource(TestHangGuard.Duration);
         await using var batches = ArrowIpc.ExportBatchesAsync(batch, 1, budget, pool, deadline.Token).GetAsyncEnumerator();
         await Assert.That(await batches.MoveNextAsync()).IsTrue();
         var first = batches.Current;

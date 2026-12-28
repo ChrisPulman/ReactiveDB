@@ -18,7 +18,7 @@ public sealed class RecursiveLimitKeyedTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task IterationsAtLimit(CancellationToken token)
     {
         var database = new Database();
@@ -32,7 +32,7 @@ public sealed class RecursiveLimitKeyedTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task IterationsOverLimit(CancellationToken token)
     {
         var database = new Database();
@@ -46,7 +46,7 @@ public sealed class RecursiveLimitKeyedTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task CandidatesAtRowLimit(CancellationToken token)
     {
         var database = new Database();
@@ -60,7 +60,7 @@ public sealed class RecursiveLimitKeyedTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task CandidatesOverRowLimit(CancellationToken token)
     {
         var database = new Database();

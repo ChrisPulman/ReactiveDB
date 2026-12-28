@@ -13,7 +13,7 @@ public sealed class IntegerStatisticsCancellationTests
     private const string WaitMode = "wait";
 
     /// <summary>The diagnostic bound for deterministic source gates.</summary>
-    private static readonly TimeSpan GateTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan GateTimeout = TestHangGuard.Duration;
 
     /// <summary>All asynchronous entry points observe pending-read and producer-triggered cancellation.</summary>
     /// <param name="api">Public asynchronous overload.</param>

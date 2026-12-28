@@ -75,32 +75,11 @@ internal sealed partial class SqlSession
         return prepared.Template.BindPrepared(values, prepared.Types);
     }
 
-    /// <summary>Binds named arguments by exact spelling.</summary>
-    /// <param name="template">Named template.</param>
-    /// <param name="args">Assignments in invocation order.</param>
-    /// <returns>Statement with immutable values.</returns>
-    /// <exception cref="FormatException">Missing or duplicate argument name.</exception>
-    private BoundSqlParameters BindNamed(SqlParameterTemplate template, string[] args)
-    {
-        var values = new Dictionary<string, object?>(StringComparer.Ordinal);
-        foreach (var arg in args)
-        {
-            var match = Argument.Match(arg);
-            if (!match.Success || !values.TryAdd(match.Groups["name"].Value, Evaluate(match.Groups["value"].Value)))
-            {
-                throw new FormatException("Expected unique name := value arguments.");
-            }
-        }
-
-        return template.BindNamed(values);
-    }
-
     /// <summary>Applies one registration or removal without changing persisted catalog state.</summary>
     /// <param name="sql">Incoming SQL.</param>
-    /// <returns>Whether the command was handled.</returns>
     /// <exception cref="InvalidOperationException">Duplicate or missing statement name.</exception>
     /// <exception cref="FormatException">Invalid declaration.</exception>
-    private bool ApplyPrepared(string sql)
+    internal void ApplyPrepared(string sql)
     {
         var match = Registration.Match(SqlComments.Normalize(sql));
         if (!match.Success)
@@ -114,8 +93,13 @@ internal sealed partial class SqlSession
         {
             lock (_sessionGate)
             {
-                return _prepared?.Remove(name) == true ? true : throw new InvalidOperationException("Prepared statement does not exist.");
+                if (_prepared?.Remove(name) != true)
+                {
+                    throw new InvalidOperationException("Prepared statement does not exist.");
+                }
             }
+
+            return;
         }
 
         using var scope = new SqlStatementLimits.Scope(Limits);
@@ -134,8 +118,31 @@ internal sealed partial class SqlSession
         lock (_sessionGate)
         {
             _prepared ??= CreateRegistry<Prepared>();
-            return _prepared.TryAdd(name, new(template, conversions, body, types)) ? true : throw new InvalidOperationException("Prepared statement already exists.");
+            if (!_prepared.TryAdd(name, new(template, conversions, body, types)))
+            {
+                throw new InvalidOperationException("Prepared statement already exists.");
+            }
         }
+    }
+
+    /// <summary>Binds named arguments by exact spelling.</summary>
+    /// <param name="template">Named template.</param>
+    /// <param name="args">Assignments in invocation order.</param>
+    /// <returns>Statement with immutable values.</returns>
+    /// <exception cref="FormatException">Missing or duplicate argument name.</exception>
+    private BoundSqlParameters BindNamed(SqlParameterTemplate template, string[] args)
+    {
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var arg in args)
+        {
+            var match = Argument.Match(arg);
+            if (!match.Success || !values.TryAdd(match.Groups["name"].Value, Evaluate(match.Groups["value"].Value)))
+            {
+                throw new FormatException("Expected unique name := value arguments.");
+            }
+        }
+
+        return template.BindNamed(values);
     }
 
     /// <summary>Validated template with optional positional conversions.</summary>

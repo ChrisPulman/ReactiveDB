@@ -84,7 +84,7 @@ public sealed class ProcessRecoveryCompletionTests
         }
 
         using var process = Process.Start(start)!;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        using var deadline = new CancellationTokenSource(TestHangGuard.Duration);
         try
         {
             if (cycle > 0)
@@ -110,7 +110,7 @@ public sealed class ProcessRecoveryCompletionTests
             if (!process.HasExited)
             {
                 process.Kill();
-                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(1));
+                await process.WaitForExitAsync().WaitAsync(TestHangGuard.Duration);
             }
         }
     }

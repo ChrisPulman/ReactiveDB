@@ -17,7 +17,7 @@ public sealed class MutualTypeTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task ThreeMembersPropagateWidening(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(n) AS (SELECT 0::INTEGER UNION ALL SELECT n + 1 FROM b WHERE n < 2), "
@@ -32,7 +32,7 @@ public sealed class MutualTypeTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task KeyedMembersPropagateWidening(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(id, v) USING KEY (id) AS ("
@@ -47,7 +47,7 @@ public sealed class MutualTypeTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task ThreeMemberAnchorConversionChecksOverflow(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(n) AS (SELECT CAST('99999999999999999999999999999999999999' AS DECIMAL(38,0)) "
@@ -61,7 +61,7 @@ public sealed class MutualTypeTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task KeyedAnchorConversionChecksOverflow(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(id, v) USING KEY (id) AS ("

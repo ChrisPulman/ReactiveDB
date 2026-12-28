@@ -10,15 +10,15 @@ The [M8 plan](#m8-reactive-database-links) adds five issues to the earlier relea
 
 ## Status on 27 December 2026
 
-[PR #809](https://github.com/ChrisPulman/ReactiveDB/pull/809) implements S1–S13, T1–T5, V1–V8 and X1–X14. The [engine results](readiness-audit/EngineQualification.md) cover 26,717 library tests per target, 100% line and branch coverage, all documented C# examples and all 22 performance cases. The 12 platform CI lanes are running. ReactiveDB remains in alpha.
+[PR #809](https://github.com/ChrisPulman/ReactiveDB/pull/809) contains the S1–S13, T1–T5, V1–V8 and X1–X14 implementation work. Final build and engine run evidence is pending; see [engine qualification](readiness-audit/EngineQualification.md). ReactiveDB remains in alpha.
 
 ## Open readiness checklist
 
 | ID | Evidence | Required before closure |
 | --- | --- | --- |
-| R14 [#331](https://github.com/ChrisPulman/ReactiveDB/issues/331) | [SQL witnesses](SqlConformance.md), [queries](QueryConformanceInventory.md), [review](readiness-audit/R14-review.md) | Correct SQLFRONT-01, verify operational drills and access revocation in EXTRA-06. |
-| R15 [#332](https://github.com/ChrisPulman/ReactiveDB/issues/332) | [Types, functions and recovery](TypeFunctionConformanceInventory.md) | Resolve TYPES-06 mixed-list inference, STRINGS-13 percent decoding and the outstanding cases in the inventory. Verify the packaged matrix. |
-| R18 [#335](https://github.com/ChrisPulman/ReactiveDB/issues/335) | [Operator inventory](vectorized-execution.md), [equivalence, cancellation and allocation](readiness-audit/R18-qualification.md) | Reconcile OPTIMIZER-09, 10, 14 and 16 with the specification and review the integrated plans. The performance gate passed. |
+| R14 [#331](https://github.com/ChrisPulman/ReactiveDB/issues/331) | [SQL witnesses](SqlConformance.md), [queries](QueryConformanceInventory.md), [review](readiness-audit/R14-review.md) | Verify operational drills and access revocation in EXTRA-06. |
+| R15 [#332](https://github.com/ChrisPulman/ReactiveDB/issues/332) | [Types, functions and recovery](TypeFunctionConformanceInventory.md) | Resolve the outstanding cases in the inventory. Verify the packaged matrix. |
+| R18 [#335](https://github.com/ChrisPulman/ReactiveDB/issues/335) | [Operator inventory](vectorized-execution.md), [equivalence, cancellation and allocation](readiness-audit/R18-qualification.md) | Review the integrated plans. OPTIMIZER-09, 10, 14 and 16 now have [tests and documented limits](readiness-audit/R18-qualification.md#acceptance-evidence-limits). The performance gate passed. |
 | R19 [#336](https://github.com/ChrisPulman/ReactiveDB/issues/336) | [Interchange](InterchangeInventory.md), [columnar formats](ColumnarFormatInventory.md), [host and security checks](#security-and-host-inventory) | Verify lost-acknowledgement recovery, outstanding host contracts, packaged Native AOT and platform support. |
 | R25 [#342](https://github.com/ChrisPulman/ReactiveDB/issues/342) | [F1](readiness-audit/NodeTasks.md#status), [R01–R08](readiness-audit/R01-R08.md), [R09–R16](readiness-audit/R09-R16.md), [R17–R24](readiness-audit/R17-R24.md), [IoT](readiness-audit/IoT.md) | Review R01–R24 on one merged revision, resolve blockers, run the clean checkout, upgrade, recovery, package and CI gates and publish support and limits. |
 
@@ -30,17 +30,17 @@ A partial row names the closest test and the behavior still to verify. These gap
 
 | ID | Evidence | Remaining check |
 | --- | --- | --- |
-| SEC-01 | `CsvAutoQueryTests.DetectsDialect`, `FileGrantTests.MissingGrantAndOrdinaryQueryRemainDenied`, `SqlHttpIntegrationTests.RejectsRedirectWithoutDisclosingEitherUrl` | In one restricted session allow only the supplied stream and deny aliases, indirect views, paths and redirects without side effects. |
+| SEC-01 | `RestrictedSqlSessionTests.SuppliedCsvIsTheOnlyGrantedInput` | Passed on both targets. One granted CSV opens once. An alias, indirect view, path and redirect-capable resource fail with zero forbidden opens or HTTP requests. |
 | SEC-02 | `SqlAcceptanceTests.ParameterTextStaysPrivate` | Passed on both targets, including rejected arity and log redaction. |
 | SEC-03 | `SqlAcceptanceTests.JoinFailureRollsBack`, `SqlPackedJoinTests.ResourceFailuresReleaseTheJoin` | Passed on both targets, including rollback, release and a subsequent read. |
 | SEC-04 | `MalformedInputFuzzTests.RecoveryRejectsCorruptCheckpointBytes`, `MalformedInputRegressionTests.RetainedCheckpointsAreInvalidData` | Keep seeded fixtures and time and memory bounds in the final run. |
-| SEC-05 | `DatabaseLinkSessionTests.ReauthorizesEverySubscriptionEmission` | Revoke a SQL role after preparation across direct reads, views, watches and cached plans. A link grant covers only the remote session. |
-| SEC-06 | Gap. Parquet encryption covers a different file format. | Rotate database keys with a pinned snapshot, recover interrupted writes and reject modified or transplanted pages. |
-| HOST-01 | [AOT storage exchange](../tests/ReactiveDB.StorageExchange/Program.cs), `SubscriptionLifetimeTests.ConcurrentLifetimes` | Publish a single generated-row application that also subscribes and verifies the reopened schema on both targets. |
-| HOST-02 | `SqlPreparedCteTests.ParameterApiUsesSuppliedSnapshot` | Re-execute through a provider after changing a dependent column and exclude stale ordinals. |
-| HOST-03 | Gap. No pooled session reset witness. | Return an active connection after an exception and prove isolation of writes, variables, watches and credentials for the next borrower. |
-| HOST-04 | `DatabaseLinkTests.SerializesScalarsWithoutStringification` | Verify schema and structural round trips for timestamps, decimals, Unicode, nested nulls and unsigned integers above 2^53. |
-| HOST-05 | `ReconnectingDatabaseLinkTests.DoesNotReplayCommandAfterLostResponse`, `ReconnectingDatabaseLinkTests.ReportsUncertainCommandWhenClientCloses` | Drop the acknowledgement after a proven commit and check the receipt or unknown outcome and exactly one write. |
+| SEC-05 | `SqlRoleTests.RevocationStopsDelivery`, `DatabaseLinkSessionTests.ReauthorizesEverySubscriptionEmission` | [SQL roles](Roles.md) check policy at query binding and result delivery. A link grant covers its remote session. Final run evidence for .NET 10 and 11 on Windows, Linux and macOS remains open. |
+| SEC-06 | [Encrypted storage](EncryptedStorage.md), `EncryptedRotationTests.RotationKeepsReadersAndRetiresTheOldKey`, `EncryptedRotationTests.EveryCrashStateRecovers`, `EncryptedTamperingTests.PagesCannotMove`, `ProcessRecoveryTests.RecoverAfterExitDuringKeyRotation` | Pass on Windows x64 with .NET 11 in full and .NET 10 for the storage tests, including the packaged Native AOT consumer on .NET 11. Linux and macOS runs remain open. Rollback to an older complete version is a [documented limit](EncryptedStorage.md#limits). |
+| HOST-01 | [Native AOT storage exchange](../tests/ReactiveDB.StorageExchange/Program.cs), [schema check](../tests/ReactiveDB.StorageExchange/ExchangeRendering.cs) | Passed on Windows x64 with .NET 10 and 11. Each generated-row writer observes a commit after checkpoint. Each reader reopens the file from the other runtime and checks SQL column order, generated property types and exact values. |
+| HOST-02 | `LiveRealPreparedSchemaTests.PreparedQueryRebindsAfterColumnIsReplaced` | Passed on both targets. One prepared ADO.NET command reads the replacement column after DDL leaves a decoy at its former ordinal. |
+| HOST-03 | [Pooled connections](connection-pooling.md), [Host03ReturnAfterException](../tests/ReactiveDB.Tests/PooledDatabaseConnectionTests.cs) | A failed transaction returns with private writes, a variable, a pending watch and a credential. The same physical resource must serve a clean session. [State tests](../tests/ReactiveDB.Tests/PooledSessionStateTests.cs) and [pool tests](../tests/ReactiveDB.Tests/DatabaseConnectionPoolTests.cs) cover reset and admission. |
+| HOST-04 | `DatabaseLinkStructuralTests.RoundTripsValuesAndSchema` | Passed on both targets. Authenticated one-shot and reactive V1 clients read exact timestamps, decimals, Unicode, nested nulls and the maximum unsigned 64-bit value. A named schema query returns matching column names and types. |
+| HOST-05 | `ReconnectingDatabaseLinkTests.DoesNotReplayCommandAfterLostResponse` | Passed on both targets. A loopback server commits and terminates before replying. The caller gets an uncertain outcome, the next connection receives a read and the table contains exactly one write. |
 | HOST-06 | `FileAssociationTests.DesktopEntryEscapesPaths`, `FileAssociationTests.LinuxInstallsFreshAssociation`, `FileAssociationTests.LinuxUnregistersOnlyItsOwnChanges` | In an isolated desktop profile install, open a quoted path with spaces exactly once and remove the association. |
 
 ## Release acceptance evidence

@@ -19,6 +19,9 @@ internal sealed partial class SqlExpression<T>(
     bool predicate = false,
     Func<string, string?, Func<T, object?>>? aggregate = null)
 {
+    /// <summary>Scalar conversion that returns null on conversion failure.</summary>
+    private const string TryCastFunction = "TRY_CAST";
+
     /// <summary>Maximum operand count per expression.</summary>
     private const int MaximumOperands = 256;
 
@@ -655,6 +658,11 @@ internal sealed partial class SqlExpression<T>(
         var upper = name.ToUpperInvariant();
         ValidateTryFunction(upper);
 
+        if (SqlPermissionContext.Current is { } permissions && upper is not ("CAST" or TryCastFunction))
+        {
+            permissions.Function(upper.Split(SqlSchemaNames.Separator)[0]);
+        }
+
         ValidateConstantFunction(upper);
 
         var separator = name.IndexOf(SqlSchemaNames.Separator, StringComparison.Ordinal);
@@ -723,12 +731,12 @@ internal sealed partial class SqlExpression<T>(
             return Counter(name);
         }
 
-        if (upper is "TRY_CAST" or "CAST")
+        if (upper is TryCastFunction or "CAST")
         {
             Advance();
             var input = Value();
             Require("AS");
-            var converted = Cast(input, upper == "TRY_CAST");
+            var converted = Cast(input, upper == TryCastFunction);
             Require(")");
             return converted;
         }

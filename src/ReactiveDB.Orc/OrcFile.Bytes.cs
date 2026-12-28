@@ -13,6 +13,19 @@ public static partial class OrcFile
     /// <summary>Number of bits in an ORC byte.</summary>
     private const int BitsPerByte = 8;
 
+    /// <summary>Checks the maximum expansion of complete two-byte repeat runs.</summary>
+    /// <param name="length">Encoded stream length.</param>
+    /// <param name="count">Expected output length.</param>
+    /// <exception cref="FormatException">The stream cannot encode the declared count.</exception>
+    private static void CheckByteCapacity(int length, int count)
+    {
+        const int maximumExpansion = (sbyte.MaxValue + ByteRepeatMinimum) / 2;
+        if (count > (long)length * maximumExpansion)
+        {
+            throw new FormatException("ORC byte count exceeds encoded stream capacity.");
+        }
+    }
+
     /// <summary>Decodes an ORC byte run-length encoded stream.</summary>
     /// <param name="input">Complete encoded stream.</param>
     /// <param name="count">Expected number of bytes.</param>
@@ -21,6 +34,7 @@ public static partial class OrcFile
     /// <exception cref="FormatException">The stream or expected count is invalid.</exception>
     private static byte[] DecodeBytes(ReadOnlySpan<byte> input, int count, CancellationToken token)
     {
+        CheckByteCapacity(input.Length, count);
         var output = new byte[count];
         var offset = 0;
         var written = 0;

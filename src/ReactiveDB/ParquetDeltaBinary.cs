@@ -79,6 +79,7 @@ internal static class ParquetDeltaBinary
     /// <param name="maximumCount">Largest permitted value count.</param>
     /// <returns>The decoded integers.</returns>
     /// <exception cref="ArgumentOutOfRangeException">Negative count limit.</exception>
+    /// <exception cref="InvalidDataException">The required block headers cannot fit.</exception>
     internal static long[] DecodeSpan(ReadOnlySpan<byte> data, out int consumed, bool int32, int maximumCount)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(maximumCount);
@@ -89,6 +90,14 @@ internal static class ParquetDeltaBinary
         ValidateHeader(block, minis, count, maximumCount);
 
         var first = Unzig(Read(data, ref consumed));
+
+        // The first value has no delta. Each remaining block needs a minimum and every width.
+        const ulong firstValue = 1;
+        if (((count + block - firstValue - 1) / block) * (minis + 1) > (ulong)(data.Length - consumed))
+        {
+            throw new InvalidDataException("Delta count exceeds encoded block capacity.");
+        }
+
         var result = new long[(int)count];
         if (count != 0)
         {

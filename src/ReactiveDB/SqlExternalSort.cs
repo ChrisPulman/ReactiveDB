@@ -144,7 +144,9 @@ internal sealed class SqlExternalSort(SqlQueryResources resources, SqlOrder[] or
             Reserve(charge);
             try
             {
-                if (charge > (resources.MemoryBudgetBytes / RunBudgetDivisor) - _reserved)
+                // Other operators can hold workspaces while this run is being built.
+                var available = resources.MemoryBudgetBytes - resources.MemoryReservedBytes + _reserved + charge;
+                if (charge > (available / RunBudgetDivisor) - _reserved)
                 {
                     await Task.Run(() => Flush(token), token).ConfigureAwait(false);
                 }

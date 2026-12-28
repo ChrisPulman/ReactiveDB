@@ -11,7 +11,7 @@ public sealed class RecursivePolicyKeyTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task ReorderedCompositeKey(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE r(a, b, v) USING KEY (b, a) AS ("
@@ -26,7 +26,7 @@ public sealed class RecursivePolicyKeyTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task SubsetCompositeKey(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE r(payload, a, b, v) USING KEY (b, a) AS ("

@@ -730,8 +730,10 @@ For async sequences, pass projections for a pair, an unmatched left item and an 
 ```csharp
 using ReactiveDB;
 
-var left = new[] { 1, 2 }.ToAsyncEnumerable();
-var right = new[] { 2 }.ToAsyncEnumerable();
+int[] leftValues = [1, 2];
+int[] rightValues = [2];
+var left = leftValues.ToAsyncEnumerable();
+var right = rightValues.ToAsyncEnumerable();
 var token = CancellationToken.None;
 var nearest = left.AsOfJoin(
     right, static x => (0, x), static y => (0, y), AsOfMatch.AtOrBefore,
@@ -836,7 +838,8 @@ With C# streams, the right selector receives the left item and the active cancel
 ```csharp
 using ReactiveDB;
 
-var left = new[] { 1, 2 }.ToAsyncEnumerable();
+int[] leftValues = [1, 2];
+var left = leftValues.ToAsyncEnumerable();
 var rows = left.LateralJoin(
     static (x, _) => Enumerable.Range(0, x).ToAsyncEnumerable(),
     static (_, y) => y > 0,
@@ -871,8 +874,10 @@ The asynchronous `LateralJoin` overload accepts a predicate returning `ValueTask
 ```csharp
 using ReactiveDB;
 
-var allowed = new[] { 1, 3 }.ToAsyncEnumerable();
-var source = new[] { 1, 2 }.ToAsyncEnumerable();
+int[] allowedValues = [1, 3];
+int[] inputValues = [1, 2];
+var allowed = allowedValues.ToAsyncEnumerable();
+var source = inputValues.ToAsyncEnumerable();
 var matches = source.LateralJoin(
     static (x, _) => Enumerable.Range(0, x + 1).ToAsyncEnumerable(),
     (_, y, token) => allowed.ContainsAsync(y, cancellationToken: token),

@@ -116,11 +116,17 @@ internal sealed class SqlVectorizedScan : IDisposable
         ArgumentNullException.ThrowIfNull(page);
         ArgumentOutOfRangeException.ThrowIfNegative(start);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(start, page.Length);
+        Load(page.AsSpan(start, Math.Min(Capacity, page.Length - start)));
+    }
+
+    /// <summary>Loads at most one batch of records.</summary>
+    /// <param name="records">Captured records.</param>
+    internal void Load(ReadOnlySpan<SqlRecord> records)
+    {
         Reset();
-        var length = Math.Min(Capacity, page.Length - start);
-        while (Count < length)
+        foreach (var record in records)
         {
-            Read(page[start + Count].Values, Count);
+            Read(record.Values, Count);
             Count++;
         }
     }

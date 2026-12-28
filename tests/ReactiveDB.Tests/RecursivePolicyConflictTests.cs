@@ -17,7 +17,7 @@ public sealed class RecursivePolicyConflictTests
     [Arguments("", "1 = 1")]
     [Arguments(" USING KEY (n)", "1 = 0")]
     [Arguments(" USING KEY (n)", "1 = 1")]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task ConflictingAnchorAndStepPolicies(string keyClause, string seedPredicate, CancellationToken token)
     {
         var sql = $"WITH RECURSIVE c(v, n){keyClause} AS ("
@@ -35,7 +35,7 @@ public sealed class RecursivePolicyConflictTests
     [Test]
     [Arguments("")]
     [Arguments(" USING KEY (n)")]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task EquivalentComposedPolicies(string keyClause, CancellationToken token)
     {
         var sql = $"WITH RECURSIVE c(v, n){keyClause} AS ("

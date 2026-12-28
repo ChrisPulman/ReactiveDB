@@ -110,7 +110,7 @@ public sealed class SerialTransactionTests
                 _ = await file.ExecuteSqlAsync("CREATE TABLE b AS SELECT 0 AS balance", CancellationToken.None);
                 var staged = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
                 var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+                using var deadline = new CancellationTokenSource(TestHangGuard.Duration);
                 var writing = file.WriteAsync(
                     async (transaction, token) =>
                     {

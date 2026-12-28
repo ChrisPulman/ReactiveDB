@@ -139,6 +139,7 @@ internal static partial class SqlTransferFiles
     /// <param name="access">Host remote grant.</param>
     /// <param name="location">Remote object URL.</param>
     /// <param name="options">Format settings.</param>
+    /// <param name="inMemory">Whether to stage in memory, because an encrypted source must not leave a plaintext temporary file.</param>
     /// <param name="token">Write cancellation.</param>
     /// <returns>Rows published.</returns>
     /// <exception cref="InvalidDataException">The encoded output exceeds the remote limit.</exception>
@@ -148,11 +149,14 @@ internal static partial class SqlTransferFiles
         ISqlRemoteFileAccess access,
         string location,
         SqlTransferOptions options,
+        bool inMemory,
         CancellationToken token)
     {
         var (prepared, fields) = await PrepareWriteAsync(source, options, token).ConfigureAwait(false);
         var staged = files.ResolveLocal($".{Guid.NewGuid():N}.tmp");
-        await using var file = new FileStream(staged, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, BufferSize, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+        await using Stream file = inMemory
+            ? new MemoryStream()
+            : new FileStream(staged, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, BufferSize, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
         var count = await WriteContentAsync(prepared, fields, file, SqlRemoteLocation.FormatHint(location), options, token).ConfigureAwait(false);
         if (file.Length > access.MaxPublicationBytes)
         {
@@ -199,7 +203,7 @@ internal static partial class SqlTransferFiles
     private static async ValueTask<long> WriteContentAsync(
         SqlResult source,
         ParquetField[] fields,
-        FileStream file,
+        Stream file,
         string path,
         SqlTransferOptions options,
         CancellationToken token)

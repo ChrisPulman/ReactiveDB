@@ -28,7 +28,7 @@ public sealed class ArrowDurableImportTests
             var limits = new ArrowReadLimits(stream.Length, Rows, Rows);
             await using (var database = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None))
             {
-                const int timeoutSeconds = 30;
+                const int timeoutSeconds = TestHangGuard.Seconds;
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
                 await using var updates = database.WatchAsync(timeout.Token).GetAsyncEnumerator();
                 await Assert.That(await updates.MoveNextAsync()).IsTrue();

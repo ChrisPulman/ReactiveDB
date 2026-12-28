@@ -29,6 +29,9 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
     /// <summary>Gets or sets whether the identity has a durable payload representation.</summary>
     internal bool PersistObjectId { get; set; } = true;
 
+    /// <summary>Gets a value indicating whether the table only describes an external source.</summary>
+    internal bool ReadOnly { get; init; }
+
     /// <summary>Gets the declared SQL schema.</summary>
     internal SqlLayout Layout { get; } = layout;
 
@@ -62,7 +65,7 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
     long? ITableState.RowCount => Data.Current.Rows.Count;
 
     /// <inheritdoc/>
-    bool ITableState.CanInsert => true;
+    bool ITableState.CanInsert => !ReadOnly;
 
     /// <inheritdoc/>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]

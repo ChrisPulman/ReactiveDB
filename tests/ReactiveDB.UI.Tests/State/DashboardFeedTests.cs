@@ -33,7 +33,7 @@ public sealed class DashboardFeedTests
     private const int QuietLooks = 7;
 
     /// <summary>Longest wait for a state.</summary>
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan Patience = TestHangGuard.Duration;
 
     /// <summary>A tile updates after a commit, not without one, and never while the dashboard is hidden.</summary>
     /// <returns>Test completion.</returns>

@@ -19,7 +19,7 @@ internal readonly record struct SqlMutationInput(string Assignments, string Sour
 
     /// <summary>One table, table function or derived input with a correlation name.</summary>
     private static readonly Regex Relation = new(
-        @"\A(?<name>(?:information_schema\.)?\w+)(?:\s*\([-+,\s\d]*\))?(?:\s+(?:AS\s+)?(?<alias>\w+)(?:\s*\(\s*\w+(?:\s*,\s*\w+)*\s*\))?)?\z",
+        @"\A(?<name>(?:information_schema\.)?\w+)(?:\s*\([-+,\s\d]*\))?(?:\s+(?<explicit>AS\s+)?(?<alias>\w+)(?:\s*\(\s*\w+(?:\s*,\s*\w+)*\s*\))?)?\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Locates the outer WHERE and the optional UPDATE source.</summary>
@@ -48,6 +48,11 @@ internal readonly record struct SqlMutationInput(string Assignments, string Sour
 
         SqlNesting.ValidateAliases(relation);
         var alias = relation.Groups["alias"];
+        if (Condition.Length == 0)
+        {
+            SqlCommand.ValidateSourceAlias(alias, relation.Groups["explicit"]);
+        }
+
         var name = relation.Groups["name"].Value;
         var local = Source.Contains('(') ? null : context.Scope?.Local(name);
         return (alias.Success ? alias.Value : name[(name.LastIndexOf('.') + 1)..], local ?? context.BindSql($"SELECT * FROM {Source}", token));

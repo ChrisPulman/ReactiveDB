@@ -205,9 +205,19 @@ jobs:
           options=()
           if [[ "${{ matrix.os }}" == macos-26-intel ]]; then
             export DOTNET_PROCESSOR_COUNT=2
-            options=(-m:2 -nr:false -p:UseSharedCompilation=false -p:BuildInParallel=false)
+            # Each Intel leg analyzes and tests its own framework.
+            options=(-f "$TFM" -m:2 -nr:false -p:UseSharedCompilation=false -p:BuildInParallel=false)
           fi
           dotnet build ReactiveDB.slnx -c Release -warnaserror "${options[@]}"
+          if [[ "${{ matrix.os }}" == macos-26-intel ]]; then
+            # The package checks need the libraries of both frameworks. The other leg analyzes this one.
+            other=net10.0
+            if [[ "$TFM" == net10.0 ]]; then other=net11.0; fi
+            options[1]="$other"
+            for project in src/*/*.csproj; do
+              dotnet build "$project" -c Release -warnaserror -p:RunAnalyzers=false "${options[@]}"
+            done
+          fi
       - uses: actions/checkout@v7
         if: inputs.releaseVersion != ''
         with:

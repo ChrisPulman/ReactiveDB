@@ -57,7 +57,8 @@ internal sealed partial class SqlSession(SqlConnectionRandom owner)
         var text = sql.AsSpan().TrimStart();
         if (text.StartsWith("PREPARE", StringComparison.OrdinalIgnoreCase) || text.StartsWith("DEALLOCATE", StringComparison.OrdinalIgnoreCase))
         {
-            return ApplyPrepared(sql);
+            ApplyPrepared(sql);
+            return true;
         }
 
         if (!text.StartsWith("USE", StringComparison.OrdinalIgnoreCase) && !text.StartsWith("SET", StringComparison.OrdinalIgnoreCase)

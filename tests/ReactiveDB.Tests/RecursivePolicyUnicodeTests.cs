@@ -14,7 +14,7 @@ public sealed class RecursivePolicyUnicodeTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("nfc", "é", "e\u0301")]
     [Arguments("noaccent", "é", "e")]
     [Arguments("nocase.noaccent", "É", "e")]
@@ -30,7 +30,7 @@ public sealed class RecursivePolicyUnicodeTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task UnionRetainsDistinctMixedKeys(CancellationToken token)
     {
         const int expectedRows = 4;
@@ -77,7 +77,7 @@ public sealed class RecursivePolicyUnicodeTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task KeyedRecursionUsesUnicodeAndMixedKeys(CancellationToken token)
     {
         const int expectedRows = 3;

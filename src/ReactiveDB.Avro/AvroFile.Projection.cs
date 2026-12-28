@@ -100,12 +100,13 @@ public static partial class AvroFile
             (string Name, Node Type)[] actions,
             CancellationToken token)
         {
+            ChargeAllocation(source, RecordAllocationBytes * (1L + reader.Fields.Length));
             var row = new Dictionary<string, object?>(reader.Fields.Length, StringComparer.Ordinal);
             for (var index = 0; index < defaults.Length; index++)
             {
                 var (name, type) = reader.Fields[index];
                 var value = defaults[index];
-                row.Add(name, value.ValueKind == JsonValueKind.Undefined ? null : DefaultValue(type, value, depth));
+                row.Add(name, value.ValueKind == JsonValueKind.Undefined ? null : DefaultValue(type, value, depth, source));
             }
 
             foreach (var (name, type) in actions)

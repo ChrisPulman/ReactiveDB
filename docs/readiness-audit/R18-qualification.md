@@ -136,9 +136,9 @@ In earlier runs on `net10.0`, the DOUBLE `ORDER BY` query twice had one slow can
 
 The [chapter 16 mapping](../vectorized-execution.md#differential-evidence) names existing tests for OPTIMIZER-01 through OPTIMIZER-17. Passing tests establish the behavior they exercise; coverage totals do not establish every clause of an acceptance criterion.
 
-- OPTIMIZER-09: `OptimizerConformanceTests.EmptyAggregateState` checks the required empty result but does not explicitly select parallel aggregation.
-- OPTIMIZER-10: `OptimizerConformanceTests.RuntimeExplanationExecutesOnce` checks runtime counters and ordinary explanation, but does not validate JSON against a published schema.
-- OPTIMIZER-14: `OptimizerEquivalenceCorpusTests.IndexedPlansMatchReference` is a seeded indexed/statistics corpus, rather than evidence for every legal optimization and both structured plans on failure.
-- OPTIMIZER-16: the specification still requests fallback for computed and DOUBLE keys. Supported keys now lower, with differential tests; unsupported shapes fall back. The specification wording needs reconciliation with this implemented behavior.
+- OPTIMIZER-09: `SqlParallelAggregateTests` checks `(0, NULL)` for empty tables and empty filter results on the parallel path, with the plan label and the merged worker states as proof. The path needs `SET aggregate_workers`. The literal query of the specification reads a derived table, which stays on the row engine in every setting.
+- OPTIMIZER-10: `SqlExplainJsonTests` validates `EXPLAIN (FORMAT JSON)` and `EXPLAIN (ANALYZE, FORMAT JSON)` against the [version 1 schema](../schemas/explain-v1.schema.json). The document reports one elapsed time for the statement and no time for each operator.
+- OPTIMIZER-14: `OptimizerEquivalenceCorpusTests` runs every [listed optimization](../query-optimization.md#optimizations-in-the-corpus) with fixed seeds, and a tested failure message contains the seed, the SQL and both structured plans. Generated predicates cover indexes and statistics. The other optimizations use fixed query shapes with seeded data and constants.
+- OPTIMIZER-16: the specification now requires the vector path for supported computed and DOUBLE keys and lists the shapes that fall back. This is the behavior that `SqlVectorizedEquivalenceTests` checks.
 
 Review these four criteria for #335 and F1. [Engine qualification](EngineQualification.md) records the results for PR #809.

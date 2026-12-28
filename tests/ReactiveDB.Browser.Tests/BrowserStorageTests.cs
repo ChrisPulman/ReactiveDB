@@ -22,7 +22,7 @@ public sealed class BrowserStorageTests
     private const int SaveCount = 2;
 
     /// <summary>Bound for asynchronous notification.</summary>
-    private const int WatchTimeoutSeconds = 5;
+    private const int WatchTimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Persists SQL catalog state and retains reactive observations after reopen.</summary>
     /// <returns>Test completion.</returns>

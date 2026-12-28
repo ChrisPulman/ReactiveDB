@@ -95,7 +95,7 @@ public sealed class SqlSessionCriteriaTests
     public async Task ObservedLeadersMatchBatch(string query)
     {
         const string updated = "n|b|8|1;s|b|7|1";
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        using var deadline = new CancellationTokenSource(TestHangGuard.Duration);
         var database = new Database();
         _ = await database.ExecuteBatchAsync(
             "CREATE TABLE sales (region VARCHAR, category VARCHAR, v INTEGER); INSERT INTO sales VALUES ('n','a',2),('n','a',3),('n','b',4),('s','b',7)",
@@ -124,7 +124,7 @@ public sealed class SqlSessionCriteriaTests
             + "FROM (SELECT region, category, v FROM sales ORDER BY v DESC) ordered_sales GROUP BY ALL QUALIFY position = 1 ORDER BY region";
         using var root = new TransferRoot();
         var database = root.Database;
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        using var deadline = new CancellationTokenSource(TestHangGuard.Duration);
         var token = deadline.Token;
         var path = root.Path.Replace("'", "''", StringComparison.Ordinal);
         _ = await database.ExecuteBatchAsync(

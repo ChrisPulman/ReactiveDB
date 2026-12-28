@@ -19,10 +19,10 @@ namespace ReactiveDB.UI.Tests.Views;
 internal static class Interface
 {
     /// <summary>Longest wait for background work.</summary>
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan Limit = TestHangGuard.Duration;
 
     /// <summary>Longest check. One that waits for a dialog which nobody answers would never end.</summary>
-    private static readonly TimeSpan CheckLimit = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan CheckLimit = TestHangGuard.Duration;
 
     /// <summary>Time between condition checks.</summary>
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(10);

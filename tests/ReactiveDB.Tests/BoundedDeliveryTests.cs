@@ -16,7 +16,7 @@ public sealed class BoundedDeliveryTests
     {
         var database = new Database();
         _ = await database.ExecuteSqlAsync("CREATE TABLE item AS SELECT 0 AS n", CancellationToken.None);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        using var deadline = new CancellationTokenSource(TestHangGuard.Duration);
         await using var watch = database.WatchAsync(deadline.Token).GetAsyncEnumerator();
         await Assert.That(await watch.MoveNextAsync()).IsTrue();
         const int maximum = 1024;
@@ -48,7 +48,7 @@ public sealed class BoundedDeliveryTests
     {
         var database = new Database();
         _ = await database.ExecuteSqlAsync("CREATE TABLE item (id INTEGER PRIMARY KEY)", CancellationToken.None);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        using var deadline = new CancellationTokenSource(TestHangGuard.Duration);
         var executor = new PairedExecutor(database, deadline.Token);
         if (returning)
         {

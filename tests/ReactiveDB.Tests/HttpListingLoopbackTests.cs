@@ -13,7 +13,7 @@ namespace ReactiveDB.Tests;
 public sealed class HttpListingLoopbackTests
 {
     /// <summary>Maximum operation duration.</summary>
-    private const int TimeoutSeconds = 10;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Maximum request-header bytes accepted by the fixture server.</summary>
     private const int MaximumHeaderBytes = 8192;

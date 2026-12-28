@@ -27,7 +27,7 @@ public sealed class DatabaseLinkReactiveTests
     private const long ExpectedId = 42L;
 
     /// <summary>Bounded test lifetime in seconds.</summary>
-    private const int TestTimeoutSeconds = 30;
+    private const int TestTimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Checks independent subscriptions and responses sharing one TLS connection.</summary>
     /// <returns>Verification completion.</returns>
@@ -333,9 +333,6 @@ public sealed class DatabaseLinkReactiveTests
     /// <param name="endpoint">Named operation endpoint to serve.</param>
     internal sealed class Loopback(DatabaseLinkServer endpoint) : IAsyncDisposable
     {
-        /// <summary>Private certificate hierarchy.</summary>
-        private readonly DatabaseLinkTests.Certificates _certificates = new(TimeProvider.System);
-
         /// <summary>Server shutdown signal.</summary>
         private readonly CancellationTokenSource _shutdown = new();
 
@@ -375,7 +372,6 @@ public sealed class DatabaseLinkReactiveTests
             }
 
             _shutdown.Dispose();
-            _certificates.Dispose();
         }
 
         /// <summary>Connects a real mutual-TLS session.</summary>
@@ -384,6 +380,7 @@ public sealed class DatabaseLinkReactiveTests
         /// <returns>Authenticated client.</returns>
         internal async Task<DatabaseLinkClient> ConnectAsync(CancellationToken token, bool reactive = true)
         {
+            var certificates = SharedLinkCertificates.Value;
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Start();
             var socket = new TcpClient();
@@ -391,10 +388,10 @@ public sealed class DatabaseLinkReactiveTests
             await socket.ConnectAsync((IPEndPoint)listener.LocalEndpoint, token);
             var accepted = await listener.AcceptTcpClientAsync(token);
             _sockets.Add(accepted);
-            _servers.Add(endpoint.ServeAsync(accepted.GetStream(), _certificates.Server, [_certificates.Root], X509RevocationMode.NoCheck, _shutdown.Token));
+            _servers.Add(endpoint.ServeAsync(accepted.GetStream(), certificates.Server, [certificates.Root], X509RevocationMode.NoCheck, _shutdown.Token));
             return reactive
-                ? await DatabaseLinkClient.ConnectReactiveAsync(socket.GetStream(), "localhost", _certificates.Client, [_certificates.Root], X509RevocationMode.NoCheck, token)
-                : await DatabaseLinkClient.ConnectAsync(socket.GetStream(), "localhost", _certificates.Client, [_certificates.Root], X509RevocationMode.NoCheck, token);
+                ? await DatabaseLinkClient.ConnectReactiveAsync(socket.GetStream(), "localhost", certificates.Client, [certificates.Root], X509RevocationMode.NoCheck, token)
+                : await DatabaseLinkClient.ConnectAsync(socket.GetStream(), "localhost", certificates.Client, [certificates.Root], X509RevocationMode.NoCheck, token);
         }
 
         /// <summary>Interrupts the established transport without stopping future connections.</summary>

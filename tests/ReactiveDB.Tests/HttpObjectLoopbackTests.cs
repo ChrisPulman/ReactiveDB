@@ -16,7 +16,7 @@ public sealed class HttpObjectLoopbackTests
     private const long MaximumBytes = 64;
 
     /// <summary>Bound for both server and client operations.</summary>
-    private const int TimeoutSeconds = 10;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Maximum bytes accepted for the request headers.</summary>
     private const int MaximumHeaderBytes = 8192;

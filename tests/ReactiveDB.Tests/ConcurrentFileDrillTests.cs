@@ -17,7 +17,7 @@ public sealed class ConcurrentFileDrillTests
     private static readonly TableDefinition<int, int> Rows = new("rows", static id => id);
 
     /// <summary>Bounds every coordinated operation.</summary>
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan Limit = TestHangGuard.Duration;
 
     /// <summary>Commits overlapping transactions while readers retain their original snapshot.</summary>
     /// <returns>Test completion.</returns>

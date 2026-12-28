@@ -13,7 +13,7 @@ namespace ReactiveDB.UI.Tests.Data.Links;
 public sealed class LinkObservationTests
 {
     /// <summary>Longest allowed wait for a pushed result.</summary>
-    private const int TimeoutSeconds = 30;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Name of the observed query.</summary>
     private const string OperationName = "items";

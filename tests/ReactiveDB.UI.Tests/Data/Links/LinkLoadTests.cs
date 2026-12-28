@@ -20,7 +20,7 @@ public sealed class LinkLoadTests
     private static readonly SharedOperation Quick = new("quick", "SELECT 1", false);
 
     /// <summary>Longest wait for a quick answer while other tests use the same processors.</summary>
-    private static readonly TimeSpan Limit = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan Limit = TestHangGuard.Duration;
 
     /// <summary>A client that cancels stops the work on the computer of the owner, so that others are not blocked.</summary>
     /// <returns>Test completion.</returns>

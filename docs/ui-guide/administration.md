@@ -353,6 +353,7 @@ ReactiveDB has these settings:
 
 | Setting | Meaning |
 | --- | --- |
+| `aggregate_workers` | Most workers that calculate the totals of a whole table together, from 1 to 16. The default is 1. |
 | `bignum_max_digits` | Most digits of a `BIGNUM` value. |
 | `buffer_max_rows` | Most rows that one step of a query, such as sorting or a window, keeps in memory. A query that needs more stops with an error. |
 | `recursive_max_rows`, `recursive_max_bytes`, `recursive_max_iterations` | Limits that stop a recursive query with an error. |

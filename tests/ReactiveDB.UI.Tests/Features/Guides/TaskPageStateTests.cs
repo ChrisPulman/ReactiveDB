@@ -63,7 +63,7 @@ public sealed class TaskPageStateTests
     private const int Attempts = 2;
 
     /// <summary>Longest wait for another change.</summary>
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan Limit = TestHangGuard.Duration;
 
     /// <summary>The number of missing values beside a column follows a change and its undo.</summary>
     /// <returns>Test completion.</returns>

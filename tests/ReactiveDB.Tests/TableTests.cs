@@ -14,7 +14,7 @@ public class TableTests
     private const int Third = 3;
 
     /// <summary>The barrier timeout.</summary>
-    private const int BarrierTimeoutSeconds = 30;
+    private const int BarrierTimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Exercises mutations and immutable reads.</summary>
     /// <returns>The asynchronous test.</returns>

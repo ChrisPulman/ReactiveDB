@@ -56,7 +56,7 @@ public sealed class ServerQueriesTests
         """;
 
     /// <summary>Time to wait for a session to appear.</summary>
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan Limit = TestHangGuard.Duration;
 
     /// <summary>Every list has a value for each title, and the lists contain the example.</summary>
     /// <param name="adapter">Adapter.</param>

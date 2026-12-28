@@ -11,7 +11,7 @@ public sealed class RecursivePolicyMutualTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task MutualUnionDeduplicatesInheritedPolicy(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(v, n) AS (SELECT 'A' COLLATE nocase, 0 UNION SELECT v, n + 1 FROM b WHERE n < 1), "
@@ -25,7 +25,7 @@ public sealed class RecursivePolicyMutualTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task ThreeMembersInheritStepAndOuterPolicy(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(v, n) AS (SELECT 'A' COLLATE nocase, 0 UNION ALL SELECT v, n + 1 FROM c WHERE n < 2 AND v = 'a'), "

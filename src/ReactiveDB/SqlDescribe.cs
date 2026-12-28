@@ -120,9 +120,10 @@ internal static class SqlDescribe
     /// <param name="database">Optional catalog qualifier.</param>
     /// <param name="resolve">Captured catalog.</param>
     /// <param name="token">Query cancellation.</param>
+    /// <param name="defaultSchema">Active schema when FROM is absent.</param>
     /// <returns>Sorted user relations in the requested namespace.</returns>
     /// <exception cref="KeyNotFoundException">Unknown namespace.</exception>
-    internal static SqlResult ListTables(string scope, string database, Func<string, ISqlSource> resolve, CancellationToken token)
+    internal static SqlResult ListTables(string scope, string database, Func<string, ISqlSource> resolve, CancellationToken token, string defaultSchema = SqlInformation.Schema)
     {
         const string catalog = SqlInformation.Catalog;
         const string schema = SqlInformation.Schema;
@@ -136,7 +137,7 @@ internal static class SqlDescribe
         var decoded = SqlIdentifier.Decode(scope);
         var name = decoded.ToLowerInvariant() switch
         {
-            "" => schema,
+            "" => defaultSchema,
             catalog when database.Length == 0 => schema,
             "information_schema" => "information_schema",
             SqlSchemaNames.Temporary => SqlSchemaNames.Temporary,
@@ -144,7 +145,7 @@ internal static class SqlDescribe
             _ => throw new KeyNotFoundException($"Unknown catalog or schema '{decoded}'."),
         };
         string[] fields = ["name"];
-        return new(fields, new SqlCatalogRows(fields, information.TableNames(name), token));
+        return new(fields, new SqlCatalogRows(fields, information.TableNames(name, decoded.Length == 0), token));
     }
 
     /// <summary>Lists schemas in the current database or validates an explicit database name.</summary>
@@ -167,7 +168,7 @@ internal static class SqlDescribe
     /// <summary>Reads column types without copying source constraints to a projection.</summary>
     /// <param name="input">Bound query.</param>
     /// <returns>One row per output field.</returns>
-    private static IEnumerable<object?[]> Projection(SqlResult input)
+    internal static IEnumerable<object?[]> Projection(SqlResult input)
     {
         var types = SqlTableSource.DeclaredTypes(input.Names.Length, input.Origin);
         for (var index = 0; index < types.Length; index++)
@@ -186,6 +187,7 @@ internal static class SqlDescribe
         resolve(name) switch
         {
             SqlAttachedSource attached => attached.Definition(),
+            SqlApplicationTableSource live => Definition(live.Describe(), resolve),
             ITableState table => Definition(table, resolve),
             _ => throw new KeyNotFoundException($"Unknown relation '{SqlSchemaNames.Display(name)}'."),
         };

@@ -7,6 +7,8 @@ The example below loads version 12, inspects the active file partitions and read
 ```csharp
 using ReactiveDB;
 
+namespace Examples;
+
 public static class DeltaPartitionExample
 {
     public static async Task ReadWestAsync(

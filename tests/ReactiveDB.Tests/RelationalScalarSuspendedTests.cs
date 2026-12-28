@@ -8,7 +8,7 @@ namespace ReactiveDB.Tests;
 public sealed class RelationalScalarSuspendedTests
 {
     /// <summary>Maximum wait for deterministic producer and transaction gates.</summary>
-    private const int TimeoutSeconds = 5;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Closes the command and rolls back before suspended input is released.</summary>
     /// <param name="hasRow">Whether the producer yields a row after release.</param>

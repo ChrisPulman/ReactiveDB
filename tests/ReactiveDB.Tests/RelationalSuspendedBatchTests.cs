@@ -15,7 +15,7 @@ public sealed class RelationalSuspendedBatchTests
     [Arguments(true)]
     public async Task EscapedBatchDoesNotBlockRollback(bool hasRow)
     {
-        const int timeoutSeconds = 5;
+        const int timeoutSeconds = TestHangGuard.Seconds;
         var timeout = TimeSpan.FromSeconds(timeoutSeconds);
         var entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);

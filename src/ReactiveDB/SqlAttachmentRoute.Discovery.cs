@@ -130,11 +130,11 @@ internal sealed partial class SqlAttachmentRoute
 
         if (scope.Length == 0)
         {
-            return SqlDescribe.ListTables(SqlIdentifier.Quote(ListingSchema), string.Empty, Active.ResolveSource, token);
+            return SqlDescribe.ListTables(string.Empty, string.Empty, Active.ResolveSource, token, ListingSchema);
         }
 
         var explicitCatalog = ExplicitSnapshot(SqlIdentifier.Decode(scope));
-        return explicitCatalog is null ? null : SqlDescribe.ListTables(string.Empty, string.Empty, explicitCatalog.ResolveSource, token);
+        return explicitCatalog is null ? null : SqlDescribe.ListTables(SqlInformation.Schema, string.Empty, explicitCatalog.ResolveSource, token);
     }
 
     /// <summary>Reuses one committed snapshot per attached handle for the statement.</summary>

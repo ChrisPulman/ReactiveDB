@@ -61,6 +61,12 @@ internal static class RecoveryFraming
     /// <summary>Journal payload for catalogs with spatial, vector or collated indexes.</summary>
     internal const string IndexJournal = "ReactiveDB/WAL8";
 
+    /// <summary>Checkpoint carrying roles, memberships and privileges.</summary>
+    internal const string SecurityCheckpoint = "ReactiveDB/Checkpoint10";
+
+    /// <summary>Journal carrying roles, memberships and privileges.</summary>
+    internal const string SecurityJournal = "ReactiveDB/WAL9";
+
     /// <summary>Prefix of versioned checkpoint tags.</summary>
     private const string CheckpointPrefix = "ReactiveDB/Checkpoint";
 
@@ -68,10 +74,10 @@ internal static class RecoveryFraming
     private const string JournalPrefix = "ReactiveDB/WAL";
 
     /// <summary>Newest readable checkpoint payload version. <c>ReactiveDB/1</c> is version 1.</summary>
-    private const int NewestCheckpoint = 9;
+    private const int NewestCheckpoint = 10;
 
     /// <summary>Newest readable journal payload version.</summary>
-    private const int NewestJournal = 8;
+    private const int NewestJournal = 9;
 
     /// <summary>Checks the header and each unique entry.</summary>
     /// <param name="root">Persisted root.</param>
@@ -89,6 +95,7 @@ internal static class RecoveryFraming
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var sequences = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var types = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var security = false;
         var index = 0;
         foreach (var entry in root.EnumerateArray())
         {
@@ -109,7 +116,7 @@ internal static class RecoveryFraming
             {
                 Require(catalog);
                 ValidateTypeVersion(root[0], entry[0], journal);
-                Definition(entry);
+                security = ValidateSecurity(root[0], entry, journal, security);
                 if (entry[0].ValueEquals(SqlDefinitions.TypeEntry))
                 {
                     Require(types.Add(entry[1].GetString()!));
@@ -123,6 +130,29 @@ internal static class RecoveryFraming
         }
 
         return first;
+    }
+
+    /// <summary>Checks a security record or an ordinary definition.</summary>
+    /// <param name="tag">Payload format.</param>
+    /// <param name="entry">Definition entry.</param>
+    /// <param name="journal">Whether this is a journal.</param>
+    /// <param name="seen">Whether a security record was already found.</param>
+    /// <returns>Whether a security record has been found.</returns>
+    private static bool ValidateSecurity(JsonElement tag, JsonElement entry, bool journal, bool seen)
+    {
+        const int securityWidth = 3;
+        if (!entry[0].ValueEquals(SqlDefinitions.SecurityEntry))
+        {
+            Definition(entry);
+            return seen;
+        }
+
+        Require(tag.ValueEquals(journal ? SecurityJournal : SecurityCheckpoint));
+        Require(!seen);
+        Require(entry.GetArrayLength() == securityWidth);
+        Require(entry[1].ValueEquals("security"));
+        _ = SqlSecurityCatalog.Read(entry[2]);
+        return true;
     }
 
     /// <summary>Checks that named type entries use a supporting payload version.</summary>
@@ -175,7 +205,8 @@ internal static class RecoveryFraming
         tag.ValueEquals(journal ? TypeJournal : TypeCheckpoint)
         || tag.ValueEquals(journal ? ObjectJournal : ObjectCheckpoint)
         || tag.ValueEquals(journal ? NameJournal : NameCheckpoint)
-        || tag.ValueEquals(journal ? IndexJournal : IndexCheckpoint);
+        || tag.ValueEquals(journal ? IndexJournal : IndexCheckpoint)
+        || tag.ValueEquals(journal ? SecurityJournal : SecurityCheckpoint);
 
     /// <summary>Checks commit identifiers shared by all identity-bearing envelopes.</summary>
     /// <param name="root">Recovery payload.</param>

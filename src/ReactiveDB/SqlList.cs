@@ -298,7 +298,7 @@ internal static class SqlList
         return SqlDeclaredReader<T>.Bind(row => read(row) is { } value ? Pop(List(value), front) : null, declaration);
     }
 
-    /// <summary>Records a common declaration for already homogeneous elements.</summary>
+    /// <summary>Records a common declaration that preserves every declared element domain.</summary>
     /// <typeparam name="T">Input row type.</typeparam>
     /// <param name="args">Element readers.</param>
     /// <param name="fixedWidth">Whether the constructor fixes the result length.</param>
@@ -314,12 +314,12 @@ internal static class SqlList
                 continue;
             }
 
-            if (type is null || (element != "NULL" && element != type))
+            if (type is null || SqlSetType.Widen(element, type) is not { } common)
             {
                 return null;
             }
 
-            element = type;
+            element = common;
         }
 
         return fixedWidth ? $"{element}[{args.Count}]" : $"{element}[]";

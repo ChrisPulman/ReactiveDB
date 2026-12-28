@@ -22,7 +22,7 @@ public sealed class RecursivePolicySetTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("INTERSECT ALL", 1, 0)]
     [Arguments("EXCEPT ALL", 1, 3)]
     public async Task BagOperations(string operation, int firstCount, int secondCount, CancellationToken cancellationToken)
@@ -59,7 +59,7 @@ public sealed class RecursivePolicySetTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task UnionByName(CancellationToken cancellationToken)
     {
         const string sql = $"{RecursiveRows}SELECT label, n FROM t UNION BY NAME SELECT 2 AS n, 'b' AS label";

@@ -29,6 +29,7 @@ public sealed class SqlNativeSettingsTests
             "SELECT name, value, input_type, scope, default_value FROM reactivedb_settings() ORDER BY name",
             [
                 ["TimeZone", "UTC", varchar, Scope, "UTC"],
+                ["aggregate_workers", 1, integer, Scope, 1],
                 ["arithmetic_profile", "legacy", varchar, Scope, "legacy"],
                 ["bignum_max_digits", DefaultDigits, integer, Scope, DefaultDigits],
                 ["buffer_max_rows", int.MaxValue, integer, Scope, int.MaxValue],

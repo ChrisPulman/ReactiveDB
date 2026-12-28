@@ -22,7 +22,7 @@ public sealed class MalformedInputFuzzTests
     private const int DatabaseCaseCount = 48;
 
     /// <summary>Watchdog for each corpus, in milliseconds.</summary>
-    private const int CorpusTimeout = 120_000;
+    private const int CorpusTimeout = TestHangGuard.Milliseconds;
 
     /// <summary>Largest JSON line accepted by the JSON Lines corpus.</summary>
     private const int MaxRecordBytes = 16;

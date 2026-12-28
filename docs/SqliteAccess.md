@@ -9,6 +9,8 @@ Pass an existing `RelationalDatabase`, a literal object name, an explicit schema
 ```csharp
 using ReactiveDB;
 
+namespace Examples;
+
 public static class PrintMetadataExample
 {
     public static async Task PrintMetadataAsync(RelationalDatabase database, CancellationToken cancellationToken)
@@ -51,6 +53,8 @@ Use `CheckForeignKeysAsync` to inspect existing violations separately from decla
 ```csharp
 using ReactiveDB;
 
+namespace Examples;
+
 public static class InspectSqliteCatalogExample
 {
     public static async Task InspectAsync(RelationalDatabase database, CancellationToken cancellationToken)
@@ -91,6 +95,8 @@ These helpers use the caller-selected ADO.NET provider and its SQLite runtime. E
 
 ```csharp
 using ReactiveDB;
+
+namespace Examples;
 
 public static class ReadSnapshotExample
 {

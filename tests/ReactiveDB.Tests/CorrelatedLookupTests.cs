@@ -21,7 +21,7 @@ public sealed class CorrelatedLookupTests
     [Arguments("(VALUES (999999999999))", "range(1000000000000)", 1)]
     public async Task Lookup(string outer, string inner, int expected)
     {
-        const int timeoutSeconds = 10;
+        const int timeoutSeconds = TestHangGuard.Seconds;
         using var query = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
         using var reader = new CancellationTokenSource();
         var sql = $"SELECT i FROM {outer} a(i) WHERE EXISTS (SELECT 1 FROM {inner} b(j) WHERE a.i = b.j)";

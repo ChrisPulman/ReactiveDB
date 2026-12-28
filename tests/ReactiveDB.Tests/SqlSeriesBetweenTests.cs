@@ -98,7 +98,7 @@ public sealed class SqlSeriesBetweenTests
     {
         const string query = "SELECT COUNT(*) AS n, MIN(i) AS lo, MAX(i) AS hi FROM range(9223372036854775807) t(i) WHERE i BETWEEN 1 AND 9223372036854775805";
         const string sum = "SELECT SUM(i) AS s FROM generate_series(9223372036854775807, -9223372036854775808, -1) t(i) WHERE i BETWEEN -4000000000 AND 4000000001";
-        const int timeoutSeconds = 5;
+        const int timeoutSeconds = TestHangGuard.Seconds;
         const long expectedCount = 9_223_372_036_854_775_805L;
         const long expectedMaximum = 9_223_372_036_854_775_805L;
         const decimal expectedSum = 4_000_000_001M;
@@ -147,7 +147,7 @@ public sealed class SqlSeriesBetweenTests
     {
         const string query = "SELECT i FROM range(9223372036854775807) t(i) WHERE i BETWEEN 0 AND 0";
         const int cancelDelayMilliseconds = 20;
-        const int timeoutSeconds = 60;
+        const int timeoutSeconds = TestHangGuard.Seconds;
 
         using var cancellation = new CancellationTokenSource();
         var snapshot = new Database().Current;

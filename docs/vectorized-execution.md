@@ -205,10 +205,23 @@ Read the `explain_value` for `explain_key = 'vectorized'`. The binder emits stag
 | Ordered projection | `scan[, filter], (sort or top n), (projection or computed projection)` | Collated text or DECIMAL sort key, unsupported expression, or arithmetic beyond the step budget |
 | Output DISTINCT and DISTINCT ON | `scan[, filter], distinct[, sort or top n], (projection or computed projection)` | Unsupported distinct key, projection or ordering term |
 | Global reduction | `scan[, filter][, aggregate filter][, computed input], aggregate` | Unsupported input, aggregate signature, DISTINCT modifier or FILTER, or retained aggregate ordering |
+| Parallel global reduction | `scan[, filter], parallel aggregate` | See [parallel reduction](#parallel-reduction) |
 | Grouped reduction | `scan[, filter][, aggregate filter][, computed input], grouped aggregate` | Grouping sets and unsupported grouping expressions, collation, source or reduction |
 | Row fallback | `none` | No bound vector plan. `EXPLAIN` provides the same fallback value for all of these cases |
 
 For example, `scan, filter, aggregate filter, computed input, grouped aggregate` identifies an eligible grouped query with a statement filter, an aggregate-local filter and computed inputs. `EXPLAIN ANALYZE` adds `vectorized_batches` for a lowered plan, including `0` for empty input. The counter counts non-empty physical batches, including batches whose filter selects no rows.
+
+### Parallel reduction
+
+`SET aggregate_workers = 4` lets a global reduction use up to 16 workers. The default is 1, so ordinary queries keep the serial plan. One reader fills parts of up to 8192 records in scan order. Each worker filters and reduces its own part. After the last part, the engine merges the states of all workers, including the workers that had no input. An empty input therefore gives `COUNT(*) = 0` and `SUM(x) = NULL`.
+
+The plan uses this path when all of these conditions are true:
+
+- The query reads one SQL table and has no `GROUP BY`, `DISTINCT` aggregate, aggregate `FILTER` or computed input.
+- Every result is `COUNT(*)`, or `COUNT`, `SUM`, `AVG`, `MIN` or `MAX` over an integer column. The order of the input cannot change these results. `DOUBLE` sums depend on the order.
+- `query_memory_bytes` has no limit, because the budget does not cover the buffers of the workers.
+
+Other queries keep one worker. `EXPLAIN` shows `parallel aggregate`, and `EXPLAIN ANALYZE` adds `aggregate_workers`, the number of merged states. A derived table, such as `(SELECT 1 AS x WHERE FALSE) t`, stays on the row engine.
 
 ### Differential evidence
 
@@ -222,19 +235,19 @@ For example, `scan, filter, aggregate filter, computed input, grouped aggregate`
 | OPTIMIZER-06 | `OptimizerConformanceTests.StatisticsAlterEstimatesOnly` checks statistics publication, unchanged answers and canceled analysis. |
 | OPTIMIZER-07 | `VectorRepresentationTests` checks the SQL row reference and scalar/vector kernels at capacities 1, 2 and 2048 across flat, constant and dictionary encodings. It checks NULL validity, filtering, repeated physical indices and invalid representations. |
 | OPTIMIZER-08 | `SqlIntegerJoinTests.Optimizer08Multiplicity` returns six with one worker, multiple workers and forced spill; `ParallelBuildPreservesMultiplicity` covers skew. |
-| OPTIMIZER-09 | `OptimizerConformanceTests.EmptyAggregateState` checks `(0,NULL)` for empty input. This test does not explicitly select parallel aggregation. |
-| OPTIMIZER-10 | `OptimizerConformanceTests.RuntimeExplanationExecutesOnce` checks runtime source/output rows and their absence from ordinary explanation. It does not validate a JSON schema. |
+| OPTIMIZER-09 | `OptimizerConformanceTests.EmptyAggregateState` checks `(0,NULL)` for the derived table of the specification on the row engine. `SqlParallelAggregateTests.EmptyInputUsesTheParallelPath` checks `(0,NULL)` for an empty table and for filters that reject every row, with `parallel aggregate` in the plan and four merged worker states at run time. `ParallelEqualsSerial` compares both paths for 0 to 70,000 rows. |
+| OPTIMIZER-10 | `OptimizerConformanceTests.RuntimeExplanationExecutesOnce` checks runtime source/output rows and their absence from ordinary explanation. `SqlExplainJsonTests` validates structured plans of representative queries against the [published schema](schemas/explain-v1.schema.json), and checks that `EXPLAIN (ANALYZE, FORMAT JSON)` reads its source once. |
 | OPTIMIZER-11 | `SqlExternalSortTests.SeriesSpillsAndReturnsEveryRow`, `BudgetedSqlReleasesRunsOnEarlyDisposeAndQuotaFailure` and `CorruptFinalFrameReleasesAllResources` cover bounded output and cleanup. |
 | OPTIMIZER-12 | `OptimizerConformanceTests.SnapshotCorrectnessSurvivesPlanReuse` compares the captured query with a later committed view. |
 | OPTIMIZER-13 | `SqlExternalSortTests.SeriesCancellationReleasesSpillFiles` and `SqlExternalSortMergeTests.IntermediateMergeCancellationReleasesEveryRun` cover both tokens and merge cleanup. |
-| OPTIMIZER-14 | `OptimizerEquivalenceCorpusTests.IndexedPlansMatchReference` compares seeded indexed and statistics-informed plans with an unindexed reference. It does not exercise every legal optimization or record both structured plans. |
+| OPTIMIZER-14 | `OptimizerEquivalenceCorpusTests.IndexedPlansMatchReference` compares seeded indexed and statistics-informed plans with an unindexed reference, including collations and correlated subqueries. `OptimizationMatchesReference` and the source tests in the same class run each [listed optimization](query-optimization.md#optimizations-in-the-corpus) and require proof that it was selected. `MismatchMessageReproducesTheFailure` checks that a failure contains the seed, both statements and both structured plans. |
 | OPTIMIZER-15 | `SqlVectorizedV1Tests.NullableTuplesKeepCountsAndDistinctValues` asserts the specification's four typed groups and the empty result. `MixedGroupReductionsRetainTheFilteredTail` uses BIGINT, VARCHAR and INTEGER keys with a repeated key term and selects one row from each of two full batches and a one-row tail. `SqlVectorizedGroupPairsTests`, `SqlVectorizedWideKeysTests`, `SqlVectorizedMixedKeysTests` and `SqlVectorizedEmptyKeysTests` cover reordered, wider and all-null keys and an empty selection. |
 | OPTIMIZER-16 | `SqlVectorizedV1Tests` compares mixed-key integral, text and DOUBLE reductions, duplicate and NULL inputs, NaN, both infinities, decimal accumulation overflow and finite inputs outside decimal range. The error fixture checks that an aggregate-local filter excludes the failing value while `COUNT(d)` still counts it. `SqlVectorizedEquivalenceTests` binds supported computed and DOUBLE keys, and checks that collated and grouping-set keys, `SUM(DISTINCT ...)` and `MEDIAN` report `none`. `SqlVectorizedExecutionTests` and `SqlVectorizedDoubleCancellationTests` cover cancellation. |
 | OPTIMIZER-17 | `SqlVectorizedV1Tests.MixedOrderKeepsCrossBatchPeers` checks typed results, stable peers and full-tuple ties for mixed INTEGER, BIGINT, DOUBLE, VARCHAR and TEXT terms with explicit direction and null placement. It checks the `int.MaxValue` boundary, percentage pages and zero source reads at 0%. `MixedOrderWithCollationFallsBack` checks the row plan on the same fixture. `SqlVectorizedTiesTests`, `SqlVectorizedFullSortTests`, `SqlVectorizedPercentOrderTests` and `SqlVectorizedSortFallbackTests` exercise empty input, additional page shapes and unsupported sort terms. |
 
 The packaged Native AOT smoke entry point calls [grouped DOUBLE and distinct checks](../samples/Smoke/VectorizedGroupChecks.cs) and [mixed ordering and paging checks](../samples/Smoke/VectorizedSortChecks.cs). The TUnit differential tests select the three execution paths through internal switches. The packaged consumer exercises the default SQL path through the public API.
 
-OPTIMIZER-16 retains older wording that expects computed and DOUBLE grouping keys to fall back. Supported keys now lower; `SqlVectorizedEquivalenceTests` checks that behavior, while unsupported shapes retain tested fallbacks. The remaining literal acceptance evidence limits (parallel empty aggregation, JSON schema validation and the full optimizer corpus) are recorded in the [qualification report](readiness-audit/R18-qualification.md#acceptance-evidence-limits).
+The specification of OPTIMIZER-16 now matches the implementation: supported computed and DOUBLE grouping keys use the vector path, and the listed other shapes fall back. The [qualification report](readiness-audit/R18-qualification.md#acceptance-evidence-limits) records the remaining limits of the evidence.
 
 ### Evidence
 

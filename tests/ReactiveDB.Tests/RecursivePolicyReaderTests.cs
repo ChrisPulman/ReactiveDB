@@ -17,7 +17,7 @@ public sealed class RecursivePolicyReaderTests
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task OverlappingReaders(bool keyed, CancellationToken token)
     {
         const int readers = 2;

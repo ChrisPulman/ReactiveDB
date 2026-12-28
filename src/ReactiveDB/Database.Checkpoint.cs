@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Security.Cryptography;
-
 namespace ReactiveDB;
 
 /// <summary>Restores portable checkpoints to in-memory catalogs.</summary>
@@ -20,41 +18,47 @@ public sealed partial class Database
         ArgumentNullException.ThrowIfNull(schema);
         cancellationToken.ThrowIfCancellationRequested();
         _ = JournalFiles.ValidateLength(checkpoint.Length);
-        var image = checkpoint.ToArray();
-        await using var stream = new MemoryStream(image, writable: false);
-        var prefix = image.AsSpan(0, sizeof(long));
-        System.Text.Json.JsonDocument document;
-        var paged = CheckpointPages.IsPaged(prefix);
-        if (CheckpointPageFile.IsFormat3(prefix) || (!paged && await CheckpointPageFile.HasSecondarySuperblockAsync(stream, cancellationToken).ConfigureAwait(false)))
-        {
-            document = await CheckpointPageFile.ReadAsync(stream, null, cancellationToken).ConfigureAwait(false);
-        }
-        else
-        {
-            ReadOnlyMemory<byte> payload;
-            if (paged)
-            {
-                payload = await CheckpointPages.ReadAsync(stream, cancellationToken).ConfigureAwait(false);
-            }
-            else
-            {
-                const int size = SHA256.HashSizeInBytes;
-                payload = image.AsMemory(size);
-                var digest = await JournalRecoveryWork.HashAsync(payload, cancellationToken).ConfigureAwait(false);
-                if (!digest.AsSpan().SequenceEqual(image.AsSpan(0, size)))
-                {
-                    throw new InvalidDataException("Incomplete or corrupt ReactiveDB checkpoint.");
-                }
-            }
+        var document = await CheckpointImage.ReadAsync(checkpoint.ToArray(), null, cancellationToken).ConfigureAwait(false);
+        return await RestoreAsync(document, schema, false, cancellationToken).ConfigureAwait(false);
+    }
 
-            document = await JournalRecoveryWork.ParseAsync(payload, cancellationToken).ConfigureAwait(false);
-        }
+    /// <summary>Restores an independent in-memory database from an encrypted checkpoint or backup without file-system access.</summary>
+    /// <param name="checkpoint">Complete encrypted image. The caller retains ownership.</param>
+    /// <param name="schema">Typed table serialization registrations.</param>
+    /// <param name="keyProvider">Source of the wrapping key named in the image.</param>
+    /// <param name="cancellationToken">Cancels validation and recovery.</param>
+    /// <returns>A database with the recovered catalog and the normal reactive APIs.</returns>
+    /// <exception cref="InvalidDataException">The image is corrupt, modified or incomplete.</exception>
+    /// <exception cref="DatabaseKeyException">The image is not encrypted, or its key is missing or incorrect.</exception>
+    public static async ValueTask<Database> FromCheckpointAsync(ReadOnlyMemory<byte> checkpoint, DatabaseSchema schema, IDatabaseKeyProvider keyProvider, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(schema);
+        ArgumentNullException.ThrowIfNull(keyProvider);
+        cancellationToken.ThrowIfCancellationRequested();
+        await using var stream = new MemoryStream(checkpoint.ToArray(), writable: false);
+        var (document, protection) = await DatabaseProtection.ReadAsync(stream, keyProvider, cancellationToken).ConfigureAwait(false);
+        protection.Dispose();
+        return await RestoreAsync(document, schema, true, cancellationToken).ConfigureAwait(false);
+    }
 
+    /// <summary>Rebuilds the catalog from a verified document.</summary>
+    /// <param name="document">Verified checkpoint, disposed here.</param>
+    /// <param name="schema">Typed table serialization registrations.</param>
+    /// <param name="encrypted">Whether the source was encrypted.</param>
+    /// <param name="cancellationToken">Cancels recovery.</param>
+    /// <returns>The restored database.</returns>
+    private static async ValueTask<Database> RestoreAsync(System.Text.Json.JsonDocument document, DatabaseSchema schema, bool encrypted, CancellationToken cancellationToken)
+    {
         using (document)
         {
             var snapshot = schema.Read(document.RootElement, cancellationToken);
             var restored = await SqlRelations.RestoreAsync(snapshot, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+            if (encrypted)
+            {
+                restored.RandomState.MarkEncrypted();
+            }
+
             var database = new Database();
             database._current = new(restored.Version, restored.Tables, restored.CommitId, restored.RandomState)
             {
