@@ -17,7 +17,7 @@ public sealed class ReconnectingDatabaseLinkTests
     private const string WriteOperation = "write";
 
     /// <summary>Maximum test lifetime in seconds.</summary>
-    private const int TimeoutSeconds = 30;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Initial connection plus one replacement.</summary>
     private const int ExpectedConnectionAttempts = 2;

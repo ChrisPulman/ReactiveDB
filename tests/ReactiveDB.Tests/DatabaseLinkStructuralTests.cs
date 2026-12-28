@@ -10,7 +10,7 @@ namespace ReactiveDB.Tests;
 public sealed class DatabaseLinkStructuralTests
 {
     /// <summary>Bounded fixture lifetime in seconds.</summary>
-    private const int TimeoutSeconds = 30;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>First rejected structural field count and field name length.</summary>
     private const int OversizedFields = 129;

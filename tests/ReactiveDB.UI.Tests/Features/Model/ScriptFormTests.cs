@@ -38,7 +38,7 @@ public sealed class ScriptFormTests
     private const string Write = "Write script";
 
     /// <summary>Longest wait for a dialog.</summary>
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan Patience = TestHangGuard.Duration;
 
     /// <summary>The keyboard selects another product and rows, and the script opens in an editor.</summary>
     /// <returns>Test completion.</returns>

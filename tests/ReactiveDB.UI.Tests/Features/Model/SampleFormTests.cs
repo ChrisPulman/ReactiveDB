@@ -54,7 +54,7 @@ public sealed class SampleFormTests
     private const string AddRows = "Add rows";
 
     /// <summary>Longest wait for a dialog to finish.</summary>
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan Patience = TestHangGuard.Duration;
 
     /// <summary>The preview follows the settings, mistakes are explained, and the rows are stored.</summary>
     /// <param name="width">Window width.</param>

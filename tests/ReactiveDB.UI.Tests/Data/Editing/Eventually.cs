@@ -8,7 +8,7 @@ namespace ReactiveDB.UI.Tests.Data.Editing;
 internal static class Eventually
 {
     /// <summary>Seconds after which a test gives up.</summary>
-    private const int Limit = 60;
+    private const int Limit = TestHangGuard.Seconds;
 
     /// <summary>Milliseconds between two checks.</summary>
     private const int Interval = 5;

@@ -38,9 +38,9 @@ public sealed class SqlVectorizedMembershipAllocationTests
         int[] selection = [2, 1, 0];
         var input = selected ? selection.AsMemory() : (ReadOnlyMemory<int>?)null;
         var count = Probe(warmup);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        count += Probe(iterations);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var measured = 0;
+        var allocated = AllocationSamples.Measure(() => measured = Probe(iterations));
+        count += measured;
         await Assert.That(count).IsEqualTo((warmup + iterations) * predicates.Length);
         await Assert.That(allocated).IsEqualTo(0L);
 

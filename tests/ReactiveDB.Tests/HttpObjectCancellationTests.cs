@@ -17,7 +17,7 @@ public sealed class HttpObjectCancellationTests
     private const int RangeRequest = 2;
 
     /// <summary>Maximum time to reach a gated request.</summary>
-    private const int TimeoutSeconds = 5;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Full-object response payload.</summary>
     private static readonly byte[] BufferedPayload = [1, 2, 3, 4];

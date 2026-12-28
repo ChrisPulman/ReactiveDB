@@ -28,7 +28,7 @@ public sealed class RecursiveLimitOrdinaryTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task Iterations_ExactLimit_AllowsEmptyFinalRound(CancellationToken token)
     {
         var database = new Database();
@@ -45,7 +45,7 @@ public sealed class RecursiveLimitOrdinaryTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task Iterations_OverLimit_Throws(CancellationToken token)
     {
         var database = new Database();
@@ -58,7 +58,7 @@ public sealed class RecursiveLimitOrdinaryTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task Rows_ExactLimit_CountsDuplicateCandidates(CancellationToken token)
     {
         var database = new Database();
@@ -75,7 +75,7 @@ public sealed class RecursiveLimitOrdinaryTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task Rows_OverLimit_Throws(CancellationToken token)
     {
         var database = new Database();
@@ -88,7 +88,7 @@ public sealed class RecursiveLimitOrdinaryTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task Rows_AnchorExceedsLimit_Throws(CancellationToken token)
     {
         var database = new Database();

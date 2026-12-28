@@ -14,7 +14,7 @@ public sealed class RecursivePolicyJoinTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("JOIN {0} USING (k)", "nocase.noaccent", 2)]
     [Arguments("NATURAL JOIN {0}", "nocase.noaccent", 2)]
     [Arguments("JOIN {0} ON l.k = r.k", "nocase.noaccent", 2)]
@@ -40,7 +40,7 @@ public sealed class RecursivePolicyJoinTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("JOIN {0} USING (k)")]
     [Arguments("NATURAL JOIN {0}")]
     [Arguments("JOIN {0} ON l.k = r.k")]

@@ -25,7 +25,7 @@ public sealed class LinkGuardTests
     private const int FirstPort = 26_480;
 
     /// <summary>Longest wait for both clients.</summary>
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan Limit = TestHangGuard.Duration;
 
     /// <summary>Time between two looks at the clients.</summary>
     private static readonly TimeSpan Interval = TimeSpan.FromMilliseconds(20);

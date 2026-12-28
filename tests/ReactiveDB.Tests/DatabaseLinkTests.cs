@@ -25,10 +25,10 @@ public sealed class DatabaseLinkTests
     private const string SimpleQuery = "SELECT 1";
 
     /// <summary>Per-test deadline in seconds.</summary>
-    private const int TestTimeoutSeconds = 30;
+    private const int TestTimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Handshake failure deadline in seconds.</summary>
-    private const int HandshakeTimeoutSeconds = 15;
+    private const int HandshakeTimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>First invalid operation name length.</summary>
     private const int OversizedName = 129;
@@ -388,9 +388,6 @@ public sealed class DatabaseLinkTests
     /// <summary>Disposable private PKI used only by tests.</summary>
     internal sealed class Certificates : IDisposable
     {
-        /// <summary>Certificate key size.</summary>
-        private const int KeySize = 2048;
-
         /// <summary>Root validity margin in days.</summary>
         private const int RootMarginDays = 3;
 
@@ -408,8 +405,10 @@ public sealed class DatabaseLinkTests
         internal Certificates(TimeProvider clock)
         {
             _clock = clock;
-            using var key = RSA.Create(KeySize);
-            var request = new CertificateRequest("CN=Link test root", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+
+            // Keep independent trust roots without generating four RSA key pairs per loopback host.
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var request = new CertificateRequest("CN=Link test root", key, HashAlgorithmName.SHA256);
             request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
             request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.DigitalSignature, true));
             var rootNames = new SubjectAlternativeNameBuilder();
@@ -466,10 +465,10 @@ public sealed class DatabaseLinkTests
         /// <returns>Certificate with key.</returns>
         private X509Certificate2 Leaf(string name, bool server, bool expired)
         {
-            using var key = RSA.Create(KeySize);
-            var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            var request = new CertificateRequest($"CN={name}", key, HashAlgorithmName.SHA256);
             request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyEncipherment, true));
+            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
             request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new(server ? "1.3.6.1.5.5.7.3.1" : "1.3.6.1.5.5.7.3.2") }, true));
             var names = new SubjectAlternativeNameBuilder();
             names.AddDnsName(name);

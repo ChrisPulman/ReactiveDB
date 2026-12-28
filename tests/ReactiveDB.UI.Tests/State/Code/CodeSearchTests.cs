@@ -20,7 +20,7 @@ public sealed class CodeSearchTests
     private const int Share = 50;
 
     /// <summary>Longest time for one search on it.</summary>
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan Limit = TestHangGuard.Duration;
 
     /// <summary>Regular expressions find the longest or shortest text from the left, as in other tools.</summary>
     /// <param name="pattern">Expression.</param>

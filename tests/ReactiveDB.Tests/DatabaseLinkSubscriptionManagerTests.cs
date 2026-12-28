@@ -11,7 +11,7 @@ namespace ReactiveDB.Tests;
 public sealed class DatabaseLinkSubscriptionManagerTests
 {
     /// <summary>Bounded test lifetime in seconds.</summary>
-    private const int TimeoutSeconds = 10;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Final source version in the slow-reader test.</summary>
     private const int LatestVersion = 100;

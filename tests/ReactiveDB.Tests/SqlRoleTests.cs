@@ -29,7 +29,7 @@ public sealed class SqlRoleTests
     private const int EntryCount = 2;
 
     /// <summary>Bound on each asynchronous test scenario.</summary>
-    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan Deadline = TestHangGuard.Duration;
 
     /// <summary>Checks that readers see committed grants and concurrent writers preserve both grants.</summary>
     /// <returns>Test completion.</returns>

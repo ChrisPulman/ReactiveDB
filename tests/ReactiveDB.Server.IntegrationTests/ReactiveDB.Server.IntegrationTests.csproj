@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
+    <Compile Include="../ReactiveDB.Tests/TestHangGuard.cs" Link="TestHangGuard.cs" />
     <PackageReference Include="TUnit" />
     <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <PackageReference Include="Microsoft.Data.SqlClient" />

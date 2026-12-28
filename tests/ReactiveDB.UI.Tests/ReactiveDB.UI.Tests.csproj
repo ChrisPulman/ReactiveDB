@@ -8,6 +8,7 @@
     <RuntimeHostConfigurationOption Include="System.IO.Compression.UseStrictValidation" Value="true" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../ReactiveDB.Tests/TestHangGuard.cs" Link="TestHangGuard.cs" />
     <PackageReference Include="TUnit" />
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
     <PackageReference Include="Avalonia.Headless" />

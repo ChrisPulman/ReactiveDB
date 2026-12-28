@@ -11,7 +11,7 @@ public sealed class RecursivePolicyHistoryTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task HistoryFilterUsesStepPolicy(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE r(k, n) USING KEY (k) AS (SELECT 'A', 0 UNION ALL "
@@ -24,7 +24,7 @@ public sealed class RecursivePolicyHistoryTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task HistoryJoinUsesStepPolicy(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE r(k, n) USING KEY (k) AS (SELECT 'A', 0 UNION ALL "
@@ -37,7 +37,7 @@ public sealed class RecursivePolicyHistoryTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task KeyReplacementUsesStepPolicy(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE r(k, n) USING KEY (k) AS (SELECT 'A', 0 UNION ALL "

@@ -321,7 +321,7 @@ public sealed class FileRoundTripTests
             }
 
             File.Move(path, stem);
-            Directory.Move($"{path}.wal", $"{stem}.wal");
+            CopyJournal(path, stem);
             await using var restored = await DatabaseFile.OpenAsync(stem, schema, CancellationToken.None);
             await Assert.That(restored.Current.Version).IsEqualTo(TwoVersions);
             await Assert.That(File.Exists(stem + DatabaseFile.FileExtension)).IsFalse();
@@ -341,7 +341,7 @@ public sealed class FileRoundTripTests
                 _ = await database.WriteAsync(static (transaction, token) => ValueTask.CompletedTask, CancellationToken.None);
             }
 
-            Directory.Move($"{path}.wal", $"{stem}.wal");
+            CopyJournal(path, stem);
             await Assert.That(async () =>
             {
                 await using var ignored = await DatabaseFile.OpenAsync(stem, CreateSchema(), CancellationToken.None);
@@ -370,6 +370,18 @@ public sealed class FileRoundTripTests
             await Assert.That(File.Exists(custom)).IsTrue();
             await Assert.That(File.Exists(custom + DatabaseFile.FileExtension)).IsFalse();
         });
+
+    /// <summary>Copies closed journal segments without renaming a Windows directory under inspection.</summary>
+    /// <param name="source">Original database path.</param>
+    /// <param name="destination">Extensionless database path.</param>
+    private static void CopyJournal(string source, string destination)
+    {
+        var target = Directory.CreateDirectory($"{destination}.wal");
+        foreach (var segment in Directory.EnumerateFiles($"{source}.wal"))
+        {
+            File.Copy(segment, Path.Combine(target.FullName, Path.GetFileName(segment)));
+        }
+    }
 
     /// <summary>Creates registrations used by the tests.</summary>
     /// <returns>The schema.</returns>

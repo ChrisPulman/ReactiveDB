@@ -231,7 +231,7 @@ public sealed class SqlExternalSortTests
     [Arguments(true, true)]
     public async Task SeriesCancellationReleasesSpillFiles(bool consumer, bool both)
     {
-        const int timeoutSeconds = 30;
+        const int timeoutSeconds = TestHangGuard.Seconds;
         using var directory = new SpillDirectory();
         var database = new Database();
         await Configure(database, directory, SeriesBudget);

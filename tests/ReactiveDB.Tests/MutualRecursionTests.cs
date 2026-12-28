@@ -20,7 +20,7 @@ public sealed class MutualRecursionTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task EmptyWorkingSetAndReplay(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM b WHERE n < 4), "
@@ -35,7 +35,7 @@ public sealed class MutualRecursionTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task UnionDeduplicatesPerRelation(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(n) AS (VALUES (1),(1) UNION SELECT n FROM b), "
@@ -48,7 +48,7 @@ public sealed class MutualRecursionTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task ThreeMembers(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM b WHERE n < 3), "
@@ -62,7 +62,7 @@ public sealed class MutualRecursionTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task HelperDependenciesAndMaterialization(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE a(n) AS MATERIALIZED (SELECT start_value FROM helper UNION ALL SELECT n + 1 FROM b WHERE n < 3), "
@@ -75,7 +75,7 @@ public sealed class MutualRecursionTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task LimitStopsUnboundedCycle(CancellationToken cancellationToken)
     {
         const string sql = "WITH RECURSIVE a(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM b), "

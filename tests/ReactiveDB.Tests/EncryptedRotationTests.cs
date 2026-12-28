@@ -20,7 +20,7 @@ public sealed class EncryptedRotationTests
     private const int Readers = 2;
 
     /// <summary>Bounds background readers when a test fails.</summary>
-    private static readonly TimeSpan Limit = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan Limit = TestHangGuard.Duration;
 
     /// <summary>Rotates keys while a snapshot is pinned and readers are active, then requires only the new key.</summary>
     /// <param name="rewrite">Whether to rotate the data key too.</param>

@@ -35,9 +35,8 @@ public sealed class IntegerSetTextReuseTests
         string?[] warmupValues = ["alpha", "beta", null];
         string?[] measurementValues = [new string("alpha".AsSpan()), new string("beta".AsSpan()), null];
         var acceptedDuringWarmup = Probe(Warmup, warmupValues);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var acceptedDuringMeasurement = Probe(Iterations, measurementValues);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var acceptedDuringMeasurement = 0;
+        var allocated = AllocationSamples.Measure(() => acceptedDuringMeasurement += Probe(Iterations, measurementValues));
 
         await Assert.That(acceptedDuringWarmup).IsEqualTo(DistinctKeys);
         await Assert.That(acceptedDuringMeasurement).IsEqualTo(0);

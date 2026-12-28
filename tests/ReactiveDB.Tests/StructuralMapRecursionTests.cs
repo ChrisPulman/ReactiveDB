@@ -20,7 +20,7 @@ public sealed class StructuralMapRecursionTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task PromotedMapKeyReplacesSeed(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE r(k,v) USING KEY(k) AS ("
@@ -40,7 +40,7 @@ public sealed class StructuralMapRecursionTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task NullMapEntryDoesNotEqualZero(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE r(k,v) USING KEY(k) AS ("

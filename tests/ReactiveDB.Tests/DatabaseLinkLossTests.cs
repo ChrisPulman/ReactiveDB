@@ -10,7 +10,7 @@ namespace ReactiveDB.Tests;
 public sealed class DatabaseLinkLossTests
 {
     /// <summary>Bounded test lifetime in seconds.</summary>
-    private const int TimeoutSeconds = 20;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Canceling one watch while its request is being written must not close the connection of the others.</summary>
     /// <returns>Verification completion.</returns>

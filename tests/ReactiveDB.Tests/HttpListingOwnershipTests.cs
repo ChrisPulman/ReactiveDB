@@ -45,7 +45,7 @@ public sealed class HttpListingOwnershipTests
     [Test]
     public async Task ConcurrentEnumerationsHaveIndependentPagination()
     {
-        const int timeoutSeconds = 30;
+        const int timeoutSeconds = TestHangGuard.Seconds;
         const int maximumPages = 2;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
         var token = deadline.Token;

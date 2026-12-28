@@ -13,7 +13,7 @@ public sealed class RecursiveUnionTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>Test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("SELECT 1 UNION ALL SELECT n + 1 FROM t WHERE n < 5", "12345")]
     [Arguments("VALUES (1), (1) UNION ALL SELECT n + 1 FROM t WHERE n < 3", "112233")]
     [Arguments("VALUES (1), (1) UNION SELECT n + 1 FROM t WHERE n < 3", "123")]
@@ -46,7 +46,7 @@ public sealed class RecursiveUnionTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>Test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("WITH RECURSIVE t AS (SELECT 1 AS n UNION ALL SELECT n + 1 AS n FROM t) SELECT n FROM t LIMIT 3")]
     [Arguments("with recursive t(n) as materialized (select 1 union all select n + 1 from T where n < 3) select n from t")]
     [Arguments("WITH RECURSIVE t(n) AS (SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3), s AS (SELECT 'FROM s' AS x) SELECT n FROM t")]

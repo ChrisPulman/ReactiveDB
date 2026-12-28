@@ -11,7 +11,7 @@ public sealed class SqlRoleMutationCoverageTests
     private const string Writer = "writer";
 
     /// <summary>Maximum time for one mutation scenario.</summary>
-    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan Deadline = TestHangGuard.Duration;
 
     /// <summary>Rejects privileges that do not apply to their resolved target.</summary>
     /// <param name="statement">An incompatible permission statement.</param>

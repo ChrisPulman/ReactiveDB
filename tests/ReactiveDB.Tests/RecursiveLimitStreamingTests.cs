@@ -20,7 +20,7 @@ public sealed class RecursiveLimitStreamingTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task ConsumerStopsAtBudget(CancellationToken cancellationToken)
     {
         var database = new Database();
@@ -37,7 +37,7 @@ public sealed class RecursiveLimitStreamingTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task OuterLimitStopsAtBudget(CancellationToken cancellationToken)
     {
         var database = new Database();
@@ -52,7 +52,7 @@ public sealed class RecursiveLimitStreamingTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task CancellationStopsBeforeNextRow(CancellationToken cancellationToken)
     {
         var database = new Database();

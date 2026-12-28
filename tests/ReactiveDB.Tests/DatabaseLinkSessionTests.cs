@@ -15,7 +15,7 @@ namespace ReactiveDB.Tests;
 public sealed class DatabaseLinkSessionTests
 {
     /// <summary>Deadline for transport tests.</summary>
-    private const int TimeoutSeconds = 20;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Bounded test update queue capacity.</summary>
     private const int QueueCapacity = 4;

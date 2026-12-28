@@ -43,7 +43,7 @@ public sealed class SqlSecurityProcessRecoveryTests
             using var ring = encrypted
                 ? new DatabaseKeyRing("security-probe", System.Security.Cryptography.SHA256.HashData([encryptionSeed]))
                 : null;
-            using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            using var deadline = new CancellationTokenSource(TestHangGuard.Duration);
             await KillProbeAsync(path, operation, committed, encrypted, deadline.Token);
             await WaitForLeaseAsync(path, deadline.Token);
 
@@ -103,7 +103,7 @@ public sealed class SqlSecurityProcessRecoveryTests
                 process.Kill();
             }
 
-            using var shutdown = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            using var shutdown = new CancellationTokenSource(TestHangGuard.Duration);
             await process.WaitForExitAsync(shutdown.Token);
         }
     }

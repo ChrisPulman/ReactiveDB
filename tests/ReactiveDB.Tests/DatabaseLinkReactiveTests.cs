@@ -27,7 +27,7 @@ public sealed class DatabaseLinkReactiveTests
     private const long ExpectedId = 42L;
 
     /// <summary>Bounded test lifetime in seconds.</summary>
-    private const int TestTimeoutSeconds = 30;
+    private const int TestTimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Checks independent subscriptions and responses sharing one TLS connection.</summary>
     /// <returns>Verification completion.</returns>

@@ -47,7 +47,7 @@ public sealed class QueryRequestTests
     private const string Cancel = "Cancel";
 
     /// <summary>Longest wait for a script.</summary>
-    private static readonly TimeSpan Limit = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan Limit = TestHangGuard.Duration;
 
     /// <summary>Lists the ways to stop a script before it starts.</summary>
     /// <returns>Whether the button is used instead of the key.</returns>

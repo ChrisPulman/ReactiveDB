@@ -8,7 +8,7 @@ namespace ReactiveDB.Tests;
 public sealed class RelationalSavepointEscapeTests
 {
     /// <summary>Maximum wait for each explicitly synchronized test phase.</summary>
-    private const int TimeoutSeconds = 5;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>An unfinished savepoint cannot hold rollback open or issue commands after expiry.</summary>
     /// <returns>Verification completion.</returns>

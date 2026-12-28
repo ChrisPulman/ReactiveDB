@@ -57,9 +57,7 @@ public sealed class SqlVectorizedMaskAllocationTests
         scan.LoadPage(rows, 0);
         int[] selected = [1, 0];
         Probe(warmup);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        Probe(iterations);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var allocated = AllocationSamples.Measure(() => Probe(iterations));
         await Assert.That(allocated).IsEqualTo(0L);
         await Assert.That(scan.OrderKey(integerDestination, 0)).IsEqualTo((true, Kept));
         await Assert.That(scan.OrderKey(integerDestination, 1).Valid).IsFalse();

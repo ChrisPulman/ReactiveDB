@@ -15,7 +15,7 @@ namespace ReactiveDB.Tests;
 public sealed partial class HttpExportLoopbackTests
 {
     /// <summary>Maximum operation duration.</summary>
-    private const int TimeoutSeconds = 10;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Maximum accepted request-header length.</summary>
     private const int MaximumHeaderBytes = 8192;

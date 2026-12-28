@@ -24,7 +24,7 @@ public sealed class SqlCatalogUseConcurrencyTests
     [Test]
     public async Task ParallelQueriesCaptureSelectionAndKeepConnectionsIsolated()
     {
-        const int seconds = 30;
+        const int seconds = TestHangGuard.Seconds;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         var token = deadline.Token;
         var primary = new Database();

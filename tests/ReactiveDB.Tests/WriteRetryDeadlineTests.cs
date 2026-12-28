@@ -86,7 +86,7 @@ public sealed class WriteRetryDeadlineTests
         await Assert.That(attempts).IsEqualTo(1);
         await Assert.That(pending.IsCompleted).IsFalse();
         await cancellation.CancelAsync();
-        await Assert.That(async () => await pending.WaitAsync(TimeSpan.FromMinutes(1))).Throws<OperationCanceledException>();
+        await Assert.That(async () => await pending.WaitAsync(TestHangGuard.Duration)).Throws<OperationCanceledException>();
         await Assert.That(attempts).IsEqualTo(1);
         var row = await database.Current.QuerySql("SELECT COUNT(*) AS n FROM items", CancellationToken.None).SingleAsync();
         await Assert.That(row["n"]).IsEqualTo(1L);

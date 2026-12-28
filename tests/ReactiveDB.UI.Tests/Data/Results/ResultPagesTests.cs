@@ -23,7 +23,7 @@ public sealed class ResultPagesTests
     private const long LargeDisk = 1L << 30;
 
     /// <summary>Longest wait for a background load.</summary>
-    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan Patience = TestHangGuard.Duration;
 
     /// <summary>Rows of a small list.</summary>
     private static readonly object?[][] ListRows = [[1, 2], [3, 4]];

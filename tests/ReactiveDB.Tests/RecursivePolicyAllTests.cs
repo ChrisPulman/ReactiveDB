@@ -11,7 +11,7 @@ public sealed class RecursivePolicyAllTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task RecursivePredicateAndDuplicates(CancellationToken cancellationToken)
     {
         const string sql = "WITH RECURSIVE t(label, depth) AS ("
@@ -26,7 +26,7 @@ public sealed class RecursivePolicyAllTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task OuterDistinctAndRenamedComparison(CancellationToken cancellationToken)
     {
         const string definition = "WITH RECURSIVE t(label, depth) AS ("

@@ -26,7 +26,7 @@ public sealed class ProcessRecoveryTests
             start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "ReactiveDB.RecoveryProbe.dll"));
             start.ArgumentList.Add(path);
             using var process = Process.Start(start)!;
-            using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            using var timeout = new CancellationTokenSource(TestHangGuard.Duration);
             try
             {
                 var signal = await process.StandardOutput.ReadLineAsync(timeout.Token);
@@ -44,7 +44,7 @@ public sealed class ProcessRecoveryTests
                     process.Kill();
                 }
 
-                await process.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(1));
+                await process.WaitForExitAsync().WaitAsync(TestHangGuard.Duration);
             }
 
             await WaitForLeaseReleaseAsync(path, timeout.Token);
@@ -111,7 +111,7 @@ public sealed class ProcessRecoveryTests
         start.ArgumentList.Add(path);
         start.ArgumentList.Add("rotate");
         using var process = Process.Start(start)!;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        using var timeout = new CancellationTokenSource(TestHangGuard.Duration);
         try
         {
             for (var commit = 0; commit < commits; commit++)
@@ -125,7 +125,7 @@ public sealed class ProcessRecoveryTests
         finally
         {
             process.Kill();
-            await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromMinutes(1));
+            await process.WaitForExitAsync(CancellationToken.None).WaitAsync(TestHangGuard.Duration);
         }
 
         await WaitForLeaseReleaseAsync(path, timeout.Token);

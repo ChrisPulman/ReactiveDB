@@ -20,7 +20,7 @@ public sealed class SqlMergeFailureTests
     {
         const string merge = "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED AND s.qty = 0 THEN DELETE "
             + "WHEN MATCHED THEN UPDATE SET qty = t.qty + s.qty WHEN NOT MATCHED THEN INSERT (id, qty) VALUES (s.id, s.qty)";
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        using var deadline = new CancellationTokenSource(TestHangGuard.Duration);
         var token = deadline.Token;
         await using (var file = await DatabaseFile.OpenAsync(path, new(), token))
         {

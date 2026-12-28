@@ -205,7 +205,8 @@ jobs:
           options=()
           if [[ "${{ matrix.os }}" == macos-26-intel ]]; then
             export DOTNET_PROCESSOR_COUNT=2
-            options=(-m:2 -nr:false -p:UseSharedCompilation=false -p:BuildInParallel=false)
+            # Each Intel matrix leg builds and tests its own framework. Only Windows packs both.
+            options=(-f "$TFM" -m:2 -nr:false -p:UseSharedCompilation=false -p:BuildInParallel=false)
           fi
           dotnet build ReactiveDB.slnx -c Release -warnaserror "${options[@]}"
       - uses: actions/checkout@v7

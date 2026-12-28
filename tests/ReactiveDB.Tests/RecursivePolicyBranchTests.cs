@@ -11,7 +11,7 @@ public sealed class RecursivePolicyBranchTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task MultipleAnchorsAndBranches(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE r(k,n) AS ("

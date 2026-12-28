@@ -16,7 +16,7 @@ public sealed class QueryKeyTests
     /// <param name="cancellationToken">Bounds recursive execution.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task CompositeNullKeys_ReplaceMatchingRows(CancellationToken cancellationToken)
     {
         const string sql = "WITH RECURSIVE r(a, b, v) USING KEY (b, a) AS ("
@@ -36,7 +36,7 @@ public sealed class QueryKeyTests
     /// <param name="cancellationToken">Bounds recursive execution.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task NestedKey_ConvertsAndMatchesEquivalentValue(CancellationToken cancellationToken)
     {
         const string sql = "WITH RECURSIVE r(k, v) USING KEY (k) AS ("
@@ -57,7 +57,7 @@ public sealed class QueryKeyTests
     /// <param name="cancellationToken">Bounds recursive execution.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task NestedKeys_SeparateNullAndZeroAndConverge(CancellationToken cancellationToken)
     {
         const string sql = "WITH RECURSIVE r(k, v) USING KEY (k) AS ("
@@ -89,7 +89,7 @@ public sealed class QueryKeyTests
     /// <param name="cancellationToken">Bounds recursive execution.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task PayloadAndKey_UseCommonWidenedTypes(CancellationToken cancellationToken)
     {
         const string sql = "WITH RECURSIVE r(k, v) USING KEY (k) AS ("
@@ -105,7 +105,7 @@ public sealed class QueryKeyTests
     /// <param name="cancellationToken">Bounds recursive execution.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task PayloadConversion_InvalidFixedWidthFails(CancellationToken cancellationToken)
     {
         const string sql = "WITH RECURSIVE r(k, v) USING KEY (k) AS ("

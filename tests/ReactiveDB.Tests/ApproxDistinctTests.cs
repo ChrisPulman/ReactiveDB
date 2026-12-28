@@ -110,7 +110,7 @@ public sealed class ApproxDistinctTests
         var pending = Read().ApproxCountDistinctAsync(cancel.Token).AsTask();
         await cancel.CancelAsync();
         resume.SetResult();
-        const int timeoutSeconds = 10;
+        const int timeoutSeconds = TestHangGuard.Seconds;
         await disposing.Task.WaitAsync(TimeSpan.FromSeconds(timeoutSeconds));
         await Assert.That(pending.IsCompleted).IsFalse();
         finish.SetResult();

@@ -39,7 +39,7 @@ public sealed class SubscriptionLifetimeTests
     [Test]
     public async Task DisposePending()
     {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        using var timeout = new CancellationTokenSource(TestHangGuard.Duration);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var released = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var signal = Rows().ToSignal(timeout.Token);
@@ -76,7 +76,7 @@ public sealed class SubscriptionLifetimeTests
         var arrived = 0;
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        using var deadline = new CancellationTokenSource(TestHangGuard.Duration);
         var source = Rows();
         var signal = source.ToSignal(deadline.Token);
         var table = new Table<int, int>(static item => item);

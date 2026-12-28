@@ -25,15 +25,16 @@ public sealed class SqlGroupLookupAllocationTests
         var groups = new Dictionary<SqlGroupCell[], int>(new SqlGroupCell.Comparer()) { [retained] = groupValue };
         var alternate = groups.GetAlternateLookup<ReadOnlySpan<SqlGroupCell>>();
 
-        // Charge every sample to the same budget, amortizing one-time runtime initialization.
-        var sum = Probe(iterations);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        for (var sample = 0; sample < samples; sample++)
+        var warmup = Probe(iterations);
+        var sum = 0;
+        var allocated = AllocationSamples.Measure(() =>
         {
-            sum += Probe(iterations);
-        }
-
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+            sum = warmup;
+            for (var sample = 0; sample < samples; sample++)
+            {
+                sum += Probe(iterations);
+            }
+        });
         await Assert.That(sum).IsEqualTo((samples + 1) * iterations * groupValue);
         await Assert.That(allocated).IsLessThanOrEqualTo(samples * allocationBudget);
 

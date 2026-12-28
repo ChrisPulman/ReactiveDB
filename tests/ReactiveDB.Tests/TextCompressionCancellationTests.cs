@@ -11,7 +11,7 @@ public sealed class TextCompressionCancellationTests
     private const int Ceiling = 1024;
 
     /// <summary>The bounded diagnostic timeout for the deterministic source gate.</summary>
-    private static readonly TimeSpan GateTimeout = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan GateTimeout = TestHangGuard.Duration;
 
     /// <summary>Both statement and consumer cancellation interrupt pending compressed reads without closing the source.</summary>
     /// <param name="json">Whether to query JSON instead of CSV.</param>

@@ -22,9 +22,8 @@ public sealed class SqlVectorizedDoubleAllocationTests
         var groups = new Dictionary<SqlGroupCell[], int>(new SqlGroupCell.Comparer([true, false])) { [retained] = groupValue };
         var alternate = groups.GetAlternateLookup<ReadOnlySpan<SqlGroupCell>>();
         var warmup = Probe(iterations);
-        var before = GC.GetAllocatedBytesForCurrentThread();
-        var sum = Probe(iterations);
-        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        var sum = 0;
+        var allocated = AllocationSamples.Measure(() => sum = Probe(iterations));
         await Assert.That(warmup).IsEqualTo(iterations * groupValue);
         await Assert.That(sum).IsEqualTo(iterations * groupValue);
         await Assert.That(allocated).IsEqualTo(0L);

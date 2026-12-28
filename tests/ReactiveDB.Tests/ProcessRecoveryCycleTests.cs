@@ -22,7 +22,7 @@ public sealed class ProcessRecoveryCycleTests
             var path = Path.Combine(directory, "cycles.dbrx");
             for (var cycle = 1; cycle <= cycles; cycle++)
             {
-                using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+                using var deadline = new CancellationTokenSource(TestHangGuard.Duration);
                 var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardInput = true };
                 start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "ReactiveDB.RecoveryProbe.dll"));
                 start.ArgumentList.Add(path);

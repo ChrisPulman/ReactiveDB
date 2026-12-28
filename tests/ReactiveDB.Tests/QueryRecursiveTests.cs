@@ -26,7 +26,7 @@ public sealed class QueryRecursiveTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task RecursiveUnion_DeduplicatesNestedValues(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE t(v) AS (SELECT STRUCT_PACK(a := [1, NULL], b := ROW('x', 2)) "
@@ -39,7 +39,7 @@ public sealed class QueryRecursiveTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task RecursiveUnion_UsesEveryColumnForEquality(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE t(n, v) AS (VALUES (1, [1, NULL]), (1, [1, NULL]), (1, [2, NULL]) "
@@ -55,7 +55,7 @@ public sealed class QueryRecursiveTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("UNION")]
     [Arguments("UNION ALL")]
     public async Task RecursiveOperands_UseCommonNumericType(string operation, CancellationToken token)
@@ -71,7 +71,7 @@ public sealed class QueryRecursiveTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task RecursiveOperands_CommonTypeConversion_IsChecked(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE t(n) AS (SELECT CAST('99999999999999999999999999999999999999' AS DECIMAL(38,0)) "
@@ -83,7 +83,7 @@ public sealed class QueryRecursiveTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task RecursiveUnion_DuplicateCandidates_CountAgainstLimit(CancellationToken token)
     {
         var database = new Database();

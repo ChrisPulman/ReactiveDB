@@ -14,7 +14,7 @@ public sealed class ServerCancellationTests
     private const int Id = 1201;
 
     /// <summary>Bounded test coordination timeout.</summary>
-    private const int TimeoutSeconds = 30;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Cancellation during the producer's second move rolls back the first executed command.</summary>
     /// <returns>Test completion.</returns>

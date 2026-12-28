@@ -17,7 +17,7 @@ public sealed class RecursiveLimitPrecisionTests
     /// <param name="cancellationToken">Test cancellation.</param>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task Limits_SetAndResetIndependently(CancellationToken cancellationToken)
     {
         const int rowLimit = 2;

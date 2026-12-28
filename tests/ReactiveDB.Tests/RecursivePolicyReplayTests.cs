@@ -12,7 +12,7 @@ public sealed class RecursivePolicyReplayTests
     /// <param name="cancellationToken">The test timeout token.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments(false)]
     [Arguments(true)]
     public async Task StepPolicySurvivesReplay(bool keyed, CancellationToken cancellationToken)

@@ -15,7 +15,7 @@ namespace ReactiveDB.Tests;
 public sealed class DatabaseLinkWebSocketTests
 {
     /// <summary>Test connection deadline.</summary>
-    private const int TimeoutSeconds = 60;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Authenticated fixture identity.</summary>
     private const string BrowserIdentity = "browser-user";

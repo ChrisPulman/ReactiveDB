@@ -143,7 +143,7 @@ public sealed class SqlExternalSortMergeTests
     public async Task MemoryFailureAwaitsSourceDisposal()
     {
         const int memory = 256;
-        const int timeoutSeconds = 10;
+        const int timeoutSeconds = TestHangGuard.Seconds;
         using var resources = new SqlQueryResources(memory, DiskBudget);
         var closing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -18,7 +18,7 @@ public sealed class RecursiveLimitHistoryTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task KeyedHistoryCandidates_ExceedRowBudget_Throws(CancellationToken cancellationToken)
     {
         var database = new Database();
@@ -33,7 +33,7 @@ public sealed class RecursiveLimitHistoryTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task KeyedHistoryCandidates_AtRowBudget_ReturnsLastReplacement(CancellationToken cancellationToken)
     {
         var database = new Database();

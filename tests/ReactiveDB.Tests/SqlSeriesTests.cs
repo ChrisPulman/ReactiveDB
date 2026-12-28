@@ -167,7 +167,7 @@ public sealed class SqlSeriesTests
     public async Task LargeSeries()
     {
         const string sql = "SELECT COUNT(*) AS n FROM range(9223372036854775807)";
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(Five));
+        using var timeout = new CancellationTokenSource(TestHangGuard.Duration);
         var row = await new Database().Current.QuerySql(sql, timeout.Token).SingleAsync(timeout.Token);
         await Assert.That(row["n"]).IsEqualTo(long.MaxValue);
     }

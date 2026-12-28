@@ -12,7 +12,7 @@ public sealed class RecursivePolicyPayloadTests
     /// <param name="cancellationToken">Bounded execution token.</param>
     /// <returns>Test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("id")]
     [Arguments("id, MIN(payload)")]
     public async Task EquivalentPayloadRetainsFirstRow(string key, CancellationToken cancellationToken)

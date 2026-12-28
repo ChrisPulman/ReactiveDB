@@ -23,7 +23,7 @@ public sealed class DatabaseConnectionPoolTests
     private static readonly TimeSpan AdmissionTimeout = TimeSpan.FromSeconds(2);
 
     /// <summary>Bounds the complete concurrent worker run.</summary>
-    private static readonly TimeSpan RunTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan RunTimeout = TestHangGuard.Duration;
 
     /// <summary>Rejects invalid configuration before creating sessions.</summary>
     /// <returns>Assertion completion.</returns>

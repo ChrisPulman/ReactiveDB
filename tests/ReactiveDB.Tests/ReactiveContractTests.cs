@@ -21,14 +21,14 @@ public sealed class ReactiveContractTests
         var table = new Table<int, int>(static value => value);
         await using var slow = table.WatchAsync().GetAsyncEnumerator();
         await using var fast = table.WatchAsync().GetAsyncEnumerator();
-        await Assert.That(await slow.MoveNextAsync().AsTask().WaitAsync(TimeSpan.FromMinutes(1))).IsTrue();
+        await Assert.That(await slow.MoveNextAsync().AsTask().WaitAsync(TestHangGuard.Duration)).IsTrue();
         await Assert.That(await fast.MoveNextAsync()).IsTrue();
         var initial = slow.Current;
         for (var i = 0; i < Commits; i++)
         {
             var pending = fast.MoveNextAsync().AsTask();
             _ = await table.InsertAsync([i]);
-            await Assert.That(await pending.WaitAsync(TimeSpan.FromMinutes(1))).IsTrue();
+            await Assert.That(await pending.WaitAsync(TestHangGuard.Duration)).IsTrue();
             await Assert.That(fast.Current.Rows.Count).IsEqualTo(i + 1);
         }
 
@@ -45,7 +45,7 @@ public sealed class ReactiveContractTests
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var requested = 0;
-        using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        using var timeout = new CancellationTokenSource(TestHangGuard.Duration);
         var slow = ConsumeAsync();
         await entered.Task.WaitAsync(timeout.Token);
         await Assert.That(Volatile.Read(ref requested)).IsEqualTo(1);
@@ -93,9 +93,9 @@ public sealed class ReactiveContractTests
             var failed = cancelled.MoveNextAsync().AsTask();
             var pending = healthy.MoveNextAsync().AsTask();
             await cancellation.CancelAsync();
-            await Assert.That(async () => await failed.WaitAsync(TimeSpan.FromMinutes(1))).Throws<OperationCanceledException>();
+            await Assert.That(async () => await failed.WaitAsync(TestHangGuard.Duration)).Throws<OperationCanceledException>();
             _ = await database.ExecuteSqlAsync("CREATE TABLE items (id INTEGER)", CancellationToken.None);
-            await Assert.That(await pending.WaitAsync(TimeSpan.FromMinutes(1))).IsTrue();
+            await Assert.That(await pending.WaitAsync(TestHangGuard.Duration)).IsTrue();
             await Assert.That(healthy.Current.Version).IsEqualTo(database.Current.Version);
         }
         finally

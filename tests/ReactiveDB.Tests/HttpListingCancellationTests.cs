@@ -14,7 +14,7 @@ public sealed class HttpListingCancellationTests
     private const int MaximumPages = 2;
 
     /// <summary>Maximum wait for the signer to start.</summary>
-    private const int TimeoutSeconds = 5;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Does not invoke the signer or send a request when listing is pre-canceled.</summary>
     /// <returns>Test completion.</returns>

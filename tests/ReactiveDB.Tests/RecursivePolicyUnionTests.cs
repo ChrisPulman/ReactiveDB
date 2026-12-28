@@ -15,7 +15,7 @@ public sealed class RecursivePolicyUnionTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("nocase", "A", "a", 2)]
     [Arguments("noaccent", "é", "e", 2)]
     [Arguments("nocase.noaccent", "É", "e", 2)]
@@ -53,7 +53,7 @@ public sealed class RecursivePolicyUnionTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     [Arguments("nocase", "A", "a", 1)]
     [Arguments("noaccent", "é", "e", 1)]
     [Arguments("nocase.noaccent", "É", "e", 1)]
@@ -87,7 +87,7 @@ public sealed class RecursivePolicyUnionTests
     /// <param name="cancellationToken">Timeout cancellation.</param>
     /// <returns>The test task.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task RecursiveNullMatchesSeedNull(CancellationToken cancellationToken)
     {
         const int expectedCount = 2;

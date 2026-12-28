@@ -11,7 +11,7 @@ public sealed class RelationalResultsTransitionTests
     private const string CommandTextValue = "results";
 
     /// <summary>Bound on asynchronous provider coordination.</summary>
-    private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Timeout = TestHangGuard.Duration;
 
     /// <summary>Checks cancellation even when the provider ignores its token and reports another result or EOF.</summary>
     /// <param name="typed">Whether to use a typed projection.</param>

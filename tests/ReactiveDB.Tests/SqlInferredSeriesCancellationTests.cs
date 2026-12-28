@@ -14,7 +14,7 @@ public sealed class SqlInferredSeriesCancellationTests
     private const int PrefixLength = 3;
 
     /// <summary>The maximum wait for an individual row.</summary>
-    private const int TimeoutSeconds = 10;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Disposes a short prefix and restarts the same huge progression independently.</summary>
     /// <returns>The test task.</returns>

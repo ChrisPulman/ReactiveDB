@@ -12,7 +12,7 @@ namespace ReactiveDB.Tests;
 internal sealed class JournalBarrierConverter(Barrier barrier) : JsonConverter<int>
 {
     /// <summary>Seconds before a stalled rendezvous fails.</summary>
-    private const int TimeoutSeconds = 20;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>Indicates the next write should pause.</summary>
     private int _armed;

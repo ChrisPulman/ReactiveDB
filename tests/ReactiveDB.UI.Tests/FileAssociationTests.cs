@@ -14,7 +14,7 @@ public sealed class FileAssociationTests
     private const string DesktopFile = "applications/reactivedb-ui.desktop";
 
     /// <summary>Maximum time for the isolated listener.</summary>
-    private const int TimeoutSeconds = 30;
+    private const int TimeoutSeconds = TestHangGuard.Seconds;
 
     /// <summary>An ordinary Linux executable.</summary>
     private const string Executable = "/opt/reactivedb/ReactiveDB.UI";

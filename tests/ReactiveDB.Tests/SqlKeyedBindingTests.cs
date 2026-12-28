@@ -36,7 +36,7 @@ public sealed class SqlKeyedBindingTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task CorrelatedHistory(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE t(id) USING KEY (id) AS (SELECT 1 UNION ALL "
@@ -51,7 +51,7 @@ public sealed class SqlKeyedBindingTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task ReadsPreviousReduction(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE t(id, v, previous) USING KEY (id, SUM(v)) AS ("
@@ -67,7 +67,7 @@ public sealed class SqlKeyedBindingTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task IndependentScans(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE t(id, v) USING KEY (id) AS NOT MATERIALIZED "
@@ -84,7 +84,7 @@ public sealed class SqlKeyedBindingTests
     /// <param name="token">Timeout cancellation.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Timeout(5000)]
+    [Timeout(TestHangGuard.Milliseconds)]
     public async Task ListPayload(CancellationToken token)
     {
         const string sql = "WITH RECURSIVE t(id, v) USING KEY (id, list(v)) AS "

@@ -17,7 +17,7 @@ public sealed class FileConcurrencyTests
     private const int Cancelled = 3;
 
     /// <summary>Bound on waiting for notifications.</summary>
-    private static readonly TimeSpan WaitLimit = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan WaitLimit = TestHangGuard.Duration;
 
     /// <summary>Table used by the transaction tests.</summary>
     private static readonly TableDefinition<int, int> Source = new("source", static id => id);

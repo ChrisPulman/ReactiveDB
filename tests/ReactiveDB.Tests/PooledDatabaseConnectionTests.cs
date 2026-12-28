@@ -22,7 +22,7 @@ public sealed class PooledDatabaseConnectionTests
     private const string Attach = "ATTACH 'live:source' AS remote (READ_ONLY)";
 
     /// <summary>Timeout for a pending watch to observe shutdown.</summary>
-    private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan Deadline = TestHangGuard.Duration;
 
     /// <summary>HOST-03 returns a failed transaction with a watch, credentials and a session variable.</summary>
     /// <returns>Assertion completion.</returns>
