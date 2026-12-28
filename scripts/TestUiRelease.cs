@@ -8,6 +8,7 @@
 #:package TUnit
 
 #:include ../apps/ReactiveDB.UI/Platform/MacBundle.cs
+#:include ../apps/ReactiveDB.UI/Updates/UpdateArchive.cs
 
 #:include DirectoryCleanup.cs
 #:include PortablePdbIdentity.cs
@@ -16,6 +17,10 @@
 #:include UiArchive.cs
 #:include UiFile.cs
 #:include UiImage.cs
+#:include UiMacBundle.cs
+#:include UiMacReport.cs
+#:include UiMacSwitch.cs
+#:include UiMacTests.cs
 #:include UiManifestSignature.cs
 #:include UiOpenSsl.cs
 #:include UiProvenance.cs

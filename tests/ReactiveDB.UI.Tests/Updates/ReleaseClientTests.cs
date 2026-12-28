@@ -92,9 +92,22 @@ public sealed class ReleaseClientTests
         await Assert.That(handler.Anonymous).IsTrue();
     }
 
-    /// <summary>Supplies redirects without accessing a network.</summary>
+    /// <summary>Network failure leaves no cached package.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task OfflineRequestReportsFailure()
+    {
+        using var directory = new TemporaryDirectory();
+        using var handler = new Redirect(null);
+        using var transport = handler.CreateTransport();
+        var client = new ReleaseClient(transport);
+        await Assert.That(() => client.FetchAsync("1.0.0", "osx-arm64", directory.Path, static (_, _) => { }, CancellationToken.None)).Throws<IOException>();
+        await Assert.That(Directory.GetFileSystemEntries(directory.Path)).IsEmpty();
+    }
+
+    /// <summary>Supplies redirects or a transport error without accessing a network.</summary>
     /// <param name="location">Untrusted destination.</param>
-    private sealed class Redirect(Uri location) : HttpMessageHandler
+    private sealed class Redirect(Uri? location) : HttpMessageHandler
     {
         /// <summary>Gets the number of requests.</summary>
         internal int Requests { get; private set; }
@@ -111,7 +124,9 @@ public sealed class ReleaseClientTests
         {
             Requests++;
             Anonymous = request.Headers.Authorization is null && request.Headers.UserAgent.ToString() == "ReactiveDB-Updater";
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Redirect) { Headers = { Location = location } });
+            return location is null
+                ? Task.FromException<HttpResponseMessage>(new HttpRequestException("Offline"))
+                : Task.FromResult(new HttpResponseMessage(HttpStatusCode.Redirect) { Headers = { Location = location } });
         }
     }
 }

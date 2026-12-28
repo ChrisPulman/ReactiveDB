@@ -6,6 +6,7 @@
 #:property TreatWarningsAsErrors=true
 #:property AllowUnsafeBlocks=true
 #:property PublishDocumentationFile=false
+#:include DirectoryCleanup.cs
 #:include LinuxDirectoryBarrier.cs
 #:include LinuxProbeFiles.cs
 using System.Runtime.InteropServices;
@@ -78,10 +79,10 @@ static async Task<int> ProbeAsync(string parent)
     }
 
     _ = Directory.CreateDirectory(root);
-    await Console.Out.WriteLineAsync($"Target: {root}");
-    await Console.Out.WriteLineAsync($"Mount: {LinuxDirectoryBarrier.DescribeMount(root, out var type)}");
     try
     {
+        await Console.Out.WriteLineAsync($"Target: {root}");
+        await Console.Out.WriteLineAsync($"Mount: {LinuxDirectoryBarrier.DescribeMount(root, out var type)}");
         await CheckDirectoryFlagAsync(Path.Combine(root, "regular-file.probe"));
         await PublishAsync(root);
         await PublishNoReplaceAsync(Path.Combine(root, "database"));
@@ -109,7 +110,7 @@ static async Task<int> ProbeAsync(string parent)
     }
     finally
     {
-        Directory.Delete(root, recursive: true);
+        await DirectoryCleanup.DeleteAsync(new(root));
         await Console.Out.WriteLineAsync($"Removed probe directory: {root}");
     }
 }

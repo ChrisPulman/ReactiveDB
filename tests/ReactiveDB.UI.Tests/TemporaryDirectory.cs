@@ -52,9 +52,11 @@ internal sealed class TemporaryDirectory : IDisposable
     {
         if (OperatingSystem.IsLinux())
         {
+            // procfs reports the physical location even when TMPDIR contains links.
+            var prefix = ReactiveDB.UI.Updates.Replacement.PhysicalPath(Path) + System.IO.Path.DirectorySeparatorChar;
             foreach (var entry in Directory.EnumerateFiles(OpenFiles))
             {
-                if (new FileInfo(entry).LinkTarget is { } target && target.StartsWith(Path, StringComparison.Ordinal))
+                if (new FileInfo(entry).LinkTarget is { } target && target.StartsWith(prefix, StringComparison.Ordinal))
                 {
                     throw new IOException($"The file '{target}' is still open, so Windows would not delete it.");
                 }

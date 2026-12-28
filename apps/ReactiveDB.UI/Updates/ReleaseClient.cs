@@ -174,14 +174,14 @@ internal sealed class ReleaseClient : IUpdateSource
         ManifestTrust.Verify(manifest, signature);
         var (size, hash) = ReleaseManifest.Read(manifest, version, rid, name);
         _ = Directory.CreateDirectory(cache);
-        await File.WriteAllBytesAsync(Path.Combine(cache, manifestName), manifest, token).ConfigureAwait(false);
-        await File.WriteAllBytesAsync(Path.Combine(cache, $"{manifestName}.p7s"), signature, token).ConfigureAwait(false);
         var archive = Path.Combine(cache, name);
-        var partial = $"{archive}.partial";
+        var partial = Path.Combine(cache, Path.GetRandomFileName());
         try
         {
             progress(version, 0);
             await DownloadAsync(client, archiveUri, partial, size, hash, value => progress(version, value), token).ConfigureAwait(false);
+            await PublishMetadataAsync(Path.Combine(cache, manifestName), manifest, token).ConfigureAwait(false);
+            await PublishMetadataAsync(Path.Combine(cache, $"{manifestName}.p7s"), signature, token).ConfigureAwait(false);
             File.Move(partial, archive, overwrite: true);
             progress(version, CompleteProgress);
             return new(version, archive, hash);
@@ -227,7 +227,7 @@ internal sealed class ReleaseClient : IUpdateSource
         }
 
         await using var input = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-        await using var output = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous);
+        await using var output = new FileStream(partial, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous);
         using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var buffer = new byte[BufferSize];
         long total = 0;
@@ -374,5 +374,28 @@ internal sealed class ReleaseClient : IUpdateSource
         }
 
         return output.ToArray();
+    }
+
+    /// <summary>Publishes complete metadata without truncating another instance's cached files.</summary>
+    /// <param name="path">Final cache path.</param>
+    /// <param name="bytes">Authenticated contents.</param>
+    /// <param name="token">Cancellation token.</param>
+    /// <returns>The publication task.</returns>
+    private static async Task PublishMetadataAsync(string path, byte[] bytes, CancellationToken token)
+    {
+        var temporary = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
+        try
+        {
+            await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous))
+            {
+                await output.WriteAsync(bytes, token).ConfigureAwait(false);
+            }
+
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
     }
 }

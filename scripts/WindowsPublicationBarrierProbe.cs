@@ -1,3 +1,4 @@
+#!/usr/bin/env dotnet
 // Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
@@ -5,9 +6,11 @@
 #:property PublishAot=true
 #:property AllowUnsafeBlocks=true
 #:property TreatWarningsAsErrors=true
+#:include DirectoryCleanup.cs
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using ReactiveDB.Verification;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 
@@ -50,24 +53,24 @@ internal static partial class WindowsPublicationBarrierProbe
     /// <param name="args">Command-line arguments; must be empty.</param>
     /// <returns>The probe exit code.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int Main(string[] args) => Run(args, Console.Out);
+    private static Task<int> Main(string[] args) => Run(args, Console.Out);
 
     /// <summary>Identifies the local filesystem and runs the probe in an exclusively created directory.</summary>
     /// <param name="args">Command-line arguments; must be empty.</param>
     /// <param name="output">The transcript writer.</param>
     /// <returns>Zero on completion, one on probe failure, or two on unsupported invocation.</returns>
-    private static int Run(string[] args, TextWriter output)
+    private static async Task<int> Run(string[] args, TextWriter output)
     {
         if (args.Length != 0 || !OperatingSystem.IsWindows()
             || RuntimeInformation.ProcessArchitecture != Architecture.X64 || RuntimeFeature.IsDynamicCodeSupported)
         {
-            output.WriteLine("Run the published Windows x64 Native AOT executable without arguments.");
+            await output.WriteLineAsync("Run the published Windows x64 Native AOT executable without arguments.");
             return Unsupported;
         }
 
-        output.WriteLine($"{RuntimeInformation.FrameworkDescription}; {RuntimeInformation.OSDescription}; "
+        await output.WriteLineAsync($"{RuntimeInformation.FrameworkDescription}; {RuntimeInformation.OSDescription}; "
             + $"{RuntimeInformation.ProcessArchitecture}; dynamicCode={RuntimeFeature.IsDynamicCodeSupported}");
-        output.WriteLine("Scope: running-system observations only; namespace and power-loss durability are not established.");
+        await output.WriteLineAsync("Scope: running-system observations only; namespace and power-loss durability are not established.");
         var temp = Path.GetTempPath();
         var volumeResult = ReportFileSystem(temp, output);
         if (volumeResult != 0)
@@ -89,9 +92,7 @@ internal static partial class WindowsPublicationBarrierProbe
         }
         finally
         {
-            File.Delete(stage);
-            File.Delete(destination);
-            Directory.Delete(root);
+            await DirectoryCleanup.DeleteAsync(new(root));
         }
     }
 

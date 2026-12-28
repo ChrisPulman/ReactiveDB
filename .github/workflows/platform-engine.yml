@@ -126,6 +126,9 @@ jobs:
         run: dotnet --info
       - name: Run durable reactive qualification
         run: dotnet run --project samples/PlatformEngine -c Release -f net11.0 -p:TreatWarningsAsErrors=true -- --report-trx --results-directory artifacts/platform
+      - name: Check paged storage at two million rows
+        timeout-minutes: 5
+        run: dotnet run --project tests/ReactiveDB.Paged.Probe -c Release -f net11.0 -p:TreatWarningsAsErrors=true
       - uses: actions/upload-artifact@v7
         if: always()
         with:

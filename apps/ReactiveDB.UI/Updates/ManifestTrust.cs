@@ -96,6 +96,21 @@ internal static class ManifestTrust
         throw new CryptographicException("The publisher does not chain to the expected signing authority.");
     }
 
+    /// <summary>Reports chain failures without treating missing revocation evidence as permission to install.</summary>
+    /// <param name="status">Combined chain validation failures at the signing time.</param>
+    /// <returns>A failure with a useful retry instruction only for unavailable revocation evidence.</returns>
+    internal static CryptographicException ChainFailure(X509ChainStatusFlags status)
+    {
+        if ((status & X509ChainStatusFlags.Revoked) != 0)
+        {
+            return new("The signing certificate chain was revoked at the authenticated signing time.");
+        }
+
+        return status != X509ChainStatusFlags.NoError && (status & ~(X509ChainStatusFlags.OfflineRevocation | X509ChainStatusFlags.RevocationStatusUnknown)) == 0
+            ? new("Certificate revocation information is unavailable. Check your network connection and retry the update later.")
+            : new("Untrusted signing certificate chain.");
+    }
+
     /// <summary>Reads the encoded CMS envelope independently of SignedCms constructor settings.</summary>
     /// <param name="signature">Detached DER SignedData envelope.</param>
     /// <exception cref="CryptographicException">The envelope is malformed, attached or has trailing data.</exception>
@@ -269,18 +284,52 @@ internal static class ManifestTrust
         chain.ChainPolicy.RevocationFlag = X509RevocationFlag.ExcludeRoot;
         chain.ChainPolicy.UrlRetrievalTimeout = TimeSpan.FromSeconds(RetrievalSeconds);
         chain.ChainPolicy.DisableCertificateDownloads = true;
+        using var firstRoot = roots is null ? LoadRoot("CertumTrustedNetworkCA.cer", "5C58468D55F58E497E743982D2B50010B6D165374ACF83A7D4A32DB768C4408E") : null;
+        using var secondRoot = roots is null ? LoadRoot("CertumTrustedNetworkCA2.cer", "B676F2EDDAE8775CD36CB0F63CD1D4603961F49E6265BA013A2F0307B6D0B804") : null;
+        chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
         if (roots is not null)
         {
-            chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
             chain.ChainPolicy.CustomTrustStore.AddRange(roots);
+        }
+        else if (firstRoot is not null && secondRoot is not null)
+        {
+            _ = chain.ChainPolicy.CustomTrustStore.Add(firstRoot);
+            _ = chain.ChainPolicy.CustomTrustStore.Add(secondRoot);
         }
 
         if (!chain.Build(certificate))
         {
+            var status = X509ChainStatusFlags.NoError;
+            foreach (var item in chain.ChainStatus)
+            {
+                status |= item.Status;
+            }
+
             chain.Dispose();
-            throw new CryptographicException("Untrusted signing certificate chain.");
+            throw ChainFailure(status);
         }
 
         return chain;
+    }
+
+    /// <summary>Adds an embedded public Certum trust anchor after verifying its fixed fingerprint.</summary>
+    /// <param name="resource">Certificate resource name.</param>
+    /// <param name="fingerprint">Expected SHA-256 certificate fingerprint.</param>
+    /// <returns>The verified public root certificate, owned by the caller.</returns>
+    /// <exception cref="CryptographicException">The packaged trust anchor is missing or differs.</exception>
+    private static X509Certificate2 LoadRoot(string resource, string fingerprint)
+    {
+        using var stream = typeof(ManifestTrust).Assembly.GetManifestResourceStream(resource)
+            ?? throw new CryptographicException("Missing packaged Certum trust anchor.");
+        using var bytes = new MemoryStream();
+        stream.CopyTo(bytes);
+        var certificate = X509CertificateLoader.LoadCertificate(bytes.ToArray());
+        if (!CryptographicOperations.FixedTimeEquals(certificate.GetCertHash(HashAlgorithmName.SHA256), Convert.FromHexString(fingerprint)))
+        {
+            certificate.Dispose();
+            throw new CryptographicException("Unexpected packaged Certum trust anchor.");
+        }
+
+        return certificate;
     }
 }

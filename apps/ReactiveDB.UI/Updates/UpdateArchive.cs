@@ -5,6 +5,7 @@
 using System.Buffers;
 using System.Formats.Tar;
 using System.IO.Compression;
+using System.Security.Cryptography;
 
 namespace ReactiveDB.UI.Updates;
 
@@ -15,15 +16,16 @@ internal static class UpdateArchive
     /// <param name="archive">Downloaded archive.</param>
     /// <param name="destination">Existing empty staging directory.</param>
     /// <param name="rid">Target runtime identifier.</param>
+    /// <param name="expectedDigest">Signed archive digest when staging an update.</param>
     /// <exception cref="InvalidDataException">The archive or runtime is invalid.</exception>
     /// <exception cref="IOException">Staging is not an empty directory without links.</exception>
-    internal static void Extract(string archive, string destination, string rid)
+    internal static void Extract(string archive, string destination, string rid, string? expectedDigest = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(archive);
         ArgumentException.ThrowIfNullOrWhiteSpace(destination);
         ValidateRuntime(rid);
 
-        var root = Path.GetFullPath(destination);
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
         using var entries = Directory.EnumerateFileSystemEntries(root).GetEnumerator();
         if (entries.MoveNext() || (File.GetAttributes(root) & FileAttributes.ReparsePoint) != 0)
         {
@@ -33,6 +35,17 @@ internal static class UpdateArchive
         var wrapper = rid.StartsWith("osx-", StringComparison.Ordinal) ? "ReactiveDB.app" : "ReactiveDB";
         var extraction = new Extraction(root, wrapper);
         using var input = File.OpenRead(archive);
+        if (expectedDigest is not null)
+        {
+            // Verify the very handle used below. Another download can replace the cache path.
+            if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(input), Convert.FromHexString(expectedDigest)))
+            {
+                throw new IOException("The cached archive changed before extraction.");
+            }
+
+            input.Position = 0;
+        }
+
         if (rid.StartsWith("win-", StringComparison.Ordinal))
         {
             extraction.Zip(input);

@@ -101,7 +101,7 @@ internal sealed class HubScans(HubSession hub, ConcurrentDictionary<long, HubSca
 
     /// <summary>Creates what rewrites statements.</summary>
     /// <returns>Binder that remembers its reads here.</returns>
-    private HubBinder CreateBinder() => new(hub.Find, Add, hub.ListTables);
+    private HubBinder CreateBinder() => new(hub.Find, Add);
 
     /// <summary>Reads rows and ends the reads afterwards when the script has already ended.</summary>
     /// <param name="rows">Rows of a query.</param>

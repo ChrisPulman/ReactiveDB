@@ -152,24 +152,6 @@ internal sealed class HubSession : IDataSession
     /// <returns>The table, or null.</returns>
     internal HubTable? Find(string name) => FindAny(name) is { } table && !IsLoaded(table) ? table : null;
 
-    /// <summary>Lists every table that queries can use.</summary>
-    /// <returns>Names with the sources of the rows, which is this session for its own tables.</returns>
-    internal IReadOnlyList<(string Name, string Source)> ListTables()
-    {
-        var tables = new List<(string Name, string Source)>();
-        foreach (var table in _tables)
-        {
-            tables.Add((table.Name, table.Source.Name));
-        }
-
-        foreach (var name in OwnTables)
-        {
-            tables.Add((name, Name));
-        }
-
-        return tables;
-    }
-
     /// <summary>Reports whether a table was loaded into memory.</summary>
     /// <param name="table">Selected table.</param>
     /// <returns>Whether queries read the copy in memory.</returns>
