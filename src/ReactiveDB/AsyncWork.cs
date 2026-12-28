@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
 namespace ReactiveDB;
@@ -122,7 +123,8 @@ internal static class AsyncWork
     /// <param name="Limit">Rows that may run on the caller.</param>
     /// <remarks>
     /// The thread pool can finish the next row before the caller tests whether it is complete. The caller then reads on, so the next
-    /// rows leave it again. The number of attempts is bounded, because a reader can also return to this thread on purpose.
+    /// rows leave it again, and each time the pool gives the caller longer to return. The number of attempts is bounded, because a
+    /// reader can also return to this thread on purpose.
     /// </remarks>
     internal record struct Departure(int Limit)
     {
@@ -142,7 +144,7 @@ internal static class AsyncWork
         internal PoolDeparture Visit(CancellationToken token)
         {
             _visited++;
-            return new(_visited < Limit || _visited > Limit + Attempts || !Leaves(), token);
+            return new(_visited < Limit || _visited > Limit + Attempts || !Leaves(), token, (int)(_visited - Limit));
         }
 
         /// <summary>Records the thread at the limit, and afterwards tests whether the work is still on it.</summary>
@@ -162,12 +164,23 @@ internal static class AsyncWork
     /// <summary>Continues on the thread pool unless the caller can keep the remaining work.</summary>
     /// <param name="IsCompleted">Whether to continue on the caller.</param>
     /// <param name="Token">Cancels the work after the handoff.</param>
+    /// <param name="Attempt">Earlier handoffs after which the work was still on the caller.</param>
     /// <remarks>An asynchronous method cannot replace this awaiter. Its task could complete before the caller tests it, and the caller would then run the remaining work.</remarks>
-    internal readonly record struct PoolDeparture(bool IsCompleted, CancellationToken Token) : INotifyCompletion
+    internal readonly record struct PoolDeparture(bool IsCompleted, CancellationToken Token, int Attempt = 0) : INotifyCompletion
     {
+        /// <summary>Attempt from which the pause no longer grows. The pause is then about one millisecond.</summary>
+        private const int LongestPause = 10;
+
         /// <inheritdoc/>
         public void OnCompleted(Action continuation) =>
-            _ = ThreadPool.QueueUserWorkItem(static action => action(), continuation, preferLocal: false);
+            _ = ThreadPool.QueueUserWorkItem(
+                static work =>
+                {
+                    Pause(work.Attempt);
+                    work.Continuation();
+                },
+                (Continuation: continuation, Attempt),
+                preferLocal: false);
 
         /// <summary>Gets the awaiter for this handoff.</summary>
         /// <returns>The current awaiter.</returns>
@@ -180,6 +193,24 @@ internal static class AsyncWork
             if (!IsCompleted)
             {
                 Token.ThrowIfCancellationRequested();
+            }
+        }
+
+        /// <summary>Gives the caller time to see that the awaited row is not complete. Each further attempt doubles the time.</summary>
+        /// <param name="attempt">Earlier attempts.</param>
+        private static void Pause(int attempt)
+        {
+            if (attempt == 0)
+            {
+                return;
+            }
+
+            var pause = TimeSpan.FromMicroseconds(1 << Math.Min(attempt, LongestPause));
+            var started = Stopwatch.GetTimestamp();
+            var spinner = default(SpinWait);
+            while (Stopwatch.GetElapsedTime(started) < pause)
+            {
+                spinner.SpinOnce(sleep1Threshold: -1);
             }
         }
     }

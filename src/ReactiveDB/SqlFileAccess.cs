@@ -80,6 +80,18 @@ internal sealed class SqlFileAccess
         }
     }
 
+    /// <summary>Rejects an alternate data stream. On Windows a colon after the root names one; elsewhere it is part of a file name.</summary>
+    /// <param name="relative">Path under the root.</param>
+    /// <param name="streams">Whether the file system names streams with a colon.</param>
+    /// <exception cref="IOException">The path names an alternate data stream.</exception>
+    internal static void RejectStream(ReadOnlySpan<char> relative, bool streams)
+    {
+        if (streams && relative.Contains(':'))
+        {
+            throw new IOException("The path names an alternate data stream.");
+        }
+    }
+
     /// <summary>Resolves a SQL path literal to a local path under the root.</summary>
     /// <param name="literal">Path text with SQL quote escapes removed.</param>
     /// <returns>Canonical full path.</returns>
@@ -113,12 +125,7 @@ internal sealed class SqlFileAccess
             throw new UnauthorizedAccessException("The path is outside the file transfer root.");
         }
 
-        // On Windows a colon after the root names an alternate data stream of a file.
-        if (OperatingSystem.IsWindows() && full.IndexOf(':', Prefix.Length) >= 0)
-        {
-            throw new IOException("The path names an alternate data stream.");
-        }
-
+        RejectStream(full.AsSpan(Prefix.Length), OperatingSystem.IsWindows());
         RejectLinks(full);
         return full;
     }

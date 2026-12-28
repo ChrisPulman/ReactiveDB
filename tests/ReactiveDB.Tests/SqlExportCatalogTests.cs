@@ -82,6 +82,30 @@ public sealed class SqlExportCatalogTests
         await Assert.That(thrown.ToString()).DoesNotContain(Path.GetFileName(root.Path));
     }
 
+    /// <summary>Only a colon under the root is rejected, and only where it names a stream.</summary>
+    /// <param name="relative">Path under the root.</param>
+    /// <param name="streams">Whether the file system names streams with a colon.</param>
+    /// <param name="rejected">Expected decision.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments("folder/in.csv:notes", true, true)]
+    [Arguments("folder/in.csv", true, false)]
+    [Arguments("folder/in.csv:notes", false, false)]
+    public async Task StreamNamesDependOnTheFileSystem(string relative, bool streams, bool rejected)
+    {
+        IOException? thrown = null;
+        try
+        {
+            SqlFileAccess.RejectStream(relative, streams);
+        }
+        catch (IOException error)
+        {
+            thrown = error;
+        }
+
+        await Assert.That(thrown is not null).IsEqualTo(rejected);
+    }
+
     /// <summary>A colon names an alternate data stream on Windows and an ordinary file elsewhere.</summary>
     /// <returns>Completion.</returns>
     [Test]

@@ -103,6 +103,21 @@ public sealed class SqlMutationHandoffTests
         await AsyncWork.BeforeScan(AsyncWork.ScanBatch - 1, cancellation.Token);
     }
 
+    /// <summary>A handoff that follows failed ones gives the caller time to return before the work continues, and then leaves it.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RepeatedHandoffWaitsForTheCaller()
+    {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var onCaller = await OnDedicatedThread(static async () =>
+        {
+            await new AsyncWork.PoolDeparture(false, CancellationToken.None, AsyncWork.Departure.Attempts);
+            return _onCallerThread;
+        });
+        await Assert.That(onCaller).IsFalse();
+        await Assert.That(System.Diagnostics.Stopwatch.GetElapsedTime(started)).IsGreaterThan(TimeSpan.FromMilliseconds(1));
+    }
+
     /// <summary>Work that is still on the caller after the limit leaves it again, up to a bound. Work on another thread stays there.</summary>
     /// <returns>Test completion.</returns>
     [Test]
