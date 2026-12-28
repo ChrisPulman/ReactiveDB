@@ -98,7 +98,7 @@ var result = await SqliteMigration.ImportWithoutRowIdAsync(
     options, token);
 Console.WriteLine(result);
 
-public sealed record Reading(long Sensor, long Tick, string? Value);
+internal sealed record Reading(long Sensor, long Tick, string? Value);
 ```
 
 The converter receives the same physical list as the reader. In this example it

@@ -22,6 +22,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
 
+namespace Examples;
+
 public static class HttpObjectExample
 {
     public static async Task<byte[]> ReadPrefixAsync(
@@ -144,6 +146,8 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
+
+namespace Examples;
 
 public static class HttpListingExample
 {

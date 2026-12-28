@@ -8,8 +8,8 @@ Arrow IPC stream and file reads include `LargeBinary`, `LargeUtf8` and
 `FixedSizeBinary`. Managed batch re-export, including leased streams, preserves
 these layouts. Ordinary schema-based writes retain their existing mappings.
 `ArrowWideOffsetTests`, `ArrowFixedBinaryTests` and `ArrowWideExportTests` provide
-evidence for these paths. PR #809 implements X1–X14. The coordinator reports
-26,717 library tests passing on each target; all 12 CI lanes remain in progress.
+evidence for these paths. PR #809 contains the X1–X14 implementation work. Final
+build and engine run evidence is pending; see [engine qualification](readiness-audit/EngineQualification.md).
 Acceptance gaps and broader section limits below remain distinct from implementation status.
 
 Status meanings:

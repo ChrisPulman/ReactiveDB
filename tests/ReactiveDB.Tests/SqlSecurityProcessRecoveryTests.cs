@@ -18,50 +18,39 @@ public sealed class SqlSecurityProcessRecoveryTests
     /// <summary>Recovers all acknowledged privileges and data, or none of a staged transaction.</summary>
     /// <param name="operation">Security statement family.</param>
     /// <param name="committed">Whether the child acknowledges commit before termination.</param>
+    /// <param name="encrypted">Whether the child uses encrypted storage.</param>
     /// <returns>Verification completion.</returns>
     [Test]
-    [Arguments("grant", false)]
-    [Arguments("grant", true)]
-    [Arguments("revoke", false)]
-    [Arguments("revoke", true)]
-    [Arguments("drop", false)]
-    [Arguments("drop", true)]
-    public async Task ProcessKillPreservesAtomicSecurity(string operation, bool committed)
+    [Arguments("grant", false, false)]
+    [Arguments("grant", false, true)]
+    [Arguments("grant", true, false)]
+    [Arguments("grant", true, true)]
+    [Arguments("revoke", false, false)]
+    [Arguments("revoke", false, true)]
+    [Arguments("revoke", true, false)]
+    [Arguments("revoke", true, true)]
+    [Arguments("drop", false, false)]
+    [Arguments("drop", false, true)]
+    [Arguments("drop", true, false)]
+    [Arguments("drop", true, true)]
+    public async Task ProcessKillPreservesAtomicSecurity(string operation, bool committed, bool encrypted)
     {
         var directory = Directory.CreateTempSubdirectory("reactivedb-security-kill-");
         try
         {
             var path = Path.Combine(directory.FullName, "security.dbrx");
+            const byte encryptionSeed = 9;
+            using var ring = encrypted
+                ? new DatabaseKeyRing("security-probe", System.Security.Cryptography.SHA256.HashData([encryptionSeed]))
+                : null;
             using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(1));
-            var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardInput = true };
-            start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "ReactiveDB.RecoveryProbe.dll"));
-            start.ArgumentList.Add(path);
-            start.ArgumentList.Add("security");
-            start.ArgumentList.Add(operation);
-            start.ArgumentList.Add(committed ? "committed" : "staged");
-            using (var process = Process.Start(start)!)
-            {
-                try
-                {
-                    await Assert.That(await process.StandardOutput.ReadLineAsync(deadline.Token)).IsEqualTo(committed ? "acknowledged" : "staged");
-                }
-                finally
-                {
-                    if (!process.HasExited)
-                    {
-                        process.Kill();
-                    }
-
-                    await process.WaitForExitAsync().WaitAsync(TimeSpan.FromMinutes(1));
-                }
-            }
-
+            await KillProbeAsync(path, operation, committed, encrypted, deadline.Token);
             await WaitForLeaseAsync(path, deadline.Token);
 
             // Reopen twice: replay must remain stable after the first recovered handle closes.
             for (var reopen = 0; reopen < ReopenCount; reopen++)
             {
-                await using var recovered = await DatabaseFile.OpenAsync(path, new(), deadline.Token);
+                await using var recovered = await DatabaseFile.OpenAsync(path, new(), new DatabaseFileOptions { KeyProvider = ring }, deadline.Token);
                 var security = recovered.Current.Definitions.Security;
                 var allowed = operation == "grant" ? committed : !committed;
                 await Assert.That(security.Allows(Reader, SqlSecurityObjectKind.Database, "reactivedb", SqlPrivilege.Connect)).IsEqualTo(allowed);
@@ -79,6 +68,43 @@ public sealed class SqlSecurityProcessRecoveryTests
         finally
         {
             directory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>Terminates the child at the requested transaction boundary.</summary>
+    /// <param name="path">Database path.</param>
+    /// <param name="operation">Security statement family.</param>
+    /// <param name="committed">Whether to wait for commit acknowledgement.</param>
+    /// <param name="encrypted">Whether to open encrypted storage.</param>
+    /// <param name="token">Test deadline.</param>
+    /// <returns>Child termination.</returns>
+    private static async Task KillProbeAsync(string path, string operation, bool committed, bool encrypted, CancellationToken token)
+    {
+        var start = new ProcessStartInfo("dotnet") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardInput = true };
+        start.ArgumentList.Add(Path.Combine(AppContext.BaseDirectory, "ReactiveDB.RecoveryProbe.dll"));
+        start.ArgumentList.Add(path);
+        start.ArgumentList.Add("security");
+        start.ArgumentList.Add(operation);
+        start.ArgumentList.Add(committed ? "committed" : "staged");
+        if (encrypted)
+        {
+            start.ArgumentList.Add("encrypted");
+        }
+
+        using var process = Process.Start(start)!;
+        try
+        {
+            await Assert.That(await process.StandardOutput.ReadLineAsync(token)).IsEqualTo(committed ? "acknowledged" : "staged");
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                process.Kill();
+            }
+
+            using var shutdown = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+            await process.WaitForExitAsync(shutdown.Token);
         }
     }
 

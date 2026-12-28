@@ -7,14 +7,19 @@ namespace ReactiveDB.RecoveryProbe;
 /// <summary>Exposes security transaction boundaries to the process-kill tests.</summary>
 internal static class SecurityRecoveryProbe
 {
+    /// <summary>Test key material shared with the parent recovery test.</summary>
+    internal const byte EncryptionSeed = 9;
+
     /// <summary>Stages or acknowledges an atomic security and data change before waiting for termination.</summary>
     /// <param name="path">Disposable database path.</param>
     /// <param name="operation">Security operation.</param>
     /// <param name="commit">Whether to acknowledge the committed transaction.</param>
+    /// <param name="encrypted">Whether to use encrypted storage.</param>
     /// <returns>Completion if the parent releases the wait.</returns>
-    internal static async Task RunAsync(string path, string operation, bool commit)
+    internal static async Task RunAsync(string path, string operation, bool commit, bool encrypted)
     {
-        await using var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None).ConfigureAwait(false);
+        using var ring = encrypted ? new DatabaseKeyRing("security-probe", System.Security.Cryptography.SHA256.HashData([EncryptionSeed])) : null;
+        await using var database = await DatabaseFile.OpenAsync(path, new(), new DatabaseFileOptions { KeyProvider = ring }, CancellationToken.None).ConfigureAwait(false);
         _ = await database.ExecuteSqlAsync("CREATE TABLE entries (id INTEGER PRIMARY KEY)", CancellationToken.None).ConfigureAwait(false);
         _ = await database.ExecuteSqlAsync("CREATE ROLE reader", CancellationToken.None).ConfigureAwait(false);
         if (operation != "grant")

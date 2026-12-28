@@ -8,6 +8,8 @@ credentials are accepted in protocol messages.
 ```csharp
 using ReactiveDB;
 
+namespace Examples;
+
 public static class LinkClient
 {
     public static async Task WatchAsync(CancellationToken cancellationToken)
@@ -48,6 +50,8 @@ authenticated `ClaimsPrincipal`:
 using System.Net.WebSockets;
 using System.Security.Claims;
 using ReactiveDB;
+
+namespace Examples;
 
 public static class LinkHost
 {

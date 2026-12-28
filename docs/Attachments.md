@@ -74,6 +74,8 @@ DESCRIBE warehouse.reporting.inventory;
 
 `SHOW TABLES FROM warehouse` lists the attachment's `main` schema. Add a schema to list that schema instead. `SHOW`, `DESC` and `DESCRIBE` can describe a qualified attached table or view. A view's projected metadata is resolved in its owning database, including its underlying views and tables.
 
+Unqualified `SHOW TABLES` includes the active schema and its catalog's temporary relations. Use `SHOW TABLES FROM temp` for only temporary relations. `SHOW ALL TABLES` identifies these relations in its `temporary` column.
+
 When an attachment alias matches a primary schema name, the alias wins in a scoped reference such as `SHOW TABLES FROM warehouse` or `warehouse.inventory`. Use `reactivedb.warehouse.inventory` for the primary schema's relation, or `SHOW TABLES FROM reactivedb.warehouse` for its listing. Unqualified relations resolve in the active catalog and schema.
 
 ## Primary-key lookups

@@ -10,6 +10,8 @@ Reference [ReactiveDB.Paged](../src/ReactiveDB.Paged/ReactiveDB.Paged.csproj) in
 using ReactiveDB;
 using ReactiveDB.Paged;
 
+namespace Examples;
+
 public static class PagedReadings
 {
     public static async Task RunAsync(CancellationToken cancellationToken)

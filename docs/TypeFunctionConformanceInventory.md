@@ -2,7 +2,7 @@
 
 This inventory tracks executable evidence for the types, conversions, scalar functions and aggregates in [Technical Specification](../TechnicalSpecification.md), chapters 10–15 and 23 ([#332](https://github.com/ChrisPulman/ReactiveDB/issues/332)). It complements the SQL grammar inventory: statement syntax, external resource lifecycles, and authorization policy are not tested by this fixture.
 
-The [acceptance criteria](#acceptance-criteria) cover 88 IDs in chapters 10–14. See [SQL](SqlConformance.md#acceptance-criteria) for AGGREGATE-01 through AGGREGATE-10 and [additional contracts](#additional-contracts-in-chapter-23) for EXTRA-01 through EXTRA-06. Run `dotnet run --file scripts/VerifyTypeFunctionInventory.cs` to compare the separate 26 R15 IDs with `TypeFunctionConformanceTests`. [PR #809 results](readiness-audit/EngineQualification.md) cover both targets.
+The [acceptance criteria](#acceptance-criteria) cover 88 IDs in chapters 10–14. See [SQL](SqlConformance.md#acceptance-criteria) for AGGREGATE-01 through AGGREGATE-10 and [additional contracts](#additional-contracts-in-chapter-23) for EXTRA-01 through EXTRA-06. Run `dotnet run --file scripts/VerifyTypeFunctionInventory.cs` to compare the separate 26 R15 IDs with `TypeFunctionConformanceTests`. The observed .NET 11 inventory run passed 26 fixture IDs; engine-wide results remain pending in [engine qualification](readiness-audit/EngineQualification.md).
 
 | Inventory ID | Specification | Executable scope |
 | --- | --- | --- |

@@ -213,7 +213,7 @@ Each row names success and error or boundary tests. The last column identifies o
 
 ## Qualification and approved limits
 
-The S1–S13 SQL implementation work is present in PR #809. The coordinator reports 26,717 library tests passing on each target. See [chapter 23](TypeFunctionConformanceInventory.md#additional-contracts-in-chapter-23) for EXTRA-01 through EXTRA-06.
+The S1–S13 SQL implementation work is present in PR #809. Engine-wide test totals and platform qualification are pending final run evidence; see [engine qualification](readiness-audit/EngineQualification.md). See [chapter 23](TypeFunctionConformanceInventory.md#additional-contracts-in-chapter-23) for EXTRA-01 through EXTRA-06.
 
 - SQLFRONT-05, 10, 15 and 16 have separator, ambiguity, original-source span and parser-budget evidence. `SqlConnectionScriptTests`, `SqlConnectionTransactionTests` and `SqlConnectionCancellationTests` cover full-script preflight, state across calls, rollback, cancellation, disposal and recovery.
 - DDL-08, 10, 12a, 12b and 13 have generated-column, dependency, macro-scope and named-type evidence, including rejection and recovery. `SqlViewJoinDeclarationTests.EmptyJoin`, `RecoveredJoin` and `IncompatibleSharedKeys` cover metadata-only join declarations and invalid shared keys.

@@ -30,6 +30,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
 
+namespace Examples;
+
 public static class OrcNestedProjectionExample
 {
     public static async Task PrintAsync(Stream input, CancellationToken token)
@@ -71,6 +73,8 @@ using System;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+
+namespace Examples;
 
 public static class OrcBatchExample
 {
@@ -186,6 +190,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
 
+namespace Examples;
+
 public static class OrcExportExample
 {
     public static async Task RoundTripAsync(CancellationToken token)
@@ -233,6 +239,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
 
+namespace Examples;
+
 public static class CompressedOrcExample
 {
     public static Task WriteAsync(Stream destination, IAsyncEnumerable<object?[]> rows, CancellationToken token)
@@ -261,6 +269,8 @@ See [nested schemas and limits](OrcExport.md#nested-telemetry).
 
 ```csharp
 using ReactiveDB;
+
+namespace Examples;
 
 public static class NestedOrcExample
 {

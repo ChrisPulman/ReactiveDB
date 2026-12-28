@@ -76,7 +76,7 @@ static async Task<ArrowExportBatch> KeepFirstAsync(
 {
     await using var messages = ArrowIpc.ExportBatchesAsync(
         batch, 1024, 1024 * 1024, MemoryPool<byte>.Shared, token)
-        .GetAsyncEnumerator();
+        .GetAsyncEnumerator(token);
 
     if (!await messages.MoveNextAsync())
     {

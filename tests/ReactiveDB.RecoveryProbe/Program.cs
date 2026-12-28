@@ -5,9 +5,13 @@
 using ReactiveDB;
 using ReactiveDB.RecoveryProbe;
 
-if (args.Length == 4 && args[1] == "security")
+const int SecurityArgumentCount = 4;
+
+const int EncryptedSecurityArgumentCount = SecurityArgumentCount + 1;
+
+if (args.Length is SecurityArgumentCount or EncryptedSecurityArgumentCount && args[1] == "security")
 {
-    await SecurityRecoveryProbe.RunAsync(args[0], args[2], args[3] == "committed").ConfigureAwait(false);
+    await SecurityRecoveryProbe.RunAsync(args[0], args[2], args[3] == "committed", args.Length == EncryptedSecurityArgumentCount).ConfigureAwait(false);
     return;
 }
 

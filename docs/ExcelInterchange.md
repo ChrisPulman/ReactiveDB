@@ -9,6 +9,8 @@
 ```csharp
 using ReactiveDB;
 
+namespace Examples;
+
 public static class ReadReport
 {
     public static async Task ReadAsync(CancellationToken cancellationToken)
@@ -41,6 +43,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+
+namespace Examples;
 
 public static class MultiSheetReport
 {
@@ -85,6 +89,8 @@ Await `ExcelWorkbook.WriteAsync(Stream stream, IAsyncEnumerable<object?[]> rows,
 ```csharp
 using ReactiveDB;
 
+namespace Examples;
+
 public static class WriteReport
 {
     public static async Task WriteAsync(CancellationToken cancellationToken)
@@ -108,20 +114,15 @@ Use a fresh writable destination stream. The following overloads omit either or 
 ```csharp
 using ReactiveDB;
 
+namespace Examples;
+
 public static class ExportOptions
 {
     public static Task ExportAsync(Stream output, IAsyncEnumerable<object?[]> rows, string? name, CancellationToken token)
     {
-        if (name is null)
-        {
-            return token.CanBeCanceled
-                ? ExcelWorkbook.WriteAsync(output, rows, token)
-                : ExcelWorkbook.WriteAsync(output, rows);
-        }
-
-        return token.CanBeCanceled
-            ? ExcelWorkbook.WriteAsync(output, rows, name, token)
-            : ExcelWorkbook.WriteAsync(output, rows, name);
+        return name is null
+            ? ExcelWorkbook.WriteAsync(output, rows, token)
+            : ExcelWorkbook.WriteAsync(output, rows, name, token);
     }
 }
 ```
@@ -154,6 +155,8 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
+
+namespace Examples;
 
 public static class TypedExcelExample
 {
@@ -212,6 +215,8 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
+
+namespace Examples;
 
 public static class ExcelRangeExample
 {

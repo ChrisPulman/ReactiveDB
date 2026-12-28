@@ -10,6 +10,8 @@ the constructor:
 using ReactiveDB;
 using ReactiveDB.Browser;
 
+namespace Examples;
+
 public static class BrowserCheckpoint
 {
     public static async Task<byte[]> SaveAsync(

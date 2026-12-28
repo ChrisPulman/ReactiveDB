@@ -10,7 +10,7 @@ The [M8 plan](#m8-reactive-database-links) adds five issues to the earlier relea
 
 ## Status on 27 December 2026
 
-[PR #809](https://github.com/ChrisPulman/ReactiveDB/pull/809) implements S1–S13, T1–T5, V1–V8 and X1–X14. The [engine results](readiness-audit/EngineQualification.md) cover 26,717 library tests per target, 100% line and branch coverage, all documented C# examples and all 22 performance cases. The 12 platform CI lanes are running. ReactiveDB remains in alpha.
+[PR #809](https://github.com/ChrisPulman/ReactiveDB/pull/809) contains the S1–S13, T1–T5, V1–V8 and X1–X14 implementation work. Final build and engine run evidence is pending; see [engine qualification](readiness-audit/EngineQualification.md). ReactiveDB remains in alpha.
 
 ## Open readiness checklist
 
@@ -34,7 +34,7 @@ A partial row names the closest test and the behavior still to verify. These gap
 | SEC-02 | `SqlAcceptanceTests.ParameterTextStaysPrivate` | Passed on both targets, including rejected arity and log redaction. |
 | SEC-03 | `SqlAcceptanceTests.JoinFailureRollsBack`, `SqlPackedJoinTests.ResourceFailuresReleaseTheJoin` | Passed on both targets, including rollback, release and a subsequent read. |
 | SEC-04 | `MalformedInputFuzzTests.RecoveryRejectsCorruptCheckpointBytes`, `MalformedInputRegressionTests.RetainedCheckpointsAreInvalidData` | Keep seeded fixtures and time and memory bounds in the final run. |
-| SEC-05 | `SqlRoleTests.RevocationStopsDelivery`, `DatabaseLinkSessionTests.ReauthorizesEverySubscriptionEmission` | [SQL roles](Roles.md) check policy at query binding and result delivery. A link grant covers its remote session. The .NET 10 and 11 suites have full coverage on Windows; Linux and macOS runs remain open. |
+| SEC-05 | `SqlRoleTests.RevocationStopsDelivery`, `DatabaseLinkSessionTests.ReauthorizesEverySubscriptionEmission` | [SQL roles](Roles.md) check policy at query binding and result delivery. A link grant covers its remote session. Final run evidence for .NET 10 and 11 on Windows, Linux and macOS remains open. |
 | SEC-06 | [Encrypted storage](EncryptedStorage.md), `EncryptedRotationTests.RotationKeepsReadersAndRetiresTheOldKey`, `EncryptedRotationTests.EveryCrashStateRecovers`, `EncryptedTamperingTests.PagesCannotMove`, `ProcessRecoveryTests.RecoverAfterExitDuringKeyRotation` | Pass on Windows x64 with .NET 11 in full and .NET 10 for the storage tests, including the packaged Native AOT consumer on .NET 11. Linux and macOS runs remain open. Rollback to an older complete version is a [documented limit](EncryptedStorage.md#limits). |
 | HOST-01 | [Native AOT storage exchange](../tests/ReactiveDB.StorageExchange/Program.cs), [schema check](../tests/ReactiveDB.StorageExchange/ExchangeRendering.cs) | Passed on Windows x64 with .NET 10 and 11. Each generated-row writer observes a commit after checkpoint. Each reader reopens the file from the other runtime and checks SQL column order, generated property types and exact values. |
 | HOST-02 | `LiveRealPreparedSchemaTests.PreparedQueryRebindsAfterColumnIsReplaced` | Passed on both targets. One prepared ADO.NET command reads the replacement column after DDL leaves a decoy at its former ordinal. |

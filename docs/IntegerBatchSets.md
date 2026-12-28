@@ -20,10 +20,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
 
-IAsyncEnumerable<IntegerBatch> left = Batches(
-    new IntegerBatch(new[] { 3, 0, 3, 2, 3 }, new ulong[] { 0b11101 }, null));
-IAsyncEnumerable<IntegerBatch> right = Batches(
-    new IntegerBatch(new[] { 3, 0, 3, 9 }, new ulong[] { 0b1101 }, null));
+int[] leftValues = [3, 0, 3, 2, 3];
+int[] rightValues = [3, 0, 3, 9];
+ulong[] leftValidity = [0b11101];
+ulong[] rightValidity = [0b1101];
+IAsyncEnumerable<IntegerBatch> left = Batches(new IntegerBatch(leftValues, leftValidity, null));
+IAsyncEnumerable<IntegerBatch> right = Batches(new IntegerBatch(rightValues, rightValidity, null));
 
 await foreach (IntegerBatch batch in left.SetBatchesAsync(
     right, IntegerSetOperation.IntersectAll, CancellationToken.None))
@@ -63,12 +65,21 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
 
+int[] leftDevices = [101, 102];
+int[] leftSensors = [7, 0];
+int[] leftDeviceSelection = [0, 1, 0];
+int[] leftSensorSelection = [1, 0, 1];
+ulong[] leftValidity = [0b01];
+int[] rightDevices = [102, 101];
+int[] rightSensors = [0, 7];
+int[] rightSensorSelection = [1, 0];
+ulong[] rightValidity = [0b10];
 IAsyncEnumerable<IntegerSetBatch> left = Batches(new IntegerSetBatch(
-    new IntegerBatch(new[] { 101, 102 }, null, new[] { 0, 1, 0 }),
-    new IntegerBatch(new[] { 7, 0 }, new ulong[] { 0b01 }, new[] { 1, 0, 1 })));
+    new IntegerBatch(leftDevices, null, leftDeviceSelection),
+    new IntegerBatch(leftSensors, leftValidity, leftSensorSelection)));
 IAsyncEnumerable<IntegerSetBatch> right = Batches(new IntegerSetBatch(
-    new IntegerBatch(new[] { 102, 101 }, null, null),
-    new IntegerBatch(new[] { 0, 7 }, new ulong[] { 0b10 }, new[] { 1, 0 })));
+    new IntegerBatch(rightDevices, null, null),
+    new IntegerBatch(rightSensors, rightValidity, rightSensorSelection)));
 
 await foreach (IntegerSetBatch batch in left.SetBatchesAsync(
     right, IntegerSetOperation.IntersectAll, CancellationToken.None))
@@ -107,16 +118,21 @@ using System.Threading;
 using System.Threading.Tasks;
 using ReactiveDB;
 
+int[] devices = [101, 0, 102];
+int[] firstValues = [21, 19, 22];
+int[] laterValues = [99, 88, 77];
+ulong[] validity = [0b101];
+int[] deviceKey = [0];
 IAsyncEnumerable<IntegerSetBatch> readings = Batches(
     new IntegerSetBatch(
-        new IntegerBatch(new[] { 101, 0, 102 }, new ulong[] { 0b101 }, null),
-        new IntegerBatch(new[] { 21, 19, 22 }, null, null)),
+        new IntegerBatch(devices, validity, null),
+        new IntegerBatch(firstValues, null, null)),
     new IntegerSetBatch(
-        new IntegerBatch(new[] { 101, 0, 102 }, new ulong[] { 0b101 }, null),
-        new IntegerBatch(new[] { 99, 88, 77 }, null, null)));
+        new IntegerBatch(devices, validity, null),
+        new IntegerBatch(laterValues, null, null)));
 
 await foreach (IntegerSetBatch batch in readings.DistinctByBatchesAsync(
-    new int[] { 0 }, CancellationToken.None))
+    deviceKey, CancellationToken.None))
 {
     for (var row = 0; row < batch.Count; row++)
     {

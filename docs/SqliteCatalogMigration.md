@@ -8,9 +8,10 @@ using ReactiveDB;
 var token = CancellationToken.None;
 await using var source = await SqliteSnapshot.OpenAsync("export.sqlite", token);
 var destination = new Database();
+string[] tables = ["devices", "readings"];
 
 var result = await SqliteMigration.ImportTablesAsync(
-    destination, source, new[] { "devices", "readings" },
+    destination, source, tables,
     batchRows: 1024, cancellationToken: token);
 Console.WriteLine($"Imported {result.Rows} rows in {result.Batches} batches at version {result.Version}.");
 ```

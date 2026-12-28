@@ -21,10 +21,8 @@ if (args.Length != 5)
     throw new ArgumentException("Expected two PFX paths, two root certificate paths and a client fingerprint.");
 }
 
-using var serverCertificate = X509CertificateLoader.LoadPkcs12FromFile(args[0], Environment.GetEnvironmentVariable("SERVER_PFX_PASSWORD"));
 using var clientCertificate = X509CertificateLoader.LoadPkcs12FromFile(args[1], Environment.GetEnvironmentVariable("CLIENT_PFX_PASSWORD"));
 using var serverRoot = X509CertificateLoader.LoadCertificateFromFile(args[2]);
-using var clientRoot = X509CertificateLoader.LoadCertificateFromFile(args[3]);
 using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
 var endpoint = new DatabaseLinkServer(
     new Database(),
@@ -38,22 +36,40 @@ using var listener = new TcpListener(IPAddress.Loopback, 0);
 listener.Start();
 using var client = new TcpClient();
 await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint, deadline.Token);
-using var accepted = await listener.AcceptTcpClientAsync(deadline.Token);
-var serving = endpoint.ServeAsync(accepted.GetStream(), serverCertificate, [clientRoot], deadline.Token);
-await using (var link = await DatabaseLinkClient.ConnectAsync(
-    client.GetStream(), "localhost", clientCertificate, [serverRoot], deadline.Token))
+var accepted = await listener.AcceptTcpClientAsync(deadline.Token);
+await Task.WhenAll(
+    ServeAsync(endpoint, accepted, args[0], args[3], deadline.Token),
+    ReadAsync(client, clientCertificate, serverRoot, deadline.Token));
+
+static async Task ReadAsync(TcpClient client, X509Certificate2 certificate, X509Certificate2 root, CancellationToken token)
 {
-    var json = await link.ExecuteAsync("sensor.snapshot", deadline.Token);
-    Console.WriteLine(System.Text.Encoding.UTF8.GetString(json));
+    try
+    {
+        await using var link = await DatabaseLinkClient.ConnectAsync(client.GetStream(), "localhost", certificate, [root], token);
+        var json = await link.ExecuteAsync("sensor.snapshot", token);
+        Console.WriteLine(System.Text.Encoding.UTF8.GetString(json));
+    }
+    finally
+    {
+        client.Close();
+    }
 }
 
-try
+static async Task ServeAsync(DatabaseLinkServer endpoint, TcpClient accepted, string certificatePath, string rootPath, CancellationToken token)
 {
-    await serving;
-}
-catch (EndOfStreamException)
-{
-    // The client closed the session after receiving its complete response.
+    using (accepted)
+    {
+        using var certificate = X509CertificateLoader.LoadPkcs12FromFile(certificatePath, Environment.GetEnvironmentVariable("SERVER_PFX_PASSWORD"));
+        using var clientRoot = X509CertificateLoader.LoadCertificateFromFile(rootPath);
+        try
+        {
+            await endpoint.ServeAsync(accepted.GetStream(), certificate, [clientRoot], token);
+        }
+        catch (EndOfStreamException)
+        {
+            // The peer closed its side of the session.
+        }
+    }
 }
 ```
 

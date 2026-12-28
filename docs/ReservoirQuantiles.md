@@ -38,7 +38,8 @@ For a typed numeric stream, pass the fraction, sample size and cancellation toke
 ```csharp
 using ReactiveDB;
 
-var readings = new[] { 4, 1, 3, 2 }.ToAsyncEnumerable();
+int[] samples = [4, 1, 3, 2];
+var readings = samples.ToAsyncEnumerable();
 int? median = await readings.ReservoirQuantileAsync(0.5m, 8192, CancellationToken.None);
 // median is 2
 ```

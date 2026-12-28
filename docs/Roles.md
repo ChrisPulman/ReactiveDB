@@ -37,6 +37,11 @@ await db.ExecuteSqlAsync("REVOKE SELECT ON TABLE inventory FROM analyst RESTRICT
 the next delivery boundary when the policy changes. Reopen the stream to bind
 again against the new policy.
 
+Use `DatabaseSqlSession` for a host-authenticated identity whose SQL privileges
+come from the live database role catalog. Use `RestrictedSqlSession` for a
+read-only capability over a pinned snapshot. The host explicitly grants its
+relations and can register and grant individual lazy input streams.
+
 Roles can inherit one another with `GRANT role TO role`. Remove an edge with
 `REVOKE role FROM role`. Cycles and attempts to drop roles with dependencies
 fail. Object privileges use `GRANT privilege ON kind name TO role
@@ -72,7 +77,8 @@ containing wildcards.
 The owner manages roles and membership. A restricted principal can delegate
 an object privilege if it has the grant option for that privilege.
 The supported `information_schema` relations show objects according to the
-session's privileges and omit stored macro bodies.
+session's privileges and omit stored macro bodies. `SHOW TABLES` and
+`SHOW ALL TABLES` also use this filtered catalog.
 
 ReactiveDB does not implement row-level policies or per-row read predicates and
 write checks. A table grant applies to the whole table. To limit what a role

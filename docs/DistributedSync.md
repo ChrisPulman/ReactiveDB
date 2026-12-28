@@ -7,6 +7,8 @@ engine does not automatically replicate arbitrary SQL transactions or tables.
 ```csharp
 using ReactiveDB.Sync;
 
+namespace Examples;
+
 public static class OfflineSync
 {
     public static async Task ExchangeAsync(CancellationToken cancellationToken)
@@ -58,6 +60,8 @@ peer pulls the other's allowlisted snapshot operation:
 ```csharp
 using ReactiveDB;
 using ReactiveDB.Sync;
+
+namespace Examples;
 
 public static class NetworkSync
 {

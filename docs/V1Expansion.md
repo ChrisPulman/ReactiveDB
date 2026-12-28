@@ -63,7 +63,7 @@ On Windows x64 with SDK 11.0.101, the Release solution built with zero warnings 
 
 | Verification | `net10.0` | `net11.0` |
 | --- | --- | --- |
-| Aggregate TUnit tests passed | 26,927/26,927 | 26,927/26,927 |
+| Aggregate TUnit tests passed | 27,075/27,075 | 27,075/27,075 |
 | Gated lines covered | 70,728/70,728 | 70,444/70,444 |
 | Gated branches covered | 54,497/54,497 | 54,731/54,731 |
 | `ReactiveDB.Paged` lines and branches | 354/354 and 164/164 | 349/349 and 166/166 |

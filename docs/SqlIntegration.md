@@ -15,6 +15,8 @@ SQL projection happens after the reader binds.
 ```csharp
 using ReactiveDB;
 
+namespace Examples;
+
 public static class ManagedFiles
 {
     public static async Task PrintEventsAsync(string inputDirectory, CancellationToken cancellationToken)
@@ -116,6 +118,8 @@ the host can also provide `FileQueryOptions.RemoteFiles`.
 ```csharp
 using ReactiveDB;
 
+namespace Examples;
+
 public static class RemoteFiles
 {
     public static HttpSqlFileAccess CreateAccess() => new(
@@ -178,6 +182,8 @@ For example, register a table backed by an existing live SQLite connection.
 
 ```csharp
 using ReactiveDB;
+
+namespace Examples;
 
 public static class LiveAttachment
 {

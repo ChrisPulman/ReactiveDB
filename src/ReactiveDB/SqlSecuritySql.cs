@@ -27,7 +27,17 @@ internal static class SqlSecuritySql
     /// <param name="permissions">Permissions.</param>
     internal static void CheckQuery(string sql, SqlPermissionContext permissions)
     {
-        if (Head(sql) is not ("SELECT" or "WITH" or "FROM" or "TABLE" or "VALUES"))
+        var head = Head(sql);
+        if (head == "SHOW")
+        {
+            var match = SqlDescribe.Command.Match(sql.TrimEnd());
+            if (match.Groups["list"].Success || match.Groups["all"].Success)
+            {
+                return;
+            }
+        }
+
+        if (head is not ("SELECT" or "WITH" or "FROM" or "TABLE" or "VALUES"))
         {
             throw SqlSecurityCatalog.Denied();
         }

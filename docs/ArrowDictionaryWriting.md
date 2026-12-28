@@ -26,8 +26,9 @@ var decimalTypes = new Dictionary<string, ArrowDecimalType>
 {
     ["calibration"] = new ArrowDecimalType(8, 2),
 };
+string[] dictionaryColumns = ["sensor"];
 var encoding = new ArrowDictionaryEncoding(
-    new[] { "sensor" },
+    dictionaryColumns,
     maxEntriesPerColumn: 1024,
     compression: ArrowIpcCompression.Lz4);
 
