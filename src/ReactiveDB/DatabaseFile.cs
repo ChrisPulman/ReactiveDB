@@ -535,84 +535,77 @@ public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecut
         var destination = before.Version == 0 ? _path : JournalFiles.Destination(_path, after.Version);
         while (true)
         {
-            var version = await TryPublishAsync(transaction, after, destination, retry, cancellationToken).ConfigureAwait(false);
-            if (version is { } published)
+            var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
+            var consumed = false;
+            Exception? failure = null;
+            try
             {
-                return published;
-            }
-        }
-    }
+                var keys = await StageAsync(temporary, after, before.Version == 0 ? null : transaction, CheckpointLayout.Legacy, cancellationToken).ConfigureAwait(false);
+                SyncCommit(temporary, destination, before.Version);
 
-    /// <summary>Stages and publishes one commit file.</summary>
-    /// <param name="transaction">Finished transaction.</param>
-    /// <param name="after">Proposed state.</param>
-    /// <param name="destination">Checkpoint or journal path.</param>
-    /// <param name="retry">Optional conflict coordinator.</param>
-    /// <param name="cancellationToken">Cancels before the atomic replacement.</param>
-    /// <returns>The committed version, or null if a key rotation replaced the keys during staging.</returns>
-    /// <exception cref="InvalidOperationException">The transaction was based on a stale snapshot.</exception>
-    private async ValueTask<long?> TryPublishAsync(DatabaseTransaction transaction, DatabaseSnapshot after, string destination, DatabaseWriteRetry? retry, CancellationToken cancellationToken)
-    {
-        var before = transaction.Basis;
-        var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
-        var consumed = false;
-        Exception? failure = null;
-        try
-        {
-            var keys = await StageAsync(temporary, after, before.Version == 0 ? null : transaction, CheckpointLayout.Legacy, cancellationToken).ConfigureAwait(false);
-            _barrier.SyncFile(temporary);
-            if (before.Version != 0)
-            {
-                EnsureJournalDurable(destination);
-            }
-
-            lock (_gate)
-            {
-                ObjectDisposedException.ThrowIf(_closed, this);
-                ThrowIfIndeterminate();
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!ReferenceEquals(before, _current))
+                lock (_gate)
                 {
-                    if (retry is not null)
+                    ObjectDisposedException.ThrowIf(_closed, this);
+                    ThrowIfIndeterminate();
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!ReferenceEquals(before, _current))
                     {
-                        return retry.Conflict(_current.Version);
+                        return Conflict(retry);
                     }
 
-                    throw new InvalidOperationException("Transaction conflict. The database has advanced since this transaction started.");
-                }
+                    // A rotation replaced the keys while this commit was staged. Stage it again under the current keys.
+                    if (!ReferenceEquals(keys, _protection?.Keys))
+                    {
+                        continue;
+                    }
 
-                // A rotation replaced the keys while this commit was staged. Stage it again under the current keys.
-                if (!ReferenceEquals(keys, _protection?.Keys))
-                {
-                    return null;
-                }
+                    FileReplacement.Move(temporary, destination, overwrite: false, cancellationToken);
+                    consumed = true;
+                    Confirm(Path.GetDirectoryName(destination)!, $"commit version {after.Version}");
+                    if (before.Version == 0)
+                    {
+                        _protection?.Advance(CheckpointLayout.Legacy);
+                    }
 
-                FileReplacement.Move(temporary, destination, overwrite: false, cancellationToken);
-                consumed = true;
-                Confirm(Path.GetDirectoryName(destination)!, $"commit version {after.Version}");
-                if (before.Version == 0)
-                {
-                    _protection?.Advance(CheckpointLayout.Legacy);
+                    Volatile.Write(ref _current, after);
+                    before.Changed.SetResult();
+                    return after.Version;
                 }
-
-                Volatile.Write(ref _current, after);
-                before.Changed.SetResult();
-                return after.Version;
             }
-        }
-        catch (Exception error)
-        {
-            failure = error;
-            throw;
-        }
-        finally
-        {
-            if (!consumed)
+            catch (Exception error)
             {
-                FileReplacement.DeleteStaged(temporary, failure);
+                failure = error;
+                throw;
+            }
+            finally
+            {
+                if (!consumed)
+                {
+                    FileReplacement.DeleteStaged(temporary, failure);
+                }
             }
         }
     }
+
+    /// <summary>Makes the staged file and any journal directory durable before publication.</summary>
+    /// <param name="temporary">Staged file.</param>
+    /// <param name="destination">Final file name.</param>
+    /// <param name="version">Version preceding this commit.</param>
+    private void SyncCommit(string temporary, string destination, long version)
+    {
+        _barrier.SyncFile(temporary);
+        if (version != 0)
+        {
+            EnsureJournalDurable(destination);
+        }
+    }
+
+    /// <summary>Reports a stale transaction while holding the publication lock.</summary>
+    /// <param name="retry">Optional conflict coordinator.</param>
+    /// <returns>The version reported by the coordinator.</returns>
+    /// <exception cref="InvalidOperationException">The transaction does not support retry.</exception>
+    private long Conflict(DatabaseWriteRetry? retry) =>
+        retry?.Conflict(_current.Version) ?? throw new InvalidOperationException("Transaction conflict. The database has advanced since this transaction started.");
 
     /// <summary>Measures checkpoint publication.</summary>
     /// <param name="layout">Checkpoint representation.</param>

@@ -63,6 +63,21 @@ public sealed class DatabaseLinkSessionTests
         await Assert.That(transport.Length).IsEqualTo(0L);
     }
 
+    /// <summary>Reports a read that the operating system aborts during a shutdown of the host as a cancellation.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task AbortedReadDuringShutdownIsCancellation()
+    {
+        using var shutdown = new CancellationTokenSource();
+        await using var stream = new AbortingStream(shutdown);
+        await Assert.That(async () => await DatabaseLinkSession.ServeAsync(
+            stream,
+            static (_, _, _) => ValueTask.FromResult(true),
+            static (_, _) => Task.FromResult(Array.Empty<byte>()),
+            static (_, token) => FiniteSnapshot(false, token),
+            shutdown.Token)).Throws<OperationCanceledException>();
+    }
+
     /// <summary>Checks independent watches, operation results, and unsubscribe cancellation.</summary>
     /// <returns>Verification completion.</returns>
     [Test]
@@ -559,6 +574,18 @@ public sealed class DatabaseLinkSessionTests
         finally
         {
             _ = stopped.TrySetResult();
+        }
+    }
+
+    /// <summary>Cancels the host during the first read and then fails like an aborted Windows socket.</summary>
+    /// <param name="shutdown">Host cancellation.</param>
+    private sealed class AbortingStream(CancellationTokenSource shutdown) : MemoryStream
+    {
+        /// <inheritdoc/>
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await shutdown.CancelAsync();
+            throw new IOException("The I/O operation has been aborted.");
         }
     }
 }

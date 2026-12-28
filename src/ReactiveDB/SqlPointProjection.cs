@@ -62,7 +62,7 @@ internal static partial class SqlPointProjection
         var path = snapshot.SearchPath;
         if (statement.Points.TryGetValue(snapshot, out var point) && ReferenceEquals(path, point.Path))
         {
-            return new Projection(point.Table.Data.Current.Rows, point.Binding, token) { Source = sql };
+            return new Projection(point.Row, point.Binding, token) { Source = sql };
         }
 
         var scope = new SqlNameScope(snapshot.Definitions, path, snapshot, snapshot.HasTemporary);
@@ -108,21 +108,22 @@ internal static partial class SqlPointProjection
             return null;
         }
 
+        var row = table.Data.Current.Rows.GetValueOrDefault(binding.Key);
         if (path is not null)
         {
-            _ = statement.Points.TryAdd(snapshot, new(path, table, binding));
+            _ = statement.Points.TryAdd(snapshot, new(path, row, binding));
         }
 
-        return new(table.Data.Current.Rows, binding, token) { Source = sql };
+        return new(row, binding, token) { Source = sql };
     }
 
-    /// <summary>Retains the pinned index and creates independent deferred lookup cursors.</summary>
-    /// <param name="rows">Captured primary index.</param>
+    /// <summary>Retains the matching snapshot row and creates independent cursors.</summary>
+    /// <param name="row">Matching record, or null for a missing key.</param>
     /// <param name="binding">Validated key and readers.</param>
     /// <param name="token">Statement cancellation signal.</param>
     /// <param name="initialState">Unclaimed for a query, claimed for an additional cursor.</param>
     private sealed class Projection(
-        System.Collections.Immutable.ImmutableDictionary<object, SqlRecord> rows,
+        SqlRecord? row,
         Binding binding,
         CancellationToken token,
         int initialState = 0) : IAsyncEnumerable<Row>, IAsyncEnumerator<Row>
@@ -147,7 +148,7 @@ internal static partial class SqlPointProjection
         {
             var cursor = Interlocked.CompareExchange(ref _state, 1, 0) == 0
                 ? this
-                : new Projection(rows, binding, token, 1) { Source = Source };
+                : new Projection(row, binding, token, 1) { Source = Source };
             cursor._enumerationToken = cancellationToken;
             return cursor;
         }
@@ -170,7 +171,7 @@ internal static partial class SqlPointProjection
                 return SqlDiagnosticRows.CompleteAsync(ValueTask.FromCanceled<bool>(_enumerationToken), Source);
             }
 
-            if (!rows.TryGetValue(binding.Key!, out var row))
+            if (row is null)
             {
                 return new(false);
             }
@@ -245,11 +246,11 @@ internal static partial class SqlPointProjection
         }
     }
 
-    /// <summary>Validated layout and table for one snapshot and search path.</summary>
+    /// <summary>Validated layout and matching record for one snapshot and search path.</summary>
     /// <param name="Path">Search path identity.</param>
-    /// <param name="Table">Captured table.</param>
+    /// <param name="Row">Matching record, or null for a missing key.</param>
     /// <param name="Binding">Key and selectors.</param>
-    private sealed record Point(string[] Path, SqlTable Table, Binding Binding);
+    private sealed record Point(string[] Path, SqlRecord? Row, Binding Binding);
 
     /// <summary>Immutable schema readers and converted key; a null key requests ordinary planning.</summary>
     /// <param name="Key">Validated typed key, or null for fallback.</param>

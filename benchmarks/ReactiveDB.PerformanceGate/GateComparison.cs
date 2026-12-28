@@ -10,7 +10,7 @@ internal static class GateComparison
     /// <summary>The header that starts every measurement round.</summary>
     internal const string Header = "workload\toperations\telapsed_ns\tallocated_bytes";
 
-    /// <summary>Largest allowed candidate-to-main median time ratio.</summary>
+    /// <summary>First failing candidate-to-main median time ratio.</summary>
     private const decimal TimeLimit = 1.15M;
 
     /// <summary>Largest allowed candidate-to-main median allocation ratio.</summary>
@@ -114,7 +114,16 @@ internal static class GateComparison
             ratios[index] = candidate[index] / baseline[index];
         }
 
-        return (Middle(ratios), false);
+        // Interpolate the two middle ratios on the log scale. Swapping the builds
+        // must invert the result, even when alternate starts see opposite stalls.
+        Array.Sort(ratios);
+        var lower = ratios[(ratios.Length - 1) >> 1];
+        var upper = ratios[ratios.Length >> 1];
+
+        // Refine the floating-point estimate in decimal so an exact 1.15 stays on the boundary.
+        const int PairSize = 2;
+        var estimate = (decimal)Math.Sqrt((double)lower * (double)upper);
+        return (lower == upper ? lower : (estimate + (lower * (upper / estimate))) / PairSize, false);
     }
 
     /// <summary>Writes the comparison table for the given cases and collects the failing ones.</summary>
@@ -139,7 +148,7 @@ internal static class GateComparison
             var (mainTime, mainBytes) = Median(previous[key]);
             var (candidateTime, candidateBytes) = Median(current[key]);
             var (ratio, split) = TimeRatio(Times(previous[key]), Times(current[key]));
-            var timeRegression = ratio > TimeLimit;
+            var timeRegression = ratio >= TimeLimit;
             var allocationRegression = candidateBytes > mainBytes * AllocationLimit;
             var result = (timeRegression, allocationRegression) switch
             {

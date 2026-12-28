@@ -156,7 +156,7 @@ public sealed class SqlRoleCombinationTests
     {
         var database = await CreateAsync(token);
         var reader = database.OpenSqlSession(Reader);
-        using var certificates = new DatabaseLinkTests.Certificates(TimeProvider.System);
+        var certificates = SharedLinkCertificates.Value;
         var endpoint = new DatabaseLinkServer(
             database,
             new Dictionary<string, string> { ["read"] = Aggregate },

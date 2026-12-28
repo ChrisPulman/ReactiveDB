@@ -61,15 +61,20 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     private const string Alteration = @"ALTER\s+TABLE\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<table>\w+)\s+(?<alter>" + Expression + "+?)";
 
     /// <summary>Statements other than a mutation, and the end of the statement.</summary>
-    private const string Definitions = ")|" + IndexStatement + "|" + Alteration + "|" + ViewStatement + "|" + SequenceStatement
+    private const string Definitions = IndexStatement + "|" + Alteration + "|" + ViewStatement + "|" + SequenceStatement
         + @"|TRUNCATE(?:\s+TABLE)?\s+(?<table>\w+)|(?<drop>DROP)\s+TABLE" + DropTarget + @")\s*;?\s*\z";
 
     /// <summary>Trailing projection.</summary>
     private const string Projection = @")\s+RETURNING\s+(?<output>" + Expression + @"+)\s*;?\s*\z";
 
+    /// <summary>Keep schema captures out of the non-backtracking matcher's per-character mutation state.</summary>
+    private static readonly Regex DataChange = new(
+        @"\A\s*(?<mutation>" + Mutation + @")\s*;?\s*\z",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
     /// <summary>Single-statement write grammar shared by in-memory and durable transactions.</summary>
     private static readonly Regex Statement = new(
-        @"\A\s*(?:(?<mutation>" + Mutation + Definitions,
+        @"\A\s*(?:" + Definitions,
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Require the trailing projection so a source expression cannot consume it.</summary>
@@ -113,7 +118,11 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
         var match = named ? NamedGrammar.Match(text, returning) : Match.Empty;
         if (!match.Success)
         {
-            match = (returning ? Projected : Statement).Match(text);
+            match = (returning ? Projected : DataChange).Match(text);
+            if (!match.Success && !returning)
+            {
+                match = Statement.Match(text);
+            }
         }
 
         SqlNesting.ValidateAliases(match);
@@ -253,7 +262,7 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
 
         /// <summary>Statement without a projection.</summary>
         private static readonly Regex Change = new(
-            @"\A\s*(?:(?<mutation>" + Mutations + Definitions,
+            @"\A\s*(?<mutation>" + Mutations + @")\s*;?\s*\z",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
         /// <summary>Statement with a projection.</summary>
