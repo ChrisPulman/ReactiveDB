@@ -2,24 +2,27 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Net.Security;
 using System.Security.Cryptography.X509Certificates;
 
 namespace ReactiveDB;
 
-/// <summary>Sequential named operations on a mutually authenticated TLS connection.</summary>
-[System.Diagnostics.DebuggerDisplay("Authenticated = {_stream.IsAuthenticated}")]
-public sealed class DatabaseLinkClient : IAsyncDisposable
+/// <summary>Named operations and optional reactive subscriptions on an authenticated V1 connection.</summary>
+[System.Diagnostics.DebuggerDisplay("Reactive = {_reactive}")]
+public sealed partial class DatabaseLinkClient : IAsyncDisposable
 {
     /// <summary>Owned authenticated transport.</summary>
-    private readonly SslStream _stream;
+    private readonly Stream _stream;
 
     /// <summary>Serializes request/response pairs.</summary>
     private readonly SemaphoreSlim _gate = new(1);
 
     /// <summary>Initializes a new instance of the <see cref="DatabaseLinkClient"/> class.</summary>
     /// <param name="stream">Owned stream.</param>
-    private DatabaseLinkClient(SslStream stream) => _stream = stream;
+    private DatabaseLinkClient(Stream stream)
+    {
+        _stream = stream;
+        _lifetimeToken = _lifetime.Token;
+    }
 
     /// <summary>Connects over an owned transport using strict TLS validation.</summary>
     /// <param name="transport">Connected duplex stream.</param>
@@ -61,6 +64,11 @@ public sealed class DatabaseLinkClient : IAsyncDisposable
     /// <exception cref="UnauthorizedAccessException">Operation is denied.</exception>
     public async Task<byte[]> ExecuteAsync(string operation, CancellationToken cancellationToken)
     {
+        if (_reactive)
+        {
+            return await ExecuteReactiveAsync(operation, cancellationToken).ConfigureAwait(false);
+        }
+
         var request = DatabaseLinkFrame.Request(operation);
         await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         var completed = false;
@@ -94,9 +102,5 @@ public sealed class DatabaseLinkClient : IAsyncDisposable
     }
 
     /// <inheritdoc/>
-    public async ValueTask DisposeAsync()
-    {
-        await _stream.DisposeAsync().ConfigureAwait(false);
-        _gate.Dispose();
-    }
+    public async ValueTask DisposeAsync() => await CloseAsync().ConfigureAwait(false);
 }

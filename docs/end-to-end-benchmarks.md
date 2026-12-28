@@ -144,13 +144,24 @@ Three iterations on a shared host give wide confidence intervals. For example, t
 
 [Verify](../.github/workflows/verify.yml) compares the PR merge commit with the exact base SHA from the event on the same Linux, macOS or Windows runner. Both .NET 10 builds use the candidate's workload sources and harness with tiered compilation disabled. Manual dispatch compares the selected revision with current main. Each report records the CPU model because a regression can be specific to a processor family. Each OS decides independently.
 
-Every platform starts 16 processes per revision. Four blocks each run base/head, head/base, head/base, base/head. All 32 starts contribute to a single decision. For each of the 22 cases each process discards three warm-up batches and measures nine batches (25 on dispatch). Batches contain 256 scalar operations, two write cycles or recoveries, or eight other operations. Setup is outside measurement. Allocation is process-wide to include asynchronous work. Every process must supply exactly the expected samples for every case.
+Every platform starts 16 processes per revision. Four blocks each run base/head, head/base, head/base, base/head. All 32 starts contribute to the first decision. For each of the 22 cases each process discards three warm-up batches and measures nine batches (25 on dispatch). Batches contain 256 scalar operations, two write cycles or recoveries, or eight other operations. Setup is outside measurement. Allocation is process-wide to include asynchronous work. Every process must supply exactly the expected samples for every case.
 
 **Agreed limits** remain **15% elapsed time** and **10% allocated bytes** per operation. Equality passes. The table shows each revision's median of process medians, reciprocal throughput, and the time ratio used for the decision. Compare unrounded values. Allocation uses the median of process medians and also handles a zero baseline.
 
 For timing, sort each revision's process medians. Split at the largest adjacent relative gap above 12% that leaves at least two observations on each side. To reject broad tails, trim a quarter of each cluster from each end (rounded down) for a spread check. The remaining maximum must be at most 1.12 times the remaining minimum in each cluster. All observations contribute to the cluster medians. These criteria identify modes and leave the agreed limits unchanged. When both revisions split, compare fast to fast and slow to slow by median and gate on the larger ratio (marked `modes`). A 16% regression confined to the slow mode fails even if the candidate happens to get more fast starts.
 
-Otherwise use the median of 16 candidate/base ratios, pairing each process with the adjacent start of the other revision. Pairing limits the effect of drift between blocks. This estimator can miss a rare or newly appearing mode, a change in mode frequency, or a regression that merges two modes. Noise can also create a spurious split. The report and raw process boundaries allow investigation. There is no failure-triggered resampling. Raw TSV, comparison, exact revisions, SDK and host details are uploaded even after a failed comparison.
+Otherwise use the median of 16 candidate/base ratios, pairing each process with the adjacent start of the other revision. Pairing limits the effect of drift between blocks. This estimator can miss a rare or newly appearing mode, a change in mode frequency, or a regression that merges two modes. Noise can also create a spurious split. The report and raw process boundaries allow investigation. Raw TSV, comparison, exact revisions, SDK and host details are uploaded even after a failed comparison.
+
+**Second measurement:** a case above a limit is measured once more with 32 processes per revision in the same order. Only the new samples decide, with the same limits, and there is no third measurement. Concurrent reads need this: on an AMD EPYC 7763 the process medians of one unchanged revision ranged from 38 to 81 µs. The following estimates draw processes at random from the 32 measured medians of `ConcurrentPointReads/16384` in [run 52174283893](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52174283893), with 8,000 trials per row.
+
+| Slowdown of this case | Fails with one measurement | Fails with both |
+| --- | ---: | ---: |
+| None (false failures) | 4.3% | 0.04% |
+| 16% | 59% | 37% |
+| 25% | 90% | 87% |
+| 50% | 99.7% | 99.7% |
+
+Small slowdowns of such a noisy case can be missed. Cases with steady times are not affected.
 
 ### Synthetic checks
 

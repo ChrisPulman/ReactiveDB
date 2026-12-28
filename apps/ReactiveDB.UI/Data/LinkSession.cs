@@ -5,6 +5,7 @@
 using System.Runtime.CompilerServices;
 using System.Security.Authentication;
 using ReactiveDB.UI.Data.Links;
+using ReactiveUI.Primitives;
 using ReactiveUI.Primitives.Signals;
 
 namespace ReactiveDB.UI.Data;
@@ -24,6 +25,12 @@ internal sealed class LinkSession : IDataSession
     /// <summary>Connection to the server.</summary>
     private readonly LinkConnection _connection;
 
+    /// <summary>Owns the persistent reactive transport when the server advertises support.</summary>
+    private readonly ReconnectingDatabaseLink? _reactive;
+
+    /// <summary>Updates reachability from transport lifecycle changes.</summary>
+    private readonly IDisposable? _connectionState;
+
     /// <summary>Operations offered by the server, or null when it does not list them.</summary>
     private volatile LinkOperation[]? _operations;
 
@@ -39,6 +46,13 @@ internal sealed class LinkSession : IDataSession
         _target = target;
         _connection = connection;
         _operations = operations;
+        if (operations is null || !Array.Exists(operations, static operation => operation.SupportsSnapshots))
+        {
+            return;
+        }
+
+        _reactive = new(connection.ConnectReactiveAsync);
+        _connectionState = _reactive.ConnectionState.Subscribe(state => IsReachable.Value = state == DatabaseLinkConnectionState.Connected);
     }
 
     /// <inheritdoc/>
@@ -62,7 +76,13 @@ internal sealed class LinkSession : IDataSession
     /// <inheritdoc/>
     public string StarterSql => ListsOperations ? "-- Replace this line with the name of an operation from the explorer." : Manual;
 
-    /// <summary>Gets a value indicating whether the server listed its operations. Otherwise the user must know their names.</summary>
+    /// <summary>Gets a value indicating whether the server supports pushed query snapshots.</summary>
+    internal bool SupportsLiveQueries => _reactive is not null;
+
+    /// <summary>Gets the lifecycle of the reactive connection, when supported.</summary>
+    internal IObservable<DatabaseLinkConnectionState>? ConnectionState => _reactive?.ConnectionState;
+
+    /// <summary>Gets a value indicating whether the server listed its operations.</summary>
     internal bool ListsOperations => _operations is not null;
 
     /// <summary>Gets the fingerprint of the certificate that the server knows this client by.</summary>
@@ -93,7 +113,10 @@ internal sealed class LinkSession : IDataSession
 
         foreach (var operation in _operations ?? [])
         {
-            yield return operation.Item;
+            if (!operation.Name.StartsWith(LinkProtocol.ReservedPrefix, StringComparison.Ordinal))
+            {
+                yield return operation.Item;
+            }
         }
     }
 
@@ -112,11 +135,16 @@ internal sealed class LinkSession : IDataSession
         throw new NotSupportedException("A database link runs only the operations that its server offers.");
 
     /// <inheritdoc/>
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
+        _connectionState?.Dispose();
+        if (_reactive is not null)
+        {
+            await _reactive.DisposeAsync().ConfigureAwait(false);
+        }
+
         _connection.Dispose();
         IsReachable.Dispose();
-        return ValueTask.CompletedTask;
     }
 
     /// <summary>Connects with certificate files.</summary>
@@ -145,6 +173,15 @@ internal sealed class LinkSession : IDataSession
             throw;
         }
     }
+
+    /// <summary>Watches a named query across transport reconnects.</summary>
+    /// <param name="operation">Registered query name.</param>
+    /// <param name="cancellationToken">Stops the observation.</param>
+    /// <returns>Committed remote snapshots.</returns>
+    /// <exception cref="NotSupportedException">The server does not advertise reactive queries.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal IAsyncEnumerable<QueryObservation> WatchQueryAsync(string operation, CancellationToken cancellationToken) =>
+        (_reactive ?? throw new NotSupportedException("This server does not support live queries.")).WatchQueryAsync(operation, cancellationToken);
 
     /// <summary>Finds an operation that the server listed.</summary>
     /// <param name="name">Name.</param>

@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 710" width="1120" height="710" role="img" aria-labelledby="title desc">
+<title id="title">A remote dashboard recovers after a network interruption</title>
+<desc id="desc">The host keeps working while offline. The viewer marks its last result stale, reconnects, and receives a fresh snapshot.</desc>
+<defs>
+<marker id="a0" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 2L12 7L2 12" fill="none" stroke="#63e1ca" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<marker id="a1" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 2L12 7L2 12" fill="none" stroke="#ffc680" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<marker id="a2" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 2L12 7L2 12" fill="none" stroke="#b9afff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<marker id="a3" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 2L12 7L2 12" fill="none" stroke="#b6c6d9" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></marker>
+</defs>
+<rect width="1120" height="710" rx="18" fill="#121517"/>
+<g font-family="Arial, sans-serif" font-size="24" text-anchor="middle" fill="#f5f7fa">
+<rect x="18" y="18" width="386" height="674" rx="14" fill="#1c2023" stroke="#363e45" stroke-width="2"/>
+<text x="211" y="58" font-size="25" font-weight="500" fill="#dbe4ee">Factory A   /   Host</text>
+<rect x="716" y="18" width="386" height="674" rx="14" fill="#1c2023" stroke="#363e45" stroke-width="2"/>
+<text x="909" y="58" font-size="25" font-weight="500" fill="#dbe4ee">Office   /   Viewer</text>
+<g transform="translate(211 149)" fill="#1c304b" stroke="#476281" stroke-width="2"><path d="M-146 -34V34C-146 57 146 57 146 34V-34Z"/><ellipse cy="-34" rx="146" ry="17"/></g>
+<text x="211" y="168" font-size="25" font-weight="600" fill="#f5f7fa">Local ReactiveDB</text>
+<rect x="755" y="109" width="308" height="80" rx="20" fill="#101416" stroke="#49535a" stroke-width="2"/>
+<text x="909" y="143" font-size="24" font-weight="600" fill="#f5f7fa">Live dashboard</text>
+<text x="909" y="172" font-size="21" font-weight="400" fill="#c6d2dd">42 units</text>
+<path d="M357 149H749" fill="none" stroke="#63e1ca" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<rect x="440" y="129" width="232" height="40" rx="20" fill="#101315" stroke="#40484e" stroke-width="2"/>
+<text x="556" y="156" font-size="21" font-weight="600" fill="#63e1ca">Initial snapshot</text>
+<rect x="57" y="292" width="308" height="80" rx="20" fill="#101416" stroke="#49535a" stroke-width="2"/>
+<text x="211" y="326" font-size="24" font-weight="600" fill="#f5f7fa">Local production</text>
+<text x="211" y="355" font-size="21" font-weight="400" fill="#c6d2dd">Count reaches 46</text>
+<rect x="755" y="292" width="308" height="80" rx="20" fill="#101416" stroke="#49535a" stroke-width="2"/>
+<text x="909" y="326" font-size="24" font-weight="600" fill="#f5f7fa">Offline</text>
+<text x="909" y="355" font-size="21" font-weight="400" fill="#c6d2dd">42 units · stale</text>
+<path d="M211 201V286" fill="none" stroke="#ffc680" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a1)"/>
+<path d="M909 189V286" fill="none" stroke="#b6c6d9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a3)"/>
+<rect x="431" y="312" width="258" height="40" rx="20" fill="#101315" stroke="#40484e" stroke-width="2"/>
+<text x="560" y="339" font-size="21" font-weight="600" fill="#ffc680">Connection lost</text>
+<rect x="57" y="465" width="308" height="80" rx="20" fill="#302942" stroke="#706398" stroke-width="2"/>
+<text x="211" y="499" font-size="24" font-weight="600" fill="#f5f7fa">Link server</text>
+<text x="211" y="528" font-size="21" font-weight="400" fill="#c6d2dd">Authorizes query</text>
+<rect x="755" y="465" width="308" height="80" rx="20" fill="#302942" stroke="#706398" stroke-width="2"/>
+<text x="909" y="499" font-size="24" font-weight="600" fill="#f5f7fa">Reconnect</text>
+<text x="909" y="528" font-size="21" font-weight="400" fill="#c6d2dd">Restore watch</text>
+<path d="M211 372V459" fill="none" stroke="#b6c6d9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a3)"/>
+<path d="M909 372V459" fill="none" stroke="#b6c6d9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a3)"/>
+<path d="M755 505H371" fill="none" stroke="#b6c6d9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a3)"/>
+<rect x="429" y="485" width="262" height="40" rx="20" fill="#101315" stroke="#40484e" stroke-width="2"/>
+<text x="560" y="512" font-size="21" font-weight="600" fill="#b6c6d9">Watch shift.total</text>
+<rect x="755" y="586" width="308" height="80" rx="20" fill="#101416" stroke="#49535a" stroke-width="2"/>
+<text x="909" y="620" font-size="24" font-weight="600" fill="#f5f7fa">Live again</text>
+<text x="909" y="649" font-size="21" font-weight="400" fill="#c6d2dd">46 units</text>
+<path d="M211 545V614Q211 626 223 626H749" fill="none" stroke="#63e1ca" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<rect x="444" y="606" width="232" height="40" rx="20" fill="#101315" stroke="#40484e" stroke-width="2"/>
+<text x="560" y="633" font-size="21" font-weight="600" fill="#63e1ca">Fresh snapshot</text>
+</g>
+</svg>

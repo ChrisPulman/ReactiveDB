@@ -215,7 +215,7 @@ To try it, add the row count of `readings`, and open the dashboard. Then run `DE
 1. Select **Add tile**. On an empty dashboard, you can also select **Add the first tile**.
 2. Enter a **Title**, and choose the **Source**.
 3. Write the **Query**, or choose the query of an open editor in **Start with**.
-4. Choose **Show as**. For sources other than ReactiveDB databases, set **Refresh every (seconds)**.
+4. Choose **Show as**. For a shared ReactiveDB database, enter a live query name such as `orders.open` in **Query**. Only queries advertised by the host can supply live tiles. For sources that use a timer, set **Refresh every (seconds)**.
 5. Select **Add tile**.
 
 A tile runs one query that only reads data. Anything else is refused.
@@ -243,6 +243,7 @@ Every change is saved at once.
 ### Know when tiles update
 
 - Tiles of ReactiveDB databases update after every saved change.
+- [Shared queries](sharing.md) receive current rows when the dashboard opens and pushed snapshots after commits. A slow tile may skip intermediate versions. While the connection is lost, the tile keeps its rows and says that they are earlier ones. Reconnecting restores the latest result. A tile whose shared query failed tries again after about ten seconds.
 - Tiles of other sources run again after the chosen time, 30 seconds at first. From 2 seconds to one day is possible. A tile with a slow query waits longer.
 - The button **Refresh every tile** (the round arrow) runs all queries now.
 - While the dashboard is not visible, no query runs. It catches up when you return.
@@ -265,7 +266,7 @@ The button with the name of the dashboard lists all of them. Select one to open 
 | ReactiveDB databases | Yes | Yes | Yes | After every change |
 | Data files | Yes | Yes | Yes | By time |
 | SQLite, PostgreSQL, MySQL, MariaDB, SQL Server | Yes | Yes | Yes | By time |
-| ReactiveDB database links | Yes | No | No | By time |
+| ReactiveDB database links | Yes | No | No | Live queries update on commit |
 
 ## Limits
 

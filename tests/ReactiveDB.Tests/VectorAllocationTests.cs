@@ -59,11 +59,25 @@ public sealed class VectorAllocationTests
         const int statements = 16;
         _ = await Measure(shortStream);
         _ = await Measure(longStream);
-        var baseline = await Measure(shortStream);
-        var expanded = await Measure(longStream);
+        var baseline = await Least(() => Measure(shortStream));
+        var expanded = await Least(() => Measure(longStream));
         await Assert.That(baseline).IsLessThan(StatementBudget * statements);
         await Assert.That(expanded).IsLessThan(StatementBudget * statements);
         await Assert.That(expanded - baseline).IsLessThan(StatementBudget);
+
+        static async Task<long> Least(Func<Task<long>> measure)
+        {
+            // Collections and other runtime work can add up to one allocation block of 8 KiB to a sample.
+            // An allocation of the stream itself appears in every sample, so the smallest one shows it.
+            const int samples = 5;
+            var least = long.MaxValue;
+            for (var sample = 0; sample < samples; sample++)
+            {
+                least = Math.Min(least, await measure());
+            }
+
+            return least;
+        }
 
         async Task<long> Measure(VectorBatch<long>[] batches)
         {

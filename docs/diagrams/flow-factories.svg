@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1120 894" width="1120" height="894" role="img" aria-labelledby="title desc">
+<title id="title">Two factories and a central site</title>
+<desc id="desc">Central software receives each production snapshot and stores the latest counts. Each factory service applies its own configuration snapshot to the local database.</desc>
+<defs>
+<marker id="a0" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 2L12 7L2 12" fill="none" stroke="#63e1ca" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<marker id="a1" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 2L12 7L2 12" fill="none" stroke="#ffc680" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<marker id="a2" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 2L12 7L2 12" fill="none" stroke="#b9afff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<marker id="a3" markerWidth="14" markerHeight="14" refX="12" refY="7" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 2L12 7L2 12" fill="none" stroke="#b6c6d9" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></marker>
+</defs>
+<rect width="1120" height="894" rx="18" fill="#121517"/>
+<g font-family="Arial, sans-serif" font-size="24" text-anchor="middle" fill="#f5f7fa">
+<rect x="64" y="446" width="992" height="426" rx="14" fill="#1c2023" stroke="#363e45" stroke-width="2"/>
+<text x="560" y="486" font-size="25" font-weight="500" fill="#dbe4ee">Central site</text>
+<rect x="16" y="16" width="532" height="346" rx="14" fill="#1c2023" stroke="#363e45" stroke-width="2"/>
+<text x="282" y="56" font-size="25" font-weight="500" fill="#dbe4ee">Factory A</text>
+<g transform="translate(282 134)" fill="#1c304b" stroke="#476281" stroke-width="2"><path d="M-146 -34V34C-146 57 146 57 146 34V-34Z"/><ellipse cy="-34" rx="146" ry="17"/></g>
+<text x="282" y="153" font-size="25" font-weight="600" fill="#f5f7fa">Local ReactiveDB</text>
+<rect x="27" y="256" width="246" height="80" rx="20" fill="#101416" stroke="#49535a" stroke-width="2"/>
+<text x="150" y="290" font-size="24" font-weight="600" fill="#f5f7fa">Production service</text>
+<text x="150" y="319" font-size="21" font-weight="400" fill="#c6d2dd">Applies settings</text>
+<rect x="351" y="256" width="174" height="80" rx="20" fill="#101416" stroke="#49535a" stroke-width="2"/>
+<text x="438" y="290" font-size="24" font-weight="600" fill="#f5f7fa">HMI</text>
+<text x="438" y="319" font-size="21" font-weight="400" fill="#c6d2dd">Shows count</text>
+<path d="M150 256V221Q150 212 160 212H208Q218 212 218 202V189" fill="none" stroke="#ffc680" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a1)"/>
+<path d="M368 182V203Q368 212 378 212H428Q438 212 438 222V250" fill="none" stroke="#63e1ca" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<path d="M304 186V526Q304 536 314 536H343" fill="none" stroke="#63e1ca" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<path d="M340 812H160Q150 812 150 802V342" fill="none" stroke="#b9afff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a2)"/>
+<rect x="23" y="385" width="254" height="40" rx="20" fill="#101315" stroke="#40484e" stroke-width="2"/>
+<text x="150" y="412" font-size="21" font-weight="600" fill="#b9afff">Configuration updates</text>
+<rect x="167" y="452" width="274" height="40" rx="20" fill="#101315" stroke="#40484e" stroke-width="2"/>
+<text x="304" y="479" font-size="21" font-weight="600" fill="#63e1ca">Production observations</text>
+<rect x="572" y="16" width="532" height="346" rx="14" fill="#1c2023" stroke="#363e45" stroke-width="2"/>
+<text x="838" y="56" font-size="25" font-weight="500" fill="#dbe4ee">Factory B</text>
+<g transform="translate(838 134)" fill="#1c304b" stroke="#476281" stroke-width="2"><path d="M-146 -34V34C-146 57 146 57 146 34V-34Z"/><ellipse cy="-34" rx="146" ry="17"/></g>
+<text x="838" y="153" font-size="25" font-weight="600" fill="#f5f7fa">Local ReactiveDB</text>
+<rect x="847" y="256" width="246" height="80" rx="20" fill="#101416" stroke="#49535a" stroke-width="2"/>
+<text x="970" y="290" font-size="24" font-weight="600" fill="#f5f7fa">Production service</text>
+<text x="970" y="319" font-size="21" font-weight="400" fill="#c6d2dd">Applies settings</text>
+<rect x="595" y="256" width="174" height="80" rx="20" fill="#101416" stroke="#49535a" stroke-width="2"/>
+<text x="682" y="290" font-size="24" font-weight="600" fill="#f5f7fa">HMI</text>
+<text x="682" y="319" font-size="21" font-weight="400" fill="#c6d2dd">Shows count</text>
+<path d="M970 256V221Q970 212 960 212H912Q902 212 902 202V189" fill="none" stroke="#ffc680" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a1)"/>
+<path d="M752 182V203Q752 212 742 212H692Q682 212 682 222V250" fill="none" stroke="#63e1ca" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<path d="M816 186V526Q816 536 806 536H777" fill="none" stroke="#63e1ca" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a0)"/>
+<path d="M780 812H960Q970 812 970 802V342" fill="none" stroke="#b9afff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a2)"/>
+<rect x="843" y="385" width="254" height="40" rx="20" fill="#101315" stroke="#40484e" stroke-width="2"/>
+<text x="970" y="412" font-size="21" font-weight="600" fill="#b9afff">Configuration updates</text>
+<rect x="679" y="452" width="274" height="40" rx="20" fill="#101315" stroke="#40484e" stroke-width="2"/>
+<text x="816" y="479" font-size="21" font-weight="600" fill="#63e1ca">Production observations</text>
+<rect x="350" y="496" width="420" height="80" rx="20" fill="#101416" stroke="#49535a" stroke-width="2"/>
+<text x="560" y="530" font-size="24" font-weight="600" fill="#f5f7fa">Collection service</text>
+<text x="560" y="559" font-size="21" font-weight="400" fill="#c6d2dd">Stores current counts by site</text>
+<path d="M560 576V605" fill="none" stroke="#ffc680" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a1)"/>
+<g transform="translate(560 662)" fill="#173339" stroke="#497879" stroke-width="2"><path d="M-146 -34V34C-146 57 146 57 146 34V-34Z"/><ellipse cy="-34" rx="146" ry="17"/></g>
+<text x="560" y="681" font-size="25" font-weight="600" fill="#f5f7fa">Central ReactiveDB</text>
+<path d="M560 714V766" fill="none" stroke="#b6c6d9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a3)"/>
+<rect x="340" y="772" width="440" height="80" rx="20" fill="#302942" stroke="#706398" stroke-width="2"/>
+<text x="560" y="806" font-size="24" font-weight="600" fill="#f5f7fa">Reactive subscription manager</text>
+<text x="560" y="835" font-size="21" font-weight="400" fill="#c6d2dd">Publishes settings by site</text>
+</g>
+</svg>

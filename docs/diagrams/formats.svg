@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="848" viewBox="0 0 960 848" role="img" aria-labelledby="title desc" font-family="Arial, sans-serif">
+<title id="title">Data files and table formats</title>
+<desc id="desc">Open these as sources in the desktop app. Use a reader or import to work with rows.</desc>
+<rect x="0" y="0" width="960" height="848" rx="0" fill="#f2f6fc" stroke="none" stroke-width="2"/>
+<rect x="0" y="0" width="960" height="114" rx="0" fill="#112948" stroke="none" stroke-width="2"/>
+<text x="28" y="46" font-size="33" font-weight="700" text-anchor="start" fill="#fff" data-width="804">Data files and table formats</text>
+<text x="28" y="86" font-size="21" font-weight="400" text-anchor="start" fill="#d3e6ff" data-width="895">Open these as sources in the desktop app. Use a reader or import to work with rows.</text>
+<text x="923" y="46" font-size="31" font-weight="700" text-anchor="end" fill="#65e6cf" data-width="66">10</text>
+<path d="M802 37h18l6-13 9 28 8-20 5 5h16" stroke="#65e6cf" fill="none" stroke-width="3"/>
+<rect x="24" y="134" width="448" height="144" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="40" y="149" width="54" height="54" rx="13" fill="#e3edff" stroke="none" stroke-width="2"/>
+<path transform="translate(49 158)" d="M6 3H22L31 12V33H6Z M22 3V12H31 M12 18H25 M12 24H25" stroke="#2155b5" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="107" y="184" font-size="23" font-weight="700" text-anchor="start" fill="#2155b5" data-width="354">Delimited text</text>
+<text x="42" y="232" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="416">.csv   .tsv   .txt</text>
+<text x="42" y="261" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="416">Text or table data</text>
+<rect x="488" y="134" width="448" height="144" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="504" y="149" width="54" height="54" rx="13" fill="#e3edff" stroke="none" stroke-width="2"/>
+<path transform="translate(513 158)" d="M12 8L2 18 12 28 M24 8L34 18 24 28 M21 4L15 32" stroke="#2155b5" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="571" y="184" font-size="23" font-weight="700" text-anchor="start" fill="#2155b5" data-width="354">JSON</text>
+<text x="506" y="232" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="416">.json   .jsonl   .ndjson</text>
+<text x="506" y="261" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="416">Documents or JSON Lines</text>
+<rect x="24" y="291" width="448" height="144" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="40" y="306" width="54" height="54" rx="13" fill="#d8f5ed" stroke="none" stroke-width="2"/>
+<path transform="translate(49 315)" d="M3 4H33V32H3Z M3 13H33 M3 23H33 M13 13V32 M23 13V32" stroke="#006e69" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="107" y="341" font-size="23" font-weight="700" text-anchor="start" fill="#006e69" data-width="354">Excel</text>
+<text x="42" y="389" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="416">.xlsx   .xlsm</text>
+<text x="42" y="418" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="416">Workbook sheets</text>
+<rect x="488" y="291" width="448" height="144" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="504" y="306" width="54" height="54" rx="13" fill="#d8f5ed" stroke="none" stroke-width="2"/>
+<path transform="translate(513 315)" d="M3 4H33V32H3Z M3 13H33 M3 23H33 M13 13V32 M23 13V32" stroke="#006e69" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="571" y="341" font-size="23" font-weight="700" text-anchor="start" fill="#006e69" data-width="354">Arrow IPC</text>
+<text x="506" y="389" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="416">.arrow   .arrows   .feather   .ipc</text>
+<text x="506" y="418" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="416">Files and streams</text>
+<rect x="24" y="448" width="448" height="144" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="40" y="463" width="54" height="54" rx="13" fill="#efe7ff" stroke="none" stroke-width="2"/>
+<path transform="translate(49 472)" d="M4 8a14 5 0 1 0 28 0a14 5 0 1 0-28 0v20a14 5 0 0 0 28 0V8 M4 18a14 5 0 0 0 28 0" stroke="#683daf" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="107" y="498" font-size="23" font-weight="700" text-anchor="start" fill="#683daf" data-width="354">Parquet and ORC</text>
+<text x="42" y="546" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="416">.parquet   .orc</text>
+<text x="42" y="575" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="416">Columnar files</text>
+<rect x="488" y="448" width="448" height="144" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="504" y="463" width="54" height="54" rx="13" fill="#efe7ff" stroke="none" stroke-width="2"/>
+<path transform="translate(513 472)" d="M6 3H22L31 12V33H6Z M22 3V12H31 M12 18H25 M12 24H25" stroke="#683daf" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="571" y="498" font-size="23" font-weight="700" text-anchor="start" fill="#683daf" data-width="354">Avro</text>
+<text x="506" y="546" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="416">.avro</text>
+<text x="506" y="575" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="416">Object container files</text>
+<rect x="24" y="605" width="448" height="144" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="40" y="620" width="54" height="54" rx="13" fill="#e3edff" stroke="none" stroke-width="2"/>
+<path transform="translate(49 629)" d="M12 3H24V13H12Z M2 24H14V34H2Z M22 24H34V34H22Z M18 13V19 M8 24V19H28V24" stroke="#2155b5" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="107" y="655" font-size="23" font-weight="700" text-anchor="start" fill="#2155b5" data-width="354">Delta Lake</text>
+<text x="42" y="703" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="416">Table directory</text>
+<text x="42" y="732" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="416">Select a commit version</text>
+<rect x="488" y="605" width="448" height="144" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="504" y="620" width="54" height="54" rx="13" fill="#e3edff" stroke="none" stroke-width="2"/>
+<path transform="translate(513 629)" d="M12 3H24V13H12Z M2 24H14V34H2Z M22 24H34V34H22Z M18 13V19 M8 24V19H28V24" stroke="#2155b5" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="571" y="655" font-size="23" font-weight="700" text-anchor="start" fill="#2155b5" data-width="354">Apache Iceberg</text>
+<text x="506" y="703" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="416">Table metadata JSON</text>
+<text x="506" y="732" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="416">Select a snapshot</text>
+<rect x="24" y="781" width="912" height="51" rx="12" fill="#dfe9f8" stroke="none" stroke-width="2"/>
+<text x="480" y="814" font-size="20" font-weight="700" text-anchor="middle" fill="#112948" data-width="882">Desktop compression suffixes include .gz, .zst, .zstd, .br and .zz.</text>
+</svg>

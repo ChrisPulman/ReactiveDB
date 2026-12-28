@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600" role="img" aria-labelledby="title desc" font-family="Arial, sans-serif">
+<title id="title">Internet subscription reconnect</title><desc id="desc">A new mutual TLS session restores subscriptions and sends current snapshots without replaying commands.</desc>
+<rect width="960" height="600" fill="#f2f6fc"/><rect width="960" height="114" fill="#112948"/>
+<text x="28" y="46" font-size="33" font-weight="700" fill="#fff">Internet subscription reconnect</text>
+<text x="28" y="86" font-size="21" fill="#d3e6ff">A restored subscription receives current state after an Internet interruption.</text>
+<rect x="24" y="140" width="300" height="338" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="636" y="140" width="300" height="338" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<text x="44" y="184" font-size="23" font-weight="700" fill="#2155b5">Remote dashboard</text>
+<text x="656" y="184" font-size="23" font-weight="700" fill="#006e69">Reachable site host</text>
+<text x="44" y="235" font-size="21" fill="#334d69">Session drops.</text>
+<text x="44" y="267" font-size="21" fill="#334d69">Keep the latest view.</text>
+<text x="44" y="330" font-size="21" fill="#334d69">Restore active queries</text>
+<text x="44" y="362" font-size="21" fill="#334d69">after a new connection.</text>
+<text x="656" y="235" font-size="21" fill="#334d69">Authenticate new session.</text>
+<text x="656" y="267" font-size="21" fill="#334d69">Authorize query names.</text>
+<text x="656" y="330" font-size="21" fill="#334d69">Read current versions.</text>
+<text x="656" y="362" font-size="21" fill="#334d69">Resume live snapshots.</text>
+<text x="480" y="207" text-anchor="middle" font-size="20" font-weight="700" fill="#2155b5">Reconnect + subscribe</text>
+<path d="M337 224H612" stroke="#2155b5" stroke-width="3"/><path d="M622 224l-14 -8v16Z" fill="#2155b5"/>
+<path d="M622 300H347" stroke="#006e69" stroke-width="3"/><path d="M337 300l14 -8v16Z" fill="#006e69"/>
+<text x="480" y="331" text-anchor="middle" font-size="20" font-weight="700" fill="#006e69">Current full snapshot</text>
+<path d="M622 391H347" stroke="#683daf" stroke-width="3"/><path d="M337 391l14 -8v16Z" fill="#683daf"/>
+<text x="480" y="423" text-anchor="middle" font-size="20" font-weight="700" fill="#683daf">Later committed state</text>
+<rect x="24" y="505" width="912" height="66" rx="12" fill="#dfe9f8"/>
+<text x="480" y="546" text-anchor="middle" font-size="20" font-weight="700" fill="#112948">Missed versions are not replayed. Commands are never retried automatically.</text>
+</svg>

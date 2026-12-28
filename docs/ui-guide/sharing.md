@@ -92,15 +92,15 @@ The certificate is deleted from this computer. To connect again, you need the in
 
 Double-click an operation in the explorer. With the keyboard, select it and press <kbd>Enter</kbd>. You can also right-click it and select **Run** with its name.
 
-A query opens a page with its rows. You can sort, copy and export them like any other result.
+A query opens a page with its rows. You can sort, copy and export them like any other result. When the server advertises live-query support, shared query pages and dashboard tiles receive pushed full results directly. Their rows follow committed changes without polling. Servers without that support retain ordinary request mode.
 
-- Press <kbd>F5</kbd> or select **Run again** to ask for the rows again.
-- Press <kbd>Esc</kbd> or select **Cancel** to stop waiting. The query then also stops on the computer of the owner.
+- Press <kbd>F5</kbd> or select **Run again** to request rows in ordinary mode, or resume a stopped live query. A running live query already follows new snapshots.
+- Press <kbd>Esc</kbd> or select **Cancel** to stop waiting or stop the live subscription. Run it again to resume.
 - If the text above the rows says that the owner limits them, there may be more rows. Ask the owner for a higher limit or for a query with a narrower choice.
 
 A command changes the shared database for everybody. Read the description in the question, and select **Run command** only if you want this. The message at the bottom shows how many rows changed. There is no undo.
 
-When the connection is lost, the page says that the database cannot be reached, and the earlier rows stay visible. It tries again every few seconds and shows the new rows as soon as the owner shares the database again. A command does not run again by itself. If the connection was lost while it ran, it may have been completed, so check the data first.
+When the connection is lost, the page tells you so, and the earlier rows stay visible. It tries again within a few seconds and shows the new rows as soon as the owner shares the database again. A dashboard tile marks its rows as earlier ones until then. If the owner ends a live query, select **Run again**. A command does not run again by itself. If the connection was lost while it ran, it may have been completed, so check the data first.
 
 ![Rows of the shared query orders.list, with the operations of the shared database in the explorer](images/shared-query.png)
 
@@ -158,7 +158,7 @@ Clients see new and changed operations after they select the source and press <k
 
 ## See what clients do
 
-In the section **Share**, select **Activity**. The list shows the latest 500 requests since the application was started, the newest first: **Time**, **Client**, **Operation**, **Rows**, **Duration**, **Result** and **Address**. **Result** contains the reason when a request failed. Clients receive only a short message without details of your database.
+In the section **Share**, select **Activity**. The list shows the latest 500 requests since the application was started, the newest first. It includes refused requests and the commands of clients with live queries: **Time**, **Client**, **Operation**, **Rows**, **Duration**, **Result** and **Address**. **Result** contains the reason when a request failed. Clients receive only a short message without details of your database.
 
 - Select a request, and then **Show details** to read the complete result. You can also press <kbd>Enter</kbd> or double-click the request.
 - Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to copy selected rows.
@@ -168,7 +168,7 @@ In the section **Share**, select **Activity**. The list shows the latest 500 req
 
 Select the client in the list **Clients**.
 
-- **Change access…** changes its name and the operations that it can use. You can also press <kbd>Enter</kbd>. The change applies to its next request.
+- **Change access…** changes its name and the operations that it can use. You can also press <kbd>Enter</kbd>. The change applies to its next request. Live queries of all clients reconnect for a moment, and continue with the new permissions.
 - **Withdraw access…** closes its connection at once and refuses it from then on. To undo this, select **Restore access**.
 - **Remove…** deletes the client. You can also press <kbd>Delete</kbd>. Its invitation does not work any more. To undo this, invite it again.
 
@@ -226,7 +226,9 @@ Whoever has a `.pfx` file and its password can act as your computer. Keep it in 
 
 ## Let another program connect
 
-Other .NET programs connect with the class `DatabaseLinkClient` of ReactiveDB. The page [Secure database links](../SecureDatabaseLinks.md) describes it.
+Other .NET programs connect with the class `DatabaseLinkClient` of ReactiveDB. The page [Secure database links](../SecureDatabaseLinks.md) describes it. Programs that need live results can opt into reactive mode with `ConnectReactiveAsync` and subscribe to an allowed query with `WatchQueryAsync` or `ObserveQuery`; see [reactive links](../ReactiveLinks.md). The owner still chooses the query and its access. Clients cannot subscribe to commands or send their own SQL.
+
+A live query receives full snapshots of current rows. Slow consumers may skip intermediate versions, and reconnecting receives current state rather than missed changes. `ReconnectingDatabaseLink` restores query subscriptions but never retries commands. After a connection fails during a command, check the resulting data before running it again.
 
 1. [Invite](#invite-someone) the program, and choose **Certificate files for other programs (.pfx and .crt)** in **Files**.
 2. Copy both files to the program. The `.pfx` file is its own certificate. The file that ends in `-authority.crt` is your authority.

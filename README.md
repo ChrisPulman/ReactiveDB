@@ -16,6 +16,12 @@ Track the remaining release blockers in the [production readiness checklist](doc
 
 ![ReactiveDB workflow](branding/ReactiveDB-overview.svg)
 
+[Explore ReactiveDB connectivity diagrams](docs/Connectivity.md) for local and networked applications, reactive subscriptions, links between sites, database attachments and file formats.
+
+[Follow six factory data flows](docs/FactoryFlows.md) and [run the C# examples](docs/FactoryFlows.md#run-the-c-examples) to see local writes, live dashboards, two-way factory links and automatic reconnection without polling.
+
+[Subscribe to a remote query](docs/ReactiveLinks.md) over a V1 database link. Receive committed snapshots in multiple applications without polling, and restore subscriptions after a connection loss.
+
 [Install](#installation) · [Quick start](#getting-started) · [Database files](#file-backed-databases) · [API guide](#api-guide) · [SQL examples](#more-sql-examples) · [Desktop application](#desktop-application)
 
 ## Installation

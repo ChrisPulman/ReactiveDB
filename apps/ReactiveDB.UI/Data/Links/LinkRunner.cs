@@ -28,10 +28,11 @@ internal static class LinkRunner
 
     /// <summary>Writes the reserved list of operations.</summary>
     /// <param name="operations">Operations that the client can run.</param>
+    /// <param name="snapshots">Whether the host supports live query results.</param>
     /// <returns>The answer.</returns>
-    internal static async Task<LinkAnswer> ListAsync(SharedOperation[] operations)
+    internal static async Task<LinkAnswer> ListAsync(SharedOperation[] operations, bool snapshots = false)
     {
-        string[] names = ["name", "kind", "description", "rows", "columns"];
+        string[] names = ["name", "kind", "description", "rows", "columns", "snapshots"];
         await using var writer = new LinkRowWriter();
         var space = ColumnSpace;
         foreach (var operation in operations)
@@ -46,7 +47,7 @@ internal static class LinkRunner
             }
 
             space -= columns?.Length ?? 0;
-            writer.Add(names, [operation.Name, kind, operation.Description.Length == 0 ? null : operation.Description, rows, columns]);
+            writer.Add(names, [operation.Name, kind, operation.Description.Length == 0 ? null : operation.Description, rows, columns, snapshots && !operation.IsCommand]);
         }
 
         return new(writer.Complete(), operations.Length, false);

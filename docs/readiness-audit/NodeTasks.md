@@ -1,5 +1,7 @@
 # Remaining engine tasks
 
+**Coordination update for all nodes.** [M8, RL1–RL5](../ProductionReadiness.md#m8-reactive-database-links) tracks [issues #796–800](https://github.com/ChrisPulman/ReactiveDB/milestone/8). The reactive links team owns the V1 protocol extension, shared snapshot delivery, reconnect, desktop host and client, link tests and diagrams. Check those issues before taking overlapping work. Preserve the ordinary V1 request path and reactive mode together when integrating engine changes. Include M8 evidence in R25 review. The baseline below predates this workstream.
+
 Baseline: `895314cb2`, 25 December 2026. This is the work list for [#331](https://github.com/ChrisPulman/ReactiveDB/issues/331) (R14), [#332](https://github.com/ChrisPulman/ReactiveDB/issues/332) (R15), [#335](https://github.com/ChrisPulman/ReactiveDB/issues/335) (R18), [#336](https://github.com/ChrisPulman/ReactiveDB/issues/336) (R19) and [#342](https://github.com/ChrisPulman/ReactiveDB/issues/342) (R25). Milestones M1, M2 and M6 have no open issues.
 
 To issue a task, send the node: "Read `docs/readiness-audit/NodeTasks.md`. Follow the rules and complete task ID. Do nothing else."
@@ -112,6 +114,8 @@ X9 to X14 are in scope. Only the Arrow C stream is optional. F1 is last.
 | X14 | Finish the format tails: nested Arrow dictionaries, the optional Arrow C stream, Iceberg v3, and Delta checkpoints, deletion vectors and column mapping. | X8, D2 | PARQUET-13 and independent files for each feature. |
 
 ## Release
+
+The reactive links team owns [M8](https://github.com/ChrisPulman/ReactiveDB/milestone/8) (RL1–RL5, #796–#800). ReactiveDB is in alpha, and M8 extends the V1 protocol. During F1, review the tests and documentation for push snapshots over mutual TLS, bounded shared watches, reconnects without command replay, and desktop host and dashboard support. Coordinate integration with that team to preserve its work in progress.
 
 | ID | Work | After | Accepted when |
 | --- | --- | --- | --- |

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="692" viewBox="0 0 960 692" role="img" aria-labelledby="title desc" font-family="Arial, sans-serif">
+<title id="title">Several clients on a local network</title>
+<desc id="desc">Two workstations use independent connections to one warehouse host.</desc>
+<rect x="0" y="0" width="960" height="692" rx="0" fill="#f2f6fc" stroke="none" stroke-width="2"/>
+<rect x="0" y="0" width="960" height="114" rx="0" fill="#112948" stroke="none" stroke-width="2"/>
+<text x="28" y="46" font-size="33" font-weight="700" text-anchor="start" fill="#fff" data-width="804">Several clients on a local network</text>
+<text x="28" y="86" font-size="21" font-weight="400" text-anchor="start" fill="#d3e6ff" data-width="895">Two workstations use independent connections to one warehouse host.</text>
+<text x="923" y="46" font-size="31" font-weight="700" text-anchor="end" fill="#65e6cf" data-width="66">04</text>
+<path d="M802 37h18l6-13 9 28 8-20 5 5h16" stroke="#65e6cf" fill="none" stroke-width="3"/>
+<rect x="24" y="138" width="290" height="150" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="40" y="153" width="54" height="54" rx="13" fill="#e3edff" stroke="none" stroke-width="2"/>
+<path transform="translate(49 162)" d="M2 5H34V27H2Z M2 11H34 M7 8h1m4 0h1 M12 32H24 M18 27v5 M9 22l5-5 5 4 7-6" stroke="#2155b5" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="107" y="188" font-size="23" font-weight="700" text-anchor="start" fill="#2155b5" data-width="196">Packing desk</text>
+<text x="42" y="236" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="258">Read the queue.</text>
+<text x="42" y="265" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="258">Mark orders sent.</text>
+<text x="474.5" y="170" font-size="20" font-weight="700" text-anchor="middle" fill="#2155b5" data-width="287">orders.list</text>
+<path d="M327 184H612" stroke="#2155b5" stroke-width="3"/><path d="M622 184l-14 -8v16Z" fill="#2155b5"/>
+<path d="M622 229H337" stroke="#006e69" stroke-width="3"/><path d="M327 229l14 -8v16Z" fill="#006e69"/>
+<text x="474.5" y="259" font-size="20" font-weight="700" text-anchor="middle" fill="#006e69" data-width="287">JSON rows</text>
+<rect x="24" y="306" width="290" height="150" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="40" y="321" width="54" height="54" rx="13" fill="#e3edff" stroke="none" stroke-width="2"/>
+<path transform="translate(49 330)" d="M2 5H34V27H2Z M2 11H34 M7 8h1m4 0h1 M12 32H24 M18 27v5 M9 22l5-5 5 4 7-6" stroke="#2155b5" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="107" y="356" font-size="23" font-weight="700" text-anchor="start" fill="#2155b5" data-width="196">Supervisor</text>
+<text x="42" y="404" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="258">Read the queue.</text>
+<text x="42" y="433" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="258">Reopen an order.</text>
+<text x="474.5" y="338" font-size="20" font-weight="700" text-anchor="middle" fill="#2155b5" data-width="287">orders.reopen</text>
+<path d="M327 352H612" stroke="#2155b5" stroke-width="3"/><path d="M622 352l-14 -8v16Z" fill="#2155b5"/>
+<path d="M622 397H337" stroke="#006e69" stroke-width="3"/><path d="M327 397l14 -8v16Z" fill="#006e69"/>
+<text x="474.5" y="427" font-size="20" font-weight="700" text-anchor="middle" fill="#006e69" data-width="287">Row count</text>
+<rect x="635" y="138" width="301" height="318" rx="16" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="651" y="153" width="54" height="54" rx="13" fill="#d8f5ed" stroke="none" stroke-width="2"/>
+<path transform="translate(660 162)" d="M3 4H33V15H3Z M3 21H33V32H3Z M8 10h2m5 0h11M8 27h2m5 0h11" stroke="#006e69" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="718" y="188" font-size="23" font-weight="700" text-anchor="start" fill="#006e69" data-width="207">Warehouse</text>
+<text x="653" y="236" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="269">DatabaseLinkServer</text>
+<text x="653" y="265" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="269">checks each request.</text>
+<text x="653" y="294" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="269"> </text>
+<text x="653" y="323" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="269">Allowed operations run</text>
+<text x="653" y="352" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="269">against one local file.</text>
+<rect x="653" y="377" width="54" height="54" rx="13" fill="#d8f5ed" stroke="none" stroke-width="2"/>
+<path transform="translate(662 386)" d="M4 8a14 5 0 1 0 28 0a14 5 0 1 0-28 0v20a14 5 0 0 0 28 0V8 M4 18a14 5 0 0 0 28 0" stroke="#006e69" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="723" y="412" font-size="21" font-weight="700" text-anchor="start" fill="#112948" data-width="197">orders.dbrx</text>
+<rect x="24" y="478" width="912" height="92" rx="14" fill="#fff" stroke="#c6d6e9" stroke-width="2"/>
+<rect x="43" y="497" width="54" height="54" rx="13" fill="#efe7ff" stroke="none" stroke-width="2"/>
+<path transform="translate(52 506)" d="M12 3H24V13H12Z M2 24H14V34H2Z M22 24H34V34H22Z M18 13V19 M8 24V19H28V24" stroke="#683daf" stroke-width="2.5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="116" y="514" font-size="23" font-weight="700" text-anchor="start" fill="#683daf" data-width="800">LAN  •  TCP listener and mutual TLS</text>
+<text x="116" y="546" font-size="21" font-weight="400" text-anchor="start" fill="#334d69" data-width="800">Each app connects to the host name and port and verifies the server identity.</text>
+<rect x="24" y="625" width="912" height="51" rx="12" fill="#dfe9f8" stroke="none" stroke-width="2"/>
+<text x="480" y="658" font-size="20" font-weight="700" text-anchor="middle" fill="#112948" data-width="882">Grant each client only its own queries and commands. The file stays on the host.</text>
+</svg>

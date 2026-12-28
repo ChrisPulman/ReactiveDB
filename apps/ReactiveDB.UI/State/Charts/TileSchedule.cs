@@ -37,6 +37,9 @@ internal sealed class TileSchedule(DashboardTile tile)
     /// <summary>Gets the tile.</summary>
     internal DashboardTile Tile { get; private set; } = tile;
 
+    /// <summary>Gets a value indicating whether the next refresh must restart this tile.</summary>
+    internal bool IsForced => _isForced;
+
     /// <summary>Gets what the tile shows.</summary>
     internal TileState State { get; private set; } = new(tile.Id);
 
@@ -129,6 +132,21 @@ internal sealed class TileSchedule(DashboardTile tile)
         State = State with { Error = message, IsBusy = false };
         var pause = Pause(duration, isLive);
         _next = now + (pause < AfterError ? AfterError : pause);
+    }
+
+    /// <summary>Notes that a live source lost its connection, or that it has one again. The present rows stay.</summary>
+    /// <param name="message">Description of the interruption.</param>
+    /// <param name="isInterrupted">Whether the connection is lost.</param>
+    /// <returns>Whether the tile shows something else now.</returns>
+    internal bool Interrupt(string message, bool isInterrupted)
+    {
+        if (isInterrupted == (State.Error == message))
+        {
+            return false;
+        }
+
+        State = State with { Error = isInterrupted ? message : null };
+        return true;
     }
 
     /// <summary>Notes that a run was stopped.</summary>
