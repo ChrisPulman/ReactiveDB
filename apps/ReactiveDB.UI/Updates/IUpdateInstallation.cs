@@ -26,5 +26,10 @@ internal interface IUpdateInstallation
     void Queue(UpdatePackage package, bool restart);
 
     /// <summary>Commits the update on successful startup.</summary>
-    void Confirm();
+    /// <returns>A saved bundle notice, if any.</returns>
+    string? Confirm();
+
+    /// <summary>Reads and clears a persisted installation failure for a manual check.</summary>
+    /// <returns>The failure message, if any.</returns>
+    string? TakeFailure();
 }

@@ -14,10 +14,16 @@ internal static partial class Replacement
     private const string Token = ".reactivedb-update-token";
 
     /// <summary>The transaction ownership marker.</summary>
-    private const string Owner = "owner";
+    private const string Owner = ".owner";
 
     /// <summary>The committed transaction marker.</summary>
     private const string Committed = "committed";
+
+    /// <summary>First launch began.</summary>
+    private const string Launched = "launched";
+
+    /// <summary>Rollback began.</summary>
+    private const string Restoring = "rolling-back";
 
     /// <summary>The stream write buffer size.</summary>
     private const int BufferSize = 4096;
@@ -41,29 +47,29 @@ internal static partial class Replacement
     /// <param name="package">The package value.</param>
     /// <param name="rid">The rid value.</param>
     /// <param name="checkpoint">The checkpoint value.</param>
+    /// <param name="forceJournal">Exercise the portable fallback even on exchange-capable volumes.</param>
     /// <exception cref="IOException">The filesystem cannot safely complete the operation.</exception>
-    internal static void Apply(string root, UpdatePackage package, string rid, Action<string>? checkpoint)
+    internal static void Apply(string root, UpdatePackage package, string rid, Action<string>? checkpoint, bool forceJournal = false)
     {
         root = Validate(root);
         var work = Work(root);
-        if (Directory.Exists(work) || File.Exists(work) || File.Exists(Path.Combine(root, Token)))
+        Reserve(root, work, checkpoint);
+        var incoming = Stage(package, rid, work, out var executable);
+        checkpoint?.Invoke("extracted");
+        if (rid.StartsWith("osx-", StringComparison.Ordinal))
         {
-            throw new IOException("An update transaction already exists.");
+            InstallBundle(root, incoming, executable, forceJournal, checkpoint);
+            return;
         }
 
-        _ = Directory.CreateDirectory(work);
-        Write(Path.Combine(work, Owner), root);
-        Sync(Path.GetDirectoryName(root)!);
-        checkpoint?.Invoke("owned");
-        var tree = Path.Combine(work, "tree");
-        Copy(root, tree, false);
-        checkpoint?.Invoke("copied");
-        Stage(package, rid, work, tree);
-        Write(Path.Combine(tree, Token), root);
+        var changes = Prepare(root, incoming, executable);
         checkpoint?.Invoke("prepared");
-        Write(Path.Combine(work, "ready"), root);
-        checkpoint?.Invoke("ready");
-        Switch(root, tree, work, checkpoint);
+        if (!forceJournal && !OperatingSystem.IsWindows() && TryExchange(root, incoming, changes, checkpoint))
+        {
+            return;
+        }
+
+        InstallFiles(root, incoming, changes, checkpoint);
     }
 
     /// <summary>Gets whether an owned transaction exists.</summary>
@@ -74,8 +80,10 @@ internal static partial class Replacement
 
     /// <summary>Recovers interrupted switching and permits one unconfirmed launch.</summary>
     /// <param name="root">The root value.</param>
+    /// <param name="checkpoint">Interruption observer.</param>
+    /// <param name="saved">Reports a preserved bundle.</param>
     /// <returns>Whether the caller must restart into the restored installation.</returns>
-    internal static bool Recover(string root)
+    internal static bool Recover(string root, Action<string>? checkpoint = null, Action<string>? saved = null)
     {
         root = Validate(root);
         if (!Owned(root))
@@ -86,31 +94,58 @@ internal static partial class Replacement
         var work = Work(root);
         if (File.Exists(Path.Combine(work, Committed)))
         {
-            File.Delete(Path.Combine(root, Token));
-            CleanupCommitted(work);
+            FinishTransaction(root, checkpoint, saved);
             return false;
         }
 
-        if (!File.Exists(Path.Combine(root, Token)))
+        if (File.Exists(Path.Combine(work, BundlePlan)))
         {
-            var missing = !Directory.Exists(root);
-            Rollback(root);
-            return missing;
+            return RecoverBundle(root, checkpoint, saved);
         }
 
-        if (File.Exists(Path.Combine(work, "launched")))
+        if (File.Exists(Path.Combine(work, Journal)))
         {
-            Rollback(root);
-            return true;
+            var entries = ReadJournal(work);
+            if (MustRestore(work) || !Array.TrueForAll(entries, entry => Matches(Target(root, entry.Name), entry.After)))
+            {
+                var restart = !Matches(Target(root, entries[^1].Name), entries[^1].Before);
+                Rollback(root, checkpoint);
+                return restart;
+            }
+        }
+        else if (!File.Exists(Path.Combine(root, Token)) || MustRestore(work))
+        {
+            var restart = File.Exists(Path.Combine(root, Token));
+            Rollback(root, checkpoint);
+            return restart;
         }
 
-        Write(Path.Combine(work, "launched"), root);
+        PublishDecision(root, Launched);
+        checkpoint?.Invoke(Launched);
         return false;
+    }
+
+    /// <summary>Determines whether recovery needs a helper outside the running Windows image.</summary>
+    /// <param name="root">Installation path.</param>
+    /// <returns>Whether this process must exit before restoration.</returns>
+    internal static bool RequiresHelper(string root)
+    {
+        var work = Work(root);
+        if (!OperatingSystem.IsWindows() || !Owned(root) || File.Exists(Path.Combine(work, Committed)) || !File.Exists(Path.Combine(work, Journal)))
+        {
+            return false;
+        }
+
+        var entries = ReadJournal(work);
+        return !Matches(Target(root, entries[^1].Name), entries[^1].Before)
+            && (MustRestore(work) || !Array.TrueForAll(entries, entry => Matches(Target(root, entry.Name), entry.After)));
     }
 
     /// <summary>Commits after the new UI is shown.</summary>
     /// <param name="root">The root value.</param>
-    internal static void Confirm(string root)
+    /// <param name="checkpoint">Interruption observer.</param>
+    /// <param name="saved">Reports a preserved bundle.</param>
+    internal static void Confirm(string root, Action<string>? checkpoint = null, Action<string>? saved = null)
     {
         root = Validate(root);
         if (!Owned(root))
@@ -118,15 +153,17 @@ internal static partial class Replacement
             return;
         }
 
-        Write(Path.Combine(Work(root), Committed), root);
-        File.Delete(Path.Combine(root, Token));
-        CleanupCommitted(Work(root));
+        PublishDecision(root, Committed);
+        checkpoint?.Invoke("committed");
+        FinishTransaction(root, checkpoint, saved);
     }
 
     /// <summary>Restores the previous tree and retains newly created user files.</summary>
     /// <param name="root">The root value.</param>
+    /// <param name="checkpoint">Interruption observer.</param>
+    /// <param name="saved">Reports a preserved bundle.</param>
     /// <exception cref="IOException">The filesystem cannot safely complete the operation.</exception>
-    internal static void Rollback(string root)
+    internal static void Rollback(string root, Action<string>? checkpoint = null, Action<string>? saved = null)
     {
         root = Validate(root);
         if (!Owned(root))
@@ -135,77 +172,186 @@ internal static partial class Replacement
         }
 
         var work = Work(root);
-        var backup = Path.Combine(work, "backup");
-        if (!Directory.Exists(backup) && (File.Exists(Path.Combine(root, Token)) || File.Exists(Path.Combine(work, "rolling-back"))))
+        if (!Directory.Exists(work))
         {
-            backup = Path.Combine(work, "tree");
+            File.Delete($"{work}{Owner}");
+            return;
         }
 
-        if (Directory.Exists(backup))
+        if (!File.Exists(Path.Combine(work, Committed)))
         {
-            Write(Path.Combine(work, "rolling-back"), root);
-            if (Directory.Exists(root))
-            {
-                var payload = Path.Combine(work, "payload");
-                using var directories = Directory.EnumerateDirectories(payload).GetEnumerator();
-                if (!directories.MoveNext())
-                {
-                    throw new IOException("The release payload is missing.");
-                }
-
-                CopyUserFiles(root, backup, directories.Current);
-                Directory.Move(root, Path.Combine(work, "failed"));
-                Sync(work);
-                Sync(Path.GetDirectoryName(root)!);
-            }
-
-            Directory.Move(backup, root);
-            Sync(work);
-            Sync(Path.GetDirectoryName(root)!);
-            File.Delete(Path.Combine(root, Token));
+            PublishDecision(root, Restoring);
+            checkpoint?.Invoke(Restoring);
+            RestoreInstallation(root, work, checkpoint);
+            PublishDecision(root, Committed);
+            checkpoint?.Invoke("rolled-back");
         }
 
-        Delete(work);
+        FinishTransaction(root, checkpoint, saved);
     }
 
-    /// <summary>Switches the prepared tree into the installation path.</summary>
-    /// <param name="root">The installation path.</param>
-    /// <param name="tree">The prepared tree path.</param>
-    /// <param name="work">The owned transaction directory.</param>
-    /// <param name="checkpoint">The interruption observer.</param>
-    private static void Switch(string root, string tree, string work, Action<string>? checkpoint)
+    /// <summary>Compares existing paths across aliases such as /var and /private/var.</summary>
+    /// <param name="left">First path.</param>
+    /// <param name="right">Second path.</param>
+    /// <returns>Whether both paths identify the same location.</returns>
+    internal static bool SamePath(string left, string right) =>
+        OperatingSystem.IsWindows()
+            ? string.Equals(left, right, StringComparison.OrdinalIgnoreCase)
+            : left == right || PhysicalPath(left) == PhysicalPath(right);
+
+    /// <summary>Resolves an existing Unix path without folding case on case-sensitive volumes.</summary>
+    /// <param name="path">Existing path.</param>
+    /// <returns>The physical path.</returns>
+    /// <exception cref="IOException">Path resolution failed.</exception>
+    internal static string PhysicalPath(string path) => OperatingSystem.IsWindows()
+        ? Path.GetFullPath(path)
+        : NativeMethods.RealPath(path, 0) ?? throw new IOException($"Could not resolve '{path}'.", new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()));
+
+    /// <summary>Restores the original tree using the recorded switch strategy.</summary>
+    /// <param name="root">Installation path.</param>
+    /// <param name="work">Transaction path.</param>
+    /// <param name="checkpoint">Interruption observer.</param>
+    /// <exception cref="IOException">Exchange failed.</exception>
+    private static void RestoreInstallation(string root, string work, Action<string>? checkpoint)
     {
-        if (Exchange(root, tree))
+        if (File.Exists(Path.Combine(work, BundlePlan)))
         {
-            Sync(Work(root));
+            if (BundleSwitched(root))
+            {
+                SwitchBundle(root, false);
+                checkpoint?.Invoke("restored");
+            }
+        }
+        else if (File.Exists(Path.Combine(work, Journal)))
+        {
+            RestoreFiles(root, work, checkpoint);
+        }
+        else if (File.Exists(Path.Combine(root, Token)))
+        {
+            var backup = Path.Combine(work, "tree");
+            var payload = Directory.GetDirectories(Path.Combine(work, "payload"))[0];
+            CopyUserFiles(root, backup, payload);
+            if (!Exchange(root, backup))
+            {
+                throw new IOException("Could not exchange the previous installation.");
+            }
+
+            Sync(work);
             Sync(Path.GetDirectoryName(root)!);
-            checkpoint?.Invoke("exchanged");
+            checkpoint?.Invoke("restored");
+        }
+    }
+
+    /// <summary>Checks whether first launch or restoration already began.</summary>
+    /// <param name="work">Transaction path.</param>
+    /// <returns>Whether restoration is required.</returns>
+    private static bool MustRestore(string work) => File.Exists(Path.Combine(work, Launched)) || File.Exists(Path.Combine(work, Restoring));
+
+    /// <summary>Publishes ownership before creating staging data.</summary>
+    /// <param name="root">Installation path.</param>
+    /// <param name="work">Reserved transaction path.</param>
+    /// <param name="checkpoint">Interruption observer.</param>
+    /// <exception cref="IOException">A transaction already exists.</exception>
+    private static void Reserve(string root, string work, Action<string>? checkpoint)
+    {
+        if (Directory.Exists(work) || File.Exists(work) || File.Exists($"{work}{Owner}") || File.Exists(Path.Combine(root, Token)))
+        {
+            throw new IOException("An update transaction already exists.");
+        }
+
+        var draft = $"{work}.{Guid.NewGuid():N}";
+        Write(draft, root);
+        Rename(draft, $"{work}{Owner}");
+        checkpoint?.Invoke("reserved");
+        _ = Directory.CreateDirectory(work);
+        Sync(Path.GetDirectoryName(root)!);
+        checkpoint?.Invoke("owned");
+        Write(Path.Combine(work, $"{Restoring}.reserve"), root);
+        Write(Path.Combine(work, $"{Committed}.reserve"), root);
+        Write(Path.Combine(work, $"{Launched}.reserve"), root);
+    }
+
+    /// <summary>Publishes preallocated decisions without allocating file contents on a full volume.</summary>
+    /// <param name="root">Installation path.</param>
+    /// <param name="decision">Decision marker.</param>
+    private static void PublishDecision(string root, string decision)
+    {
+        var destination = Path.Combine(Work(root), decision);
+        if (File.Exists(destination))
+        {
+            return;
+        }
+
+        var reserve = $"{destination}.reserve";
+        if (File.Exists(reserve))
+        {
+            Rename(reserve, destination);
         }
         else
         {
-            Directory.Move(root, Path.Combine(work, "backup"));
-            Sync(work);
-            Sync(Path.GetDirectoryName(root)!);
-            checkpoint?.Invoke("removed");
-            Directory.Move(tree, root);
-            Sync(work);
-            Sync(Path.GetDirectoryName(root)!);
-            checkpoint?.Invoke("installed");
+            Write(destination, root);
         }
+    }
+
+    /// <summary>Restores file transitions.</summary>
+    /// <param name="root">Installation.</param>
+    /// <param name="work">Transaction.</param>
+    /// <param name="checkpoint">Observer.</param>
+    private static void RestoreFiles(string root, string work, Action<string>? checkpoint)
+    {
+        foreach (var change in ReadJournal(work))
+        {
+            Replace(root, Path.Combine(work, "backup"), change.Name, change.After, change.Before);
+            checkpoint?.Invoke($"restored {change.Name}");
+        }
+    }
+
+    /// <summary>Stages and exchanges the installation.</summary>
+    /// <param name="root">Installation.</param>
+    /// <param name="incoming">Release.</param>
+    /// <param name="changes">Transitions.</param>
+    /// <param name="checkpoint">Observer.</param>
+    /// <returns>Whether exchange succeeded.</returns>
+    private static bool TryExchange(string root, string incoming, List<Change> changes, Action<string>? checkpoint)
+    {
+        var work = Work(root);
+        var tree = Path.Combine(work, "tree");
+        Copy(root, tree, false);
+        foreach (var change in changes)
+        {
+            if (change.After == Missing)
+            {
+                File.Delete(Path.Combine(tree, change.Name));
+            }
+        }
+
+        Copy(incoming, tree, true);
+        Write(Path.Combine(tree, Token), root);
+        checkpoint?.Invoke("copied");
+        if (Exchange(root, tree))
+        {
+            Sync(work);
+            Sync(Path.GetDirectoryName(root)!);
+            checkpoint?.Invoke("exchanged");
+            return true;
+        }
+
+        return false;
     }
 
     /// <summary>Extracts a release and overlays its files onto the staged installation.</summary>
     /// <param name="package">The package value.</param>
     /// <param name="rid">The rid value.</param>
     /// <param name="work">The work value.</param>
-    /// <param name="tree">The tree value.</param>
+    /// <param name="executable">Relative executable path.</param>
+    /// <returns>The incoming directory.</returns>
     /// <exception cref="IOException">The filesystem cannot safely complete the operation.</exception>
-    private static void Stage(UpdatePackage package, string rid, string work, string tree)
+    private static string Stage(UpdatePackage package, string rid, string work, out string executable)
     {
         var payload = Directory.CreateDirectory(Path.Combine(work, "payload")).FullName;
-        UpdateArchive.Extract(package.Archive, payload, rid);
+        UpdateArchive.Extract(package.Archive, payload, rid, package.Sha256);
         var bundle = "ReactiveDB";
-        var executable = "ReactiveDB.UI";
+        executable = "ReactiveDB.UI";
         if (rid.StartsWith("osx-", StringComparison.Ordinal))
         {
             bundle = "ReactiveDB.app";
@@ -217,12 +363,19 @@ internal static partial class Replacement
         }
 
         var incoming = Path.Combine(payload, bundle);
-        if (!File.Exists(Path.Combine(incoming, executable)))
+        var program = Path.Combine(incoming, executable);
+        if (!File.Exists(program))
         {
             throw new IOException("The update does not contain its executable.");
         }
 
-        Copy(incoming, tree, true);
+        if (!OperatingSystem.IsWindows() && !rid.StartsWith("win-", StringComparison.Ordinal)
+            && (File.GetUnixFileMode(program) & UnixFileMode.UserExecute) == 0)
+        {
+            throw new IOException("The update executable is not executable by its owner.");
+        }
+
+        return incoming;
     }
 
     /// <summary>Validates an absolute directory that is not a link itself.</summary>
@@ -231,7 +384,7 @@ internal static partial class Replacement
     /// <exception cref="IOException">The filesystem cannot safely complete the operation.</exception>
     private static string Validate(string root)
     {
-        if (!Path.IsPathFullyQualified(root) || Path.GetPathRoot(root) == Path.TrimEndingDirectorySeparator(root))
+        if (!Path.IsPathFullyQualified(root) || Path.GetPathRoot(root) == Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)))
         {
             throw new IOException("An absolute installation directory is required.");
         }
@@ -240,7 +393,7 @@ internal static partial class Replacement
 
         // Parents belong to the system or the user and can be links, such as /var on macOS or a moved /home.
         var directory = new DirectoryInfo(root);
-        return directory.Exists && (directory.Attributes & FileAttributes.ReparsePoint) != 0
+        return directory.LinkTarget is not null || (directory.Exists && (directory.Attributes & FileAttributes.ReparsePoint) != 0)
             ? throw new IOException("An update must not replace a link.")
             : root;
     }
@@ -257,8 +410,15 @@ internal static partial class Replacement
     {
         var work = Work(root);
         _ = Validate(work);
-        var owner = Path.Combine(work, Owner);
-        return File.Exists(owner) && (File.GetAttributes(owner) & FileAttributes.ReparsePoint) == 0 && File.ReadAllText(owner) == root;
+        var owner = $"{work}{Owner}";
+        if (!File.Exists(owner) || (File.GetAttributes(owner) & FileAttributes.ReparsePoint) != 0)
+        {
+            return false;
+        }
+
+        var recorded = File.ReadAllText(owner);
+        return Path.IsPathFullyQualified(recorded) && new DirectoryInfo(recorded).LinkTarget is null
+            && SamePath(recorded, root);
     }
 
     /// <summary>Flushes transaction markers before changing directory names.</summary>
@@ -302,6 +462,11 @@ internal static partial class Replacement
             else if (overwrite || !File.Exists(target))
             {
                 File.Copy(entry, target, overwrite);
+                if (!OperatingSystem.IsWindows())
+                {
+                    File.SetUnixFileMode(target, File.GetUnixFileMode(entry));
+                }
+
                 using var file = new FileStream(target, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
                 file.Flush(true);
             }
@@ -339,7 +504,7 @@ internal static partial class Replacement
             {
                 CopyUserFiles(entry, target, packageEntry);
             }
-            else if (!File.Exists(packageEntry))
+            else if (!File.Exists(packageEntry) && !Matches(target, Hash(entry)))
             {
                 File.Copy(entry, target, true);
                 using var file = new FileStream(target, FileMode.Open, FileAccess.ReadWrite, FileShare.Read);
@@ -363,14 +528,14 @@ internal static partial class Replacement
         var descriptor = NativeMethods.OpenDirectory(path, 0);
         if (descriptor < 0)
         {
-            throw new IOException("Could not open the update directory for synchronization.");
+            throw new IOException($"Could not open '{path}' for synchronization.", new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()));
         }
 
         try
         {
             if (NativeMethods.SyncDirectory(descriptor) != 0)
             {
-                throw new IOException("Could not persist the update directory.");
+                throw new IOException($"Could not persist '{path}'.", new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()));
             }
         }
         finally
@@ -407,12 +572,13 @@ internal static partial class Replacement
 
     /// <summary>Retains commit and ownership markers until old trees are removed.</summary>
     /// <param name="work">The work value.</param>
+    /// <param name="checkpoint">Interruption observer.</param>
     /// <exception cref="IOException">The filesystem cannot safely complete the operation.</exception>
-    private static void CleanupCommitted(string work)
+    private static void CleanupCommitted(string work, Action<string>? checkpoint)
     {
         foreach (var entry in Directory.EnumerateFileSystemEntries(work))
         {
-            if (Path.GetFileName(entry) is Owner or Committed)
+            if (Path.GetFileName(entry) == Committed)
             {
                 continue;
             }
@@ -432,9 +598,15 @@ internal static partial class Replacement
             }
         }
 
-        File.Delete(Path.Combine(work, Owner));
+        // Persist removal of the undo log before dropping the commit decision.
+        Sync(work);
+        checkpoint?.Invoke("cleaned");
         File.Delete(Path.Combine(work, Committed));
         Directory.Delete(work);
+        Sync(Path.GetDirectoryName(work)!);
+        checkpoint?.Invoke("retired");
+        File.Delete($"{work}{Owner}");
+        Sync(Path.GetDirectoryName(work)!);
     }
 
     /// <summary>Uses a single directory exchange where the operating system supports it.</summary>
@@ -478,19 +650,27 @@ internal static partial class Replacement
         [LibraryImport("libSystem.B.dylib", EntryPoint = "renamex_np", StringMarshalling = StringMarshalling.Utf8)]
         internal static partial int RenameSwap(string oldPath, string newPath, uint flags);
 
+        /// <summary>Resolves links in every component. The UTF-8 marshaller frees the allocated result.</summary>
+        /// <param name="path">Input path.</param>
+        /// <param name="buffer">Null to allocate the result.</param>
+        /// <returns>The resolved name or null on failure.</returns>
+        [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
+        [LibraryImport("libc", EntryPoint = "realpath", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+        internal static partial string? RealPath(string path, nint buffer);
+
         /// <summary>Opens a Unix directory for synchronization.</summary>
         /// <param name="path">The path value.</param>
         /// <param name="flags">The flags value.</param>
         /// <returns>The operation result.</returns>
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-        [LibraryImport("libc", EntryPoint = "open", StringMarshalling = StringMarshalling.Utf8)]
+        [LibraryImport("libc", EntryPoint = "open", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
         internal static partial int OpenDirectory(string path, int flags);
 
         /// <summary>Flushes directory metadata.</summary>
         /// <param name="descriptor">The descriptor value.</param>
         /// <returns>The operation result.</returns>
         [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
-        [LibraryImport("libc", EntryPoint = "fsync")]
+        [LibraryImport("libc", EntryPoint = "fsync", SetLastError = true)]
         internal static partial int SyncDirectory(int descriptor);
 
         /// <summary>Closes the directory descriptor.</summary>

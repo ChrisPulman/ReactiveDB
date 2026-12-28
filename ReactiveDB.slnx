@@ -5,6 +5,7 @@
   <Project Path="src/ReactiveDB.Browser/ReactiveDB.Browser.csproj" />
   <Project Path="src/ReactiveDB.Sync/ReactiveDB.Sync.csproj" />
   <Project Path="tests/ReactiveDB.Paged.Tests/ReactiveDB.Paged.Tests.csproj" />
+  <Project Path="tests/ReactiveDB.Paged.Probe/ReactiveDB.Paged.Probe.csproj" />
   <Project Path="tests/ReactiveDB.Browser.Tests/ReactiveDB.Browser.Tests.csproj" />
   <Project Path="tests/ReactiveDB.Sync.Tests/ReactiveDB.Sync.Tests.csproj" />
   <Project Path="tests/ReactiveDB.Server.IntegrationTests/ReactiveDB.Server.IntegrationTests.csproj" />

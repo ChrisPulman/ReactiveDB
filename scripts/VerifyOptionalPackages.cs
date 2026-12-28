@@ -151,8 +151,15 @@ static async Task<JsonDocument> Evaluate(string path, string? target)
     using var process = Process.Start(start) ?? throw new InvalidOperationException("Cannot start MSBuild.");
     var output = process.StandardOutput.ReadToEndAsync();
     var error = process.StandardError.ReadToEndAsync();
+#if NET11_0_OR_GREATER
     var status = await process.WaitForExitStatusAsync();
-    if (status.Signal is not null || status.Canceled || status.ExitCode != 0)
+    var failed = status.Signal is not null || status.Canceled || status.ExitCode != 0;
+#else
+    // With no cancellation token, a nonzero exit code also covers a process terminated by a signal.
+    await process.WaitForExitAsync();
+    var failed = process.ExitCode != 0;
+#endif
+    if (failed)
     {
         throw new InvalidOperationException($"MSBuild evaluation failed for {path}: {await error}\n{await output}");
     }

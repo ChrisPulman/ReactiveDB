@@ -10,8 +10,7 @@ namespace ReactiveDB.UI.Data.Hub;
 /// <summary>Replaces the combined tables in a statement with reads of their sources that return only what the statement needs.</summary>
 /// <param name="find">Finds a combined table by name.</param>
 /// <param name="register">Remembers a read and returns its number.</param>
-/// <param name="list">Lists every table with the source of its rows.</param>
-internal sealed class HubBinder(Func<string, HubTable?> find, Func<HubScan, long> register, Func<IReadOnlyList<(string Name, string Source)>> list)
+internal sealed class HubBinder(Func<string, HubTable?> find, Func<HubScan, long> register)
 {
     /// <summary>Rewrites a statement. Line breaks stay where they are.</summary>
     /// <param name="sql">Statement.</param>
@@ -21,9 +20,9 @@ internal sealed class HubBinder(Func<string, HubTable?> find, Func<HubScan, long
     internal string Bind(string sql, bool canAttach)
     {
         var parser = HubParser.Read(sql, find);
-        if (HubGuard.ListsTables(parser.Tokens, out var hasSources))
+        if (HubGuard.ListsTables(parser.Tokens, out _))
         {
-            return List(list(), hasSources);
+            return sql;
         }
 
         HubGuard.Check(parser, find);
@@ -55,23 +54,6 @@ internal sealed class HubBinder(Func<string, HubTable?> find, Func<HubScan, long
     {
         var scan = new HubScan(table, table.Columns, []) { Progress = progress };
         return scan.Sql(register(scan));
-    }
-
-    /// <summary>Writes a query that lists tables.</summary>
-    /// <param name="tables">Names and sources.</param>
-    /// <param name="hasSources">Whether the sources are listed too.</param>
-    /// <returns>A query in the order of the names.</returns>
-    private static string List(IReadOnlyList<(string Name, string Source)> tables, bool hasSources)
-    {
-        // The first row is not returned. It keeps the query valid without tables.
-        var rows = new string[tables.Count + 1];
-        rows[0] = "(NULL, NULL)";
-        for (var index = 0; index < tables.Count; index++)
-        {
-            rows[index + 1] = $"({SqlName.Literal(tables[index].Name)}, {SqlName.Literal(tables[index].Source)})";
-        }
-
-        return $"SELECT {(hasSources ? "name, source" : "name")} FROM (VALUES {string.Join(SqlList.Comma, rows)}) AS t(name, source) WHERE name IS NOT NULL ORDER BY name";
     }
 
     /// <summary>Writes a table of an attached database.</summary>

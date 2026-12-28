@@ -43,17 +43,17 @@ jobs:
       sha: ${{ steps.next.outputs.sha }}
       packages: ${{ steps.next.outputs.packages }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.sourceRef || github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
           path: release-tools
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 11.0.x
       - name: Check source and solution package inventories and resolve the release version
@@ -89,116 +89,117 @@ jobs:
       sourceSha: ${{ needs.version.outputs.sha }}
       releaseVersion: ${{ needs.version.outputs.version }}
 
+  # UiRelease.yml calls the same workflow for pull requests, so a mistake appears before the release run.
   build-ui:
-    name: Application (${{ matrix.rid }})
     needs: version
-    strategy:
-      matrix:
-        include:
-          - rid: win-x64
-            os: windows-latest
-          - rid: win-arm64
-            os: windows-11-vs2026-arm
-          # Native AOT needs at least the C library of its build system. AlmaLinux 8 has glibc 2.28, the oldest that Node.js 24 of the actions accepts.
-          - rid: linux-x64
-            os: ubuntu-latest
-            container: &old-linux almalinux:8@sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342
-          - rid: linux-arm64
-            os: ubuntu-26.04-arm
-            container: *old-linux
-          - rid: osx-x64
-            os: macos-26-intel
-          - rid: osx-arm64
-            os: macos-latest
-    runs-on: ${{ matrix.os }}
-    container: ${{ matrix.container }}
-    timeout-minutes: 90
+    uses: ./.github/workflows/build-ui.yml
+    with:
+      sourceSha: ${{ needs.version.outputs.sha }}
+      version: ${{ needs.version.outputs.version }}
+      runtimes: '["win-x64", "win-arm64", "linux-x64", "linux-arm64", "osx-x64", "osx-arm64"]'
+      keep: true
+
+  # Creates the final macOS archives before the sign job, because the signed manifest covers them. All five Apple secrets switch
+  # Apple signing on. Without any of them the ad-hoc archives pass unchanged, and with only some of them the job fails.
+  # Only release tools of the workflow commit run here. The application is signed but never started.
+  sign-macos:
+    needs: [version, build, build-ui]
+    runs-on: macos-latest
+    environment: release
+    timeout-minutes: 100
+    outputs:
+      signature: ${{ steps.select.outputs.signature }}
+      team: ${{ steps.sign.outputs.team }}
     defaults:
       run:
         shell: bash
     env:
-      RID: ${{ matrix.rid }}
       VERSION: ${{ needs.version.outputs.version }}
-      MinVerVersionOverride: ${{ needs.version.outputs.version }}
     steps:
-      - name: Install the Linux compiler, the libraries of the application and a virtual display
-        if: matrix.container != ''
-        run: >-
-          dnf install -y git tar gzip findutils binutils clang zlib-devel libicu openssl-libs fontconfig
-          libX11 libXext libXcursor libXi libXrandr libICE libSM mesa-libGL mesa-libEGL xorg-x11-server-Xvfb xorg-x11-xauth
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.version.outputs.sha }}
-          persist-credentials: false
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
           path: release-tools
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 11.0.x
-      # The SQL Server client reports trimming warnings that this repository cannot correct.
-      - name: Publish with Native AOT
-        run: dotnet publish apps/ReactiveDB.UI -c Release -f net11.0 -r "$RID" -o published
-      - name: Check the oldest supported C library
-        if: matrix.container != ''
+      # Compilers and analyzers run here, in a step that cannot read the secrets.
+      - name: Compile the release tools
         run: |
           set -euo pipefail
-          needed=$(find published -type f \( -name ReactiveDB.UI -o -name '*.so' \) -exec objdump -T {} + |
-            grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -n 1)
-          echo "The package needs ${needed:?No C library version found}."
-          test "$(printf '%s\n' GLIBC_2.28 "$needed" | sort -V | tail -n 1)" = GLIBC_2.28
-      # The layout, the bundle description and the icons belong to the application, so they come from the source commit.
-      - name: Lay out the package
-        run: dotnet run --file scripts/PackageUi.cs -- "$RID" layout "$VERSION" --published published
-      # Apple signing and notarisation are not built yet. docs/Releases.md describes the job that would replace this step's result
-      # before the sign job, because the signed manifest covers the final archive.
-      - name: Sign the macOS bundle without an identity, which Apple silicon requires
-        if: runner.os == 'macOS'
-        run: |
-          set -euo pipefail
-          bundle=layout/ReactiveDB.app
-          find "$bundle/Contents/MacOS" -name '*.dylib' -exec codesign --force --timestamp=none --sign - {} +
-          codesign --force --timestamp=none --sign - "$bundle"
-          codesign --verify --deep --strict --verbose=2 "$bundle"
-      # Artifacts lose Unix permissions, so the archives are created here.
-      - name: Create the archive
-        run: dotnet run --file release-tools/scripts/ArchiveUi.cs -- "$RID" "$VERSION" layout archive
-      - name: Start the packaged application
-        run: |
-          set -euo pipefail
-          archives=(archive/*)
-          display=()
-          if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run --auto-servernum); fi
-          "${display[@]}" dotnet run --file release-tools/scripts/StartUi.cs -- "$RID" "${archives[0]}"
-      - uses: actions/upload-artifact@v7
+          for script in SignMacUi ArchiveUi VerifyMacUi; do
+            dotnet build "release-tools/scripts/$script.cs" -p:TreatWarningsAsErrors=true
+          done
+      # This step learns only whether each secret exists.
+      - name: Choose the kind of signature
+        id: select
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 != '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD != '' }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 != '' }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID != '' }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID != '' }}
+        run: dotnet run --no-build --file release-tools/scripts/SignMacUi.cs -- select
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: unsigned-ui-${{ matrix.rid }}
-          path: archive/*
+          pattern: adhoc-ui-*
+          merge-multiple: true
+          path: built-ui
+      - name: Pass the ad-hoc archives on
+        if: steps.select.outputs.signature == 'ad-hoc'
+        run: cp -R built-ui final-ui
+      - name: Sign both bundles with the Developer ID certificate
+        id: sign
+        if: steps.select.outputs.signature == 'developer-id'
+        env:
+          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: dotnet run --no-build --file release-tools/scripts/SignMacUi.cs -- sign "$VERSION" built-ui apple-ui "$RUNNER_TEMP/apple-signing"
+      - name: Notarise both bundles and attach the tickets
+        if: steps.select.outputs.signature == 'developer-id'
+        env:
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: dotnet run --no-build --file release-tools/scripts/SignMacUi.cs -- notarise apple-ui "$RUNNER_TEMP/apple-signing"
+      # The script already deletes them. A cancelled or crashed script cannot.
+      - name: Delete the keychain and the key files
+        if: always()
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/apple-signing/signing.keychain-db"
+          if [[ -e "$keychain" ]]; then security delete-keychain "$keychain" || true; fi
+          rm -rf "$RUNNER_TEMP/apple-signing"
+      - name: Create the archives again
+        if: steps.select.outputs.signature == 'developer-id'
+        run: |
+          set -euo pipefail
+          for rid in osx-x64 osx-arm64; do
+            dotnet run --no-build --file release-tools/scripts/ArchiveUi.cs -- "$rid" "$VERSION" "apple-ui/$rid" final-ui
+          done
+      - name: Check the final archives
+        env:
+          SIGNATURE: ${{ steps.select.outputs.signature }}
+          TEAM: ${{ steps.sign.outputs.team }}
+        run: dotnet run --no-build --file release-tools/scripts/VerifyMacUi.cs -- "$VERSION" built-ui final-ui "$SIGNATURE" ${TEAM:+"$TEAM"}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: final-ui-macos
+          path: final-ui/*
           if-no-files-found: error
           compression-level: 0
-      - name: Keep the debug symbols, which are not released
-        uses: actions/upload-artifact@v7
-        with:
-          name: ui-symbols-${{ matrix.rid }}
-          path: |
-            published/*.pdb
-            published/*.dbg
-            published/*.dSYM
-          if-no-files-found: error
-          retention-days: 90
 
   sign:
-    needs: [version, build, build-ui]
+    needs: [version, build, build-ui, sign-macos]
     runs-on: ubuntu-latest
     environment: release
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: unsigned-nuget
           path: packages
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: |
             10.0.x
@@ -226,7 +227,7 @@ jobs:
             done
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Install SafeSign
-        run: dotnet tool install --tool-path ./tools SafeSign --version 1.1.0
+        run: dotnet tool install --tool-path ./tools SafeSign --version 1.5.0
       - name: Sign all library assemblies and NuGet packages in one Certum session
         shell: bash
         env:
@@ -244,22 +245,27 @@ jobs:
             packages+=("./packages/$id.$VERSION.nupkg")
           done
           ./tools/safesign sign "${packages[@]}" --provider certum --hash SHA256 --timestamp-url http://time.certum.pl
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: signed-nuget
           path: |
             packages/*.${{ needs.version.outputs.version }}.nupkg
             packages/*.${{ needs.version.outputs.version }}.snupkg
           if-no-files-found: error
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
           path: release-tools
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: unsigned-ui-*
           merge-multiple: true
+          path: unsigned-ui
+      # The macOS archives always come from sign-macos, with either kind of signature.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: final-ui-macos
           path: unsigned-ui
       # Compilers and analyzers run here, in a step that cannot read the secrets.
       - name: Compile the application signer
@@ -277,7 +283,7 @@ jobs:
           sleep 65
           dotnet run --no-build --file release-tools/scripts/SignUiRelease.cs -- "$VERSION" unsigned-ui signed-ui
       # Verification-only runs keep these files too. 90 days is the longest time that GitHub allows for a public repository.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: signed-ui
           path: signed-ui/*
@@ -287,7 +293,7 @@ jobs:
 
   verify-ui:
     name: Verify application (${{ matrix.os }})
-    needs: [version, sign]
+    needs: [version, sign-macos, sign]
     strategy:
       fail-fast: false
       matrix:
@@ -299,6 +305,9 @@ jobs:
             rid: linux-x64
           - os: macos-latest
             rid: osx-arm64
+          # Apple signing changes the rights of a running program, so both processors must start the final package.
+          - os: macos-26-intel
+            rid: osx-x64
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -307,20 +316,25 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: signed-ui
           path: signed-ui
       # Taken from the build jobs, not the sign job, so the signed output is compared with the original input.
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: unsigned-ui-*
           merge-multiple: true
           path: unsigned-ui
-      - uses: actions/setup-dotnet@v6.1.0
+      # The macOS archives always come from sign-macos, with either kind of signature.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: final-ui-macos
+          path: unsigned-ui
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 11.0.x
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
@@ -329,6 +343,18 @@ jobs:
         env:
           SOURCE_SHA: ${{ needs.version.outputs.sha }}
         run: dotnet run --file release-tools/scripts/VerifyUiRelease.cs -- "$VERSION" "$SOURCE_SHA" unsigned-ui signed-ui
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: runner.os == 'macOS'
+        with:
+          pattern: adhoc-ui-*
+          merge-multiple: true
+          path: built-ui
+      - name: Verify the kind of the macOS signatures
+        if: runner.os == 'macOS'
+        env:
+          SIGNATURE: ${{ needs.sign-macos.outputs.signature }}
+          TEAM: ${{ needs.sign-macos.outputs.team }}
+        run: dotnet run --file release-tools/scripts/VerifyMacUi.cs -- "$VERSION" built-ui signed-ui "$SIGNATURE" ${TEAM:+"$TEAM"}
       - name: Install a virtual display
         if: runner.os == 'Linux'
         run: |
@@ -340,27 +366,38 @@ jobs:
         run: |
           set -euo pipefail
           archives=(signed-ui/ReactiveDB.UI-"$VERSION"-"$RID".*)
+          # The bash of macOS rejects an empty list without the condition below.
           display=()
           if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run --auto-servernum); fi
-          "${display[@]}" dotnet run --file release-tools/scripts/StartUi.cs -- "$RID" "${archives[0]}"
+          ${display[@]+"${display[@]}"} dotnet run --file release-tools/scripts/StartUi.cs -- "$RID" "${archives[0]}"
+
+      # Prerelease binaries intentionally do not register the updater.
+      - name: Replace and relaunch the stable macOS application
+        if: runner.os == 'macOS' && !contains(env.VERSION, '-')
+        env:
+          RID: ${{ matrix.rid }}
+        run: |
+          set -euo pipefail
+          export REACTIVEDB_MAC_UPDATE_ARCHIVE="$PWD/signed-ui/ReactiveDB.UI-$VERSION-$RID.tar.gz"
+          dotnet run --project release-tools/tests/ReactiveDB.UI.Tests -c Release -f net11.0 -p:TreatWarningsAsErrors=true -- --treenode-filter '/*/*/MacBundleReplacementTests/*'
 
   verify-signatures:
     needs: [version, sign]
     runs-on: windows-latest
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: signed-nuget
           path: packages
       # Taken from the build job, not the sign job, so the signed output is compared with the validated input.
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: unsigned-nuget
           path: unsigned-packages
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 11.0.x
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
@@ -378,20 +415,20 @@ jobs:
       matrix:
         framework: [net10.0, net11.0]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.version.outputs.sha }}
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
           path: release-tools
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: signed-nuget
           path: packages
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: |
             10.0.x
@@ -411,11 +448,11 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: signed-nuget
           path: packages
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 11.0.x
       - *check-inventory
@@ -450,15 +487,15 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: signed-nuget
           path: packages
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: signed-ui
           path: signed-ui
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 11.0.x
       - *check-inventory

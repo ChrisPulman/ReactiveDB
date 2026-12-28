@@ -21,17 +21,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         id: setup
         continue-on-error: true
         with: &sdk
           dotnet-version: |
             10.0.x
             11.0.x
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         if: steps.setup.outcome == 'failure'
         with: *sdk
       - run: dotnet run --file scripts/TestPerformanceGate.cs -c Release -p:TreatWarningsAsErrors=true
@@ -54,15 +54,15 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.sourceSha || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         id: setup
         continue-on-error: true
         with: *sdk
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         if: steps.setup.outcome == 'failure'
         with: *sdk
       - run: dotnet build tests/ReactiveDB.Server.IntegrationTests -c Release -warnaserror
@@ -83,21 +83,21 @@ jobs:
     env:
       MODE: ${{ github.event_name == 'workflow_dispatch' && 'long' || 'short' }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ github.repository }}
           # Compare with the exact base of this PR merge, even after a long runner queue.
           ref: ${{ github.event.pull_request.base.sha || 'main' }}
           path: performance-main
           persist-credentials: false
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         id: setup
         continue-on-error: true
         with: *sdk
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         if: steps.setup.outcome == 'failure'
         with: *sdk
       - name: Record environment and build both revisions with the same harness
@@ -144,7 +144,7 @@ jobs:
             done
           done
           compare "$results/main-second.tsv" "$results/candidate-second.tsv" "$MODE" 32 --only "$results/exceeded.txt"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: performance-${{ matrix.os }}-${{ github.run_attempt }}
@@ -178,11 +178,11 @@ jobs:
         run: |
           echo 'MSBUILDDISABLENODEREUSE=1' >> "$GITHUB_ENV"
           echo 'UseSharedCompilation=false' >> "$GITHUB_ENV"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ inputs.sourceSha }}
           persist-credentials: false
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         id: setup
         continue-on-error: true
         with: &cached-sdk
@@ -195,7 +195,7 @@ jobs:
             **/*.csproj
             **/global.json
             **/nuget.config
-      - uses: actions/setup-dotnet@v6.1.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         if: steps.setup.outcome == 'failure'
         with: *cached-sdk
       - name: Report and verify native platform
@@ -209,7 +209,7 @@ jobs:
             options=(-f "$TFM" -m:2 -nr:false -p:UseSharedCompilation=false -p:BuildInParallel=false)
           fi
           dotnet build ReactiveDB.slnx -c Release -warnaserror "${options[@]}"
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: inputs.releaseVersion != ''
         with:
           ref: ${{ github.workflow_sha }}
@@ -250,7 +250,14 @@ jobs:
           if [[ "$TFM" == 'net11.0' ]]; then options+=(--maximum-parallel-tests 4); fi
           dotnet run --no-build --project tests/ReactiveDB.Tests -c Release -f "$TFM" -- --coverage --coverage-output-format cobertura --coverage-output coverage.xml "${options[@]}"
       - name: Test the desktop application
-        run: dotnet run --no-build --project tests/ReactiveDB.UI.Tests -c Release -f ${{ matrix.framework }}
+        run: |
+          # Headless windows share a dispatcher. Bound contention on high-core Windows hosts.
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            export DOTNET_PROCESSOR_COUNT=4
+            dotnet run --no-build --project tests/ReactiveDB.UI.Tests -c Release -f "$TFM" -- --maximum-parallel-tests 4
+          else
+            dotnet run --no-build --project tests/ReactiveDB.UI.Tests -c Release -f "$TFM"
+          fi
       # The SQL Server client reports trimming warnings that this repository cannot correct.
       - name: Publish the desktop application with Native AOT
         if: inputs.releaseVersion == '' && matrix.framework == 'net11.0'
@@ -332,7 +339,7 @@ jobs:
         env:
           SOURCE_SHA: ${{ inputs.sourceSha }}
         run: dotnet run --file release-tools/scripts/VerifyReleaseOutputs.cs -- packages "$MinVerVersionOverride" "$SOURCE_SHA"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: inputs.releaseVersion != '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         with:
           name: unsigned-nuget

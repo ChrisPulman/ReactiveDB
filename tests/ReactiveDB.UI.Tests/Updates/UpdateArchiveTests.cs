@@ -40,8 +40,46 @@ public sealed class UpdateArchiveTests
         }
 
         var staging = Directory.CreateDirectory(directory.File(StagingName)).FullName;
-        UpdateArchive.Extract(archive, staging, WindowsRuntime);
+        UpdateArchive.Extract(archive, staging + Path.DirectorySeparatorChar, WindowsRuntime);
         await Assert.That(await File.ReadAllTextAsync(Path.Combine(staging, "ReactiveDB", "ReactiveDB.UI.exe"))).IsEqualTo("application");
+    }
+
+    /// <summary>Exercises the nested macOS executable through both replacement strategies.</summary>
+    /// <param name="journal">Force per-file recovery.</param>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task BundleSurvivesLaunchAndRollback(bool journal)
+    {
+        const string bundle = "ReactiveDB.app";
+        const string program = "Contents/MacOS/ReactiveDB.UI";
+        const UnixFileMode mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        using var directory = new TemporaryDirectory();
+        var root = directory.File(bundle);
+        var executable = Path.Combine(root, program);
+        _ = Directory.CreateDirectory(Path.GetDirectoryName(executable)!);
+        await File.WriteAllTextAsync(executable, "previous");
+        var archive = directory.File("bundle.tar.gz");
+        await using (var file = File.Create(archive))
+        await using (var gzip = new GZipStream(file, CompressionMode.Compress))
+        await using (var tar = new TarWriter(gzip))
+        await using (var content = new MemoryStream(Payload))
+        {
+            await tar.WriteEntryAsync(new PaxTarEntry(TarEntryType.RegularFile, $"{bundle}/{program}") { DataStream = content, Mode = mode }, CancellationToken.None);
+        }
+
+        Replacement.Apply(root, new("2.0.0", archive, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(await File.ReadAllBytesAsync(archive)))), "osx-arm64", null, journal);
+        await Assert.That(Replacement.Recover(root)).IsFalse();
+        await Assert.That(await File.ReadAllBytesAsync(executable)).IsEquivalentTo(Payload);
+        if (!OperatingSystem.IsWindows())
+        {
+            await Assert.That(File.GetUnixFileMode(executable)).IsEqualTo(mode);
+        }
+
+        await Assert.That(Replacement.Recover(root)).IsTrue();
+        await Assert.That(await File.ReadAllTextAsync(executable)).IsEqualTo("previous");
+        await Assert.That(Replacement.Pending(root)).IsFalse();
     }
 
     /// <summary>Paths cannot escape or alias the package directory.</summary>

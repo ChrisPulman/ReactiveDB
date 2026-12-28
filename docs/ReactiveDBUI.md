@@ -26,27 +26,50 @@ Create a distributable package. The version is stored in the executable and in t
 dotnet run --file scripts/PackageUi.cs -- linux-x64 artifacts/ui 1.0.0
 ```
 
-Use `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64` or `osx-arm64`. Native AOT cannot compile for another operating system, so run the script on the system that you are targeting. The script does not sign packages. The [release workflow](Releases.md#desktop-application) signs the Windows files and a manifest of all archives. macOS packages are not notarized.
+Use `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64` or `osx-arm64`. Native AOT cannot compile for another operating system, so run the script on the system that you are targeting. The script does not sign packages. The [release workflow](Releases.md#desktop-application) signs the Windows files and a manifest of all archives. macOS packages are notarized only when [Apple signing](Releases.md#macos-signing) is switched on.
 
 On Linux, the SQL Server client needs the ICU library (`libicu`).
 
 ## Desktop updates
 
-Stable Native AOT releases for Windows, Linux and macOS on x64 and Arm64 check the [latest public release](https://github.com/ChrisPulman/ReactiveDB/releases/latest) at startup and every 24 hours. The check runs in the background. Locally versioned and prerelease builds and SDK runs do not self-update. The running version comes from the embedded assembly informational version, ignoring build metadata. See [Using updates](ui-guide/getting-started.md#update-the-application).
+By default, stable Native AOT builds for Windows, Linux and macOS on x64 and Arm64 check the [latest public release](https://github.com/ChrisPulman/ReactiveDB/releases/latest) at startup and every 24 hours. This includes local packages with a stable version above `0.0.0`. Prereleases and SDK runs do not self-update. The updater reads the assembly informational version and ignores build metadata. See [Using updates](ui-guide/getting-started.md#update-the-application).
 
 The client uses the public GitHub releases API with a generic user agent and no account token, cookies or application telemetry. Asset requests reveal the platform package being requested. Redirects stay on HTTPS on GitHub API, release or asset hosts. Missing platform files, incomplete releases, rate limits and offline checks produce no automatic alert. Interrupted downloads start over in the user's local application data directory.
 
 ### Release trust
 
-Before parsing the UTF-8 schema 1 manifest, the updater requires a detached SHA-256 CMS signature over its exact bytes. The expected publisher is `CN=Open Source Developer Christopher Mark Pulman, O=Open Source Developer, L=Reading, S=Berkshire, C=GB`. The signer must permit digital signatures and code signing. Its OS-trusted chain must include Certum Code Signing 2021 CA with SHA-256 fingerprint `5AC82CBE9F28351E85D5262293BCFC8BACABEAD1294F248C1DF17F81CE5AC3CE`. A renewed leaf with that identity and authority works. A change of authority or publisher identity needs a reviewed trust update.
+Before parsing the UTF-8 schema 1 manifest, the updater requires a detached SHA-256 CMS signature over its exact bytes. The expected publisher is `CN=Open Source Developer Christopher Mark Pulman, O=Open Source Developer, L=Reading, S=Berkshire, C=GB`. The signer must permit digital signatures and code signing. Its chain must include Certum Code Signing 2021 CA with SHA-256 fingerprint `5AC82CBE9F28351E85D5262293BCFC8BACABEAD1294F248C1DF17F81CE5AC3CE`. A renewed leaf with that identity and authority works. A change of authority or publisher identity needs a reviewed trust update.
+
+Both chains use `CustomRootTrust` on every platform. The application checks the following embedded DER certificates against their SHA-256 fingerprints. The files come from [Certum's root repository](https://www.certum.eu/en/cert_expertise_root_certificates/). Both fingerprints were checked independently against the .NET SDK's `trustedroots/codesignctl.pem`, and the first against `trustedroots/timestampctl.pem` as well. The publisher and time.certum.pl chains in the [alpha.5 package](https://github.com/ChrisPulman/ReactiveDB/releases/tag/v0.0.1-alpha.5) served as examples only.
+
+| Root | SHA-256 |
+| --- | --- |
+| [Certum Trusted Network CA](https://repository.certum.pl/ctnca.cer) | `5C58468D55F58E497E743982D2B50010B6D165374ACF83A7D4A32DB768C4408E` |
+| [Certum Trusted Network CA 2](https://repository.certum.pl/ctnca2.cer) | `B676F2EDDAE8775CD36CB0F63CD1D4603961F49E6265BA013A2F0307B6D0B804` |
 
 A trusted RFC 3161 timestamp must cover the signer's signature. The updater checks the timestamp authority's usage and chain and validates the signing chain at that time, allowing a certificate that expired after signing. The version, runtime identifier, archive name, size and SHA-256 must match the signed entry. The helper repeats verification before switching.
 
+The platform chain engine checks online revocation for each non-root certificate at the authenticated signing time. A revoked certificate fails verification. Unknown or offline revocation status also prevents installation. The next scheduled or manual check tries again. Scheduled failures stay silent. **Check for updates** shows the reason, including failures recorded by the installation helper.
+
 ### Installation and recovery
 
-Keep the application in a dedicated user-writable folder. Replacement stages the installation beside the original, preserving extra user files and replacing paths supplied by the release. Extraction rejects links and unsafe paths and limits file count, individual size and total expansion. macOS replaces the whole application bundle. The executable path stays the same for file associations.
+Keep the application in a dedicated user-writable folder. Replacement stages the installation beside the original. Extraction rejects links and unsafe paths and limits file count, individual size and total expansion. The executable path stays the same for file associations.
 
-The old tree stays available until the new window opens. If a first launch fails before confirmation, the next launch attempts rollback. Where atomic directory exchange is unavailable, including Windows, the switch takes two renames. Power loss between them can leave the launch path absent. With all instances stopped, recover the previous installation from the sibling transaction's `backup` directory if the original folder is missing. Keep the transaction and user data until recovery is verified.
+**macOS** requires a volume that supports atomic directory exchange. The updater switches the entire extracted `ReactiveDB.app`, including the stapled ticket at `Contents/CodeResources` and the signature under `Contents/_CodeSignature`. It never overlays the old tree. The inventory is a sibling named `ReactiveDB.app.reactivedb-files`. Snapshots in the sibling transaction directory identify the original and incoming trees during recovery. No inventory or launch token goes into the app, even before its first launch.
+
+Keep personal files outside the bundle. On the first update there is no reliable inventory, so confirmation saves the entire previous tree as `ReactiveDB.app.saved-<unique id>` beside the app. Subsequent updates save the displaced tree if it differs from the last confirmed inventory. Rollback also saves a new tree changed during first launch. The desktop reports the saved location. Recover any personal files there before removing that folder. If the volume cannot exchange bundles, move the app to a supported writable volume or install the release manually.
+
+**Windows and Linux** retain extra files in the installation. Linux uses atomic directory exchange where supported. Windows and the portable fallback stage files on the installation volume. The helper flushes each staged file and backup, then publishes a flushed journal containing the relative path and old and new SHA-256 values for every change. A dash denotes absence. Each replacement uses a single same-volume rename over the destination, with the main executable last. The executable stays at its original path.
+
+On Windows and Linux the `.reactivedb-files` inventory identifies files supplied by a previous update. Only unchanged inventoried files omitted from the next release are removed. On the first update there is no inventory, so incoming paths replace matching paths and unmatched files remain. Once an inventory exists, the helper refuses to overwrite a locally changed file or a user file that conflicts with a new release path.
+
+Before starting Avalonia or loading its native dependencies, startup takes the installation gate and checks the transaction. A partial switch rolls back. A complete switch gets one launch to open the window and confirm. If that launch exits before confirmation, the next start restores the previous release. A separate helper can replace the Windows executable once the running image exits. Recovery checks file hashes before replaying changes and stops on unexpected contents. Confirmation persists a commit marker before deleting backups. Leave the sibling transaction directory in place during recovery.
+
+The [Windows desktop proof](../tests/ReactiveDB.UI.DesktopProof/README.md) uses an isolated Native AOT build, a loopback release server and synthetic certificates. The release application has no fixture endpoint or test root.
+
+### SQLite on Linux
+
+The desktop references [SQLite 3.55.0](https://www.nuget.org/packages/SQLite/3.55.0) directly to select the native library used by `Microsoft.Data.Sqlite` through `SQLitePCLRaw.bundle_e_sqlite3`. On both Linux x64 and Arm64 the highest glibc symbol version required by `libe_sqlite3.so` is 2.28 in this package and 2.34 in 3.53.4. Check both ELF version requirements when upgrading. The `ReactiveDB.Sqlite` library takes a caller-supplied provider. Applications using the same provider and supporting glibc 2.28 should select the compatible native package in their executable project.
 
 ## Sources
 

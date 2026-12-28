@@ -24,6 +24,8 @@
     <EmbeddedResource Include="../../branding/ReactiveDB-file.svg" LogicalName="reactivedb-file.svg" />
     <EmbeddedResource Include="../../branding/ReactiveDB-file.ico" LogicalName="reactivedb-file.ico" />
     <EmbeddedResource Include="../../branding/reactivedb.xml" LogicalName="reactivedb.xml" />
+    <EmbeddedResource Include="Updates/Certificates/CertumTrustedNetworkCA.cer" LogicalName="CertumTrustedNetworkCA.cer" />
+    <EmbeddedResource Include="Updates/Certificates/CertumTrustedNetworkCA2.cer" LogicalName="CertumTrustedNetworkCA2.cer" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Avalonia.Desktop" />
@@ -32,6 +34,7 @@
     <PackageReference Include="ReactiveUI.Primitives" />
     <PackageReference Include="ReactiveUI.Primitives.Avalonia" />
     <PackageReference Include="Microsoft.Data.Sqlite" />
+    <PackageReference Include="SQLite" />
     <PackageReference Include="Microsoft.Data.SqlClient" />
     <PackageReference Include="Microsoft.Bcl.Cryptography" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" />

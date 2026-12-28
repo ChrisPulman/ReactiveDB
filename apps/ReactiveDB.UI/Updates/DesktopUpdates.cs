@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Avalonia.Threading;
 
@@ -36,6 +37,9 @@ internal sealed class DesktopUpdates : IDisposable
 
     /// <summary>Whether to report this check to the user.</summary>
     private bool _manual;
+
+    /// <summary>Installation failure retained for the current manual check.</summary>
+    private string? _failure;
 
     /// <summary>Whether a request is active.</summary>
     private bool _busy;
@@ -125,7 +129,20 @@ internal sealed class DesktopUpdates : IDisposable
     {
         if (_installation is not null)
         {
-            _ = Task.Run(_installation.Confirm);
+            _ = Task.Run(() =>
+            {
+                if (_installation.Confirm() is { } notice)
+                {
+                    Dispatch(() =>
+                    {
+                        if (!_closed)
+                        {
+                            Message = notice;
+                            Changed?.Invoke(this, EventArgs.Empty);
+                        }
+                    });
+                }
+            });
         }
     }
 
@@ -173,6 +190,7 @@ internal sealed class DesktopUpdates : IDisposable
         _manual |= manual;
         if (manual)
         {
+            _failure ??= _installation?.TakeFailure();
             Message = _installation is null ? "Automatic updates are unavailable for this build." : "Checking for updates…";
             Changed?.Invoke(this, EventArgs.Empty);
         }
@@ -213,27 +231,27 @@ internal sealed class DesktopUpdates : IDisposable
 
                 var result = Ready ? "The update is ready to install." : "No newer release is available.";
                 var message = writable ? result : "This location cannot be updated. Move the app to a writable folder or use the download page.";
-                Finish(message, !writable);
+                Finish(message);
             });
         }
         catch (Exception error)
         {
+            Trace.TraceError(error.ToString());
             var message = error is FileNotFoundException
                 ? "No complete release is available yet."
-                : "Unable to check or verify the update. Try again later.";
+                : error.Message;
             Dispatch(() =>
             {
                 Version = _package?.Version;
                 Progress = _package is null ? 0 : Complete;
-                Finish(message, false);
+                Finish(message);
             });
         }
     }
 
     /// <summary>Completes the active request.</summary>
     /// <param name="message">Result to display.</param>
-    /// <param name="always">Whether to report automatic checks too.</param>
-    private void Finish(string message, bool always)
+    private void Finish(string message)
     {
         if (_closed)
         {
@@ -241,7 +259,8 @@ internal sealed class DesktopUpdates : IDisposable
         }
 
         _busy = false;
-        Message = _manual || always ? message : null;
+        Message = _manual ? _failure ?? message : null;
+        _failure = null;
         _manual = false;
         Changed?.Invoke(this, EventArgs.Empty);
     }

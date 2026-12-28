@@ -25,6 +25,9 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
     /// <summary>Marks a cache the helper has finished reading.</summary>
     private const string Retired = "retired";
 
+    /// <summary>Persists installation errors until the next manual check.</summary>
+    private const string Failure = "failure";
+
     /// <summary>Expected helper argument count.</summary>
     private const int HelperArguments = 5;
 
@@ -92,13 +95,13 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
     public void Dispose() => _lease?.Dispose();
 
     /// <inheritdoc/>
-    public void Confirm()
+    public string? Confirm()
     {
         try
         {
             if (_confirm)
             {
-                Replacement.Confirm(_root);
+                Replacement.Confirm(_root, saved: ReportSaved);
             }
 
             foreach (var path in Directory.EnumerateDirectories(_storage))
@@ -109,11 +112,21 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
                     Directory.Delete(path, recursive: true);
                 }
             }
+
+            var notice = Path.Combine(_storage, "saved-bundle");
+            if (File.Exists(notice))
+            {
+                var message = File.ReadAllText(notice);
+                File.Delete(notice);
+                return message;
+            }
         }
         catch (Exception error)
         {
-            Trace.TraceError(error.Message);
+            RecordFailure(error);
         }
+
+        return null;
     }
 
     /// <inheritdoc/>
@@ -127,14 +140,18 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
         try
         {
             var parent = Directory.GetParent(_root);
-            var relative = Path.GetRelativePath(_root, _storage);
+            var relative = Path.GetRelativePath(Replacement.PhysicalPath(_root), Replacement.PhysicalPath(_storage));
             if (parent is null || (!Path.IsPathRooted(relative) && relative.Split(Path.DirectorySeparatorChar)[0] != ".."))
             {
                 return false;
             }
 
             Probe(parent.FullName);
-            Probe(_root);
+            if (!Rid.StartsWith("osx-", StringComparison.Ordinal))
+            {
+                Probe(_root);
+            }
+
             return true;
         }
         catch (Exception)
@@ -154,7 +171,29 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
         }
         catch (Exception error)
         {
-            Trace.TraceError(error.Message);
+            RecordFailure(error);
+        }
+    }
+
+    /// <inheritdoc/>
+    public string? TakeFailure()
+    {
+        try
+        {
+            var path = Path.Combine(_storage, Failure);
+            if (!File.Exists(path))
+            {
+                return null;
+            }
+
+            var reason = File.ReadAllText(path);
+            File.Delete(path);
+            return $"The previous update could not be installed or confirmed. {reason}";
+        }
+        catch (Exception error)
+        {
+            Trace.TraceError(error.ToString());
+            return "The update status could not be read. Try again or use the download page.";
         }
     }
 
@@ -178,6 +217,7 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
         }
         catch (Exception error)
         {
+            handled = true;
             Trace.TraceError(error.Message);
             return null;
         }
@@ -207,6 +247,48 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
         }
     }
 
+    /// <summary>Revalidates the cache and switches installations.</summary>
+    /// <param name="helper">Private helper executable.</param>
+    /// <param name="cache">Download directory.</param>
+    /// <param name="version">Release version.</param>
+    /// <param name="restart">Whether to restart.</param>
+    /// <exception cref="IOException">The installation is no longer writable.</exception>
+    internal void Install(string helper, string cache, string version, bool restart)
+    {
+        if (Replacement.Pending(_root) || !SameBinary(helper, _executable))
+        {
+            return;
+        }
+
+        var marker = Path.Combine(_storage, Restart);
+        var relaunch = restart || File.Exists(marker);
+        try
+        {
+            File.Delete(marker);
+            if (!CanReplace())
+            {
+                throw new IOException("The installation location cannot be updated.");
+            }
+
+            var package = ReleaseClient.VerifyCached(Version, Rid, cache, version);
+            Replacement.Apply(_root, package, Rid);
+            if (relaunch)
+            {
+                _launcher.Start(_executable);
+            }
+        }
+        catch
+        {
+            Replacement.Rollback(_root, saved: ReportSaved);
+            if (relaunch)
+            {
+                _launcher.Start(_executable);
+            }
+
+            throw;
+        }
+    }
+
     /// <summary>Resolves installation identity for startup or helper mode.</summary>
     /// <param name="args">Process arguments.</param>
     /// <param name="path">Running image.</param>
@@ -217,15 +299,23 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
     private static UpdateInstallation? Initialize(string[] args, string path, string version, string rid, ref bool handled)
     {
         var executable = handled && args.Length == HelperArguments ? args[1] : path;
-        var key = OperatingSystem.IsWindows() ? executable.ToUpperInvariant() : executable;
+        var key = OperatingSystem.IsWindows() ? executable.ToUpperInvariant() : Replacement.PhysicalPath(executable);
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
         var storage = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ReactiveDB", "Updates", hash);
         var installation = new UpdateInstallation(executable, version, rid, storage, new UpdateLauncher());
         if (handled)
         {
-            if (args.Length == HelperArguments && Path.GetDirectoryName(Path.GetDirectoryName(path)) == storage)
+            if (args.Length == HelperArguments && Path.GetDirectoryName(Path.GetDirectoryName(path)) is { } parent && Replacement.SamePath(parent, storage))
             {
-                installation.Apply(path, args[2], int.Parse(args[3], CultureInfo.InvariantCulture), args[4] == Restart);
+                try
+                {
+                    installation.Apply(path, args[2], int.Parse(args[3], CultureInfo.InvariantCulture), args[4] == Restart);
+                }
+                catch (Exception error)
+                {
+                    installation.RecordFailure(error);
+                    throw;
+                }
             }
 
             return null;
@@ -271,6 +361,28 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
         return CryptographicOperations.FixedTimeEquals(SHA256.HashData(first), SHA256.HashData(second));
     }
 
+    /// <summary>Persists the notice across a rollback restart.</summary>
+    /// <param name="path">Preserved bundle path.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void ReportSaved(string path) =>
+        File.WriteAllText(Path.Combine(_storage, "saved-bundle"), $"Files inside the app are unsupported. Check the previous bundle for personal files at {path}");
+
+    /// <summary>Traces and persists a helper or confirmation failure.</summary>
+    /// <param name="error">Installation error.</param>
+    private void RecordFailure(Exception error)
+    {
+        Trace.TraceError(error.ToString());
+        try
+        {
+            PrivateDirectory(_storage);
+            File.WriteAllText(Path.Combine(_storage, Failure), error.Message);
+        }
+        catch (Exception persistenceError)
+        {
+            Trace.TraceError(persistenceError.ToString());
+        }
+    }
+
     /// <summary>Registers this process before opening a window.</summary>
     /// <param name="args">Startup arguments.</param>
     /// <param name="handled">Whether recovery restarted the app.</param>
@@ -285,7 +397,16 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
         {
             using (exclusive)
             {
-                if (Replacement.Recover(_root))
+                if (Replacement.RequiresHelper(_root))
+                {
+                    var helper = Path.Combine(Cache, Path.GetFileName(_executable));
+                    File.Copy(_executable, helper);
+                    _launcher.Start(helper, ApplySwitch, _executable, "recover", Environment.ProcessId.ToString(CultureInfo.InvariantCulture), Restart);
+                    handled = true;
+                    return null;
+                }
+
+                if (Replacement.Recover(_root, saved: ReportSaved))
                 {
                     _launcher.Start(_executable, args);
                     handled = true;
@@ -348,7 +469,14 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
                 {
                     try
                     {
-                        Install(helper, cache, version, restart);
+                        if (version == "recover")
+                        {
+                            Restore(helper);
+                        }
+                        else
+                        {
+                            Install(helper, cache, version, restart);
+                        }
                     }
                     finally
                     {
@@ -368,39 +496,17 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
         }
     }
 
-    /// <summary>Revalidates the cache and switches installations.</summary>
-    /// <param name="helper">Private helper executable.</param>
-    /// <param name="cache">Download directory.</param>
-    /// <param name="version">Release version.</param>
-    /// <param name="restart">Whether to restart.</param>
-    private void Install(string helper, string cache, string version, bool restart)
+    /// <summary>Restores an unconfirmed Windows image after the launching process exits.</summary>
+    /// <param name="helper">Copy of the running executable.</param>
+    private void Restore(string helper)
     {
-        if (Replacement.Pending(_root) || !SameBinary(helper, _executable) || !CanReplace())
+        if (!SameBinary(helper, _executable) || !Replacement.RequiresHelper(_root))
         {
             return;
         }
 
-        var marker = Path.Combine(_storage, Restart);
-        var relaunch = restart || File.Exists(marker);
-        File.Delete(marker);
-        var package = ReleaseClient.VerifyCached(Version, Rid, cache, version);
-        try
-        {
-            Replacement.Apply(_root, package, Rid);
-            if (relaunch)
-            {
-                _launcher.Start(_executable);
-            }
-        }
-        catch
-        {
-            Replacement.Rollback(_root);
-            if (relaunch)
-            {
-                _launcher.Start(_executable);
-            }
-
-            throw;
-        }
+        Replacement.Rollback(_root, saved: ReportSaved);
+        RecordFailure(new IOException("The new version did not open. The previous release was restored."));
+        _launcher.Start(_executable);
     }
 }

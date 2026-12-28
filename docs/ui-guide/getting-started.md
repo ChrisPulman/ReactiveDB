@@ -20,14 +20,20 @@ When the application starts for the first time, it registers itself for `.dbrx` 
 
 ## Update the application
 
-Published desktop releases check for updates when you start the application and once a day while it stays open. To turn this off, clear **Check for updates automatically** in Settings. You can still choose **Check for updates** from the menu or command palette to see the result.
+Stable desktop releases check for updates when you start the application and once a day while it stays open. To turn this off, clear **Check for updates automatically** in Settings. You can still choose **Check for updates** from the menu or command palette to see the result. Prereleases and runs from the SDK do not self-update.
 
 When a newer release is available for your computer, an **Update** icon appears in the top bar. Select it to see the version, download progress and release notes. The download starts automatically.
 
 - Choose **Install** when the download is ready to close and restart. Answer any questions about unsaved edits or transactions. Cancelling the close keeps your session open.
 - Choose **Later** to keep working. After a verified download, closing the application normally installs the update without reopening it. If you have several instances open, replacement waits for the last one to close.
 
-If the location is read-only, use **Download page** to get the [latest release](https://github.com/ChrisPulman/ReactiveDB/releases/latest). Extract it to a writable folder. On macOS, move the application out of the disk image or temporary location before opening it. The updater never asks for administrator rights.
+If the location is read-only, use **Download page** to get the [latest release](https://github.com/ChrisPulman/ReactiveDB/releases/latest). Extract it to a dedicated folder where you can also create files beside the installation. The updater never asks for administrator rights.
+
+On macOS, place the app on a writable volume that supports atomic exchange, such as APFS. Keep personal files outside the app. After the first successful update, check the saved `ReactiveDB.app.saved-…` folder beside the app for personal files before deleting it.
+
+If an update is interrupted, open the application again from the same path. Leave the update folder beside it in place. The updater checks the files before opening a window and restores the previous release if the first launch failed. If another program has locked an application file, close that program and try again.
+
+Choose **Check for updates** to see why a check or installation failed. Background checks stay quiet. If the certificate revocation service is unavailable, the update waits until verification succeeds. Check your connection and try again later, or wait for the next daily check.
 
 ## Look at sample data
 

@@ -23,6 +23,76 @@ public sealed class ManifestTrustTests
     /// <summary>Exact metadata signed by the fixture.</summary>
     private static readonly byte[] Manifest = "release manifest"u8.ToArray();
 
+    /// <summary>The packaged trust anchors match public Certum fingerprints independently of the OS store.</summary>
+    /// <param name="resource">Packaged root certificate.</param>
+    /// <param name="fingerprint">Published SHA-256 fingerprint.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("CertumTrustedNetworkCA.cer", "5C58468D55F58E497E743982D2B50010B6D165374ACF83A7D4A32DB768C4408E")]
+    [Arguments("CertumTrustedNetworkCA2.cer", "B676F2EDDAE8775CD36CB0F63CD1D4603961F49E6265BA013A2F0307B6D0B804")]
+    public async Task PackagedRootsMatchPublishedFingerprints(string resource, string fingerprint)
+    {
+        await using var stream = typeof(ManifestTrust).Assembly.GetManifestResourceStream(resource);
+        await Assert.That(stream).IsNotNull();
+        if (stream is null)
+        {
+            return;
+        }
+
+        await using var bytes = new MemoryStream();
+        await stream.CopyToAsync(bytes);
+        using var certificate = X509CertificateLoader.LoadCertificate(bytes.ToArray());
+        await Assert.That(certificate.GetCertHashString(HashAlgorithmName.SHA256)).IsEqualTo(fingerprint);
+        await Assert.That(certificate.SubjectName.RawData).IsEquivalentTo(certificate.IssuerName.RawData);
+    }
+
+    /// <summary>Certificates carried by untrusted metadata cannot add a private trust anchor.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ProductionTrustRejectsPrivateAuthority()
+    {
+        using var fixture = new TrustFixture();
+        var signature = fixture.Sign();
+        await Assert.That(() => ManifestTrust.Verify(Manifest, signature, Publisher, fixture.Authority, null, fixture.Now)).Throws<CryptographicException>();
+    }
+
+    /// <summary>Without trust anchors, the root in the signature cannot establish trust.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task EmptyTrustStoreRejectsPrivateAuthority()
+    {
+        using var fixture = new TrustFixture();
+        var signature = fixture.Sign();
+        await Assert.That(() => ManifestTrust.Verify(Manifest, signature, Publisher, fixture.Authority, new(), fixture.Now)).Throws<CryptographicException>();
+    }
+
+    /// <summary>Unavailable revocation evidence fails closed with an actionable retry instruction.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task UnavailableRevocationEvidenceRequestsRetry()
+    {
+        var failure = ManifestTrust.ChainFailure(X509ChainStatusFlags.OfflineRevocation | X509ChainStatusFlags.RevocationStatusUnknown);
+        await Assert.That(failure.Message).IsEqualTo("Certificate revocation information is unavailable. Check your network connection and retry the update later.");
+    }
+
+    /// <summary>A known revocation takes precedence over unavailable evidence elsewhere in the chain.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RevokedCertificateNeverRequestsRetry()
+    {
+        var failure = ManifestTrust.ChainFailure(X509ChainStatusFlags.Revoked | X509ChainStatusFlags.OfflineRevocation);
+        await Assert.That(failure.Message).IsEqualTo("The signing certificate chain was revoked at the authenticated signing time.");
+    }
+
+    /// <summary>Other chain defects cannot be misreported as a temporary network issue.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task InvalidChainDoesNotRequestRetry()
+    {
+        var failure = ManifestTrust.ChainFailure(X509ChainStatusFlags.PartialChain | X509ChainStatusFlags.RevocationStatusUnknown);
+        await Assert.That(failure.Message).IsEqualTo("Untrusted signing certificate chain.");
+    }
+
     /// <summary>An expired signer remains valid when a trusted timestamp proves signing during its lifetime.</summary>
     /// <returns>Test completion.</returns>
     [Test]

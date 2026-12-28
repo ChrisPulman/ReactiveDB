@@ -1,0 +1,128 @@
+name: Build the application
+
+# Compiles, packs and starts the application. It needs no secrets.
+on:
+  workflow_call:
+    inputs:
+      sourceSha:
+        description: Commit of the application
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      runtimes:
+        description: JSON list of the runtime identifiers
+        type: string
+        required: true
+      keep:
+        description: Upload the archives and the debug symbols
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  application:
+    name: Application (${{ matrix.rid }})
+    strategy:
+      matrix:
+        rid: ${{ fromJSON(inputs.runtimes) }}
+    runs-on: ${{ fromJSON('{"win-x64":"windows-latest","win-arm64":"windows-11-vs2026-arm","linux-x64":"ubuntu-latest","linux-arm64":"ubuntu-26.04-arm","osx-x64":"macos-26-intel","osx-arm64":"macos-latest"}')[matrix.rid] }}
+    # Native AOT needs at least the C library of its build system. AlmaLinux 8 has glibc 2.28, the oldest that Node.js 24 of the actions accepts.
+    container: ${{ startsWith(matrix.rid, 'linux-') && 'almalinux:8@sha256:768bedc30fe0a536adb0a65d2eddb7caad364e514fbddd0ae9e026975f590342' || '' }}
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      RID: ${{ matrix.rid }}
+      VERSION: ${{ inputs.version }}
+      MinVerVersionOverride: ${{ inputs.version }}
+    steps:
+      - name: Install the Linux compiler, the libraries of the application and a virtual display
+        if: runner.os == 'Linux'
+        run: >-
+          dnf install -y git tar gzip findutils binutils clang zlib-devel libicu openssl-libs fontconfig
+          libX11 libXext libXcursor libXi libXrandr libICE libSM mesa-libGL mesa-libEGL xorg-x11-server-Xvfb xorg-x11-xauth
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.sourceSha }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: release-tools
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - name: Build the desktop application with warnings treated as errors
+        run: dotnet build apps/ReactiveDB.UI -c Release -f net11.0 -r "$RID" --self-contained -warnaserror
+      # As in verify.yml, keep the upstream SqlClient and System.Configuration linker diagnostics visible.
+      - name: Publish with Native AOT
+        run: dotnet publish apps/ReactiveDB.UI -c Release -f net11.0 -r "$RID" --self-contained --no-build -o published
+      - name: Check the oldest supported C library
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          needed=$(find published -type f \( -name ReactiveDB.UI -o -name '*.so' \) -exec objdump -T {} + |
+            grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sort -Vu | tail -n 1)
+          echo "The package needs ${needed:?No C library version found}."
+          test "$(printf '%s\n' GLIBC_2.28 "$needed" | sort -V | tail -n 1)" = GLIBC_2.28
+      # The layout, the bundle description and the icons belong to the application, so they come from the source commit.
+      - name: Lay out the package
+        run: dotnet run --file scripts/PackageUi.cs -- "$RID" layout "$VERSION" --published published
+      # The job sign-macos replaces this signature when the Apple secrets exist.
+      - name: Sign the macOS bundle without an identity, which Apple silicon requires
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          bundle=layout/ReactiveDB.app
+          find "$bundle/Contents/MacOS" -name '*.dylib' -exec codesign --force --timestamp=none --sign - {} +
+          codesign --force --timestamp=none --sign - "$bundle"
+          codesign --verify --deep --strict --verbose=2 "$bundle"
+      # Artifacts lose Unix permissions, so the archives are created here.
+      - name: Create the archive
+        run: dotnet run --file release-tools/scripts/ArchiveUi.cs -- "$RID" "$VERSION" layout archive
+      - name: Start the packaged application
+        run: |
+          set -euo pipefail
+          archives=(archive/*)
+          # The bash of macOS rejects an empty list without the condition below.
+          display=()
+          if [[ "$RUNNER_OS" == Linux ]]; then display=(xvfb-run --auto-servernum); fi
+          ${display[@]+"${display[@]}"} dotnet run --file release-tools/scripts/StartUi.cs -- "$RID" "${archives[0]}"
+      - name: Check executable comparison on disposable macOS copies
+        if: runner.os == 'macOS'
+        run: |
+          set -euo pipefail
+          archives=(archive/*)
+          dotnet run --file release-tools/scripts/VerifyMacUi.cs -- --code "${archives[0]}" "${archives[0]}" "$RID"
+      - name: Replace and relaunch the packaged stable macOS application
+        if: runner.os == 'macOS' && !contains(inputs.version, '-')
+        run: |
+          set -euo pipefail
+          archives=(archive/*)
+          export REACTIVEDB_MAC_UPDATE_ARCHIVE="$(pwd)/${archives[0]}"
+          dotnet run --project tests/ReactiveDB.UI.Tests -c Release -f net11.0 -p:TreatWarningsAsErrors=true -- --treenode-filter '/*/*/MacBundleReplacementTests/*'
+      # The macOS packages have another name, because the later jobs must take the archives of sign-macos instead.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: inputs.keep
+        with:
+          name: ${{ runner.os == 'macOS' && 'adhoc' || 'unsigned' }}-ui-${{ matrix.rid }}
+          path: archive/*
+          if-no-files-found: error
+          compression-level: 0
+      - name: Keep the debug symbols, which are not released
+        if: inputs.keep
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ui-symbols-${{ matrix.rid }}
+          path: |
+            published/*.pdb
+            published/*.dbg
+            published/*.dSYM
+          if-no-files-found: error
+          retention-days: 90
