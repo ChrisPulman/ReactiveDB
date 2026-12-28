@@ -166,6 +166,38 @@ public sealed class DatabaseLinkTests
         }
     }
 
+    /// <summary>A client that connects again with the same identity proves it again, instead of resuming the previous session.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task RepeatedConnectionsStayMutuallyAuthenticated()
+    {
+        const int connections = 5;
+        var certificates = SharedLinkCertificates.Value;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(HandshakeTimeoutSeconds));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        for (var connection = 0; connection < connections; connection++)
+        {
+            using var socket = new TcpClient();
+            await socket.ConnectAsync((IPEndPoint)listener.LocalEndpoint, timeout.Token);
+            using var accepted = await listener.AcceptTcpClientAsync(timeout.Token);
+            var accepting = DatabaseLinkTls.AcceptAsync(accepted.GetStream(), certificates.Server, [certificates.Root], X509RevocationMode.NoCheck, timeout.Token);
+            await using var client = await DatabaseLinkTls.ConnectAsync(
+                socket.GetStream(),
+                Localhost,
+                certificates.Client,
+                [certificates.Root],
+                X509RevocationMode.NoCheck,
+                timeout.Token);
+            await using var server = await accepting;
+
+            // The client receives the data for a later resumption together with the first message.
+            await server.WriteAsync(new byte[1], timeout.Token);
+            await client.ReadExactlyAsync(new byte[1], timeout.Token);
+            await Assert.That(client.IsMutuallyAuthenticated && server.IsMutuallyAuthenticated).IsTrue();
+        }
+    }
+
     /// <summary>Checks validation and framing bounds before allocation.</summary>
     /// <returns>Verification completion.</returns>
     [Test]
