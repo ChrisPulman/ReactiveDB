@@ -85,7 +85,7 @@ public sealed class DashboardTests
         var tile = board.Tile("b")!;
         await Interface.UntilAsync(() => tile.Body?.Chart?.Model is not null);
         var chart = tile.Body!.Chart!;
-        _ = chart.Focus();
+        Interface.Focus(chart);
         for (var steps = chart.Model!.X.Categories.Length; steps > 0 && !chart.SelectionText.Contains(bar, StringComparison.Ordinal); steps--)
         {
             Interface.Press(view, PhysicalKey.ArrowRight);
@@ -111,7 +111,7 @@ public sealed class DashboardTests
         var tile = board.Tile("c")!;
         await Interface.UntilAsync(() => tile.State.Result is not null);
         var grid = tile.Body!.Grid!;
-        _ = grid.Focus();
+        Interface.Focus(grid);
         Interface.Press(view, PhysicalKey.ArrowDown);
         await Assert.That(grid.Range.Row).IsEqualTo(1);
         _ = await session.ExecuteAsync("DELETE FROM sales; INSERT INTO sales VALUES ('Bern', 4), ('Oslo', 3), ('Lima', 5), ('Rome', 1234);", default);
@@ -212,7 +212,7 @@ public sealed class DashboardTests
         await Assert.That(board.IsRunning).IsTrue();
         var closed = view.Shell.Sources.CloseAsync(view.Shell.Sources.Items[0]);
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
-        Interface.Click(view.Shell.Dialogs, $"Discard {view.Shell.Sources.Items[0].Name}");
+        await Interface.SubmitAsync(view.Shell.Dialogs, $"Discard {view.Shell.Sources.Items[0].Name}");
         await Assert.That(await closed).IsTrue();
         await Interface.UntilAsync(() => board.Tile("a")?.State.IsMissing is true);
         await Assert.That(board.Tile("a")!.Status).Contains("is not open");
@@ -232,8 +232,7 @@ public sealed class DashboardTests
         await pane.ApplyAsync(pane.Settings! with { Kind = ChartKind.HorizontalBar });
         var added = view.Shell.Commands.RunAsync(CommandIds.AddToDashboard);
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
-        Interface.Click(view.Shell.Dialogs, "Add tile");
-        await added;
+        await Interface.SubmitAsync(view.Shell.Dialogs, added, "Add tile");
         await view.Shell.Commands.RunAsync(DashboardFeature.Open);
         var board = ((DashboardPage)view.Shell.Pages.Current!).Board;
         var tile = board.Tile(board.Dashboard.Tiles[0].Id)!;
@@ -254,8 +253,7 @@ public sealed class DashboardTests
             await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
             Interface.Press(view, PhysicalKey.A, RawInputModifiers.Control);
             Interface.Type(view, name);
-            Interface.Press(view, PhysicalKey.Enter);
-            await renamed;
+            await Interface.SubmitAsync(view.Shell.Dialogs, renamed);
             var board = ((DashboardPage)view.Shell.Pages.Current!).Board;
             await Assert.That(board.Dashboard.Name).IsEqualTo(name);
             await Assert.That(board.Dashboard.Tiles.Count).IsEqualTo(Large + 1);
@@ -285,8 +283,7 @@ public sealed class DashboardTests
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         Interface.Press(view, PhysicalKey.A, RawInputModifiers.Control);
         Interface.Type(view, name);
-        Interface.Press(view, PhysicalKey.Enter);
-        await renamed;
+        await Interface.SubmitAsync(view.Shell.Dialogs, renamed);
         await Assert.That(pages.Count).IsGreaterThan(0);
         await Assert.That(pages[0]).IsEqualTo(0);
         await Assert.That(((DashboardPage)view.Shell.Pages.Current!).Board.Dashboard.Name).IsEqualTo(name);

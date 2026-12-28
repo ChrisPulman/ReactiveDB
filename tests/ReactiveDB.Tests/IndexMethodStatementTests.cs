@@ -37,7 +37,7 @@ public sealed class IndexMethodStatementTests
         await SetupAsync(database, Setup);
         await Assert.That(await database.ExecuteSqlAsync(sql, token)).IsEqualTo(0);
         var listed = await ReadAsync(database.Current, Listing);
-        await Assert.That(listed).EndsWith($" False {expected}");
+        await Assert.That(listed).EndsWith($" false {expected}");
         await Assert.That(await ReadAsync(database.Current, "SELECT index_count FROM reactivedb_tables() WHERE table_name = 't'")).IsEqualTo("3");
         var quoted = expected.Contains('"') ? "\"a b\"" : "i";
         _ = await database.ExecuteSqlAsync($"REINDEX {quoted}", token);

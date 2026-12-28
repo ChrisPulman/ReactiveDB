@@ -85,10 +85,36 @@ Process peak working set is cumulative from startup, including file generation; 
 
 A focused Windows x64 run on 27 December 2026 used the compiled .NET 10 probe with 8,000,000 rows, a 32 MiB managed heap limit and a Windows Job Object `JOB_OBJECT_LIMIT_PROCESS_MEMORY` limit of 96 MiB. `SetInformationJobObject` and `AssignProcessToJobObject` both succeeded. The 128,663,552-byte file exceeded the 100,663,296-byte OS process committed-memory limit. The process exited successfully after reopen, validating every streamed row, a vectorized threshold count and three seeks. Peak working set was 40,398,848 bytes and cache residency peaked at 65,536 bytes. Reopen, column scan, row scan and seek took 16, 1,028, 1,636 and 13 milliseconds, respectively. The process was attached to the job object immediately after launch, before the measured reopen and reads. Physical RAM and system file-cache qualification remain open.
 
+## Recovery
+
+A commit writes and flushes its pages, then its slot, and then the other slot, which records the new version as confirmed. `AppendAsync` returns only after the last flush. This is one more flush than in earlier versions. It lets an open tell an interrupted write from damage:
+
+| State of the file | Result |
+| --- | --- |
+| A process or computer stopped at any write of a commit | The last confirmed commit opens. If all writes of the new commit are complete except the confirmation, the new commit opens. The open first confirms it, so a later failure cannot take back rows that the caller has seen. |
+| The newest slot is damaged, or its write was lost, after `AppendAsync` returned | `InvalidDataException`. The older commit is not used, because acknowledged rows would disappear. |
+| The older slot is damaged | The newest commit opens with all rows. The next commit writes the slot again. |
+| The newest slot is damaged, but the pages prove an unconfirmed commit | The new commit opens. The open writes the slot again before the next commit can overwrite the older slot. |
+| The file is empty or shorter than its newest commit | `InvalidDataException`. A new store is written under a temporary name and gets its name only when it is complete, so an existing empty file is never a new store. |
+| A slot or a data page belongs to another store | `InvalidDataException`, when the file opens or when the page is read. Each store has a random identity in its slots and pages. |
+
+An open that reports a failure does not change the file. An open removes `<store>.<guid>.tmp` files of terminated processes.
+
+Files of earlier versions open, and earlier versions can read and extend new files. An earlier version writes neither confirmations nor identities, so these limits apply to its commits: a damaged newest slot is accepted only if the pages prove the whole commit, and is reported otherwise, also when the cause was an interrupted write. A page that an earlier version wrote cannot be recognized as a page of another store. The next commit of the current version protects the file again.
+
+A file of an earlier version whose first commit was interrupted or cancelled opens as an empty store. Its second slot is still empty. If damage replaces the first sector of an acknowledged first commit with zeros, the file looks the same and also opens empty. Later commits are not affected.
+
+`PagedRecoveryTests` opens two files that commit `b298ca09` wrote, in `tests/ReactiveDB.Paged.Tests/Fixtures`:
+
+| File | Content | SHA-256 |
+| --- | --- | --- |
+| `earlier-commits.dbrx` | Two commits of three rows | `cd1a57b99bfe3f4064d45e572132ca8424aa64e10a64215adcd648eac68c6227` |
+| `earlier-cancelled.dbrx` | A first commit of 1,022 rows that was cancelled | `ccac6d6fbb9560404cdf78f8980d73d8a8f83ab657f33272a3256eb3f55dc2e4` |
+
 ## Layout and limits
 
-- The profile uses little-endian 16 KiB pages. Two checksummed `DBRXCOL1` slots store generation, column count, row count, data boundary and last key. Each commit flushes the staged pages before publishing an alternating slot and flushing again. A torn slot can fall back to the previous valid generation. Reopen after any publication failure. This experimental profile still needs independent power-loss and directory durability verification.
+- The profile uses little-endian 16 KiB pages. Two checksummed `DBRXCOL1` slots store generation, column count, row count, data boundary and last key. See [recovery](#recovery) for the order of writes. Reopen after any publication failure. This experimental profile still needs independent power-loss and directory durability verification.
 - Each immutable data page contains a header with its position, row count and key bounds, contiguous column vectors and a SHA-256 corruption check. The ordered pages form a clustered primary index. Lookup binary-searches pages then the selected key vector. The file has no separate in-memory key directory. Opening a file does not validate every data page. Corrupt data is rejected on access.
 - Set `cacheBytes` to at least 16,384. The shared least-recently-used cache retains whole data pages up to that budget. The budget excludes live reader references, metadata, staging a page, SQL execution, and caller-owned results. It is not a process memory cap. Inspect `ResidentBytes`, `Hits` and `Misses`.
-- Manifest bounds, schema width and possible row capacity are checked before accepting a generation. Data-page checksums and key ordering are checked before exposing values. A checksum-valid newest manifest whose committed pages have been truncated fails reopen. Finish readers before disposal; disposal releases cached references and resets resident-byte accounting. Generation, row and page counters reject overflow.
+- Manifest bounds, schema width and possible row capacity are checked before accepting a generation. Data-page checksums and key ordering are checked before exposing values. A file that is shorter than its newest manifest states fails reopen. Finish readers before disposal; disposal releases cached references and resets resident-byte accounting. Generation, row and page counters reject overflow.
 - The initial profile is append-only with 1–64 non-null Int64 columns on little-endian systems. Each commit starts a new page. Batch small writes to limit unused space. There is no automatic conversion, secondary index, update, delete, replicated transaction or general out-of-core SQL guarantee. Stream qualifying data to a separate file and check it before retiring an older store.

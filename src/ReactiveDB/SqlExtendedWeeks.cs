@@ -49,13 +49,15 @@ internal static class SqlExtendedWeeks
     /// <param name="week">One-based week.</param>
     /// <param name="weekday">Sunday-based weekday.</param>
     /// <returns>Unix epoch days, allowing the final week to cross the year boundary.</returns>
+    /// <exception cref="FormatException">The year has only 52 weeks.</exception>
     private static long Iso(long year, int week, int weekday)
     {
         const int fourth = 4;
         var anchor = SqlGregorian.Days(year, 1, fourth);
         var monday = checked(anchor - SqlIsoCalendar.MondayIndex(anchor));
         var offset = ((week - 1) * WeekLength) + ((weekday + WeekLength - 1) % WeekLength);
-        return checked(monday + offset);
+        var day = checked(monday + offset);
+        return SqlIsoCalendar.IsoWeek(day).Year == year ? day : throw new FormatException("The ISO year does not have this week.");
     }
 
     /// <summary>Anchors calendar week one on the first requested weekday of January.</summary>

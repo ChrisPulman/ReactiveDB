@@ -33,7 +33,7 @@ internal sealed partial class SqlVectorizedPlan
         int number => new(null, -1, -1, SqlVectorizedKind.Int32, 0, number),
         long number => new(null, -1, -1, SqlVectorizedKind.Int64, 0, number),
         double number => new(null, -1, -1, SqlVectorizedKind.Double, number),
-        decimal number => new(null, -1, -1, null, (double)number, Fixed: SqlFixedCalculation.Literal(number)),
+        decimal number => new(null, -1, -1, null, SqlRealNumber.FromDecimal(number), Fixed: SqlFixedCalculation.Literal(number)),
         _ => new(null, -1, -1, null, SqlWideMath.ToDouble(value)),
     };
 

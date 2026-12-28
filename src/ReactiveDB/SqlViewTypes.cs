@@ -71,7 +71,7 @@ internal static class SqlViewTypes
         try
         {
             var reader = new SqlExpression<T>(input, mapping).Bind();
-            return SqlCastReader<T>.TypeOf(reader.Target) is { } type ? SqlOrigin.Resolve(type) : null;
+            return SqlStaticType.Of(reader) is { } type ? SqlOrigin.Resolve(type) : null;
         }
         catch (Exception error) when (error is FormatException or ArgumentException)
         {

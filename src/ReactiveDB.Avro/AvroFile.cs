@@ -59,7 +59,7 @@ public static partial class AvroFile
             ["float"] = static (source, token) => BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(Fixed(source, sizeof(float), token))),
             ["double"] = static (source, token) => BitConverter.Int64BitsToDouble(BinaryPrimitives.ReadInt64LittleEndian(Fixed(source, sizeof(double), token))),
             ["bytes"] = Bytes,
-            ["string"] = static (source, token) => Utf8.GetString(Bytes(source, token)),
+            ["string"] = static (source, token) => ReadText(Bytes(source, token)),
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
     /// <summary>Streams records from an Avro object container.</summary>
@@ -191,7 +191,7 @@ public static partial class AvroFile
             var input = block ?? source;
             for (long index = 0; index < count; index++)
             {
-                var key = Utf8.GetString(await ReadBytesAsync(input, scratch, token).ConfigureAwait(false));
+                var key = ReadText(await ReadBytesAsync(input, scratch, token).ConfigureAwait(false));
                 if (!result.TryAdd(key, await ReadBytesAsync(input, scratch, token).ConfigureAwait(false)))
                 {
                     throw new InvalidDataException("Duplicate Avro metadata key.");
@@ -580,7 +580,7 @@ public static partial class AvroFile
     /// <exception cref="InvalidDataException">The codec is unsupported.</exception>
     private static AvroCodec Codec(Dictionary<string, byte[]> metadata)
     {
-        var codec = metadata.TryGetValue("avro.codec", out var bytes) ? Utf8.GetString(bytes) : "null";
+        var codec = metadata.TryGetValue("avro.codec", out var bytes) ? ReadText(bytes) : "null";
         return codec switch
         {
             "null" => AvroCodec.None,
@@ -610,12 +610,21 @@ public static partial class AvroFile
     /// <param name="bytes">Encoded JSON schema.</param>
     /// <param name="logical">Whether to bind logical types.</param>
     /// <returns>The validated schema.</returns>
-    /// <exception cref="InvalidDataException">The root type is unsupported.</exception>
+    /// <exception cref="InvalidDataException">The root type is unsupported or the schema is not valid Unicode.</exception>
     private static Node ParseSchema(byte[] bytes, bool logical)
     {
         CheckSize(bytes.Length);
         using var schema = JsonDocument.Parse(bytes, new JsonDocumentOptions { MaxDepth = MaximumDepth });
-        var root = new Binder(logical).Bind(schema.RootElement, string.Empty);
+        Node root;
+        try
+        {
+            root = new Binder(logical).Bind(schema.RootElement, string.Empty);
+        }
+        catch (InvalidOperationException error)
+        {
+            throw new InvalidDataException("The Avro schema contains text that is not valid Unicode.", error);
+        }
+
         return root.Kind == "record" ? root : throw new InvalidDataException("The root Avro schema must be a record.");
     }
 }

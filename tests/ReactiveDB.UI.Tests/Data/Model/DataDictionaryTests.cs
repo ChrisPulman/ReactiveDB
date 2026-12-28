@@ -64,8 +64,7 @@ public sealed class DataDictionaryTests
                 var item = new CatalogItem(CatalogKind.Table, Path.GetFileNameWithoutExtension(file), name);
                 var shown = FormProbe.Open(view, ModelFeature.Dictionary, item);
                 await FormProbe.SetAsync(view, nameof(File), folder.File(file));
-                Interface.Click(view.Shell.Dialogs, "Write description");
-                await shown;
+                await Interface.SubmitAsync(view.Shell.Dialogs, shown, "Write description");
                 await Assert.That(File.Exists(folder.File(file))).IsTrue();
             }
 

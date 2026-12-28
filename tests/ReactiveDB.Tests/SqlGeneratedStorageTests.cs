@@ -85,7 +85,7 @@ public sealed class SqlGeneratedStorageTests
     public async Task RejectsStoredGeneratedCellAsync()
     {
         using var malformed = JsonDocument.Parse("[\"items\",\"id INTEGER PRIMARY KEY, derived INTEGER GENERATED ALWAYS AS (id * 2)\",1,[[\"1\",\"2\"]]]");
-        await Assert.That(() => SqlTableStorage.Read(malformed.RootElement, default)).Throws<InvalidDataException>();
+        await Assert.That(() => SqlTableStorage.Read(malformed.RootElement, false, default)).Throws<InvalidDataException>();
     }
 
     /// <summary>Removal uses the feature journal version, then checkpoints return to the ordinary version.</summary>

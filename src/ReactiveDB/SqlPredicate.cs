@@ -130,7 +130,7 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
             scalar.Advance();
             var inner = Disjunction();
             Require(")");
-            return Take("IS") ? Identity(row => inner(row)) : inner;
+            return inner;
         }
 
         return CompareOperand(scalar.Operand(embedded));

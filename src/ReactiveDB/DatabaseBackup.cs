@@ -87,6 +87,7 @@ public static class DatabaseBackup
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <param name="keyProvider">Host key source, or null for plaintext.</param>
     /// <returns>Completion of staging and durable publication.</returns>
+    /// <exception cref="IOException">The destination or its journal exists, or the output fails.</exception>
     internal static async ValueTask WriteAsync(
         DatabaseSnapshot snapshot,
         string path,
@@ -100,7 +101,12 @@ public static class DatabaseBackup
         ArgumentNullException.ThrowIfNull(schema);
         cancellationToken.ThrowIfCancellationRequested();
         var destination = Path.GetFullPath(Path.HasExtension(path) ? path : path + DatabaseFile.FileExtension);
-        var temporary = $"{destination}.{Guid.NewGuid():N}.tmp";
+        if (Path.Exists($"{destination}.wal"))
+        {
+            throw new IOException("The backup destination already has a journal, which would change or damage the backup.");
+        }
+
+        var temporary = $"{destination}.{Guid.NewGuid():N}{LeftoverFiles.Backup}";
         try
         {
             await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, BufferSize, FileOptions.Asynchronous | FileOptions.WriteThrough))

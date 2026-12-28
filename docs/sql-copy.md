@@ -18,6 +18,7 @@ long written = await database.ExecuteSqlAsync("COPY items TO 'items.csv'", Cance
 - Paths are SQL string literals, resolved relative to the root; absolute local paths are allowed if they stay inside it.
 - URLs, URI schemes such as `s3://` and network shares raise `NotSupportedException`. Glob characters are unsupported except for `*` and `?` in the final path component of `COPY FROM` inputs. `[` and `{` and wildcards in directory components remain unsupported.
 - A path outside the root, or one that passes through a symbolic link or junction below the root, raises `UnauthorizedAccessException`.
+- On Windows a path that names an alternate data stream, such as `data.csv:other`, raises `IOException`.
 - The root cannot be a file-system root. Error messages do not include the path.
 
 ## COPY
@@ -85,7 +86,7 @@ By default an existing directory fails. **Partitioned `OVERWRITE true` replaces 
 - With a column list, CSV fields map to those columns in order and other columns get their defaults. Without a column list, fields map to every column in declaration order.
 - CSV conversion failures identify the record and target column without printing the field value. A single input counts its header as record one.
 - JSON and Parquet fields map to target columns by name. A missing field is SQL null. Nested JSON is converted according to the declared target type. For a VARCHAR target, JSON object or array text remains text.
-- JSON input may be JSON Lines, concatenated objects or one array. Each record is limited to 16 MiB.
+- JSON input may be JSON Lines, concatenated objects or one array. Each record is limited to 16 MiB. `IMPORT DATABASE` accepts records of up to 1,000,000,000 bytes, so it can read every row that an export wrote.
 - CSV, JSON and Parquet rows are streamed across input files without concatenating them into a list. The CSV header option applies separately to each file. When more than one file is read, CSV conversion diagnostics count data rows across all files from one, excluding headers. Width errors count records within the current file. The insert writer buffers converted rows until all inputs succeed.
 - All input files form one atomic `INSERT` statement. A conversion, width or constraint error, or cancellation, inserts no rows from the statement, even inside a caller's transaction.
 
@@ -98,14 +99,14 @@ IMPORT DATABASE 'backup/2026-12-19';
 
 `EXPORT DATABASE` writes into a new directory, which must not exist:
 
-- `schema.sql`: schemas, sequences, tables (referenced tables first), unique and non-unique indexes, then views in dependency order.
-- One data file per table, named `<table>.<format>` with the [stored word](quoted-identifiers.md) of a quoted name, and `load.sql` with the matching `COPY` statements.
-- `manifest.json`, written last: format marker, version, data format, schema statements, table files and the last value of each used sequence.
+- `schema.sql`: schemas, sequences, tables (referenced tables first), unique and non-unique indexes, macros and views in dependency order, and full-text indexes.
+- One data file per table, named `<table>.<format>` with the [stored word](quoted-identifiers.md) of a quoted name. A name that a file cannot have on every platform, such as `aux`, a very long quoted name, or `manifest` with JSON, becomes `table-<number>.<format>`. There is also `load.sql` with the matching `COPY` statements. When foreign keys form a cycle between tables, `load.sql` ends with the `ALTER TABLE … ADD FOREIGN KEY` statements that close it.
+- `manifest.json`, written last: format marker, version, data format, schema statements, table files, the foreign keys to add after the rows, and the last value of each used sequence.
 
-The manifest version is 1. It is 2 when the export has named types, and 3 when it has schemas or quoted names. Import accepts all three.
+The manifest version is 1. It is 2 when the export has named types, 3 when it has schemas or quoted names, 4 when it has roles or grants, and 5 when it has macros, full-text indexes, a cycle of foreign keys, a view whose columns depend on the rows (a dynamic `PIVOT`), a `table-<number>` file, or JSON maps with composite keys. Import accepts all five. An export without such objects keeps the lower version, so older releases can read it.
 
-The files are written to a staging directory that is renamed into place only after every file succeeds. A failure leaves nothing behind. Host-registered typed tables cannot be exported and raise `NotSupportedException`. The default format is CSV.
+The files are written to a staging directory that is renamed into place only after every file succeeds. A failure leaves nothing behind, except parent directories that had to be created. Temporary objects are not exported, and they neither hide stored objects during an export or import nor change them. A view that no longer matches its sources raises a `NotSupportedException` that names the view, and so does a manifest that would be larger than 16 MiB. Replace or drop such a view first. Host-registered typed tables cannot be exported. They raise a `NotSupportedException` that names the table. The current schema of the session does not change what is exported or where it is imported. The default format is CSV.
 
-`IMPORT DATABASE` reads only `manifest.json`. It checks the marker, version, size (16 MiB at most), that every schema statement is a `CREATE SCHEMA`, `CREATE TYPE`, `CREATE TABLE`, `CREATE [UNIQUE] INDEX`, `CREATE VIEW` or `CREATE SEQUENCE`, that each data file is named `<table>.<format>` and exists, and that no path passes through a link. Only then does it create the schema, load each table and restore sequence positions, all in one transaction. A malformed manifest raises `InvalidDataException`, a missing file raises `FileNotFoundException`, and an existing object raises `InvalidOperationException`. In each case the catalog is unchanged.
+`IMPORT DATABASE` reads only `manifest.json`. It checks the marker, version, size (16 MiB at most), that every schema statement is a `CREATE SCHEMA`, `CREATE TYPE`, `CREATE TABLE`, `CREATE [UNIQUE] INDEX`, `CREATE VIEW` or `CREATE SEQUENCE` (in version 5 also `CREATE MACRO` or `PRAGMA create_fts_index`), that each table is listed exactly once, that its data file has the name described above and exists, and that no path passes through a link. Only then does it create the schema, load each table, add the remaining foreign keys, which checks the loaded rows, create the views whose columns depend on the rows, and restore sequence positions, all in one transaction. A malformed manifest raises `InvalidDataException`, a missing file raises `FileNotFoundException`, and an existing object raises `InvalidOperationException`. In each case the catalog is unchanged. Inside a transaction of the caller, a failed import undoes only its own changes. Versions 1 and 2 have no statements for schemas, so import creates the schemas that their table names use.
 
 Names are written without quotes, except [names that need them](quoted-identifiers.md). COPY also accepts quoted table, column and partition names, and writes the names without encoding in CSV headers, JSON fields and Parquet columns. A `.dbrx` file remains the native database format. An export is a portable logical copy, not a replacement for it.

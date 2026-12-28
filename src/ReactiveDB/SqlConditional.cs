@@ -22,7 +22,7 @@ internal static class SqlConditional<T>
             var type = target is SqlLiteralReader<T> { Value: string } ? SqlSetType.TextLiteral : SqlCastReader<T>.TypeOf(target);
             if (type is null)
             {
-                return SqlStructReader<T>.Choice(branches, select);
+                return SqlStaticType.Attach(SqlStructReader<T>.Choice(branches, select), SqlStaticType.Common(branches));
             }
 
             types[index] = type;

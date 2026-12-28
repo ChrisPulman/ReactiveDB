@@ -115,18 +115,17 @@ public sealed class NativeAdminTests
             var lists = await AdminPage.OpenAsync(view, session, AdminSections.Storage);
             await Assert.That(lists.Rows.Count).IsEqualTo(Tables);
             var filter = Interface.Find<TextBox>(lists.View, static box => box.PlaceholderText == "Filter");
-            _ = filter.Focus();
-            Interface.Type(view, "not");
+            Interface.Enter(filter, "not");
             await Assert.That(lists.Rows.Count).IsEqualTo(1);
             await Assert.That(lists.Rows[0].Text(AdminNames.Table)).IsEqualTo("notes");
             filter.Text = string.Empty;
-            _ = lists.Grid.Focus();
+            Interface.Focus(lists.Grid);
             Interface.Press(view, PhysicalKey.ArrowDown);
             await Interface.ClickWhenReadyAsync(lists.View, "Inspect storage");
             await Interface.UntilAsync(() => lists is { Current: NativeAdmin.SegmentsReport, IsLoading: false });
             await Assert.That(AdminPage.TextOf(lists.View)).Contains("main.notes");
             var choice = Interface.Find<ComboBox>(lists.View, static box => Avalonia.Automation.AutomationProperties.GetName(box) == AdminNames.Table);
-            _ = choice.Focus();
+            Interface.Focus(choice);
             Interface.Press(view, PhysicalKey.ArrowUp);
             await Interface.UntilAsync(() => AdminPage.TextOf(lists.View).Contains("main.items", StringComparison.Ordinal) && !lists.IsLoading);
             await Assert.That(lists.Rows).IsNotEmpty().Because(AdminPage.TextOf(lists.View));
@@ -152,12 +151,12 @@ public sealed class NativeAdminTests
 
             await Assert.That(setting).IsLessThan(lists.Rows.Count);
             lists.Grid.Select(setting, 0);
-            _ = lists.Grid.Focus();
+            Interface.Focus(lists.Grid);
             Interface.Press(view, PhysicalKey.Enter);
             await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
             Interface.Press(view, PhysicalKey.A, RawInputModifiers.Control);
             Interface.Type(view, "500");
-            Interface.Press(view, PhysicalKey.Enter);
+            await Interface.SubmitAsync(view.Shell.Dialogs);
             await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen && !lists.IsLoading);
             await Assert.That(lists.Rows[setting].Text(AdminNames.Value)).IsEqualTo("500");
             await Interface.ClickWhenReadyAsync(lists.View, "Reset");
@@ -179,7 +178,7 @@ public sealed class NativeAdminTests
             var lists = await AdminPage.OpenAsync(view, session, AdminSections.Versions, NativeVersions.VersionsReport);
             var present = session.Snapshot.Version;
             await Assert.That(lists.Rows[0].Whole(AdminNames.Version)).IsEqualTo(present);
-            _ = lists.Grid.Focus();
+            Interface.Focus(lists.Grid);
             Interface.Press(view, PhysicalKey.ArrowDown);
             Interface.Press(view, PhysicalKey.ArrowDown);
             var earlier = lists.Rows[Earlier].Whole(AdminNames.Version);
@@ -189,7 +188,7 @@ public sealed class NativeAdminTests
 
             lists.Select(NativeVersions.VersionsReport);
             await Interface.UntilAsync(() => !lists.IsLoading);
-            _ = lists.Grid.Focus();
+            Interface.Focus(lists.Grid);
             Interface.Press(view, PhysicalKey.ArrowDown);
             Interface.Press(view, PhysicalKey.ArrowDown);
             Interface.Press(view, PhysicalKey.Enter);
@@ -491,8 +490,7 @@ public sealed class NativeAdminTests
             await Assert.That(Path.GetFileName(suggested)).StartsWith(session.Name);
             Interface.Press(view, PhysicalKey.A, RawInputModifiers.Control);
             Interface.Type(view, Path.ChangeExtension(path, null));
-            Interface.Press(view, PhysicalKey.Enter);
-            await done;
+            await Interface.SubmitAsync(view.Shell.Dialogs, done);
             await Assert.That(shell.Work.Latest.Value.Text).IsEqualTo($"Saved to {path}");
             await Interface.UntilAsync(() => shell.Sources.Items.Count > 1);
             var saved = (NativeSession)shell.Sources.Items[1];

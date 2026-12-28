@@ -65,8 +65,7 @@ public sealed class CombineTests
         var loading = view.Shell.Commands.RunAsync(view.Shell.Commands.Find("load-combined")!, new(view.Shell, hub, table));
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         await Assert.That(HasText(view, "orders has 2 rows and needs about")).IsTrue();
-        Interface.Click(view.Shell.Dialogs, "Load into memory");
-        await loading;
+        await Interface.SubmitAsync(view.Shell.Dialogs, loading, "Load into memory");
         await Assert.That(view.Shell.Work.Latest.Value.Text).IsEqualTo("Loaded 2 rows of orders into memory.");
         await Interface.UntilAsync(() => HasText(view, "Loaded into memory."));
         await view.Shell.Commands.RunAsync(view.Shell.Commands.Find("unload-combined")!, new(view.Shell, hub, table));
@@ -113,7 +112,7 @@ public sealed class CombineTests
         var list = Interface.Find<ListBox>(view, static list => AutomationProperties.GetName(list) == "Combined tables");
         await Assert.That(list.SelectedIndex).IsEqualTo(0);
         list.SelectedItem = hub.Find(Orders);
-        _ = list.ContainerFromIndex(list.SelectedIndex)!.Focus();
+        Interface.Focus(list.ContainerFromIndex(list.SelectedIndex)!);
         _ = await SessionReader.TextAsync(relational, $"CREATE TABLE {Notes}(id INTEGER)");
         HubChoice buyers = new(file, hub.Find(Buyers)!.Origin.Item, Buyers);
         HubChoice orders = new(relational, hub.Find(Orders)!.Origin.Item, Orders);
@@ -154,8 +153,7 @@ public sealed class CombineTests
         Interface.Press(view, PhysicalKey.Enter);
         await Interface.UntilAsync(() => HasText(view, "'select' is a word of SQL"));
         Rename(view, "people");
-        Interface.Press(view, PhysicalKey.Enter);
-        await changing;
+        await Interface.SubmitAsync(view.Shell.Dialogs, changing);
         await Assert.That(await SessionReader.TextAsync(hub, "SELECT count(*) FROM people")).IsEqualTo("3");
     });
 
@@ -171,8 +169,7 @@ public sealed class CombineTests
         var changing = view.Shell.Commands.RunAsync(view.Shell.Commands.Find(Change)!, new(view.Shell, hub));
         await Interface.UntilAsync(() => HasText(view, "as orders, not found in the source"));
         await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
-        Interface.Press(view, PhysicalKey.Enter);
-        await changing;
+        await Interface.SubmitAsync(view.Shell.Dialogs, changing);
         await Assert.That(hub.Tables.Count).IsEqualTo(1 + 1);
     });
 
@@ -189,8 +186,7 @@ public sealed class CombineTests
         var changing = view.Shell.Commands.RunAsync(view.Shell.Commands.Find(Change)!, new(view.Shell, hub));
         await SelectAsync(view, Notes);
         Interface.Press(view, PhysicalKey.Space);
-        Interface.Press(view, PhysicalKey.Enter);
-        await changing;
+        await Interface.SubmitAsync(view.Shell.Dialogs, changing);
         await Assert.That(await SessionReader.TextAsync(hub, $"SELECT count(*) FROM {Notes}")).IsEqualTo("0");
         await Assert.That(hub.Tables[0].Origin.Item.Name).IsEqualTo(Notes);
         await Assert.That(await SessionReader.TextAsync(hub, $"SELECT count(*) FROM {hub.Tables[0].Name}")).IsEqualTo("1");
@@ -209,7 +205,7 @@ public sealed class CombineTests
         var combine = Interface.Find<CombineView>(view.Shell.Dialogs);
         await Interface.UntilAsync(() => combine.Shown.Count == all);
         var list = Interface.Find<ListBox>(combine);
-        _ = Box(view, "Find a table").Focus();
+        Interface.Focus(Box(view, "Find a table"));
         Interface.Press(view, PhysicalKey.Tab);
         await Assert.That(list.IsKeyboardFocusWithin).IsTrue();
         await Assert.That(list.SelectedItem).IsNull();
@@ -238,8 +234,7 @@ public sealed class CombineTests
         combine.AddTables(source, [], string.Empty);
         Interface.Type(view, "ple");
         await Assert.That(Box(view, NameInput).Text).IsEqualTo("people");
-        Interface.Press(view, PhysicalKey.Enter);
-        await changing;
+        await Interface.SubmitAsync(view.Shell.Dialogs, changing);
         await Assert.That(await SessionReader.TextAsync(hub, "SELECT count(*) FROM people")).IsEqualTo("3");
     });
 
@@ -307,8 +302,7 @@ public sealed class CombineTests
         Interface.Press(view, PhysicalKey.Space);
         Rename(view, Buyers);
         await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
-        Interface.Press(view, PhysicalKey.Enter);
-        await combining;
+        await Interface.SubmitAsync(view.Shell.Dialogs, combining);
         return (HubSession)view.Shell.Sources.Items[^1];
     }
 
@@ -321,9 +315,7 @@ public sealed class CombineTests
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         var combine = Interface.Find<CombineView>(view.Shell.Dialogs);
         var search = Box(view, "Find a table");
-        _ = search.Focus();
-        search.SelectAll();
-        Interface.Type(view, name);
+        Interface.Enter(search, name);
         await Interface.UntilAsync(() => combine.Shown is [_, { Item: not null }]);
         Interface.Press(view, PhysicalKey.Tab);
         Interface.Press(view, PhysicalKey.ArrowDown);
@@ -336,9 +328,7 @@ public sealed class CombineTests
     private static void Rename(MainView view, string name)
     {
         var box = Box(view, NameInput);
-        _ = box.Focus();
-        box.SelectAll();
-        Interface.Type(view, name);
+        Interface.Enter(box, name);
     }
 
     /// <summary>Finds a named input of a dialog.</summary>

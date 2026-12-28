@@ -61,7 +61,7 @@ public sealed class SqlVariantFunctionTests
             "SELECT array_to_string(variant_type(v,['$.items','$.name']),','), array_to_string(variant_extract_string(v,['$.name','$.items[0]']),','), "
             + "array_to_string(variant_array_length(v,['$.items','$.name']),','), array_to_string(variant_exists(v,['$.name','$.missing']),',') FROM (SELECT "
             + "CAST(struct_pack(items := ['a','b'], name := 'value') AS VARIANT) AS v) t",
-            [["ARRAY,VARCHAR", "value,a", "2,0", "True,False"]]);
+            [["ARRAY,VARCHAR", "value,a", "2,0", "true,false"]]);
 
     /// <summary>Rejects invalid argument counts and zero-based direct extraction.</summary>
     /// <param name="sql">Malformed SQL statement.</param>

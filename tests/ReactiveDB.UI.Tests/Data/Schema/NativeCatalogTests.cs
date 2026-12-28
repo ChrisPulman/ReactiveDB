@@ -239,12 +239,13 @@ public sealed class NativeCatalogTests
         await Assert.That(async () => await session.Catalog.RoutineAsync(new(CatalogKind.Routine, "missing", App), CancellationToken.None)).Throws<InvalidOperationException>();
     }
 
-    /// <summary>Temporary objects appear only when they exist, and broken views explain themselves.</summary>
+    /// <summary>Temporary objects of the database's direct session appear in its catalog, and broken views explain themselves.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     public async Task ListsTemporaryAndBrokenEntries()
     {
-        await using var session = await OpenAsync("CREATE TABLE gone (x INTEGER); CREATE VIEW broken AS SELECT x FROM gone; CREATE TEMP TABLE scratch (id INTEGER);");
+        await using var session = await OpenAsync("CREATE TABLE gone (x INTEGER); CREATE VIEW broken AS SELECT x FROM gone;");
+        _ = await session.Store.Executor.ExecuteSqlAsync("CREATE TEMP TABLE scratch (id INTEGER)", CancellationToken.None);
         _ = await session.Store.WriteAsync(
             static (transaction, _) =>
             {

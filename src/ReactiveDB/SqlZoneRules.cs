@@ -32,6 +32,10 @@ internal sealed class SqlZoneRules
     /// <summary>Gets the full rules only when a query needs a zone lookup.</summary>
     private static readonly Lazy<Catalog> Table = new(Load);
 
+    /// <summary>Counts lookups on this thread whose result another IANA release can change.</summary>
+    [ThreadStatic]
+    private static int _lookups;
+
     /// <summary>Transition instants in UTC seconds, ascending.</summary>
     private readonly long[] _times;
 
@@ -86,6 +90,9 @@ internal sealed class SqlZoneRules
     /// <summary>Gets the IANA release compiled into the library, such as <c>2025b</c>.</summary>
     internal static string Version { get; } = ReadVersion();
 
+    /// <summary>Gets the lookups of this thread. A synchronous evaluation that changes the value depends on the embedded release.</summary>
+    internal static int Lookups => _lookups;
+
     /// <summary>Lists canonical zones and links in ordinal name order.</summary>
     /// <param name="utc">Captured statement instant in epoch nanoseconds.</param>
     /// <returns>Names, abbreviations, UTC offsets and daylight flags.</returns>
@@ -102,7 +109,7 @@ internal sealed class SqlZoneRules
     /// <param name="name">IANA identifier, matched without regard to case.</param>
     /// <returns>Zone rules, or null for an unknown name.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static SqlZoneRules? Find(string name) => Table.Value.Zones.GetValueOrDefault(name)?.Rules;
+    internal static SqlZoneRules? Find(string name) => Track(Table.Value.Zones.GetValueOrDefault(name)?.Rules);
 
     /// <summary>Finds the canonical spelling of a zone or link.</summary>
     /// <param name="name">IANA identifier, matched without regard to case.</param>
@@ -114,8 +121,9 @@ internal sealed class SqlZoneRules
     /// <summary>Looks up an input field without allocating a zone name.</summary>
     /// <param name="name">Timezone identifier.</param>
     /// <returns>Rules or null for an unknown zone.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static SqlZoneRules? FindToken(ReadOnlySpan<char> name) =>
-        Table.Value.Zones.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out var entry) ? entry.Rules : null;
+        Track(Table.Value.Zones.GetAlternateLookup<ReadOnlySpan<char>>().TryGetValue(name, out var entry) ? entry.Rules : null);
 
     /// <summary>Finds the offset in effect at an instant.</summary>
     /// <param name="utc">Epoch nanoseconds.</param>
@@ -138,6 +146,20 @@ internal sealed class SqlZoneRules
         var later = UtcOffset(local - after) == after;
         gap = !later && UtcOffset(local - before) != before;
         return later ? after : before;
+    }
+
+    /// <summary>Counts a result that depends on the release. A zone without transitions, such as UTC, has a fixed offset.</summary>
+    /// <param name="rules">Found rules, or null for an unknown name, which another release can define.</param>
+    /// <returns>The same rules.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static SqlZoneRules? Track(SqlZoneRules? rules)
+    {
+        if (rules?._times.Length != 0)
+        {
+            _lookups++;
+        }
+
+        return rules;
     }
 
     /// <summary>Reads only the manifest header for storage and release queries.</summary>

@@ -142,7 +142,7 @@ internal static class SqlListAggregate
         var element = args.Count == 0 ? null : SqlCollectionDeclaration.Element(args[0]);
         if (element is null)
         {
-            return SqlDeclaredReader<T>.Bind(read, ScalarResult(operation, null));
+            return Type(ScalarResult(operation, null));
         }
 
         var declaration = ReductionDeclaration(operation, element, named && args.Count == Pair + 1);
@@ -151,7 +151,39 @@ internal static class SqlListAggregate
             return NumericReader(args[0], operation == "AVG", declaration);
         }
 
-        return SqlDeclaredReader<T>.Bind(read, declaration);
+        return Type(declaration);
+
+        Func<T, object?> Type(string? result) =>
+            result is null ? SqlStaticType.Attach(read, StaticResult(args, operation, named)) : SqlDeclaredReader<T>.Bind(read, result);
+    }
+
+    /// <summary>Finds result types that only projections use.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="args">Function operands.</param>
+    /// <param name="operation">Normalized reduction.</param>
+    /// <param name="named">Whether the reduction is an operand.</param>
+    /// <returns>Result declaration or null.</returns>
+    private static string? StaticResult<T>(List<Func<T, object?>> args, string operation, bool named) =>
+        args.Count == 0 || SqlStaticType.Element(SqlStaticType.Of(args[0])) is not { } element
+            ? null
+            : ReductionDeclaration(operation, element, named && args.Count == Pair + 1)
+                ?? SqlReductionType.Measured(operation, element, Fractions(args, operation, named ? Pair : 1));
+
+    /// <summary>Finds constant quantile fractions, which decide the digits of the result.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="args">Function operands.</param>
+    /// <param name="operation">Normalized reduction.</param>
+    /// <param name="offset">Position of the fractions.</param>
+    /// <returns>Quantile, or null for another reduction or fractions that vary.</returns>
+    private static SqlQuantile? Fractions<T>(List<Func<T, object?>> args, string operation, int offset)
+    {
+        var target = SqlQuantile.Supports(operation) && args.Count == offset + 1 ? args[offset].Target : null;
+        return target switch
+        {
+            SqlLiteralReader<T> literal => new(operation, literal.Value),
+            SqlDeclaredReader<T> { Constant: { } fractions } => new(operation, fractions),
+            _ => null,
+        };
     }
 
     /// <summary>Retains scalar sum semantics and binds the storage declaration without allocating group state.</summary>

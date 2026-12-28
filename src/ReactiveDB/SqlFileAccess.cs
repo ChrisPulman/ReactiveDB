@@ -63,6 +63,23 @@ internal sealed class SqlFileAccess
         return colon > 1 && char.IsAsciiLetter(path[0]) && !path.AsSpan(0, colon).ContainsAnyExcept(SchemeCharacters);
     }
 
+    /// <summary>Opens a validated input. A program that has the file open for writing, such as a spreadsheet, does not prevent reading.</summary>
+    /// <param name="path">Validated absolute path.</param>
+    /// <returns>Read-only sequential stream.</returns>
+    /// <exception cref="IOException">The input cannot be opened. The message does not contain the path.</exception>
+    internal static FileStream Open(string path)
+    {
+        const int bufferSize = 4096;
+        try
+        {
+            return new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            throw Private(error);
+        }
+    }
+
     /// <summary>Resolves a SQL path literal to a local path under the root.</summary>
     /// <param name="literal">Path text with SQL quote escapes removed.</param>
     /// <returns>Canonical full path.</returns>
@@ -87,12 +104,19 @@ internal sealed class SqlFileAccess
     /// <param name="literal">Local filename.</param>
     /// <returns>Validated absolute path.</returns>
     /// <exception cref="UnauthorizedAccessException">The path escapes the root or traverses a link.</exception>
+    /// <exception cref="IOException">The path names an alternate data stream on Windows.</exception>
     internal string ResolveLocal(string literal)
     {
         var full = Path.GetFullPath(literal, Root);
         if (!full.StartsWith(Prefix, StringComparison.Ordinal))
         {
             throw new UnauthorizedAccessException("The path is outside the file transfer root.");
+        }
+
+        // On Windows a colon after the root names an alternate data stream of a file.
+        if (OperatingSystem.IsWindows() && full.IndexOf(':', Prefix.Length) >= 0)
+        {
+            throw new IOException("The path names an alternate data stream.");
         }
 
         RejectLinks(full);
@@ -122,12 +146,24 @@ internal sealed class SqlFileAccess
         return [.. inputs];
     }
 
+    /// <summary>Replaces a file system error with the same kind of error whose message does not contain the path.</summary>
+    /// <param name="error">Original error.</param>
+    /// <returns>Error for the statement.</returns>
+    private static Exception Private(Exception error) => error switch
+    {
+        FileNotFoundException => new FileNotFoundException("The input file does not exist."),
+        DirectoryNotFoundException => new DirectoryNotFoundException("The input directory does not exist."),
+        UnauthorizedAccessException => new UnauthorizedAccessException("The input is a directory or access to it is denied."),
+        _ => new IOException("The input file cannot be opened.", error.HResult),
+    };
+
     /// <summary>Appends matching files in deterministic order after checking the directory.</summary>
     /// <param name="literal">Leaf pattern inside the grant.</param>
     /// <param name="inputs">Inputs in SQL order.</param>
     /// <param name="token">Transfer cancellation.</param>
     /// <exception cref="NotSupportedException">A directory contains wildcards.</exception>
     /// <exception cref="FileNotFoundException">No file matches the requested pattern.</exception>
+    /// <exception cref="DirectoryNotFoundException">The directory does not exist.</exception>
     private void Expand(string literal, List<string> inputs, CancellationToken token)
     {
         var leaf = Path.GetFileName(literal);
@@ -140,16 +176,21 @@ internal sealed class SqlFileAccess
         var directory = Path.GetFullPath(string.IsNullOrEmpty(parent) ? "." : parent, Root);
         if (!directory.Equals(Root, StringComparison.Ordinal))
         {
-            directory = Resolve(directory);
+            directory = ResolveLocal(directory);
         }
 
         var start = inputs.Count;
+        if (!Directory.Exists(directory))
+        {
+            throw new DirectoryNotFoundException("The input directory does not exist.");
+        }
+
         foreach (var candidate in Directory.EnumerateFiles(directory))
         {
             token.ThrowIfCancellationRequested();
             if (FileSystemName.MatchesSimpleExpression(leaf, Path.GetFileName(candidate), ignoreCase: false))
             {
-                inputs.Add(Resolve(candidate));
+                inputs.Add(ResolveLocal(candidate));
             }
         }
 

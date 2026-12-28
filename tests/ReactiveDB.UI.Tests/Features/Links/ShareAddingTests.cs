@@ -83,7 +83,7 @@ public sealed class ShareAddingTests
         var window = new LinkWindow(view);
         await window.ShareAsync(await window.AddShopAsync());
         window.Go(ShareView.ClientsTab);
-        _ = Interface.Find<TabStripItem>(view, static item => item.Content is clients).Focus();
+        Interface.Focus(Interface.Find<TabStripItem>(view, static item => item.Content is clients));
         Interface.Press(view, PhysicalKey.Tab);
         await Assert.That(FocusFinder.Current(view) is Button { Content: "Invite someone…" }).IsTrue();
         Interface.Press(view, PhysicalKey.Tab, RawInputModifiers.Shift);

@@ -354,9 +354,15 @@ internal static partial class ParquetPages
     /// <param name="present">Value count.</param>
     /// <param name="dictionary">Dictionary values.</param>
     /// <returns>Physical values.</returns>
-    /// <exception cref="FormatException">Invalid dictionary index.</exception>
+    /// <exception cref="FormatException">Invalid dictionary index or index width.</exception>
     private static object[] DecodeDictionary(byte[] values, int present, object[] dictionary)
     {
+        const int maximumWidth = 32;
+        if (values[0] > maximumWidth)
+        {
+            throw new FormatException("Invalid dictionary index width.");
+        }
+
         var indices = ParquetRle.Decode(values[1..], values[0], present);
         var decoded = new object[present];
         for (var i = 0; i < present; i++)

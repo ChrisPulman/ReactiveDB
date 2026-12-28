@@ -60,7 +60,7 @@ internal static class SqlSignaturesTemporal
         registry.Scalar("last_day", Date, Value);
         registry.Scalar("days_in_month", "INTEGER", Value);
         registry.Scalar("julian", "DOUBLE", Value);
-        registry.Scalar("millennium century decade year quarter month day hour minute second millisecond microsecond", Any, Value);
+        registry.Scalar("era millennium century decade year quarter month day hour minute second millisecond microsecond", Any, Value);
         registry.Scalar("week w weeks weekofyear isoyear yearweek dow dayofweek weekday isodow doy dayofyear", Any, Value);
         registry.Scalar("date_part datepart", Any, "part:ANY", Value);
         registry.Scalar("date_trunc datetrunc", Any, "part:VARCHAR", Value);

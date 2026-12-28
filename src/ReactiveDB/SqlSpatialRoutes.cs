@@ -87,7 +87,7 @@ internal static class SqlSpatialRoutes
             throw new FormatException("Expected a numeric fraction.");
         }
 
-        var number = Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture);
+        var number = SqlWideMath.ToDouble(value);
         return double.IsFinite(number) && number is >= 0 and <= 1
             ? number
             : throw new FormatException("Expected a finite fraction between zero and one.");

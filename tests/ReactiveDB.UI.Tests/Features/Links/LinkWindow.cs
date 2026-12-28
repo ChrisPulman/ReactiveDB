@@ -72,8 +72,7 @@ internal sealed class LinkWindow(MainView view)
 
         // Another test program can take the suggested port before the click. The dialog would then stay open.
         Enter("Port", $"{LinkAddresses.FreePort(0)}");
-        Interface.Click(Shell.Dialogs, "Share");
-        await shared;
+        await Interface.SubmitAsync(Shell.Dialogs, shared, "Share");
 
         // The section grows when its state arrives, which would move a button away from a click.
         await UntilTextAsync("Invite a person or program under Clients.");
@@ -87,12 +86,13 @@ internal sealed class LinkWindow(MainView view)
         Go(ShareView.ClientsTab);
         Interface.Click(view, "Invite someone…");
         await UntilShownAsync("Create invitation");
-        Interface.Type(view, Person);
+        Enter("Name of the person or program", Person);
         Enter("Save as", path);
         var password = Box("Password of the file").Text!;
-        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.SubmitAsync(Shell.Dialogs);
         await UntilShownAsync("Copy password");
         Interface.Press(view, PhysicalKey.Escape);
+        await Interface.UntilAsync(() => !Shell.Dialogs.IsOpen);
         return password;
     }
 
@@ -106,8 +106,7 @@ internal sealed class LinkWindow(MainView view)
         await UntilShownAsync("Connect");
         Enter("Invitation file", path);
         Enter("Password of the file", password);
-        Interface.Press(view, PhysicalKey.Enter);
-        await connecting;
+        await Interface.SubmitAsync(Shell.Dialogs, connecting);
         return (LinkSession)Shell.Sources.Items[^1];
     }
 
@@ -157,12 +156,8 @@ internal sealed class LinkWindow(MainView view)
     /// <summary>Replaces the text of a field with keys.</summary>
     /// <param name="label">Label.</param>
     /// <param name="text">Text.</param>
-    internal void Enter(string label, string text)
-    {
-        _ = Box(label).Focus();
-        Interface.Press(view, PhysicalKey.A, RawInputModifiers.Control);
-        Interface.Type(view, text);
-    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Enter(string label, string text) => Interface.Enter(Box(label), text);
 
     /// <summary>Finds a field of the dialog.</summary>
     /// <param name="label">Label.</param>

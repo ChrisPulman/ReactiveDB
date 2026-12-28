@@ -23,6 +23,12 @@ internal sealed class SqlTransferOptions
     /// <summary>Default decoded text byte budget per input file.</summary>
     internal const long DefaultDecodedBytes = 1024L * 1024 * 1024;
 
+    /// <summary>Maximum bytes of one JSON record that COPY reads.</summary>
+    private const int DefaultRecordBytes = 16 * 1024 * 1024;
+
+    /// <summary>Maximum bytes of one JSON record in an export, below the longest text that the runtime can hold.</summary>
+    private const int MaxImportRecordBytes = 1_000_000_000;
+
     /// <summary>Options accepted by COPY FROM including stream transport controls.</summary>
     private const string InputOptions = $"{CopyFrom} COMPRESSION MAX_DECODED_BYTES";
 
@@ -62,6 +68,9 @@ internal sealed class SqlTransferOptions
     /// <summary>Gets the maximum decoded CSV or JSON input bytes.</summary>
     internal long MaxDecodedBytes { get; private init; } = DefaultDecodedBytes;
 
+    /// <summary>Gets the maximum bytes of one JSON record.</summary>
+    internal int MaxJsonRecordBytes { get; private init; } = DefaultRecordBytes;
+
     /// <summary>Gets the data format.</summary>
     internal SqlTransferFormat Format { get; private init; }
 
@@ -99,6 +108,11 @@ internal sealed class SqlTransferOptions
     /// <param name="format">Data format.</param>
     /// <returns>Default options.</returns>
     internal static SqlTransferOptions For(SqlTransferFormat format) => new() { Format = format };
+
+    /// <summary>Creates the options for the data files of an export, which can hold every value that a table can.</summary>
+    /// <param name="format">Data format.</param>
+    /// <returns>Import options.</returns>
+    internal static SqlTransferOptions ForImport(SqlTransferFormat format) => new() { Format = format, MaxJsonRecordBytes = MaxImportRecordBytes };
 
     /// <summary>Parses and validates an option list before any data is read or written.</summary>
     /// <param name="text">Text between the option parentheses.</param>

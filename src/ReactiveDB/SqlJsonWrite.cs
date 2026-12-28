@@ -171,8 +171,8 @@ internal static class SqlJsonWrite
     /// <returns>Value to write.</returns>
     private static object? Plain(object? value) => value switch
     {
-        TimeWithOffset clock => clock.ToString(),
         Variant variant => variant.Value,
+        SqlUnion.Value union => new Dictionary<string, object?> { [union.Label] = union.Member },
         _ => value,
     };
 
@@ -234,17 +234,30 @@ internal static class SqlJsonWrite
                 break;
             }
 
-            case ExactDecimal:
-            case IConvertible when Type.GetTypeCode(value.GetType()) is >= TypeCode.SByte and <= TypeCode.Decimal:
-            {
-                writer.WriteRawValue(SqlMath.Text(value)!);
-                break;
-            }
-
             default:
             {
-                throw new FormatException("Unsupported JSON value type.");
+                WriteScalar(writer, value);
+                break;
             }
+        }
+    }
+
+    /// <summary>Writes a finite number as a JSON number and any other scalar as the text of a cast to VARCHAR.</summary>
+    /// <param name="writer">JSON output.</param>
+    /// <param name="value">SQL scalar.</param>
+    /// <exception cref="FormatException">An application object has no SQL type.</exception>
+    private static void WriteScalar(Utf8JsonWriter writer, object value)
+    {
+        var text = SqlMath.Text(value)!;
+        if (SqlComparison.IsNumber(value) && (value is not (float or double) || double.IsFinite(SqlWideMath.ToDouble(value))))
+        {
+            writer.WriteRawValue(text);
+        }
+        else
+        {
+            // Only SQL types have a text form.
+            _ = SqlTypeInspection.Infer(value);
+            writer.WriteStringValue(text);
         }
     }
 
@@ -262,12 +275,8 @@ internal static class SqlJsonWrite
             var key = entry.Key;
             var name = key switch
             {
-                Int128 integerKey => integerKey.ToString(CultureInfo.InvariantCulture),
-                ExactDecimal exactKey => exactKey.ToString(),
-                string textKey => textKey,
-                bool booleanKey => booleanKey ? "true" : "false",
                 IConvertible scalar when Type.GetTypeCode(key.GetType()) is >= TypeCode.SByte and <= TypeCode.Decimal => scalar.ToString(CultureInfo.InvariantCulture),
-                _ => throw new FormatException("Unsupported JSON map key type."),
+                _ => SqlMath.Text(key)!,
             };
 
             if (names is not null && !names.Add(name))

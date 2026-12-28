@@ -119,10 +119,12 @@ internal sealed record SqlStatementLimits
     internal async ValueTask<List<T>> CollectAsync<T>(IAsyncEnumerable<T> source, CancellationToken token)
     {
         var rows = new List<T>();
+        var departure = new AsyncWork.Departure(AsyncWork.ScanBatch);
         await using var cursor = source.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
+            await departure.Visit(token);
             CheckBuffer(rows.Count + 1L);
             rows.Add(cursor.Current);
         }

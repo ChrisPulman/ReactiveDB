@@ -54,7 +54,8 @@ public static partial class CsvQueryExtensions
         var masked = Mask(sql);
         var auto = AutoSource.Match(masked);
         var binding = CsvReaderBinding.Parse(sql, auto.Success ? auto : Source.Match(masked));
-        var prefix = await CsvAutoReplayReader.Sample(reader, token).ConfigureAwait(false);
+        var sample = await CsvAutoReplayReader.Sample(reader, token).ConfigureAwait(false);
+        var prefix = sample.Text;
         var options = DetectDialect(prefix, out _, binding);
         var schema = binding.Columns;
         var header = binding.Header;
@@ -62,7 +63,7 @@ public static partial class CsvQueryExtensions
         {
             const int sampleLimit = 65_536;
             var complete = prefix.Length == sampleLimit ? CompleteSample(prefix, options) : prefix;
-            using var sampleReader = new StringReader(complete);
+            using var sampleReader = new CsvAutoReplayReader((complete, sample.Error), TextReader.Null);
             var records = await Csv.ReadAsync(sampleReader, options, token).ToArrayAsync(token).ConfigureAwait(false);
             header ??= HasInferredHeader(records, binding.NullPadding);
             schema ??= InferSchema(records, header.Value, binding.NullPadding);
@@ -74,7 +75,7 @@ public static partial class CsvQueryExtensions
             columns.Add(name, row => row[name]);
         }
 
-        using var replay = new CsvAutoReplayReader(prefix, reader);
+        using var replay = new CsvAutoReplayReader(sample, reader);
         await foreach (var row in ConvertRecords().QuerySql(binding.Sql, columns, token).ConfigureAwait(false))
         {
             yield return row;

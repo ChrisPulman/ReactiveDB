@@ -73,7 +73,7 @@ public sealed class SqlGenerationBindingTests
     {
         await Assert.That(static () => SqlGeneration.Bind(Columns("a INTEGER GENERATED ALWAYS AS (b)", "b INTEGER GENERATED ALWAYS AS (a)"))).Throws<FormatException>();
         await Assert.That(static () => SqlGeneration.Bind(Columns("a INTEGER GENERATED ALWAYS AS (missing)"))).Throws<ArgumentException>();
-        await Assert.That(static () => SqlGeneration.Bind(Columns(Input, "b GENERATED ALWAYS AS (~a)"))).Throws<FormatException>();
+        await Assert.That(static () => SqlGeneration.Bind(Columns(Input, "b GENERATED ALWAYS AS (row(a, 1))"))).Throws<FormatException>();
     }
 
     /// <summary>Ensures unsupported modes and invalid declarations fail before publication.</summary>

@@ -188,7 +188,7 @@ internal record struct SqlInferredType
         }
         else if (!Types.TryGetValue(type, out scalar!))
         {
-            throw new FormatException("Unsupported stored result type.");
+            throw new FormatException("Unsupported stored result type; use CAST to give the column a type.");
         }
 
         return scalar;

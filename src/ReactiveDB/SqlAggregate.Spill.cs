@@ -60,7 +60,7 @@ internal sealed partial class SqlAggregate<T>
         using var execution = new GroupSpillExecution(this, resources, compare, token);
         execution.ReserveWorkspace();
         await execution.PartitionAsync(source, filter).ConfigureAwait(false);
-        execution.Reduce();
+        await execution.Reduce().ConfigureAwait(false);
         return await execution.PublishAsync(sink).ConfigureAwait(false);
     }
 
@@ -202,7 +202,8 @@ internal sealed partial class SqlAggregate<T>
         }
 
         /// <summary>Finishes each partition, replaying deferred keys when a hash stream is skewed.</summary>
-        internal void Reduce()
+        /// <returns>Completion of all resident group reductions.</returns>
+        internal async ValueTask Reduce()
         {
             for (var partition = 0; partition < _partitions.Length; partition++)
             {
@@ -215,7 +216,7 @@ internal sealed partial class SqlAggregate<T>
                     + (SqlSortEntryCodec.EstimateCharge(_maximumSizes[partition]) * (aggregate._items.Count + 1));
                 while (pending is not null)
                 {
-                    pending = ReducePass(pending, charge);
+                    pending = await ReducePass(pending, charge).ConfigureAwait(false);
                 }
             }
         }
@@ -293,7 +294,7 @@ internal sealed partial class SqlAggregate<T>
         /// <param name="input">Current partition or deferred pass.</param>
         /// <param name="charge">Memory reservation per resident group.</param>
         /// <returns>Deferred keys, or null when all keys were completed.</returns>
-        private SqlPackedSpill? ReducePass(SqlPackedSpill input, long charge)
+        private async ValueTask<SqlPackedSpill?> ReducePass(SqlPackedSpill input, long charge)
         {
             _groups.Clear();
             _deferred = null;
@@ -309,7 +310,7 @@ internal sealed partial class SqlAggregate<T>
                     }
                 }
 
-                FinishPass();
+                await FinishPass().ConfigureAwait(false);
                 return _deferred;
             }
             finally
@@ -374,7 +375,8 @@ internal sealed partial class SqlAggregate<T>
         }
 
         /// <summary>Applies HAVING and stores completed outputs without retaining a result list.</summary>
-        private void FinishPass()
+        /// <returns>Completion of dependent operands and publication.</returns>
+        private async ValueTask FinishPass()
         {
             var values = new object?[aggregate._keys.Count + aggregate._items.Count + 1];
             values[^1] = 0;
@@ -382,12 +384,12 @@ internal sealed partial class SqlAggregate<T>
             {
                 token.ThrowIfCancellationRequested();
                 key.CopyTo(values, 0);
-                aggregate.Complete(
+                await aggregate.Complete(
                     values,
                     group.States,
                     [],
                     row => AppendOutput(row, group.Position),
-                    token);
+                    token).ConfigureAwait(false);
             }
         }
 

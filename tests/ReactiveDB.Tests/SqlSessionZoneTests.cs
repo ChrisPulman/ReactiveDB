@@ -52,11 +52,11 @@ public sealed class SqlSessionZoneTests
         (NewYork, "epoch(strptime('2024-07-01 12.000000005', ['%Y-%m-%d %H.%n %z', '%Y-%m-%d %H.%n']))::BIGINT", "1719849600"),
         (NewYork, "strptime('2024-07-01 12.000000005 +00', '%Y-%m-%d %H.%n %z')", "2024-07-01 08:00:00.000000005-04:00"),
         (NewYork, "date_trunc('hour', strptime('2024-07-01 12.000000005 +00', '%Y-%m-%d %H.%n %z'))", "2024-07-01 08:00:00-04:00"),
-        (NewYork, "concat('at ', TIMESTAMPTZ '2024-07-01 12:00:00+00')", "at 07/01/2024 08:00:00 -04:00"),
-        ("UTC", "concat('at ', TIMESTAMPTZ '2024-07-01 12:00:00+00')", "at 07/01/2024 12:00:00 +00:00"),
+        (NewYork, "concat('at ', TIMESTAMPTZ '2024-07-01 12:00:00+00')", "at 2024-07-01 08:00:00-04:00"),
+        ("UTC", "concat('at ', TIMESTAMPTZ '2024-07-01 12:00:00+00')", "at 2024-07-01 12:00:00+00:00"),
         (NewYork, "concat('at ', TIMESTAMPTZ '10000-01-01 02:00:00+00')", "at 9999-12-31 21:00:00-05:00"),
         (NewYork, "concat('', TIMESTAMPTZ '0001-01-01 00:00:00+00')", "0001-12-31 19:03:58-04:56:02 BC"),
-        (NewYork, "len(concat('', now()))", "19"),
+        (NewYork, "concat('', now()) = CAST(now() AS VARCHAR)", "true"),
         (NewYork, "concat('', NULL)", string.Empty),
     ];
 

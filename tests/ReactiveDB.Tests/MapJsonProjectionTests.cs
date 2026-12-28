@@ -18,6 +18,7 @@ public sealed class MapJsonProjectionTests
     [Arguments("to_json(map(['b','a'],[2,1]))", "{\"b\":2,\"a\":1}")]
     [Arguments("to_json(map([2,1],[NULL,3]))", "{\"2\":null,\"1\":3}")]
     [Arguments("to_json(map([true,false],[1,2]))", "{\"true\":1,\"false\":2}")]
+    [Arguments("to_json(map([[1]],[2]))", "{\"[1]\":2}")]
     [Arguments("json_array(map(['a'],[[1,2]]))", "[{\"a\":[1,2]}]")]
     public async Task Project(string expression, string expected)
     {
@@ -25,12 +26,11 @@ public sealed class MapJsonProjectionTests
         await Assert.That(row["result"]).IsEqualTo(expected);
     }
 
-    /// <summary>Rejects property collisions and unsupported keys.</summary>
+    /// <summary>Rejects property collisions.</summary>
     /// <param name="expression">SQL expression.</param>
     /// <returns>Completion.</returns>
     [Test]
     [Arguments("to_json(map([1,'1'],[1,2]))")]
-    [Arguments("to_json(map([[1]],[2]))")]
     public async Task Reject(string expression) =>
         await Assert.That(async () => await new Database().Current.QuerySql($"SELECT {expression} AS result", CancellationToken.None).SingleAsync()).Throws<FormatException>();
 }

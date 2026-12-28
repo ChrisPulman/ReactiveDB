@@ -201,8 +201,7 @@ public sealed class WindowTests
         var saved = view.Shell.Commands.RunAsync("save-query");
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         Interface.Find<TextBox>(view.Shell.Dialogs, static box => box.IsFocused).Text = name;
-        Interface.Click(view.Shell.Dialogs, "Save query");
-        await saved;
+        await Interface.SubmitAsync(view.Shell.Dialogs, saved, "Save query");
         Dispatcher.UIThread.RunJobs();
         var label = Interface.Find<TextBlock>(Interface.Find<PageTab>(view, static _ => true), static text => text.Text == name);
         await Assert.That(label.TextLayout.TextLines[0].HasCollapsed).IsFalse();
@@ -220,8 +219,7 @@ public sealed class WindowTests
         var size = Interface.Find<TextBox>(view.Shell.Dialogs, static box => Avalonia.Automation.AutomationProperties.GetName(box) == "Text size of editors");
         size.Text = "20";
         Interface.Click(Interface.Find<CheckBox>(view.Shell.Dialogs, static box => Avalonia.Automation.AutomationProperties.GetName(box)?.StartsWith("Ask before", StringComparison.Ordinal) is true));
-        Interface.Click(view.Shell.Dialogs, "Save");
-        await closed;
+        await Interface.SubmitAsync(view.Shell.Dialogs, closed, "Save");
         await Assert.That(application.Settings!.State.Value.ConfirmDestructive).IsFalse();
         await Assert.That(page.Query.Editor.TextSize).IsEqualTo(TextSize);
     });

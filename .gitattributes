@@ -1,9 +1,15 @@
 * text=auto eol=lf
 tests/ReactiveDB.Tests/Fixtures/LegacyR08/* binary
+tests/ReactiveDB.Tests/Fixtures/ZoneRelease/* binary
+tests/ReactiveDB.Paged.Tests/Fixtures/* binary
 tests/ReactiveDB.Tests/Fixtures/Delta/*.zip binary
 tests/ReactiveDB.Tests/Fixtures/IcebergV3/*.zip binary
 tests/ReactiveDB.Tests/Fixtures/ArrowIpc/*.arrow* binary
 tests/ReactiveDB.Tests/Fixtures/MalformedInput/checkpoint/* binary
 tests/ReactiveDB.Tests/Fixtures/MalformedInput/parquet/* binary
+tests/ReactiveDB.Tests/Fixtures/MalformedInput/avro/* binary
+tests/ReactiveDB.Tests/Fixtures/MalformedInput/csv/* binary
+tests/ReactiveDB.Tests/Fixtures/MalformedInput/json/* binary
+tests/ReactiveDB.Tests/Fixtures/MalformedInput/xlsx/* binary
 tests/ReactiveDB.Tests/Fixtures/ParquetMatrix/*.parquet binary
 src/ReactiveDB/Generated/* linguist-generated=true

@@ -235,7 +235,7 @@ public sealed class QueryStoreTests
         await Interface.UntilAsync(() => window.Shows("3 scripts"));
         var list = Interface.Find<ListBox>(window.Shell.Dialogs);
         Interface.Press(window.View, PhysicalKey.ArrowDown);
-        _ = list.ContainerFromIndex(1)!.Focus();
+        Interface.Focus(list.ContainerFromIndex(1)!);
         await Assert.That((list.SelectedItem as HistoryEntry)?.Sql).IsEqualTo(Changed);
 
         window.Page.Sql = later;

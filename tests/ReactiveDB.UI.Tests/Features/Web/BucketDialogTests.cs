@@ -61,8 +61,7 @@ public sealed class BucketDialogTests
             await Assert.That(AutomationProperties.GetName(Interface.Focused(view)!)).IsEqualTo("month=01/part.csv, 22 bytes, not checked");
             await Assert.That(FormKeys.Shows(view, "2 of 3 files checked, 44 bytes in total")).IsTrue();
             await Assert.That(WebWindow.Text(view, NewFolder)).IsEqualTo(Sales);
-            Interface.Press(view, PhysicalKey.Enter);
-            await running;
+            await Interface.SubmitAsync(view.Shell.Dialogs, running);
             var session = (FileSession)view.Shell.Sources.Items[^1];
             await Assert.That(await SessionReader.TextAsync(session, "SELECT count(*), count(DISTINCT month), sum(amount) FROM read_csv('**/*.csv', hive_partitioning = true)")).IsEqualTo("4|2|610");
         });
@@ -95,8 +94,7 @@ public sealed class BucketDialogTests
             Interface.Click(files, "Check all");
             await Assert.That(FormKeys.Shows(view, "10,000 of 10,000 files checked, 29.3 KiB in total")).IsTrue();
             Interface.Click(files, "Uncheck all");
-            _ = FileWindow.Input<TextBox>(files, "Find a file").Focus();
-            Interface.Type(view, Search);
+            Interface.Enter(FileWindow.Input<TextBox>(files, "Find a file"), Search);
             await Assert.That(files.Shown).All(static file => file.Name.Contains(Search, StringComparison.Ordinal));
             Interface.Click(files, "Check all");
             await Assert.That(FormKeys.Shows(view, "11 of 10,000 files checked")).IsTrue();

@@ -42,14 +42,15 @@ internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, obje
         string?[]? types = null;
         for (var i = 0; i < names.Length; i++)
         {
-            var target = mapping[names[i]].Target;
+            var reader = mapping[names[i]];
+            var target = reader.Target;
             if (target is ISqlStruct fields)
             {
                 structs ??= new ISqlStruct?[names.Length];
                 structs[i] = fields;
             }
 
-            var type = SqlProjectionReader<T>.ResultType(target) ?? TypeOf(target);
+            var type = SqlProjectionReader<T>.ResultType(target) ?? TypeOf(target) ?? SqlStaticType.Of(reader);
             if (type is null)
             {
                 continue;

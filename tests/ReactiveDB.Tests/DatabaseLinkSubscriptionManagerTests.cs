@@ -22,6 +22,20 @@ public sealed class DatabaseLinkSubscriptionManagerTests
     /// <summary>Version published after the initial snapshot.</summary>
     private const int UpdatedVersion = 2;
 
+    /// <summary>Producers and subscribers cannot mutate another watcher's snapshot.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RowsAreIsolated()
+    {
+        await Assert.That(static () => new DatabaseLinkUpdate(1, null!)).Throws<ArgumentNullException>();
+        var rows = "[]"u8.ToArray();
+        var update = new DatabaseLinkUpdate(1, rows);
+        rows[0] = 0;
+        var received = update.Rows.ToArray();
+        received[1] = 0;
+        await Assert.That(update.Rows.Span.SequenceEqual("[]"u8)).IsTrue();
+    }
+
     /// <summary>Joining watchers receive the current snapshot and share a single source.</summary>
     /// <returns>Verification completion.</returns>
     [Test]

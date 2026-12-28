@@ -7,13 +7,12 @@ namespace ReactiveDB;
 /// <summary>Sorts windows using visible outputs and hidden source values.</summary>
 /// <typeparam name="T">Source row.</typeparam>
 /// <param name="order">Ordering terms.</param>
-/// <param name="outputs">Visible labels.</param>
-/// <param name="columns">Source bindings.</param>
+/// <param name="bindings">Source and completed output bindings.</param>
 /// <param name="outer">Enclosing scope.</param>
-internal sealed class SqlWindowSort<T>(SqlOrder[] order, HashSet<string> outputs, Dictionary<string, Func<T, object?>> columns, SqlCorrelation? outer)
+internal sealed class SqlWindowSort<T>(SqlOrder[] order, Dictionary<string, Func<(T Source, Dictionary<string, object?> Result), object?>> bindings, SqlCorrelation? outer)
 {
     /// <summary>Prebound hidden source accessors.</summary>
-    private readonly Func<T, object?>?[] _readers = Bind(order, outputs, columns, outer);
+    private readonly Func<(T Source, Dictionary<string, object?> Result), object?>[] _readers = Bind(order, bindings, outer);
 
     /// <summary>Sorts results with stable source-position ties.</summary>
     /// <param name="source">Source rows.</param>
@@ -35,7 +34,7 @@ internal sealed class SqlWindowSort<T>(SqlOrder[] order, HashSet<string> outputs
             indices[i] = i;
             for (var j = 0; j < order.Length; j++)
             {
-                keys[j][i] = order[j].Validate(_readers[j] is { } read ? read(source[i]) : results[i][order[j].Name]);
+                keys[j][i] = order[j].Validate(_readers[j]((source[i], results[i])));
             }
         }
 
@@ -51,19 +50,18 @@ internal sealed class SqlWindowSort<T>(SqlOrder[] order, HashSet<string> outputs
 
     /// <summary>Binds hidden keys without replacing visible aliases.</summary>
     /// <param name="terms">Order.</param>
-    /// <param name="visible">Output labels.</param>
     /// <param name="scope">Source scope.</param>
     /// <param name="parent">Outer scope.</param>
     /// <returns>Input readers.</returns>
-    private static Func<T, object?>?[] Bind(SqlOrder[] terms, HashSet<string> visible, Dictionary<string, Func<T, object?>> scope, SqlCorrelation? parent)
+    private static Func<(T Source, Dictionary<string, object?> Result), object?>[] Bind(
+        SqlOrder[] terms,
+        Dictionary<string, Func<(T Source, Dictionary<string, object?> Result), object?>> scope,
+        SqlCorrelation? parent)
     {
-        var readers = new Func<T, object?>?[terms.Length];
+        var readers = new Func<(T Source, Dictionary<string, object?> Result), object?>[terms.Length];
         for (var i = 0; i < terms.Length; i++)
         {
-            if (!visible.Contains(terms[i].Name))
-            {
-                readers[i] = Read(terms[i].Name, scope, parent);
-            }
+            readers[i] = Read(terms[i].Name, scope, parent);
         }
 
         return readers;
@@ -75,11 +73,14 @@ internal sealed class SqlWindowSort<T>(SqlOrder[] order, HashSet<string> outputs
     /// <param name="parent">Enclosing scope.</param>
     /// <returns>Reader.</returns>
     /// <exception cref="FormatException">Unknown ordering key.</exception>
-    private static Func<T, object?> Read(string name, Dictionary<string, Func<T, object?>> scope, SqlCorrelation? parent)
+    private static Func<(T Source, Dictionary<string, object?> Result), object?> Read(
+        string name,
+        Dictionary<string, Func<(T Source, Dictionary<string, object?> Result), object?>> scope,
+        SqlCorrelation? parent)
     {
         try
         {
-            return new SqlExpression<T>(name, scope) { Outer = parent }.Bind();
+            return new SqlExpression<(T Source, Dictionary<string, object?> Result)>(name, scope) { Outer = parent }.Bind();
         }
         catch (ArgumentException exception)
         {

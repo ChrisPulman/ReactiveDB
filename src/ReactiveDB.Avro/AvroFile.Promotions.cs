@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Text;
-
 namespace ReactiveDB;
 
 /// <summary>Resolves compatible Avro primitive promotions.</summary>
@@ -47,19 +45,12 @@ public static partial class AvroFile
     private static object PromotedText(Stream source, bool asString, CancellationToken token)
     {
         var bytes = Bytes(source, token);
-        try
+        if (asString)
         {
-            if (asString)
-            {
-                return Utf8.GetString(bytes);
-            }
+            return ReadText(bytes);
+        }
 
-            _ = Utf8.GetCharCount(bytes);
-            return bytes;
-        }
-        catch (DecoderFallbackException error)
-        {
-            throw new InvalidDataException("Invalid Avro string encoding.", error);
-        }
+        CheckText(bytes);
+        return bytes;
     }
 }

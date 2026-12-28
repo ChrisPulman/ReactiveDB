@@ -14,14 +14,8 @@ internal static class SqlSortKey
     /// <summary>Value and qualifier pair width.</summary>
     private const int Pair = 2;
 
-    /// <summary>Decimal radix.</summary>
-    private const int Radix = 10;
-
     /// <summary>Decimal fractional precision.</summary>
     private const int DecimalPrecision = SqlExactDecimal.MaximumPrecision;
-
-    /// <summary>Common exact scale for SQL decimal normalization.</summary>
-    private static readonly BigInteger Scale = BigInteger.Pow(Radix, DecimalPrecision);
 
     /// <summary>Binds alternating values and explicit order qualifiers.</summary>
     /// <typeparam name="T">Row type.</typeparam>
@@ -167,16 +161,13 @@ internal static class SqlSortKey
                 return [Nonfinite(real)];
             }
 
-            if (SqlNumericKeys.Tiny(real))
+            var (digits, places) = SqlRealNumber.Parts(real);
+            if (places > DecimalPrecision)
             {
-                var (mantissa, exponent) = SqlFloatingTail.Components(Math.Abs(real));
-                var units = (mantissa * Scale) >> -exponent;
-                return Magnitude(real < 0 ? -units : units, real);
+                return Magnitude(SqlExactDecimal.Rescale(digits, places, DecimalPrecision, MidpointRounding.ToZero), real);
             }
 
-            integer = real <= (double)decimal.MinValue || real >= (double)decimal.MaxValue
-                ? new BigInteger(real) * Scale
-                : DecimalInteger(Convert.ToDecimal(value, CultureInfo.InvariantCulture));
+            integer = SqlExactDecimal.Rescale(digits, places, DecimalPrecision);
         }
         else
         {
@@ -189,11 +180,11 @@ internal static class SqlSortKey
 
     /// <summary>Frames scaled integers with sign and ordered byte length.</summary>
     /// <param name="integer">Exact scaled number.</param>
-    /// <param name="tiny">Original floating value below the decimal quantum, otherwise zero.</param>
+    /// <param name="tiny">Original floating value that needs more than 38 fractional digits, otherwise zero.</param>
     /// <returns>Self delimiting ordered scalar.</returns>
     private static byte[] Magnitude(BigInteger integer, double tiny = 0)
     {
-        const long quantum = 10_000_000_000;
+        const long quantum = 10_000_000_000_000_000;
         const byte zero = 2;
         const byte positive = 3;
         if (integer.IsZero && tiny == 0)
@@ -239,21 +230,5 @@ internal static class SqlSortKey
         }
 
         return value > 0 ? infinity : byte.MinValue;
-    }
-
-    /// <summary>Scales decimal digits exactly, preserving trailing-zero equivalence.</summary>
-    /// <param name="value">Decimal number.</param>
-    /// <returns>Integer at the shared scale.</returns>
-    private static BigInteger DecimalInteger(decimal value)
-    {
-        const int partCount = 4;
-        Span<int> parts = stackalloc int[partCount];
-        _ = decimal.GetBits(value, parts);
-        const int word = 32;
-        const int scaleShift = 16;
-        const int scaleMask = 255;
-        var integer = (BigInteger)(uint)parts[0] + ((BigInteger)(uint)parts[1] << word) + ((BigInteger)(uint)parts[2] << (word * Pair));
-        integer *= SqlExactDecimal.Power(DecimalPrecision - ((parts[3] >> scaleShift) & scaleMask));
-        return parts[3] < 0 ? -integer : integer;
     }
 }

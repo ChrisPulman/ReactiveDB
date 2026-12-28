@@ -62,7 +62,7 @@ public sealed class PagedDatabaseTests
         using var file = new TemporaryFile();
         await using (var stream = File.Open(file.Path, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
         {
-            var initial = await PageManifest.OpenAsync(stream, Columns, CancellationToken.None);
+            var initial = PageManifest.Create(stream, Columns);
             await using var database = new PagedDatabase(stream, initial, CacheBytes, static (manifest, target) =>
             {
                 manifest.Publish(target);
@@ -447,6 +447,7 @@ public sealed class PagedDatabaseTests
     /// <param name="length">Truncated file length.</param>
     /// <returns>Assertion completion.</returns>
     [Test]
+    [Arguments(0)]
     [Arguments(1)]
     [Arguments(FirstPageOffset)]
     public async Task InvalidFileIsRejected(long length)
@@ -459,10 +460,10 @@ public sealed class PagedDatabaseTests
         });
     }
 
-    /// <summary>A damaged newest commit falls back to the intact previous root.</summary>
+    /// <summary>A damaged newest commit is reported and never falls back to an older one.</summary>
     /// <returns>Assertion completion.</returns>
     [Test]
-    public async Task DamagedLatestManifestFallsBackToPreviousCommit()
+    public async Task DamagedLatestManifestIsRejected()
     {
         using var file = new TemporaryFile();
         await using (var database = await PagedDatabase.OpenAsync(file.Path, Columns, CacheBytes, CancellationToken.None))
@@ -474,11 +475,10 @@ public sealed class PagedDatabaseTests
         var bytes = await File.ReadAllBytesAsync(file.Path, CancellationToken.None);
         bytes[0] ^= byte.MaxValue;
         await File.WriteAllBytesAsync(file.Path, bytes, CancellationToken.None);
-        await using var reopened = await PagedDatabase.OpenAsync(file.Path, Columns, CacheBytes, CancellationToken.None);
-        await Assert.That(reopened.Current.Version).IsEqualTo(1L);
-        await Assert.That(reopened.Current.Count).IsEqualTo(1L);
-        await Assert.That(await reopened.Current.FindAsync(1, CancellationToken.None)).IsNull();
-        await Assert.That(await reopened.AppendAsync(Rows(1, 1), CancellationToken.None)).IsEqualTo(SecondVersion);
+        await Assert.ThrowsAsync<InvalidDataException>(async () =>
+        {
+            await using var rejected = await PagedDatabase.OpenAsync(file.Path, Columns, CacheBytes, CancellationToken.None);
+        });
     }
 
     /// <summary>A committed file truncated inside its data cannot be opened.</summary>
@@ -553,9 +553,10 @@ public sealed class PagedDatabaseTests
         const int digestOffset = ManifestSize - SHA256.HashSizeInBytes;
         _ = SHA256.HashData(bytes.AsSpan(0, digestOffset), bytes.AsSpan(digestOffset, SHA256.HashSizeInBytes));
         await File.WriteAllBytesAsync(file.Path, bytes, CancellationToken.None);
-        await using var reopened = await PagedDatabase.OpenAsync(file.Path, Columns, CacheBytes, CancellationToken.None);
-        await Assert.That(reopened.Current.Version).IsEqualTo(1L);
-        await Assert.That(reopened.Current.Count).IsEqualTo(1L);
+        await Assert.ThrowsAsync<InvalidDataException>(async () =>
+        {
+            await using var rejected = await PagedDatabase.OpenAsync(file.Path, Columns, CacheBytes, CancellationToken.None);
+        });
     }
 
     /// <summary>Extensionless paths use the normal database extension and readers can stop early.</summary>

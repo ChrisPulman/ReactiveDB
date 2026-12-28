@@ -49,7 +49,7 @@ public static class CompressedQueryExtensions
             [EnumeratorCancellation] CancellationToken cancellationToken)
         {
             await using var decoded = Decode(stream, compression, maxDecodedBytes, sql, cancellationToken);
-            using var reader = new StreamReader(decoded);
+            using var reader = new Utf8TextReader(decoded, true);
             await foreach (var row in reader.QueryCsvAutoAsync(sql, cancellationToken).ConfigureAwait(false))
             {
                 yield return row;

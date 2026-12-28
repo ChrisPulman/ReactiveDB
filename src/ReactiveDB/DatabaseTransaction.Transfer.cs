@@ -18,11 +18,23 @@ public sealed partial class DatabaseTransaction
     /// <summary>Transfer table capture.</summary>
     private const string TableGroup = "table";
 
+    /// <summary>Schema search path of an export or import, whose names never depend on the session.</summary>
+    private static readonly string[] MainPath = [SqlInformation.Schema];
+
+    /// <summary>Whether an export or import runs, which reads and creates persistent objects only.</summary>
+    private bool _transfer;
+
     /// <summary>Gets the host-granted file root, or null when SQL file access is disabled.</summary>
     internal SqlFileAccess? Files { get; init; }
 
     /// <summary>Gets the host grant for remote object transfers.</summary>
     internal ISqlRemoteFileAccess? RemoteFiles { get; init; }
+
+    /// <summary>Gets the search path that a connection selected before the transaction, or null for the one of the session.</summary>
+    internal string[]? SelectedPath { get; init; }
+
+    /// <summary>Gets the schemas that resolve an unqualified name.</summary>
+    private string[] SearchPath => _transfer ? MainPath : SelectedPath ?? Basis.SearchPath;
 
     /// <summary>Gets writable columns for logical data transfer.</summary>
     /// <param name="table">Table whose generated values are recomputed on import.</param>
@@ -151,14 +163,19 @@ public sealed partial class DatabaseTransaction
 
         var text = SqlTransfer.PathOf(groups);
         var path = files.Resolve(text);
-        if (groups["export"].Success)
-        {
-            return await ExportAsync(path, SqlTransferOptions.Parse(SqlQuotedNames.Restore(groups[OptionsGroup].Value), null, SqlTransferOptions.Export), token).ConfigureAwait(false);
-        }
-
         if (!groups[DirectionGroup].Success)
         {
-            return await ImportAsync(path, token).ConfigureAwait(false);
+            _transfer = true;
+            try
+            {
+                return groups["export"].Success
+                    ? await ExportAsync(path, SqlTransferOptions.Parse(SqlQuotedNames.Restore(groups[OptionsGroup].Value), null, SqlTransferOptions.Export), token).ConfigureAwait(false)
+                    : await ImportAsync(path, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                _transfer = false;
+            }
         }
 
         var options = SqlTransferOptions.Parse(SqlQuotedNames.Restore(groups[OptionsGroup].Value), text, SqlTransferOptions.CopyTo);
@@ -249,16 +266,24 @@ public sealed partial class DatabaseTransaction
             throw new IOException("The export directory already exists.");
         }
 
-        var plan = SqlExportPlan.Create(_originals.SetItems(_writes), Relations, Sequences, _definitions, definition => BindSql(definition, token).Names, options.Format);
+        var plan = await SqlExportPlan.CreateAsync(
+            this,
+            _originals.SetItems(_writes),
+            Sequences,
+            _definitions,
+            definition => QueryNamesAsync(definition, token),
+            ViewSources,
+            options.Format).ConfigureAwait(false);
         var staging = $"{directory}.{Guid.NewGuid():N}.tmp";
         _ = Directory.CreateDirectory(staging);
         Exception? failure = null;
         try
         {
             var total = 0L;
-            foreach (var table in plan.Tables)
+            for (var index = 0; index < plan.Tables.Count; index++)
             {
-                var file = Path.Combine(staging, table + SqlTransferOptions.Extension(options.Format));
+                var table = plan.Tables[index];
+                var file = Path.Combine(staging, plan.DataFile(index));
                 var source = (SqlTable)Resolve(table);
                 var selection = source.Layout.HasGenerated ? string.Join(", ", TransferColumns(source)) : "*";
                 total += await SqlTransferFiles.WriteAsync(Written(BindSql($"SELECT {selection} FROM {table}", token), token), file, options, token).ConfigureAwait(false);
@@ -279,7 +304,7 @@ public sealed partial class DatabaseTransaction
         }
     }
 
-    /// <summary>Validates an export directory completely, then recreates its schema, rows and sequence positions.</summary>
+    /// <summary>Validates an export directory completely, then recreates its objects or leaves the staged catalog as it was.</summary>
     /// <param name="directory">Validated export directory.</param>
     /// <param name="token">Import cancellation.</param>
     /// <returns>Rows imported.</returns>
@@ -287,35 +312,65 @@ public sealed partial class DatabaseTransaction
     /// <exception cref="InvalidDataException">The manifest is invalid.</exception>
     private async ValueTask<long> ImportAsync(string directory, CancellationToken token)
     {
-        var plan = SqlExportPlan.Read(Path.Combine(directory, SqlExportPlan.ManifestName));
+        var plan = SqlExportPlan.Read(Files!.ResolveLocal(Path.Combine(directory, SqlExportPlan.ManifestName)));
         ValidateSecurityImport(plan);
 
-        var extension = SqlTransferOptions.Extension(plan.Format);
         var files = new string[plan.Tables.Count];
         for (var index = 0; index < files.Length; index++)
         {
-            files[index] = Files!.Resolve(Path.Combine(directory, plan.Tables[index] + extension));
+            files[index] = Files.ResolveLocal(Path.Combine(directory, plan.DataFile(index)));
             if (!File.Exists(files[index]))
             {
                 throw new FileNotFoundException("An export data file is missing.");
             }
         }
 
+        // A host transaction can catch the error and commit, so it must not keep a part of the import.
+        var point = CaptureSavepoint();
+        try
+        {
+            return await ImportPlanAsync(plan, files, token).ConfigureAwait(false);
+        }
+        catch
+        {
+            RestoreSavepoint(point);
+            throw;
+        }
+    }
+
+    /// <summary>Recreates the schema, rows, sequence positions and authorization of a validated export.</summary>
+    /// <param name="plan">Validated manifest.</param>
+    /// <param name="files">Data file of each table.</param>
+    /// <param name="token">Import cancellation.</param>
+    /// <returns>Rows imported.</returns>
+    /// <exception cref="InvalidDataException">A sequence position is not valid.</exception>
+    private async ValueTask<long> ImportPlanAsync(SqlExportPlan plan, string[] files, CancellationToken token)
+    {
         foreach (var statement in plan.Schema)
         {
             _ = await ExecuteCoreAsync(statement, null, token).ConfigureAwait(false);
         }
 
         var total = 0L;
-        var options = SqlTransferOptions.For(plan.Format);
+        var options = SqlTransferOptions.ForImport(plan.Format);
         for (var index = 0; index < files.Length; index++)
         {
             total += await CopyFromAsync(plan.Tables[index], null, [files[index]], options, token).ConfigureAwait(false);
         }
 
+        foreach (var statement in plan.Constraints)
+        {
+            _ = await ExecuteCoreAsync(statement, null, token).ConfigureAwait(false);
+        }
+
         foreach (var (name, current) in plan.Sequences)
         {
-            _sequences = Sequences.SetItem(name, Sequences[name] with { Current = current });
+            if (!Sequences.TryGetValue(name, out var sequence) || current < sequence.Minimum || current > sequence.Maximum)
+            {
+                throw new InvalidDataException("The export manifest has a value outside the range of its sequence.");
+            }
+
+            _sequences = Sequences.SetItem(name, sequence with { Current = current });
         }
 
         if (!plan.Security.IsEmpty)
@@ -324,5 +379,25 @@ public sealed partial class DatabaseTransaction
         }
 
         return total;
+    }
+
+    /// <summary>Binds a stored view query and discovers its column names.</summary>
+    /// <param name="definition">View query.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Natural column names, and whether they depend on the rows.</returns>
+    private async ValueTask<(string[] Names, bool Dynamic)> QueryNamesAsync(string definition, CancellationToken token)
+    {
+        var result = BindSql(definition, token);
+        return result.Rows is SqlDeferred pending ? ((await pending.ResolveAsync(token).ConfigureAwait(false)).Names, true) : (result.Names, false);
+    }
+
+    /// <summary>Lists the relations that a stored view reads.</summary>
+    /// <param name="definition">Bound view query.</param>
+    /// <returns>Catalog keys.</returns>
+    private List<string> ViewSources(string definition)
+    {
+        var sources = new List<string>();
+        new SqlNameBinder(definition, NameScope(), null).Dependencies(true, sources.Add, null);
+        return sources;
     }
 }

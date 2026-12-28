@@ -167,6 +167,7 @@ public sealed class PagedSnapshot
     {
         var page = await _cache.ReadAsync(number, token).ConfigureAwait(false);
         _ = ColumnPage.Validate(page.Span, number, Columns);
+        Manifest.ValidateStore(page.Span, number);
         return page;
     }
 

@@ -84,6 +84,24 @@ internal sealed class SqlQuantile
     private SqlQuantile(object? parameter, int limit)
         : this(ReservoirName, parameter, false) => _limit = limit;
 
+    /// <summary>Gets a value indicating whether results lie between two observations.</summary>
+    internal bool Interpolates => _continuous;
+
+    /// <summary>Gets the decimal digits that the fractions add to an interpolated observation.</summary>
+    internal int Digits
+    {
+        get
+        {
+            var digits = (int)_fraction.Scale;
+            foreach (var fraction in _many ?? [])
+            {
+                digits = Math.Max(digits, fraction.Scale);
+            }
+
+            return digits;
+        }
+    }
+
     /// <summary>Binds optional unsigned fractions and a positive integer sample size.</summary>
     /// <typeparam name="T">Parameter source.</typeparam>
     /// <param name="count">Arguments after the input.</param>
@@ -144,6 +162,11 @@ internal sealed class SqlQuantile
         var read = new SqlExpression<int>(parts[1], [], predicate: true).Bind();
         return new(operation, read(0));
     }
+
+    /// <summary>Resolves a single result or a list with one result per fraction.</summary>
+    /// <param name="type">Declaration of one result.</param>
+    /// <returns>Result declaration.</returns>
+    internal string Declare(string type) => _many is null ? type : $"{type}[]";
 
     /// <summary>Tests whether a newly accepted value grows the sample.</summary>
     /// <param name="count">Number of accepted values including this one.</param>
@@ -218,13 +241,14 @@ internal sealed class SqlQuantile
     {
         return left switch
         {
+            _ when left is ExactDecimal || right is ExactDecimal => SqlDecimalMiddle.Between(left, right, weight),
             decimal number => (number * (1 - weight)) + (SqlWideMath.ToDecimal(right) * weight),
             DateOnly day => Timestamp(day.ToDateTime(TimeOnly.MinValue), ((DateOnly)right).ToDateTime(TimeOnly.MinValue), weight),
             DateTime stamp => Timestamp(stamp, (DateTime)right, weight),
             DateTimeOffset instant => new DateTimeOffset(Timestamp(instant.UtcDateTime, ((DateTimeOffset)right).UtcDateTime, weight)),
             TimeOnly time => time.Add(TimeSpan.FromTicks((long)((((TimeOnly)right).Ticks - time.Ticks) * weight))),
-            _ when SqlComparison.IsNumber(left) => (SqlWideMath.ToDouble(left) * (double)(1 - weight))
-                + (SqlWideMath.ToDouble(right) * (double)weight),
+            _ when SqlComparison.IsNumber(left) => (SqlWideMath.ToDouble(left) * SqlRealNumber.FromDecimal(1 - weight))
+                + (SqlWideMath.ToDouble(right) * SqlRealNumber.FromDecimal(weight)),
             _ => throw new FormatException("Continuous quantiles require numeric or temporal values."),
         };
 

@@ -39,7 +39,7 @@ internal sealed partial class SqlSession
     private SqlStatementLimits? _limits;
 
     /// <summary>Gets the current overrides, or null for defaults.</summary>
-    internal SqlStatementLimits? Limits => Volatile.Read(ref _limits);
+    internal SqlStatementLimits? Limits => Volatile.Read(ref Settings._limits);
 
     /// <summary>Publishes the extension types of this handle. Setting commands keep them.</summary>
     /// <param name="types">Registered and stored types.</param>

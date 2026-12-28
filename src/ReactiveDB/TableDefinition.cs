@@ -22,7 +22,7 @@ public sealed class TableDefinition<TKey, TRow>
         ArgumentNullException.ThrowIfNull(keySelector);
         Name = name;
         KeySelector = keySelector;
-        Columns = new OrderedDictionary<string, Func<TRow, object?>>(StringComparer.OrdinalIgnoreCase);
+        Columns = new(StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>Initializes a new instance of the <see cref="TableDefinition{TKey, TRow}"/> class with one additional column.</summary>
@@ -60,7 +60,7 @@ public sealed class TableDefinition<TKey, TRow>
     internal Func<TRow, TKey> KeySelector { get; }
 
     /// <summary>Gets the reflection-free SQL column accessors.</summary>
-    internal IReadOnlyDictionary<string, Func<TRow, object?>> Columns { get; }
+    internal OrderedDictionary<string, Func<TRow, object?>> Columns { get; }
 
     /// <summary>Gets the column names representing the typed key in SQL.</summary>
     internal ImmutableHashSet<string> KeyColumns { get; } = ImmutableHashSet.Create<string>(StringComparer.OrdinalIgnoreCase);

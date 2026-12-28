@@ -201,7 +201,7 @@ internal sealed class SqlPermissionContext(string principal, DatabaseSnapshot sn
         var schemas = definitions.Schemas.ToBuilder();
         foreach (var schema in definitions.Schemas)
         {
-            if (!Policy.Allows(principal, SqlSecurityObjectKind.Schema, schema, SqlPrivilege.Usage))
+            if (!Policy.Allows(principal, SqlSecurityObjectKind.Schema, SqlQuotedNames.Decode(schema), SqlPrivilege.Usage))
             {
                 _ = schemas.Remove(schema);
             }

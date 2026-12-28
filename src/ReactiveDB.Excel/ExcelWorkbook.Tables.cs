@@ -107,7 +107,7 @@ public static partial class ExcelWorkbook
                 continue;
             }
 
-            var rectangle = ExcelRectangle.Parse(table.Reference);
+            var rectangle = ExcelRectangle.Parse(table.Reference).Stored();
             var start = rectangle.Start with { Row = rectangle.Start.Row + table.HeaderRowCount };
             var end = rectangle.End with { Row = rectangle.End.Row - table.TotalsRowCount };
             return (entry, new(start, end));

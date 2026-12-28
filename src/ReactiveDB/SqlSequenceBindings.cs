@@ -106,7 +106,7 @@ internal sealed class SqlSequenceBindings
 
         foreach (var (key, read) in _calls)
         {
-            columns[key] = _ => read();
+            columns[key] = SqlStaticType.Attach<T>(_ => read(), "BIGINT");
         }
     }
 

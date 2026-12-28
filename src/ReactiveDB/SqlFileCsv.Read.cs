@@ -45,7 +45,7 @@ internal static partial class SqlFileCsv
 
         async ValueTask<SqlFileData> OpenAsync(bool discover, string?[]? known)
         {
-            var reader = new StreamReader(stream, Utf8, false, BufferSize, leaveOpen: true);
+            var reader = new Utf8TextReader(stream, false);
             if (!options.AutoDetect)
             {
                 return await new Scan(options, observer, path, rejects).OpenAsync(reader, discover, known, token).ConfigureAwait(false);
@@ -53,7 +53,7 @@ internal static partial class SqlFileCsv
 
             // The sample is replayed, so detection also works on a forward-only decoder.
             var sample = await CsvAutoReplayReader.Sample(reader, token).ConfigureAwait(false);
-            var detected = Detect(sample, options, token);
+            var detected = Detect(sample.Text, options, token);
             return await new Scan(detected, observer, path, rejects).OpenAsync(new CsvAutoReplayReader(sample, reader), discover, known, token).ConfigureAwait(false);
         }
     }

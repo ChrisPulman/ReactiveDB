@@ -72,7 +72,7 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     internal ImmutableDictionary<string, ITableState> Tables { get; }
 
     /// <summary>Gets the asynchronous notification for a later commit.</summary>
-    internal TaskCompletionSource Changed { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal TaskCompletionSource Changed { get; init; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Resolves the source table in this snapshot.</summary>
     /// <param name="sql">SQL SELECT statement.</param>
@@ -150,6 +150,11 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
         {
             sql = SqlComments.Prepare(sql, token);
             using var budget = new SqlStatementLimits.Scope(RandomState.Limits);
+            if (SqlSession.IsExecute(sql))
+            {
+                return budget.Capture(Session.Execute(sql, token).QueryCore((statement, cancellation) => QueryAttached(statement, route, cancellation), token));
+            }
+
             var rows = SqlPointProjection.BindQualified(route, sql, token) ?? QuerySqlCore(sql, token, route);
             return SqlPointProjection.WithDiagnostics(original, budget.Capture(SqlQueryScope.Apply(sql, rows, Extensions, token, route)));
         }

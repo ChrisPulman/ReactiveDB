@@ -55,24 +55,7 @@ internal static class SqlTableStorage
 
         writer.WriteNullValue();
         writer.WriteNumberValue(state.Version);
-        var before = ((SqlTable)previous!).Data.Current.Rows;
-        var removed = new List<SqlRecord>();
-        writer.WriteStartArray();
-        foreach (var pair in changes)
-        {
-            token.ThrowIfCancellationRequested();
-            if (state.Rows.TryGetValue(pair.Key, out var row))
-            {
-                WriteRow(writer, row, table.Layout, hidden);
-            }
-            else if (before.TryGetValue(pair.Key, out var old))
-            {
-                removed.Add(old);
-            }
-        }
-
-        writer.WriteEndArray();
-        WriteRows(writer, removed, table.Layout, hidden, token);
+        WriteChanges(writer, table, changes.Keys, (SqlTable)previous!, token);
         if (staged!.IndexesChanged)
         {
             WriteIndexes(writer, table);
@@ -81,11 +64,25 @@ internal static class SqlTableStorage
 
     /// <summary>Recreates a SQL table using only its stored schema.</summary>
     /// <param name="entry">Full table record.</param>
+    /// <param name="foreign">Whether the payload was written with another IANA release.</param>
     /// <param name="token">Recovery cancellation.</param>
     /// <returns>Recovered table.</returns>
-    internal static SqlTable Read(JsonElement entry, CancellationToken token)
+    internal static SqlTable Read(JsonElement entry, bool foreign, CancellationToken token)
     {
         var layout = new SqlLayout(RecoveryContent.Text(entry[1]));
+        if (foreign && layout.HasGenerated)
+        {
+            var deferred = new SqlDeferredRows(layout);
+            deferred.Load(entry[Rows], token);
+            var shell = Defer(entry, layout, deferred);
+            if (entry.GetArrayLength() > Deletes)
+            {
+                ReadIndexes(entry[Deletes], shell, token);
+            }
+
+            return shell;
+        }
+
         var rows = ImmutableDictionary.CreateBuilder<object, SqlRecord>();
         foreach (var item in entry[Rows].EnumerateArray())
         {
@@ -111,9 +108,60 @@ internal static class SqlTableStorage
     /// <summary>Replays deletions and upserts against a recovered table.</summary>
     /// <param name="entry">Journal delta.</param>
     /// <param name="previous">Prior committed state.</param>
+    /// <param name="foreign">Whether the payload was written with another IANA release.</param>
     /// <param name="token">Recovery cancellation.</param>
     /// <returns>Updated snapshot.</returns>
-    internal static SqlTable Apply(JsonElement entry, SqlTable previous, CancellationToken token)
+    internal static SqlTable Apply(JsonElement entry, SqlTable previous, bool foreign, CancellationToken token) =>
+        previous.Deferred is not null || (foreign && previous.Layout.HasGenerated)
+            ? ApplyDeferred(entry, previous, token)
+            : ApplyRows(entry, previous, token);
+
+    /// <summary>Attaches complete rows and builds the indexes that a deferred table declares.</summary>
+    /// <param name="name">Stored relation name.</param>
+    /// <param name="table">Deferred table with empty indexes.</param>
+    /// <param name="rows">Rows with the generated values of the embedded release.</param>
+    /// <param name="token">Recovery cancellation.</param>
+    /// <returns>Complete table.</returns>
+    internal static SqlTable Settle(string name, SqlTable table, ImmutableDictionary<object, SqlRecord> rows, CancellationToken token)
+    {
+        var result = new SqlTable(table.Layout, Attach(name, table.Data.Current.Version, rows), table.ObjectId) { PersistObjectId = table.PersistObjectId };
+        result.RecoverIndexes(table, ((IDictionary<object, SqlRecord>)rows).Keys, token);
+        return result;
+    }
+
+    /// <summary>Reads the converted ordinary cells of one persisted row.</summary>
+    /// <param name="item">One persisted row.</param>
+    /// <param name="layout">Bound declaration.</param>
+    /// <param name="identity">Hidden identity of a keyless row, or null.</param>
+    /// <returns>Cells in declaration order with empty generated cells.</returns>
+    internal static object?[] ReadCells(JsonElement item, SqlLayout layout, out long? identity)
+    {
+        var values = ReadValues(item, layout, out identity);
+        layout.Convert(values);
+        return values;
+    }
+
+    /// <summary>Encodes the ordinary cells of a row in their stored form, which is equal for equal cells.</summary>
+    /// <param name="values">Converted cells.</param>
+    /// <param name="layout">Bound declaration.</param>
+    /// <returns>Stored text.</returns>
+    internal static string Cells(object?[] values, SqlLayout layout)
+    {
+        var buffer = new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(buffer))
+        {
+            WriteRow(writer, new(layout, values), layout, false);
+        }
+
+        return System.Text.Encoding.UTF8.GetString(buffer.WrittenSpan);
+    }
+
+    /// <summary>Replays a delta and keeps the indexes current.</summary>
+    /// <param name="entry">Journal delta.</param>
+    /// <param name="previous">Prior committed state.</param>
+    /// <param name="token">Recovery cancellation.</param>
+    /// <returns>Updated snapshot.</returns>
+    private static SqlTable ApplyRows(JsonElement entry, SqlTable previous, CancellationToken token)
     {
         var rows = previous.Data.Current.Rows.ToBuilder();
         var rebuild = entry.GetArrayLength() > Deletes + 1;
@@ -148,6 +196,82 @@ internal static class SqlTableStorage
         }
 
         return result;
+    }
+
+    /// <summary>Replays a delta without computing generated values or indexes.</summary>
+    /// <param name="entry">Journal delta.</param>
+    /// <param name="previous">Prior committed state.</param>
+    /// <param name="token">Recovery cancellation.</param>
+    /// <returns>Deferred table with empty indexes.</returns>
+    private static SqlTable ApplyDeferred(JsonElement entry, SqlTable previous, CancellationToken token)
+    {
+        var deferred = previous.Deferred ?? SqlDeferredRows.From(previous, token);
+        deferred.Apply(SqlSchemaNames.Display(RecoveryContent.Text(entry[0])), entry[Deletes], entry[Rows], token);
+        var result = Defer(entry, previous.Layout, deferred);
+        result.ObjectId = previous.ObjectId;
+        result.PersistObjectId = previous.PersistObjectId;
+        if (entry.GetArrayLength() > Deletes + 1)
+        {
+            ReadIndexes(entry[Deletes + 1], result, token);
+        }
+        else
+        {
+            result.RecoverIndexes(previous, ((IDictionary<object, SqlRecord>)previous.Data.Current.Rows).Keys, token);
+        }
+
+        return result;
+    }
+
+    /// <summary>Creates a table that has no rows until recovery settles it.</summary>
+    /// <param name="entry">Table record.</param>
+    /// <param name="layout">SQL schema.</param>
+    /// <param name="rows">Rows without generated values.</param>
+    /// <returns>Deferred table.</returns>
+    private static SqlTable Defer(JsonElement entry, SqlLayout layout, SqlDeferredRows rows)
+    {
+        var name = RecoveryContent.Text(entry[0]);
+        var data = Attach(name, entry[Version].GetInt64(), ImmutableDictionary<object, SqlRecord>.Empty);
+        return new(layout, data, LegacyIdentity(name)) { PersistObjectId = false, Deferred = rows };
+    }
+
+    /// <summary>Writes the upserts and deletes of one delta.</summary>
+    /// <param name="writer">Enclosing table record.</param>
+    /// <param name="table">Committed candidate.</param>
+    /// <param name="keys">Touched identities.</param>
+    /// <param name="previous">Baseline for deleted keys.</param>
+    /// <param name="token">Serialization cancellation.</param>
+    private static void WriteChanges(Utf8JsonWriter writer, SqlTable table, ICollection<object> keys, SqlTable previous, CancellationToken token)
+    {
+        var hidden = table.Layout.KeyColumns.IsEmpty;
+        var rows = table.Data.Current.Rows;
+        var before = previous.Data.Current.Rows;
+
+        // With another IANA release, a computed key cannot show which row an upsert replaced. The deletes then list both rows.
+        var listed = table.Layout.Zoned && table.Layout.HasGeneratedKey;
+        var removed = new List<SqlRecord>();
+        writer.WriteStartArray();
+        foreach (var key in keys)
+        {
+            token.ThrowIfCancellationRequested();
+            if (rows.TryGetValue(key, out var row))
+            {
+                WriteRow(writer, row, table.Layout, hidden);
+                if (!listed)
+                {
+                    continue;
+                }
+
+                removed.Add(row);
+            }
+
+            if (before.TryGetValue(key, out var old))
+            {
+                removed.Add(old);
+            }
+        }
+
+        writer.WriteEndArray();
+        WriteRows(writer, removed, table.Layout, hidden, token);
     }
 
     /// <summary>Checks whether replay must track the touched row identities.</summary>
@@ -556,8 +680,19 @@ internal static class SqlTableStorage
     /// <param name="item">One persisted row.</param>
     /// <param name="layout">Bound declaration.</param>
     /// <returns>Typed storage values.</returns>
-    /// <exception cref="InvalidDataException">Malformed row width.</exception>
     private static SqlRecord ReadRow(JsonElement item, SqlLayout layout)
+    {
+        var values = ReadValues(item, layout, out var identity);
+        return layout.Build(values, identity, recovering: true);
+    }
+
+    /// <summary>Reads the hidden identity and the unconverted cells.</summary>
+    /// <param name="item">One persisted row.</param>
+    /// <param name="layout">Bound declaration.</param>
+    /// <param name="identity">Hidden identity of a keyless row, or null.</param>
+    /// <returns>Unconverted cells in declaration order.</returns>
+    /// <exception cref="InvalidDataException">Malformed row width.</exception>
+    private static object?[] ReadValues(JsonElement item, SqlLayout layout, out long? identity)
     {
         var hidden = layout.KeyColumns.IsEmpty;
         var values = new object?[layout.Columns.Length];
@@ -567,7 +702,7 @@ internal static class SqlTableStorage
         }
 
         var cells = item.EnumerateArray();
-        long? identity = null;
+        identity = null;
         if (hidden)
         {
             _ = cells.MoveNext();
@@ -585,7 +720,7 @@ internal static class SqlTableStorage
             values[index] = ReadCell(cells.Current);
         }
 
-        return layout.Build(values, identity, recovering: true);
+        return values;
     }
 
     /// <summary>Assigns repeatable identities to tables written before catalog identities existed.</summary>
@@ -612,8 +747,15 @@ internal static class SqlTableStorage
     /// <returns>Isolated table.</returns>
     private static SqlTable Restore(JsonElement entry, SqlLayout layout, ImmutableDictionary<object, SqlRecord>.Builder rows)
     {
-        var definition = new TableDefinition<object, SqlRecord>(RecoveryContent.Text(entry[0]), static row => row.Key);
-        var data = new Table<object, SqlRecord>(definition, new(entry[Version].GetInt64(), rows.ToImmutable()));
-        return new(layout, data, LegacyIdentity(RecoveryContent.Text(entry[0]))) { PersistObjectId = false };
+        var name = RecoveryContent.Text(entry[0]);
+        return new(layout, Attach(name, entry[Version].GetInt64(), rows.ToImmutable()), LegacyIdentity(name)) { PersistObjectId = false };
     }
+
+    /// <summary>Creates the primary index of one recovered version.</summary>
+    /// <param name="name">Stored relation name.</param>
+    /// <param name="version">Table version.</param>
+    /// <param name="rows">Indexed rows.</param>
+    /// <returns>Isolated index.</returns>
+    private static Table<object, SqlRecord> Attach(string name, long version, ImmutableDictionary<object, SqlRecord> rows) =>
+        new(new TableDefinition<object, SqlRecord>(name, static row => row.Key), new(version, rows));
 }

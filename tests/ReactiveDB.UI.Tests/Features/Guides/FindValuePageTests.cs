@@ -115,7 +115,7 @@ public sealed class FindValuePageTests
         await Assert.That(page.Matches.Count).IsGreaterThan(0);
         await Assert.That(GuidePages.Texts(page.View)).Contains($"The search for {City} was stopped.");
         await Assert.That(view.Shell.Work.Latest.Value.IsError).IsFalse();
-        _ = Interface.Find<TextBox>(page.View).Focus();
+        Interface.Focus(Interface.Find<TextBox>(page.View));
         Interface.Press(view, PhysicalKey.Enter);
         await page.Working;
         await Assert.That(GuidePages.Texts(page.View)).Contains($"{City} was found in");

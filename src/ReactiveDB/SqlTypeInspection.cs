@@ -31,6 +31,21 @@ internal static class SqlTypeInspection
             _ => SqlCastReader<T>.TypeOf(argument.Target),
         };
 
+    /// <summary>Determines a mapped value's SQL type without reflection.</summary>
+    /// <param name="value">Mapped value.</param>
+    /// <returns>SQL declaration.</returns>
+    internal static string Infer(object? value)
+    {
+        if (value is null)
+        {
+            return "NULL";
+        }
+
+        SqlInferredType type = default;
+        type.Observe(value, 0);
+        return type.Declaration();
+    }
+
     /// <summary>Infers a literal declaration without allocating a reader or delegate.</summary>
     /// <param name="value">Parsed literal.</param>
     /// <returns>SQL type including exact precision or the null marker.</returns>
@@ -60,7 +75,7 @@ internal static class SqlTypeInspection
         }
 
         var argument = args[0];
-        var declaration = SqlProjectionReader<T>.ResultType(argument.Target) ?? Declaration(argument);
+        var declaration = SqlStaticType.Of(argument);
         if (name == "GET_TYPE")
         {
             var type = SqlLogicalType.Parse(declaration ?? throw new FormatException("GET_TYPE requires an expression with declared type metadata; cast the expression explicitly."));
@@ -90,21 +105,6 @@ internal static class SqlTypeInspection
         }
 
         return string.Create(System.Globalization.CultureInfo.InvariantCulture, $"DECIMAL({Math.Min(SqlExactDecimal.MaximumPrecision, width + number.Scale)},{number.Scale})");
-    }
-
-    /// <summary>Determines a mapped value's SQL type without reflection.</summary>
-    /// <param name="value">Mapped value.</param>
-    /// <returns>SQL declaration.</returns>
-    private static string Infer(object? value)
-    {
-        if (value is null)
-        {
-            return "NULL";
-        }
-
-        SqlInferredType type = default;
-        type.Observe(value, 0);
-        return type.Declaration();
     }
 
     /// <summary>Formats nested types using SQL inspection names.</summary>

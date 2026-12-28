@@ -24,6 +24,16 @@ public sealed class BrowserStorageTests
     /// <summary>Bound for asynchronous notification.</summary>
     private const int WatchTimeoutSeconds = TestHangGuard.Seconds;
 
+    /// <summary>A backend can return an empty result after the caller cancels.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CanceledReadDoesNotCreateEmptyDatabase()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var store = new Store { OnRead = cancellation.Cancel };
+        await Assert.That(async () => await BrowserDatabase.OpenAsync(store, "test", new(), cancellation.Token)).Throws<OperationCanceledException>();
+    }
+
     /// <summary>Persists SQL catalog state and retains reactive observations after reopen.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -200,6 +210,7 @@ public sealed class BrowserStorageTests
         await Assert.That(static async () => await BrowserDatabase.OpenAsync(new Store(), " ", new(), default)).Throws<ArgumentException>();
         using var cancellation = new CancellationTokenSource();
         await cancellation.CancelAsync();
+        await Assert.That(async () => await BrowserDatabase.OpenAsync(new Store(), "test", new(), cancellation.Token)).Throws<OperationCanceledException>();
         using var database = await BrowserDatabase.OpenAsync(new Store(), "test", new(), default);
         await Assert.That(async () => await database.ExportAsync(cancellation.Token)).Throws<OperationCanceledException>();
     }
@@ -248,9 +259,16 @@ public sealed class BrowserStorageTests
         /// <summary>Gets or sets whether publication fails.</summary>
         public bool Fail { get; set; }
 
+        /// <summary>Gets an optional action to run before returning the stored image.</summary>
+        public Action? OnRead { get; init; }
+
         /// <inheritdoc/>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        public ValueTask<byte[]?> ReadAsync(string name, CancellationToken cancellationToken) => ValueTask.FromResult(_image?.ToArray());
+        public ValueTask<byte[]?> ReadAsync(string name, CancellationToken cancellationToken)
+        {
+            OnRead?.Invoke();
+            return ValueTask.FromResult(_image?.ToArray());
+        }
 
         /// <inheritdoc/>
         public ValueTask WriteAsync(string name, ReadOnlyMemory<byte> checkpoint, CancellationToken cancellationToken)

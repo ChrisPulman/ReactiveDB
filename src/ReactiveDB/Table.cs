@@ -16,11 +16,14 @@ namespace ReactiveDB;
 public sealed class Table<TKey, TRow> : ITableState
     where TKey : notnull
 {
+    /// <summary>Columns of a table without a definition.</summary>
+    private static readonly OrderedDictionary<string, Func<TRow, object?>> NoColumns = [];
+
     /// <summary>Extracts each row's identity.</summary>
     private readonly Func<TRow, TKey> _keySelector;
 
     /// <summary>Column accessors for catalog queries.</summary>
-    private readonly IReadOnlyDictionary<string, Func<TRow, object?>> _columns = ImmutableDictionary<string, Func<TRow, object?>>.Empty;
+    private readonly OrderedDictionary<string, Func<TRow, object?>> _columns = NoColumns;
 
     /// <summary>Optional constructor for SQL writes.</summary>
     private readonly Func<IReadOnlyDictionary<string, object?>, TRow>? _factory;
@@ -160,27 +163,7 @@ public sealed class Table<TKey, TRow> : ITableState
     public ValueTask<long> DeleteAsync(Func<TRow, bool> predicate, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(predicate);
-        while (true)
-        {
-            var before = Volatile.Read(ref _current);
-            var builder = before.Rows.ToBuilder();
-            foreach (var pair in before.Rows)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (!predicate(pair.Value))
-                {
-                    continue;
-                }
-
-                Track(pair.Key);
-                _ = builder.Remove(pair.Key);
-            }
-
-            if (TryCommit(before, builder.ToImmutable(), cancellationToken, out var version))
-            {
-                return new(version);
-            }
-        }
+        return new(Delete(predicate, cancellationToken));
     }
 
     /// <summary>Replaces matching rows atomically. Selectors may be repeated after a concurrent commit.</summary>
@@ -193,15 +176,7 @@ public sealed class Table<TKey, TRow> : ITableState
     {
         ArgumentNullException.ThrowIfNull(predicate);
         ArgumentNullException.ThrowIfNull(update);
-        while (true)
-        {
-            var before = Current;
-            var rows = Transform(before, predicate, update, cancellationToken);
-            if (TryCommit(before, rows, cancellationToken, out var version))
-            {
-                return new(version);
-            }
-        }
+        return new(Update(predicate, update, cancellationToken));
     }
 
     /// <inheritdoc/>
@@ -260,6 +235,55 @@ public sealed class Table<TKey, TRow> : ITableState
     /// <returns>Private writable table.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal Table<TKey, TRow> Stage(HashSet<TKey> keys) => new(this, false, keys);
+
+    /// <summary>Deletes matching rows atomically on the current thread.</summary>
+    /// <param name="predicate">Pure filter that may run again under contention.</param>
+    /// <param name="cancellationToken">Cancels before commit.</param>
+    /// <returns>Committed version.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal long Delete(Func<TRow, bool> predicate, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            var before = Volatile.Read(ref _current);
+            var builder = before.Rows.ToBuilder();
+            foreach (var pair in before.Rows)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!predicate(pair.Value))
+                {
+                    continue;
+                }
+
+                Track(pair.Key);
+                _ = builder.Remove(pair.Key);
+            }
+
+            if (TryCommit(before, builder.ToImmutable(), cancellationToken, out var version))
+            {
+                return version;
+            }
+        }
+    }
+
+    /// <summary>Replaces matching rows atomically on the current thread.</summary>
+    /// <param name="predicate">Selects rows from the original snapshot.</param>
+    /// <param name="update">Pure transformation, including any primary key change.</param>
+    /// <param name="cancellationToken">Cancels before publication.</param>
+    /// <returns>The resulting commit version.</returns>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal long Update(Func<TRow, bool> predicate, Func<TRow, TRow> update, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            var before = Current;
+            var rows = Transform(before, predicate, update, cancellationToken);
+            if (TryCommit(before, rows, cancellationToken, out var version))
+            {
+                return version;
+            }
+        }
+    }
 
     /// <summary>Inserts new keys and conditionally replaces conflicts in one snapshot.</summary>
     /// <param name="batch">Materialized proposed rows.</param>

@@ -61,7 +61,7 @@ internal sealed class SqlHistogram
         _exact = exact;
         _keys = Boundaries(ref sample, bins);
         _sample = sample;
-        budget?.ReserveBins(_keys.Length);
+        budget?.ReserveBins(_keys);
         _counts = new ulong[_keys.Length + 1];
     }
 

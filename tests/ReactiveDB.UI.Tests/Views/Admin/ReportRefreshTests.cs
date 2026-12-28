@@ -48,7 +48,7 @@ public sealed class ReportRefreshTests
     public Task SelectedRowsReturn(bool isFailing) => RunAsync(1, async (view, lists, read) =>
     {
         lists.Grid.Select(1, 0);
-        _ = lists.Grid.Focus();
+        Interface.Focus(lists.Grid);
         await read(isFailing ? null : []);
         await Assert.That(DesignWindow.Texts(lists.View)).Contains(isFailing ? Failure : Nothing);
         await Assert.That(FocusFinder.IsWithin(lists.Grid)).IsTrue();
@@ -116,7 +116,7 @@ public sealed class ReportRefreshTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task FailedListsShowNoOtherRows() => RunAsync(1 + 1, static async (view, lists, read) =>
     {
-        _ = lists.Grid.Focus();
+        Interface.Focus(lists.Grid);
         await read(null);
         await Assert.That(lists.Grid.Source!.Count).IsEqualTo(Rows.Length);
         lists.Select(Another);

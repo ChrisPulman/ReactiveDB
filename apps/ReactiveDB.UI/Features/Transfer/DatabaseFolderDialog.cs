@@ -28,6 +28,11 @@ internal static class DatabaseFolderDialog
     /// <summary>Field with the file of a new database.</summary>
     private const string NewFile = "file";
 
+    /// <summary>Describes what the folder will hold.</summary>
+    private const string Contents =
+        "The folder receives one file for each table, and the definitions of the schemas, types, tables with their keys and indexes, views, sequences and macros. "
+        + "Roles and their rights are included. Temporary tables are not.";
+
     /// <summary>Names in a message.</summary>
     private const int ShownNames = 5;
 
@@ -66,7 +71,7 @@ internal static class DatabaseFolderDialog
         ];
         var form = new FormSpec($"Export {session.Name} as a folder", "Export", fields)
         {
-            Text = Describe(limits),
+            Text = Contents,
             Submit = static (values, _, _) => Path.Exists(FolderPlace.Of(PathOf(values)).Path) ? throw new InputException("This folder exists already. Choose another name.") : Task.CompletedTask,
         };
         if (await FormDialog.ShowAsync(shell, form) is not { } values)
@@ -166,11 +171,6 @@ internal static class DatabaseFolderDialog
     /// <returns>Problem, or null.</returns>
     private static string? Refusal(FolderLimits limits, string format)
     {
-        if (OperatingSystem.IsWindows() && limits.Reserved.Count != 0)
-        {
-            return $"Windows cannot store files with the names of these tables: {Shorten(limits.Reserved)}. Rename them first.";
-        }
-
         var columns = format switch
         {
             DatabaseFolder.Csv => limits.NotCsv,
@@ -178,17 +178,6 @@ internal static class DatabaseFolderDialog
             _ => [],
         };
         return columns.Count == 0 ? null : $"This format cannot store {Shorten(columns)}. Choose JSON.";
-    }
-
-    /// <summary>Describes what the folder will hold.</summary>
-    /// <param name="limits">Limits of the database.</param>
-    /// <returns>Text.</returns>
-    private static string Describe(FolderLimits limits)
-    {
-        const string contents = "The folder receives one file for each table, and the definitions of the tables, views, indexes and sequences.";
-        return limits.Macros.Count == 0
-            ? contents
-            : $"{contents} It cannot hold macros. These macros stay behind: {Shorten(limits.Macros)}.";
     }
 
     /// <summary>Joins the first names of a list.</summary>

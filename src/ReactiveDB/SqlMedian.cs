@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Numerics;
+
 namespace ReactiveDB;
 
 /// <summary>Maintains a lower max heap and an upper min heap for running medians.</summary>
@@ -36,11 +38,14 @@ internal sealed class SqlMedian
     /// <returns>Continuous numeric or temporal median, or the lower discrete median.</returns>
     internal object Result()
     {
+        const decimal half = 0.5M;
         var left = _lower.Peek();
         var right = _lower.Count == _upper.Count ? _upper.Peek() : left;
         return left switch
         {
-            _ when left is Int128 || right is Int128 => (SqlWideMath.ToDouble(left) + SqlWideMath.ToDouble(right)) / Pair,
+            _ when left is ExactDecimal || right is ExactDecimal => SqlDecimalMiddle.Between(left, right, half),
+            _ when left is Int128 or UInt128 or BigInteger || right is Int128 or UInt128 or BigInteger => (SqlWideMath.ToDouble(left) + SqlWideMath.ToDouble(right)) / Pair,
+            double or float => (SqlWideMath.ToDouble(left) / Pair) + (SqlWideMath.ToDouble(right) / Pair),
             decimal number => DecimalMiddle(number, SqlWideMath.ToDecimal(right)),
             DateOnly day => Middle(day.ToDateTime(TimeOnly.MinValue), ((DateOnly)right).ToDateTime(TimeOnly.MinValue)),
             DateTime stamp => Middle(stamp, (DateTime)right),

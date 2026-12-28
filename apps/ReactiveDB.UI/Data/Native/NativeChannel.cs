@@ -72,7 +72,7 @@ internal sealed class NativeChannel(NativeStore store, NativeAttachments attachm
                     continue;
                 }
 
-                _transaction = await NativeTransaction.BeginAsync(attachments.Writable(Scope.Catalog), cancellationToken).ConfigureAwait(false);
+                _transaction = await NativeTransaction.BeginAsync(attachments.Writable(Scope.Catalog), _selection.TransactionConnection, cancellationToken).ConfigureAwait(false);
                 began = true;
                 yield return new(statements[first], null, 0, end > first ? Started : StartedOpen);
             }
@@ -139,6 +139,39 @@ internal sealed class NativeChannel(NativeStore store, NativeAttachments attachm
     /// <returns>The error.</returns>
     private static InvalidOperationException OtherDatabase() =>
         new("A transaction can use only the database that was current when it started. End it first, or select the other database with USE before BEGIN.");
+
+    /// <summary>Runs a statement in the editor's connection while retaining statement-level failure recovery.</summary>
+    /// <param name="connection">Connection with an open transaction.</param>
+    /// <param name="sql">Statement text.</param>
+    /// <param name="isPrepared">Whether the statement runs a prepared one.</param>
+    /// <param name="options">Limits and parameters.</param>
+    /// <param name="cancellationToken">Stops the statement.</param>
+    /// <returns>The statement outcome.</returns>
+    private static async ValueTask<StatementResult> StageConnectionAsync(DatabaseConnection connection, string sql, bool isPrepared, ExecutionOptions options, CancellationToken cancellationToken)
+    {
+        var text = SqlMarkers.Inline(sql, options.Parameters);
+        var kind = isPrepared ? await NativeRunner.PreparedKindAsync(sql, connection, cancellationToken).ConfigureAwait(false) : SqlScript.Classify(sql);
+        if (kind is StatementKind.Query)
+        {
+            var rows = connection.QuerySql(RowLimit.Apply(text, options.RowLimit), cancellationToken);
+            return NativeRows.Create(sql, rows, cancellationToken, () => connection.QuerySql(NativeRows.Description(text), cancellationToken));
+        }
+
+        const string savepoint = "SAVEPOINT desktop_statement";
+        _ = await connection.ExecuteSqlAsync(savepoint, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var result = await new NativeWrite(sql, text, connection, kind).RunAsync(null, cancellationToken).ConfigureAwait(false);
+            _ = await connection.ExecuteSqlAsync("RELEASE desktop_statement", cancellationToken).ConfigureAwait(false);
+            return result;
+        }
+        catch
+        {
+            _ = await connection.ExecuteSqlAsync("ROLLBACK TO desktop_statement", CancellationToken.None).ConfigureAwait(false);
+            _ = await connection.ExecuteSqlAsync("RELEASE desktop_statement", CancellationToken.None).ConfigureAwait(false);
+            throw;
+        }
+    }
 
     /// <summary>Runs one statement while memory is not trimmed.</summary>
     /// <param name="sql">Statement text.</param>
@@ -218,9 +251,15 @@ internal sealed class NativeChannel(NativeStore store, NativeAttachments attachm
             throw OtherDatabase();
         }
 
+        if (transaction.Connection is { } connection)
+        {
+            return await StageConnectionAsync(connection, sql, isPrepared, options, cancellationToken).ConfigureAwait(false);
+        }
+
+        NativeRunner.RefuseTemporary(sql, scope);
         var staged = await transaction.Staged.ConfigureAwait(false);
         var kind = isPrepared
-            ? await NativeRunner.PreparedKindAsync(sql, transaction.Store.Current, cancellationToken).ConfigureAwait(false)
+            ? await NativeRunner.PreparedKindAsync(sql, _selection.Connection, cancellationToken).ConfigureAwait(false)
             : SqlScript.Classify(sql);
         var statement = isPrepared ? SqlMarkers.Inline(target.Sql, options.Parameters) : target.Sql;
         if (kind is not StatementKind.Query)
@@ -241,6 +280,7 @@ internal sealed class NativeChannel(NativeStore store, NativeAttachments attachm
     /// <exception cref="InvalidOperationException">The script reads rows or names several databases.</exception>
     private async ValueTask<StatementResult> RunBatchAsync(List<string> statements, CancellationToken cancellationToken)
     {
+        var connection = _selection.TransactionConnection;
         var bound = new List<string>(statements.Count);
         foreach (var statement in statements)
         {
@@ -251,10 +291,17 @@ internal sealed class NativeChannel(NativeStore store, NativeAttachments attachm
 
             var (scope, target) = await _selection.BindAsync(statement, cancellationToken).ConfigureAwait(false);
             bound.Add(target is not null && target.Catalog == scope.Catalog ? target.Sql : throw OtherDatabase());
+            if (connection is null)
+            {
+                NativeRunner.RefuseTemporary(statement, scope);
+            }
         }
 
         // Each separator starts a new line because a statement can end with a comment.
-        var affected = await attachments.Writable(Scope.Catalog).BatchAsync(string.Join("\n;\n", bound), cancellationToken).ConfigureAwait(false);
+        var database = attachments.Writable(Scope.Catalog);
+        var affected = connection is null
+            ? await database.BatchAsync(string.Join("\n;\n", bound), cancellationToken).ConfigureAwait(false)
+            : await database.Writer.RunAsync(token => NativeBatch.RunAsync(connection, statements, token), cancellationToken).ConfigureAwait(false);
         return new(string.Join(";\n", statements), null, affected, NativeStatement.Route(statements[^1]) is NativeRoute.Rollback ? RolledBack : Committed);
     }
 

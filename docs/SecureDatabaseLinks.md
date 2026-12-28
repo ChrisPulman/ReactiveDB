@@ -79,6 +79,12 @@ The server runs concurrently with its client. For same-process use, connect a Tc
 
 ## Reactive query subscriptions
 
+When hosting a shared query, construct a `DatabaseLinkUpdate` from the committed
+version and a UTF-8 JSON array. For example, `new DatabaseLinkUpdate(version, "[]"u8.ToArray())`
+captures an empty result. The constructor copies the bytes. Read the shared
+snapshot with `Encoding.UTF8.GetString(update.Rows.Span)` or use
+`update.Rows.ToArray()` for a private mutable copy.
+
 The hosting allowlist also supports named query subscriptions over the existing mutual TLS transport. `DatabaseLinkClient.ConnectAsync` retains ordinary request/reply behavior. `ConnectReactiveAsync` opts into reactive mode within the same V1 protocol; `WatchQueryAsync` provides an async sequence and `ObserveQuery` an observable of versioned full query snapshots. Queries must be authorized and registered by the host. Commands cannot be subscribed to, and clients cannot submit SQL or parameters.
 
 The reserved named operation `reactivedb.subscribe` negotiates reactive mode using the existing V1 framing; its success response body is `[0, 1]`. Ordinary operation names and request mode remain available. Reactive mode multiplexes operation replies and multiple subscriptions on one session. Each subscription starts with current state and follows committed versions. Delivery coalesces toward the latest snapshot when a consumer is slow; intermediate versions can be skipped. There is no durable replay, change log or exactly-once event delivery. Dispose or cancel a subscription when its view closes.

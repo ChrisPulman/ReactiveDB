@@ -207,6 +207,85 @@ internal static class Interface
         Dispatcher.UIThread.RunJobs();
     }
 
+    /// <summary>Moves the keyboard to a control.</summary>
+    /// <param name="control">Control, which has to accept the keyboard at once.</param>
+    /// <exception cref="InvalidOperationException">The keyboard is somewhere else.</exception>
+    internal static void Focus(Control control)
+    {
+        _ = control.Focus();
+        if (!control.IsKeyboardFocusWithin)
+        {
+            throw new InvalidOperationException($"{Describe(control)} did not take the keyboard. {Describe(Focused(control))} has it.");
+        }
+    }
+
+    /// <summary>Replaces the text of a field with keys.</summary>
+    /// <param name="box">Field.</param>
+    /// <param name="text">New text.</param>
+    /// <exception cref="InvalidOperationException">The field did not receive the text.</exception>
+    internal static void Enter(TextBox box, string text)
+    {
+        Focus(box);
+        Press(box, PhysicalKey.A, RawInputModifiers.Control);
+        if (text.Length == 0)
+        {
+            Press(box, PhysicalKey.Delete);
+        }
+
+        Type(box, text);
+        if ((box.Text ?? string.Empty) != text)
+        {
+            throw new InvalidOperationException($"{Describe(box)} did not receive '{text}'. It shows '{box.Text}', and {Describe(Focused(box))} has the keyboard.");
+        }
+    }
+
+    /// <summary>Applies the topmost dialog with the Enter key or with a button, and waits until it has disappeared.</summary>
+    /// <param name="dialogs">Dialogs of the window.</param>
+    /// <param name="button">Text of the button, or null for the Enter key.</param>
+    /// <returns>Completion when the dialog has disappeared. What it has started can still run.</returns>
+    /// <exception cref="InvalidOperationException">No dialog is open, or it stays open without doing anything.</exception>
+    internal static async Task SubmitAsync(DialogHost dialogs, string? button = null)
+    {
+        var layer = Open(dialogs) ?? throw new InvalidOperationException("No dialog is open that could be applied.");
+        if (button is null)
+        {
+            Press(dialogs, PhysicalKey.Enter);
+        }
+        else
+        {
+            Click(layer, button);
+        }
+
+        await DisappearsAsync(dialogs, layer, button ?? "the Enter key");
+    }
+
+    /// <summary>Applies the topmost dialog with the Enter key or with a button, and waits for the work that has asked.</summary>
+    /// <param name="dialogs">Dialogs of the window.</param>
+    /// <param name="work">Work that waits for the answer.</param>
+    /// <param name="button">Text of the button, or null for the Enter key.</param>
+    /// <returns>Completion of the work.</returns>
+    /// <exception cref="InvalidOperationException">No dialog is open, or it stays open without doing anything.</exception>
+    internal static async Task SubmitAsync(DialogHost dialogs, Task work, string? button = null)
+    {
+        await SubmitAsync(dialogs, button);
+        await work;
+    }
+
+    /// <summary>Waits until every dialog is closed, after the topmost one was answered.</summary>
+    /// <param name="dialogs">Dialogs of the window.</param>
+    /// <returns>Completion when no dialog is open.</returns>
+    /// <exception cref="InvalidOperationException">The topmost dialog stays open without doing anything.</exception>
+    internal static async Task ClosedAsync(DialogHost dialogs)
+    {
+        Dispatcher.UIThread.RunJobs();
+        if (Open(dialogs) is { } layer)
+        {
+            await DisappearsAsync(dialogs, layer, "the answer");
+        }
+
+        await UntilAsync(() => !dialogs.IsOpen);
+    }
+
     /// <summary>Finishes everything that waits for the interface, and draws the windows.</summary>
     internal static void Draw()
     {
@@ -296,6 +375,23 @@ internal static class Interface
         Dispatcher.UIThread.RunJobs();
     }
 
+    /// <summary>Finds the topmost dialog that waits for an answer or runs its action.</summary>
+    /// <param name="dialogs">Dialogs of the window.</param>
+    /// <returns>The dialog, or null.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static DialogLayer? Open(DialogHost dialogs) => Array.FindLast([.. dialogs.Children], static child => child is DialogLayer { Closed.IsCompleted: false }) as DialogLayer;
+
+    /// <summary>Waits until an answered dialog has disappeared. One that is open without a running action has refused its answer, and would wait for the next one forever.</summary>
+    /// <param name="dialogs">Dialogs of the window.</param>
+    /// <param name="layer">Dialog.</param>
+    /// <param name="answer">Name of the answer for a failure.</param>
+    /// <returns>Completion when the dialog has disappeared.</returns>
+    /// <exception cref="InvalidOperationException">The dialog did not accept the answer.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static Task DisappearsAsync(DialogHost dialogs, DialogLayer layer, string answer) => UntilAsync(() => layer is { Closed.IsCompleted: false, Running: null }
+        ? throw new InvalidOperationException($"The dialog did not accept {answer}, and {Describe(Focused(dialogs))} has the keyboard. It shows: {Texts(layer)}")
+        : !dialogs.Children.Contains(layer));
+
     /// <summary>Sends pointer input after the control has been laid out.</summary>
     /// <param name="control">Control to click.</param>
     /// <param name="button">Mouse button.</param>
@@ -336,12 +432,23 @@ internal static class Interface
         return true;
     }
 
+    /// <summary>Names a control for a failure.</summary>
+    /// <param name="control">Control, or null.</param>
+    /// <returns>Its type and its accessible name.</returns>
+    private static string Describe(Control? control) =>
+        control is null ? "No control" : $"The {control.GetType().Name} '{Avalonia.Automation.AutomationProperties.GetName(control) ?? (control as Button)?.Content as string}'";
+
     /// <summary>Reads the dialog that is open, or the whole window.</summary>
     /// <param name="view">Application view.</param>
     /// <returns>Its visible texts.</returns>
-    private static string Texts(MainView view)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string Texts(MainView view) => Texts(view.Shell.Dialogs.IsOpen ? view.Shell.Dialogs : (Visual)view);
+
+    /// <summary>Reads the visible texts of a control.</summary>
+    /// <param name="root">Control.</param>
+    /// <returns>The texts in the order of the visual tree.</returns>
+    private static string Texts(Visual root)
     {
-        Visual root = view.Shell.Dialogs.IsOpen ? view.Shell.Dialogs : view;
         var texts = new List<string>();
         foreach (var visual in root.GetVisualDescendants())
         {

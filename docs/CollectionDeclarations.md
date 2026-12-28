@@ -79,8 +79,8 @@ with another type. Their result is `VARIANT`, and the other values are not
 converted.
 
 The result type is retained only when it can be established from the bound
-inputs and operation. Unknown element types and incompatible inputs fall
-back to existing value-based inference. For example, a zip needs known element
+inputs and operation. Unknown element types and incompatible inputs have no
+declared type, so [CTAS](structural-ctas.md) fails and asks for a `CAST`. For example, a zip needs known element
 types for each input, and a resize fill value must have a compatible known
 type. The declarations do not change the behavior of sorting, selection,
 padding, filtering, null propagation or aggregation. See [list

@@ -10,6 +10,7 @@ public interface IBrowserCheckpointStore
     /// <param name="name">Logical database key.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The checkpoint image or null.</returns>
+    /// <exception cref="ArgumentException">The storage key is null, empty, or whitespace.</exception>
     ValueTask<byte[]?> ReadAsync(string name, CancellationToken cancellationToken);
 
     /// <summary>Atomically replaces an image.</summary>
@@ -17,5 +18,6 @@ public interface IBrowserCheckpointStore
     /// <param name="checkpoint">Complete image.</param>
     /// <param name="cancellationToken">Cancels before publication.</param>
     /// <returns>Completion of storage publication.</returns>
+    /// <exception cref="ArgumentException">The storage key is null, empty, or whitespace.</exception>
     ValueTask WriteAsync(string name, ReadOnlyMemory<byte> checkpoint, CancellationToken cancellationToken);
 }

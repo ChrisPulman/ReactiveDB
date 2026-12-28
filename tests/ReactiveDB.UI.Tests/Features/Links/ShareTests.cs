@@ -109,8 +109,7 @@ public sealed class ShareTests
         await window.ShareAsync(shop);
         var forgetting = window.Shell.Commands.RunAsync("forget-sharing", new(window.Shell, shop));
         await window.UntilShownAsync(action);
-        Interface.Click(window.Shell.Dialogs, action);
-        await forgetting;
+        await Interface.SubmitAsync(window.Shell.Dialogs, forgetting, action);
         await LinkWindow.UntilShownAsync("Share this database…", view);
         await Assert.That(window.Shell.Commands.Find(StopSharing)!.IsReady(new(window.Shell, shop))).IsFalse();
         });
@@ -150,8 +149,7 @@ public sealed class ShareTests
         Interface.Click(window.Shell.Dialogs, share);
         await window.UntilTextAsync("is used by another program");
         window.Enter("Port", $"{LinkAddresses.FreePort()}");
-        Interface.Click(window.Shell.Dialogs, share);
-        await shared;
+        await Interface.SubmitAsync(window.Shell.Dialogs, shared, share);
         await window.UntilTextAsync("memory 1 is shared");
         window.Go(ShareView.OperationsTab);
         await Interface.UntilAsync(() => window.Table.Count == 1);
@@ -339,8 +337,7 @@ public sealed class ShareTests
         var sharing = window.Shell.Commands.RunAsync("share-operation");
         await window.UntilShownAsync("Save");
         window.Enter("Name", name);
-        Interface.Click(window.Shell.Dialogs, "Save");
-        await sharing;
+        await Interface.SubmitAsync(window.Shell.Dialogs, sharing, "Save");
         await window.UntilTextAsync($"{name} was saved.");
         window.Go(ShareView.OperationsTab);
         await Interface.UntilAsync(() => window.Table.Selected >= 0);
@@ -367,8 +364,7 @@ public sealed class ShareTests
         var sharing = window.Shell.Commands.RunAsync("share-operation");
         await window.UntilShownAsync("Save");
         window.Enter("Name", "items.remove");
-        Interface.Click(window.Shell.Dialogs, "Save");
-        await sharing;
+        await Interface.SubmitAsync(window.Shell.Dialogs, sharing, "Save");
         window.Go(ShareView.OperationsTab);
         await Interface.UntilAsync(() => window.Table.Selected >= 0);
         using var typing = Interface.ContinueDuring(window.Shell, "Testing items.remove");
@@ -438,7 +434,6 @@ public sealed class ShareTests
     {
         var stopping = window.Shell.Commands.RunAsync(StopSharing, target);
         await Interface.UntilAsync(() => window.Shell.Dialogs.IsOpen);
-        Interface.Click(window.Shell.Dialogs, "Stop sharing");
-        await stopping;
+        await Interface.SubmitAsync(window.Shell.Dialogs, stopping, "Stop sharing");
     }
 }

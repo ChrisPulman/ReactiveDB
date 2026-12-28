@@ -63,8 +63,7 @@ public sealed class PublishDialogTests
             Interface.Type(view, $"{server.Address}/new.csv");
             FormKeys.Toggle(view, "More options");
             FormKeys.Enter(view, "Address of the manifest", $"{server.Address}/new.csv.manifest");
-            Interface.Press(view, PhysicalKey.Enter);
-            await running;
+            await Interface.SubmitAsync(view.Shell.Dialogs, running);
             await Assert.That(view.Shell.Sources.Items.Count).IsEqualTo(1);
         });
     }

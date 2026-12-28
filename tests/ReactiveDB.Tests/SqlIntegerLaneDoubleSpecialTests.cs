@@ -61,18 +61,17 @@ public sealed class SqlIntegerLaneDoubleSpecialTests
             [NegativeZeroBits, FirstSubnormalBits, SecondSubnormalBits, FirstSubnormalBits, PositiveZeroBits, SecondSubnormalBits],
             [NegativeZeroBits, FirstSubnormalBits, SecondSubnormalBits]);
 
-    /// <summary>Double values that compare as decimal peers retain the first double's bits.</summary>
+    /// <summary>Adjacent values stay separate in encounter order.</summary>
     /// <param name="reverse">Whether the successor is the first representative.</param>
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments(false)]
     [Arguments(true)]
-    public async Task DistinctDecimalPeersRetainsFirstDoubleBits(bool reverse)
+    public async Task DistinctKeepsAdjacentValues(bool reverse)
     {
         var first = reverse ? OneSuccessorBits : OneBits;
         var second = reverse ? OneBits : OneSuccessorBits;
-        var equal = Convert.ToDecimal(BitConverter.Int64BitsToDouble(first)) == Convert.ToDecimal(BitConverter.Int64BitsToDouble(second));
-        await AssertDistinctBitsAsync([first, second], equal ? [first] : [first, second]);
+        await AssertDistinctBitsAsync([first, second, first], [first, second]);
     }
 
     /// <summary>Executes a distinct scan and compares the exact IEEE representation of every result.</summary>

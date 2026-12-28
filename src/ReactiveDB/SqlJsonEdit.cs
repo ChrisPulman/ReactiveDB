@@ -174,7 +174,7 @@ internal static class SqlJsonEdit
         var member = path[start..offset];
         if (member.StartsWith('"'))
         {
-            member = JsonNode.Parse(member)!.GetValue<string>();
+            member = SqlJsonText.ParseNode(member)!.GetValue<string>();
         }
 
         return member;

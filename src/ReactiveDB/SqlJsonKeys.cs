@@ -47,39 +47,32 @@ internal static class SqlJsonKeys
             throw new FormatException("JSON_KEYS requires a JSON string.");
         }
 
-        try
+        using var document = SqlJsonText.Parse(json);
+        if (path is string scalar)
         {
-            using var document = JsonDocument.Parse(json);
-            if (path is string scalar)
-            {
-                return Select(document.RootElement, scalar);
-            }
+            return Select(document.RootElement, scalar);
+        }
 
-            if (path is IEnumerable paths)
+        if (path is IEnumerable paths)
+        {
+            var result = new List<object?>();
+            foreach (var item in paths)
             {
-                var result = new List<object?>();
-                foreach (var item in paths)
+                if (item is null)
                 {
-                    if (item is null)
-                    {
-                        result.Add(null);
-                        continue;
-                    }
-
-                    result.Add(item is string text
-                        ? Select(document.RootElement, text)
-                        : throw new FormatException("JSON paths must be strings."));
+                    result.Add(null);
+                    continue;
                 }
 
-                return result.ToArray();
+                result.Add(item is string text
+                    ? Select(document.RootElement, text)
+                    : throw new FormatException("JSON paths must be strings."));
             }
 
-            throw new FormatException("JSON path must be a string or list.");
+            return result.ToArray();
         }
-        catch (JsonException exception)
-        {
-            throw new FormatException("Invalid JSON document.", exception);
-        }
+
+        throw new FormatException("JSON path must be a string or list.");
     }
 
     /// <summary>Selects scalar or wildcard object keys.</summary>

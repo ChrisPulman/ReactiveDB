@@ -69,9 +69,11 @@ internal sealed partial class SqlSeries
             }
 
             var value = read(0);
+            var departure = new AsyncWork.Departure(AsyncWork.ScanBatch);
             for (long index = 0; index < length; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                await departure.Visit(cancellationToken);
                 yield return value;
             }
         }

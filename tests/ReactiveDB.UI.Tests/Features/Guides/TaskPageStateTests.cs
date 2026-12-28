@@ -227,7 +227,7 @@ public sealed class TaskPageStateTests
 
         Rect Hold()
         {
-            _ = open.Focus();
+            Interface.Focus(open);
             window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
             Interface.Draw();
             return open.Bounds;
@@ -244,7 +244,7 @@ public sealed class TaskPageStateTests
         var page = await GuidePages.OpenTaskAsync(view, Replacement);
         await FillReplacementAsync(view);
         var change = Interface.Find<Button>(page.View, static button => button.Content is $"{ChangeEight}…");
-        _ = change.Focus();
+        Interface.Focus(change);
         Interface.Press(view, PhysicalKey.Enter);
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         await GuidePages.AcceptAsync(view, ChangeEight);

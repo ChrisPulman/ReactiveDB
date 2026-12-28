@@ -67,7 +67,7 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="reduce">Binds an aggregate call.</param>
     /// <returns>The group reader.</returns>
     /// <exception cref="FormatException">The key reads a column that is not grouped.</exception>
-    private static Func<object?[], object?> BindOrderKey(
+    private Func<object?[], object?> BindOrderKey(
         string key,
         Dictionary<string, Func<object?[], object?>> bindings,
         Func<string, string?, Func<object?[], object?>> reduce)
@@ -79,7 +79,7 @@ internal sealed partial class SqlAggregate<T>
 
         try
         {
-            return new SqlExpression<object?[]>(key, bindings, true, reduce).Bind();
+            return new SqlExpression<object?[]>(key, bindings, true, reduce) { Outer = _binder.Outer }.Bind();
         }
         catch (Exception error) when (error is ArgumentException or FormatException)
         {

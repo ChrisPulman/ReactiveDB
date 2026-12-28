@@ -152,7 +152,7 @@ internal sealed partial class SqlWindowProjection<T>
                 }
 
                 var charge = SqlSortEntryCodec.EstimateCharge(SqlSortEntryCodec.GetEncodedSize(row))
-                    + (SlotCharge * (1L + _names.Length + _hidden.Count + window.OrdinalIndexes));
+                    + (SlotCharge * (1L + _names.Length + _hidden.Count + _clauseHidden.Count + window.OrdinalIndexes));
                 if (charge > (resources.MemoryBudgetBytes / PartitionBudgetDivisor) - reserved)
                 {
                     throw new InvalidOperationException("Window partition exceeds the query_memory_bytes limit.");
@@ -254,6 +254,7 @@ internal sealed partial class SqlWindowProjection<T>
                 final[key] = output.Order[key].Validate(result[output.Order[key].Name]);
             }
 
+            CleanClauseWindows(result);
             output.Spill.Append(new(partition[i].Position, final, result), token);
         }
     }

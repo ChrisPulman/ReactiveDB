@@ -35,8 +35,6 @@ public sealed class SqlVectorizedDoubleTieTests
     /// <param name="secondBits">Expected bits of the second key.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments("1.0000000000000001e-28", "1e-28", 0x3a1fb0f6be50601aUL, 0x3a1fb0f6be506019UL)]
-    [Arguments("1e-28", "1.0000000000000001e-28", 0x3a1fb0f6be506019UL, 0x3a1fb0f6be50601aUL)]
     [Arguments("-0.0", "0.0", 0x8000000000000000UL, 0x0000000000000000UL)]
     [Arguments("0.0", "-0.0", 0x0000000000000000UL, 0x8000000000000000UL)]
     public async Task GroupedKeysRetainFirstBits(string first, string second, ulong firstBits, ulong secondBits)

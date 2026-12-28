@@ -67,7 +67,7 @@ internal static class SqlRegexAll
             }
 
             result.Add(match.Captures[group]);
-            offset = match.End > match.Start ? match.End : match.End + 1;
+            offset = match.End > match.Start ? match.End : SqlCharacter.Next(text, match.End);
         }
 
         return result.AsReadOnly();

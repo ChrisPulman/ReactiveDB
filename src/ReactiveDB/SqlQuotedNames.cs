@@ -172,6 +172,12 @@ internal static class SqlQuotedNames
     internal static string DecodeKey(string key) =>
         key.Contains(Prefix, StringComparison.Ordinal) ? string.Join(SqlSchemaNames.Separator, Decode(key.Split(SqlSchemaNames.Separator))) : key;
 
+    /// <summary>Gets the stored form of each written name in a catalog key.</summary>
+    /// <param name="key">The key with written names.</param>
+    /// <returns>The stored key.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static string EncodeKey(string key) => string.Join(SqlSchemaNames.Separator, Array.ConvertAll(key.Split(SqlSchemaNames.Separator), Encode));
+
     /// <summary>Determines whether a word is an encoded name.</summary>
     /// <param name="word">The word.</param>
     /// <returns>Whether decoding changes the word.</returns>

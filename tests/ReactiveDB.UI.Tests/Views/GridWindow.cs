@@ -32,7 +32,7 @@ internal sealed class GridWindow : IDisposable
         Window = new() { Width = WindowWidth, Height = WindowHeight, Content = Panel };
         Window.Show();
         Grid.Show(source);
-        _ = Grid.Focus();
+        Interface.Focus(Grid);
         Draw();
     }
 

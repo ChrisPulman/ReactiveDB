@@ -94,7 +94,7 @@ public sealed class StatusBarButtonTests
         List<Task> running = [Start(work, gates, Older), Start(work, gates, Newer)];
         await Interface.UntilAsync(() => Has(bar, Newer));
         var older = work.Items.Value[0];
-        _ = CancelOf(bar, Newer).Focus();
+        Interface.Focus(CancelOf(bar, Newer));
         gates[Newer].SetResult();
         await Interface.UntilAsync(() => Has(bar, Older));
         await Assert.That(Interface.Focused(view)).IsSameReferenceAs(CancelOf(bar, Older));
@@ -245,7 +245,7 @@ public sealed class StatusBarButtonTests
         var older = work.Items.Value[0];
         Interface.Click(Interface.Find<Button>(bar, static button => button.Content is Both));
         var list = Interface.Find<FlyoutPresenter>(TopLevel.GetTopLevel(view)!);
-        _ = CancelOf(list, Newer).Focus();
+        Interface.Focus(CancelOf(list, Newer));
         bar.ReactionTime = LongTime;
         gates[Newer].SetResult();
         await Interface.UntilAsync(() => ReferenceEquals(Interface.Focused(view), CancelOf(list, Older)));
@@ -378,7 +378,7 @@ public sealed class StatusBarButtonTests
         var gates = new Dictionary<string, TaskCompletionSource>();
         List<Task> running = [Start(work, gates, Older)];
         await Interface.UntilAsync(() => Has(bar, Older));
-        _ = Interface.Find<Button>(bar, button => Interface.NameOf(button) == name && button.IsEffectivelyVisible).Focus();
+        Interface.Focus(Interface.Find<Button>(bar, button => Interface.NameOf(button) == name && button.IsEffectivelyVisible));
         await Assert.That(FocusFinder.IsWithin(bar)).IsTrue();
 
         // An operation that succeeds removes the message of an earlier failure.

@@ -248,7 +248,7 @@ public sealed class SqlExactDecimalTests
         using var entry = JsonDocument.Parse(string.Create(CultureInfo.InvariantCulture, $$"""
             ["fixture","v DECIMAL(38,0)",0,[[1,{"$decimal":{{version}},"coefficient":"{{coefficient}}","scale":{{scale}}}]]]
             """));
-        await Assert.That(() => SqlTableStorage.Read(entry.RootElement, CancellationToken.None)).Throws<InvalidDataException>();
+        await Assert.That(() => SqlTableStorage.Read(entry.RootElement, false, CancellationToken.None)).Throws<InvalidDataException>();
     }
 
     /// <summary>Rejects exact decimal cells with missing or malformed scales or a nondecimal declaration.</summary>
@@ -264,6 +264,6 @@ public sealed class SqlExactDecimalTests
     public async Task MalformedStoredDecimalIsRejected(string declaration, string cell)
     {
         using var entry = JsonDocument.Parse($"""["fixture","{declaration}",0,[[1,{cell}]]]""");
-        await Assert.That(() => SqlTableStorage.Read(entry.RootElement, CancellationToken.None)).Throws<InvalidDataException>();
+        await Assert.That(() => SqlTableStorage.Read(entry.RootElement, false, CancellationToken.None)).Throws<InvalidDataException>();
     }
 }

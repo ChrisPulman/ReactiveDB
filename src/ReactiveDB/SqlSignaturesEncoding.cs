@@ -33,6 +33,7 @@ internal static class SqlSignaturesEncoding
             registry.Scalar("md5_number_lower md5_number_upper", "UBIGINT", input);
         }
 
+        registry.Add("hash", "scalar", "UBIGINT", ["value:ANY"], "ANY");
         registry.Scalar("hex to_hex bin to_binary", Text, "value:ANY");
         registry.Scalar("unhex from_hex unbin from_binary", Binary, CatalogValueVarchar);
         registry.Scalar("encode", Binary, CatalogValueVarchar);

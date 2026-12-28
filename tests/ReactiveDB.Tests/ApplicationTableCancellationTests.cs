@@ -15,6 +15,46 @@ public sealed class ApplicationTableCancellationTests
     /// <summary>The bounded diagnostic timeout for deterministic gates.</summary>
     private static readonly TimeSpan GateTimeout = TestHangGuard.Duration;
 
+    /// <summary>Column validation waits for dynamic category discovery before publishing a compatible edit.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task DeferredColumnValidation()
+    {
+        var release = Task.CompletedTask;
+        var function = new ApplicationTableFunction("app_keys", [], [new ApplicationTableColumn("id", typeof(int))], Read);
+        var db = new Database([], [new ApplicationTableExtension("categories", "1.0.0", [function])]);
+        _ = await db.ExecuteSqlAsync("LOAD categories", CancellationToken.None);
+        await SqlCatalogTestHelpers.SetupAsync(db, "CREATE TABLE data (n INTEGER, unused INTEGER); INSERT INTO data VALUES (1, 2); "
+            + "CREATE VIEW totals AS PIVOT (SELECT id, n FROM data CROSS JOIN app_keys()) d ON id USING SUM(n)");
+        var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        release = gate.Task;
+        var edit = db.ExecuteSqlAsync("ALTER TABLE data DROP COLUMN unused", CancellationToken.None);
+        gate.SetResult(true);
+        _ = await edit;
+        await Assert.That(await SqlCatalogTestHelpers.ReadAsync(db.Current, "SELECT * FROM totals")).IsEqualTo("1");
+
+        async IAsyncEnumerable<IReadOnlyList<object?[]>> Read(ApplicationTableScan scan, [EnumeratorCancellation] CancellationToken token)
+        {
+            _ = scan;
+            await release.WaitAsync(GateTimeout, token);
+            yield return [[1]];
+        }
+    }
+
+    /// <summary>A budget failure also awaits the asynchronous cleanup of the first batch.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task MembershipBudgetDisposesSource()
+    {
+        var source = new WaitingSource();
+        var db = await CreateAsync(source);
+        using var resources = new SqlQueryResources(1, 0);
+        using var account = new SqlStatementLimits.AccountScope(resources);
+        await Assert.That(async () => await db.Current.QuerySql($"SELECT 1 WHERE 1 IN ({Query})", CancellationToken.None).ToArrayAsync()).Throws<InvalidOperationException>();
+        await Assert.That(source.Finished.Task.IsCompletedSuccessfully).IsTrue();
+        await Assert.That(resources.MemoryReservedBytes).IsEqualTo(0L);
+    }
+
     /// <summary>Cancels a pending asynchronous source read through statement or consumer tokens.</summary>
     /// <param name="consumerCancellation">Whether cancellation comes from the enumerator token.</param>
     /// <returns>Test completion.</returns>
@@ -36,6 +76,25 @@ public sealed class ApplicationTableCancellationTests
         await Assert.That(async () => await pending.WaitAsync(GateTimeout)).Throws<OperationCanceledException>();
         await source.Finished.Task.WaitAsync(GateTimeout);
         await Assert.That(source.Finished.Task.IsCompletedSuccessfully).IsTrue();
+    }
+
+    /// <summary>Cancelling an incomplete membership scan releases its previously retained keys.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CancelMembershipScan()
+    {
+        const int budget = 4096;
+        var source = new WaitingSource();
+        var db = await CreateAsync(source);
+        using var resources = new SqlQueryResources(budget, 0);
+        using var account = new SqlStatementLimits.AccountScope(resources);
+        using var statement = new CancellationTokenSource();
+        var pending = db.Current.QuerySql($"SELECT 1 WHERE 1 IN ({Query})", statement.Token).ToArrayAsync().AsTask();
+        await source.Waiting.Task.WaitAsync(GateTimeout);
+        await Assert.That(resources.MemoryReservedBytes).IsGreaterThan(0L);
+        await statement.CancelAsync();
+        await Assert.That(async () => await pending.WaitAsync(GateTimeout)).Throws<OperationCanceledException>();
+        await Assert.That(resources.MemoryReservedBytes).IsEqualTo(0L);
     }
 
     /// <summary>Disposing a partially consumed SQL iterator disposes the underlying source.</summary>

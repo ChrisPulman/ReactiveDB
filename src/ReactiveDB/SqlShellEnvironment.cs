@@ -18,8 +18,13 @@ public static class SqlShellEnvironment
     /// <summary>Checks whether a name can be granted before reading the process environment.</summary>
     /// <param name="name">Variable name.</param>
     /// <returns>Whether the name is a supported non-credential variable.</returns>
+    /// <exception cref="ArgumentNullException">The name is null.</exception>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    public static bool IsAllowed(string name) => Allowed.Contains(name);
+    public static bool IsAllowed(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return Allowed.Contains(name);
+    }
 
     /// <summary>Grants only the supplied safe variable snapshot for the current asynchronous flow.</summary>
     /// <param name="variables">Explicitly enabled variable names and values.</param>

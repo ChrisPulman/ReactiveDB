@@ -69,8 +69,11 @@ public sealed class ExternalResourceRegistry
     /// <param name="type">Previously registered provider.</param>
     /// <param name="owner">Authorized host owner.</param>
     /// <returns>An unforgeable handle belonging to this registry.</returns>
+    /// <exception cref="ArgumentException">The provider name or owner is null or blank.</exception>
+    /// <exception cref="KeyNotFoundException">No provider has this name.</exception>
     public ExternalResourceHandle CreateExternalResource(string type, string owner)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(type);
         ArgumentException.ThrowIfNullOrWhiteSpace(owner);
         lock (_gate)
         {
@@ -93,6 +96,7 @@ public sealed class ExternalResourceRegistry
             RequireOwned(handle);
             try
             {
+                ArgumentException.ThrowIfNullOrWhiteSpace(type);
                 ArgumentException.ThrowIfNullOrWhiteSpace(name);
                 if (!StringComparer.OrdinalIgnoreCase.Equals(type, handle.Type))
                 {
@@ -113,8 +117,10 @@ public sealed class ExternalResourceRegistry
     /// <summary>Removes only a named binding, without releasing the physical resource.</summary>
     /// <param name="name">Binding name.</param>
     /// <returns>Whether a binding was removed.</returns>
+    /// <exception cref="ArgumentException">The binding name is null or blank.</exception>
     public bool DeregisterExternalResource(string name)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
         lock (_gate)
         {
             return _bindings.Remove(name);

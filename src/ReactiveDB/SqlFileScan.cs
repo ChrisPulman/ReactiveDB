@@ -32,9 +32,6 @@ internal sealed class SqlFileScan(
     /// <summary>Text output declaration.</summary>
     private const string TextType = "VARCHAR";
 
-    /// <summary>Sequential input buffer size.</summary>
-    private const int BufferSize = 4096;
-
     /// <summary>Whether each line of a JSON input holds one record.</summary>
     private readonly bool _isLineDelimited = function.StartsWith("read_ndjson", StringComparison.Ordinal);
 
@@ -375,17 +372,10 @@ internal sealed class SqlFileScan(
         }
     }
 
-    /// <summary>Revalidates the grant on every open. A program that has the file open for writing, such as a spreadsheet, does not prevent reading.</summary>
+    /// <summary>Revalidates the grant on every open.</summary>
     /// <param name="path">Canonical file name.</param>
     /// <returns>Read-only sequential stream.</returns>
-    private Stream Open(string path) =>
-        _remoteFile?.OpenRead() ?? new FileStream(
-            files!.ResolveLocal(path),
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.ReadWrite | FileShare.Delete,
-            BufferSize,
-            FileOptions.Asynchronous | FileOptions.SequentialScan);
+    private Stream Open(string path) => _remoteFile?.OpenRead() ?? SqlFileAccess.Open(files!.ResolveLocal(path));
 
     /// <summary>Opens an optional outer decoder for a text file.</summary>
     /// <param name="stream">Granted source.</param>

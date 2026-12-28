@@ -80,7 +80,7 @@ internal static class SqlIntervalScale
     private static double Number(object value) => value switch
     {
         Int128 wide => (double)wide,
-        float or double or decimal => Convert.ToDouble(value, CultureInfo.InvariantCulture),
+        float or double or decimal => SqlWideMath.ToDouble(value),
         _ when IsInteger(value) => Convert.ToDouble(value, CultureInfo.InvariantCulture),
         _ => throw new FormatException("Interval scaling requires a numeric operand."),
     };

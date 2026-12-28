@@ -149,6 +149,25 @@ public sealed class SpatialIndexSqlTests
         await Assert.That(await ReadAsync(database.Current, "SELECT id FROM items WHERE ST_X(ST_Point(id, 0)) > 0")).IsEqualTo("1");
     }
 
+    /// <summary>A view whose columns are found at run time has no table to search and keeps its rows.</summary>
+    /// <param name="ordinate">Constant ordinate.</param>
+    /// <param name="expected">Rows after the filter.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(3, "1|2")]
+    [Arguments(0, "")]
+    public async Task ViewsWithDiscoveredColumnsKeepTheirRows(int ordinate, string expected)
+    {
+        var database = new Database();
+        _ = await database.ExecuteSqlAsync(LoadSpatial, CancellationToken.None);
+        await SetupAsync(
+            database,
+            "CREATE TABLE sales (id INTEGER, kind VARCHAR, n INTEGER); INSERT INTO sales VALUES (1, 'u', 5), (2, 'u', 6), (2, 'w', 7); "
+            + "CREATE VIEW pivoted AS PIVOT sales ON kind USING sum(n) GROUP BY id");
+        var rows = await database.Current.QuerySql($"SELECT * FROM pivoted WHERE ST_X(ST_Point({ordinate}, 0)) > 1", CancellationToken.None).ToArrayAsync();
+        await Assert.That(string.Join('|', Array.ConvertAll(rows, static row => row["id"]))).IsEqualTo(expected);
+    }
+
     /// <summary>A sample reads the complete table before the filter.</summary>
     /// <returns>Test completion.</returns>
     [Test]

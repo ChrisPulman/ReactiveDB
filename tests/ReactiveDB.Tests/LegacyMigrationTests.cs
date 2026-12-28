@@ -73,10 +73,7 @@ public sealed class LegacyMigrationTests
                 await Assert.That(await File.ReadAllBytesAsync(segmentPath)).IsEquivalentTo(segment);
             }
 
-            if (state == 0)
-            {
-                await Assert.That(await File.ReadAllBytesAsync(staged)).IsEquivalentTo(paged);
-            }
+            await Assert.That(File.Exists(staged)).IsFalse();
 
             await using (var resumed = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
             {

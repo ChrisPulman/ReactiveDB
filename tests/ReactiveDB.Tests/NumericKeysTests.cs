@@ -49,13 +49,10 @@ public sealed class NumericKeysTests
         object[] inputs = [0.1M, 0.1D, 0.1F, 1, (Int128)1, 1M, 1D];
         var columns = new Dictionary<string, Func<object, object?>> { ["v"] = static row => row };
         var rows = await inputs.ToAsyncEnumerable().QuerySql("SELECT COUNT(*) AS n FROM inputs GROUP BY v", columns).ToArrayAsync();
-        var expected = new HashSet<decimal>();
-        foreach (var value in inputs)
-        {
-            _ = expected.Add(value is Int128 wide ? (decimal)wide : Convert.ToDecimal(value));
-        }
 
-        await Assert.That(rows.Length).IsEqualTo(expected.Count);
+        // 0.1 as FLOAT widens to 0.10000000149011612, which is another number.
+        const int numbers = 3;
+        await Assert.That(rows.Length).IsEqualTo(numbers);
         object[] edges = [decimal.MaxValue, decimal.MaxValue - 1, Int128.MaxValue, Int128.MaxValue - 1];
         var separate = await edges.ToAsyncEnumerable().QuerySql("SELECT COUNT(*) AS n FROM inputs GROUP BY v", columns).ToArrayAsync();
         const int distinct = 4;

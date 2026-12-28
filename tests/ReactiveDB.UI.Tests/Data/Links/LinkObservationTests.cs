@@ -37,15 +37,15 @@ public sealed class LinkObservationTests
             var operation = new SharedOperation(OperationName, "SELECT id FROM items ORDER BY id", false);
             await using var updates = LinkObservation.WatchAsync(session, token => LinkRunner.RunAsync(session, operation, token), limit.Token).GetAsyncEnumerator(limit.Token);
             await Assert.That(await updates.MoveNextAsync()).IsTrue();
-            await Assert.That(Encoding.UTF8.GetString(updates.Current.Rows)).IsEqualTo("[{\"id\":1}]");
+            await Assert.That(Encoding.UTF8.GetString(updates.Current.Rows.Span)).IsEqualTo("[{\"id\":1}]");
             await Assert.That(updates.Current.Version).IsEqualTo(((NativeSession)session).Snapshot.Version);
             _ = await session.ExecuteAsync("INSERT INTO items VALUES (2)", limit.Token);
             do
             {
                 await Assert.That(await updates.MoveNextAsync()).IsTrue();
             }
-            while (!Encoding.UTF8.GetString(updates.Current.Rows).Contains("2", StringComparison.Ordinal));
-            await Assert.That(Encoding.UTF8.GetString(updates.Current.Rows)).IsEqualTo("[{\"id\":1},{\"id\":2}]");
+            while (!Encoding.UTF8.GetString(updates.Current.Rows.Span).Contains("2", StringComparison.Ordinal));
+            await Assert.That(Encoding.UTF8.GetString(updates.Current.Rows.Span)).IsEqualTo("[{\"id\":1},{\"id\":2}]");
             await Assert.That(updates.Current.Version > 0).IsTrue();
             await Assert.That(updates.Current.Version).IsEqualTo(((NativeSession)session).Snapshot.Version);
         }
@@ -82,7 +82,7 @@ public sealed class LinkObservationTests
         await Assert.That(await updates.MoveNextAsync()).IsTrue();
         await Assert.That(runs).IsEqualTo(evaluations);
         await Assert.That(updates.Current.Version).IsEqualTo(session.Snapshot.Version - 1);
-        await Assert.That(Encoding.UTF8.GetString(updates.Current.Rows)).IsEqualTo("[{\"n\":3}]");
+        await Assert.That(Encoding.UTF8.GetString(updates.Current.Rows.Span)).IsEqualTo("[{\"n\":3}]");
         var version = updates.Current.Version;
         await Assert.That(await updates.MoveNextAsync()).IsTrue();
         await Assert.That(updates.Current.Version).IsGreaterThan(version);
@@ -121,7 +121,7 @@ public sealed class LinkObservationTests
             },
             limit.Token).GetAsyncEnumerator(enumeration.Token);
         await Assert.That(await updates.MoveNextAsync()).IsTrue();
-        await Assert.That(Encoding.UTF8.GetString(updates.Current.Rows)).IsEqualTo("[{\"n\":1}]");
+        await Assert.That(Encoding.UTF8.GetString(updates.Current.Rows.Span)).IsEqualTo("[{\"n\":1}]");
         var next = updates.MoveNextAsync().AsTask();
         await repeated.Task.WaitAsync(limit.Token);
         await enumeration.CancelAsync();

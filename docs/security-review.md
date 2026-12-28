@@ -60,7 +60,8 @@ implementation details.
 - Database paths are canonicalized with `Path.GetFullPath`. Library-created
   names come from that path, never from SQL text or file content: the `.lock`
   file, the `.wal` directory, 20-digit journal segment names, and
-  `{path}.{guid}.tmp` staging files.
+  `{path}.{guid}.tmp` and `{path}.{guid}.backup.tmp` staging files. An open
+  removes leftover staging files only with these exact names, never through a link.
 - SQL `COPY`, `EXPORT DATABASE` and `IMPORT DATABASE` are disabled by default.
   When the host sets `Database.FileTransferRoot` or `DatabaseFile.FileTransferRoot`,
   paths are canonicalized against that directory and must stay inside it. URLs,
@@ -70,15 +71,21 @@ implementation details.
   Use a trusted directory because another process could replace a path between
   checking it and opening it. Outputs are staged with `FileMode.CreateNew` and published by
   rename; existing destinations fail unless `OVERWRITE true` is given. Import
-  manifests are size-limited and may only contain `CREATE` statements.
+  manifests are size-limited and may only contain `CREATE` statements,
+  full-text index definitions and foreign keys to add after the rows.
 - The `.lock` file is held open with an exclusive handle while a database is
-  open, so a second process cannot open the same file concurrently.
+  open, so a second process cannot open the same file concurrently. A symbolic
+  link to a database file resolves to the target, so both names share one lock.
+  A hard link has its own lock and journal names. Never open one database
+  through two hard links.
 - Staging files are created with `FileMode.CreateNew`, which fails if the name
   already exists, and they are deleted on failure.
 - Restore refuses an existing destination and an existing journal directory,
   so it never merges with or overwrites existing state.
 - Symbolic links, ACLs and file modes are inherited from the operating system
-  and the host's process settings. ReactiveDB does not resolve or reject links.
+  and the host's process settings. ReactiveDB resolves a
+  symbolic link to the database file when it opens the file. It does not reject
+  links in parent directories or on sidecar files.
   **Host responsibility:** keep the database directory writable only by the
   service identity. Anyone who can write it can replace checkpoints, plant
   journal segments or redirect sidecar paths through links. Checksums detect
@@ -97,8 +104,9 @@ implementation details.
   arguments, such as `repeat`, `lpad` and `rpad`, now check that length first.
 - **Host responsibility:** a single valid query can still request a large
   amount of work or memory, for example a large cross join or an aggregation over
-  a large input. ReactiveDB does not yet implement the resource accounts or memory quotas
-  described in specification chapter 21. Hosts that run untrusted SQL must
+  a large input. `query_memory_bytes` and `buffer_max_rows` limit the operators listed in
+  [query limits](BufferLimits.md). They do not limit the process, and some
+  operators are not charged. Hosts that run untrusted SQL must
   apply a deadline through the `CancellationToken` parameters, cap the process
   memory (for example with a container limit or `GCHeapHardLimit`) and limit
   concurrent queries.
@@ -113,8 +121,12 @@ implementation details.
 | F4 | SQL JSON functions | Invalid JSON arguments to `json_transform`, `from_json`, `json_set`, `json_insert`, `json_replace`, `json_remove`, `json_contains` and `json_group_structure`, and invalid quoted path tokens, leaked an internal `JsonReaderException`. | `SqlJsonText` maps parser failures to `FormatException`. | Five retained `sql/*.sql` inputs (`RetainedSqlStatementsAreFormatErrors`), `InvalidQuotedJsonPathIsFormatError` and the SQL document corpus. |
 | F5 | SQL text functions | A `repeat`, `lpad` or `rpad` result longer than the runtime string or array limit raised `OutOfMemoryException`. | The result length is checked before allocation and raises `OverflowException`, the documented SQL overflow error. | `OversizedRepetitionOverflows`. |
 | F6 | `TableStorage` snapshots | A snapshot with a duplicate primary key leaked `InvalidOperationException` instead of the documented `JsonException`. | It now raises `JsonException`. | `StorageTests.InvalidSnapshotIsRejected("[1,2,2]")`. |
+| F7 | Avro | Invalid UTF-8 in metadata, the codec name, strings, map keys, UUIDs and skipped text leaked `DecoderFallbackException`. | It now raises `InvalidDataException`. | Six retained `avro/*.avro` files (`RetainedAvroFilesAreInvalidData`). |
+| F8 | XLSX | An invalid number leaked `FormatException`, and a long column name leaked `OverflowException`. | Both now raise `InvalidDataException`. | `xlsx/number-format.xlsx`, `xlsx/column-overflow.xlsx` (`RetainedWorkbooksAreInvalidData`), `InvalidCellsAreInvalidData`. |
+| F9 | XLSX | A defined name or table could declare the whole sheet, 17 billion cells. Reading it did not end in practice. | A range declared by the workbook is limited to 16,777,216 cells. A range that the caller gives has no such limit. | `xlsx/defined-name-whole-sheet-hang.xlsx`, `DeclaredRangesAreBounded`. |
+| F10 | JSON and CSV readers, SQL JSON functions and COPY | A lone surrogate leaked `InvalidOperationException`, and invalid UTF-8 in CSV leaked `DecoderFallbackException`. | They raise the format error of the reader with the position and without a local path. | `json/*.json`, `csv/*.csv` (`RetainedSqlFilesAreFormatErrors`), `TextEncodingErrorTests`. |
 
-The review found no hangs, no unbounded allocations driven by declared lengths
+F7 to F10 were found after the original review. Except for F9, the review found no hangs, no unbounded allocations driven by declared lengths
 and no partial files left after a failure. Arrow IPC, CSV, JSON Lines and the
 byte-level corruption of `RDBPAGE1` and `RDBRX003` images produced no findings.
 
@@ -145,6 +157,19 @@ the checksum and reaches the decoders.
 | SQL JSON, path, GeoJSON, WKT and WKB functions | `SqlDocumentMutations` | 330 statements | `FormatException`, `OverflowException` |
 | Checkpoint, journal and restore JSON with valid checksums | Legacy checkpoint and journal segment | 48 each | `InvalidDataException` |
 | Checkpoint bytes: legacy, `RDBPAGE1`, `RDBRX003` | One image of each format | 144 | `InvalidDataException`, or `ArgumentOutOfRangeException` for a page index outside the file |
+
+`ReaderMutationTests` covers the readers below with two seeds, 41077 and 90821.
+Each input has a limit of 20 seconds, and of 64 MiB of allocated memory (256 MiB
+for workbooks). A test also proves that the limits detect a slow reader, a large
+allocation and a wrong exception.
+
+| Corpus (`ReaderMutationTests`) | Cases for each seed |
+| --- | --- |
+| Avro, five ways of reading | 1,200 |
+| ORC, four ways of reading | 1,200 |
+| XLSX packages and their XML parts, six ways of reading | 400 |
+| SQL statements over CSV, JSON and Parquet files, including COPY | 48 files for each format |
+| SQL `read_avro`, `read_orc` and `read_xlsx` | 144 each |
 
 `ParserMutationTests` already covered SQL and CSV mutations. Each corpus has a 120-second timeout and normally completes in a few
 seconds. The fuzz tests report each failure with the full input in
@@ -200,7 +225,7 @@ status for the current embedded scope is:
 | --- | --- |
 | SEC-01 External access from SQL | `RestrictedSqlSession` starts with no relation grants. Registering a stream does not grant access. `RestrictedSqlSessionTests.SuppliedCsvIsTheOnlyGrantedInput` verifies that aliases and views cannot confer access and that denied paths and redirect-capable resources cause zero opens and requests. |
 | SEC-02 Parameter injection | Met by design. Parameters are bound as typed values and never become SQL text. |
-| SEC-03 Memory reservations | Not implemented. ReactiveDB has no memory reservations or quotas. Hosts must cancel and cap memory as described in [Resource exhaustion](#resource-exhaustion). |
+| SEC-03 Memory reservations | Implemented for the operators listed in [query limits](BufferLimits.md). A query that exceeds `query_memory_bytes` fails, releases its reservation and temporary files, and aborts its transaction. The account includes retained inputs of ungrouped aggregates and membership sets for `IN` subqueries. See [Resource exhaustion](#resource-exhaustion). |
 | SEC-04 Mutated binary fixtures | Met by this review. Seeded corpora mutate lengths, flags, page references and checksums of every checkpoint format within a fixed time budget. Rejected files are left unchanged, and minimized inputs with their seeds are retained. |
 | SEC-05 Roles and revocation | Opt-in SQL sessions use host-authenticated roles and persisted grants. Readers and watches check policy at delivery. See [roles and limits](Roles.md). The .NET 10 and 11 suites have full coverage on Windows; Linux and macOS runs remain open. |
 | SEC-06 Key rotation and encrypted storage | Implemented as an option. Checkpoints, journal segments, backups and query temporary files use authenticated encryption with host-supplied keys, and both key rotations recover after an interruption. Detecting a rollback to an older valid file needs trusted state outside the database. See [encrypted storage](EncryptedStorage.md). |

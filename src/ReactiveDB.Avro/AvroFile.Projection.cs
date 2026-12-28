@@ -27,7 +27,7 @@ public static partial class AvroFile
             throw new EndOfStreamException();
         }
 
-        _ = Utf8.GetCharCount(block.GetBuffer().AsSpan((int)block.Position, size));
+        CheckText(block.GetBuffer().AsSpan((int)block.Position, size));
         block.Position += size;
     }
 

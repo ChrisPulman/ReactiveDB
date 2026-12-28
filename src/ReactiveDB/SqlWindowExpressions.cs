@@ -40,7 +40,7 @@ internal static class SqlWindowExpressions
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static bool Contains(string text) => Scan(text, null);
 
-    /// <summary>Finds group reductions outside window calls or inside their arguments.</summary>
+    /// <summary>Finds group reductions outside window calls or inside their arguments and specifications.</summary>
     /// <param name="expression">Projection expression.</param>
     /// <returns>Whether grouping precedes window evaluation.</returns>
     internal static bool HasReduction(string expression)
@@ -54,7 +54,13 @@ internal static class SqlWindowExpressions
         for (var index = windows.Count - 1; index >= 0; index--)
         {
             var window = windows[index];
-            var arguments = SqlGrammar.WindowCall.Match(expression.Substring(window.Start, window.Length)).Groups["args"].Value;
+            var call = SqlGrammar.WindowCall.Match(expression.Substring(window.Start, window.Length));
+            if (SqlGrammar.HasReduction(call.Groups["spec"].Value))
+            {
+                return true;
+            }
+
+            var arguments = call.Groups["args"].Value;
             expression = string.Concat(expression.AsSpan(0, window.Start), arguments, expression.AsSpan(window.Start + window.Length));
         }
 

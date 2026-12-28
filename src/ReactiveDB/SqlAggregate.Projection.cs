@@ -70,24 +70,28 @@ internal sealed partial class SqlAggregate<T>
 
         /// <summary>Derives result types fixed by the operation or preserved from the argument so empty and all-null groups keep their declared type.</summary>
         /// <returns>Result declaration, or null when the argument type or operation result type is unknown.</returns>
-        internal string? Declaration()
+        internal string? Declaration() => Application is { } call
+            ? SqlApplicationScalar.Declaration(call.Function.ReturnType)
+            : Declaration(SqlCastReader<T>.TypeOf(Read.Target));
+
+        /// <summary>Derives the result type for projections from arguments that are typed only as projections.</summary>
+        /// <returns>Result declaration, or null when it depends on row values.</returns>
+        internal string? StaticDeclaration()
         {
-            if (Application is { } call)
+            var input = SqlStaticType.Of(Read);
+            return Declaration(input) ?? SqlReductionType.Measured(Operation, input, Quantile);
+        }
+
+        /// <summary>Derives a result type from the argument type.</summary>
+        /// <param name="input">Argument declaration.</param>
+        /// <returns>Result declaration, or null when it is unknown.</returns>
+        private string? Declaration(string? input)
+        {
+            if (Operation is TextOperation or "SEM")
             {
-                return SqlApplicationScalar.Declaration(call.Function.ReturnType);
+                return Operation == TextOperation ? "VARCHAR" : "DOUBLE";
             }
 
-            if (Operation == TextOperation)
-            {
-                return "VARCHAR";
-            }
-
-            if (Operation == "SEM")
-            {
-                return "DOUBLE";
-            }
-
-            var input = SqlCastReader<T>.TypeOf(Read.Target);
             if (SqlArgExtrema.Supports(Operation))
             {
                 return input is not null && ArgLimit > 0 ? $"{input}[]" : input;

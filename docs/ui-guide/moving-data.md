@@ -229,14 +229,14 @@ Procedures, triggers, users and the SQL text of views are not copied.
 
 ## Save a ReactiveDB database as a folder
 
-A folder with text files can be read without this application and can be kept in version control. For a daily copy, [back up the database](administration.md#back-up-a-database) instead, which is faster.
+A folder with JSON or CSV files can be read without this application and can be kept in version control. For a daily copy, [back up the database](administration.md#back-up-a-database) instead, which is faster.
 
 1. Select the ReactiveDB database, open the **Database** menu, and choose **Import and export**, then **Export database as a folder…**.
 2. Choose where to create the folder, and its name. The folder must not exist yet.
 3. Choose the **Format of the rows**. **JSON (keeps every type)** works for every table. **CSV** and **Parquet** are smaller, but they do not store some types. The form says so.
 4. Select **Export**.
 
-The folder has a file for each table and a file with the definitions of the tables, views, indexes and sequences.
+The folder has a file for each table and a file with the definitions of the schemas, types, tables with their keys and indexes, views, sequences and macros, and the roles with their rights. Temporary tables are not included. A view that no longer matches its tables stops the export, and the message names it.
 
 To read it again:
 

@@ -20,14 +20,20 @@ internal sealed partial class SqlSession(SqlConnectionRandom owner)
         + @"|RESET\s+" + ScopePattern + @"(?:search_path|schema))\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
+    /// <summary>Handle supplying shared execution limits and diagnostics for unpooled connections.</summary>
+    private SqlSession? _settings;
+
     /// <summary>Ordered schemas for unqualified lookup. The first entry receives unqualified creations.</summary>
     private string[] _path = DefaultPath;
 
     /// <summary>Gets the ordered search path.</summary>
-    internal string[] Path => Volatile.Read(ref _path);
+    internal string[] Path => Volatile.Read(ref Settings._path);
 
     /// <summary>Gets this handle's diagnostic store.</summary>
-    internal SqlDiagnosticLog Log { get; } = new();
+    internal SqlDiagnosticLog Log { get; private set; } = new();
+
+    /// <summary>Gets the owner of handle-wide settings.</summary>
+    private SqlSession Settings => _settings ?? this;
 
     /// <summary>Gets the search path of settings that may not exist yet.</summary>
     /// <param name="session">Settings, or null when none were created.</param>
@@ -68,7 +74,8 @@ internal sealed partial class SqlSession(SqlConnectionRandom owner)
         }
 
         using var budget = new SqlStatementLimits.Scope(Limits?.Begin());
-        return TryApplySetting(sql) || TryApplyVariable(sql) || TryResetRejects(sql) || Apply(sql, definitions);
+        var settings = Settings;
+        return settings.TryApplySetting(sql) || TryApplyVariable(sql) || TryResetRejects(sql) || settings.Apply(sql, definitions);
     }
 
     /// <summary>Resolves one optionally catalog-qualified schema.</summary>

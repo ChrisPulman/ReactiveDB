@@ -37,7 +37,7 @@ public sealed class GridReleaseTests
             var section = (ReportSection)view.Shell.OpenSource(session, Probe)!.Current!;
             await Interface.UntilAsync(() => section.Rows.Count == names.Length);
             var grid = Interface.Find<UI.Views.ResultGrid>(section.View);
-            _ = grid.Focus();
+            Interface.Focus(grid);
             grid.Select(0, 0);
             names = [Second, Third];
             section.Refresh();

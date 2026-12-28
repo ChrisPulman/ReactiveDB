@@ -2,7 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace ReactiveDB;
@@ -42,16 +41,7 @@ internal static class SqlJsonMergePatch
                         throw new FormatException("JSON_MERGE_PATCH requires JSON strings.");
                     }
 
-                    JsonNode? patch;
-                    try
-                    {
-                        patch = JsonNode.Parse(json);
-                    }
-                    catch (JsonException exception)
-                    {
-                        throw new FormatException("Invalid JSON document.", exception);
-                    }
-
+                    var patch = SqlJsonText.ParseNode(json);
                     result = isSqlNull || result is not JsonObject ? patch : Merge(result, patch);
                     isSqlNull = false;
                 }

@@ -25,7 +25,8 @@ internal sealed partial class SqlExpression<T>
         {
             Advance();
             var type = SqlCollectionDeclaration.ExtractDeclaration(source);
-            return SqlDeclaredReader<T>.Bind(row => SqlMap.Index(source(row), first(row)), type);
+            var read = SqlDeclaredReader<T>.Bind(row => SqlMap.Index(source(row), first(row)), type);
+            return type is null ? SqlStaticType.Attach(read, SqlMap.IndexedType(source, first)) : read;
         }
 
         Require(":");

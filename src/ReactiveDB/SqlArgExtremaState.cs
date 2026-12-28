@@ -255,7 +255,7 @@ internal sealed class SqlArgExtremaState<T>(string operation, int limit, bool di
 
         if (_ordinal < limit)
         {
-            budget?.Reserve();
+            budget?.Reserve(new SqlReductionPair(argument, value));
         }
 
         return true;

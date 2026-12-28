@@ -36,6 +36,7 @@ jobs:
         with: *sdk
       - run: dotnet run --file scripts/TestPerformanceGate.cs -c Release -p:TreatWarningsAsErrors=true
       - run: dotnet build ReactiveDB.slnx -c Release -warnaserror
+      - run: dotnet run --file scripts/VerifyApiReview.cs
       - run: dotnet run --file scripts/VerifyDocumentedExamples.cs -- net10.0
       - run: dotnet run --file scripts/VerifyDocumentedExamples.cs -- net11.0
 

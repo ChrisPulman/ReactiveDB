@@ -15,6 +15,9 @@ internal static class AsyncWork
     /// <summary>Items at which an asynchronous sort first moves off the caller.</summary>
     internal const int SortYieldThreshold = 256;
 
+    /// <summary>Rows whose subqueries a mutation evaluates before it leaves the caller. Each subquery can visit a scan batch of its own.</summary>
+    internal const int NestedBatch = 32;
+
     /// <summary>Resumes the remaining work on the thread pool.</summary>
     /// <returns>An awaitable that always completes asynchronously.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -35,6 +38,13 @@ internal static class AsyncWork
         scanned = 0;
         return true;
     }
+
+    /// <summary>Moves a mutation that visits at least one scan batch off the caller before it starts. Smaller mutations do not leave it.</summary>
+    /// <param name="visits">Rows, or pairs of rows, that the mutation visits.</param>
+    /// <param name="token">Cancels before the first row.</param>
+    /// <returns>An awaitable that continues on the thread pool for large mutations.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static PoolDeparture BeforeScan(long visits, CancellationToken token) => new(visits < ScanBatch, token);
 
     /// <summary>Moves a large sort off the caller before it starts.</summary>
     /// <param name="count">Items to sort.</param>
@@ -107,6 +117,72 @@ internal static class AsyncWork
     /// <returns>A comparison that treats all items as equal after cancellation.</returns>
     private static Comparison<T> Guard<T>(Comparison<T> comparison, CancellationToken token) =>
         (left, right) => token.IsCancellationRequested ? 0 : comparison(left, right);
+
+    /// <summary>Counts visited rows and leaves the caller when the limit is reached.</summary>
+    /// <param name="Limit">Rows that may run on the caller.</param>
+    /// <remarks>
+    /// The thread pool can finish the next row before the caller tests whether it is complete. The caller then reads on, so the next
+    /// rows leave it again. The number of attempts is bounded, because a reader can also return to this thread on purpose.
+    /// </remarks>
+    internal record struct Departure(int Limit)
+    {
+        /// <summary>Greatest number of further attempts.</summary>
+        internal const int Attempts = 16;
+
+        /// <summary>Visited rows.</summary>
+        private long _visited;
+
+        /// <summary>Thread to leave.</summary>
+        private int _origin;
+
+        /// <summary>Counts one row.</summary>
+        /// <param name="token">Cancels the remaining work.</param>
+        /// <returns>An awaitable that continues on the thread pool when the work must leave the caller, and at once otherwise.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal PoolDeparture Visit(CancellationToken token)
+        {
+            _visited++;
+            return new(_visited < Limit || _visited > Limit + Attempts || !Leaves(), token);
+        }
+
+        /// <summary>Records the thread at the limit, and afterwards tests whether the work is still on it.</summary>
+        /// <returns>Whether to leave the current thread.</returns>
+        private bool Leaves()
+        {
+            if (_visited == Limit)
+            {
+                _origin = Environment.CurrentManagedThreadId;
+                return true;
+            }
+
+            return _origin == Environment.CurrentManagedThreadId;
+        }
+    }
+
+    /// <summary>Continues on the thread pool unless the caller can keep the remaining work.</summary>
+    /// <param name="IsCompleted">Whether to continue on the caller.</param>
+    /// <param name="Token">Cancels the work after the handoff.</param>
+    /// <remarks>An asynchronous method cannot replace this awaiter. Its task could complete before the caller tests it, and the caller would then run the remaining work.</remarks>
+    internal readonly record struct PoolDeparture(bool IsCompleted, CancellationToken Token) : INotifyCompletion
+    {
+        /// <inheritdoc/>
+        public void OnCompleted(Action continuation) =>
+            _ = ThreadPool.QueueUserWorkItem(static action => action(), continuation, preferLocal: false);
+
+        /// <summary>Gets the awaiter for this handoff.</summary>
+        /// <returns>The current awaiter.</returns>
+        internal PoolDeparture GetAwaiter() => this;
+
+        /// <summary>Completes the handoff and observes cancellation.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal void GetResult()
+        {
+            if (!IsCompleted)
+            {
+                Token.ThrowIfCancellationRequested();
+            }
+        }
+    }
 
     /// <summary>Queues scan continuations explicitly, even when runtime async can inline a completed task.</summary>
     /// <param name="Awaiter">The standard yield awaiter, with scheduling delegated to the pool.</param>

@@ -80,7 +80,7 @@ public sealed class LocaleCollationQueryTests
     [Test]
     public async Task SharedMembership()
     {
-        var set = new SqlMembership(true);
+        using var set = new SqlMembership(true);
         set.Add("O");
         await Assert.That(set.Contains("ö")).IsFalse();
         await Assert.That(set.Contains("ö", SqlCollation.Parse("nocase.noaccent"))).IsFalse();

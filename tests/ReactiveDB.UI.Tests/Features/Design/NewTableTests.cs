@@ -134,7 +134,7 @@ public sealed class NewTableTests
 
         // The shortcuts of the page also work beside the list of columns.
         var copy = Interface.Find<CheckBox>(page, static box => box.Content is "Also copy 2 rows from people");
-        _ = copy.Focus();
+        Interface.Focus(copy);
         Interface.Press(view, PhysicalKey.Space);
         await Assert.That(copy.IsChecked).IsTrue();
         Interface.Press(view, PhysicalKey.S, RawInputModifiers.Control);

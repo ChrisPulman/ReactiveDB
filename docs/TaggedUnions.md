@@ -27,7 +27,7 @@ a null union, as `UNION_TAG` shows above.
 When the union declaration and requested member are known and the member name
 is a literal, `UNION_EXTRACT` carries that member's type into the result
 schema. This includes empty queries and inactive members. A dynamic member
-name can vary by row, so its result may instead use value inference.
+name can vary by row, so its result has no declared type and needs a `CAST` in `CREATE TABLE AS`.
 
 ## Common types and implicit casts
 

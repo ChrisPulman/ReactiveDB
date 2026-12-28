@@ -112,12 +112,7 @@ public sealed partial class DatabaseFile
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(schema);
         cancellationToken.ThrowIfCancellationRequested();
-        var fullPath = Path.GetFullPath(path);
-        if (!Path.HasExtension(fullPath) && !File.Exists(fullPath) && !Directory.Exists($"{fullPath}.wal"))
-        {
-            fullPath += FileExtension;
-        }
-
+        var fullPath = Locate(path);
         var lease = File.OpenHandle($"{fullPath}.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         DatabaseProtection? protection = null;
         try
@@ -144,6 +139,7 @@ public sealed partial class DatabaseFile
 
             var recovered = await JournalFiles.RecoverAsync(fullPath, schema, snapshot, protection, cancellationToken).ConfigureAwait(false);
             var restored = await SqlRelations.RestoreAsync(recovered, cancellationToken, onRelationBatch).ConfigureAwait(false);
+            LeftoverFiles.Remove(fullPath, recovered.Version != 0, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             return new(fullPath, lease, schema, restored, storage with { Protection = protection }, identity.Value);
         }

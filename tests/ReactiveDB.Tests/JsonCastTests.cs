@@ -45,13 +45,14 @@ public sealed class JsonCastTests
     public async Task Invalid(string expression) =>
         await Assert.That(async () => await new Database().Current.QuerySql($"SELECT {expression}", CancellationToken.None).SingleAsync()).Throws<FormatException>();
 
-    /// <summary>Returns conversion failure for unsupported CLR inputs and invalid numeric tokens.</summary>
+    /// <summary>Returns conversion failure for malformed documents and application objects, and text for numbers that JSON cannot represent.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     public async Task Unsupported()
     {
+        await Assert.That(SqlJsonCast.Convert("{")).IsNull();
         await Assert.That(SqlJsonCast.Convert(new())).IsNull();
-        await Assert.That(SqlJsonCast.Convert(double.NaN)).IsNull();
+        await Assert.That(SqlJsonCast.Convert(double.NaN)).IsEqualTo("\"NaN\"");
         await Assert.That(SqlJsonCast.Convert(null)).IsNull();
     }
 }

@@ -2,8 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Text;
-
 namespace ReactiveDB.Tests;
 
 /// <summary>Checks validation of skipped UTF-8 string fields in indexed projections.</summary>
@@ -61,7 +59,7 @@ public sealed class AvroColumnSkippedTextTests
         await Assert.That(stream.CanRead).IsTrue();
     }
 
-    /// <summary>Skipped malformed UTF-8 still raises the decoder error.</summary>
+    /// <summary>Skipped malformed UTF-8 raises the format error of the container.</summary>
     /// <param name="logical">Whether to use the logical projection API.</param>
     /// <returns>Test completion.</returns>
     [Test]
@@ -78,7 +76,7 @@ public sealed class AvroColumnSkippedTextTests
         var result = logical
             ? AvroFile.ReadColumnsLogicalAsync(stream, index, [Id], CancellationToken.None)
             : AvroFile.ReadColumnsAsync(stream, index, [Id], CancellationToken.None);
-        await Assert.That(async () => await result.ToArrayAsync()).Throws<DecoderFallbackException>();
+        await Assert.That(async () => await result.ToArrayAsync()).Throws<InvalidDataException>();
         await Assert.That(stream.CanRead).IsTrue();
     }
 

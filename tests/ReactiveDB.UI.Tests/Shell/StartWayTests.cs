@@ -180,7 +180,7 @@ public sealed class StartWayTests
         var button = Interface.Find<Button>(view, static button => Interface.NameOf(button) == ToolButton);
         if (key is { } pressed)
         {
-            _ = button.Focus();
+            Interface.Focus(button);
             Interface.Press(view, pressed);
         }
         else
@@ -200,7 +200,7 @@ public sealed class StartWayTests
         var tools = Interface.Find<Button>(view, static button => button.Content is "Tools");
         if (usesKeys)
         {
-            _ = tools.Focus();
+            Interface.Focus(tools);
             Interface.Press(view, PhysicalKey.Enter);
         }
         else

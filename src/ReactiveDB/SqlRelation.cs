@@ -60,23 +60,6 @@ internal sealed record SqlRelation(string Child, string Parent, SqlUniqueIndex P
         return new(name, reference.Parent, new(names, layout), index);
     }
 
-    /// <summary>Builds the reverse index once after journal recovery.</summary>
-    /// <param name="child">Recovered child table.</param>
-    /// <param name="parent">Recovered parent table.</param>
-    /// <param name="token">Recovery cancellation.</param>
-    /// <returns>Validated relationship.</returns>
-    internal SqlRelation Restore(SqlTable child, SqlTable parent, CancellationToken token)
-    {
-        var counts = Counts.ToBuilder();
-        foreach (var pair in child.Data.Current.Rows)
-        {
-            token.ThrowIfCancellationRequested();
-            Add(counts, pair.Value, parent);
-        }
-
-        return this with { Counts = counts.ToImmutable() };
-    }
-
     /// <summary>Builds the reverse index using the shared recovery work budget.</summary>
     /// <param name="child">Recovered child table.</param>
     /// <param name="parent">Recovered parent table.</param>
@@ -84,6 +67,8 @@ internal sealed record SqlRelation(string Child, string Parent, SqlUniqueIndex P
     /// <returns>Validated relationship.</returns>
     internal async ValueTask<SqlRelation> RestoreAsync(SqlTable child, SqlTable parent, RelationRecoveryWork work)
     {
+        // Another IANA release can change a generated key. The rows stay readable, and the next write of a row enforces the reference.
+        var zoned = child.Layout.Zoned || parent.Layout.Zoned;
         var counts = Counts.ToBuilder();
         foreach (var pair in child.Data.Current.Rows)
         {
@@ -94,7 +79,7 @@ internal sealed record SqlRelation(string Child, string Parent, SqlUniqueIndex P
                 await work.YieldAsync().ConfigureAwait(false);
             }
 
-            Add(counts, pair.Value, parent);
+            Add(counts, pair.Value, parent, zoned);
         }
 
         return this with { Counts = counts.ToImmutable() };
@@ -170,15 +155,16 @@ internal sealed record SqlRelation(string Child, string Parent, SqlUniqueIndex P
     /// <param name="counts">Candidate reverse index.</param>
     /// <param name="row">Child record.</param>
     /// <param name="parent">Parent version.</param>
+    /// <param name="zoned">Whether to accept a missing parent, because time zone rules determine a key.</param>
     /// <exception cref="InvalidOperationException">A referenced parent is missing.</exception>
-    private void Add(ImmutableDictionary<object, int>.Builder counts, SqlRecord row, SqlTable parent)
+    private void Add(ImmutableDictionary<object, int>.Builder counts, SqlRecord row, SqlTable parent, bool zoned = false)
     {
         if (Projection.Key(row) is not { } value)
         {
             return;
         }
 
-        if (!Contains(parent, value))
+        if (!zoned && !Contains(parent, value))
         {
             throw SqlDiagnostic.Constraint($"Foreign key in '{SqlSchemaNames.Display(Child)}' has no matching row in '{SqlSchemaNames.Display(Parent)}'.");
         }

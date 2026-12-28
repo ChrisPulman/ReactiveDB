@@ -9,28 +9,6 @@ namespace ReactiveDB;
 /// <summary>Maintains referential constraints across statement and catalog boundaries.</summary>
 internal static class SqlRelations
 {
-    /// <summary>Rebuilds dependencies only after all tables and journal deltas have loaded.</summary>
-    /// <param name="snapshot">Final recovered catalog.</param>
-    /// <param name="token">Recovery cancellation.</param>
-    /// <returns>Snapshot with validated reverse indexes.</returns>
-    internal static DatabaseSnapshot Restore(DatabaseSnapshot snapshot, CancellationToken token)
-    {
-        var relations = snapshot.Relations;
-        foreach (var pair in snapshot.Tables)
-        {
-            if (pair.Value is SqlTable child)
-            {
-                foreach (var reference in child.Layout.References)
-                {
-                    var (bound, parent) = Bind(snapshot, pair.Key, child, reference);
-                    relations = relations.Add(bound.Restore(child, parent, token));
-                }
-            }
-        }
-
-        return WithRelations(snapshot, relations);
-    }
-
     /// <summary>Validates recovered relations while yielding across catalog and row batches.</summary>
     /// <param name="snapshot">Final recovered catalog.</param>
     /// <param name="token">Recovery cancellation.</param>
@@ -39,6 +17,7 @@ internal static class SqlRelations
     internal static async ValueTask<DatabaseSnapshot> RestoreAsync(DatabaseSnapshot snapshot, CancellationToken token, Action? onBatch = null)
     {
         var work = new RelationRecoveryWork(onBatch, token);
+        snapshot = await SqlDeferredRows.SettleAsync(snapshot, work, token).ConfigureAwait(false);
         var relations = snapshot.Relations.ToBuilder();
         foreach (var pair in snapshot.Tables)
         {

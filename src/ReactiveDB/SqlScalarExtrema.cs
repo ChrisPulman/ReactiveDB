@@ -37,7 +37,7 @@ internal static class SqlScalarExtrema
             return SqlProjectionReader<T>.Bind(promoted, SqlTypeInspection.Declaration(promoted));
         }
 
-        return SqlProjectionReader<T>.Bind(select, type);
+        return SqlProjectionReader<T>.Bind(select, type ?? Combined(args));
     }
 
     /// <summary>Shares the scalar fallback slot with integer math functions.</summary>
@@ -57,6 +57,16 @@ internal static class SqlScalarExtrema
     {
         var first = SqlTypeInspection.Declaration(args[0]);
         return args.TrueForAll(read => SqlTypeInspection.Declaration(read) == first) ? first : null;
+    }
+
+    /// <summary>Finds the type of operands that are promoted while they are compared.</summary>
+    /// <typeparam name="T">Row type.</typeparam>
+    /// <param name="args">Operands.</param>
+    /// <returns>Result declaration or null.</returns>
+    private static string? Combined<T>(List<Func<T, object?>> args)
+    {
+        var common = SqlStaticType.Common(args);
+        return common == "REAL" && args.Exists(static read => SqlOperatorType.Name(SqlStaticType.Of(read)) is not ("REAL" or SqlStaticType.Untyped)) ? "DOUBLE" : common;
     }
 
     /// <summary>Reads each operand once and ignores nulls.</summary>

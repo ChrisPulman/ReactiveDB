@@ -113,13 +113,13 @@ internal sealed class SqlClock(SqlTransactionContext context, string query)
     /// <param name="columns">Expression bindings.</param>
     internal void Map<T>(Dictionary<string, Func<T, object?>> columns)
     {
-        columns["\0txid"] = _ => context.Identity;
-        columns["\0query"] = _ => context.Query ?? query;
-        columns["\0queryid"] = _ => context.QueryIdentity;
-        columns[DateKey] = _ => _date;
-        columns[TimeKey] = _ => _time;
-        columns[StampKey] = _ => _timestamp;
-        columns[LocalStampKey] = _ => _localTimestamp;
+        columns["\0txid"] = SqlProjectionReader<T>.Bind(_ => context.Identity, "UBIGINT");
+        columns["\0query"] = SqlProjectionReader<T>.Bind(_ => context.Query ?? query, "VARCHAR");
+        columns["\0queryid"] = SqlProjectionReader<T>.Bind(_ => context.QueryIdentity, "UBIGINT");
+        columns[DateKey] = SqlProjectionReader<T>.Bind(_ => _date, "DATE");
+        columns[TimeKey] = SqlProjectionReader<T>.Bind(_ => _time, "TIME");
+        columns[StampKey] = SqlProjectionReader<T>.Bind(_ => _timestamp, "TIMESTAMP");
+        columns[LocalStampKey] = SqlProjectionReader<T>.Bind(_ => _localTimestamp, "TIMESTAMP");
     }
 
     /// <summary>Projects the clock into the session time zone.</summary>

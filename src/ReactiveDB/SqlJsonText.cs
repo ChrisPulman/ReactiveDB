@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -16,14 +17,23 @@ internal static class SqlJsonText
     /// <summary>Parses an owned read-only document.</summary>
     /// <param name="json">JSON text.</param>
     /// <returns>The parsed document, owned by the caller.</returns>
-    /// <exception cref="FormatException">The text is not valid JSON.</exception>
-    internal static JsonDocument Parse(string json)
+    /// <exception cref="FormatException">The text is not valid JSON, or a string in it is not Unicode text.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static JsonDocument Parse(string json) => Parse(json, default);
+
+    /// <summary>Parses an owned read-only document.</summary>
+    /// <param name="json">JSON text.</param>
+    /// <param name="options">Limits of the document.</param>
+    /// <returns>The parsed document, owned by the caller.</returns>
+    /// <exception cref="FormatException">The text is not valid JSON, or a string in it is not Unicode text.</exception>
+    internal static JsonDocument Parse(string json, JsonDocumentOptions options)
     {
         try
         {
-            return JsonDocument.Parse(json);
+            JsonSurrogates.Validate(json);
+            return JsonDocument.Parse(json, options);
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             throw new FormatException(InvalidDocument, exception);
         }
@@ -32,14 +42,15 @@ internal static class SqlJsonText
     /// <summary>Parses a mutable node tree.</summary>
     /// <param name="json">JSON text.</param>
     /// <returns>The parsed node, or null for the JSON null literal.</returns>
-    /// <exception cref="FormatException">The text is not valid JSON.</exception>
+    /// <exception cref="FormatException">The text is not valid JSON, or a string in it is not Unicode text.</exception>
     internal static JsonNode? ParseNode(string json)
     {
         try
         {
+            JsonSurrogates.Validate(json);
             return JsonNode.Parse(json);
         }
-        catch (JsonException exception)
+        catch (Exception exception) when (exception is JsonException or ArgumentException)
         {
             throw new FormatException(InvalidDocument, exception);
         }

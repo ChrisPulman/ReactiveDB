@@ -45,21 +45,14 @@ internal static class SqlJsonClean
             return null;
         }
 
-        try
+        using var document = SqlJsonText.Parse(SqlMath.Text(source)!);
+        var stream = new ArrayBufferWriter<byte>();
+        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
         {
-            using var document = JsonDocument.Parse(SqlMath.Text(source)!);
-            var stream = new ArrayBufferWriter<byte>();
-            using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
-            {
-                Write(writer, document.RootElement, normalize);
-            }
+            Write(writer, document.RootElement, normalize);
+        }
 
-            return Encoding.UTF8.GetString(stream.WrittenSpan);
-        }
-        catch (JsonException error)
-        {
-            throw new FormatException("Invalid JSON document.", error);
-        }
+        return Encoding.UTF8.GetString(stream.WrittenSpan);
     }
 
     /// <summary>Collects members with stable UTF-8 key ordering when requested.</summary>

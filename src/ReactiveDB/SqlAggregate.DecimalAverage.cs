@@ -23,7 +23,7 @@ internal sealed partial class SqlAggregate<T>
             var modeBudget = item.Distinct ? null : budget;
             if (!mode)
             {
-                budget?.ReserveValue(item.Distinct, item.Quantile, Count);
+                budget?.ReserveValue(item.Distinct, item.Quantile, Count, value);
                 modeBudget = null;
             }
 

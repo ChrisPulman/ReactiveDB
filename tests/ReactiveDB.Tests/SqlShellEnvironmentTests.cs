@@ -48,6 +48,7 @@ public sealed class SqlShellEnvironmentTests
     [Test]
     public async Task InvalidGrants()
     {
+        await Assert.That(static () => SqlShellEnvironment.IsAllowed(null!)).Throws<ArgumentNullException>();
         await Assert.That(SqlShellEnvironment.IsAllowed("path")).IsTrue();
         await Assert.That(SqlShellEnvironment.IsAllowed("PASSWORD")).IsFalse();
         await Assert.That(static () => SqlShellEnvironment.Enable(null!)).Throws<ArgumentNullException>();

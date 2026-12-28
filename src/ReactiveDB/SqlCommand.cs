@@ -102,8 +102,11 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     private static readonly System.Buffers.SearchValues<char> WordCharacters =
         System.Buffers.SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_");
 
+    /// <summary>Statement of the last transaction. It has completed before a caller reads the count.</summary>
+    private ValueTask<long> _staged;
+
     /// <summary>Gets the count from the staged statement.</summary>
-    internal long Affected { get; private set; }
+    internal ValueTask<long> Affected => _staged;
 
     /// <summary>Validates the entire command before opening a writable table.</summary>
     /// <param name="text">SQL statement.</param>
@@ -151,8 +154,20 @@ internal sealed class SqlCommand(string sql, List<IReadOnlyDictionary<string, ob
     /// <param name="transaction">Staging catalog.</param>
     /// <param name="token">Cancellation before commit.</param>
     /// <returns>Completion of the statement.</returns>
-    internal async ValueTask StageAsync(DatabaseTransaction transaction, CancellationToken token) =>
-        Affected = await transaction.ExecuteCoreAsync(SqlComments.Blank(sql), output, token).ConfigureAwait(false);
+    internal ValueTask StageAsync(DatabaseTransaction transaction, CancellationToken token)
+    {
+        var staged = transaction.ExecuteCoreAsync(SqlComments.Blank(sql), output, token);
+        if (staged.IsCompletedSuccessfully)
+        {
+            _staged = staged;
+            return default;
+        }
+
+        // The task of the statement also completes the transaction callback, so no continuation is necessary to keep its result.
+        var pending = staged.AsTask();
+        _staged = new(pending);
+        return new(pending);
+    }
 
     /// <summary>Rejects a bare alias that is probably a misspelled clause of a DELETE without a condition. As an alias it would remove every row.</summary>
     /// <param name="text">Normalized statement.</param>

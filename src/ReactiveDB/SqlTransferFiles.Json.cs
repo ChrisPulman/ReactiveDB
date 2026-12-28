@@ -67,6 +67,27 @@ internal static partial class SqlTransferFiles
         }
     }
 
+    /// <summary>Writes a SQL map whose keys have no property name as an array of entries.</summary>
+    /// <param name="writer">Current JSON output.</param>
+    /// <param name="map">Ordered key and value pairs.</param>
+    /// <param name="column">Top-level field for diagnostics.</param>
+    /// <param name="token">Statement cancellation.</param>
+    private static void WriteJsonEntries(Utf8JsonWriter writer, SqlMap map, string column, CancellationToken token)
+    {
+        writer.WriteStartArray();
+        for (var index = 0; index < map.Count; index++)
+        {
+            writer.WriteStartObject();
+            writer.WritePropertyName(SqlCopyJsonMap.KeyProperty);
+            WriteJsonCell(writer, map[index].Key, column, token);
+            writer.WritePropertyName(SqlCopyJsonMap.ValueProperty);
+            WriteJsonCell(writer, map[index].Value, column, token);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+    }
+
     /// <summary>Writes ordered JSON properties for a SQL map.</summary>
     /// <param name="writer">Current JSON output.</param>
     /// <param name="map">Ordered key and value pairs.</param>
@@ -75,6 +96,12 @@ internal static partial class SqlTransferFiles
     /// <exception cref="NotSupportedException">A key cannot be represented uniquely.</exception>
     private static void WriteJsonMap(Utf8JsonWriter writer, SqlMap map, string column, CancellationToken token)
     {
+        if (map.Count != 0 && SqlCopyJsonMap.IsComposite(map[0].Key))
+        {
+            WriteJsonEntries(writer, map, column, token);
+            return;
+        }
+
         writer.WriteStartObject();
         var names = map.Count > 1 ? new HashSet<string>(map.Count, StringComparer.Ordinal) : null;
         for (var index = 0; index < map.Count; index++)
@@ -83,7 +110,6 @@ internal static partial class SqlTransferFiles
             var key = entry.Key switch
             {
                 bool flag => flag ? "true" : "false",
-                SqlUnion.Value => throw new NotSupportedException($"COPY cannot write a tagged map key in '{column}'."),
                 _ => Canonical(entry.Key, column),
             };
 

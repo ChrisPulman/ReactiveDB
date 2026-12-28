@@ -32,7 +32,7 @@ internal record struct SqlSum
     internal readonly bool IsEmpty => this == default && _ordinary.Scale == 0;
 
     /// <summary>Gets the completed sum.</summary>
-    internal readonly object Value => _tail.HasValue ? _tail.Total(SqlWideMath.ToDouble(Subtotal)) : Subtotal;
+    internal readonly object Value => _tail.HasValue ? _tail.Total(Subtotal) : Subtotal;
 
     /// <summary>Gets the sum before floating contributions outside decimal range.</summary>
     private readonly object Subtotal => _exact.Count > 0 ? _exact.Value(_ordinary, (BigInteger)_wide) : NonDecimalValue;
@@ -48,6 +48,11 @@ internal record struct SqlSum
             if (_wideCount == 0)
             {
                 return _ordinary;
+            }
+
+            if (!_exact.Integral.IsZero)
+            {
+                return SpilledValue();
             }
 
             return _ordinary == decimal.Truncate(_ordinary)
@@ -80,7 +85,7 @@ internal record struct SqlSum
     {
         if (_tail.HasValue)
         {
-            return _tail.Total(SqlWideMath.ToDouble(Subtotal), count);
+            return _tail.Total(Subtotal, count);
         }
 
         if (_exact.Count > 0)
@@ -90,10 +95,15 @@ internal record struct SqlSum
 
         if (_extendedCount > 0)
         {
-            return ((double)(_exact.Integral + _wide) + (double)_ordinary) / count;
+            return ((double)(_exact.Integral + _wide) + SqlRealNumber.FromDecimal(_ordinary)) / count;
         }
 
-        return _wideCount > 0 ? (object)(((double)_wide + (double)_ordinary) / count) : _ordinary / count;
+        if (!_exact.Integral.IsZero)
+        {
+            return SqlIntegerRatio.Divide(_exact.Integral + _wide, count) + ((double)_ordinary / count);
+        }
+
+        return _wideCount > 0 ? (object)(((double)_wide + SqlRealNumber.FromDecimal(_ordinary)) / count) : _ordinary / count;
     }
 
     /// <summary>Adds or removes an already bound input.</summary>
@@ -117,7 +127,7 @@ internal record struct SqlSum
         if (value is Int128 wide)
         {
             _wideCount += remove ? -1 : 1;
-            _wide = remove ? checked(_wide - wide) : checked(_wide + wide);
+            AddWide(wide, remove);
             return;
         }
 
@@ -128,14 +138,14 @@ internal record struct SqlSum
     /// <param name="other">Following segment.</param>
     internal void Merge(SqlSum other)
     {
-        if (other._exact.Count != 0 || other._extendedCount != 0)
+        if (other._exact.Count != 0 || other._extendedCount != 0 || !other._exact.Integral.IsZero)
         {
             _exact.Merge(other._exact);
         }
 
         _tail.Merge(other._tail);
         AddOrdinary(other._ordinary);
-        _wide = checked(_wide + other._wide);
+        AddWide(other._wide, false);
         _wideCount += other._wideCount;
         _extendedCount += other._extendedCount;
     }
@@ -150,16 +160,54 @@ internal record struct SqlSum
             return;
         }
 
-        var number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
-        var contribution = remove ? -number : number;
         if (value is double or float)
         {
-            // Match the ordered decimal rounding of vector floating-point reductions.
-            _ordinary += contribution;
+            AddReal(SqlWideMath.ToDouble(value), remove);
             return;
         }
 
-        AddOrdinary(contribution);
+        var number = Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+
+        AddOrdinary(remove ? -number : number);
+    }
+
+    /// <summary>Accumulates a floating value with the ordered decimal rounding of vector reductions.</summary>
+    /// <param name="value">Value inside the decimal range, or a nonfinite value.</param>
+    /// <param name="remove">Whether the value leaves a window frame.</param>
+    private void AddReal(double value, bool remove)
+    {
+        var number = SqlRealNumber.ToDecimal(value);
+        try
+        {
+            _ordinary += remove ? -number : number;
+        }
+        catch (OverflowException)
+        {
+            _tail.Spill(value, remove);
+        }
+    }
+
+    /// <summary>Accumulates a 128-bit integer and keeps totals that leave its range.</summary>
+    /// <param name="value">Integer value.</param>
+    /// <param name="remove">Whether the value leaves a window frame.</param>
+    private void AddWide(Int128 value, bool remove)
+    {
+        try
+        {
+            _wide = remove ? checked(_wide - value) : checked(_wide + value);
+        }
+        catch (OverflowException)
+        {
+            _exact.AddInteger(value, remove);
+        }
+    }
+
+    /// <summary>Finalizes integers whose running total left the 128-bit range.</summary>
+    /// <returns>Total inside the supported range.</returns>
+    private readonly object SpilledValue()
+    {
+        var total = _exact.Integral + _wide;
+        return decimal.IsInteger(_ordinary) ? checked((Int128)(total + new BigInteger(_ordinary))) : SqlDecimalMath.Binary(total, _ordinary, "+")!;
     }
 
     /// <summary>Preserves the subtotal when CLR decimal overflows or silently drops fractional digits.</summary>

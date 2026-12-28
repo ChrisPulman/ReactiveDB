@@ -119,7 +119,7 @@ public sealed class RowIdentityTests
 
         // The search cannot start between these two lines, however slow the computer is.
         page.Layout.Find.Text = "o";
-        _ = page.Grid.Focus();
+        Interface.Focus(page.Grid);
         await Interface.UntilAsync(() => page.Section.Arrangement.Find == "o");
         await Assert.That(page.Grid.Current!.Value.Row).IsEqualTo(row);
         await Assert.That(page.Grid.Offset.Y).IsGreaterThan(0);
@@ -146,7 +146,7 @@ public sealed class RowIdentityTests
 
         // The search cannot start between these two lines, however slow the computer is.
         page.Layout.Find.Text = Common;
-        _ = field.Focus();
+        Interface.Focus(field);
         page.Press(PhysicalKey.A, RawInputModifiers.Control);
         page.Type("Ma");
         await Interface.UntilAsync(() => page.Section.Arrangement.Find == Common);

@@ -229,6 +229,6 @@ Live attachments are read-only. One SQL transaction can write to only one
 database. To change several writable native databases, use a separate
 transaction for each. Those commits are independent, so a later failure does
 not roll back an earlier commit. An explicit `BEGIN` on a connection requires
-its default catalog and schema. Open a connection with the writable database
+its default catalog, in which any schema can be selected. Open a connection with the writable database
 as its primary to run an explicit transaction against that database.
 See [Attached databases](Attachments.md).

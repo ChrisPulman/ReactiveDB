@@ -206,9 +206,11 @@ internal static class SqlTemporalSeries
     {
         await Task.CompletedTask.ConfigureAwait(false);
         var current = start;
+        var departure = new AsyncWork.Departure(AsyncWork.ScanBatch);
         while (Within(current, stop, positive, inclusive))
         {
             token.ThrowIfCancellationRequested();
+            await departure.Visit(token);
             yield return current;
             if (SqlExtendedTemporal.Compare(current, stop) == 0 || Next(current, step, positive) is not { } next)
             {

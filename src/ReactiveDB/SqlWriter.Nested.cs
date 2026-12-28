@@ -34,6 +34,7 @@ internal sealed partial class SqlWriter<TKey, TRow>
         var removed = new List<TKey>();
         var added = new List<TRow>();
         var source = join is null ? null : await SqlStatementLimits.Active.CollectAsync(join.Rows, token).ConfigureAwait(false);
+        var departure = new AsyncWork.Departure(AsyncWork.NestedBatch);
         foreach (var pair in before.Rows)
         {
             token.ThrowIfCancellationRequested();
@@ -61,6 +62,7 @@ internal sealed partial class SqlWriter<TKey, TRow>
         {
             if (source is null)
             {
+                await departure.Visit(token);
                 await predicate.Prepare(target).ConfigureAwait(false);
                 return filter(target);
             }
@@ -68,6 +70,7 @@ internal sealed partial class SqlWriter<TKey, TRow>
             foreach (var row in source)
             {
                 token.ThrowIfCancellationRequested();
+                await departure.Visit(token);
                 join!.Select(row);
                 await predicate.Prepare(target).ConfigureAwait(false);
                 if (filter(target))

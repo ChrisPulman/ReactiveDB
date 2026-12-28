@@ -49,7 +49,9 @@ internal sealed partial class SqlExpression<T>
         }
 
         Require(")");
-        return row =>
+        return SqlStaticType.Attach<T>(Read, "TYPE");
+
+        object? Read(T row)
         {
             var values = new object?[readers.Count];
             for (var index = 0; index < readers.Count; index++)
@@ -58,6 +60,6 @@ internal sealed partial class SqlExpression<T>
             }
 
             return SqlMakeType.Create(values, names);
-        };
+        }
     }
 }

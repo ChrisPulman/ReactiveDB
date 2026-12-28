@@ -19,6 +19,9 @@ internal sealed class SqlMad
     /// <summary>Whether the input can exceed decimal range.</summary>
     private bool _floating;
 
+    /// <summary>Whether an observation needs more digits than a CLR decimal has.</summary>
+    private bool _exact;
+
     /// <summary>Distinguishes calendar dates and timestamps from times of day and numbers.</summary>
     private Type? _temporal;
 
@@ -33,7 +36,8 @@ internal sealed class SqlMad
         }
 
         _decimal |= value is decimal;
-        _floating |= value is float or double or Int128;
+        _exact |= value is ExactDecimal;
+        _floating |= value is float or double or Int128 or UInt128 or BigInteger;
         _values.Add(value);
     }
 
@@ -51,8 +55,13 @@ internal sealed class SqlMad
             return Measure(SqlWideMath.ToDouble);
         }
 
+        if (_exact)
+        {
+            return SqlDecimalMiddle.Deviation(_values);
+        }
+
         var result = Measure(SqlWideMath.ToDecimal);
-        return _decimal ? (object)result : (double)result;
+        return _decimal ? (object)result : SqlRealNumber.FromDecimal(result);
     }
 
     /// <summary>Finds the middle of a nonempty sample without overflowing a same-sign sum.</summary>

@@ -5,7 +5,6 @@
 using System.Globalization;
 using ReactiveDB.UI.Data.Editing;
 using ReactiveDB.UI.Data.Schema;
-using ReactiveDB.UI.Data.Web;
 using ReactiveDB.UI.State;
 
 namespace ReactiveDB.UI.Data.Transfer;
@@ -22,11 +21,13 @@ internal static class DatabaseFolder
     /// <summary>Format of small files with typed columns. A few types have no place in it.</summary>
     internal const string Parquet = "parquet";
 
-    /// <summary>Column names in the answer about the types.</summary>
-    private const string ColumnsSql = "SELECT table_schema, table_name, column_name, data_type FROM information_schema.columns ORDER BY table_schema, table_name, ordinal_position";
-
-    /// <summary>Lists the macros of the user.</summary>
-    private const string MacrosSql = "SELECT DISTINCT function_name FROM reactivedb_functions() WHERE internal = false ORDER BY function_name";
+    /// <summary>Lists the columns whose values are written. Views are only definitions, and generated values are calculated again.</summary>
+    private const string ColumnsSql = """
+        SELECT c.table_schema, c.table_name, c.column_name, c.data_type
+        FROM information_schema.columns c JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+        WHERE t.table_type = 'BASE TABLE' AND c.is_generated = 'NEVER'
+        ORDER BY c.table_schema, c.table_name, c.ordinal_position
+        """;
 
     /// <summary>Finds what the folder would not hold.</summary>
     /// <param name="session">Database.</param>
@@ -34,24 +35,11 @@ internal static class DatabaseFolder
     /// <returns>Limits.</returns>
     internal static async Task<FolderLimits> LimitsAsync(NativeSession session, CancellationToken cancellationToken)
     {
-        List<string> macros = [];
         List<string> notCsv = [];
         List<string> notParquet = [];
-        List<string> reserved = [];
-        await foreach (var row in TransferSource.ReadAsync(session, MacrosSql, null, new(), cancellationToken).ConfigureAwait(false))
-        {
-            macros.Add(CellText.Format(row[0]));
-        }
-
         await foreach (var row in TransferSource.ReadAsync(session, ColumnsSql, null, new(), cancellationToken).ConfigureAwait(false))
         {
             var type = CellText.Format(row[^1]);
-            var table = CellText.Format(row[1]);
-            if (LocalNames.Safe(table) != table && !reserved.Contains(table))
-            {
-                reserved.Add(table);
-            }
-
             var name = $"{(row[0] is NativeNames.DefaultSchema ? string.Empty : $"{row[0]}.")}{string.Join('.', row[1..^1])} ({type})";
             if (ColumnFormats.For(null, type).Kind is ValueKind.Nested)
             {
@@ -64,7 +52,7 @@ internal static class DatabaseFolder
             }
         }
 
-        return new(macros, notCsv, notParquet, reserved);
+        return new(notCsv, notParquet);
     }
 
     /// <summary>Writes the database.</summary>
@@ -101,16 +89,8 @@ internal static class DatabaseFolder
     /// <exception cref="InputException">A table exists already.</exception>
     internal static async Task<long> ImportAsync(NativeSession session, string path, CancellationToken cancellationToken)
     {
-        var contents = await CheckAsync(session, path, cancellationToken).ConfigureAwait(false);
-        var rows = await RunAsync(session, path, "IMPORT DATABASE {0}", cancellationToken).ConfigureAwait(false);
-
-        // The engine stores the tables of other schemas, but shows them only after their schema exists.
-        foreach (var schema in contents.Schemas)
-        {
-            _ = await session.ExecuteAsync($"CREATE SCHEMA IF NOT EXISTS {NativeNames.Declared(schema)}", cancellationToken).ConfigureAwait(false);
-        }
-
-        return rows;
+        _ = await CheckAsync(session, path, cancellationToken).ConfigureAwait(false);
+        return await RunAsync(session, path, "IMPORT DATABASE {0}", cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Creates a database from a folder. A failed import leaves no file behind.</summary>

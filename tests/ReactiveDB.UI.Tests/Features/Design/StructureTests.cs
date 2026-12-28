@@ -123,7 +123,7 @@ public sealed class StructureTests
         await Assert.That(run.IsEffectivelyEnabled).IsFalse();
         Interface.Type(view, Customers);
         await Assert.That(run.IsEffectivelyEnabled).IsTrue();
-        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.SubmitAsync(view.Shell.Dialogs);
         await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen && !designer.Design.IsChanged);
         await Assert.That(DesignWindow.Columns(await DesignWindow.DescribeAsync(session, Customers))).IsEqualTo("id, name");
     });
@@ -288,8 +288,7 @@ public sealed class StructureTests
         Interface.Type(view, "number");
         Interface.Press(view, PhysicalKey.S, RawInputModifiers.Control);
         _ = await DesignWindow.DialogAsync(view);
-        Interface.Press(view, PhysicalKey.Enter);
-        await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
+        await Interface.SubmitAsync(view.Shell.Dialogs);
         await Interface.UntilAsync(() => !designer.Design.IsChanged);
         await Assert.That(DesignWindow.Columns(await DesignWindow.DescribeAsync(session, Customers))).IsEqualTo("number, name, city");
     });
@@ -463,8 +462,7 @@ public sealed class StructureTests
         Interface.Press(view, PhysicalKey.S, RawInputModifiers.Control);
         var dialog = await DesignWindow.DialogAsync(view);
         await Assert.That(DesignWindow.Texts(dialog)).Contains("some rows have no value in them: city (1 row).");
-        Interface.Press(view, PhysicalKey.Enter);
-        await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
+        await Interface.SubmitAsync(view.Shell.Dialogs);
         await Assert.That(designer.Design.IsChanged).IsTrue();
     });
 
@@ -554,7 +552,7 @@ public sealed class StructureTests
         designer.Add(DesignPart.Indexes);
         var dialog = await DesignWindow.DialogAsync(view);
         var list = Interface.Find<ListBox>(dialog);
-        _ = list.ContainerFromIndex(1)!.Focus();
+        Interface.Focus(list.ContainerFromIndex(1)!);
         Interface.Press(view, PhysicalKey.ArrowDown);
         Interface.Press(view, PhysicalKey.Space);
         await Assert.That(Interface.Find<TextBox>(dialog, static box => AutomationProperties.GetName(box) == "Name").Text).IsEqualTo("orders_total_idx");
@@ -570,7 +568,7 @@ public sealed class StructureTests
         dialog = await DesignWindow.DialogAsync(view);
         await Interface.UntilAsync(() => DesignWindow.Texts(dialog).Contains(Customers, StringComparison.Ordinal));
         list = Interface.Find<ListBox>(dialog);
-        _ = list.ContainerFromIndex(0)!.Focus();
+        Interface.Focus(list.ContainerFromIndex(0)!);
         Interface.Press(view, PhysicalKey.ArrowDown);
         Interface.Press(view, PhysicalKey.Space);
 
@@ -694,11 +692,8 @@ public sealed class StructureTests
     /// <summary>Runs the shown steps and waits only until the dialog closes.</summary>
     /// <param name="view">Window content.</param>
     /// <returns>Completion of the steps.</returns>
-    private static async Task RunAsync(MainView view)
-    {
-        Interface.Click(Interface.Find<DialogLayer>(view), Run);
-        await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
-    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static Task RunAsync(MainView view) => Interface.SubmitAsync(view.Shell.Dialogs, Run);
 
     /// <summary>Counts the lines that have controls.</summary>
     /// <param name="list">Lines of the designer.</param>

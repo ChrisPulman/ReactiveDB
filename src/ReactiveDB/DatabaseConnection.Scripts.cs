@@ -39,7 +39,7 @@ public sealed partial class DatabaseConnection
                 ordinal = i + 1;
                 token.ThrowIfCancellationRequested();
                 var statement = statements[i];
-                var kind = plan[i] == SqlScriptKind.Execute ? _primary.Current.Session.PreparedKind(statement) : plan[i];
+                var kind = plan[i] == SqlScriptKind.Execute ? (State.Selection?.Database ?? _primary).Current.Session.PreparedKind(statement) : plan[i];
                 if (kind == SqlScriptKind.Query)
                 {
                     var rows = _transaction is { } active ? active.Query(statement, token) : QuerySql(statement, token);

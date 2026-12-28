@@ -99,7 +99,7 @@ internal readonly record struct SqlFillValue(decimal X, decimal Left, decimal Ri
     {
         var first = SqlWideMath.ToDouble(a);
         var second = SqlWideMath.ToDouble(b);
-        var result = double.Lerp(first, second, (double)((X - Left) / (Right - Left)));
+        var result = double.Lerp(first, second, SqlRealNumber.FromDecimal((X - Left) / (Right - Left)));
         var narrowed = T.CreateTruncating(result);
         return T.IsFinite(narrowed) ? narrowed : null;
     }

@@ -161,6 +161,12 @@ internal sealed partial class SqlInformation(
         }
     }
 
+    /// <summary>Describes how the values of a column are generated.</summary>
+    /// <param name="column">Declared column, or null when the relation is not an SQL table.</param>
+    /// <returns>Whether they always are, and the expression as it was written.</returns>
+    private static (string Generated, string? Expression) Generation(SqlColumn? column) =>
+        column?.GeneratedExpression is { } expression ? ("ALWAYS", SqlQuotedNames.Restore(expression)) : ("NEVER", null);
+
     /// <summary>Extracts a simple table name equality when sampling cannot change its meaning.</summary>
     /// <param name="statement">Catalog selection.</param>
     /// <returns>Requested name or null for a full scan.</returns>
@@ -243,12 +249,13 @@ internal sealed partial class SqlInformation(
             {
                 var column = layout?.Columns[ordinal];
                 var type = CatalogType(column, types, ordinal);
+                var (generated, expression) = Generation(column);
                 var required = column is not null && (column.Required || layout!.KeyColumns.Contains(field));
                 ordinal++;
                 yield return
                 [
                     Catalog, schema, table, SqlQuotedNames.Decode(field), ordinal, column?.DefaultLiteral, required ? No : Yes, type.Name, null, null,
-                    type.Precision, type.Radix, type.Scale, type.TimePrecision, "NEVER", null,
+                    type.Precision, type.Radix, type.Scale, type.TimePrecision, generated, expression,
                 ];
             }
         }

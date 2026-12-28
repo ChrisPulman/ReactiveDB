@@ -31,6 +31,15 @@ internal static class SqlGrammar
         + "avg|mean|product|min|max|median|mad|mode|first|arbitrary|last|any_value|"
         + "lttb|list|array_agg|bool_and|bool_or|bitstring_agg|bit_and|bit_or|bit_xor|string_agg|group_concat|listagg";
 
+    /// <summary>Extracts a JSON value by path.</summary>
+    internal const string JsonArrow = "->";
+
+    /// <summary>Extracts a JSON value as text.</summary>
+    internal const string TextArrow = "->>";
+
+    /// <summary>Precedence of JSON extraction, the lowest of all scalar operators.</summary>
+    internal const int Extraction = 0;
+
     /// <summary>All reductions, including sample and population statistics.</summary>
     internal const string AggregateNames = $"{ReductionNames}|var_pop|variance_pop|var_samp|var_sample|variance|stddev_pop|stddev_samp|stddev|sem|"
         + $"{SqlPairedStats.Names}|{SqlArgExtrema.Names}|quantile|"
@@ -63,6 +72,8 @@ internal static class SqlGrammar
     /// <summary>Scalar operators in increasing precedence order.</summary>
     internal static readonly FrozenDictionary<string, int> Precedence = new Dictionary<string, int>(StringComparer.Ordinal)
     {
+        [JsonArrow] = Extraction,
+        [TextArrow] = Extraction,
         ["||"] = 1,
         ["<->"] = 1,
         ["<=>"] = 1,
@@ -116,12 +127,12 @@ internal static class SqlGrammar
     /// <summary>Matches a single scalar token, leaving unary signs to the parser.</summary>
     internal static readonly Regex ScalarToken = new(
         """\A(?:"(?:[^"]|"")*"|[$@]\d+\$|\$[1-9]\d*\b|""" + SqlStringLiteral.Pattern
-        + """|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|\w+(?:\.\w+)*|::|<<|>>|<->|<=>|&&|@>|<@|~~~|\*\*|//|\|\||<>|!=|>=|<=|\S)""",
+        + """|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|\w+(?:\.\w+)*|::|<<|>>|->>|->|<->|<=>|&&|@>|<@|~~~|\*\*|//|\|\||<>|!=|>=|<=|\S)""",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Recognizes boundaries following a parenthesized Boolean expression.</summary>
     internal static readonly Regex GroupEnd = new(
-        @"\A\s*(?:\z|[),]|(?:AND|OR|IS|AS|THEN|WHEN|ELSE|END)\b)",
+        @"\A\s*(?:\z|[),]|(?:AND|OR|AS|THEN|WHEN|ELSE|END)\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Bounded, linear-time grammar shared by all row types.</summary>

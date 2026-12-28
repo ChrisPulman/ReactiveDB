@@ -78,7 +78,7 @@ The sum, difference and product of integers up to 64 bits have a known type here
 
 The CTAS declaration describes the destination column. It is separate from the CLR carrier used while evaluating a SQL expression. For example, an ordinary numeric `SUM` or `AVG` expression can produce a `decimal` value during evaluation, while its CTAS column is declared as shown above. Creating the table applies its declared type to the stored result. Storing a `DOUBLE` can round large integers or decimal fractions. Use an explicit decimal cast around the aggregate when the destination needs a particular decimal scale.
 
-These rules require a known supported input declaration. An expression whose declaration cannot be resolved continues to use the normal observed-value inference rules. An empty or all-null expression with no known declaration falls back to `INTEGER`; an observed empty list without a known element type falls back to `INTEGER[]`. An explicit cast can supply a declaration when appropriate. See [SQL queries](Queries.md) and [window expressions](WindowExpressions.md) for query and frame behavior.
+These rules require a known supported input declaration. CTAS rejects an expression whose declaration cannot be resolved and asks for an explicit cast. See [CTAS column types](structural-ctas.md). See [SQL queries](Queries.md) and [window expressions](WindowExpressions.md) for query and frame behavior.
 
 ## Additional statistical projections
 
@@ -107,7 +107,7 @@ DESCRIBE sensor_totals;
 
 Changing from inferred storage to a known integer SUM declaration can change
 the CLR type returned by a subsequent query over the created table to Int128.
-Unknown measure types still use value inference when materialized.
+A measure without a known type needs a cast when it is materialized.
 
 PIVOT compares group keys and categories using the text collation bound to
 each expression. An explicit category list cannot contain two values equal

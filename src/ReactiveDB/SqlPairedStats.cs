@@ -3,7 +3,6 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections.Frozen;
-using System.Globalization;
 
 namespace ReactiveDB;
 
@@ -75,8 +74,8 @@ internal sealed class SqlPairedStats
     /// <param name="budget">Shared distinct pair counter.</param>
     internal void Add(object dependent, object independent, bool distinct, SqlReductionBudget? budget = null)
     {
-        var x = Convert.ToDouble(independent, CultureInfo.InvariantCulture);
-        var y = Convert.ToDouble(dependent, CultureInfo.InvariantCulture);
+        var x = SqlWideMath.ToDouble(independent);
+        var y = SqlWideMath.ToDouble(dependent);
         if (distinct && !SqlReductionBudget.Add(_seen ??= [], (x, y), budget))
         {
             return;

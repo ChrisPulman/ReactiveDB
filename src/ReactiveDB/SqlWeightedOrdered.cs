@@ -34,7 +34,7 @@ internal sealed class SqlWeightedOrdered<T>(SqlOrderedValues<T>.Term[] terms, bo
     /// <param name="budget">Shared counter for pairs retained before ordering.</param>
     internal void Add(T row, object value, object weight, SqlReductionBudget? budget)
     {
-        budget?.Reserve();
+        budget?.Reserve(new SqlReductionPair(value, weight));
         _rows.Add(row, value, true, false);
         _weights.Add(weight);
     }

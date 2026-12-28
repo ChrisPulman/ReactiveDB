@@ -12,6 +12,9 @@ namespace ReactiveDB;
 [DebuggerDisplay("{Start.Column},{Start.Row} - {End.Column},{End.Row}")]
 internal readonly record struct ExcelRectangle(ExcelAddress Start, ExcelAddress End)
 {
+    /// <summary>Largest number of cells that a workbook can select, which is sixteen complete columns.</summary>
+    private const long MaximumStoredCells = 16 * 1_048_576;
+
     /// <summary>Parses one A1 reference or two ordered references separated by a colon.</summary>
     /// <param name="range">Worksheet range text.</param>
     /// <returns>The inclusive rectangle.</returns>
@@ -32,4 +35,11 @@ internal readonly record struct ExcelRectangle(ExcelAddress Start, ExcelAddress 
 
         return new(start, end);
     }
+
+    /// <summary>Checks a rectangle that the workbook declares, because a few bytes can declare billions of blank cells.</summary>
+    /// <returns>This rectangle.</returns>
+    /// <exception cref="InvalidDataException">The rectangle has too many cells.</exception>
+    internal ExcelRectangle Stored() => (End.Column - Start.Column + 1L) * (End.Row - Start.Row + 1L) <= MaximumStoredCells
+        ? this
+        : throw new InvalidDataException("The workbook declares a range with more than 16,777,216 cells. Read a smaller range.");
 }

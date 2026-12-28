@@ -41,12 +41,17 @@ public sealed class BrowserDatabase : IDisposable
     /// <param name="schema">Typed serialization registrations.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>The opened database.</returns>
+    /// <exception cref="ArgumentNullException">The store, name or schema is null.</exception>
+    /// <exception cref="ArgumentException">The name is blank.</exception>
+    /// <exception cref="OperationCanceledException">Cancellation was requested before or during recovery.</exception>
     public static async ValueTask<BrowserDatabase> OpenAsync(IBrowserCheckpointStore store, string name, DatabaseSchema schema, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(schema);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        cancellationToken.ThrowIfCancellationRequested();
         var bytes = await store.ReadAsync(name, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
         var database = bytes is null ? new Database() : await Database.FromCheckpointAsync(bytes, schema, cancellationToken).ConfigureAwait(false);
         return new(database, store, schema, name);
     }

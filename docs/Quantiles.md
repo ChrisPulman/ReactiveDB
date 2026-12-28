@@ -1,6 +1,6 @@
 # Exact quantiles
 
-`quantile_cont(value, fraction)` interpolates between neighboring sorted non-null values. For `n` values and a non-negative fraction `p`, it interpolates at zero-based position `p * (n - 1)`. Integer inputs produce a double, decimal inputs produce a decimal, and date interpolation produces a timestamp. Time and timestamp inputs retain their temporal types.
+`quantile_cont(value, fraction)` interpolates between neighboring sorted non-null values. For `n` values and a non-negative fraction `p`, it interpolates at zero-based position `p * (n - 1)`. Integer inputs produce a double, decimal inputs with up to 38 digits produce a decimal, and date interpolation produces a timestamp. Time and timestamp inputs retain their temporal types.
 
 `quantile_disc(value, fraction)` selects an input value without interpolation. `quantile` is an alias for `quantile_disc`. For a non-negative fraction `p`, the zero-based rank is `max(ceil(p * n) - 1, 0)`. Discrete quantiles retain the input type and also support text.
 

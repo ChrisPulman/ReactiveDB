@@ -114,6 +114,8 @@ WHERE table_name = 'stock'
 ORDER BY ordinal_position;
 ```
 
+For a generated column, `is_generated` is `ALWAYS` and `generation_expression` has its expression. It is `NEVER` for every other column.
+
 To find the columns of the composite key, join on both table and constraint names.
 
 ```sql
@@ -193,7 +195,7 @@ DROP VIEW IF EXISTS low_stock;
 - Views can read other views, typed tables with SQL bindings, joins, grouped queries and common table expressions. Use them as sources for `INSERT ... SELECT` and `CREATE TABLE ... AS`. Write changes to the underlying tables. Recursive view definitions are rejected and nesting is limited to 64 views.
 - A transaction sees its staged changes. A query created before another write retains its earlier inputs. Replacing a view leaves older snapshots usable.
 - A file stores view definitions in its journal and checkpoint. Keep the schema registration for any underlying typed tables. A view needs no registration of its own.
-- Definitions resolve source names when queried. Renaming or dropping a source does not rewrite dependent SQL. Replace the view if its source names change or a wildcard gains or loses columns. Output names remain fixed by position until replacement.
+- Definitions resolve source names when queried. Renaming or dropping a source does not rewrite dependent SQL. A view records the column names of its query when it is created. If those names change later, reading the view fails with an error until you replace the view. Views that an earlier release created without recorded names keep their output names by position until replacement.
 - An unfiltered `SELECT * FROM table_name` view over a SQL table can use the underlying indexes directly when column names and positions match. More complex definitions evaluate their own query before the outer projection.
 
 ## Changing a table
@@ -602,7 +604,7 @@ QUALIFY place <= 2
 ORDER BY team, place
 ```
 
-- `WHERE` filters inputs before window evaluation. `QUALIFY` filters projected values after evaluation and before final ordering and pagination. Use projected names in both `QUALIFY` and the final `ORDER BY`.
+- `WHERE` filters inputs before window evaluation. `QUALIFY` filters projected values after evaluation and before final ordering and pagination. Use projected names in both `QUALIFY` and the final `ORDER BY`. A window call written directly inside `QUALIFY` is not supported.
 - `ROW_NUMBER` numbers individual rows. `RANK` leaves gaps after ties and `DENSE_RANK` counts distinct peer groups. `PERCENT_RANK` and `CUME_DIST` return fractions. `NTILE(n)` splits each partition into buckets, giving larger buckets the earliest numbers.
 - `LAG(value, offset, fallback)` and `LEAD(value, offset, fallback)` look backward and forward. The offset defaults to one. The fallback defaults to null and applies only outside the partition. Use nonnegative integer literals for offsets and positive integer literals for bucket counts and ordinals.
 - `FIRST_VALUE`, `LAST_VALUE` and `NTH_VALUE(value, n)` default to the frame from the partition start through all peers of the current row. Without ordering the frame covers the whole partition. Positions start at one.
@@ -798,7 +800,7 @@ ORDER BY i
 | 2 | 1 |
 | 3 | 2 |
 
-Each row supplies its own parameters. A local alias hides an outer alias of the same name. Correlated scalar queries support aggregates, [ordering by an enclosing value](OrderedOuter.md), [window expressions](WindowOuter.md), inner ordering and limits. A scalar query returning multiple rows raises `InvalidOperationException`. Use `EXISTS`, `IN`, `ANY`, `SOME` or `ALL` when several rows can match.
+Each row supplies its own parameters. A subquery in a grouped `SELECT` or `HAVING` can refer to the current group key. A CTE inside a correlated subquery uses the current outer values. The final `ORDER BY` can evaluate expressions, and `QUALIFY` can use a window call without adding it to the result columns. A local alias hides an outer alias of the same name. Correlated scalar queries support aggregates, [ordering by an enclosing value](OrderedOuter.md), [window expressions](WindowOuter.md), inner ordering and limits. A scalar query returning multiple rows raises `InvalidOperationException`. Use `EXISTS`, `IN`, `ANY`, `SOME` or `ALL` when several rows can match.
 
 A direct equality such as `WHERE b.j = a.i` can use an index built once per enumeration. The index preserves duplicate inner rows and excludes null keys. Integer series check bounds and stride directly. Other predicates can scan the inner input for each outer row. Use a replayable input for those queries.
 
@@ -1086,6 +1088,16 @@ The east row has an `a_total` of 5 and an `a_tally` of 2. The west row has a `b_
 - An explicit list such as `ON category IN ('b' AS blue, 'a' AS amber)` fixes column order and retains categories even when absent from the input. Use `NULL AS missing` to name a null category.
 - Multiple axes such as `ON category, period` produce every combination of categories with underscore-separated names. A pivot permits up to 100,000 generated columns. Only occupied cells hold aggregate state during the scan.
 - Use `ORDER BY` and `LIMIT` after grouping to page wide rows. A dynamic view checks the discovered fields against the schema stored when the view was created. If categories change, replace the view or use an explicit list for a stable schema.
+
+A join can use a pivoted view on either side. The join sees the view's declared names after category discovery. For example, if `samples` contains the categories `x` and `y`, the following view exposes the key and the two sums as `a`, `b` and `c`.
+
+```sql
+CREATE VIEW shaped(a, b, c) AS
+    PIVOT samples ON k USING SUM(n) GROUP BY id;
+SELECT t.id, v.b, v.c FROM keys t LEFT JOIN shaped v ON t.id = v.a;
+```
+
+The same rules apply to subqueries and CTEs, including `UNPIVOT` sources. A join with `USING (a)` requires both sides to expose a column named `a`.
 
 The standard form places the measures before `FOR` and requires an explicit list for each axis.
 

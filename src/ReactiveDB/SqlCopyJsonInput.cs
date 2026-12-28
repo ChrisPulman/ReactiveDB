@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace ReactiveDB;
@@ -117,7 +118,16 @@ internal sealed class SqlCopyJsonInput
     private static object? ReadValue(JsonElement value) =>
         value.ValueKind is JsonValueKind.Object or JsonValueKind.Array
             ? throw SqlConversionPath.Shape("Expected a scalar JSON value.")
-            : Scalar(value);
+            : Number(value);
+
+    /// <summary>Keeps the sign of a negative zero, which an integer cannot hold.</summary>
+    /// <param name="value">Scalar input field.</param>
+    /// <returns>Scalar for the destination converter.</returns>
+    private static object? Number(JsonElement value)
+    {
+        var scalar = Scalar(value);
+        return scalar is 0L && JsonMarshal.GetRawUtf8Value(value)[0] == (byte)'-' ? -0D : scalar;
+    }
 
     /// <summary>Preserves large numeric lexemes and nested text without a floating point conversion.</summary>
     /// <param name="value">Input value.</param>

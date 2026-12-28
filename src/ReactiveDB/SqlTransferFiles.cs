@@ -14,9 +14,6 @@ namespace ReactiveDB;
 /// <summary>Reads and writes COPY data files through the managed CSV, JSON and Parquet codecs.</summary>
 internal static partial class SqlTransferFiles
 {
-    /// <summary>Largest JSON record accepted by COPY FROM.</summary>
-    private const int MaxJsonRecordBytes = 16 * 1024 * 1024;
-
     /// <summary>File stream buffer size.</summary>
     private const int BufferSize = 4096;
 
@@ -52,14 +49,7 @@ internal static partial class SqlTransferFiles
         {
             token.ThrowIfCancellationRequested();
 
-            // A program that has the file open for writing, such as a spreadsheet, does not prevent reading.
-            await using var file = new FileStream(
-                files.Resolve(path),
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete,
-                BufferSize,
-                FileOptions.Asynchronous | FileOptions.SequentialScan);
+            await using var file = SqlFileAccess.Open(files.ResolveLocal(path));
             await using var decoder = SqlTextCompression.Decode(file, path, SqlTextCompression.Resolve(path, options), options.MaxDecodedBytes);
             await using var source = ReadStream(decoder ?? file, targets, options, json, token);
 
@@ -246,7 +236,7 @@ internal static partial class SqlTransferFiles
         options.Format switch
         {
             SqlTransferFormat.Csv => ReadCsvAsync(stream, targets, options, token),
-            SqlTransferFormat.Json => ReadRecordsAsync(new JsonObjectStream(MaxJsonRecordBytes, false).Read(stream, token), json!.Read, token),
+            SqlTransferFormat.Json => ReadRecordsAsync(new JsonObjectStream(options.MaxJsonRecordBytes, false).Read(stream, token), json!.Read, token),
             _ => ReadRecordsAsync(
                 options.ReadEncryption is { } encryption ? Parquet.ReadEncryptedAsync(stream, encryption, token) : Parquet.ReadAsync(stream, token),
                 record => Project(record, targets),
@@ -262,7 +252,7 @@ internal static partial class SqlTransferFiles
     /// <exception cref="FormatException">A record has the wrong width.</exception>
     private static async IAsyncEnumerator<Row> ReadCsvAsync(Stream stream, string[] targets, SqlTransferOptions options, CancellationToken token)
     {
-        using var reader = new StreamReader(stream, Utf8, true, BufferSize, leaveOpen: true);
+        using var reader = new Utf8TextReader(stream, true);
         var number = 0L;
         await using var cursor = Csv.ReadAsync(reader, options.Csv, token).GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))

@@ -85,6 +85,12 @@ Other grouping sets, grouped projections with volatile expressions, and grouped 
 
 The spill codec supports common scalar SQL values, enum values of a type in the catalog, arrays and row records. A retained key, grouped input or result that exceeds its spill workspace fails with a memory-limit error. A statement that exhausts the disk quota fails with a `query_spill_bytes` error. The row-count limit also applies. Grouped consumers that request a materialized result retain the final result rows.
 
+### Retained aggregate inputs and membership sets
+
+Aggregates without `GROUP BY` that keep inputs, including `MEDIAN`, `COUNT(DISTINCT …)`, `STRING_AGG` and `LIST`, share the statement’s `query_memory_bytes` account with the keys of `IN (subquery)`. A retained entry costs 96 bytes for collection storage plus its logical payload, including nested values. Duplicate keys in a set consume one entry. A separate locale index reserves its own entries. The row cap `buffer_max_rows` still applies.
+
+These operators raise a `query_memory_bytes` error when a reservation fails. They do not spill. Completed reductions release their input storage. A correlated membership set releases the previous set before reading its replacement.
+
 ## Temporary storage for joins
 
 An `ORDER BY` or supported `GROUP BY` above a join uses the same query account. Sort runs use the space left by concurrent operators. Spill frames preserve both input rows, including missing sides of outer joins and the column bindings from earlier joins. The complete pair and its keys must fit the receiving operator's row limit.

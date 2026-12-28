@@ -16,6 +16,9 @@ internal static class SqlReductionType
     /// <summary>Floating result declaration.</summary>
     private const string Real = "DOUBLE";
 
+    /// <summary>Decimal digits added by a median of deviations from a median.</summary>
+    private const int DeviationDigits = 2;
+
     /// <summary>Result carriers independent of an inferred source expression.</summary>
     private static readonly FrozenDictionary<string, string> Fixed = new Dictionary<string, string>(StringComparer.Ordinal)
     {
@@ -65,6 +68,7 @@ internal static class SqlReductionType
         ["UHUGEINT"] = "BIGNUM",
         ["BIGNUM"] = "BIGNUM",
         ["FLOAT"] = Real,
+        ["REAL"] = Real,
         [Real] = Real,
     }.ToFrozenDictionary(StringComparer.Ordinal);
 
@@ -91,6 +95,51 @@ internal static class SqlReductionType
 
         var sum = Sum(input);
         return operation == "SUM" || sum is null ? sum : Real;
+    }
+
+    /// <summary>Resolves order statistics and samples, which are typed for projections only.</summary>
+    /// <param name="operation">Normalized reduction.</param>
+    /// <param name="input">Argument declaration.</param>
+    /// <param name="quantile">Requested fractions, if any.</param>
+    /// <returns>Result declaration, or null for an unknown argument or reduction.</returns>
+    internal static string? Measured(string operation, string? input, SqlQuantile? quantile)
+    {
+        if (SqlOperatorType.Name(input) is not { } type)
+        {
+            return null;
+        }
+
+        return operation switch
+        {
+            "MEDIAN" => Middle(type, 1),
+            "MAD" => SqlOperatorType.IsCalendar(type) || type == "TIME" ? SqlOperatorType.Interval : Middle(type, DeviationDigits),
+            SqlBitStringAggregate.Name => "BIT",
+            SqlTopK.Name => $"{type}[]",
+            _ when SqlPairedStats.IsWeighted(operation) => Real,
+            _ when SqlHistogram.Supports(operation) => $"MAP({type}, UBIGINT)",
+            _ => quantile?.Declare(quantile.Interpolates ? Middle(type, quantile.Digits) : type),
+        };
+    }
+
+    /// <summary>Resolves a value between two inputs.</summary>
+    /// <param name="type">Input declaration.</param>
+    /// <param name="digits">Decimal digits that the interpolation adds.</param>
+    /// <returns>Result declaration.</returns>
+    private static string Middle(string type, int digits)
+    {
+        if (type == "DATE")
+        {
+            return "TIMESTAMP";
+        }
+
+        if (SqlGetTypeMetadata.IsDecimal(type))
+        {
+            var input = SqlTypeInfo.Describe(type);
+            var width = Math.Min(SqlExactDecimal.MaximumPrecision, input.Precision!.Value + digits);
+            return string.Create(CultureInfo.InvariantCulture, $"DECIMAL({width},{Math.Min(width, input.Scale!.Value + digits)})");
+        }
+
+        return SqlIntegerMath.KnownInteger(type) || SqlFinite.IsFloating(type) ? Real : type;
     }
 
     /// <summary>Resolves the sum carrier of a scalar declaration.</summary>

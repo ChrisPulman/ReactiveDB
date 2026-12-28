@@ -75,6 +75,15 @@ internal static class SqlGetTypeMetadata
         return SqlDeclaredReader<T>.Bind(bound, declaration);
     }
 
+    /// <summary>Derives a fixed-point result for operands that are typed only as projections.</summary>
+    /// <param name="first">Left declaration.</param>
+    /// <param name="second">Right declaration.</param>
+    /// <param name="operation">Operator token.</param>
+    /// <returns>Result declaration.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static string DecimalResult(string first, string second, string operation) =>
+        Numeric(first, second, SqlSetType.Common(first, second)!, operation, inspection: false);
+
     /// <summary>Recognizes scalar decimal declarations and their numeric alias.</summary>
     /// <param name="declaration">Bound type spelling.</param>
     /// <returns>Whether the declaration names a scalar decimal.</returns>

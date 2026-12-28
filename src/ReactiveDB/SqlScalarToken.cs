@@ -58,6 +58,8 @@ internal static class SqlScalarToken
     {
         '<' when text.StartsWith("<<", StringComparison.Ordinal) => "<<",
         '>' when text.StartsWith(">>", StringComparison.Ordinal) => ">>",
+        '-' when text.StartsWith(SqlGrammar.JsonArrow, StringComparison.Ordinal) =>
+            text.StartsWith(SqlGrammar.TextArrow, StringComparison.Ordinal) ? SqlGrammar.TextArrow : SqlGrammar.JsonArrow,
         '-' => "-",
         '+' => "+",
         '(' => "(",

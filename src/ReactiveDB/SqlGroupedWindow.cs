@@ -28,7 +28,7 @@ internal sealed class SqlGroupedWindow<T>
     /// <param name="distinct">Require visible ordering.</param>
     internal SqlGroupedWindow(string[] names, Dictionary<string, Func<T, object?>> columns, Match match, SqlSubqueries? queries, bool distinct)
     {
-        var binder = new Inputs((string[])names.Clone(), columns);
+        var binder = new Inputs((string[])names.Clone(), columns, queries);
         var group = binder.Group(match.Groups["group"].Value);
         binder.Project(names);
         var order = binder.Rewrite(match.Groups["order"].Value);
@@ -39,12 +39,13 @@ internal sealed class SqlGroupedWindow<T>
             var rewritten = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (var pair in definitions)
             {
-                rewritten.Add(pair.Key, binder.Rewrite(pair.Value));
+                rewritten.Add(pair.Key, binder.RewriteDefinition(pair.Value));
             }
 
             definitions = rewritten;
         }
 
+        queries?.AddGroupOutputs(binder.Projections);
         var projected = binder.Projections.ToArray();
         _aggregate = new(projected, group, columns, string.Empty, match.Groups["having"].Value, SqlComparison.Values, queries);
         var bindings = binder.Bindings(projected, _aggregate.Declarations());
@@ -127,7 +128,8 @@ internal sealed class SqlGroupedWindow<T>
     /// <summary>Allocates private aggregate operands before binding the second stage.</summary>
     /// <param name="original">Original select list.</param>
     /// <param name="columns">Input accessors.</param>
-    private sealed class Inputs(string[] original, Dictionary<string, Func<T, object?>> columns)
+    /// <param name="queries">Dependent completed-group operands.</param>
+    private sealed class Inputs(string[] original, Dictionary<string, Func<T, object?>> columns, SqlSubqueries? queries)
     {
         /// <summary>Alias capture name.</summary>
         private const string Output = "output";
@@ -142,6 +144,9 @@ internal sealed class SqlGroupedWindow<T>
 
         /// <summary>Expression to private output label.</summary>
         private readonly Dictionary<string, string> _expressions = SqlSession.CreateRegistry<string>();
+
+        /// <summary>Grouping expressions available as completed values.</summary>
+        private readonly Dictionary<string, string> _groupKeys = SqlSession.CreateRegistry<string>();
 
         /// <summary>Gets first-stage projection expressions.</summary>
         internal List<string> Projections { get; } = [];
@@ -178,7 +183,13 @@ internal sealed class SqlGroupedWindow<T>
             var sets = grouping.Expand(group);
             foreach (var key in grouping.Keys)
             {
-                _ = Add(key);
+                var name = Add(key);
+                if (SqlTokens.Tokenize(key).Count <= 2)
+                {
+                    continue;
+                }
+
+                _groupKeys[key] = name;
             }
 
             var alternatives = new string[sets.Length];
@@ -236,6 +247,11 @@ internal sealed class SqlGroupedWindow<T>
         /// <returns>Expression over grouped outputs.</returns>
         internal string Rewrite(string text)
         {
+            if (queries is not null)
+            {
+                text = new SqlGroupWindowInputs(queries, Add).Rewrite(text);
+            }
+
             var windows = SqlWindowExpressions.Find(text);
             var result = new StringBuilder();
             var consumed = 0;
@@ -261,7 +277,80 @@ internal sealed class SqlGroupedWindow<T>
             }
 
             _ = result.Append(text.AsSpan(consumed));
-            return result.ToString();
+            return RewriteKeys(result.ToString());
+        }
+
+        /// <summary>Captures dependent inputs before rewriting a named window specification.</summary>
+        /// <param name="text">Named window body.</param>
+        /// <returns>Window definition over materialized group scalars.</returns>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        internal string RewriteDefinition(string text) =>
+            Rewrite(queries is null ? text : new SqlGroupWindowInputs(queries, Add).Specification(text));
+
+        /// <summary>Matches whole lexical elements while ignoring inter-token whitespace.</summary>
+        /// <param name="text">Clause text.</param>
+        /// <param name="tokens">Clause tokens.</param>
+        /// <param name="start">Candidate first token.</param>
+        /// <param name="key">Grouping expression.</param>
+        /// <returns>Matched token count, or zero.</returns>
+        private static int MatchKey(string text, List<SqlToken> tokens, int start, string key)
+        {
+            var pattern = SqlTokens.Tokenize(key);
+            var length = pattern.Count - 1;
+            if (start + length >= tokens.Count)
+            {
+                return 0;
+            }
+
+            for (var index = 0; index < length; index++)
+            {
+                var candidate = tokens[start + index];
+                var expected = pattern[index];
+                var comparison = expected.Kind == SqlTokenKind.Text ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+                if (candidate.Kind != expected.Kind || !text.AsSpan(candidate.Start, candidate.Length).Equals(key.AsSpan(expected.Start, expected.Length), comparison))
+                {
+                    return 0;
+                }
+            }
+
+            return length;
+        }
+
+        /// <summary>Replaces complete grouped expressions with their materialized operands.</summary>
+        /// <param name="text">Expression after reduction rewriting.</param>
+        /// <returns>Expression over completed group keys.</returns>
+        private string RewriteKeys(string text)
+        {
+            var tokens = SqlTokens.Tokenize(text);
+            var edits = new List<SqlEdit>();
+            for (var index = 0; index < tokens.Count - 1; index++)
+            {
+                var length = 0;
+                string? name = null;
+                foreach (var pair in _groupKeys)
+                {
+                    var matched = MatchKey(text, tokens, index, pair.Key);
+                    if (matched <= length)
+                    {
+                        continue;
+                    }
+
+                    length = matched;
+                    name = pair.Value;
+                }
+
+                if (name is null)
+                {
+                    continue;
+                }
+
+                var start = tokens[index].Start;
+                var last = tokens[index + length - 1];
+                edits.Add(new(start, last.Start + last.Length - start, SqlIdentifier.Quote(name)));
+                index += length - 1;
+            }
+
+            return SqlTokens.Apply(text, edits);
         }
 
         /// <summary>Allocates or reuses a grouped expression.</summary>

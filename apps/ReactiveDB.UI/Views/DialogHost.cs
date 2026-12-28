@@ -96,7 +96,7 @@ internal sealed class DialogHost : Panel
     internal static DialogHost Create(UserSteps steps)
     {
         var host = new DialogHost(steps) { IsVisible = false };
-        host.AddHandler(GotFocusEvent, (_, e) => host._latest = e.Source as InputElement, handledEventsToo: true);
+        host.AddHandler(GotFocusEvent, (_, e) => host.OnFocused(e.Source as InputElement), handledEventsToo: true);
         return host;
     }
 
@@ -238,7 +238,7 @@ internal sealed class DialogHost : Panel
     /// <returns>The dialog result.</returns>
     private async Task<bool> RunAsync(DialogLayer layer)
     {
-        var previous = FocusPlace.Of(this);
+        layer.Previous = FocusPlace.Of(this);
         Top?.SetActive(false);
         layer.Report = Report;
         layer.Opened = _steps.Next();
@@ -249,6 +249,28 @@ internal sealed class DialogHost : Panel
         layer.SetActive(true);
         layer.FocusFirst();
         await layer.Closed;
+        Remove(layer);
+
+        // What an action has done is known only when it has ended, also when its dialog was closed before.
+        var result = await layer.Completion;
+        _ = _pending.Remove(layer);
+        return result && !_isEnding;
+    }
+
+    /// <summary>Removes a closed dialog. When another one has opened above it, the user is already there, so the keyboard and the held key stay with that one.</summary>
+    /// <param name="layer">Closed dialog.</param>
+    private void Remove(DialogLayer layer)
+    {
+        var index = _layers.IndexOf(layer);
+        if (index < _layers.Count - 1)
+        {
+            // The next dialog cannot return the keyboard to a control that disappears here.
+            var next = _layers[index + 1];
+            next.Previous = next.Previous?.IsWithin(layer) is true ? layer.Previous : next.Previous;
+            _layers.RemoveAt(index);
+            _ = Children.Remove(layer);
+            return;
+        }
 
         // The next press of an impatient user must neither change the page nor close a message that follows.
         if (layer.IsPressedAgain)
@@ -262,16 +284,27 @@ internal sealed class DialogHost : Panel
 
         // The answer is a step of the user. What follows it can take the keyboard again.
         _steps.Continue();
-        _ = _layers.Remove(layer);
+        _layers.RemoveAt(index);
         _ = Children.Remove(layer);
         ShowLayers();
         Top?.SetActive(true);
-        Restore(previous);
+        Restore(layer.Previous);
+    }
 
-        // What an action has done is known only when it has ended, also when its dialog was closed before.
-        var result = await layer.Completion;
-        _ = _pending.Remove(layer);
-        return result && !_isEnding;
+    /// <summary>Remembers the control with the keyboard, and takes the keyboard back from a dialog below the topmost one, which can ask for it when its action ends.</summary>
+    /// <param name="control">Control that has received the keyboard, or null.</param>
+    private void OnFocused(InputElement? control)
+    {
+        if (control is not null && _layers.FindIndex(layer => IsPart(layer, control)) is >= 0 and var index && index < _layers.Count - 1)
+        {
+            KeepKeyboard();
+            return;
+        }
+
+        _latest = control;
+
+        // An open list has its own window, so only the logical tree shows that it belongs to its dialog.
+        static bool IsPart(DialogLayer layer, InputElement control) => ReferenceEquals(layer, control) || layer.IsVisualAncestorOf(control) || layer.IsLogicalAncestorOf(control);
     }
 
     /// <summary>Shows this control and blocks the content behind it while a dialog is open.</summary>

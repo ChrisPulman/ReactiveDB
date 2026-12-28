@@ -26,7 +26,9 @@ internal static class SqlTryExpression
         }
 
         var input = args[0];
-        return SqlDeclaredReader<T>.Bind(Read, SqlCastReader<T>.TypeOf(input.Target));
+        return SqlCastReader<T>.TypeOf(input.Target) is { } type
+            ? SqlDeclaredReader<T>.Bind(Read, type)
+            : SqlStaticType.Attach<T>(Read, SqlStaticType.Of(input));
 
         object? Read(T row)
         {

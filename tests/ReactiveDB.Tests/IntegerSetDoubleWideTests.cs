@@ -16,10 +16,10 @@ public sealed class IntegerSetDoubleWideTests
     /// <summary>First lane in the second validity word.</summary>
     private const int SecondLane = 64;
 
-    /// <summary>Close floating-point peers in both words represent the same composite key.</summary>
+    /// <summary>Adjacent floating-point values in either word are different composite keys.</summary>
     /// <returns>The test completion task.</returns>
     [Test]
-    public async Task NearEqualValuesAcrossValidityWordsArePeers()
+    public async Task AdjacentValuesAcrossValidityWordsStayDistinct()
     {
         var lanes = new SqlIntegerSetLanes(Width);
         const double FirstValue = 1E-28;
@@ -29,11 +29,11 @@ public sealed class IntegerSetDoubleWideTests
         await Assert.That(lanes.Accept()).IsTrue();
 
         lanes.SetDouble(FirstLane, true, BitConverter.DoubleToInt64Bits(double.BitIncrement(FirstValue)));
-        await Assert.That(lanes.Accept()).IsFalse();
+        await Assert.That(lanes.Accept()).IsTrue();
 
         lanes.SetDouble(FirstLane, true, BitConverter.DoubleToInt64Bits(FirstValue));
         lanes.SetDouble(SecondLane, true, BitConverter.DoubleToInt64Bits(double.BitIncrement(SecondValue)));
-        await Assert.That(lanes.Accept()).IsFalse();
+        await Assert.That(lanes.Accept()).IsTrue();
     }
 
     /// <summary>Null and zero remain distinct in each validity word despite identical payload bits.</summary>

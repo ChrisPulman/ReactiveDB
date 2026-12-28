@@ -37,7 +37,7 @@ internal sealed class SqlCollatedReader<T>(Func<T, object?> source, SqlCollation
         var dynamicPolicy = left.Target is SqlCorrelationReader<T> || right.Target is SqlCorrelationReader<T>;
         if (first is null && second is null && !dynamicPolicy)
         {
-            return fallback;
+            return SqlRealLiteral.Bind(left, right, fallback);
         }
 
         var policy = dynamicPolicy ? null : SqlCollation.Resolve(first?.Collation, second?.Collation);

@@ -261,7 +261,7 @@ internal static class SqlJsonTable
             yield break;
         }
 
-        using var document = Parse(json);
+        using var document = SqlJsonText.Parse(json);
         var matches = SqlJsonWildcard.Resolve(document.RootElement, root);
         var selected = matches is null ? SqlJsonInspect.ResolvePath(document.RootElement, root) : null;
         if (matches is null && selected is null)
@@ -350,22 +350,6 @@ internal static class SqlJsonTable
             ["root"] = root,
             [RowId] = rowid,
         };
-    }
-
-    /// <summary>Wraps JSON parser errors in the SQL error contract.</summary>
-    /// <param name="json">Document text.</param>
-    /// <returns>Owned document.</returns>
-    /// <exception cref="FormatException">Malformed JSON.</exception>
-    private static JsonDocument Parse(string json)
-    {
-        try
-        {
-            return JsonDocument.Parse(json);
-        }
-        catch (JsonException error)
-        {
-            throw new FormatException("Invalid JSON document.", error);
-        }
     }
 
     /// <summary>Visits values in parse order, counting object keys in identifiers.</summary>

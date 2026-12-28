@@ -96,7 +96,10 @@ public sealed class SqlViewBindingTests
         var current = await db.Current.QuerySql("SELECT * FROM stock WHERE id = 1", token).SingleAsync(token);
         await Assert.That(current[Label]).IsEqualTo("pencil");
         _ = await db.ExecuteSqlAsync("ALTER TABLE items RENAME label TO title", token);
-        var rebound = await db.Current.QuerySql("SELECT label FROM stock WHERE id = 1", token).SingleAsync(token);
+        const string Lookup = "SELECT label FROM stock WHERE id = 1";
+        await Assert.That(async () => await db.Current.QuerySql(Lookup, token).SingleAsync(token)).Throws<FormatException>();
+        _ = await db.ExecuteSqlAsync("CREATE OR REPLACE VIEW stock AS SELECT id, title AS label FROM items", token);
+        var rebound = await db.Current.QuerySql(Lookup, token).SingleAsync(token);
         await Assert.That(rebound[Label]).IsEqualTo("pencil");
     }
 

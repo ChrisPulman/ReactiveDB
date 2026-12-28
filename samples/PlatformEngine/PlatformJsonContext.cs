@@ -8,4 +8,5 @@ namespace PlatformEngine;
 
 /// <summary>Provides reflection-free serialization for the qualification database.</summary>
 [JsonSerializable(typeof(int[]))]
+[JsonSerializable(typeof(HostedReading[]))]
 internal sealed partial class PlatformJsonContext : JsonSerializerContext;

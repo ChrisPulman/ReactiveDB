@@ -17,7 +17,7 @@ public sealed class ExtendedCalendarWeekTests
     [Arguments("12000-01", "%Y-%U", "12000-01-02 00:00:00")]
     [Arguments("12000-01", "%Y-%W", "12000-01-03 00:00:00")]
     [Arguments("0000-01", "%G-%V", "0001-01-03 00:00:00 BC")]
-    [Arguments("9999-53-7", "%G-%V-%u", "10000-01-09 00:00:00")]
+    [Arguments("9999-52-7", "%G-%V-%u", "10000-01-02 00:00:00")]
     [Arguments("0001-00-1", "%Y-%W-%w", "0001-12-25 00:00:00 BC")]
     [Arguments("12000-00-0", "%Y-%U-%w", "11999-12-26 00:00:00")]
     [Arguments("12000-00-6", "%Y-%U-%w", "12000-01-01 00:00:00")]
@@ -45,6 +45,7 @@ public sealed class ExtendedCalendarWeekTests
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments("12000-54-0", "%Y-%U-%w")]
+    [Arguments("9999-53-7", "%G-%V-%u")]
     [Arguments("12000-01-7", "%Y-%W-%w")]
     [Arguments("12000-01-0", "%Y-%W-%u")]
     [Arguments("12000-xx-1", "%Y-%U-%w")]

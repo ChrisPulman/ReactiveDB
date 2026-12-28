@@ -25,6 +25,7 @@ public sealed record ExcelDefinedName(string Name, string Expression, string? Sc
     /// <param name="cancellationToken">Cancellation during range enumeration.</param>
     /// <returns>Rows padded to the width of the rectangle.</returns>
     /// <exception cref="NotSupportedException">The expression is not a static sheet-qualified absolute range.</exception>
+    /// <exception cref="InvalidDataException">The range has more than 16,777,216 cells.</exception>
     public IAsyncEnumerable<object?[]> ReadRangeAsync(Stream stream, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -33,6 +34,7 @@ public sealed record ExcelDefinedName(string Name, string Expression, string? Sc
             throw new NotSupportedException("A defined range requires one sheet-qualified absolute cell or rectangle.");
         }
 
+        _ = ExcelRectangle.Parse(range).Stored();
         return ExcelWorkbook.ReadRangeAsync(stream, range, sheet, cancellationToken);
     }
 }

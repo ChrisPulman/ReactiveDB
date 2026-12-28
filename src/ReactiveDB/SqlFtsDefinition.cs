@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Text;
+
 namespace ReactiveDB;
 
 /// <summary>Describes a full-text index over the text columns of a table.</summary>
@@ -18,6 +20,28 @@ internal sealed partial record SqlFtsDefinition(string Key, string[] Fields, int
     /// <param name="column">Column to inspect.</param>
     /// <returns>Whether the column uses a text converter.</returns>
     internal static bool IsText(SqlColumn column) => !column.Coded && (column.Stores("VARCHAR") || column.Stores("TEXT"));
+
+    /// <summary>Writes the statement that creates this index again.</summary>
+    /// <param name="table">Stored table name.</param>
+    /// <returns>Statement with the captured stopwords.</returns>
+    internal string Statement(string table)
+    {
+        var text = new StringBuilder($"PRAGMA create_fts_index('{table}', '{Key}'");
+        foreach (var field in Fields)
+        {
+            _ = text.Append($", '{field}'");
+        }
+
+        _ = text.Append(Lower ? string.Empty : ", lower=0").Append(Strip ? string.Empty : ", strip_accents=0").Append(Porter ? ", stemmer='porter'" : string.Empty);
+        if (Stopwords is { } words)
+        {
+            // The single word "none" selects no stopwords, but a repeated word is always literal.
+            var list = string.Join(' ', words);
+            _ = text.Append(", stopwords='").Append(list.Equals("none", StringComparison.OrdinalIgnoreCase) ? $"{list} {list}" : list).Append('\'');
+        }
+
+        return text.Append(')').ToString();
+    }
 
     /// <summary>Creates the tokenizer shared by indexed documents and queries.</summary>
     /// <returns>Configured tokenizer.</returns>

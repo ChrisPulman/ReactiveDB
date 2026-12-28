@@ -52,21 +52,14 @@ internal static class SqlJsonCompact
             return null;
         }
 
-        try
+        using var document = SqlJsonText.Parse(SqlMath.Text(source)!);
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = pretty, IndentSize = Indent, NewLine = "\n", Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
         {
-            using var document = JsonDocument.Parse(SqlMath.Text(source)!);
-            using var stream = new MemoryStream();
-            using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = pretty, IndentSize = Indent, NewLine = "\n", Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
-            {
-                WriteElement(writer, document.RootElement);
-            }
+            WriteElement(writer, document.RootElement);
+        }
 
-            return Encoding.UTF8.GetString(stream.ToArray());
-        }
-        catch (JsonException error)
-        {
-            throw new FormatException("Invalid JSON document.", error);
-        }
+        return Encoding.UTF8.GetString(stream.ToArray());
     }
 
     /// <summary>Writes a JSON value.</summary>

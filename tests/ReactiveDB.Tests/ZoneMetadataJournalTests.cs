@@ -14,10 +14,10 @@ public sealed class ZoneMetadataJournalTests
     /// <summary>Index of the time zone release in a WAL3 envelope.</summary>
     private const int ReleaseIndex = 4;
 
-    /// <summary>Rejects a different release with a valid digest without changing the segment.</summary>
+    /// <summary>Replays a segment of a different release without changing it.</summary>
     /// <returns>Test completion.</returns>
     [Test]
-    public async Task RejectsDifferentZoneReleaseWithoutMutatingSegment()
+    public async Task ReplaysDifferentZoneReleaseWithoutMutatingSegment()
     {
         const string release = "2025b";
         const string otherRelease = "9999z";
@@ -50,10 +50,11 @@ public sealed class ZoneMetadataJournalTests
             SHA256.HashData(changed).CopyTo(corrupted, 0);
             changed.CopyTo(corrupted, SHA256.HashSizeInBytes);
             await File.WriteAllBytesAsync(segment, corrupted, token);
-            await Assert.That(async () =>
+            await using (var foreign = await DatabaseFile.OpenAsync(path, new(), token))
             {
-                await using var rejected = await DatabaseFile.OpenAsync(path, new(), token);
-            }).Throws<InvalidDataException>();
+                await Assert.That(foreign.Current.Version).IsEqualTo(version);
+            }
+
             var after = await File.ReadAllBytesAsync(segment, token);
             await Assert.That(after.SequenceEqual(corrupted)).IsTrue();
 

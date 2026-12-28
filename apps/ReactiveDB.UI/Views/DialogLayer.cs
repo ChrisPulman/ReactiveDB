@@ -134,6 +134,9 @@ internal sealed class DialogLayer : Panel
     /// <summary>Gets or sets the moment in which the dialog appeared, among the keys and clicks of the user.</summary>
     internal long Opened { get; set; }
 
+    /// <summary>Gets or sets the place that had the keyboard before the dialog, or null.</summary>
+    internal FocusPlace? Previous { get; set; }
+
     /// <summary>Gets or sets the action that receives the failure of an action whose dialog is closed.</summary>
     internal Action<Exception>? Report { get; set; }
 

@@ -31,7 +31,7 @@ public sealed class MemoryQuestionTests
         await Assert.That(await MemoryQuestion.AcceptsAsync(view.Shell, null)).IsTrue();
         var answer = MemoryQuestion.AcceptsAsync(view.Shell, Name, Estimate(Gibibyte));
         await Assert.That(answer.IsCompleted).IsFalse();
-        Interface.Click(view.Shell.Dialogs, "Continue anyway");
+        await Interface.SubmitAsync(view.Shell.Dialogs, "Continue anyway");
         await Assert.That(await answer).IsTrue();
         await Assert.That(MemoryQuestion.Describe(Estimate(Gibibyte))).EndsWith("This computer has 1 GiB of free memory.");
     });

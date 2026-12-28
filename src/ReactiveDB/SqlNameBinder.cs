@@ -416,6 +416,7 @@ internal sealed partial class SqlNameBinder(string sql, SqlNameScope scope, SqlA
     /// <param name="rename">Whether the name is a RENAME TO destination.</param>
     /// <returns>Owning schema.</returns>
     /// <exception cref="KeyNotFoundException">The creation schema no longer exists.</exception>
+    /// <exception cref="FormatException">The renamed object is neither a table nor a view.</exception>
     private string Owner(bool rename)
     {
         if (_temporary)
@@ -423,7 +424,7 @@ internal sealed partial class SqlNameBinder(string sql, SqlNameScope scope, SqlA
             return SqlSchemaNames.Temporary;
         }
 
-        return rename ? SqlSchemaNames.Split(_first!).Schema : scope.Schema(scope.Path[0]);
+        return rename ? SqlSchemaNames.Split(_first ?? throw new FormatException("RENAME TO supports tables and views only.")).Schema : scope.Schema(scope.Path[0]);
     }
 
     /// <summary>Finds or places the catalog key of a name.</summary>
@@ -436,7 +437,9 @@ internal sealed partial class SqlNameBinder(string sql, SqlNameScope scope, SqlA
     {
         if (parts is [var schema, var name])
         {
-            return scope.Key(scope.Schema(schema), name);
+            // A catalog name stands for its default schema, unless a schema has the same name.
+            var catalog = schema.Equals(SqlInformation.Catalog, StringComparison.OrdinalIgnoreCase) && !scope.Definitions.Schemas.Contains(schema);
+            return scope.Key(catalog ? SqlInformation.Schema : scope.Schema(schema), name);
         }
 
         return creation ? scope.Key(Owner(rename), parts[0]) : scope.Find(parts[0]) ?? parts[0];

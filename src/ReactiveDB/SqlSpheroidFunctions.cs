@@ -61,7 +61,7 @@ internal static class SqlSpheroidFunctions
                 };
             }
 
-            var threshold = within ? Convert.ToDouble(values[PointCount], System.Globalization.CultureInfo.InvariantCulture) : 0;
+            var threshold = within ? SqlWideMath.ToDouble(values[PointCount]) : 0;
             if (!double.IsFinite(threshold) || threshold < 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(args), "Distance threshold must be finite and nonnegative.");

@@ -33,6 +33,15 @@ public sealed class DatabaseSqlSession : ISqlReturningExecutor
         Permissions(current())?.Connect();
     }
 
+    /// <summary>Initializes a new instance of the <see cref="DatabaseSqlSession"/> class.</summary>
+    /// <param name="principal">Authenticated principal.</param>
+    /// <param name="catalog">Session-private catalog and SQL state.</param>
+    internal DatabaseSqlSession(string principal, PooledCatalog catalog)
+        : this(principal, () => catalog.Current, catalog.WriteAsync)
+    {
+        catalog.State.Session.InitializeFrom(catalog.HostState.Session);
+    }
+
     /// <summary>Gets the fixed identity of the trusted local owner.</summary>
     public static string LocalOwner => SqlSecurityCatalog.Owner;
 

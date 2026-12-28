@@ -166,7 +166,7 @@ internal sealed class SqlNamePattern
         }
 
         var remaining = MaximumOperations;
-        for (var start = offset; start <= name.Length; start++)
+        for (var start = offset; start <= name.Length; start = SqlCharacter.Next(name, start))
         {
             var initial = new State(start, new string[_groups + 1]);
             var matches = Evaluate(root, initial, name, ref remaining);
@@ -233,10 +233,16 @@ internal sealed class SqlNamePattern
     /// <param name="state">Current position and captures.</param>
     /// <param name="name">Input column label.</param>
     /// <returns>The advanced state on success, otherwise an empty list.</returns>
-    private static List<State> EvaluateCharacter(Node node, State state, string name) =>
-        state.Position < name.Length && Accepts(node, name[state.Position])
-            ? new() { new(state.Position + 1, state.Captures) }
-            : new();
+    private static List<State> EvaluateCharacter(Node node, State state, string name)
+    {
+        if (state.Position >= name.Length)
+        {
+            return new();
+        }
+
+        var value = SqlCharacter.Read(name, state.Position);
+        return Accepts(node, value) ? new() { new(state.Position + SqlCharacter.Width(value), state.Captures) } : new();
+    }
 
     /// <summary>Combines child expressions in order, keeping the first capture path at each position.</summary>
     /// <param name="node">Expression being evaluated.</param>
@@ -368,7 +374,7 @@ internal sealed class SqlNamePattern
     /// <param name="node">Expression being evaluated.</param>
     /// <param name="value">The value.</param>
     /// <returns>Whether the character satisfies the node.</returns>
-    private static bool Accepts(Node node, char value)
+    private static bool Accepts(Node node, int value)
     {
         if (node.Kind == Kind.Any)
         {
@@ -385,9 +391,9 @@ internal sealed class SqlNamePattern
         {
             var matches = char.ToLowerInvariant(category) switch
             {
-                'd' => char.IsDigit(value),
-                'w' => char.IsLetterOrDigit(value) || value == '_',
-                _ => char.IsWhiteSpace(value),
+                'd' => SqlCharacter.IsDigit(value),
+                'w' => SqlCharacter.IsWord(value),
+                _ => SqlCharacter.IsSpace(value),
             };
             found |= matches != char.IsUpper(category);
         }
@@ -400,15 +406,15 @@ internal sealed class SqlNamePattern
     /// <param name="range">Inclusive range.</param>
     /// <param name="ignoreCase">Apply folding.</param>
     /// <returns>Whether accepted.</returns>
-    private static bool Range(char value, (char First, char Last) range, bool ignoreCase)
+    private static bool Range(int value, (int First, int Last) range, bool ignoreCase)
     {
         if (value >= range.First && value <= range.Last)
         {
             return true;
         }
 
-        var upper = char.ToUpperInvariant(value);
-        var lower = char.ToLowerInvariant(value);
+        var upper = SqlCharacter.Upper(value);
+        var lower = SqlCharacter.Lower(value);
         return ignoreCase && ((upper >= range.First && upper <= range.Last) || (lower >= range.First && lower <= range.Last));
     }
 
@@ -429,7 +435,7 @@ internal sealed class SqlNamePattern
     /// <summary>Creates a literal character node.</summary>
     /// <param name="value">The value.</param>
     /// <returns>A node matching exactly this character.</returns>
-    private static Node Literal(char value)
+    private static Node Literal(int value)
     {
         var node = new Node(Kind.Character);
         node.Ranges.Add((value, value));
@@ -503,7 +509,7 @@ internal sealed class SqlNamePattern
     private string[]? MatchExpression(Node root, string name)
     {
         var remaining = MaximumOperations;
-        for (var start = 0; start <= (_whole ? 0 : name.Length); start++)
+        for (var start = 0; start <= (_whole ? 0 : name.Length); start = SqlCharacter.Next(name, start))
         {
             var initial = new State(start, new string[_groups + 1]);
             foreach (var state in Evaluate(root, initial, name, ref remaining))
@@ -633,7 +639,7 @@ internal sealed class SqlNamePattern
         if ("dDwWsS".Contains(_pattern[start], StringComparison.Ordinal))
         {
             var category = new Node(Kind.Character);
-            category.Categories.Add(escaped);
+            category.Categories.Add(_pattern[start]);
             return category;
         }
 
@@ -735,7 +741,7 @@ internal sealed class SqlNamePattern
             first = ReadEscaped();
             if (!_glob && "dDwWsS".Contains(_pattern[start], StringComparison.Ordinal))
             {
-                node.Categories.Add(first);
+                node.Categories.Add(_pattern[start]);
                 return;
             }
         }
@@ -747,7 +753,7 @@ internal sealed class SqlNamePattern
     /// <summary>Reads and validates an optional character range end.</summary>
     /// <param name="first">The first.</param>
     /// <returns>The inclusive upper bound.</returns>
-    private char ReadRangeEnd(char first)
+    private int ReadRangeEnd(int first)
     {
         if (_offset + 1 >= _pattern.Length || _pattern[_offset] != '-' || _pattern[_offset + 1] == ']')
         {
@@ -771,22 +777,23 @@ internal sealed class SqlNamePattern
 
     /// <summary>Consumes one source character.</summary>
     /// <returns>The next source character.</returns>
-    private char ReadCharacter()
+    private int ReadCharacter()
     {
-        var value = _pattern[_offset];
-        _offset++;
+        var value = SqlCharacter.Read(_pattern, _offset);
+        _offset += SqlCharacter.Width(value);
         return value;
     }
 
     /// <summary>Consumes and validates an escaped character.</summary>
     /// <returns>The decoded character.</returns>
-    private char ReadEscaped()
+    private int ReadEscaped()
     {
         if (_offset >= _pattern.Length)
         {
             throw InvalidPattern();
         }
 
+        var start = _offset;
         var value = ReadCharacter();
         if (!_glob && value == 'x')
         {
@@ -797,10 +804,10 @@ internal sealed class SqlNamePattern
             }
 
             _offset += digits;
-            return (char)code;
+            return code;
         }
 
-        if (!_glob && !IsValidEscape(value))
+        if (!_glob && !IsValidEscape(_pattern[start]))
         {
             throw InvalidPattern();
         }
@@ -863,7 +870,7 @@ internal sealed class SqlNamePattern
         internal List<Node> Children { get; } = new();
 
         /// <summary>Gets the inclusive character ranges.</summary>
-        internal List<(char First, char Last)> Ranges { get; } = new();
+        internal List<(int First, int Last)> Ranges { get; } = new();
 
         /// <summary>Gets the escaped character categories.</summary>
         internal List<char> Categories { get; } = new();

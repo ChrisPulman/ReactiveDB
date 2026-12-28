@@ -83,6 +83,7 @@ internal static class SqlTextSplit
     /// <param name="delimiter">Delimiter.</param>
     /// <param name="position">Field number.</param>
     /// <returns>Field or null.</returns>
+    /// <exception cref="FormatException">The position is zero.</exception>
     private static string? Extract(object? value, object? delimiter, object? position)
     {
         if (value is null || delimiter is null || position is null)
@@ -91,6 +92,11 @@ internal static class SqlTextSplit
         }
 
         var index = Convert.ToInt64(position, CultureInfo.InvariantCulture);
+        if (index == 0)
+        {
+            throw new FormatException("A split_part position counts from 1, or from -1 at the end. It cannot be 0.");
+        }
+
         var text = SqlMath.Text(value)!;
         var separator = SqlMath.Text(delimiter)!;
         return separator.Length == 0 ? Scalar(text, index) : Field(text, separator, index);

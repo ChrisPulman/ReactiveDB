@@ -88,7 +88,7 @@ public sealed class DateDifferenceTests
             + "date_diff('microsecond',TIME '12:00:00',TIME '12:00:01')";
         const long thousand = 1000;
         const long million = 1_000_000;
-        await GroupingAssertions.CheckAsync(sql, [[1L, 0L, 0L, 1L, 1L, 1L, 0L, 1L, 1L, thousand, million]]);
+        await GroupingAssertions.CheckAsync(sql, [[1L, 0L, 1L, 1L, 1L, 1L, 0L, 1L, 1L, thousand, million]]);
     }
 
     /// <summary>Checks null handling and invalid values.</summary>

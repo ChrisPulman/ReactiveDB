@@ -137,6 +137,9 @@ public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecut
     /// <summary>Gets or sets the host registration for SQL remote object reads and publication.</summary>
     public ISqlRemoteFileAccess? RemoteFiles { get; set; }
 
+    /// <summary>Gets the current file grant for connection statements.</summary>
+    internal SqlFileAccess? Files => Volatile.Read(ref _files);
+
     /// <summary>Opens an existing file or starts an empty catalog that will be created on first commit.</summary>
     /// <param name="path">Checkpoint path. New extensionless paths receive the default extension.</param>
     /// <param name="schema">All table registrations needed to recover or write this database.</param>
@@ -149,7 +152,7 @@ public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecut
     /// <summary>Opens a SQL-only session after the host authenticates a principal.</summary>
     /// <param name="principal">Authenticated identity corresponding to a catalog role or the local owner.</param>
     /// <returns>Session restricted to the principal's effective privileges.</returns>
-    public DatabaseSqlSession OpenSqlSession(string principal) => new(principal, () => Current, WriteAsync);
+    public DatabaseSqlSession OpenSqlSession(string principal) => new(principal, new PooledCatalog(new PooledSession(this, principal)));
 
     /// <inheritdoc/>
     public async ValueTask<IReadOnlyList<IReadOnlyDictionary<string, object?>>> ExecuteReturningAsync(string sql, CancellationToken cancellationToken)
@@ -212,7 +215,7 @@ public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecut
 
             var command = new SqlCommand(sql);
             _ = await WriteAsync(command.StageAsync, cancellationToken).ConfigureAwait(false);
-            return command.Affected;
+            return await command.Affected.ConfigureAwait(false);
         }
         catch (Exception error)
         {
@@ -321,6 +324,17 @@ public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecut
         }
 
         await _extensions.Dispatcher.DisposeAsync().ConfigureAwait(false);
+    }
+
+    /// <summary>Finds the file behind a path. The names of the lock and the journal come from this file, so a symbolic link must not give them other names.</summary>
+    /// <param name="path">Host path. A new or missing extensionless name receives the default extension.</param>
+    /// <returns>Absolute path of the final target.</returns>
+    internal static string Locate(string path)
+    {
+        var full = Follow(Path.GetFullPath(path));
+        return Path.HasExtension(full) || File.Exists(full) || Directory.Exists($"{full}.wal") ? full : Follow(full + FileExtension);
+
+        static string Follow(string name) => new FileInfo(name).LinkTarget is null ? name : File.ResolveLinkTarget(name, returnFinalTarget: true)!.FullName;
     }
 
     /// <summary>Acquires a lease and binds the staging writer for this database only.</summary>
@@ -651,7 +665,8 @@ public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecut
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
         cancellationToken.ThrowIfCancellationRequested();
-        ThrowIfIndeterminate();
+
+        RequireConfirmed();
         var snapshot = Current;
         if (snapshot.Version == 0)
         {
@@ -912,6 +927,15 @@ public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecut
     private string Indeterminate(string operation) =>
         $"ReactiveDB published {operation} for '{_path}' but could not confirm it reached stable storage. "
         + "The outcome is indeterminate and was not retried; dispose this handle and reopen the database to recover the durable state.";
+
+    /// <summary>Refuses a checkpoint after an indeterminate publication. A commit marks its outcome as unconfirmed while it holds the gate and waits for its barrier.</summary>
+    private void RequireConfirmed()
+    {
+        lock (_gate)
+        {
+            ThrowIfIndeterminate();
+        }
+    }
 
     /// <summary>Refuses writes after an indeterminate publication.</summary>
     /// <exception cref="IOException">A previous barrier failed on this handle.</exception>

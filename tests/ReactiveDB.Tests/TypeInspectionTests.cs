@@ -76,7 +76,7 @@ public sealed class TypeInspectionTests
             await Assert.That(rows[index]["p"]).IsEqualTo(names[index].ToLowerInvariant());
         }
 
-        await GroupingAssertions.CheckAsync("SELECT typeof(1+2), pg_typeof(UPPER('x')), typeof(NULL+1)", [[Integer, "varchar", Null]]);
+        await GroupingAssertions.CheckAsync("SELECT typeof(1+2), pg_typeof(UPPER('x')), typeof(NULL+1), typeof(NULL+NULL)", [[Integer, "varchar", Integer, Null]]);
     }
 
     /// <summary>Rejects invalid arity during binding.</summary>

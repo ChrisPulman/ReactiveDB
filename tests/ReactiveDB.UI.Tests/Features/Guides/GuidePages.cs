@@ -144,9 +144,9 @@ internal static class GuidePages
     internal static void Enter(MainView view, string field, string text)
     {
         var box = Interface.Find<Control>(view, box => box is TextBox or ComboBox && AutomationProperties.GetName(box) == field && box.IsEffectivelyVisible);
-        _ = FocusFinder.Focus(box);
-        Interface.Press(view, PhysicalKey.A, RawInputModifiers.Control);
-        Interface.Type(view, text);
+
+        // The text of a choice that can be edited belongs to an input inside it.
+        Interface.Enter(box as TextBox ?? Interface.Find<TextBox>(box), text);
     }
 
     /// <summary>Selects columns in the open dialog.</summary>
@@ -173,18 +173,10 @@ internal static class GuidePages
     /// <param name="view">Main view.</param>
     /// <param name="action">Text of the button.</param>
     /// <returns>Completion when the dialog has closed.</returns>
-    /// <exception cref="InvalidOperationException">The dialog stays open.</exception>
     internal static async Task AcceptAsync(MainView view, string action)
     {
-        Interface.Click(view.Shell.Dialogs, action);
-        try
-        {
-            await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
-        }
-        catch (OperationCanceledException error)
-        {
-            throw new InvalidOperationException(Texts(view.Shell.Dialogs), error);
-        }
+        await Interface.SubmitAsync(view.Shell.Dialogs, action);
+        await Interface.ClosedAsync(view.Shell.Dialogs);
     }
 
     /// <summary>Lists the texts on the screen, so that a failure shows what the user would see.</summary>

@@ -15,7 +15,7 @@ public sealed class PagedDatabase : IAsyncDisposable
     /// <summary>Exclusive local storage.</summary>
     private readonly FileStream _file;
 
-    /// <summary>Publishes the commit slot after the data barrier.</summary>
+    /// <summary>Publishes a commit slot after the data barrier.</summary>
     private readonly Action<PageManifest, FileStream> _publish;
 
     /// <summary>Resident data pages.</summary>
@@ -70,6 +70,7 @@ public sealed class PagedDatabase : IAsyncDisposable
     /// <param name="cacheBytes">Data page cache budget. Minimum one 16 KiB page.</param>
     /// <param name="token">Open cancellation.</param>
     /// <returns>The database owning the file lock.</returns>
+    /// <exception cref="InvalidDataException">The existing file is empty, shortened or damaged, or has another schema width.</exception>
     public static async Task<PagedDatabase> OpenAsync(string path, int columns, long cacheBytes, CancellationToken token)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -81,8 +82,7 @@ public sealed class PagedDatabase : IAsyncDisposable
             path += DatabaseFile.FileExtension;
         }
 
-        var file = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.Asynchronous | FileOptions.RandomAccess);
-        return await OpenAsync(file, columns, cacheBytes, token).ConfigureAwait(false);
+        return await OpenAsync(PagedFile.Open(Path.GetFullPath(path), columns), columns, cacheBytes, token).ConfigureAwait(false);
     }
 
     /// <summary>Commits a stream of rows in ascending key order as one generation.</summary>
@@ -102,7 +102,7 @@ public sealed class PagedDatabase : IAsyncDisposable
                 throw new InvalidOperationException("Reopen the database to resolve the previous commit.");
             }
 
-            var before = Current.Manifest;
+            var before = Current.Manifest.Identify();
             var next = await StageAsync(before, rows, token).ConfigureAwait(false);
             if (next.Count == before.Count)
             {
@@ -114,6 +114,9 @@ public sealed class PagedDatabase : IAsyncDisposable
             var snapshot = new PagedSnapshot(_cache, next);
             _uncertain = true;
             _publish(next, _file);
+
+            // Without this record, later damage of the new slot would look like an interrupted write.
+            _publish(before with { Confirmed = next.Version }, _file);
             _uncertain = false;
             lock (_gate)
             {
@@ -206,7 +209,7 @@ public sealed class PagedDatabase : IAsyncDisposable
         Exception failure;
         try
         {
-            var header = await PageManifest.OpenAsync(file, columns, token).ConfigureAwait(false);
+            var header = await ManifestRecovery.OpenAsync(file, columns, token).ConfigureAwait(false);
             return new(file, header, cacheBytes, static (slot, stream) => slot.Publish(stream));
         }
         catch (Exception error)
@@ -226,7 +229,7 @@ public sealed class PagedDatabase : IAsyncDisposable
     /// <exception cref="ArgumentException">Shape mismatch or out-of-order key.</exception>
     private async Task<PageManifest> StageAsync(PageManifest before, IAsyncEnumerable<long[]> rows, CancellationToken token)
     {
-        var capacity = ColumnPage.Capacity(before.Columns);
+        var capacity = ColumnPage.WriteCapacity(before.Columns);
         var batch = new List<long[]>(capacity);
         var count = before.Count;
         var last = before.LastKey;
@@ -252,7 +255,7 @@ public sealed class PagedDatabase : IAsyncDisposable
                     continue;
                 }
 
-                await WriteAsync(number, batch, token).ConfigureAwait(false);
+                await WriteAsync(number, batch, before.Store, token).ConfigureAwait(false);
                 number = checked(number + 1);
                 batch.Clear();
             }
@@ -270,21 +273,23 @@ public sealed class PagedDatabase : IAsyncDisposable
 
         if (batch.Count != 0)
         {
-            await WriteAsync(number, batch, token).ConfigureAwait(false);
+            await WriteAsync(number, batch, before.Store, token).ConfigureAwait(false);
             number = checked(number + 1);
         }
 
-        return count == before.Count ? before : new(checked(before.Version + 1), before.Columns, count, number, last);
+        return count == before.Count ? before : new(checked(before.Version + 1), before.Columns, count, number, last) { Store = before.Store, Tagged = before.Tagged };
     }
 
     /// <summary>Writes an uncommitted immutable page.</summary>
     /// <param name="number">Physical page.</param>
     /// <param name="batch">Rows to encode.</param>
+    /// <param name="store">Identity of this store.</param>
     /// <param name="token">Staging cancellation.</param>
     /// <returns>Write completion.</returns>
-    private ValueTask WriteAsync(long number, List<long[]> batch, CancellationToken token)
+    private ValueTask WriteAsync(long number, List<long[]> batch, Guid store, CancellationToken token)
     {
         var bytes = ColumnPage.Encode(number, Current.Columns, batch);
+        ColumnPage.Tag(bytes, store);
         return RandomAccess.WriteAsync(_file.SafeFileHandle, bytes, checked(number * PageCache.PageSize), token);
     }
 }

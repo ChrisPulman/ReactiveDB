@@ -216,6 +216,7 @@ internal static class NativeFunctions
         jaro_similarity(first, second, minimum) -> DOUBLE|Returns how similar two short texts are, from 0 to 1.|SELECT jaro_similarity('duck', 'duke') AS a
         jaro_winkler_similarity(first, second, minimum) -> DOUBLE|Returns how similar two texts are. An equal start counts more.|SELECT jaro_winkler_similarity('duck', 'duke') AS a
         md5(text) -> VARCHAR|Returns the MD5 checksum as hexadecimal text.|SELECT md5('abc') AS a
+        hash(value, others) -> UBIGINT|Returns a number that is the same for equal values, on every computer.|SELECT hash('abc', 1) AS a
         md5_number(text) -> UHUGEINT|Returns the MD5 checksum as a number.|SELECT md5_number('abc') AS a
         md5_number_lower(text) -> UBIGINT|Returns the lower half of the MD5 checksum as a number.|SELECT md5_number_lower('abc') AS a
         md5_number_upper(text) -> UBIGINT|Returns the upper half of the MD5 checksum as a number.|SELECT md5_number_upper('abc') AS a
@@ -382,6 +383,7 @@ internal static class NativeFunctions
         decade(date) -> BIGINT|Returns the year divided by 10.|SELECT decade(DATE '2026-03-01') AS a
         century(date) -> BIGINT|Returns the century.|SELECT century(DATE '2026-03-01') AS a
         millennium(date) -> BIGINT|Returns the millennium.|SELECT millennium(DATE '2026-03-01') AS a
+        era(date) -> INTEGER|Returns 1 for a year after Christ and 0 for an earlier one.|SELECT era(DATE '2026-03-01') AS a
         hour(time) -> BIGINT|Returns the hour.|SELECT hour(TIMESTAMP '2026-03-01 14:05:09') AS a
         minute(time) -> BIGINT|Returns the minute.|SELECT minute(TIMESTAMP '2026-03-01 14:05:09') AS a
         second(time) -> BIGINT|Returns the second.|SELECT second(TIMESTAMP '2026-03-01 14:05:09') AS a

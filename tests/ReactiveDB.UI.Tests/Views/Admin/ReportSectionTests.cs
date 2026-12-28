@@ -164,7 +164,7 @@ public sealed class ReportSectionTests
             view.UpdateLayout();
             var grid = lists.Grid;
             grid.Select(first, 0);
-            _ = grid.Focus();
+            Interface.Focus(grid);
             for (var row = first; row < last; row++)
             {
                 Interface.Press(view, PhysicalKey.ArrowDown, RawInputModifiers.Shift);
@@ -219,7 +219,7 @@ public sealed class ReportSectionTests
             Volatile.Write(ref arrived, gate.Task);
             lists.Refresh();
             var box = Interface.Find<ComboBox>(lists.View, static box => AutomationProperties.GetName(box) == subjects);
-            _ = box.Focus();
+            Interface.Focus(box);
             Interface.Press(view, PhysicalKey.F4);
             Interface.Press(view, PhysicalKey.ArrowDown);
             gate.SetResult(isOffered ? FormChoice.From("new", start, "second", last) : FormChoice.From("new", start));

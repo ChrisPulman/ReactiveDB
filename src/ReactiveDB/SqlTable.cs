@@ -55,6 +55,9 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
     /// <summary>Gets the non-unique lookup indexes.</summary>
     internal SqlLookupIndex[] Lookups { get; private set; } = [];
 
+    /// <summary>Gets the rows whose generated values and indexes recovery has not built yet, or null.</summary>
+    internal SqlDeferredRows? Deferred { get; init; }
+
     /// <summary>Gets a value indicating whether this transaction changed index declarations.</summary>
     internal bool IndexesChanged { get; private set; }
 
@@ -115,8 +118,8 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
     ValueTask<long> ITableState.ExecuteAsync(Match command, SqlWriteContext context, List<Row>? output, CancellationToken token)
     {
         var projection = output is null ? null : new SqlReturning<SqlRecord>(command, Layout.Selectors, output, context.Transaction.Started);
-        return Indexes.Length == 0 && Lookups.Length == 0 && Methods.Length == 0 && FullText is null && !context.Transaction.Related(command.Groups[SqlCommand.TableGroup].Value)
-            ? Writer(context, Data, projection).ExecuteAsync(command, context, token)
+        return Indexes.Length == 0 && Lookups.Length == 0 && Methods.Length == 0 && FullText is null && !context.Transaction.Related(command.Groups[SqlCommand.TableGroup].ValueSpan)
+            ? Writer(command, context, Data, projection).ExecuteAsync(command, context, token)
             : ExecuteIndexedAsync(command, context, projection, token);
     }
 
@@ -257,24 +260,36 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
     }
 
     /// <summary>Creates a writer for the supplied index version.</summary>
+    /// <param name="command">Parsed SQL.</param>
     /// <param name="context">Statement inputs and transaction.</param>
     /// <param name="destination">Statement destination.</param>
     /// <param name="projection">Optional result projection.</param>
     /// <param name="conflict">Optional secondary conflict lookup.</param>
     /// <returns>Bound SQL writer.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private SqlWriter<object, SqlRecord> Writer(SqlWriteContext context, Table<object, SqlRecord> destination, SqlReturning<SqlRecord>? projection, SqlIndexConflict? conflict = null)
-    {
-        var transaction = context.Transaction;
-        var source = context.Input;
-        return new(
+    private SqlWriter<object, SqlRecord> Writer(
+        Match command,
+        SqlWriteContext context,
+        Table<object, SqlRecord> destination,
+        SqlReturning<SqlRecord>? projection,
+        SqlIndexConflict? conflict = null) =>
+        new(
             destination,
             Layout.Selectors,
             static row => row.Key,
-            input => Layout.Create(input, transaction, source?.NextRecord() ?? 0),
+            command.ValueSpan.TrimStart().StartsWith("DELETE", StringComparison.OrdinalIgnoreCase) ? null : Factory(context),
             Layout.KeyColumns,
             projection,
             (Layout.Defaults, conflict, Layout.GeneratedNames, Layout.Stored));
+
+    /// <summary>Binds the row constructor of a statement that adds or replaces rows. A delete needs none.</summary>
+    /// <param name="context">Staged catalog.</param>
+    /// <returns>Row constructor.</returns>
+    private Func<Row, SqlRecord> Factory(SqlWriteContext context)
+    {
+        var transaction = context.Transaction;
+        var source = context.Input;
+        return input => Layout.Create(input, transaction, source?.NextRecord() ?? 0);
     }
 
     /// <summary>Publishes a statement to the transaction only after all constraints pass.</summary>
@@ -288,7 +303,7 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
         var keys = new HashSet<object>();
         var candidate = Data.Stage(keys);
         var conflict = Indexes.Length == 0 ? null : SqlIndexConflict.Bind(command.Groups, Layout, Data.Current.Rows, Indexes);
-        var count = await Writer(context, candidate, projection, conflict).ExecuteAsync(command, context, token).ConfigureAwait(false);
+        var count = await Writer(command, context, candidate, projection, conflict).ExecuteAsync(command, context, token).ConfigureAwait(false);
         var indexes = Apply(Indexes, Data.Current.Rows, candidate.Current.Rows, keys, token);
         var lookups = SqlLookupIndex.Update(Lookups, Data.Current.Rows, candidate.Current.Rows, keys, token);
         var methods = SqlMethodIndex.Update(Methods, Data.Current.Rows, candidate.Current.Rows, keys, token);

@@ -417,6 +417,7 @@ public sealed class DatabaseSchema
     private DatabaseSnapshot ReadCore(JsonElement root, CancellationToken cancellationToken)
     {
         var firstTable = RecoveryFraming.Validate(root, false, cancellationToken);
+        var foreign = RecoveryFraming.Foreign(root, false);
         var types = new SqlExtensionTypes(_codecs);
         using var scope = types.Enter();
         const int identityIndex = 2;
@@ -457,7 +458,7 @@ public sealed class DatabaseSchema
             tables.Add(name, entry[1].ValueKind switch
             {
                 JsonValueKind.Array => SqlView.Read(entry[1]),
-                JsonValueKind.String => SqlTableStorage.Read(entry, cancellationToken),
+                JsonValueKind.String => SqlTableStorage.Read(entry, foreign, cancellationToken),
                 _ => Resolve(name).Read(entry, cancellationToken),
             });
         }
@@ -481,6 +482,7 @@ public sealed class DatabaseSchema
             throw new InvalidDataException("Unexpected journal version or parent commit.");
         }
 
+        var foreign = RecoveryFraming.Foreign(root, true);
         var types = before.RandomState.Types ?? new(_codecs);
         using var scope = types.Enter();
         var sequences = before.Sequences;
@@ -513,9 +515,9 @@ public sealed class DatabaseSchema
             using var named = SqlNamedType.Enter(definitions);
             tables[name] = entry[1].ValueKind switch
             {
-                JsonValueKind.String => SqlTableStorage.Read(entry, cancellationToken),
+                JsonValueKind.String => SqlTableStorage.Read(entry, foreign, cancellationToken),
                 JsonValueKind.Array => SqlView.Read(entry[1]),
-                JsonValueKind.Null => SqlTableStorage.Apply(entry, (SqlTable)tables[name], cancellationToken),
+                JsonValueKind.Null => SqlTableStorage.Apply(entry, (SqlTable)tables[name], foreign, cancellationToken),
                 _ => ReplayTyped(name, entry, tables, cancellationToken),
             };
         }

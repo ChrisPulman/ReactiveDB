@@ -12,7 +12,7 @@ namespace ReactiveDB;
 /// <summary>Stores a read-only query and its public output names without retaining any source rows.</summary>
 /// <param name="definition">Query text.</param>
 /// <param name="names">Names captured at creation.</param>
-/// <param name="categories">Original dynamic field names for an explicitly relabeled view.</param>
+/// <param name="categories">Names that the query produced at creation, or null for a definition of an earlier release.</param>
 internal sealed class SqlView(string definition, string[] names, string[]? categories = null) : ITableState
 {
     /// <summary>Projection that can reuse the original stream and its column metadata.</summary>
@@ -74,11 +74,9 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
     internal static async ValueTask<SqlView> CreateAsync(string query, string labels, Func<string, ISqlSource> resolve, CancellationToken token, SqlStatementBindings? bindings = null)
     {
         var result = CatalogQuery.Execute(query, new(resolve, 1, Bindings: bindings), token);
-        string[]? categories = null;
         if (result.Rows is SqlDeferred pending)
         {
             result = await pending.ResolveAsync(token).ConfigureAwait(false);
-            categories = labels.Length == 0 ? null : result.Names;
         }
 
         var columns = labels.Length == 0 ? result.Names : labels.Split(',', StringSplitOptions.TrimEntries);
@@ -87,7 +85,7 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
             throw new FormatException("View column names must be distinct and match the query width.");
         }
 
-        return new(query, columns, categories);
+        return new(query, columns, result.Names);
     }
 
     /// <summary>Restores a definition without depending on catalog record order.</summary>
@@ -162,6 +160,22 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
     internal SqlResult QueryOwner(Match statement, in SqlCatalog catalog, Func<string, ISqlSource> resolve, CancellationToken token) =>
         QueryCore(statement, catalog, resolve, token);
 
+    /// <summary>Requires the columns that the query produced at creation.</summary>
+    /// <param name="current">Names that the query produces now.</param>
+    /// <exception cref="FormatException">The width changed, or a source column changed its name or position.</exception>
+    internal void RequireSource(string[] current)
+    {
+        if (current.Length != names.Length)
+        {
+            throw new FormatException("The view projection changed width. Replace the view to bind its new columns.");
+        }
+
+        if (categories is not null && !SameNames(current, categories))
+        {
+            throw new FormatException("The source columns of the view changed. Replace the view to bind its new columns.");
+        }
+    }
+
     /// <summary>Encodes stored labels that the query wrote as quoted names. A label that is query text stays as it is.</summary>
     /// <param name="labels">Stored column labels.</param>
     /// <param name="definition">Lowered query.</param>
@@ -214,6 +228,14 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
 
         return result;
     }
+
+    /// <summary>Compares written column names, which identify the columns behind a wildcard.</summary>
+    /// <param name="current">Names that the query produces now.</param>
+    /// <param name="stored">Names that it produced at creation.</param>
+    /// <returns>Whether every position keeps its name.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool SameNames(string[] current, string[] stored) =>
+        SqlQuotedNames.Decode(current).AsSpan().SequenceEqual(SqlQuotedNames.Decode(stored), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Resolves the catalog declarations for a joined source.</summary>
     /// <param name="name">Source name.</param>
@@ -289,6 +311,7 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
             });
         }
 
+        RequireSource(input.Names);
         return BindInput(input, statement, catalog, cancellationToken);
     }
 
@@ -367,18 +390,10 @@ internal sealed class SqlView(string definition, string[] names, string[]? categ
     /// <param name="catalog">Current catalog scope.</param>
     /// <param name="cancellationToken">Enumeration cancellation.</param>
     /// <returns>Projected view rows.</returns>
-    /// <exception cref="FormatException">The projection changed width.</exception>
-    private SqlResult BindInput(SqlResult input, Match statement, in SqlCatalog catalog, CancellationToken cancellationToken)
-    {
-        if (input.Names.Length != names.Length)
-        {
-            throw new FormatException("The view projection changed width. Replace the view to bind its new columns.");
-        }
-
-        return All.IsMatch(statement.Value) && names.AsSpan().SequenceEqual(input.Names)
+    private SqlResult BindInput(SqlResult input, Match statement, in SqlCatalog catalog, CancellationToken cancellationToken) =>
+        All.IsMatch(statement.Value) && names.AsSpan().SequenceEqual(input.Names)
             ? input
             : SqlExtensions.Bind(input.Rows, statement, SqlVirtualColumns.Columns(input, names), cancellationToken, queries: SqlSubqueries.Create(null, null, null, catalog.Bindings));
-    }
 
     /// <summary>Checks whether delegating a projection preserves the public schema.</summary>
     /// <param name="columns">Source schema in this snapshot.</param>

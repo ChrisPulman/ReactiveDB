@@ -177,12 +177,9 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
 
         if (command.Groups["alter"].Success)
         {
-            if (!command.Groups[Optional].Success || Contains(name))
-            {
-                Alter(name, command.Groups["alter"].Value, cancellationToken);
-            }
-
-            return new(0L);
+            return !command.Groups[Optional].Success || Contains(name)
+                ? AlterAsync(name, command.Groups["alter"].Value, cancellationToken)
+                : new(0L);
         }
 
         if (command.Groups["index"].Success)
@@ -228,11 +225,11 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     /// <summary>Determines whether a write needs referential validation.</summary>
     /// <param name="name">Changed table.</param>
     /// <returns>Whether any relation involves this table.</returns>
-    internal bool Related(string name)
+    internal bool Related(ReadOnlySpan<char> name)
     {
         foreach (var relation in Relations)
         {
-            if (relation.Child.Equals(name, StringComparison.OrdinalIgnoreCase) || relation.Parent.Equals(name, StringComparison.OrdinalIgnoreCase))
+            if (name.Equals(relation.Child, StringComparison.OrdinalIgnoreCase) || name.Equals(relation.Parent, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
@@ -370,7 +367,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     /// <param name="name">SQL input identifier.</param>
     /// <returns>Staged source.</returns>
     private ISqlSource ResolveSource(string name) => name.Contains('.') && Find(SqlQuotedNames.Encode(name)) is null
-        ? new SqlInformation(name, _originals.SetItems(_writes), Sequences, _definitions) { StoragePath = Basis.Extensions?.Storage, StorageSearchPath = Basis.SearchPath }
+        ? new SqlInformation(name, _originals.SetItems(_writes), Sequences, _definitions) { StoragePath = Basis.Extensions?.Storage, StorageSearchPath = SearchPath }
         : Resolve(name);
 
     /// <summary>Resolves the latest staged entry or the original snapshot.</summary>
@@ -477,7 +474,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         var view = await SqlView.CreateAsync(groups["query"].Value, groups["labels"].Value, Lookup, token, capture?.Bindings).ConfigureAwait(false);
         var security = _definitions.Security.Remove(SqlSecurityObjectKind.View, name);
         security = groups["viewSecurity"].Value.Equals("DEFINER", StringComparison.OrdinalIgnoreCase)
-            ? security.WithOwnerView(name, Basis.SearchPath)
+            ? security.WithOwnerView(name, SearchPath)
             : security.WithoutOwnerView(name);
         _writes[name] = view;
         if (!ReferenceEquals(_definitions.Security, security))
@@ -566,16 +563,18 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     /// <param name="name">Current table name.</param>
     /// <param name="action">Alteration clause.</param>
     /// <param name="token">Statement cancellation.</param>
-    private void Alter(string name, string action, CancellationToken token)
+    /// <returns>The schema statement's affected row count.</returns>
+    private async ValueTask<long> AlterAsync(string name, string action, CancellationToken token)
     {
         var edit = new SqlAlter(name, action, this);
         var changes = edit.Prepare(this, token);
         if (changes.Count == 0)
         {
-            return;
+            return 0L;
         }
 
         ValidateDefaults(changes[edit.Destination]);
+        var removedViews = await PrepareColumnViewsAsync(edit, changes[edit.Destination], token).ConfigureAwait(false);
         var relations = Relations;
         if (Related(name) || changes[edit.Destination].Layout.References.Length != 0)
         {
@@ -585,7 +584,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
                 catalog = catalog.SetItem(pair.Key, pair.Value);
             }
 
-            relations = SqlRelations.Restore(new(Basis.Version, catalog), token).Relations;
+            relations = (await SqlRelations.RestoreAsync(new(Basis.Version, catalog), token).ConfigureAwait(false)).Relations;
         }
 
         token.ThrowIfCancellationRequested();
@@ -602,7 +601,13 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         }
 
         Relations = relations;
+        foreach (var view in removedViews)
+        {
+            Drop(view);
+        }
+
         _owners = null;
+        return 0L;
     }
 
     /// <summary>Resolves standalone index names across staged and unchanged tables.</summary>

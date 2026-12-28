@@ -52,6 +52,12 @@ internal static class ColumnPage
     /// <summary>Page format constant.</summary>
     private const int Version = 1;
 
+    /// <summary>Byte offset of the store identity, which earlier versions ignore as unused space.</summary>
+    private const int TagOffset = PageSize - ChecksumSize - 24;
+
+    /// <summary>Gets the marker of a page with a store identity.</summary>
+    private static ReadOnlySpan<byte> Marker => "DBRXSTR1"u8;
+
     /// <summary>Performs the Capacity page operation.</summary>
     /// <param name="columns">Number of stored columns.</param>
     /// <returns>The maximum number of rows in one page.</returns>
@@ -61,6 +67,31 @@ internal static class ColumnPage
         ArgumentOutOfRangeException.ThrowIfLessThan(columns, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(columns, MaximumColumns);
         return (PageSize - HeaderSize - ChecksumSize) / (columns * sizeof(long));
+    }
+
+    /// <summary>Gets the rows that fit into a page together with a store identity.</summary>
+    /// <param name="columns">Validated number of stored columns.</param>
+    /// <returns>The maximum number of rows that a writer places in one page.</returns>
+    internal static int WriteCapacity(int columns) => (TagOffset - HeaderSize) / (columns * sizeof(long));
+
+    /// <summary>Reads the identity of the store that wrote a page.</summary>
+    /// <param name="page">Verified page.</param>
+    /// <returns>Store identity, or an empty value for a page of an earlier version.</returns>
+    internal static Guid Store(ReadOnlySpan<byte> page)
+    {
+        var used = HeaderSize + (BinaryPrimitives.ReadInt32LittleEndian(page[ColumnsOffset..]) * BinaryPrimitives.ReadInt32LittleEndian(page[RowsOffset..]) * sizeof(long));
+        var tag = page[TagOffset..(PageSize - ChecksumSize)];
+        return used <= TagOffset && tag.StartsWith(Marker) ? new(tag[Marker.Length..]) : Guid.Empty;
+    }
+
+    /// <summary>Adds the store identity to an encoded page.</summary>
+    /// <param name="page">Page with at most <see cref="WriteCapacity"/> rows.</param>
+    /// <param name="store">Store identity.</param>
+    internal static void Tag(Span<byte> page, Guid store)
+    {
+        Marker.CopyTo(page[TagOffset..]);
+        _ = store.TryWriteBytes(page[(TagOffset + Marker.Length)..]);
+        _ = SHA256.HashData(page[..(PageSize - ChecksumSize)], page[(PageSize - ChecksumSize)..]);
     }
 
     /// <summary>Performs the Encode page operation.</summary>

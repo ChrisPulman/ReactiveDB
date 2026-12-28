@@ -100,7 +100,7 @@ internal static class SqlSpatial
             throw new FormatException("Expected a numeric ordinate.");
         }
 
-        var number = Convert.ToDouble(value, System.Globalization.CultureInfo.InvariantCulture);
+        var number = SqlWideMath.ToDouble(value);
         return double.IsFinite(number) ? number : throw new FormatException("Expected a finite ordinate.");
     }
 }

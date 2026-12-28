@@ -27,14 +27,16 @@ To issue a task, send the node: "Read `docs/readiness-audit/NodeTasks.md`. Follo
 
 ## Status
 
-[PR #809](https://github.com/ChrisPulman/ReactiveDB/pull/809) implements S1–S13, T1–T5, V1–V8 and X1–X14. [Engine qualification](EngineQualification.md) records 26,717 passing library tests per target, exact coverage, compiled examples and 22 passing performance cases. [R1](EngineQualification.md#r1-evidence-check) mapped 266 criteria. Three reproduced defects and the [remaining gaps](../ProductionReadiness.md#open-readiness-checklist) prevent sign-off.
+[PR #809](https://github.com/ChrisPulman/ReactiveDB/pull/809) implements S1–S13, T1–T5, V1–V8 and X1–X14. [Engine qualification](EngineQualification.md) records 26,717 passing library tests per target, exact coverage, compiled examples and 22 passing performance cases. [R1](EngineQualification.md#r1-evidence-check) mapped 266 criteria. The three defects that R1 reproduced now have regression tests.
+
+Pull requests #813, #814 and #815 add reactive links, paged and browser storage, roles, encrypted files, pooling, spilling and parallel aggregation. The [preliminary review of 28 December 2026](F1-preliminary-review.md) checked R01–R24 on that state. It corrected defects and lists [16 remaining tasks in order of importance](F1-preliminary-review.md#remaining-tasks). Those tasks prevent sign-off.
 
 **F1 [#342](https://github.com/ChrisPulman/ReactiveDB/issues/342)** remains open. On one merged revision complete the following checks.
 
-1. Review R01–R24 again, including M8, M9 and engine review fixes. Resolve the documented evidence gaps and release defects.
+1. Confirm the preliminary review of R01–R24 on the merged revision, including M8, M9 and engine review fixes. Resolve the documented evidence gaps and release defects.
 2. Verify a clean Release build, tests, exact coverage, examples, packages, Native AOT consumers, upgrades and crash recovery. Include the Linux full-volume drill and portable reopen checks.
-3. Confirm all 12 CI lanes, currently running. Record the artifacts and performance comparison. Publish support, compatibility, D2, D4 and spill costs.
-4. Remove each verified blocker in a reviewed change before closing #331, #332, #335 and #336. Close #342 last.
+3. Confirm all 12 CI lanes on that revision. The review found no revision with all lanes complete and green. Record the artifacts and performance comparison. Publish support, compatibility, D2, D4 and spill costs.
+4. Remove each verified blocker in a reviewed change before closing #331, #332, #335 and #336. #335 needs the platform lanes and the performance comparison. The other three also need their remaining tasks. Close #342 last.
 
 The task tables below record the original starting points and acceptance criteria. They are historical.
 
