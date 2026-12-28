@@ -6,6 +6,8 @@ Application code is managed C# with no native database provider or custom crypto
 
 ## Hosting and calling
 
+A client never resumes a TLS session. Each connection, including a reconnect, presents and checks both certificates.
+
 Provision certificates with private keys accessible to the platform TLS provider, appropriate server/client authentication EKUs, and the server DNS SAN. On Windows, Schannel requires compatible key storage; some ephemeral key handles cannot be used for TLS. The hosting application owns key provisioning; the library never exports or reimports production keys. Keep private keys out of source control. Load them through your deployment's certificate service.
 
 This program demonstrates both ends of one session on loopback. Pass the server and client PFX paths, server and client root certificate paths, and the approved client fingerprint as five arguments. Provide PFX passwords via the host's secret provider. The example reads them from the SERVER_PFX_PASSWORD and CLIENT_PFX_PASSWORD environment variables. The server certificate must cover localhost.
