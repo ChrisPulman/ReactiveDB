@@ -26,6 +26,13 @@ internal sealed class WindowsShell : IWindowsShell
     }
 
     /// <inheritdoc/>
+    public string[] ReadNames(string key)
+    {
+        using var opened = Registry.CurrentUser.OpenSubKey(key);
+        return opened?.GetValueNames() ?? [];
+    }
+
+    /// <inheritdoc/>
     public void Write(string key, string name, string value)
     {
         using var opened = Registry.CurrentUser.CreateSubKey(key);

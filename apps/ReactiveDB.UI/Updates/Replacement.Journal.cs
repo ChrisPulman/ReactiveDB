@@ -300,7 +300,7 @@ internal static partial class Replacement
 
     /// <summary>Reads an inventory or journal record.</summary>
     /// <param name="line">Delimited fields.</param>
-    /// <returns>Parsed transition.</returns>
+    /// <returns>Parsed transition, whose name has the separators of the system.</returns>
     /// <exception cref="InvalidDataException">The update file or metadata is invalid or inaccessible.</exception>
     private static Change Parse(string line)
     {
@@ -309,7 +309,7 @@ internal static partial class Replacement
             throw new InvalidDataException("Invalid update inventory.");
         }
 
-        return new(name, before, after);
+        return new(name.Replace('/', Path.DirectorySeparatorChar), before, after);
     }
 
     /// <summary>Checks a persisted digest.</summary>

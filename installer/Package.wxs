@@ -1,0 +1,73 @@
+<!-- The names of registry keys and values and the two commands of the application are also in WindowsPackage.cs and InstallerRequest.cs of ReactiveDB.UI. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="ReactiveDB"
+           Manufacturer="Chris Pulman"
+           Version="$(ProductVersion)"
+           UpgradeCode="6f1e5efb-36bf-4b26-916d-1800e3d4e5f3"
+           Scope="perUserOrMachine"
+           Compressed="yes">
+    <SummaryInformation Description="ReactiveDB $(DisplayVersion)" />
+
+    <!-- The old version goes first, in the same transaction, so nothing of it can stay. An error brings it back. -->
+    <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of ReactiveDB is already installed. Uninstall it first if you want this older one." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- A rehearsal and its release, or x64 and Arm64, can have the same version but are different products. Two of them in one folder would damage each other. -->
+    <Upgrade Id="6f1e5efb-36bf-4b26-916d-1800e3d4e5f3">
+      <UpgradeVersion OnlyDetect="yes" Minimum="$(ProductVersion)" IncludeMinimum="yes" Maximum="$(ProductVersion)" IncludeMaximum="yes" Property="SAMEVERSION" />
+    </Upgrade>
+    <Launch Condition="Installed OR NOT SAMEVERSION" Message="Another package of ReactiveDB $(DisplayVersion) is already installed. Uninstall it first." />
+
+    <!-- The application may have brought newer files than the installed package. The files of a package belong together, so all of them are replaced. -->
+    <SetProperty Id="REINSTALLMODE" Value="amus" Before="CostInitialize" Sequence="both" />
+
+    <!-- Windows shows the entry below instead. It has the whole version, such as 1.2.3-rc.4, and the application keeps it up to date. -->
+    <Property Id="ARPSYSTEMCOMPONENT" Value="1" />
+
+    <!-- This scope installs for the current user, and Windows Installer then replaces the folder with %LocalAppData%\Programs. The scope perUser needs a fixed
+         folder in the profile, which the check ICE91 rejects. The application updates itself in its folder, so an installation for all users is refused. -->
+    <Launch Condition="Installed OR NOT ALLUSERS" Message="ReactiveDB can only be installed for the current user, because it updates itself without administrator rights." />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="ReactiveDB" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="Registration" Guid="c0ef8d8b-7ec4-4d2f-a4ad-44116f04da01">
+        <Shortcut Id="StartMenu" Name="ReactiveDB" Description="Create, query and explore databases" Target="[INSTALLFOLDER]ReactiveDB.UI.exe" WorkingDirectory="INSTALLFOLDER" />
+        <RegistryKey Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\ReactiveDB.UI">
+          <RegistryValue Name="DisplayName" Type="string" Value="ReactiveDB" KeyPath="yes" />
+          <RegistryValue Name="DisplayVersion" Type="string" Value="$(DisplayVersion)" />
+          <RegistryValue Name="DisplayIcon" Type="string" Value="[INSTALLFOLDER]ReactiveDB.UI.exe" />
+          <RegistryValue Name="Publisher" Type="string" Value="Chris Pulman" />
+          <RegistryValue Name="InstallLocation" Type="string" Value="[INSTALLFOLDER]" />
+          <RegistryValue Name="EstimatedSize" Type="integer" Value="$(InstalledSize)" />
+          <RegistryValue Name="UninstallString" Type="string" Value="MsiExec.exe /X[ProductCode]" />
+          <RegistryValue Name="QuietUninstallString" Type="string" Value="MsiExec.exe /X[ProductCode] /qn" />
+          <RegistryValue Name="NoModify" Type="integer" Value="1" />
+          <RegistryValue Name="NoRepair" Type="integer" Value="1" />
+          <RegistryValue Name="URLInfoAbout" Type="string" Value="https://github.com/ChrisPulman/ReactiveDB" />
+          <RegistryValue Name="HelpLink" Type="string" Value="https://github.com/ChrisPulman/ReactiveDB/issues" />
+          <RegistryValue Name="URLUpdateInfo" Type="string" Value="https://github.com/ChrisPulman/ReactiveDB/releases" />
+
+          <!-- The application deletes this value when AfterInstallation has worked. Otherwise it repeats that work at its next start. -->
+          <RegistryValue Name="CleanupPending" Type="string" Value="1" />
+        </RegistryKey>
+      </Component>
+    </StandardDirectory>
+
+    <!-- Only the application knows which files its updates have added and what it has registered for .dbrx files. An error must not stop Windows Installer. -->
+    <CustomAction Id="AfterInstallation" FileRef="ReactiveDB.UI.exe" ExeCommand="--reactivedb-installed" Execute="deferred" Impersonate="yes" Return="ignore" />
+    <CustomAction Id="BeforeRemoval" FileRef="ReactiveDB.UI.exe" ExeCommand="--reactivedb-removing" Execute="deferred" Impersonate="yes" Return="ignore" />
+    <InstallExecuteSequence>
+      <!-- The application finds its folder and the list of the packaged files in the registry, so it must run before Windows Installer deletes both.
+           An upgrade also removes the old package completely, but then AfterInstallation of the new package does the work and the registration stays. -->
+      <Custom Action="BeforeRemoval" Before="RemoveRegistryValues" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+      <Custom Action="AfterInstallation" Before="InstallFinalize" Condition="NOT REMOVE=&quot;ALL&quot;" />
+    </InstallExecuteSequence>
+
+    <Feature Id="Main">
+      <ComponentRef Id="Registration" />
+      <ComponentGroupRef Id="ApplicationFiles" />
+    </Feature>
+  </Package>
+</Wix>

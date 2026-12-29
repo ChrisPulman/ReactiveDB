@@ -4,7 +4,9 @@
 
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Platform;
+using Avalonia.Threading;
 using ReactiveDB.UI.State;
 
 namespace ReactiveDB.UI.Views;
@@ -35,6 +37,9 @@ internal sealed class MainWindow : Window, IDisposable
 
     /// <summary>Whether sources have been closed.</summary>
     private bool _closed;
+
+    /// <summary>Whether a request to end the application waits for its answer.</summary>
+    private bool _answering;
 
     /// <summary>Initializes a new instance of the <see cref="MainWindow"/> class.</summary>
     /// <param name="view">Hosted interface.</param>
@@ -82,6 +87,11 @@ internal sealed class MainWindow : Window, IDisposable
         Math.Clamp(layout.Width == 0 ? InitialWidth : layout.Width, SmallestWidth, Math.Max(SmallestWidth, space.Width - frame.Width)),
         Math.Clamp(layout.Height == 0 ? InitialHeight : layout.Height, SmallestHeight, Math.Max(SmallestHeight, space.Height - frame.Height)));
 
+    /// <summary>Refuses a request to end the application while the window is already closing. The lifetime of the application would otherwise end it with an error.</summary>
+    /// <param name="lifetime">Lifetime of the application.</param>
+    internal void Guard(IClassicDesktopStyleApplicationLifetime lifetime) =>
+        lifetime.ShutdownRequested += (_, e) => e.Cancel |= _answering || (Volatile.Read(ref _closing) != 0 && !_closed);
+
     /// <inheritdoc/>
     protected override void OnOpened(EventArgs e)
     {
@@ -109,18 +119,75 @@ internal sealed class MainWindow : Window, IDisposable
 
         // Databases finish their writes before the process ends, while the window stays responsive.
         e.Cancel = true;
-        if (Interlocked.Exchange(ref _closing, 1) == 0)
+        if (Interlocked.Exchange(ref _closing, 1) != 0)
         {
-            _ = CloseAsync(e.CloseReason is WindowCloseReason.OSShutdown);
+            return;
+        }
+
+        var question = e.CloseReason is WindowCloseReason.OSShutdown ? Task.FromResult(true) : CanCloseAsync();
+        if (OperatingSystem.IsWindows() && e.CloseReason is WindowCloseReason.OSShutdown or WindowCloseReason.ApplicationShutdown && question.IsCompleted)
+        {
+            // Windows and its installer take a cancelled request for a refusal, and then replace files that are in use. Without a question they get the answer
+            // after the work is done. The loop below handles messages in the meantime.
+            var loop = new DispatcherFrame();
+            _answering = true;
+            try
+            {
+                _ = FinishAsync(question, loop);
+                Dispatcher.UIThread.PushFrame(loop);
+            }
+            finally
+            {
+                _answering = false;
+            }
+
+            e.Cancel = !_closed;
+            return;
+        }
+
+        _ = CloseAsync(question);
+    }
+
+    /// <summary>Closes every source, then ends a loop.</summary>
+    /// <param name="question">Whether the window can close.</param>
+    /// <param name="loop">Loop that waits for this work.</param>
+    /// <returns>Completion of the work.</returns>
+    private async Task FinishAsync(Task<bool> question, DispatcherFrame loop)
+    {
+        try
+        {
+            await EndAsync(question);
+        }
+        finally
+        {
+            loop.Continue = false;
         }
     }
 
-    /// <summary>Asks about unsaved work, closes every source, then closes the window.</summary>
-    /// <param name="forced">Whether the system is shutting down and will not wait for an answer.</param>
+    /// <summary>Closes every source, then closes the window.</summary>
+    /// <param name="question">Whether the window can close.</param>
     /// <returns>Completion of closing.</returns>
-    private async Task CloseAsync(bool forced)
+    private async Task CloseAsync(Task<bool> question)
     {
-        if (!forced && !await CanCloseAsync())
+        try
+        {
+            await EndAsync(question);
+        }
+        finally
+        {
+            if (_closed)
+            {
+                Close();
+            }
+        }
+    }
+
+    /// <summary>Closes every source unless the user wants to keep unsaved work.</summary>
+    /// <param name="question">Whether the window can close.</param>
+    /// <returns>Completion of the work.</returns>
+    private async Task EndAsync(Task<bool> question)
+    {
+        if (!await question)
         {
             _updates.CancelInstall();
             _ = Interlocked.Exchange(ref _closing, 0);
@@ -136,7 +203,6 @@ internal sealed class MainWindow : Window, IDisposable
         finally
         {
             _closed = true;
-            Close();
         }
     }
 

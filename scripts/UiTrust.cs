@@ -43,10 +43,18 @@ internal sealed record UiTrust(string CodeSigning, string Timestamps)
     /// <returns>The signer and the time for the evidence.</returns>
     internal string Verify(byte[] manifest, byte[] signature, string pin)
     {
+        var (code, timestamps) = Load();
+        return UiManifestSignature.Verify(manifest, signature, pin, code, timestamps);
+    }
+
+    /// <summary>Loads both lists.</summary>
+    /// <returns>The roots for code signing and those for timestamps.</returns>
+    internal (X509Certificate2Collection CodeSigning, X509Certificate2Collection Timestamps) Load()
+    {
         var code = new X509Certificate2Collection();
         code.ImportFromPemFile(CodeSigning);
         var timestamps = new X509Certificate2Collection();
         timestamps.ImportFromPemFile(Timestamps);
-        return UiManifestSignature.Verify(manifest, signature, pin, code, timestamps);
+        return (code, timestamps);
     }
 }

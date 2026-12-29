@@ -15,17 +15,17 @@ internal static class UiManifestSignature
     /// <summary>The CMS timestamp attribute, <c>id-aa-signatureTimeStampToken</c>.</summary>
     internal const string TimestampAttribute = "1.2.840.113549.1.9.16.2.14";
 
+    /// <summary>The certificate purpose for code signing.</summary>
+    internal const string CodeSigning = "1.3.6.1.5.5.7.3.3";
+
+    /// <summary>The certificate purpose for timestamps.</summary>
+    internal const string TimeStamping = "1.3.6.1.5.5.7.3.8";
+
     /// <summary>The content type for plain bytes.</summary>
     private const string Data = "1.2.840.113549.1.7.1";
 
     /// <summary>The SHA-256 algorithm.</summary>
     private const string Sha256 = "2.16.840.1.101.3.4.2.1";
-
-    /// <summary>The certificate purpose for code signing.</summary>
-    private const string CodeSigning = "1.3.6.1.5.5.7.3.3";
-
-    /// <summary>The certificate purpose for timestamps.</summary>
-    private const string TimeStamping = "1.3.6.1.5.5.7.3.8";
 
     /// <summary>Verifies the signature, the signer, its chain and the timestamp.</summary>
     /// <param name="manifest">The manifest bytes.</param>
@@ -87,14 +87,15 @@ internal static class UiManifestSignature
 
     /// <summary>Reads the only RFC 3161 timestamp.</summary>
     /// <param name="signer">The signer.</param>
+    /// <param name="attributeId">The attribute with the timestamp, which is another one in Windows programs and installers.</param>
     /// <returns>The timestamp.</returns>
     /// <exception cref="CryptographicException">The timestamp is missing, duplicated or damaged.</exception>
-    internal static Rfc3161TimestampToken ReadTimestamp(SignerInfo signer)
+    internal static Rfc3161TimestampToken ReadTimestamp(SignerInfo signer, string attributeId = TimestampAttribute)
     {
         Rfc3161TimestampToken? found = null;
         foreach (var attribute in signer.UnsignedAttributes)
         {
-            if (attribute.Oid.Value != TimestampAttribute)
+            if (attribute.Oid.Value != attributeId)
             {
                 continue;
             }
@@ -103,11 +104,11 @@ internal static class UiManifestSignature
                 || !Rfc3161TimestampToken.TryDecode(attribute.Values[0].RawData, out found, out var length)
                 || length != attribute.Values[0].RawData.Length)
             {
-                throw new CryptographicException("The manifest signature has an invalid timestamp.");
+                throw new CryptographicException("The signature has an invalid timestamp.");
             }
         }
 
-        return found ?? throw new CryptographicException("The manifest signature has no timestamp.");
+        return found ?? throw new CryptographicException("The signature has no timestamp.");
     }
 
     /// <summary>Requires a chain to a trusted root for one purpose, using only the certificates in the message.</summary>
@@ -117,7 +118,7 @@ internal static class UiManifestSignature
     /// <param name="purpose">The required extended key usage.</param>
     /// <param name="time">The time of the signature.</param>
     /// <exception cref="CryptographicException">The chain is incomplete or not trusted.</exception>
-    private static void VerifyChain(X509Certificate2 certificate, X509Certificate2Collection included, X509Certificate2Collection roots, string purpose, DateTimeOffset time)
+    internal static void VerifyChain(X509Certificate2 certificate, X509Certificate2Collection included, X509Certificate2Collection roots, string purpose, DateTimeOffset time)
     {
         using var chain = new X509Chain();
         chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;

@@ -3,6 +3,9 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+#:property AllowUnsafeBlocks=true
+
+#:package SafeSign.Formats
 #:package SafeSign.Signing
 #:package System.Security.Cryptography.Pkcs
 #:package TUnit
@@ -15,8 +18,20 @@
 #:include ReleaseProvenance.cs
 #:include ReleaseSignatures.cs
 #:include UiArchive.cs
+#:include UiCompoundEntry.cs
+#:include UiCompoundFile.cs
 #:include UiFile.cs
 #:include UiImage.cs
+#:include UiInstaller.cs
+#:include UiInstallerBuilder.cs
+#:include UiInstallerContent.cs
+#:include UiInstallerDatabase.cs
+#:include UiInstallerProvenance.cs
+#:include UiInstallerSignature.cs
+#:include UiInstallerSigner.cs
+#:include UiInstallerTests.cs
+#:include UiInstallerVersion.cs
+#:include UiInstallerVersionTests.cs
 #:include UiMacBundle.cs
 #:include UiMacReport.cs
 #:include UiMacSwitch.cs
@@ -28,6 +43,7 @@
 #:include UiReleaseSigner.cs
 #:include UiTestAuthority.cs
 #:include UiTrust.cs
+#:include UiWorkflowTests.cs
 
 using System.Diagnostics;
 using System.Formats.Tar;

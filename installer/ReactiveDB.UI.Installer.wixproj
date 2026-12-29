@@ -1,0 +1,14 @@
+<!-- scripts/BuildUiInstaller.cs builds this project. Later major versions of WiX have other licence terms, so keep version 5. -->
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <OutputName>$(InstallerName)</OutputName>
+    <InstallerPlatform>$(Platform)</InstallerPlatform>
+    <DefineConstants>ProductVersion=$(ProductVersion);DisplayVersion=$(DisplayVersion);InstalledSize=$(InstalledSize)</DefineConstants>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <DebugType>none</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- One component for each file of the archive. -->
+    <Compile Include="$(FileList)" />
+  </ItemGroup>
+</Project>

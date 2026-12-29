@@ -59,11 +59,11 @@ internal sealed class App : Application
             var arguments = Array.FindAll(desktop.Args ?? [], static argument => argument.Length != 0);
             if (arguments is [NewWindow, .. var paths])
             {
-                desktop.MainWindow = CreateWindow(paths);
+                desktop.MainWindow = CreateWindow(desktop, paths);
             }
             else if (arguments.Length == 0)
             {
-                desktop.MainWindow = CreateWindow(arguments);
+                desktop.MainWindow = CreateWindow(desktop, arguments);
             }
             else
             {
@@ -151,18 +151,20 @@ internal sealed class App : Application
             return;
         }
 
-        desktop.MainWindow = CreateWindow(paths);
+        desktop.MainWindow = CreateWindow(desktop, paths);
         desktop.MainWindow.Show();
     }
 
     /// <summary>Creates the main window.</summary>
+    /// <param name="desktop">Desktop lifetime.</param>
     /// <param name="paths">Paths to open.</param>
     /// <returns>The window, which is not visible yet.</returns>
-    private MainWindow CreateWindow(string[] paths)
+    private MainWindow CreateWindow(IClassicDesktopStyleApplicationLifetime desktop, string[] paths)
     {
         Follow(new(SettingsStore.DefaultPath));
         var view = MainView.Create(Settings!);
         var window = MainWindow.Create(view);
+        window.Guard(desktop);
         _settingsItem.Click += (_, _) => ShowSettings(view.Shell);
         var faults = new Faults(view.Shell.Work, TimeProvider.System);
         Dispatcher.UIThread.UnhandledException += (_, e) => e.Handled = faults.Report(e.Exception);

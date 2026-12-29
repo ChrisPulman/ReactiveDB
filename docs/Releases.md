@@ -21,10 +21,11 @@ echo '{"verifyOnly":true,"bump":"patch","channel":"rc","sourceRef":"b746f7484bd3
 
 Record the run URL and confirm all of the following in that same run.
 
-- The run succeeded, and the `version` job summary records the expected source SHA and calculated version. The `build` matrix, all six `build-ui / Application` jobs, `sign-macos`, `sign`, the four `Verify application` jobs, `verify-signatures`, and both `verify-installed-package` jobs (`net10.0` and `net11.0`) succeeded.
+- The run succeeded, and the `version` job summary records the expected source SHA and calculated version. The `build` matrix, all six `build-ui / Application` jobs, `sign-macos`, `sign`, the four `Verify application` jobs, `installers`, `sign-installers`, both `Verify installers` jobs (`win-x64` and `win-arm64`), `verify-signatures`, and both `verify-installed-package` jobs (`net10.0` and `net11.0`) succeeded.
 - The `sign-macos` job summary shows the expected [kind of macOS signature](#macos-signing).
 - The `signed-nuget` Actions artifact contains all 15 `.nupkg` and 15 `.snupkg` files at the calculated version. Record all 30 SHA-256 checksums from the `verify-signatures` summary. The install summaries record the core package hash and restored dependency inventory. Each installed archive is compared with its signed input.
 - The `signed-ui` artifact contains the eight application files that [Desktop application](#desktop-application) lists, and the six `ui-symbols-<rid>` artifacts exist.
+- The `signed-installers` artifact contains the two `.msi` files. Record both SHA-256 checksums from the `Verify installers` summary, because the signed manifest does not list them. The log of each job shows that the application was installed, upgraded while it ran, upgraded after an update of its own and removed.
 - Both `publish-nuget` and `create-release` are **skipped** after the successful prerequisite jobs. The rehearsal does not publish to NuGet, create a GitHub release or tag, or reserve the version. Skipped publishing jobs on a failed or cancelled run do not count as a successful rehearsal.
 
 For an intentional publication, dispatch again with **verifyOnly** unchecked (`false`) and set **sourceRef** to the rehearsal's full SHA to build the same source. The version is calculated again from current tags. Review the new run's checksums because it signs new packages.
@@ -40,18 +41,24 @@ Every run also builds ReactiveDB.UI with Native AOT from the same source commit 
 | File | Content |
 | --- | --- |
 | `ReactiveDB.UI-<version>-win-x64.zip`, `-win-arm64.zip` | Folder `ReactiveDB/` |
+| `ReactiveDB.UI-<version>-win-x64.msi`, `-win-arm64.msi` | Windows installer with exactly the files of the signed ZIP archive |
 | `ReactiveDB.UI-<version>-linux-x64.tar.gz`, `-linux-arm64.tar.gz` | Folder `ReactiveDB/` with executable permissions |
 | `ReactiveDB.UI-<version>-osx-x64.tar.gz`, `-osx-arm64.tar.gz` | Folder `ReactiveDB.app/` with executable permissions |
-| `ReactiveDB.UI-<version>-manifest.json` | Name, size and SHA-256 of each archive |
+| `ReactiveDB.UI-<version>-manifest.json` | Name, size and SHA-256 of each of the six archives |
 | `ReactiveDB.UI-<version>-manifest.json.p7s` | Detached signature over the exact bytes of the manifest |
+
+These are ten files: the eight of the artifact `signed-ui` and the two of `signed-installers`.
 
 The jobs work in this order:
 
-1. `build-ui` compiles each package on a runner of its own system and processor, lays it out with `PackageUi.cs`, creates the archive and starts the application from it for 20 seconds. It has no signing secrets. Pull requests that change the application or its release files run `build-ui.yml` for `linux-x64`, `win-x64`, `osx-x64` and `osx-arm64`.
+1. `build-ui` compiles each package on a runner of its own system and processor, lays it out with `PackageUi.cs`, creates the archive and starts the application from it for 20 seconds. It has no signing secrets. Pull requests that change the application or its release files run `build-ui.yml` for `linux-x64`, `win-x64`, `osx-x64` and `osx-arm64`. For `win-x64` they also build an unsigned installer and run the installation check of step 7.
 2. `sign-macos` creates the final macOS archives. With the Apple secrets it signs and notarises them, without them it passes the ad-hoc archives on. See [macOS signing](#macos-signing).
 3. `sign` signs every `.exe` and `.dll` of the Windows packages that has no signature. A file with a signature of its publisher stays as it is. The job then writes the final archives, the manifest and its signature. All of this uses one Certum sign-in. It starts 65 seconds after the packages were signed, because Certum accepts a one-time code only once.
 4. `verify-ui` compares the signed files with the archives of `build-ui` and `sign-macos` on Windows, Linux and macOS, checks the manifest and its signature, and starts the released application once more. Windows checks the Authenticode signature, the timestamp of every program and library, the pinned certificate of those that the release signed, and the version and commit of the application. Linux repeats the check of the manifest signature with OpenSSL. macOS checks that both released bundles have the kind of signature that `sign-macos` chose, on both processors.
-5. `publish-nuget` and `create-release` wait for `verify-ui`. The release stays a draft until all files are attached: first the packages and archives, then the manifest and last its signature. If the job fails, run it again. It replaces the draft and never changes a published release.
+5. `installers` builds the two installers from the signed ZIP archives with WiX. It has no secrets and no access to the **release** environment. Both come from an x64 runner, because the package checks of WiX need tools that only an x64 Windows has. The job also builds two older test packages, which are not released, and passes the SHA-256 of both unsigned installers on as a job output.
+6. `sign-installers` compares the unsigned installers with these checksums and signs them in one Certum session. It builds no installer.
+7. `verify-installers` has no secrets and runs on Windows for x64 and for Arm64. It checks the signature, the pinned certificate and the timestamp of both installers and of the files in them. Each signed installer must differ from the unsigned one only by its signature, and its files must be those of the signed ZIP archive byte for byte. The job then installs an older version, upgrades it while it runs, upgrades it after a simulated update of its own, starts the application, removes it, and checks that only files of the user are left. Each processor passes the SHA-256 of the installer that it has checked on as a job output.
+8. `publish-nuget` and `create-release` wait for `verify-ui` and `verify-installers`. Before the first upload, `create-release` compares both installers with the checksums of `verify-installers`. The release stays a draft until all files are attached: first the packages, archives and installers, then the manifest and last its signature. If the job fails, run it again. It replaces the draft and never changes a published release.
 
 The updater asks for `releases/latest`, which GitHub answers only with stable releases. Users do not get prereleases as updates.
 
@@ -68,9 +75,35 @@ openssl x509 -in signer.pem -noout -fingerprint -sha256
 
 The leaf fingerprint must match the release pin in `BuildDeploy.yml`. Rotate that pin when replacing the certificate. Installed applications check the [publisher identity, issuing CA and trust anchors](ReactiveDBUI.md#release-trust). A change to any of those requires planning a trust update before switching certificates.
 
+### Windows installers
+
+`installer/Package.wxs` describes the package and `UiInstallerBuilder.cs` adds the files of an archive. The project uses WiX 5.0.2. Keep this version, because later major versions have other licence terms.
+
+**Scope.** An installer works only for the current user and needs no administrator. The folder is `%LocalAppData%\Programs\ReactiveDB`. The package has the scope `perUserOrMachine` because the check ICE91 rejects a fixed folder in the profile. It refuses an installation for all users, where the application could not update itself.
+
+**Version.** Windows Installer compares only three numbers and ignores a suffix such as `-rc.1`. `UiInstallerVersion.cs` therefore calculates `major.minor.(patch × 320 + place)`:
+
+| Release | Place | Example | Product version |
+| --- | --- | --- | --- |
+| `alpha.N` | N | `0.0.1-alpha.5` | `0.0.325` |
+| `alpha.N` | N | `0.0.1-alpha.6` | `0.0.326` |
+| `beta.N` | 100 + N | `0.0.1-beta.1` | `0.0.421` |
+| `rc.N` | 200 + N | `0.0.1-rc.1` | `0.0.521` |
+| Stable | 300 | `0.0.1` | `0.0.620` |
+
+The limits are 255 for major and minor, 203 for patch, and 1 to 99 for the counter of a prerelease. The `version` job checks them before anything is built. Never change the formula after a release, because installed copies would no longer upgrade. Windows shows users the complete version, such as `0.0.1-rc.1`.
+
+A rehearsal and its release have the same version but are different products. The installer refuses the second one with a message. Remove an installed rehearsal first.
+
+**File association.** Only the application registers `.dbrx`, as it does for a ZIP copy. When it is uninstalled, the installer starts it with `--reactivedb-removing`, before Windows deletes the registry values that name its folder and files. It does not do this for the old package of an upgrade. The application then removes its registration, unless another copy has registered itself, and the files that its updates have added.
+
+**Updates of the application itself.** Windows Installer does not know them. At the end of each installation or upgrade it starts the application with `--reactivedb-installed`, which removes what an update has added, its inventory and an unfinished transaction. The installer also writes the value `CleanupPending` into the entry in the list of installed applications, and the application deletes it when this work is done. If the work fails, the value stays, and a stable version repeats the work at its next start or before its next update. The registry values under `HKEY_CURRENT_USER\Software\ReactiveDB.UI` name the files of the package with the separator `/`, which the application converts. After an update of its own, the application writes its new version into the list of installed applications. The names of both options and of the registry keys and values must stay the same in every release.
+
+**Manifest.** The signed manifest does not list the installers. Updaters in released versions expect an entry for each archive, and nobody has tested them with other files. The job summaries of `verify-installers` and `create-release` show the SHA-256 of both.
+
 ### Kept files
 
-`signed-ui` and `ui-symbols-<rid>` stay available for 90 days, also after a verification-only run. GitHub does not allow a longer time for public repositories. Released files stay with the release. Debug symbols are not released, so download those of a release before the 90 days end if you want to analyze crashes later.
+`signed-ui`, `signed-installers` and `ui-symbols-<rid>` stay available for 90 days, also after a verification-only run. GitHub does not allow a longer time for public repositories. Released files stay with the release. Debug symbols are not released, so download those of a release before the 90 days end if you want to analyze crashes later.
 
 ### Oldest supported systems
 
@@ -143,9 +176,9 @@ Both Mac pull request lanes use a stable test version so that the updater regist
 ## Release configuration
 
 - The **release** environment controls signing and NuGet publication. Restrict access to trusted release operators.
-- Signing the packages and the application uses `CERTUM_USER_ID` and `CERTUM_OTP_URI`. Only the `sign` job reads them. The five optional Apple secrets belong to `sign-macos`. If the environment requires a reviewer, the jobs `sign-macos`, `sign` and `publish-nuget` each wait for an approval. The public SHA-256 certificate fingerprint in `BuildDeploy.yml` matches AppLocalisation. Update it when rotating the certificate.
+- Signing the packages and the application uses `CERTUM_USER_ID` and `CERTUM_OTP_URI`. Only the jobs `sign` and `sign-installers` read them. The five optional Apple secrets belong to `sign-macos`. If the environment requires a reviewer, the jobs `sign-macos`, `sign`, `sign-installers` and `publish-nuget` each wait for an approval. The public SHA-256 certificate fingerprint in `BuildDeploy.yml` matches AppLocalisation. Update it when rotating the certificate.
 - NuGet trusted publishing uses `NUGET_USER` and GitHub OIDC. The NuGet.org policy must match owner `ChrisPulman`, repository `ReactiveDB`, workflow `BuildDeploy.yml` and environment `release`. Ensure the trusted publisher and account have publishing permissions for every one of the 15 package IDs before dispatch.
-- The workflow publishes dependencies before dependent packages and publishes their symbols. After all uploads succeed, it creates a draft of the GitHub release for the tested SHA, attaches the packages, the symbols and the application files, and then publishes it. Publication can fail partway through the set. Check every package and symbol upload on NuGet before deciding how to recover. A published version cannot be overwritten.
+- The workflow publishes dependencies before dependent packages and publishes their symbols. After all uploads succeed, it creates a draft of the GitHub release for the tested SHA, attaches the packages, the symbols, the application files and the installers, and then publishes it. Publication can fail partway through the set. Check every package and symbol upload on NuGet before deciding how to recover. A published version cannot be overwritten.
 
 ## Running release checks locally
 
@@ -155,8 +188,11 @@ Use the .NET 11 SDK from the repository root. These checks run independently of 
 - `scripts/ReleasePackages.cs` defines the package catalog. `ReleaseVersion.cs` checks the selected solution against that catalog before the build starts. Each library must appear exactly once under `src/<package ID>/<package ID>.csproj`. `ReleasePackagesTests` checks solution membership, exact package IDs and publication order and rejects missing, unexpected, empty and mixed-version artifacts. Run `dotnet run --file scripts/VerifyOptionalPackages.cs` to compare the catalog with source projects.
 - Run `dotnet run --file scripts/VerifyReleaseOutputs.cs -- <directory> <version> <source-sha>` to validate the full release set before signing.
 - On Windows with the x64 Windows SDK SignTool installed, place all signed packages and matching symbols in `packages/` and the unsigned build artifacts in `unsigned-packages/`. Set `VERSION` to the package version and `CERTUM_CERT_FINGERPRINT` to the public SHA-256 fingerprint in the workflow. Run `dotnet run --file scripts/VerifySignatures.cs`. A missing timestamp, unexpected signer, invalid signature, missing or mismatched symbols, incomplete package, or unexpected change from the unsigned artifacts fails verification.
-- `dotnet run --file scripts/TestUiRelease.cs` packs, signs and verifies a small application with test certificates and a local timestamp service. Changed, missing and unexpected files, a wrong certificate, a missing timestamp and a missing intermediate certificate must fail. It also checks the choice of the macOS signature with fake values. It needs OpenSSL and no secrets. Pull requests that change the release tools run it in `UiRelease.yml`.
+- `dotnet run --file scripts/TestUiRelease.cs` packs, signs and verifies a small application with test certificates and a local timestamp service. Changed, missing and unexpected files, a wrong certificate, a missing timestamp and a missing intermediate certificate must fail. It also checks the choice of the macOS signature with fake values and the order of the installer versions. On Windows it builds, signs and verifies small installers too. A missing, unsigned or changed one, another publisher and other files than in the archive must fail. It checks when an installer starts the application, and runs the checksum steps of `BuildDeploy.yml` with right and wrong files. It installs nothing. It needs OpenSSL, Git with its bash on Windows, and no secrets. Pull requests that change the release tools run it in `UiRelease.yml` on Linux and Windows.
 - `dotnet run --file scripts/VerifyUiRelease.cs -- <version> <source-sha> <unsigned directory> <signed directory>` repeats the checks for downloaded artifacts. Put the archives of the four `unsigned-ui-<rid>` artifacts and of `final-ui-macos` into one directory and set `CERTUM_CERT_FINGERPRINT`.
+- On an x64 Windows, `dotnet run --file scripts/BuildUiInstaller.cs -- <win-x64|win-arm64> <version> <archive> <output directory>` builds an unsigned installer. Do not install it to look at its files. Use `msiexec /a <installer> /qn TARGETDIR=<empty folder>`, which only extracts them.
+- On Windows, `dotnet run --file scripts/VerifyUiInstallers.cs -- <version> <unsigned archives> <signed archives> <unsigned installers> <signed installers>` repeats the checks for the downloaded artifacts. Set `CERTUM_CERT_FINGERPRINT`.
+- `scripts/InstallUi.cs` installs and removes the application of the current user, so it refuses to run outside GitHub Actions.
 - On a Mac, `dotnet run --file scripts/VerifyMacUi.cs -- <version> <adhoc-ui directory> <signed directory> ad-hoc` repeats the check of the macOS signatures. Use `developer-id <team>` instead of `ad-hoc` for a release with Apple signing.
 - `dotnet run --file scripts/TestReleaseProvenance.cs` checks that fixture packages signed like SafeSign pass and modified metadata, files, symbols and images fail. It needs no certificate.
 

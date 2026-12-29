@@ -16,6 +16,9 @@ namespace ReactiveDB.UI.Updates;
 /// <summary>Holds a shared lease until desktop shutdown. Only the external helper takes an exclusive lease.</summary>
 internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
 {
+    /// <summary>The lock that a start, a helper and Windows Installer take before they change the installation.</summary>
+    internal const string Gate = "gate";
+
     /// <summary>Restart marker.</summary>
     private const string Restart = "restart";
 
@@ -55,6 +58,9 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
     /// <summary>Process launcher.</summary>
     private readonly IUpdateLauncher _launcher;
 
+    /// <summary>What Windows Installer has registered for this copy. It is found once, because an upgrade removes the registration for a moment.</summary>
+    private readonly WindowsPackage? _package;
+
     /// <summary>Lifetime lease.</summary>
     private FileStream? _lease;
 
@@ -67,7 +73,8 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
     /// <param name="rid">Runtime identifier.</param>
     /// <param name="storage">Per-installation state directory.</param>
     /// <param name="launcher">Process launcher.</param>
-    internal UpdateInstallation(string executable, string version, string rid, string storage, IUpdateLauncher launcher)
+    /// <param name="shell">Accesses the registry of Windows. Without it, this is a copy from an archive.</param>
+    internal UpdateInstallation(string executable, string version, string rid, string storage, IUpdateLauncher launcher, IWindowsShell? shell = null)
     {
         _executable = executable;
         _root = MacBundle.Find(executable) ?? Path.GetDirectoryName(executable)!;
@@ -76,6 +83,7 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
         _storage = storage;
         Cache = Path.Combine(storage, Guid.NewGuid().ToString("N"));
         _launcher = launcher;
+        _package = shell is null ? null : WindowsPackage.Find(shell, executable);
     }
 
     /// <inheritdoc/>
@@ -89,6 +97,9 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
 
     /// <summary>Gets the active installation.</summary>
     internal static UpdateInstallation? Current { get; private set; }
+
+    /// <summary>Gets the lock that Windows Installer holds while it changes programs.</summary>
+    internal string InstallerLock { get; init; } = @"Global\_MSIExecute";
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -104,6 +115,7 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
                 Replacement.Confirm(_root, saved: ReportSaved);
             }
 
+            _package?.ShowVersion(Version);
             foreach (var path in Directory.EnumerateDirectories(_storage))
             {
                 if (Guid.TryParseExact(Path.GetFileName(path), "N", out _) && File.Exists(Path.Combine(path, Retired))
@@ -228,6 +240,16 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
     /// <returns>Whether the build is eligible.</returns>
     internal static bool Stable(string? version) => version is not null && !version.Contains('-') && ReleaseClient.IsNewer(version, "0.0.0");
 
+    /// <summary>Gets the state directory of an installation.</summary>
+    /// <param name="data">Folder of the application for the local data of the user.</param>
+    /// <param name="executable">Installed application path.</param>
+    /// <returns>The directory.</returns>
+    internal static string GetStorage(string data, string executable)
+    {
+        var key = OperatingSystem.IsWindows() ? executable.ToUpperInvariant() : Replacement.PhysicalPath(executable);
+        return Path.Combine(data, "Updates", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))));
+    }
+
     /// <summary>Acquires a shared application lease.</summary>
     /// <returns>The shared lease.</returns>
     internal FileStream Join() => new(Path.Combine(_storage, Running), FileMode.OpenOrCreate, FileAccess.Read, FileShare.Read);
@@ -247,6 +269,68 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
         }
     }
 
+    /// <summary>Waits for a short installation operation.</summary>
+    /// <param name="name">Lock file name.</param>
+    /// <param name="limit">Longest wait.</param>
+    /// <returns>The exclusive lease.</returns>
+    /// <exception cref="IOException">The installation remained busy.</exception>
+    internal FileStream WaitForLock(string name, TimeSpan limit)
+    {
+        var wait = Stopwatch.GetTimestamp();
+        while (Stopwatch.GetElapsedTime(wait) < limit)
+        {
+            if (TryExclusive(name) is { } stream)
+            {
+                return stream;
+            }
+
+            Thread.Sleep(RetryMilliseconds);
+        }
+
+        throw new IOException("Installation is busy.");
+    }
+
+    /// <summary>Determines whether Windows Installer is changing programs, which can include this one. It never changes a copy from an archive.</summary>
+    /// <returns>Whether this copy must wait for an installation.</returns>
+    internal bool IsInstallerRunning()
+    {
+        if (_package is null || !OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        try
+        {
+            if (!Mutex.TryOpenExisting(InstallerLock, out var installer))
+            {
+                return false;
+            }
+
+            using (installer)
+            {
+                try
+                {
+                    if (!installer.WaitOne(0))
+                    {
+                        return true;
+                    }
+                }
+                catch (AbandonedMutexException)
+                {
+                    // The installer has ended without releasing it. This thread has it now and must not keep it from the next installer.
+                }
+
+                installer.ReleaseMutex();
+                return false;
+            }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Windows Installer gives everyone access, so this belongs to something else. Waiting for it could block updates for ever.
+            return false;
+        }
+    }
+
     /// <summary>Revalidates the cache and switches installations.</summary>
     /// <param name="helper">Private helper executable.</param>
     /// <param name="cache">Download directory.</param>
@@ -255,7 +339,8 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
     /// <exception cref="IOException">The installation is no longer writable.</exception>
     internal void Install(string helper, string cache, string version, bool restart)
     {
-        if (Replacement.Pending(_root) || !SameBinary(helper, _executable))
+        // An unfinished transaction belongs to another helper, unless an installer has replaced its files and could not remove it.
+        if ((Replacement.Pending(_root) && _package is not { IsCleanupPending: true }) || !SameBinary(helper, _executable))
         {
             return;
         }
@@ -265,6 +350,12 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
         try
         {
             File.Delete(marker);
+            if (IsInstallerRunning())
+            {
+                throw new IOException("Windows is installing or removing a program. Try again when it has finished.");
+            }
+
+            RepeatCleanup();
             if (!CanReplace())
             {
                 throw new IOException("The installation location cannot be updated.");
@@ -279,7 +370,12 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
         }
         catch
         {
-            Replacement.Rollback(_root, saved: ReportSaved);
+            // Before the cleanup, a rollback would put older files over those of the installer.
+            if (_package is not { IsCleanupPending: true })
+            {
+                Replacement.Rollback(_root, saved: ReportSaved);
+            }
+
             if (relaunch)
             {
                 _launcher.Start(_executable);
@@ -287,6 +383,44 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
 
             throw;
         }
+    }
+
+    /// <summary>Registers this process before opening a window.</summary>
+    /// <param name="args">Startup arguments.</param>
+    /// <param name="handled">Whether recovery restarted the app.</param>
+    /// <returns>The registered installation.</returns>
+    internal UpdateInstallation? Register(string[] args, out bool handled)
+    {
+        handled = false;
+        PrivateDirectory(_storage);
+        PrivateDirectory(Cache);
+        using var gate = WaitForLock(Gate, TimeSpan.FromMinutes(LockMinutes));
+        if (TryRepeatCleanup() && Replacement.Pending(_root) && TryExclusive(Running) is { } exclusive)
+        {
+            using (exclusive)
+            {
+                if (Replacement.RequiresHelper(_root))
+                {
+                    var helper = Path.Combine(Cache, Path.GetFileName(_executable));
+                    File.Copy(_executable, helper);
+                    _launcher.Start(helper, ApplySwitch, _executable, "recover", Environment.ProcessId.ToString(CultureInfo.InvariantCulture), Restart);
+                    handled = true;
+                    return null;
+                }
+
+                if (Replacement.Recover(_root, saved: ReportSaved))
+                {
+                    _launcher.Start(_executable, args);
+                    handled = true;
+                    return null;
+                }
+
+                _confirm = Replacement.Pending(_root);
+            }
+        }
+
+        _lease = Join();
+        return this;
     }
 
     /// <summary>Resolves installation identity for startup or helper mode.</summary>
@@ -299,10 +433,8 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
     private static UpdateInstallation? Initialize(string[] args, string path, string version, string rid, ref bool handled)
     {
         var executable = handled && args.Length == HelperArguments ? args[1] : path;
-        var key = OperatingSystem.IsWindows() ? executable.ToUpperInvariant() : Replacement.PhysicalPath(executable);
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
-        var storage = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ReactiveDB", "Updates", hash);
-        var installation = new UpdateInstallation(executable, version, rid, storage, new UpdateLauncher());
+        var storage = GetStorage(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ReactiveDB"), executable);
+        var installation = new UpdateInstallation(executable, version, rid, storage, new UpdateLauncher(), OperatingSystem.IsWindows() ? new WindowsShell() : null);
         if (handled)
         {
             if (args.Length == HelperArguments && Path.GetDirectoryName(Path.GetDirectoryName(path)) is { } parent && Replacement.SamePath(parent, storage))
@@ -321,7 +453,8 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
             return null;
         }
 
-        return installation.Register(args, out handled);
+        Current = installation.Register(args, out handled);
+        return Current;
     }
 
     /// <summary>Checks for a supported release platform.</summary>
@@ -383,63 +516,44 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
         }
     }
 
-    /// <summary>Registers this process before opening a window.</summary>
-    /// <param name="args">Startup arguments.</param>
-    /// <param name="handled">Whether recovery restarted the app.</param>
-    /// <returns>The registered installation.</returns>
-    private UpdateInstallation? Register(string[] args, out bool handled)
+    /// <summary>Removes what updates had added before an installation, when the application could not do it then. The caller holds the gate, and no other instance runs.</summary>
+    /// <exception cref="IOException">A file is still in use.</exception>
+    private void RepeatCleanup()
     {
-        handled = false;
-        PrivateDirectory(_storage);
-        PrivateDirectory(Cache);
-        using var gate = WaitForLock("gate");
-        if (Replacement.Pending(_root) && TryExclusive(Running) is { } exclusive)
+        if (_package is not { IsCleanupPending: true })
         {
-            using (exclusive)
-            {
-                if (Replacement.RequiresHelper(_root))
-                {
-                    var helper = Path.Combine(Cache, Path.GetFileName(_executable));
-                    File.Copy(_executable, helper);
-                    _launcher.Start(helper, ApplySwitch, _executable, "recover", Environment.ProcessId.ToString(CultureInfo.InvariantCulture), Restart);
-                    handled = true;
-                    return null;
-                }
-
-                if (Replacement.Recover(_root, saved: ReportSaved))
-                {
-                    _launcher.Start(_executable, args);
-                    handled = true;
-                    return null;
-                }
-
-                _confirm = Replacement.Pending(_root);
-            }
+            return;
         }
 
-        _lease = Join();
-        Current = this;
-        return this;
+        Replacement.Forget(_root, _package.ReadFiles());
+        _package.CompleteCleanup();
     }
 
-    /// <summary>Waits for a short installation operation.</summary>
-    /// <param name="name">Lock file name.</param>
-    /// <returns>The exclusive lease.</returns>
-    /// <exception cref="IOException">The installation remained busy.</exception>
-    private FileStream WaitForLock(string name)
+    /// <summary>Repeats the cleanup at a start. The application also opens when it fails, and the next start or update tries again.</summary>
+    /// <returns>Whether an unfinished transaction belongs to the installed files, so that it can be recovered.</returns>
+    private bool TryRepeatCleanup()
     {
-        var wait = Stopwatch.GetTimestamp();
-        while (Stopwatch.GetElapsedTime(wait) < TimeSpan.FromMinutes(LockMinutes))
+        if (_package is not { IsCleanupPending: true })
         {
-            if (TryExclusive(name) is { } stream)
-            {
-                return stream;
-            }
-
-            Thread.Sleep(RetryMilliseconds);
+            return true;
         }
 
-        throw new IOException("Installation is busy.");
+        using var exclusive = TryExclusive(Running);
+        if (exclusive is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            RepeatCleanup();
+            return true;
+        }
+        catch (Exception error)
+        {
+            Trace.TraceError(error.ToString());
+            return false;
+        }
     }
 
     /// <summary>Waits for the last instance to exit.</summary>
@@ -459,10 +573,17 @@ internal sealed class UpdateInstallation : IUpdateInstallation, IDisposable
             // The closing process exited before its helper reached this point.
         }
 
+        // Windows Installer can have closed the application to replace the same files. Afterwards, the executable differs from this helper and nothing is left to do.
+        var wait = Stopwatch.GetTimestamp();
+        while (IsInstallerRunning() && Stopwatch.GetElapsedTime(wait) < TimeSpan.FromMinutes(LockMinutes))
+        {
+            Thread.Sleep(PollMilliseconds);
+        }
+
         var cache = Path.GetDirectoryName(helper)!;
         while (true)
         {
-            using (var gate = WaitForLock("gate"))
+            using (var gate = WaitForLock(Gate, TimeSpan.FromMinutes(LockMinutes)))
             {
                 using var exclusive = TryExclusive(Running);
                 if (exclusive is not null)
