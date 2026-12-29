@@ -29,10 +29,10 @@ internal static class SqlCatalogFunctions
     {
         if (name.Equals("CURRENT_CATALOG", StringComparison.OrdinalIgnoreCase))
         {
-            return static _ => SqlInformation.Catalog;
+            return SqlProjectionReader<T>.Bind(static _ => SqlInformation.Catalog, "VARCHAR");
         }
 
-        return name.Equals("CURRENT_SCHEMA", StringComparison.OrdinalIgnoreCase) ? static _ => SqlInformation.Schema : null;
+        return name.Equals("CURRENT_SCHEMA", StringComparison.OrdinalIgnoreCase) ? SqlProjectionReader<T>.Bind(static _ => SqlInformation.Schema, "VARCHAR") : null;
     }
 
     /// <summary>Returns the effective user schema search path.</summary>

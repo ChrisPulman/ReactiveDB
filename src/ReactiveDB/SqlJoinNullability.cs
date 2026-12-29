@@ -29,13 +29,7 @@ internal static class SqlJoinNullability
         var selected = SqlGrammar.Projection(statement, out _);
         var expressions = selected == "*" ? schema.Visible : Expressions(statement, selected, schema.Columns, schema.Visible);
         var nullable = Project(expressions, result.Names.Length, schema, values);
-        if (nullable is null)
-        {
-            return result;
-        }
-
-        var origin = result.Origin ?? new SqlOrigin(null, statement);
-        return result with { Origin = origin with { Nullable = nullable } };
+        return nullable is null ? result : result with { Origin = result.Origin! with { Nullable = nullable } };
     }
 
     /// <summary>Reads nullability for direct source projections, leaving expressions unknown.</summary>

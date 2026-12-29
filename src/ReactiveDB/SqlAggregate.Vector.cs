@@ -22,7 +22,7 @@ internal sealed partial class SqlAggregate<T>
     internal SqlVectorizedPlan? Vectorize(SqlLayout? layout, string filter, Dictionary<string, Func<T, object?>> columns)
     {
         if (layout is null || !SqlVectorization.Enabled || _sets is not null
-            || (_keys.Count != 0 && SqlStatementLimits.Active.QueryMemoryBytes < long.MaxValue))
+            || (SqlStatementLimits.Active.QueryMemoryBytes < long.MaxValue && (_keys.Count != 0 || _items.Exists(static item => item.BuffersInputs))))
         {
             return null;
         }
@@ -93,7 +93,7 @@ internal sealed partial class SqlAggregate<T>
         foreach (var values in groups)
         {
             token.ThrowIfCancellationRequested();
-            Publish(values, results, sink);
+            await Publish(values, results, sink, token).ConfigureAwait(false);
         }
 
         return results;

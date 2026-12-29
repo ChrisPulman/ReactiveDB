@@ -14,19 +14,19 @@ public sealed class SqlIntegerBatchSetTests
     private const int ExpectedCount = 4;
 
     /// <summary>Expected first operand x.</summary>
-    private const int FirstX = 3;
+    private const long FirstX = 3L;
 
     /// <summary>Expected first operand y.</summary>
     private const long FirstY = 7L;
 
     /// <summary>Expected first operand z.</summary>
-    private const int FirstZ = 4;
+    private const double FirstZ = 4D;
 
     /// <summary>Expected second operand x.</summary>
     private const long SecondX = 9L;
 
     /// <summary>Expected second operand y.</summary>
-    private const int SecondY = 2;
+    private const long SecondY = 2L;
 
     /// <summary>Expected second operand z.</summary>
     private const double SecondZ = 1.5D;

@@ -151,8 +151,7 @@ public sealed class WebDialogTests
             await WebWindow.ShowsAsync(view, "Enter one without folders");
             await Assert.That(await File.ReadAllTextAsync(directory.File(DataFile))).IsEqualTo("old");
             FormKeys.Enter(view, WebWindow.Name, DataFile);
-            Interface.Press(view, PhysicalKey.Enter);
-            await running;
+            await Interface.SubmitAsync(view.Shell.Dialogs, running);
         });
         await Assert.That(await File.ReadAllTextAsync(directory.File(DataFile))).IsEqualTo(People);
         await Assert.That(await File.ReadAllTextAsync(directory.File(Database))).IsEqualTo("old");
@@ -205,8 +204,7 @@ public sealed class WebDialogTests
             running = await WebWindow.OpenAsync(view, WebFeature.OpenWeb);
             await Assert.That(WebWindow.Text(view, WebWindow.Address)).IsEqualTo(address);
             await Interface.UntilAsync(() => WebWindow.Text(view, WebWindow.Name) == One);
-            Interface.Press(view, PhysicalKey.Enter);
-            await running;
+            await Interface.SubmitAsync(view.Shell.Dialogs, running);
             running = await WebWindow.OpenAsync(view, WebFeature.OpenWeb);
             await Assert.That(WebWindow.Text(view, WebWindow.Address)).IsEqualTo(string.Empty);
             Interface.Press(view, PhysicalKey.Escape);
@@ -237,7 +235,7 @@ public sealed class WebDialogTests
             await Assert.That(view.Shell.Work.Items.Value.Count).IsEqualTo(1);
             closing = view.Shell.CanCloseAsync();
             await WebWindow.ShowsAsync(view, Question);
-            Interface.Click(view.Shell.Dialogs, "Stop and close");
+            await Interface.SubmitAsync(view.Shell.Dialogs, "Stop and close");
             await Assert.That(await closing).IsTrue();
         });
         await running;

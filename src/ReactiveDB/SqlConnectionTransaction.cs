@@ -11,10 +11,11 @@ namespace ReactiveDB;
 /// <summary>Owns staged data across calls without holding a storage lock or replaying SQL.</summary>
 /// <param name="owner">Primary writer.</param>
 /// <param name="basis">Snapshot pinned by BEGIN.</param>
-internal sealed class SqlConnectionTransaction(ISqlReturningExecutor owner, DatabaseSnapshot basis) : ISqlReturningExecutor
+/// <param name="path">Search path selected by USE, or null for the one of the session.</param>
+internal sealed class SqlConnectionTransaction(PooledCatalog owner, DatabaseSnapshot basis, string[]? path) : ISqlReturningExecutor
 {
     /// <summary>Staged catalog and transaction clock.</summary>
-    private readonly DatabaseTransaction _staged = new(basis, owner is DatabaseFile or PooledCatalog { IsFile: true });
+    private readonly DatabaseTransaction _staged = owner.Begin(basis, path);
 
     /// <summary>Live captures, newest last.</summary>
     private readonly List<(string Name, DatabaseTransaction.Savepoint State, long Affected)> _points = [];
@@ -89,17 +90,15 @@ internal sealed class SqlConnectionTransaction(ISqlReturningExecutor owner, Data
     internal async ValueTask CommitAsync(CancellationToken token)
     {
         RequireActive();
+        token.ThrowIfCancellationRequested();
+        if (_staged.Unchanged)
+        {
+            return;
+        }
+
         try
         {
-            if (owner is PooledCatalog pooled)
-            {
-                await pooled.CommitAsync(_staged, token).ConfigureAwait(false);
-                return;
-            }
-
-            _ = owner is Database memory
-                ? await memory.WriteAsync(PublishAsync, token).ConfigureAwait(false)
-                : await ((DatabaseFile)owner).WriteAsync(PublishAsync, token).ConfigureAwait(false);
+            await owner.CommitAsync(_staged, token).ConfigureAwait(false);
         }
         catch
         {
@@ -107,23 +106,6 @@ internal sealed class SqlConnectionTransaction(ISqlReturningExecutor owner, Data
             _points.Clear();
             throw;
         }
-    }
-
-    /// <summary>Transfers staged changes only if the writer captured the original version.</summary>
-    /// <param name="target">Storage transaction.</param>
-    /// <param name="token">Publication cancellation.</param>
-    /// <returns>Completion of the transfer.</returns>
-    /// <exception cref="InvalidOperationException">A competing writer committed.</exception>
-    private ValueTask PublishAsync(DatabaseTransaction target, CancellationToken token)
-    {
-        token.ThrowIfCancellationRequested();
-        if (!ReferenceEquals(target.Basis, _staged.Basis))
-        {
-            throw new InvalidOperationException("Transaction conflict. A newer catalog version has committed.");
-        }
-
-        target.RestoreSavepoint(_staged.CaptureSavepoint());
-        return ValueTask.CompletedTask;
     }
 
     /// <summary>Restores the statement boundary on failure.</summary>
@@ -136,7 +118,7 @@ internal sealed class SqlConnectionTransaction(ISqlReturningExecutor owner, Data
         var before = _staged.CaptureSavepoint();
         try
         {
-            if (owner is PooledCatalog && !SqlSession.IsQueryVariable(sql) && basis.Session.TryApply(sql, before.Definitions))
+            if (!SqlSession.IsQueryVariable(sql) && basis.Session.TryApply(sql, before.Definitions))
             {
                 return 0;
             }

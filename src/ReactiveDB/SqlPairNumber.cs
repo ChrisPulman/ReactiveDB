@@ -7,46 +7,24 @@ namespace ReactiveDB;
 /// <summary>Compares pair operands in the shared SQL numeric domain without boxing.</summary>
 internal static class SqlPairNumber
 {
-    /// <summary>Compares floating operands using SQL decimal rounding and nonfinite ordering.</summary>
+    /// <summary>Compares floating operands with nonfinite ordering.</summary>
     /// <param name="left">First operand.</param>
     /// <param name="right">Second operand.</param>
     /// <returns>Relative numeric order.</returns>
-    internal static int Compare(double left, double right)
-    {
-        if (double.IsNaN(left) || double.IsNaN(right))
-        {
-            return double.IsNaN(left).CompareTo(double.IsNaN(right));
-        }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static int Compare(double left, double right) => DoubleVectorKernel.Order(left, right);
 
-        return OutsideDecimal(left) || OutsideDecimal(right)
-            ? left.CompareTo(right)
-            : ((decimal)left).CompareTo((decimal)right);
-    }
-
-    /// <summary>Compares an exact integer with a floating operand using SQL decimal rounding.</summary>
+    /// <summary>Compares an exact integer with a floating operand.</summary>
     /// <param name="left">First operand.</param>
     /// <param name="right">Second operand.</param>
     /// <returns>Relative numeric order.</returns>
-    internal static int Compare(long left, double right)
-    {
-        if (double.IsNaN(right))
-        {
-            return -1;
-        }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static int Compare(long left, double right) => -SqlRealNumber.Compare(right, left);
 
-        return OutsideDecimal(right)
-            ? ((double)left).CompareTo(right)
-            : ((decimal)left).CompareTo((decimal)right);
-    }
-
-    /// <summary>Compares a floating operand with an exact integer using SQL decimal rounding.</summary>
+    /// <summary>Compares a floating operand with an exact integer.</summary>
     /// <param name="left">First operand.</param>
     /// <param name="right">Second operand.</param>
     /// <returns>Relative numeric order.</returns>
-    internal static int Compare(double left, long right) => -Compare(right, left);
-
-    /// <summary>Detects floating endpoints requiring the floating comparison domain.</summary>
-    /// <param name="value">Floating operand.</param>
-    /// <returns>Whether decimal conversion is unavailable.</returns>
-    private static bool OutsideDecimal(double value) => value <= (double)decimal.MinValue || value >= (double)decimal.MaxValue || SqlNumericKeys.Tiny(value);
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static int Compare(double left, long right) => SqlRealNumber.Compare(left, right);
 }

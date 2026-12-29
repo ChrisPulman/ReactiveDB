@@ -62,8 +62,7 @@ public sealed class AttachmentTests
         await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
         Fill(view, "Database file", directory.File(Other));
         await Assert.That(Box(view, NameField).Text).IsEqualTo(Alias);
-        Interface.Press(view, PhysicalKey.Enter);
-        await attaching;
+        await Interface.SubmitAsync(view.Shell.Dialogs, attaching);
         await Assert.That(await SessionReader.TextAsync(session, Count)).IsEqualTo("3");
         await Assert.That(async () => await SessionReader.TextAsync(session, "DELETE FROM stock.main.items")).Throws<Exception>();
         await Assert.That(await view.Shell.Sources.CloseAsync(session)).IsTrue();
@@ -95,9 +94,8 @@ public sealed class AttachmentTests
         Interface.Press(view, PhysicalKey.ArrowDown);
         await Interface.UntilAsync(() => !Box(view, "Database file").IsEffectivelyVisible);
         Interface.Find<CheckBox>(view.Shell.Dialogs, static box => box.IsEffectivelyVisible && AutomationProperties.GetName(box) == "Refuse changes to the attached database").IsChecked = false;
-        _ = Box(view, NameField).Focus();
-        Interface.Press(view, PhysicalKey.Enter);
-        await attaching;
+        Interface.Focus(Box(view, NameField));
+        await Interface.SubmitAsync(view.Shell.Dialogs, attaching);
         _ = await SessionReader.TextAsync(session, "INSERT INTO stock.main.items VALUES (9, 'new')");
         await Assert.That(await SessionReader.TextAsync(other, CountOwn)).IsEqualTo("4");
         await Assert.That(await view.Shell.Sources.CloseAsync(other)).IsTrue();
@@ -185,14 +183,12 @@ public sealed class AttachmentTests
         var attaching = RunAsync(view, "attach-new", session);
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         Interface.Find<CheckBox>(view.Shell.Dialogs).IsChecked = true;
-        _ = Box(view, NameField).Focus();
-        Interface.Press(view, PhysicalKey.Enter);
-        await attaching;
+        Interface.Focus(Box(view, NameField));
+        await Interface.SubmitAsync(view.Shell.Dialogs, attaching);
         _ = await SessionReader.TextAsync(session, "CREATE TABLE scratch.main.notes(id INTEGER)");
         var detaching = RunAsync(view, Detach, session, new(CatalogKind.Database, Scratch, string.Empty) { Database = Scratch });
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
-        Interface.Click(view.Shell.Dialogs, "Discard scratch");
-        await detaching;
+        await Interface.SubmitAsync(view.Shell.Dialogs, detaching, "Discard scratch");
         await Assert.That(session.Attachments.Items).IsEmpty();
     });
 
@@ -213,9 +209,7 @@ public sealed class AttachmentTests
     private static void Fill(MainView view, string name, string text)
     {
         var box = Box(view, name);
-        _ = box.Focus();
-        box.SelectAll();
-        Interface.Type(view, text);
+        Interface.Enter(box, text);
     }
 
     /// <summary>Finds a named input of a dialog.</summary>

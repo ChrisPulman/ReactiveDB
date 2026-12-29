@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using ReactiveDB.UI.Data.Files;
+using ReactiveDB.UI.Data.Schema;
 
 namespace ReactiveDB.UI.Data.Native;
 
@@ -17,14 +18,14 @@ internal sealed class NativeRunner(NativeStore store, NativeAttachments attachme
 
     /// <summary>Finds out how a prepared statement must run.</summary>
     /// <param name="sql">EXECUTE statement.</param>
-    /// <param name="snapshot">State of the database that holds it.</param>
+    /// <param name="connection">Editor connection that holds it.</param>
     /// <param name="cancellationToken">Stops the lookup.</param>
     /// <returns>The kind of the prepared text. Unknown names count as queries, whose error explains the problem.</returns>
-    internal static async ValueTask<StatementKind> PreparedKindAsync(string sql, DatabaseSnapshot snapshot, CancellationToken cancellationToken)
+    internal static async ValueTask<StatementKind> PreparedKindAsync(string sql, DatabaseConnection connection, CancellationToken cancellationToken)
     {
         var name = NativeStatement.SecondWord(sql);
         const string query = "SELECT name, statement FROM reactivedb_prepared_statements()";
-        await foreach (var row in snapshot.QuerySql(query, cancellationToken).ConfigureAwait(false))
+        await foreach (var row in connection.QuerySql(query, cancellationToken).ConfigureAwait(false))
         {
             if (name.Equals(row["name"] as string, StringComparison.OrdinalIgnoreCase))
             {
@@ -33,6 +34,24 @@ internal sealed class NativeRunner(NativeStore store, NativeAttachments attachme
         }
 
         return StatementKind.Query;
+    }
+
+    /// <summary>Refuses temporary objects in a transaction on an attached database, which runs outside the connection that holds them.</summary>
+    /// <param name="sql">One statement.</param>
+    /// <param name="scope">Current scope with its names.</param>
+    /// <exception cref="InvalidOperationException">The statement creates or names a temporary object.</exception>
+    internal static void RefuseTemporary(string sql, NativeScope scope)
+    {
+        const string message = "A transaction on an attached database cannot use the temporary tables, views and macros of this tab. "
+            + "Use them outside the transaction, or open the other database itself.";
+        var tokens = StoredToken.Read(sql);
+        for (var index = 0; index < tokens.Count; index++)
+        {
+            if (NamesTemporary(tokens, index, scope))
+            {
+                throw new InvalidOperationException(message);
+            }
+        }
     }
 
     /// <summary>Runs one statement.</summary>
@@ -54,15 +73,15 @@ internal sealed class NativeRunner(NativeStore store, NativeAttachments attachme
         var route => ChangeAsync(sql, route is NativeRoute.Database, options, cancellationToken),
     };
 
-    /// <summary>Reports whether a statement uses a temporary table, which a connection cannot find once a schema is selected.</summary>
+    /// <summary>Reports whether a statement uses a temporary object of the editor.</summary>
     /// <param name="sql">One statement.</param>
     /// <param name="scope">Current scope with its names.</param>
     /// <returns>Whether one is named.</returns>
     private static bool UsesTemporary(string sql, NativeScope scope)
     {
-        foreach (var name in scope.Temporary)
+        foreach (var token in StoredToken.Read(sql))
         {
-            if (NativeStatement.Mentions(sql, name))
+            if (token.IsName && (IsTemporarySchema(token) || scope.Temporary.Contains(token.Text)))
             {
                 return true;
             }
@@ -70,6 +89,32 @@ internal sealed class NativeRunner(NativeStore store, NativeAttachments attachme
 
         return false;
     }
+
+    /// <summary>Recognizes a temporary object by its name, its schema or the keyword that creates it.</summary>
+    /// <param name="tokens">Statement.</param>
+    /// <param name="index">Token to inspect.</param>
+    /// <param name="scope">Current scope with its names.</param>
+    /// <returns>Whether the token names one. A column can have the name of the schema.</returns>
+    private static bool NamesTemporary(List<StoredToken> tokens, int index, NativeScope scope)
+    {
+        var token = tokens[index];
+        return token.IsName && (IsTemporarySchema(token)
+            ? (index + 1 < tokens.Count && tokens[index + 1].IsSymbol(".")) || (tokens[0].Is("CREATE") && (index == 1 || tokens[index - 1].Is("REPLACE")))
+            : scope.Temporary.Contains(token.Text) && (index == 0 || !tokens[index - 1].IsSymbol(".")));
+    }
+
+    /// <summary>Recognizes the words that make an object temporary.</summary>
+    /// <param name="token">Token of a statement.</param>
+    /// <returns>Whether it is the temporary schema or its keyword.</returns>
+    private static bool IsTemporarySchema(in StoredToken token) =>
+        token.Text.Equals("temp", StringComparison.OrdinalIgnoreCase) || token.Text.Equals("temporary", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Reports whether a write belongs to the editor's connection.</summary>
+    /// <param name="sql">Statement.</param>
+    /// <param name="scope">Names visible to this editor.</param>
+    /// <returns>Whether the statement uses session state.</returns>
+    private static bool UsesSession(string sql, NativeScope scope) =>
+        NativeStatement.StartsWith(sql, "PREPARE") || NativeStatement.StartsWith(sql, "DEALLOCATE") || UsesTemporary(sql, scope);
 
     /// <summary>Runs one write in turn with the other writers of its database.</summary>
     /// <param name="database">Database that changes.</param>
@@ -104,7 +149,14 @@ internal sealed class NativeRunner(NativeStore store, NativeAttachments attachme
             return NativeRows.Create(sql, rows, cancellationToken, () => connection.QuerySql(NativeRows.Description(sql), cancellationToken));
         }
 
-        var (_, target) = await selection.BindAsync(sql, cancellationToken).ConfigureAwait(false);
+        var (scope, target) = await selection.BindAsync(sql, cancellationToken).ConfigureAwait(false);
+        if (UsesTemporary(sql, scope))
+        {
+            var connection = selection.Connection;
+            var text = RowLimit.Apply(SqlMarkers.Inline(sql, parameters), options.RowLimit);
+            return NativeRows.Create(sql, connection.QuerySql(text, cancellationToken), cancellationToken, () => connection.QuerySql(NativeRows.Description(text), cancellationToken));
+        }
+
         if (target is null)
         {
             throw new InvalidOperationException("Parameters work only when a query reads one database. Write the values into the query instead.");
@@ -131,29 +183,29 @@ internal sealed class NativeRunner(NativeStore store, NativeAttachments attachme
         var kind = SqlScript.Classify(sql);
         var isUnchanged = scope.IsMain && target?.Catalog == scope.Catalog && target?.Sql.Length == sql.Length;
         var database = attachments.Writable(target is null ? scope.Catalog : target.Catalog);
-        var write = target is not null && (needsDatabase || isUnchanged || UsesTemporary(sql, scope))
+        var write = target is not null && !UsesSession(sql, scope) && (needsDatabase || isUnchanged)
             ? new NativeWrite(sql, target.Sql, database.Executor, kind)
             : new NativeWrite(sql, sql, selection.Connection, kind);
         return await WriteAsync(database, write, options, cancellationToken).ConfigureAwait(false);
     }
 
-    /// <summary>Runs a prepared statement on the database that holds it, because a connection with attachments cannot.</summary>
+    /// <summary>Runs a prepared statement in the editor that holds it.</summary>
     /// <param name="sql">EXECUTE statement.</param>
     /// <param name="options">Parameters.</param>
     /// <param name="cancellationToken">Stops the statement.</param>
     /// <returns>Its outcome.</returns>
     private async ValueTask<StatementResult> ExecutePreparedAsync(string sql, ExecutionOptions options, CancellationToken cancellationToken)
     {
-        var snapshot = selection.Database.Current;
-        var kind = await PreparedKindAsync(sql, snapshot, cancellationToken).ConfigureAwait(false);
+        var connection = selection.Connection;
+        var kind = await PreparedKindAsync(sql, connection, cancellationToken).ConfigureAwait(false);
         var text = SqlMarkers.Inline(sql, options.Parameters);
         if (kind is StatementKind.Query)
         {
-            return NativeRows.Create(sql, snapshot.QuerySql(text, cancellationToken), cancellationToken);
+            return NativeRows.Create(sql, connection.QuerySql(text, cancellationToken), cancellationToken);
         }
 
         var database = attachments.Writable(selection.Scope.Catalog);
-        return await WriteAsync(database, new(sql, text, database.Executor, kind), options, cancellationToken).ConfigureAwait(false);
+        return await WriteAsync(database, new(sql, text, connection, kind), options, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Runs a query that reads files in the working folder.</summary>

@@ -46,7 +46,7 @@ public sealed class OpenDatabaseTests
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
         await Assert.That(Interface.Find<ChoiceList>(view).Selected!.Title).IsEqualTo("Open a private copy");
-        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.SubmitAsync(view.Shell.Dialogs);
         _ = await opening;
         var copy = (NativeSession)view.Shell.Sources.Items[0];
         await Assert.That(copy.Name).IsEqualTo("shop.dbrx (copy)");
@@ -120,7 +120,7 @@ public sealed class OpenDatabaseTests
         await Assert.That(await SessionReader.TextAsync(session, Count)).IsEqualTo("4");
         closing = view.Shell.Sources.CloseAsync(session);
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
-        Interface.Click(view.Shell.Dialogs, discard);
+        await Interface.SubmitAsync(view.Shell.Dialogs, discard);
         await Assert.That(await closing).IsTrue();
     });
 
@@ -140,7 +140,7 @@ public sealed class OpenDatabaseTests
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         await Assert.That(HasText(view, "it is not allowed to write in")).IsTrue();
         await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
-        Interface.Click(view.Shell.Dialogs, "Open a private copy");
+        await Interface.SubmitAsync(view.Shell.Dialogs, "Open a private copy");
         _ = await opening;
         await Assert.That(await SessionReader.TextAsync(view.Shell.Sources.Items[0], Count)).IsEqualTo("4");
     });
@@ -248,8 +248,8 @@ public sealed class OpenDatabaseTests
         Interface.Press(view, PhysicalKey.Enter);
         await Interface.UntilAsync(() => HasText(view, "New database file"));
         await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
-        _ = Interface.Find<TextBox>(view.Shell.Dialogs, static box => AutomationProperties.GetName(box) == "New database file").Focus();
-        Interface.Press(view, PhysicalKey.Enter);
+        Interface.Focus(Interface.Find<TextBox>(view.Shell.Dialogs, static box => AutomationProperties.GetName(box) == "New database file"));
+        await Interface.SubmitAsync(view.Shell.Dialogs);
         _ = await opening;
         var recovered = view.Shell.Sources.Items[0];
         await Assert.That(recovered.Location).IsEqualTo(directory.File("shop recovered.dbrx"));
@@ -300,8 +300,7 @@ public sealed class OpenDatabaseTests
         var asking = view.Shell.Commands.RunAsync("table-fields");
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         Interface.Press(view, PhysicalKey.End);
-        Interface.Press(view, PhysicalKey.Enter);
-        await asking;
+        await Interface.SubmitAsync(view.Shell.Dialogs, asking);
         await Assert.That(((NativeSession)view.Shell.Sources.Items[0]).Store.ApplicationTables[0].Key).IsNull();
     });
 
@@ -340,8 +339,7 @@ public sealed class OpenDatabaseTests
         await Interface.UntilAsync(() => HasText(view, "does not exist"));
         Enter(view, directory.File("new"));
         Interface.Find<ComboBox>(view.Shell.Dialogs).SelectedIndex = 1;
-        Interface.Press(view, PhysicalKey.Enter);
-        await creating;
+        await Interface.SubmitAsync(view.Shell.Dialogs, creating);
         var session = (NativeSession)view.Shell.Sources.Items[0];
         await Assert.That(session.Location).IsEqualTo(directory.File("new.dbrx"));
         await Assert.That(await NativeMaintenance.FormatAsync(session.Store, CancellationToken.None)).IsEqualTo(CheckpointFormat.Paged);
@@ -359,8 +357,7 @@ public sealed class OpenDatabaseTests
         var saving = view.Shell.Commands.RunAsync("save-copy");
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         Interface.Find<CheckBox>(view.Shell.Dialogs).IsChecked = true;
-        Interface.Press(view, PhysicalKey.Enter);
-        await saving;
+        await Interface.SubmitAsync(view.Shell.Dialogs, saving);
         var copy = view.Shell.Sources.Items[1];
         await Assert.That(copy.Location).IsEqualTo(directory.File("shop copy.dbrx"));
         await Assert.That(await SessionReader.TextAsync(copy, Count)).IsEqualTo("4");
@@ -377,8 +374,7 @@ public sealed class OpenDatabaseTests
         await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
         Enter(view, directory.File(Name));
         Interface.ContinueAfterDialogs(shell);
-        Interface.Press(view, PhysicalKey.Enter);
-        await creating;
+        await Interface.SubmitAsync(view.Shell.Dialogs, creating);
         await Assert.That(shell.Sources.Items[0].Name).IsEqualTo(Name);
         await Assert.That(shell.Work.Latest.Value.Text).IsEqualTo($"{Name} is open.");
 
@@ -386,8 +382,7 @@ public sealed class OpenDatabaseTests
         var saving = shell.Commands.RunAsync("save-copy", new(shell, shell.Sources.Items[0]));
         await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
         Interface.Find<CheckBox>(shell.Dialogs).IsChecked = true;
-        Interface.Press(view, PhysicalKey.Enter);
-        await saving;
+        await Interface.SubmitAsync(view.Shell.Dialogs, saving);
         await Assert.That(shell.Work.Latest.Value.Text).Contains("Saved a copy as");
         await Assert.That(shell.Sources.Items.Count).IsEqualTo(1);
     });
@@ -434,9 +429,7 @@ public sealed class OpenDatabaseTests
     private static void Enter(MainView view, string text)
     {
         var box = Interface.Find<TextBox>(view.Shell.Dialogs);
-        _ = box.Focus();
-        box.SelectAll();
-        Interface.Type(view, text);
+        Interface.Enter(box, text);
     }
 
     /// <summary>Reports whether the explorer describes a source as protected.</summary>

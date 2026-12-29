@@ -118,6 +118,22 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
     internal static object? Index(object? source, object? key) =>
         source is SqlMap ? Lookup(source, key) : SqlStruct.Index(source, key);
 
+    /// <summary>Finds the type of a subscript on a map, record or list that is typed only as a projection.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="source">Subscripted value.</param>
+    /// <param name="key">Subscript.</param>
+    /// <returns>Element declaration or null.</returns>
+    internal static string? IndexedType<T>(Func<T, object?> source, Func<T, object?> key)
+    {
+        var type = SqlStaticType.Of(source);
+        if (MapTypes(type) is { } map)
+        {
+            return map.Value;
+        }
+
+        return key.Target is SqlLiteralReader<T> { Value: string name } ? SqlSetStruct.Field(type, name) : SqlStaticType.Element(type);
+    }
+
     /// <summary>Reads a scalar map value.</summary>
     /// <param name="source">Map.</param>
     /// <param name="key">Key.</param>
@@ -154,6 +170,18 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
         }
 
         return Populate(a, b, new object?[a.Count], new object?[a.Count], false);
+    }
+
+    /// <summary>Finds a key by SQL equality, and after conversion to the key type when it has another type.</summary>
+    /// <param name="map">Map.</param>
+    /// <param name="key">Key.</param>
+    /// <returns>Index or minus one.</returns>
+    internal static int Position(SqlMap map, object key)
+    {
+        var position = StoredPosition(map, key);
+        return position >= 0 || map.Count == 0 || SqlMapKey.Convert(map.OrderedKeys[0]!, key) is not { } converted
+            ? position
+            : StoredPosition(map, converted);
     }
 
     /// <summary>Consumes private, equal-length arrays from a bound map conversion.</summary>
@@ -309,7 +337,7 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
             var value = SqlCollectionDeclaration.Element(args[1]);
             return key is not null && value is not null
                 ? SqlDeclaredReader<T>.Bind(read, $"MAP({MapChild(key)}, {MapChild(value)})")
-                : read;
+                : SqlStaticType.Attach(read, MapType(SqlStaticType.Element(SqlStaticType.Of(args[0])), SqlStaticType.Element(SqlStaticType.Of(args[1]))));
         }
 
         var children = MapTypes(args[0]);
@@ -327,9 +355,14 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
     /// <typeparam name="T">Row type.</typeparam>
     /// <param name="read">Map operand.</param>
     /// <returns>Key and value declarations, or null if unknown or not a scalar map.</returns>
-    private static (string Key, string Value)? MapTypes<T>(Func<T, object?> read)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static (string Key, string Value)? MapTypes<T>(Func<T, object?> read) => MapTypes(SqlTypeInspection.Declaration(read));
+
+    /// <summary>Splits a map declaration into its key and value types.</summary>
+    /// <param name="declaration">Declaration or null.</param>
+    /// <returns>Child declarations, or null for another type.</returns>
+    private static (string Key, string Value)? MapTypes(string? declaration)
     {
-        var declaration = SqlTypeInspection.Declaration(read);
         if (declaration is null || !declaration.StartsWith("MAP(", StringComparison.OrdinalIgnoreCase))
         {
             return null;
@@ -345,6 +378,12 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
         var children = SqlGrammar.Split(declaration[prefixLength..end]);
         return (children[0].Trim(), children[1].Trim());
     }
+
+    /// <summary>Describes a map with children that are typed only as projections.</summary>
+    /// <param name="key">Key declaration.</param>
+    /// <param name="value">Value declaration.</param>
+    /// <returns>Map declaration or null.</returns>
+    private static string? MapType(string? key, string? value) => key is null || value is null ? null : $"MAP({MapChild(key)}, {MapChild(value)})";
 
     /// <summary>Resolves untyped null map children.</summary>
     /// <param name="declaration">Child type.</param>
@@ -447,7 +486,7 @@ internal sealed class SqlMap(ReadOnlyCollection<object?> keys, ReadOnlyCollectio
     /// <param name="key">Key.</param>
     /// <returns>Index or minus one.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static int Position(SqlMap map, object key) =>
+    private static int StoredPosition(SqlMap map, object key) =>
         map.Positions is { } positions ? positions.GetValueOrDefault(key, -1) : SingletonPosition(map, key);
 
     /// <summary>Locates a single key without building a hash index.</summary>

@@ -41,6 +41,16 @@ internal ref struct SqlRecursiveSize(long remaining, CancellationToken token)
         return remaining - counter._remaining;
     }
 
+    /// <summary>Measures the logical payload of a retained SQL value, including nested fields.</summary>
+    /// <param name="value">Retained input.</param>
+    /// <returns>Logical payload bytes.</returns>
+    internal static long MeasureValue(object? value)
+    {
+        var counter = new SqlRecursiveSize(long.MaxValue, CancellationToken.None);
+        counter.Value(value, 1);
+        return long.MaxValue - counter._remaining;
+    }
+
     /// <summary>Computes the logical size of one scalar.</summary>
     /// <param name="value">Scalar payload.</param>
     /// <returns>Payload bytes.</returns>

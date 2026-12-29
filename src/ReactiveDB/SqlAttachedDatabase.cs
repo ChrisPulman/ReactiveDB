@@ -19,7 +19,8 @@ internal sealed class SqlAttachedDatabase
     internal SqlAttachedDatabase(Database database, bool readOnly)
     {
         ReadOnly = readOnly;
-        Executor = database;
+        Executor = new(new PooledSession(database, null));
+        Executor.State.Session.InitializeFrom(database.Current.Session);
     }
 
     /// <summary>Initializes a new instance of the <see cref="SqlAttachedDatabase"/> class.</summary>
@@ -36,7 +37,8 @@ internal sealed class SqlAttachedDatabase
         _file = database;
         _owned = owned;
         ReadOnly = readOnly;
-        Executor = database;
+        Executor = new(new PooledSession(database, null));
+        Executor.State.Session.InitializeFrom(database.Current.Session);
     }
 
     /// <summary>Initializes a new instance of the <see cref="SqlAttachedDatabase"/> class.</summary>
@@ -44,12 +46,7 @@ internal sealed class SqlAttachedDatabase
     internal SqlAttachedDatabase(PooledCatalog catalog) => Executor = catalog;
 
     /// <summary>Gets the current committed snapshot.</summary>
-    internal DatabaseSnapshot Current => Executor switch
-    {
-        PooledCatalog pooled => pooled.Current,
-        Database database => database.Current,
-        _ => _file!.Current,
-    };
+    internal DatabaseSnapshot Current => Executor.Current;
 
     /// <summary>Gets the optional read-only external table registry.</summary>
     internal SqlLiveDatabase? Live { get; }
@@ -58,7 +55,7 @@ internal sealed class SqlAttachedDatabase
     internal bool ReadOnly { get; }
 
     /// <summary>Gets the SQL mutation executor.</summary>
-    internal ISqlReturningExecutor Executor { get; }
+    internal PooledCatalog Executor { get; }
 
     /// <summary>Resolves an explicitly granted live table, its metadata or a local snapshot relation.</summary>
     /// <param name="name">Qualified relation name.</param>

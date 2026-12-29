@@ -15,7 +15,17 @@ internal sealed partial class SqlSession
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Gets the rejects that queries of this handle stored.</summary>
-    internal SqlRejectStore Rejects { get; } = new(SqlRejectStore.DefaultRejects, SqlRejectStore.DefaultCharacters);
+    internal SqlRejectStore Rejects { get; private set; } = new(SqlRejectStore.DefaultRejects, SqlRejectStore.DefaultCharacters);
+
+    /// <summary>Retains access to the handle's file import diagnostics.</summary>
+    /// <param name="host">Session used by direct operations on the handle.</param>
+    internal void InitializeFrom(SqlSession host)
+    {
+        _settings = host;
+        Log = host.Log;
+        _path = host.Path;
+        Rejects = host.Rejects;
+    }
 
     /// <summary>Clears the reject tables.</summary>
     /// <param name="sql">Complete statement.</param>

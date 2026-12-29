@@ -51,6 +51,8 @@ public sealed class DatabaseFolderDialogTests
 
         var command = shell.Commands.RunAsync("export-database", new(shell, source));
         await Interface.UntilAsync(() => FormKeys.Shows(view, "Name of the new folder"));
+        await Assert.That(FormKeys.Shows(view, "the schemas, types, tables with their keys and indexes, views, sequences and macros")).IsTrue();
+        await Assert.That(FormKeys.Shows(view, "Temporary tables are not.")).IsTrue();
         FormKeys.Enter(view, "Create the folder in", directory.Path);
         FormKeys.Enter(view, "Name of the new folder", Prices);
         FormKeys.Choose(view, "Format of the rows", "Parquet");

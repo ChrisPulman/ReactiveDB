@@ -50,6 +50,9 @@ internal sealed partial class SqlAggregate<T>
     /// <summary>Optional filter over completed groups.</summary>
     private readonly Func<object?[], bool?>? _having;
 
+    /// <summary>Evaluates dependent operands once for each completed group.</summary>
+    private readonly Func<object?[], bool, CancellationToken, ValueTask>? _prepareGroup;
+
     /// <summary>Output names and selectors over completed group values.</summary>
     private readonly (string Name, Func<object?[], object?> Read)[] _outputs;
 
@@ -108,7 +111,7 @@ internal sealed partial class SqlAggregate<T>
         _visible = names.Length;
         order = BindOrder(order, expressions, selected, (keys, columns, bindings), BindReduction);
         _outputs = selected.ToArray();
-        Order = Collate(SqlOrder.Bind(order, names), _outputs);
+        (Order, _prepareGroup) = (Collate(SqlOrder.Bind(order, names), _outputs), BindOperands(queries, bindings));
         if (having.Length != 0)
         {
             _having = BindHaving(having, NameOutputs(bindings), compare, BindReduction, _binder.Outer, columns);
@@ -128,7 +131,7 @@ internal sealed partial class SqlAggregate<T>
 
             var item = _binder.Bind(expression, columns, filter) with { FilterSql = filter };
             var read = SqlPairedStats.Supports(item.Operation) ? BindStatistic(item, expression, filter, pairs ??= []) : BindScalar(item);
-            var result = SqlDeclaredReader<object?[]>.Bind(SqlVariantAggregate.Wrap(expression, read), Declaration(expression, item));
+            var result = Declare(expression, item, SqlVariantAggregate.Wrap(expression, read));
             if (item.Application is not { Function.Volatility: ScalarVolatility.Volatile })
             {
                 reductions[(expression, filter)] = result;
@@ -175,7 +178,7 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="cancellationToken">Cancels the scan.</param>
     /// <param name="sink">Optional consumer of each completed output.</param>
     /// <returns>One result per group or a single global result.</returns>
-    internal ValueTask<List<Dictionary<string, object?>>> ReduceAsync(
+    internal async ValueTask<List<Dictionary<string, object?>>> ReduceAsync(
         IAsyncEnumerable<T> source,
         Func<T, bool?>? filter,
         Comparison<object?> compare,
@@ -184,7 +187,7 @@ internal sealed partial class SqlAggregate<T>
     {
         if (_sets is not null)
         {
-            return ReduceSetsAsync(source, filter, compare, sink, cancellationToken);
+            return await ReduceSetsAsync(source, filter, compare, sink, cancellationToken).ConfigureAwait(false);
         }
 
         if (filter is null && _keys.Count == 0 && _having is null && !_binder.RequiresScan && SqlSeries.Reducible(source) is { } series)
@@ -203,10 +206,12 @@ internal sealed partial class SqlAggregate<T>
                 values[index] = series.Reduce(operation, item.Quantile);
             }
 
-            return new(EmitSingle(Project(values), sink));
+            var results = new List<Dictionary<string, object?>>();
+            await Publish(values, results, sink, cancellationToken).ConfigureAwait(false);
+            return results;
         }
 
-        return ScanAsync(source, filter, compare, sink, cancellationToken);
+        return await ScanAsync(source, filter, compare, sink, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Finds output declarations known without reading any group.</summary>
@@ -216,7 +221,7 @@ internal sealed partial class SqlAggregate<T>
         string?[]? types = null;
         for (var index = 0; index < _visible; index++)
         {
-            if (SqlCastReader<object?[]>.TypeOf(_outputs[index].Read.Target) is not { } type)
+            if (SqlStaticType.Of(_outputs[index].Read) is not { } type)
             {
                 continue;
             }
@@ -390,6 +395,15 @@ internal sealed partial class SqlAggregate<T>
         return SqlJsonAggregate.Supports(expression) ? "JSON" : item.Declaration();
     }
 
+    /// <summary>Attaches the result type to a bound reduction.</summary>
+    /// <param name="expression">Aggregate call.</param>
+    /// <param name="item">Bound reduction.</param>
+    /// <param name="read">Result reader.</param>
+    /// <returns>Typed reader.</returns>
+    private static Func<object?[], object?> Declare(string expression, in Projection item, Func<object?[], object?> read) => Declaration(expression, item) is { } type
+        ? SqlDeclaredReader<object?[]>.Bind(read, type)
+        : SqlProjectionReader<object?[]>.Bind(read, item.StaticDeclaration());
+
     /// <summary>Binds a grouped filter with lexical and local-name rules.</summary>
     /// <param name="having">Predicate text.</param>
     /// <param name="bindings">Grouped output bindings.</param>
@@ -443,9 +457,20 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="position">Key ordinal.</param>
     /// <param name="input">Bound input key.</param>
     /// <returns>Reader over completed groups.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static Func<object?[], object?> GroupReader(int position, Func<T, object?> input) =>
-        SqlCollatedReader<object?[]>.Attach(values => values[position], SqlCollatedReader<T>.Policy(input));
+    private static Func<object?[], object?> GroupReader(int position, Func<T, object?> input)
+    {
+        Func<object?[], object?> read = values => values[position];
+        return SqlCollatedReader<T>.Policy(input) is { } policy
+            ? SqlCollatedReader<object?[]>.Attach(read, policy)
+            : SqlStaticType.Attach(read, SqlStaticType.Of(input));
+    }
+
+    /// <summary>Builds a group namespace only when there are subquery slots to bind.</summary>
+    /// <param name="queries">Current query scope.</param>
+    /// <param name="bindings">Completed keys.</param>
+    /// <returns>Optional group operand reader.</returns>
+    private Func<object?[], bool, CancellationToken, ValueTask>? BindOperands(SqlSubqueries? queries, Dictionary<string, Func<object?[], object?>> bindings) =>
+        queries is { HasOperands: true } ? queries.BindGroups(NameOutputs(new(bindings, StringComparer.OrdinalIgnoreCase))) : null;
 
     /// <summary>Reuses exact grouping expressions and bypasses the scalar parser for simple reductions.</summary>
     /// <param name="expression">Unaliased projection.</param>
@@ -681,7 +706,7 @@ internal sealed partial class SqlAggregate<T>
                 ? "COUNT(*)"
                 : $"{function}({args})";
             _item = new Binder { Outer = outer }.Bind(expression, columns, filter);
-            Declaration = SqlAggregate<T>.Declaration(expression, _item);
+            Declaration = SqlAggregate<T>.Declaration(expression, _item) ?? _item.StaticDeclaration();
             _left.Lower = -1;
             _left.Upper = -1;
         }

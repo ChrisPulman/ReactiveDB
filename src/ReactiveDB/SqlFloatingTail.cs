@@ -52,7 +52,7 @@ internal record struct SqlFloatingTail
     /// <returns>Whether the ordinary accumulator should skip this value.</returns>
     internal bool TryAdd(double value, bool remove)
     {
-        if (!double.IsFinite(value) || (Math.Abs(value) < (double)decimal.MaxValue && !SqlNumericKeys.Tiny(value)))
+        if (!double.IsFinite(value) || (Math.Abs(value) < (double)decimal.MaxValue && !Tiny(value)))
         {
             return false;
         }
@@ -61,6 +61,16 @@ internal record struct SqlFloatingTail
         _units += remove ? -units : units;
         _count += remove ? -1 : 1;
         return true;
+    }
+
+    /// <summary>Accumulates a finite value whose decimal total left the decimal range.</summary>
+    /// <param name="value">Finite value.</param>
+    /// <param name="remove">Whether the value leaves a window frame.</param>
+    internal void Spill(double value, bool remove)
+    {
+        var units = Units(value);
+        _units += remove ? -units : units;
+        _count++;
     }
 
     /// <summary>Combines independent segments.</summary>
@@ -72,12 +82,24 @@ internal record struct SqlFloatingTail
     }
 
     /// <summary>Combines the two domains before rounding a sum or average.</summary>
-    /// <param name="ordinary">Ordinary subtotal.</param>
+    /// <param name="ordinary">Exact ordinary subtotal, which can cancel digits of the tail.</param>
     /// <param name="count">Divisor for an average.</param>
     /// <returns>Rounded aggregate.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal readonly double Total(double ordinary, long count = 1) =>
-        SqlIntegerRatio.Divide(_units + Units(ordinary), new BigInteger(count) << -MinimumExponent);
+    internal readonly double Total(object ordinary, long count = 1)
+    {
+        var (coefficient, scale) = SqlExactDecimal.Parts(ordinary);
+        var power = SqlExactDecimal.Power(scale);
+        return SqlIntegerRatio.Divide((_units * power) + (coefficient << -MinimumExponent), (count * power) << -MinimumExponent);
+    }
+
+    /// <summary>Recognizes nonzero values below the smallest CLR decimal.</summary>
+    /// <param name="value">Finite input.</param>
+    /// <returns>Whether a decimal subtotal would lose the value.</returns>
+    private static bool Tiny(double value)
+    {
+        const double quantum = 1e-28;
+        return Math.Abs(value) is > 0 and < quantum;
+    }
 
     /// <summary>Expresses a finite double in common units.</summary>
     /// <param name="value">Contribution.</param>

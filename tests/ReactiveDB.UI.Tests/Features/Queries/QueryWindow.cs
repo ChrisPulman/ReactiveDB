@@ -115,8 +115,8 @@ internal sealed record QueryWindow(MainView View, QueryPage Page)
     internal async Task AnswerAsync(string button)
     {
         await Interface.UntilAsync(() => Shell.Dialogs.IsOpen);
-        Interface.Click(Shell.Dialogs, button);
-        await Interface.UntilAsync(() => !Shell.Dialogs.IsOpen);
+        await Interface.SubmitAsync(Shell.Dialogs, button);
+        await Interface.ClosedAsync(Shell.Dialogs);
     }
 
     /// <summary>Reports whether a text is visible.</summary>

@@ -82,7 +82,7 @@ public sealed class SqlPartialIndexTests
     public async Task InvalidGuardAsync()
     {
         using var entry = JsonDocument.Parse("""["fixture","id INTEGER PRIMARY KEY, body VARCHAR",0,[],[["ix",true,["body","id"]]]]""");
-        await Assert.That(() => SqlTableStorage.Read(entry.RootElement, CancellationToken.None)).Throws<InvalidDataException>();
+        await Assert.That(() => SqlTableStorage.Read(entry.RootElement, false, CancellationToken.None)).Throws<InvalidDataException>();
     }
 
     /// <summary>Creates live and archived records with overlapping keys.</summary>

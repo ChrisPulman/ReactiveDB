@@ -13,6 +13,9 @@ internal sealed class SqlReductionBudget(SqlStatementLimits limits)
     /// <summary>Number of retained input slots.</summary>
     private int _count;
 
+    /// <summary>Bytes held by this reduction.</summary>
+    private long _bytes;
+
     /// <summary>Gets a value indicating whether the next key must already exist.</summary>
     private bool Full => _count == limits.BufferRows;
 
@@ -49,24 +52,28 @@ internal sealed class SqlReductionBudget(SqlStatementLimits limits)
         ref var entry = ref CollectionsMarshal.GetValueRefOrAddDefault(counts, key, out exists);
         if (!exists)
         {
-            budget?.Reserve();
+            budget?.Reserve(key);
         }
 
         return ref entry;
     }
 
     /// <summary>Charges one additional retained input before allocation.</summary>
-    internal void Reserve()
+    /// <param name="value">Retained value.</param>
+    internal void Reserve(object? value = null)
     {
         limits.CheckBuffer(_count + 1L);
+        _bytes += SqlRetainedInput.Charge(value);
         _count++;
     }
 
     /// <summary>Charges unique declared histogram boundaries before allocating counters.</summary>
-    /// <param name="count">Distinct boundaries.</param>
-    internal void ReserveBins(int count)
+    /// <param name="keys">Distinct boundaries.</param>
+    internal void ReserveBins(object[] keys)
     {
+        var count = keys.Length;
         limits.CheckBuffer((long)_count + count);
+        _bytes += SqlRetainedInput.Charge(keys);
         _count += count;
     }
 
@@ -74,13 +81,18 @@ internal sealed class SqlReductionBudget(SqlStatementLimits limits)
     /// <param name="distinct">Whether duplicate filtering already reserved this entry.</param>
     /// <param name="quantile">Optional sampling policy.</param>
     /// <param name="count">Accepted rows in this group.</param>
-    internal void ReserveValue(bool distinct, SqlQuantile? quantile, long count)
+    /// <param name="value">Accepted input.</param>
+    internal void ReserveValue(bool distinct, SqlQuantile? quantile, long count, object? value)
     {
         if (!distinct && (quantile is null || quantile.Retains(count)))
         {
-            Reserve();
+            Reserve(value);
         }
     }
+
+    /// <summary>Returns the input storage when an aggregate scan finishes.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Release() => SqlStatementLimits.Resources?.Release(_bytes);
 
     /// <summary>Charges only successful insertions to the reduction.</summary>
     /// <typeparam name="T">Input value type.</typeparam>
@@ -104,6 +116,7 @@ internal sealed class SqlReductionBudget(SqlStatementLimits limits)
             return false;
         }
 
+        _bytes += SqlRetainedInput.Charge(value);
         _count++;
         return true;
     }

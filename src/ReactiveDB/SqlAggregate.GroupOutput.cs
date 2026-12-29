@@ -23,17 +23,6 @@ internal sealed partial class SqlAggregate<T>
         }
     }
 
-    /// <summary>Publishes the generated global aggregate without retaining an unnecessary output.</summary>
-    /// <param name="row">Completed output.</param>
-    /// <param name="sink">Optional consumer.</param>
-    /// <returns>Collected output when no consumer was supplied.</returns>
-    private static List<Dictionary<string, object?>> EmitSingle(Dictionary<string, object?> row, Action<Dictionary<string, object?>>? sink)
-    {
-        var results = new List<Dictionary<string, object?>>();
-        Emit(row, results, sink);
-        return results;
-    }
-
     /// <summary>Reduces inputs requiring a full row scan.</summary>
     /// <param name="source">Input rows.</param>
     /// <param name="filter">Optional filter.</param>
@@ -60,6 +49,7 @@ internal sealed partial class SqlAggregate<T>
 
         using var applications = OpenApplications(cancellationToken);
         var budget = new GroupBudget(_items) { Applications = applications };
+        using var retained = new InputScope(budget.Inputs);
         var groups = new Dictionary<object?[], State[]>(SqlKeyComparer.WithCollations(_keys.ConvertAll(SqlCollatedReader<T>.Policy).ToArray()));
         var key = new object?[_keys.Count];
         if (_keys.Count == 0)
@@ -88,7 +78,7 @@ internal sealed partial class SqlAggregate<T>
         {
             cancellationToken.ThrowIfCancellationRequested();
             entry.Key.CopyTo(values, 0);
-            Complete(values, entry.Value, results, sink, cancellationToken);
+            await Complete(values, entry.Value, results, sink, cancellationToken).ConfigureAwait(false);
         }
 
         return results;
@@ -110,6 +100,7 @@ internal sealed partial class SqlAggregate<T>
     {
         using var applications = OpenApplications(token);
         var budget = new GroupBudget(_items) { Applications = applications };
+        using var retained = new InputScope(budget.Inputs);
         var buckets = new Bucket[_sets!.Length];
         for (var index = 0; index < buckets.Length; index++)
         {
@@ -146,7 +137,7 @@ internal sealed partial class SqlAggregate<T>
             }
         }
 
-        return ProjectSets(buckets, values, sink, token);
+        return await ProjectSets(buckets, values, sink, token).ConfigureAwait(false);
     }
 
     /// <summary>Uses the collation of each active grouping key.</summary>
@@ -162,7 +153,7 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="sink">Optional completed output consumer.</param>
     /// <param name="token">Scan cancellation.</param>
     /// <returns>Projected rows.</returns>
-    private List<Dictionary<string, object?>> ProjectSets(Bucket[] buckets, object?[] values, Action<Dictionary<string, object?>>? sink, CancellationToken token)
+    private async ValueTask<List<Dictionary<string, object?>>> ProjectSets(Bucket[] buckets, object?[] values, Action<Dictionary<string, object?>>? sink, CancellationToken token)
     {
         var results = new List<Dictionary<string, object?>>();
         for (var set = 0; set < buckets.Length; set++)
@@ -178,7 +169,7 @@ internal sealed partial class SqlAggregate<T>
                     values[bucket.Positions[index]] = entry.Key[index];
                 }
 
-                Complete(values, entry.Value, results, sink, token);
+                await Complete(values, entry.Value, results, sink, token).ConfigureAwait(false);
             }
         }
 
@@ -191,7 +182,8 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="results">Accepted output rows.</param>
     /// <param name="sink">Optional completed output consumer.</param>
     /// <param name="cancellationToken">Completion cancellation.</param>
-    private void Complete(object?[] values, State[] states, List<Dictionary<string, object?>> results, Action<Dictionary<string, object?>>? sink, CancellationToken cancellationToken)
+    /// <returns>Completion of dependent operands and group publication.</returns>
+    private ValueTask Complete(object?[] values, State[] states, List<Dictionary<string, object?>> results, Action<Dictionary<string, object?>>? sink, CancellationToken cancellationToken)
     {
         for (var index = 0; index < _items.Count; index++)
         {
@@ -212,21 +204,52 @@ internal sealed partial class SqlAggregate<T>
             values[_keys.Count + index] = SqlPairedStats.Supports(item.Operation) ? states[index].Selected : Finish(item, states[index]);
         }
 
-        Publish(values, results, sink);
+        return Publish(values, results, sink, cancellationToken);
     }
 
     /// <summary>Applies HAVING to completed key and result slots and publishes the projected row.</summary>
     /// <param name="values">Key and result slots.</param>
     /// <param name="results">Accepted output rows.</param>
     /// <param name="sink">Optional completed output consumer.</param>
-    private void Publish(object?[] values, List<Dictionary<string, object?>> results, Action<Dictionary<string, object?>>? sink)
+    /// <param name="token">Group evaluation cancellation.</param>
+    /// <returns>Completion of dependent operands and group publication.</returns>
+    private async ValueTask Publish(object?[] values, List<Dictionary<string, object?>> results, Action<Dictionary<string, object?>>? sink, CancellationToken token)
     {
+        if (_prepareGroup is not null)
+        {
+            await _prepareGroup(values, true, token).ConfigureAwait(false);
+        }
+
         if (_having is not null && _having(values) != true)
         {
             return;
         }
 
+        if (_prepareGroup is not null)
+        {
+            await _prepareGroup(values, false, token).ConfigureAwait(false);
+        }
+
         Emit(Project(values), results, sink);
+    }
+
+    /// <summary>Releases input reservations even on cancellation or a failed projection.</summary>
+    /// <param name="inputs">Per-reduction counters.</param>
+    private readonly struct InputScope(SqlReductionBudget?[]? inputs) : IDisposable
+    {
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            if (inputs is null)
+            {
+                return;
+            }
+
+            foreach (var input in inputs)
+            {
+                input?.Release();
+            }
+        }
     }
 
     /// <summary>Shares a single group count across all alternatives in a scan.</summary>
@@ -261,7 +284,7 @@ internal sealed partial class SqlAggregate<T>
         /// <returns>Reduction counters or null for streaming input.</returns>
         private static SqlReductionBudget?[]? CreateInputs(List<Projection> items, SqlStatementLimits limits)
         {
-            if (limits.BufferRows == int.MaxValue)
+            if (limits.BufferRows == int.MaxValue && SqlStatementLimits.Resources is null)
             {
                 return null;
             }

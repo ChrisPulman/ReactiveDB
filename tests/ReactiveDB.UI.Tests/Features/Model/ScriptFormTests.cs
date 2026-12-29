@@ -56,8 +56,7 @@ public sealed class ScriptFormTests
         Interface.Press(view, PhysicalKey.Tab);
         await Assert.That(FormProbe.NameOf(Interface.Focused(view))).IsEqualTo("Most rows of each table");
         Interface.Type(view, "1");
-        Interface.Press(view, PhysicalKey.Enter);
-        await shown;
+        await Interface.SubmitAsync(view.Shell.Dialogs, shown);
         var editor = Interface.Find<QueryView>(view);
         await Assert.That(view.Shell.Work.Latest.Value.Text).Contains("Wrote 1 table and 1 row. 1 table has more rows than the script.");
         await Assert.That(editor.Sql).Contains("for PostgreSQL").And.Contains("CREATE TABLE \"customers\"").And.Contains("(1, 'Ana')").And.DoesNotContain("Ben");
@@ -141,16 +140,14 @@ public sealed class ScriptFormTests
             var shown = FormProbe.Open(view, ModelFeature.Script);
             FormProbe.Find<ComboBox>(view, "Result").SelectedIndex = 1;
             await FormProbe.SetAsync(view, nameof(File), script);
-            Interface.Click(view.Shell.Dialogs, "Write script");
-            await shown;
+            await Interface.SubmitAsync(view.Shell.Dialogs, shown, "Write script");
             await Assert.That(await File.ReadAllTextAsync(script)).Contains("CREATE TABLE main.customers").And.DoesNotContain("INSERT");
             foreach (var name in (string[])["shop.md", WebPage])
             {
                 shown = FormProbe.Open(view, ModelFeature.Dictionary);
                 await FormProbe.CheckAsync(view);
                 await FormProbe.SetAsync(view, nameof(File), directory.File(name));
-                Interface.Click(view.Shell.Dialogs, Describe);
-                await shown;
+                await Interface.SubmitAsync(view.Shell.Dialogs, shown, Describe);
             }
 
             await Assert.That(await File.ReadAllTextAsync(directory.File("shop.md"))).Contains("## customers");

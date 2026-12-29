@@ -83,6 +83,16 @@ internal static class SqlCollectionDeclaration
         return type is null ? SqlProjectionReader<T>.Bind(evaluate, ProjectedType(name, read)) : SqlDeclaredReader<T>.Bind(evaluate, type);
     }
 
+    /// <summary>Resolves unary functions for an operand that is typed only as a projection.</summary>
+    /// <param name="name">Normalized function name.</param>
+    /// <param name="type">Operand declaration.</param>
+    /// <returns>Result declaration or null.</returns>
+    internal static string? UnaryResult(string name, string? type)
+    {
+        var input = SqlOperatorType.Name(type);
+        return (name == "ABS" || IsDirectional(name) ? PreservedType(name, input) : null) ?? MeasuredType(name, input);
+    }
+
     /// <summary>Removes only the outer dimension, retaining nested element metadata.</summary>
     /// <typeparam name="T">Source row type.</typeparam>
     /// <param name="read">Bound input expression.</param>
@@ -126,13 +136,22 @@ internal static class SqlCollectionDeclaration
     private static string? ProjectedType<T>(string name, Func<T, object?> read) =>
         name switch
         {
-            _ when IsDirectional(name) => NumericType(name, SqlCast.ScalarDeclaration(read)),
             "SIGN" => "TINYINT",
             "UUID_EXTRACT_VERSION" => IntegerType,
-            "BIT_COUNT" => CountType(SqlCast.ScalarDeclaration(read)),
-            "ABS" when read.Target is not SqlLiteralReader<T> { Value: decimal } => NumericType(name, SqlCast.ScalarDeclaration(read)),
-            _ => null,
+            "ABS" when read.Target is SqlLiteralReader<T> { Value: decimal } => null,
+            _ => MeasuredType(name, SqlCast.ScalarDeclaration(read)),
         };
+
+    /// <summary>Resolves unary functions whose result depends on the numeric operand type.</summary>
+    /// <param name="name">Normalized function name.</param>
+    /// <param name="type">Operand declaration.</param>
+    /// <returns>Result declaration or null.</returns>
+    private static string? MeasuredType(string name, string? type) => name switch
+    {
+        "BIT_COUNT" => CountType(type),
+        "ABS" => NumericType(name, type),
+        _ => IsDirectional(name) ? NumericType(name, type) : null,
+    };
 
     /// <summary>Recognizes operations that round to an integral value.</summary>
     /// <param name="name">Normalized function name.</param>

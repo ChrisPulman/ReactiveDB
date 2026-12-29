@@ -75,6 +75,27 @@ public sealed class HubListingTests
         await Assert.That(results).IsEqualTo($"a \"quoted\" table{suffix};temporary_rows{suffix}");
     }
 
+    /// <summary>Each editor lists its own temporary tables and the shared persistent tables.</summary>
+    /// <param name="sql">Listing statement.</param>
+    /// <param name="suffix">Desktop source column.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(ShowTables, "")]
+    [Arguments(ShowAllTables, HubSource)]
+    public async Task ListsOnlyTemporaryTablesOfThisEditor(string sql, string suffix)
+    {
+        await using var hub = new HubSession(HubName);
+        await using var first = hub.OpenChannel();
+        await using var second = hub.OpenChannel();
+        _ = await ListingsAsync(first, "CREATE TABLE shared(id INTEGER); CREATE TEMP TABLE first_temp(id INTEGER)");
+        _ = await ListingsAsync(second, "CREATE TEMP TABLE second_temp(id INTEGER)");
+
+        await Assert.That(await ListingsAsync(first, sql)).IsEqualTo($"first_temp{suffix};shared{suffix}");
+        await Assert.That(await ListingsAsync(second, sql)).IsEqualTo($"second_temp{suffix};shared{suffix}");
+        await using var third = hub.OpenChannel();
+        await Assert.That(await ListingsAsync(third, sql)).IsEqualTo($"shared{suffix}");
+    }
+
     /// <summary>File and database selections remain visible while engine tables change.</summary>
     /// <returns>Test completion.</returns>
     [Test]

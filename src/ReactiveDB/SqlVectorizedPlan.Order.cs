@@ -15,16 +15,13 @@ internal sealed partial class SqlVectorizedPlan
     /// <summary>Requested ordering policy.</summary>
     private SqlOrder _scanOrder;
 
-    /// <summary>Matches SQL decimal-normalized ties and its NaN-above-infinity ordering without boxing.</summary>
+    /// <summary>Orders values as SQL does, with NaN above infinity, without boxing.</summary>
     /// <param name="left">First DOUBLE key.</param>
     /// <param name="right">Second DOUBLE key.</param>
     /// <returns>SQL numeric comparison.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static int CompareDouble(double left, double right) =>
-        left > (double)decimal.MinValue && left < (double)decimal.MaxValue
-        && right > (double)decimal.MinValue && right < (double)decimal.MaxValue
-        && !SqlNumericKeys.Tiny(left) && !SqlNumericKeys.Tiny(right)
-            ? ((decimal)left).CompareTo((decimal)right)
-            : DoubleVectorKernel.Order(left, right);
+        DoubleVectorKernel.Order(left, right);
 
     /// <summary>Binds a single stored numeric or text ordering key.</summary>
     /// <param name="order">Requested keys.</param>

@@ -25,7 +25,7 @@ their scalar results. With the count argument, even `n = 1` produces a list.
 
 The input type `T` determines the result declaration `T[]` when it is known,
 including empty and all-null CTAS inputs. A result whose input declaration is
-unknown can still use value inference. `FILTER` and `DISTINCT` apply to the
+unknown needs a `CAST` in `CREATE TABLE AS`. `FILTER` and `DISTINCT` apply to the
 aggregate's input before selecting the ranked values.
 
 Ranked extrema also work in window frames. Each row receives the result for

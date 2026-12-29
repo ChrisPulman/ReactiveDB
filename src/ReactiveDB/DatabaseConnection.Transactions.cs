@@ -86,13 +86,7 @@ public sealed partial class DatabaseConnection
 
         if (control == Control.Begin)
         {
-            RequireIdle();
-            if (state.Selection is not null)
-            {
-                throw new InvalidOperationException("Explicit transactions require the default catalog and schema.");
-            }
-
-            _transaction = new(_primary.Executor, _primary.Current);
+            Begin(state.Selection);
             return 0;
         }
 
@@ -111,6 +105,20 @@ public sealed partial class DatabaseConnection
         return 0;
     }
 
+    /// <summary>Opens a transaction on the primary database that keeps the selected schema.</summary>
+    /// <param name="selection">Selection by USE, or null for the defaults of the primary database.</param>
+    /// <exception cref="InvalidOperationException">A transaction is open, or an attached database is selected.</exception>
+    private void Begin(SqlCatalogSelection? selection)
+    {
+        RequireIdle();
+        if (selection is not null && selection.Database != _primary)
+        {
+            throw new InvalidOperationException("Explicit transactions require the default catalog. Select one of its schemas before BEGIN.");
+        }
+
+        _transaction = new(_primary.Executor, _primary.Current, selection?.Path);
+    }
+
     /// <summary>Checks checkpoint ownership and dispatches to its selected catalog.</summary>
     /// <param name="catalog">Explicit catalog, or null for current selection.</param>
     /// <param name="state">Captured attachment state.</param>
@@ -126,7 +134,7 @@ public sealed partial class DatabaseConnection
             throw new InvalidOperationException("A read-only catalog cannot be checkpointed.");
         }
 
-        return target.Executor.ExecuteSqlAsync("CHECKPOINT", token);
+        return target.Executor.Store.ExecuteSqlAsync("CHECKPOINT", token);
     }
 
     /// <summary>Resolves a maintenance command's optional catalog argument.</summary>
@@ -158,7 +166,8 @@ public sealed partial class DatabaseConnection
     /// <exception cref="InvalidOperationException">An attached write would escape the transaction.</exception>
     private (ISqlReturningExecutor Executor, string Statement) BindWrite(string sql, CatalogState state)
     {
-        var (executor, statement) = SqlAttachmentWrite.Bind(sql, _primary, state.Bindings, state.Selection);
+        // The staged catalog resolves unqualified names itself, because it alone knows the objects that the transaction has created.
+        var (executor, statement) = SqlAttachmentWrite.Bind(sql, _primary, state.Bindings, _transaction is null ? state.Selection : null);
         if (_transaction is { } active)
         {
             active.RequireActive();

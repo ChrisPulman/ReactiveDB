@@ -70,9 +70,11 @@ public sealed partial class DatabaseTransaction
         return name.Contains(SqlSchemaNames.Separator, StringComparison.Ordinal) ? throw new FormatException("Schema names cannot contain U+2040.") : name;
     }
 
-    /// <summary>Captures the catalog and session state used to bind names.</summary>
+    /// <summary>Captures the catalog and session state used to bind names. An export or import does not see the temporary objects of the session.</summary>
     /// <returns>Name scope for the staged catalog.</returns>
-    private SqlNameScope NameScope() => new(_definitions, SqlPermissionContext.Current?.Path ?? Basis.SearchPath, this, HasTemporary());
+    private SqlNameScope NameScope() => _transfer
+        ? new(_definitions with { TemporaryMacros = SqlDefinitions.Empty.TemporaryMacros }, MainPath, this, false)
+        : new(_definitions, SqlPermissionContext.Current?.Path ?? SearchPath, this, HasTemporary());
 
     /// <summary>Checks the staged catalog for a temporary relation.</summary>
     /// <returns>Whether a temporary relation may exist.</returns>
@@ -168,7 +170,7 @@ public sealed partial class DatabaseTransaction
             return NameScope().Schema(qualifier.Value);
         }
 
-        return isTemporary ? SqlSchemaNames.Temporary : NameScope().Schema(Basis.SearchPath[0]);
+        return isTemporary ? SqlSchemaNames.Temporary : NameScope().Schema(SearchPath[0]);
     }
 
     /// <summary>Stores a validated macro in its namespace.</summary>
@@ -247,7 +249,7 @@ public sealed partial class DatabaseTransaction
     /// <returns>The matching key or a missing default key.</returns>
     private string FindPermanentMacro(string name)
     {
-        foreach (var schema in Basis.SearchPath)
+        foreach (var schema in SearchPath)
         {
             var key = SqlSchemaNames.Key(schema, name);
             if (_definitions.Macros.ContainsKey(key))
@@ -256,7 +258,7 @@ public sealed partial class DatabaseTransaction
             }
         }
 
-        return SqlSchemaNames.Key(Basis.SearchPath[0], name);
+        return SqlSchemaNames.Key(SearchPath[0], name);
     }
 
     /// <summary>Removes a definition from the selected scope.</summary>

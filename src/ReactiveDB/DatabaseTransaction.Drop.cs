@@ -37,6 +37,65 @@ public sealed partial class DatabaseTransaction
         return result;
     }
 
+    /// <summary>Checks dependent views against a detached column removal before staging changes.</summary>
+    /// <param name="edit">Requested schema edit.</param>
+    /// <param name="replacement">Proposed table layout.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Views invalidated by the removed column.</returns>
+    /// <exception cref="InvalidOperationException">A restricted column has a dependent view.</exception>
+    private async ValueTask<List<string>> PrepareColumnViewsAsync(SqlAlter edit, SqlTable replacement, CancellationToken token)
+    {
+        var removals = new List<string>();
+        if (!edit.Parts["remove"].Success)
+        {
+            return removals;
+        }
+
+        var capture = Basis.Extensions?.CaptureStatement();
+        var resolve = CaptureSource(capture);
+        var proposed = new SqlCatalog(Lookup, 0, Random: Basis.RandomState, Bindings: capture?.Bindings);
+        var definitions = DependentDefinitions(edit.Source, token);
+        for (var index = 1; index < definitions.Count; index++)
+        {
+            var key = definitions[index];
+            if (Find(key) is not SqlView)
+            {
+                continue;
+            }
+
+            try
+            {
+                var result = CatalogQuery.Execute($"SELECT * FROM {key}", proposed, token);
+                if (result.Rows is SqlDeferred pending)
+                {
+                    _ = await pending.ResolveAsync(token).ConfigureAwait(false);
+                }
+            }
+            catch (ArgumentException error)
+            {
+                Invalidate(key, error);
+            }
+            catch (FormatException error)
+            {
+                Invalidate(key, error);
+            }
+        }
+
+        return removals;
+
+        ISqlSource Lookup(string source) => source.Equals(edit.Source, StringComparison.OrdinalIgnoreCase) ? replacement : resolve(source);
+
+        void Invalidate(string key, Exception error)
+        {
+            if (!edit.Parts["behavior"].Value.Equals("CASCADE", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException($"Cannot drop column '{SqlQuotedNames.Decode(edit.Column)}' because view '{SqlSchemaNames.Display(key)}' depends on it.", error);
+            }
+
+            removals.Add(key);
+        }
+    }
+
     /// <summary>Prepares all dependent changes before staging any of them.</summary>
     /// <param name="name">Resolved table or view key.</param>
     /// <param name="cascade">Whether dependent definitions may be removed.</param>
@@ -132,7 +191,7 @@ public sealed partial class DatabaseTransaction
         {
             token.ThrowIfCancellationRequested();
             TypeDependencies(text, false, source => AddEdge(source, owner));
-            new SqlNameBinder(text, scope, null).Dependencies(bound, Add, macro => Add(macros[macro]));
+            new SqlNameBinder(text, scope, null).Dependencies(bound, Add, bound ? null : macro => Add(macros[macro]));
 
             void Add(string source) => AddEdge(source, owner);
         }

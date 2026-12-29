@@ -23,7 +23,7 @@ public sealed class IntegerSetDoubleCollisionTests
     private const double FirstValue = 1D;
 
     /// <summary>Second of two distinct values sharing a scalar hash.</summary>
-    private const double SecondValue = 4_294_967_296D;
+    private const double SecondValue = 2.000000953208655D;
 
     /// <summary>Unchanging value in a paired key.</summary>
     private const double FixedValue = 42D;

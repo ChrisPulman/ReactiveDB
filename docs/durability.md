@@ -55,6 +55,12 @@ The calls are blittable `LibraryImport` P/Invokes and are Native AOT-compatible.
 
 `DatabaseBackup.WriteAsync`, `DatabaseRestore.RestoreAsync`, `Parquet.ExportAsync` (to a path) and `TableStorage.SaveAsync` use the same protocol: stage beside the destination, file barrier, same-directory rename, directory barrier. A successful return is a durable acknowledgement of that file. A barrier failure after the rename throws an `IOException` that marks the outcome as indeterminate. The QEMU harness power-cuts backup and restore with commits; the process-kill drill covers all four.
 
+### Limits of recovery
+
+- If the newest journal segments are deleted, the database opens at an earlier valid version. The remaining files do not show that commits are missing.
+- If the checkpoint is deleted and only an empty journal directory remains, the database opens as a new empty database. An interrupted first commit leaves the same state.
+- A process that is killed while it writes can leave `.tmp` files beside the database. Recovery ignores their content, and the next successful open removes them. It removes only files with an exact generated name for this database that no process has open: `<database>.<guid>.tmp`, `<database>.wal/<version>.wal.<guid>.tmp` and, when the database exists, `<database>.<guid>.backup.tmp`. A failed open and `DatabaseIntegrity.CheckAsync` remove nothing. A `TableStorage` or export file that was staged beside another destination stays.
+
 ### Assumptions
 
 The contract holds only when the storage stack below ReactiveDB keeps the promises that each barrier relies on:

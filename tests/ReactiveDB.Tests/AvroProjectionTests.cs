@@ -22,7 +22,7 @@ public sealed class AvroProjectionTests
         const byte invalid = 255;
         const byte length = 2;
         await using var broken = AvroFixture.Open(text, [length, invalid]);
-        await Assert.That(async () => await AvroFile.ReadResolvedAsync(broken, Empty).SingleAsync()).Throws<System.Text.DecoderFallbackException>();
+        await Assert.That(async () => await AvroFile.ReadResolvedAsync(broken, Empty).SingleAsync()).Throws<InvalidDataException>();
         await using var truncated = AvroFixture.Open(text, [length]);
         await Assert.That(async () => await AvroFile.ReadResolvedAsync(truncated, Empty).SingleAsync()).Throws<EndOfStreamException>();
         await using var valid = AvroFixture.Open(text, [length, 1]);

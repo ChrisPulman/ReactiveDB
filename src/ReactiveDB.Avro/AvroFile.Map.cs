@@ -40,7 +40,7 @@ public static partial class AvroFile
             for (long index = 0; index < count; index++)
             {
                 token.ThrowIfCancellationRequested();
-                var key = Utf8.GetString(Bytes(input, token));
+                var key = ReadText(Bytes(input, token));
                 if (!result.TryAdd(key, Value(input, values, depth, token)))
                 {
                     throw new InvalidDataException("Duplicate Avro map key.");

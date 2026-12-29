@@ -150,8 +150,24 @@ public sealed partial class DatabaseTransaction
     /// <param name="kind">Target category.</param>
     /// <param name="name">Requested name.</param>
     /// <returns>Resolved name.</returns>
-    private string SecurityTarget(SqlSecurityObjectKind kind, string name) =>
-        SecurityTargetExists(kind, name) && !SqlSchemaNames.IsTemporary(name) ? name : throw SqlSecurityCatalog.Denied();
+    private string SecurityTarget(SqlSecurityObjectKind kind, string name)
+    {
+        // Relations and macros are stored under their encoded names, and grants must carry the same key. A schema grant keeps the written name.
+        if (!SecurityTargetExists(kind, name))
+        {
+            var stored = SqlQuotedNames.EncodeKey(name);
+            var encoded = kind is SqlSecurityObjectKind.Schema or SqlSecurityObjectKind.Table or SqlSecurityObjectKind.View or SqlSecurityObjectKind.Macro
+                && SecurityTargetExists(kind, stored);
+            if (!encoded)
+            {
+                throw SqlSecurityCatalog.Denied();
+            }
+
+            name = kind == SqlSecurityObjectKind.Schema ? name : stored;
+        }
+
+        return SqlSchemaNames.IsTemporary(name) ? throw SqlSecurityCatalog.Denied() : name;
+    }
 
     /// <summary>Looks up a grant target in its own catalog namespace.</summary>
     /// <param name="kind">Target category.</param>
@@ -197,7 +213,7 @@ public sealed partial class DatabaseTransaction
         var renamed = current.Rename(SqlSecurityObjectKind.View, source, destination);
         if (current.IsOwnerView(source))
         {
-            renamed = renamed.WithOwnerView(destination, Basis.SearchPath);
+            renamed = renamed.WithOwnerView(destination, SearchPath);
         }
 
         if (!ReferenceEquals(current, renamed))
@@ -224,7 +240,7 @@ public sealed partial class DatabaseTransaction
     /// <param name="macros">Macros removed with the schema.</param>
     private void RemoveSchemaSecurity(string schema, IEnumerable<string> macros)
     {
-        RemoveSecurityObject(SqlSecurityObjectKind.Schema, schema);
+        RemoveSecurityObject(SqlSecurityObjectKind.Schema, SqlQuotedNames.Decode(schema));
         foreach (var macro in macros)
         {
             RemoveSecurityObject(SqlSecurityObjectKind.Macro, macro);

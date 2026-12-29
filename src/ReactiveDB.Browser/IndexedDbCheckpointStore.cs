@@ -29,6 +29,7 @@ public sealed class IndexedDbCheckpointStore : IBrowserCheckpointStore
     /// <inheritdoc/>
     public async ValueTask<byte[]?> ReadAsync(string name, CancellationToken cancellationToken)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
         cancellationToken.ThrowIfCancellationRequested();
         var value = await _read(name).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
@@ -38,6 +39,7 @@ public sealed class IndexedDbCheckpointStore : IBrowserCheckpointStore
     /// <inheritdoc/>
     public async ValueTask WriteAsync(string name, ReadOnlyMemory<byte> checkpoint, CancellationToken cancellationToken)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
         cancellationToken.ThrowIfCancellationRequested();
         await _write(name, Convert.ToBase64String(checkpoint.Span)).ConfigureAwait(false);
     }

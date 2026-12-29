@@ -173,7 +173,7 @@ public static partial class ExcelWorkbook
     /// <summary>Retains finite floating-point values beyond decimal range or scientific precision.</summary>
     /// <param name="text">Numeric cell contents.</param>
     /// <returns>A decimal where possible or a finite double.</returns>
-    /// <exception cref="InvalidDataException">The number is not finite.</exception>
+    /// <exception cref="InvalidDataException">The text is no number, or the number is not finite.</exception>
     internal static object Number(string text)
     {
         var exact = decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number);
@@ -182,10 +182,9 @@ public static partial class ExcelWorkbook
             return number;
         }
 
-        var value = double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
-        if (!double.IsFinite(value))
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var value) || !double.IsFinite(value))
         {
-            throw new InvalidDataException("Nonfinite worksheet number.");
+            throw new InvalidDataException("Invalid or nonfinite worksheet number.");
         }
 
         // A decimal conversion must preserve the stored floating-point value exactly.
@@ -546,7 +545,7 @@ public static partial class ExcelWorkbook
 
             var reference = (string?)cell.Attribute("r");
             var column = reference is null ? cells.Count : Column(reference);
-            if (column < cells.Count || column >= MaximumColumns)
+            if (column < cells.Count || column == MaximumColumns)
             {
                 throw new InvalidDataException("Invalid worksheet cell order or column.");
             }
@@ -570,13 +569,13 @@ public static partial class ExcelWorkbook
     {
         var column = 0;
         var index = 0;
-        while (index < reference.Length && reference[index] is >= 'A' and <= 'Z')
+        while (index < reference.Length && column <= MaximumColumns && reference[index] is >= 'A' and <= 'Z')
         {
-            column = checked((column * AlphabetLength) + reference[index] - 'A' + 1);
+            column = (column * AlphabetLength) + reference[index] - 'A' + 1;
             index++;
         }
 
-        if (column == 0 || !int.TryParse(reference.AsSpan(index), out var row) || row is < 1 or > MaximumRows)
+        if (column is 0 or > MaximumColumns || !int.TryParse(reference.AsSpan(index), out var row) || row is < 1 or > MaximumRows)
         {
             throw new InvalidDataException("Invalid cell reference.");
         }

@@ -37,35 +37,38 @@ public sealed class CopyNestedAtomicTests
         await Assert.That(Directory.GetFileSystemEntries(root.Path)).IsEquivalentTo(expected);
     }
 
-    /// <summary>Complex map keys cannot replace an existing JSON destination or leak staged files.</summary>
+    /// <summary>Composite map keys replace an existing JSON destination with an array of entries.</summary>
     /// <returns>Test completion.</returns>
     [Test]
-    public async Task ComplexMapKeyExportPreservesDestination()
+    public async Task CompositeMapKeyExportWritesEntries()
     {
         using var root = new TransferRoot();
         var destination = root.Combine(Destination);
         await File.WriteAllTextAsync(destination, Existing);
-        var version = root.Database.Current.Version;
-        const string sql = "COPY (SELECT MAP([[1,2]],[3]) AS item) TO 'output.json' (FORMAT JSON, OVERWRITE true)";
-        await Assert.That(async () => await root.ExecuteAsync(sql)).Throws<NotSupportedException>();
-        await Assert.That(root.Database.Current.Version).IsEqualTo(version);
-        await Assert.That(await File.ReadAllTextAsync(destination)).IsEqualTo(Existing);
+        _ = await root.ExecuteAsync("COPY (SELECT MAP([[1,2]],[3]) AS item) TO 'output.json' (FORMAT JSON, OVERWRITE true)");
+        await Assert.That((await File.ReadAllTextAsync(destination)).Trim()).IsEqualTo("""{"item":[{"key":[1,2],"value":3}]}""");
         await Assert.That(Directory.GetFileSystemEntries(root.Path)).IsEquivalentTo([destination]);
     }
 
-    /// <summary>Rejects ambiguous canonical names and tagged values used as JSON object keys.</summary>
-    /// <param name="tagged">Whether to use a tagged union key instead of colliding scalar keys.</param>
+    /// <summary>A tagged key keeps its member name in the array of entries.</summary>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task UnsupportedMapKeysLeaveNoStagedFile(bool tagged)
+    public async Task TaggedMapKeyExportWritesEntries()
     {
         using var root = new TransferRoot();
-        var map = tagged
-            ? SqlMap.FromConverted([new SqlUnion.Value("number", 1)], [1])
-            : SqlMap.FromConverted([1, "1"], [1, 1]);
-        var source = new SqlResult(["item"], MapRows(map));
+        var destination = root.Combine(Destination);
+        var source = new SqlResult(["item"], MapRows(SqlMap.FromConverted([new SqlUnion.Value("number", 1)], [1])));
+        _ = await SqlTransferFiles.WriteAsync(source, destination, SqlTransferOptions.For(SqlTransferFormat.Json), CancellationToken.None);
+        await Assert.That((await File.ReadAllTextAsync(destination)).Trim()).IsEqualTo("""{"item":[{"key":{"number":1},"value":1}]}""");
+    }
+
+    /// <summary>Rejects keys that produce the same name in a JSON object.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CollidingMapKeysLeaveNoStagedFile()
+    {
+        using var root = new TransferRoot();
+        var source = new SqlResult(["item"], MapRows(SqlMap.FromConverted([1, "1"], [1, 1])));
         await Assert.That(async () => await SqlTransferFiles.WriteAsync(
             source,
             root.Combine(Destination),

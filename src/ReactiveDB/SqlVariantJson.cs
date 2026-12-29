@@ -22,10 +22,10 @@ internal static class SqlVariantJson
     {
         try
         {
-            using var document = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = MaximumDepth + 1 });
+            using var document = SqlJsonText.Parse(text, new JsonDocumentOptions { MaxDepth = MaximumDepth + 1 });
             return Variant.FromFrozen(Convert(document.RootElement, 0));
         }
-        catch (JsonException exception)
+        catch (FormatException exception) when (exception.InnerException is not null)
         {
             throw new FormatException("Invalid JSON variant value.", exception);
         }

@@ -77,7 +77,7 @@ public sealed partial class DatabaseTransaction
         var leaf = parts[^1];
         if (parts.Length - start == 1 && lookup)
         {
-            foreach (var item in Basis.SearchPath)
+            foreach (var item in SearchPath)
             {
                 var key = SqlSchemaNames.Key(item, leaf);
                 if (_definitions.Types.ContainsKey(key))
@@ -87,7 +87,7 @@ public sealed partial class DatabaseTransaction
             }
         }
 
-        var schema = NameScope().Schema(parts.Length - start == 1 ? Basis.SearchPath[0] : parts[start]);
+        var schema = NameScope().Schema(parts.Length - start == 1 ? SearchPath[0] : parts[start]);
         if (schema.Equals(SqlSchemaNames.Temporary, StringComparison.OrdinalIgnoreCase))
         {
             throw new FormatException("Named types cannot belong to the temp schema.");

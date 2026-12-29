@@ -45,6 +45,9 @@ internal sealed partial class SqlMutationJoin<T>
     /// <summary>Gets the bound source for predicates requiring asynchronous evaluation.</summary>
     internal IAsyncEnumerable<Row> Rows => _source.Rows;
 
+    /// <summary>Gets the source rows that the predicate can visit for one target row.</summary>
+    internal int Candidates { get; private set; } = 1;
+
     /// <summary>Gets the correlation name of the read-only source.</summary>
     private string Alias { get; }
 
@@ -104,10 +107,12 @@ internal sealed partial class SqlMutationJoin<T>
     {
         var limits = SqlStatementLimits.Active;
         var lookup = new Dictionary<object, Row>(plan.Comparer);
+        var departure = new AsyncWork.Departure(AsyncWork.ScanBatch);
         await using var cursor = _source.Rows.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
+            await departure.Visit(token);
             var row = cursor.Current;
             if (plan.Source(row) is not { } key)
             {
@@ -137,6 +142,7 @@ internal sealed partial class SqlMutationJoin<T>
     private async ValueTask<Func<T, bool>> ScanAsync(Func<T, bool> filter, CancellationToken token)
     {
         var rows = await SqlStatementLimits.Active.CollectAsync(_source.Rows, token).ConfigureAwait(false);
+        Candidates = Math.Max(rows.Count, 1);
         return target =>
         {
             foreach (var row in rows)

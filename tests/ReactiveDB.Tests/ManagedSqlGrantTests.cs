@@ -7,11 +7,27 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks every managed child-resource opening route against the host grant.</summary>
 public sealed class ManagedSqlGrantTests
 {
+    /// <summary>Relative path of the test table.</summary>
+    private const string TablePath = "table";
+
     /// <summary>Fixture SQL type.</summary>
     private const string IntegerType = "INTEGER";
 
     /// <summary>Duplicate-name decoder scenario.</summary>
     private const int DuplicateScenario = 2;
+
+    /// <summary>Only Open accepts null to select the original input.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RequiresChildReference()
+    {
+        using var root = new TransferRoot();
+        var context = new SqlFileReaderContext(SqlFileAccess.Grant(root.Path)!, TablePath);
+        await Assert.That(() => context.Resolve(null!)).Throws<ArgumentNullException>();
+        await Assert.That(() => context.OpenTableResource(null!)).Throws<ArgumentNullException>();
+        await Assert.That(() => context.Open(" ")).Throws<ArgumentException>();
+        await Assert.That(() => context.OpenTableResource(string.Empty)).Throws<ArgumentException>();
+    }
 
     /// <summary>Workbook metadata-style child paths never escape the grant.</summary>
     /// <param name="reference">Forbidden child reference.</param>
@@ -25,7 +41,7 @@ public sealed class ManagedSqlGrantTests
     {
         using var root = new TransferRoot();
         var grant = SqlFileAccess.Grant(root.Path)!;
-        var context = new SqlFileReaderContext(grant, "table");
+        var context = new SqlFileReaderContext(grant, TablePath);
         await Assert.That(() => context.Open(reference)).Throws<NotSupportedException>();
         await Assert.That(() => context.OpenTableResource(reference)).Throws<NotSupportedException>();
     }
@@ -37,7 +53,7 @@ public sealed class ManagedSqlGrantTests
     {
         using var root = new TransferRoot();
         using var outside = new TransferRoot();
-        var context = new SqlFileReaderContext(SqlFileAccess.Grant(root.Path)!, "table");
+        var context = new SqlFileReaderContext(SqlFileAccess.Grant(root.Path)!, TablePath);
         await Assert.That(() => context.Open("../outside")).Throws<UnauthorizedAccessException>();
         await Assert.That(() => context.OpenTableResource("../../outside")).Throws<UnauthorizedAccessException>();
         var link = root.Combine("linked");

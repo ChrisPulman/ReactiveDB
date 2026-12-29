@@ -95,8 +95,7 @@ public sealed class DependentsViewTests
         reading.Open();
         await Interface.UntilAsync(() => DesignWindow.Texts(dialog).Contains(Followed, StringComparison.Ordinal));
         await Assert.That(cancel.IsFocused).IsTrue();
-        Interface.Press(view, PhysicalKey.Enter);
-        await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen);
+        await Interface.SubmitAsync(view.Shell.Dialogs);
         await Assert.That(view.Shell.Pages.Items).IsEmpty();
     });
 }

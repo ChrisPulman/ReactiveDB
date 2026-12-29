@@ -192,7 +192,7 @@ public sealed class ProfileViewTests
         var (_, profile, reading) = await OpenHeldAsync(view);
         var cancel = Interface.Find<Button>(profile, static button => button.Content is "Cancel");
         await Interface.UntilAsync(() => cancel.IsVisible);
-        _ = cancel.Focus();
+        Interface.Focus(cancel);
         reading.Open();
         await Interface.UntilAsync(() => !profile.IsBusy);
         await Assert.That(cancel.IsVisible).IsFalse();

@@ -2,7 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace ReactiveDB;
@@ -63,22 +62,8 @@ internal static class SqlJsonDelta
     /// <param name="value">SQL value.</param>
     /// <returns>The parsed value.</returns>
     /// <exception cref="FormatException">Invalid JSON argument.</exception>
-    private static JsonNode? Parse(object value)
-    {
-        if (value is not string json)
-        {
-            throw new FormatException("JSON delta arguments must be JSON strings.");
-        }
-
-        try
-        {
-            return JsonNode.Parse(json);
-        }
-        catch (JsonException exception)
-        {
-            throw new FormatException("Invalid JSON document.", exception);
-        }
-    }
+    private static JsonNode? Parse(object value) =>
+        value is string json ? SqlJsonText.ParseNode(json) : throw new FormatException("JSON delta arguments must be JSON strings.");
 
     /// <summary>Merges objects while retaining null-patched members.</summary>
     /// <param name="target">Original value.</param>

@@ -488,6 +488,30 @@ internal sealed class SqlSecurityCatalog
         return statement.Action == SqlSecurityAction.GrantPrivilege ? grants.Add(requested) : grants;
     }
 
+    /// <summary>Removes a privilege, or only its delegation, whoever granted it.</summary>
+    /// <param name="grants">Grants.</param>
+    /// <param name="requested">Target of the revocation.</param>
+    /// <param name="optionOnly">Whether only the delegation is removed.</param>
+    /// <returns>Result of the catalog operation.</returns>
+    private static ImmutableArray<Grant> RevokeEveryGrantor(ImmutableArray<Grant> grants, Grant requested, bool optionOnly)
+    {
+        var remaining = ImmutableArray.CreateBuilder<Grant>(grants.Length);
+        foreach (var grant in grants)
+        {
+            var matches = grant.Identity == requested.Identity && grant.Privilege == requested.Privilege && Equal(grant.Grantee, requested.Grantee);
+            if (!matches)
+            {
+                remaining.Add(grant);
+            }
+            else if (optionOnly)
+            {
+                remaining.Add(grant with { Option = false });
+            }
+        }
+
+        return remaining.ToImmutable();
+    }
+
     /// <summary>Replaces the owner-authorized view paths.</summary>
     /// <param name="views">View search paths.</param>
     /// <returns>Updated catalog.</returns>
@@ -585,7 +609,10 @@ internal sealed class SqlSecurityCatalog
             foreach (var grantee in statement.Grantees)
             {
                 RequireRole(grantee);
-                grants = ChangeGrant(grants, new(principal, grantee, kind, name, identity, privilege, statement.GrantOption), statement);
+                var requested = new Grant(principal, grantee, kind, name, identity, privilege, statement.GrantOption);
+                grants = statement.Action == SqlSecurityAction.RevokePrivilege && IsOwner(principal)
+                    ? RevokeEveryGrantor(grants, requested, statement.GrantOptionOnly)
+                    : ChangeGrant(grants, requested, statement);
             }
         }
 

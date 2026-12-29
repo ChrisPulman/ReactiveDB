@@ -8,7 +8,7 @@ namespace ReactiveDB.UI.Data.Native;
 /// <param name="Catalog">Selected attached database, or null for the primary one.</param>
 /// <param name="Schema">Selected schema.</param>
 /// <param name="Tables">Names in the selected schema, read only when it is not the main schema.</param>
-/// <param name="Temporary">Temporary tables, read only when the schema is not the main schema.</param>
+/// <param name="Temporary">Temporary relations and macros visible to this editor.</param>
 internal sealed record NativeScope(string? Catalog, string Schema, IReadOnlySet<string> Tables, IReadOnlySet<string> Temporary)
 {
     /// <summary>Schema that needs no qualification.</summary>
@@ -43,29 +43,36 @@ internal sealed record NativeScope(string? Catalog, string Schema, IReadOnlySet<
         return scope;
     }
 
-    /// <summary>Reads the names that unqualified text can refer to. The main schema needs none, because it is searched by default.</summary>
+    /// <summary>Reads temporary names and, outside the main schema, names in the selected schema.</summary>
     /// <param name="snapshot">State of the selected database.</param>
+    /// <param name="connection">Editor connection that owns temporary tables.</param>
     /// <param name="cancellationToken">Stops the read.</param>
     /// <returns>The selection with current names.</returns>
-    internal async ValueTask<NativeScope> WithNamesAsync(DatabaseSnapshot snapshot, CancellationToken cancellationToken)
+    internal async ValueTask<NativeScope> WithNamesAsync(DatabaseSnapshot snapshot, DatabaseConnection connection, CancellationToken cancellationToken)
     {
-        if (IsMain)
-        {
-            return this;
-        }
-
         var tables = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var temporary = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        await foreach (var row in snapshot.QuerySql("SHOW ALL TABLES", cancellationToken).ConfigureAwait(false))
+        await foreach (var row in connection.QuerySql("SHOW ALL TABLES", cancellationToken).ConfigureAwait(false))
         {
-            var name = (string)row["name"]!;
             if (row["temporary"] is true)
             {
-                _ = temporary.Add(name);
+                _ = temporary.Add((string)row["name"]!);
             }
-            else if (row["schema"] is string schema && schema.Equals(Schema, StringComparison.OrdinalIgnoreCase))
+        }
+
+        await foreach (var row in connection.QuerySql("SELECT function_name FROM reactivedb_functions() WHERE temporary = true", cancellationToken).ConfigureAwait(false))
+        {
+            _ = temporary.Add((string)row["function_name"]!);
+        }
+
+        if (!IsMain)
+        {
+            await foreach (var row in snapshot.QuerySql("SHOW ALL TABLES", cancellationToken).ConfigureAwait(false))
             {
-                _ = tables.Add(name);
+                if (row["temporary"] is not true && row["schema"] is string schema && schema.Equals(Schema, StringComparison.OrdinalIgnoreCase))
+                {
+                    _ = tables.Add((string)row["name"]!);
+                }
             }
         }
 

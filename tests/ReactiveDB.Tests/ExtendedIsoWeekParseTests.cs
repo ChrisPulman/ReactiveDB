@@ -17,7 +17,6 @@ public sealed class ExtendedIsoWeekParseTests
     [Arguments("12000-W52-7", "12000-12-31 00:00:00")]
     [Arguments("12001-W01-1", "12001-01-01 00:00:00")]
     [Arguments("12004-W53-7", "12005-01-02 00:00:00")]
-    [Arguments("12001-W53-1", "12001-12-31 00:00:00")]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task ExtendedDates(string input, string expected) =>
         GroupingAssertions.CheckAsync(

@@ -78,10 +78,12 @@ internal sealed partial class SqlSeries
             }
 
             var limit = (Int128)last + (inclusive ? Math.Sign(stride) : 0);
+            var departure = new AsyncWork.Departure(AsyncWork.ScanBatch);
             for (var value = (Int128)first; stride > 0 ? value < limit : value > limit; value += stride)
             {
                 token.ThrowIfCancellationRequested();
                 cancellationToken.ThrowIfCancellationRequested();
+                await departure.Visit(cancellationToken);
                 yield return (long)value;
             }
         }

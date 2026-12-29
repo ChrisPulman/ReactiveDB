@@ -405,13 +405,7 @@ public sealed class DatabaseLinkWebSocketTests
     public async Task DoesNotRetryRejectedHttpUpgrade(int status)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(TimeoutSeconds));
-        using var reservation = new TcpListener(IPAddress.Loopback, 0);
-        reservation.Start();
-        var port = ((IPEndPoint)reservation.LocalEndpoint).Port;
-        reservation.Stop();
-        using var listener = new HttpListener();
-        listener.Prefixes.Add($"http://localhost:{port}/link/");
-        listener.Start();
+        using var listener = Listen(out var port);
         var attempts = 0;
         await using var link = new ReconnectingDatabaseLink(token =>
         {
@@ -478,6 +472,38 @@ public sealed class DatabaseLinkWebSocketTests
         var completion = host.TakeCompletion();
         await host.StopAsync();
         await Assert.That(async () => await completion.WaitAsync(deadline.Token)).Throws<TaskCanceledException>();
+    }
+
+    /// <summary>Starts an HTTP listener on a free loopback port.</summary>
+    /// <param name="port">Its port.</param>
+    /// <returns>Started listener.</returns>
+    /// <exception cref="InvalidOperationException">Every port was taken.</exception>
+    private static HttpListener Listen(out int port)
+    {
+        // HTTP listeners cannot choose a port. Another program can take a free one before the listener starts, and the next one is tried then.
+        const int candidates = 100;
+        for (var candidate = 0; candidate < candidates; candidate++)
+        {
+            using (var reservation = new TcpListener(IPAddress.Loopback, 0))
+            {
+                reservation.Start();
+                port = ((IPEndPoint)reservation.LocalEndpoint).Port;
+            }
+
+            var listener = new HttpListener();
+            listener.Prefixes.Add($"http://localhost:{port}/link/");
+            try
+            {
+                listener.Start();
+                return listener;
+            }
+            catch (HttpListenerException)
+            {
+                listener.Close();
+            }
+        }
+
+        throw new InvalidOperationException("No loopback port is free.");
     }
 
     /// <summary>Exercises the required synchronous Stream flush contract.</summary>
@@ -625,14 +651,8 @@ public sealed class DatabaseLinkWebSocketTests
         /// <returns>Negotiated V1 client.</returns>
         internal async Task<DatabaseLinkClient> ConnectPublicAsync(CancellationToken token)
         {
-            using var reservation = new TcpListener(IPAddress.Loopback, 0);
-            reservation.Start();
-            var port = ((IPEndPoint)reservation.LocalEndpoint).Port;
-            reservation.Stop();
-            var listener = new HttpListener();
+            var listener = Listen(out var port);
             _listeners.Add(listener);
-            listener.Prefixes.Add($"http://localhost:{port}/link/");
-            listener.Start();
             var accepted = listener.GetContextAsync();
             var connecting = DatabaseLinkClient.ConnectWebSocketAsync(new($"ws://localhost:{port}/link/"), true, token);
             var context = await accepted.WaitAsync(token);

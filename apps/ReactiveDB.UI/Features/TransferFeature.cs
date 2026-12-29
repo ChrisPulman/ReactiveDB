@@ -127,7 +127,7 @@ internal static class TransferFeature
         new AppCommand("export-database", "Export database as a folder…", CommandGroup.Transfer, target => DatabaseFolderDialog.ExportAsync(target, report))
         {
             Order = FolderOrder,
-            Tip = "Write one text file for each table and the definitions that recreate the database",
+            Tip = "Write one file for each table and the definitions that recreate the database",
             NeedsSource = true,
             Accepts = static session => session is NativeSession,
             Requirement = "Select a ReactiveDB database first.",

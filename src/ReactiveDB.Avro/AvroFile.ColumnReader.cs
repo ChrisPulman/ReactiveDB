@@ -13,6 +13,7 @@ public static partial class AvroFile
     /// <param name="source">Decoded block positioned at the string length.</param>
     /// <param name="token">Read cancellation.</param>
     /// <exception cref="EndOfStreamException">The string exceeds the block.</exception>
+    /// <exception cref="InvalidDataException">The string is not UTF-8.</exception>
     private static void SkipUtf8(MemoryStream source, CancellationToken token)
     {
         const int stackLimit = 256;
@@ -26,7 +27,7 @@ public static partial class AvroFile
         {
             Span<byte> bytes = stackalloc byte[size];
             source.ReadExactly(bytes);
-            _ = Utf8.GetCharCount(bytes);
+            CheckText(bytes);
             return;
         }
 
@@ -34,7 +35,7 @@ public static partial class AvroFile
         try
         {
             source.ReadExactly(buffer.AsSpan(0, size));
-            _ = Utf8.GetCharCount(buffer, 0, size);
+            CheckText(buffer.AsSpan(0, size));
         }
         finally
         {

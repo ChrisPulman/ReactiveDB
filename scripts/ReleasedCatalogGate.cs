@@ -10,6 +10,24 @@ namespace ReactiveDB.Verification;
 /// <summary>Checks that released packages refuse current checkpoint and journal payloads.</summary>
 internal static class ReleasedCatalogGate
 {
+    /// <summary>Alpha.1 and alpha.2, which know only digest-framed files.</summary>
+    internal const int DigestReader = 1;
+
+    /// <summary>Alpha.3, which recognizes paged files and validates the recovery framing.</summary>
+    internal const int PagedReader = 2;
+
+    /// <summary>Alpha.4 and alpha.5, which name the version of a payload that they refuse.</summary>
+    internal const int VersionReader = 3;
+
+    /// <summary>Report of alpha.3, which recognizes the framing but not the payload.</summary>
+    internal const string Malformed = $"{Rejected}Malformed recovery payload.";
+
+    /// <summary>Report of alpha.4 and alpha.5 for a checkpoint from this version.</summary>
+    internal const string NewerCheckpoint = $"{Rejected}Trying to read a ReactiveDB checkpoint with format version 4, but this version of ReactiveDB can only read checkpoint versions 1 to 3.";
+
+    /// <summary>Report of alpha.4 and alpha.5 for a journal segment from this version.</summary>
+    private const string NewerSegment = $"{Rejected}Trying to read a ReactiveDB journal segment with format version 3, but this version of ReactiveDB can only read journal segment versions 1 to 2.";
+
     /// <summary>Report prefix of a refused open.</summary>
     private const string Rejected = "rejected=System.IO.InvalidDataException:";
 
@@ -19,9 +37,9 @@ internal static class ReleasedCatalogGate
     /// </summary>
     /// <param name="path">Copied released checkpoint.</param>
     /// <param name="read">Runs the released reader on a checkpoint and returns its report.</param>
-    /// <param name="alpha3">Whether the reader validates recovery framing.</param>
+    /// <param name="reader">Capability of the released reader.</param>
     /// <returns>Verification completion.</returns>
-    internal static async Task VerifyAsync(string path, Func<string, Task<string>> read, bool alpha3)
+    internal static async Task VerifyAsync(string path, Func<string, Task<string>> read, int reader)
     {
         await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
         {
@@ -29,9 +47,13 @@ internal static class ReleasedCatalogGate
         }
 
         await RequireCurrentPayloadAsync(Path.Combine($"{path}.wal", "00000000000000000004.wal"), true);
-        const string malformed = $"{Rejected}Malformed recovery payload.";
-        var checkpointFailure = alpha3 ? malformed : $"{Rejected}Unsupported ReactiveDB checkpoint format.";
-        await ExpectUnchangedAsync(read, path, alpha3 ? malformed : $"{Rejected}Unexpected journal format, version or parent commit.", "current journal segment");
+        var (checkpointFailure, segmentFailure) = reader switch
+        {
+            DigestReader => ($"{Rejected}Unsupported ReactiveDB checkpoint format.", $"{Rejected}Unexpected journal format, version or parent commit."),
+            PagedReader => (Malformed, Malformed),
+            _ => (NewerCheckpoint, NewerSegment),
+        };
+        await ExpectUnchangedAsync(read, path, segmentFailure, "current journal segment");
         await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
         {
             await database.CheckpointAsync(CancellationToken.None);

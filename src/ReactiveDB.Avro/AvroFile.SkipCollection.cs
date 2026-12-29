@@ -58,7 +58,7 @@ public static partial class AvroFile
         for (long index = 0; index < count; index++)
         {
             token.ThrowIfCancellationRequested();
-            if (keys is not null && !keys.Add(Utf8.GetString(Bytes(source, token))))
+            if (keys is not null && !keys.Add(ReadText(Bytes(source, token))))
             {
                 throw new InvalidDataException("Duplicate Avro map key.");
             }

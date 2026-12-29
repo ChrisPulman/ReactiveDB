@@ -140,7 +140,7 @@ public sealed class JournalCorruptionTests
             await Assert.That(recovered.Current.Open(Items).Current.Rows.Count).IsEqualTo(ThirdKey);
         });
 
-    /// <summary>Recovers the published history while an incomplete checkpoint staging file remains.</summary>
+    /// <summary>Recovers the published history and removes an incomplete checkpoint staging file.</summary>
     /// <returns>Verification completion.</returns>
     [Test]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
@@ -153,8 +153,7 @@ public sealed class JournalCorruptionTests
             await using var recovered = await DatabaseFile.OpenAsync(path, CreateSchema(), CancellationToken.None);
             await Assert.That(recovered.Current.Version).IsEqualTo(versions.Third);
             await Assert.That(recovered.Current.Open(Items).Current.Rows.Count).IsEqualTo(ThirdKey);
-            await recovered.CheckpointAsync(CancellationToken.None);
-            await Assert.That(File.Exists(temporary)).IsTrue();
+            await Assert.That(File.Exists(temporary)).IsFalse();
         });
 
     /// <summary>Preserves committed state when publication encounters an obstructing directory.</summary>

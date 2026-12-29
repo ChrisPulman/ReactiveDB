@@ -144,10 +144,17 @@ internal static class SqlMapCombine
             return entry ? false : null;
         }
 
-        var value = entry ? args[2](row) : probe;
-        foreach (var pair in Require(source))
+        var map = Require(source);
+        if (entry)
         {
-            if ((!entry || SqlJoinKeys.Equal(pair.Key, probe)) && SqlJoinKeys.Equal(pair.Value, value))
+            var value = args[2](row);
+            var position = SqlMap.Position(map, probe);
+            return position >= 0 && SqlJoinKeys.Equal(map[position].Value, value);
+        }
+
+        foreach (var pair in map)
+        {
+            if (SqlJoinKeys.Equal(pair.Value, probe))
             {
                 return true;
             }

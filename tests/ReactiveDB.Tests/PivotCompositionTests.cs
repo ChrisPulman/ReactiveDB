@@ -106,4 +106,23 @@ public sealed class PivotCompositionTests
         await Assert.That(named["amount"]).IsEqualTo(Two);
         await Assert.That(async () => await db.Current.QuerySql("SELECT * FROM measured", CancellationToken.None).CountAsync()).Throws<FormatException>();
     }
+
+    /// <summary>A query with a subquery reads the columns that a stored pivot finds at run time.</summary>
+    /// <param name="sql">Query of the view.</param>
+    /// <param name="expected">Rows with their labels.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("SELECT * FROM measured WHERE EXISTS (SELECT 1)", "id,a,b:1,5,|id,a,b:2,6,7")]
+    [Arguments("SELECT id FROM measured WHERE EXISTS (SELECT 1 FROM samples WHERE n > 6)", "id:1|id:2")]
+    [Arguments("SELECT id, (SELECT max(n) FROM samples s WHERE s.id = m.id) AS n FROM measured m", "id,n:1,5|id,n:2,7")]
+    [Arguments("SELECT b FROM measured WHERE id IN (SELECT id FROM samples WHERE n > 5)", "b:7")]
+    public async Task ViewWithSubqueryKeepsColumns(string sql, string expected)
+    {
+        var db = new Database();
+        _ = await db.ExecuteSqlAsync("CREATE TABLE samples (id INTEGER, k VARCHAR, n INTEGER)", CancellationToken.None);
+        _ = await db.ExecuteSqlAsync("INSERT INTO samples VALUES (1, 'a', 5), (2, 'a', 6), (2, 'b', 7)", CancellationToken.None);
+        _ = await db.ExecuteSqlAsync("CREATE VIEW measured AS PIVOT samples ON k USING SUM(n) GROUP BY id", CancellationToken.None);
+        var rows = await db.Current.QuerySql(sql, CancellationToken.None).ToArrayAsync();
+        await Assert.That(string.Join('|', Array.ConvertAll(rows, static row => $"{string.Join(',', row.Keys)}:{string.Join(',', row.Values)}"))).IsEqualTo(expected);
+    }
 }

@@ -140,13 +140,6 @@ internal sealed record SqlSessionZone(string Name, SqlZoneRules Rules, int Offse
         return text!.EndsWith(era, StringComparison.Ordinal) ? $"{text[..^era.Length]}{offset}{era}" : text + offset;
     }
 
-    /// <summary>Formats an instant for text functions, using the layout that they use in UTC.</summary>
-    /// <param name="value">Finite instant.</param>
-    /// <returns>Invariant text.</returns>
-    internal string? Text(object value) => value is DateTime or DateTimeOffset && Render(value) is DateTime wall
-        ? wall.ToString(CultureInfo.InvariantCulture) + (value is DateTime ? string.Empty : $" {OffsetText(value, true)}")
-        : Format(value);
-
     /// <summary>Formats an instant for nested documents with seven fractional digits.</summary>
     /// <param name="value">Instant in the CLR range.</param>
     /// <returns>ISO text with an offset.</returns>

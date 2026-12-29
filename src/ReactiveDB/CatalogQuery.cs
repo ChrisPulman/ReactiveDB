@@ -24,6 +24,7 @@ internal static class CatalogQuery
         sql = SqlPragmaShowTables.Normalize(SqlComments.Normalize(sql).TrimEnd());
         var (resolve, depth, started, random, bindings) = catalog;
         (sql, resolve) = SqlInformation.PrepareNative(sql, resolve);
+        var registrations = bindings;
         (sql, resolve, bindings) = SqlApplicationTables.Bind(sql, resolve, bindings);
 
         var instant = started ?? new SqlTransactionContext();
@@ -62,11 +63,12 @@ internal static class CatalogQuery
         (sql, resolve) = SqlTimezoneNames.Prepare(sql, resolve, instant.StatementStarted);
 
         bindings = bindings?.ForStatement(cancellationToken);
+        var services = CatalogServices(bindings, registrations);
         var result = SqlVirtualColumns.Public(SqlExplain.Bind(sql, resolve, depth, sequences, instant, cancellationToken, bindings)
             ?? SqlDescribe.Bind(sql, resolve, cancellationToken, bindings)
-            ?? SqlScope.ExecuteNormalized(sql, statement => Bind(statement, new(resolve, depth, instant, random, bindings), cancellationToken), sequences, instant, bindings, cancellationToken));
+            ?? SqlScope.ExecuteNormalized(sql, statement => Bind(statement, new(resolve, depth, instant, random, services), cancellationToken), sequences, instant, bindings, cancellationToken));
         return root
-            ? SqlStatementRows.Bind(result, () => Execute(sql, new(resolve, depth, (started ?? instant).Statement(sql), random, bindings), cancellationToken, sequences), cancellationToken)
+            ? SqlStatementRows.Bind(result, () => Execute(sql, new(resolve, depth, (started ?? instant).Statement(sql), random, services), cancellationToken, sequences), cancellationToken)
             : result;
     }
 
@@ -80,10 +82,25 @@ internal static class CatalogQuery
     /// <exception cref="ArgumentException">A shared key is unavailable.</exception>
     internal static SqlResult BindJoin(Match statement, SqlResult left, SqlResult right, CancellationToken cancellationToken, SqlSubqueries? queries = null)
     {
+        if (left.Rows is SqlDeferred pendingLeft)
+        {
+            return Resume(pendingLeft, right, true, statement, cancellationToken, queries);
+        }
+
+        if (right.Rows is SqlDeferred pendingRight)
+        {
+            return Resume(pendingRight, left, false, statement, cancellationToken, queries);
+        }
+
         left = SqlQuotedNames.Name(left, statement.Value, cancellationToken);
         right = SqlQuotedNames.Name(right, statement.Value, cancellationToken);
         var (pairs, schema) = Stage(statement, left.Rows, (left.Names, left.Origin?.Collations, left.Origin), right, null, queries, cancellationToken);
         return SqlJoinNullability.Bind(SqlExtensions.Bind(pairs, statement, schema.Columns, cancellationToken, schema.Visible, queries), statement, schema, left, right);
+
+        static SqlResult Resume(SqlDeferred pending, SqlResult other, bool first, Match statement, CancellationToken token, SqlSubqueries? queries) =>
+            pending.Then(resolved => first
+                ? BindJoin(statement, resolved, other, token, queries)
+                : BindJoin(statement, other, resolved, token, queries));
     }
 
     /// <summary>Joins an input or prior chain without applying final SELECT clauses.</summary>
@@ -167,6 +184,13 @@ internal static class CatalogQuery
         var allColumns = SqlGrammar.Parse("SELECT * FROM input");
         return BindJoin(statement, Operand(left, allColumns, catalog, cancellationToken), Operand(right, allColumns, catalog, cancellationToken), cancellationToken);
     }
+
+    /// <summary>Retains registrations for views that introduce table calls absent from the outer projection.</summary>
+    /// <param name="bindings">Services required by the projection.</param>
+    /// <param name="registrations">Original statement registrations.</param>
+    /// <returns>Services for catalog queries.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static SqlStatementBindings? CatalogServices(SqlStatementBindings? bindings, SqlStatementBindings? registrations) => bindings ?? registrations;
 
     /// <summary>Binds one physical join input as its own plan operator.</summary>
     /// <param name="source">Table or view.</param>

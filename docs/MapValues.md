@@ -8,7 +8,14 @@ SELECT m['Ada'] AS score, map_contains(m, 'Kai') AS present,
 FROM (SELECT map(['Ada', 'Kai'], [10, NULL]) AS m) scores;
 ```
 
-This returns 10 for Ada, true for Kai, and two entries. Use `map_extract_value(m, key)` or `m[key]` for a scalar. Both return null for a missing key. To distinguish a missing key from a present null, use `map_contains` or inspect the result of `map_extract`.
+This returns 10 for Ada, true for Kai, and two entries. Use `map_extract_value(m, key)` or `m[key]` for a scalar. Both return null for a missing key. A lookup key of another type is converted to the key type of the map. Numbers compare by value, so `1.0` finds the key 1 and `1.5` finds nothing. A key that cannot be converted raises an error. The same rule applies to `map_contains`, `map_contains_entry`, `map_extract`, `element_at` and `switch`.
+
+```sql
+SELECT MAP {1: 'low', 2: 'high'}['2'] AS level;
+-- high
+```
+
+To distinguish a missing key from a present null, use `map_contains` or inspect the result of `map_extract`.
 
 | Expression | Result |
 | --- | --- |

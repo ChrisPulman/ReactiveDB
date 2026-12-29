@@ -7,7 +7,7 @@ using System.Runtime.CompilerServices;
 namespace ReactiveDB;
 
 /// <summary>Compares complete rows across aligned integer batch streams.</summary>
-public static class IntegerSetWideExtensions
+public static class IntegerSetBatchExtensions
 {
     /// <summary>Combines rows in logical input order.</summary>
     /// <param name="left">First operand.</param>

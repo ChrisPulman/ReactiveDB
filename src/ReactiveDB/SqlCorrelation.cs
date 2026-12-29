@@ -27,6 +27,21 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
     /// <summary>Gets a value indicating whether the query depends on an enclosing row.</summary>
     internal bool Required => _parameters.Count != 0;
 
+    /// <summary>Gets the revision of the captured outer row, including unchanged repeated keys.</summary>
+    internal long Revision
+    {
+        get
+        {
+            long revision = 0;
+            foreach (var parameter in _parameters)
+            {
+                revision = unchecked(revision + parameter.Revision);
+            }
+
+            return revision;
+        }
+    }
+
     /// <summary>Gets a value indicating whether this frame can capture unqualified lateral inputs.</summary>
     internal bool Lateral { get; } = lateral;
 
@@ -36,8 +51,7 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
     /// <returns>Accessor for the preceding input.</returns>
     internal Func<T, object?> Capture<T>(string name)
     {
-        var parameter = new Parameter(name);
-        _parameters.Add(parameter);
+        var parameter = Get(name);
         return new SqlCorrelationReader<T>(_ => parameter.Value, () => parameter.Policy()).Read;
     }
 
@@ -70,11 +84,13 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
                 continue;
             }
 
-            var parameter = new Parameter(name);
-            if (columns.TryAdd(name, new SqlCorrelationReader<T>(_ => parameter.Value, () => parameter.Policy()).Read))
+            if (columns.ContainsKey(name))
             {
-                _parameters.Add(parameter);
+                continue;
             }
+
+            var parameter = Get(name);
+            columns.Add(name, new SqlCorrelationReader<T>(_ => parameter.Value, () => parameter.Policy()).Read);
         }
     }
 
@@ -152,7 +168,7 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
             var key = dot >= 0 && !statement.Groups["mutation"].Success && !statement.Groups["right"].Success && name.AsSpan(0, dot).Equals(source, StringComparison.OrdinalIgnoreCase)
                 ? name[(dot + 1)..]
                 : name;
-            var read = SqlStructReader<T>.Resolve(columns, key);
+            var read = SqlStructReader<T>.Resolve(columns, key) ?? SqlStructReader<T>.Resolve(columns, name);
             if (read is null)
             {
                 if (parent is not null && !IsLocal(statement, columns, name, dot))
@@ -165,7 +181,11 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
             }
 
             parameter.Policy = () => SqlCollatedReader<T>.Policy(read);
-            assignments.Add(row => parameter.Value = read(row));
+            assignments.Add(row =>
+            {
+                parameter.Value = read(row);
+                parameter.Revision = unchecked(parameter.Revision + 1);
+            });
         }
     }
 
@@ -230,6 +250,24 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
         return false;
     }
 
+    /// <summary>Reuses a captured cell when recursive execution rebinds its working relation.</summary>
+    /// <param name="name">Qualified or lateral outer identifier.</param>
+    /// <returns>The shared value cell for this lexical reference.</returns>
+    private Parameter Get(string name)
+    {
+        foreach (var parameter in _parameters)
+        {
+            if (parameter.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return parameter;
+            }
+        }
+
+        var added = new Parameter(name);
+        _parameters.Add(added);
+        return added;
+    }
+
     /// <summary>One value in a query-local parameter frame.</summary>
     /// <param name="name">Qualified outer name.</param>
     private sealed class Parameter(string name)
@@ -239,6 +277,9 @@ internal sealed class SqlCorrelation(CancellationToken token, bool lateral = fal
 
         /// <summary>Gets or sets the captured value for the current outer row.</summary>
         internal object? Value { get; set; }
+
+        /// <summary>Gets or sets the number of outer row assignments.</summary>
+        internal long Revision { get; set; }
 
         /// <summary>Gets or sets the comparison metadata resolved by the outer binder.</summary>
         internal Func<SqlCollation?> Policy { get; set; } = static () => null;

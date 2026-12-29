@@ -69,7 +69,7 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms, bool
             return;
         }
 
-        modeBudget?.Reserve();
+        modeBudget?.Reserve(value);
         var slot = _keys.Count;
         foreach (var term in terms)
         {

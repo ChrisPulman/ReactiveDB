@@ -12,7 +12,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using ReactiveDB;
 using ReactiveDB.Verification;
-using Release = (string Version, string PackageHash, string Checkpoint, string Segment, string CheckpointHash, string SegmentHash, bool Paged);
+using Release = (string Version, string PackageHash, string Checkpoint, string Segment, string CheckpointHash, string SegmentHash, int Reader);
 
 const int UsageError = 2;
 
@@ -27,11 +27,15 @@ const string Refusal = "rejected=System.IO.InvalidDataException:Incomplete or co
 Release[] releases =
 [
     ("0.0.1-alpha.1", "B80212BEFD46C24C47E4AE732BF8D4A1C384C1F9424445D49FE20460F564E711", "alpha1.dbrx", SegmentName,
-        "219B6528DF1832282411D9B7C2B6A0FD890E4CC16D9B8A60AB329B117C2CD7FD", "10C7B55CC9FC4E58FBDAFB2045A676AC4F71671627B070A5BB1ABC9219954188", false),
+        "219B6528DF1832282411D9B7C2B6A0FD890E4CC16D9B8A60AB329B117C2CD7FD", "10C7B55CC9FC4E58FBDAFB2045A676AC4F71671627B070A5BB1ABC9219954188", ReleasedCatalogGate.DigestReader),
     ("0.0.1-alpha.2", "029BBC41148613B716BCF05428BC8119A675719D8C33E7651689764A398FE36C", "alpha2.dbrx", "alpha2.wal",
-        "07A27141F8C002533A1C99D407192D267F59699122A6309255FFCC08C049C30F", "AEE04510192631709ABD51F21571E777675C15C3454799DEAAF8CD3019F41322", false),
+        "07A27141F8C002533A1C99D407192D267F59699122A6309255FFCC08C049C30F", "AEE04510192631709ABD51F21571E777675C15C3454799DEAAF8CD3019F41322", ReleasedCatalogGate.DigestReader),
     ("0.0.1-alpha.3", "EE896AD2DD6899F56B82FD8410DA4977F5EE4557EA41B0D3D820ED617E5AB114", "alpha3.dbrx", "alpha3.wal",
-        "E59C4C9A4ADAA08C22B9659264EFA3046806D6AD5F67E38E067A0B21DDAF3ADB", "33F7881F19FDF4D194EE572B96C9345225ED8E068C82892101E17E2654425DAD", true),
+        "E59C4C9A4ADAA08C22B9659264EFA3046806D6AD5F67E38E067A0B21DDAF3ADB", "33F7881F19FDF4D194EE572B96C9345225ED8E068C82892101E17E2654425DAD", ReleasedCatalogGate.PagedReader),
+    ("0.0.1-alpha.4", "E9843455333D7D67C8B6273147076B5416962048908D694EA5E889D655AD941B", "alpha4.dbrx", "alpha4.wal",
+        "FA98C4FC712BEB71100A4458E3B58A77270F0A8B1489DBD3EF72424B1B4AB7CE", "2EC441E97F53A8AE3CCE65FE16C80E5426387ECB8D4B5E23D9BE063EF5EAFB72", ReleasedCatalogGate.VersionReader),
+    ("0.0.1-alpha.5", "8F870AEB7F707F3C5806756773F89CE710D34AE45221FEF09B8578D6B3948448", "alpha5.dbrx", "alpha5.wal",
+        "F9190C2980E9ABE72EAA05716E502C562DD5A530AC18B90216FD02BFA8E33BEF", "4895406B6AB6F170E2E167E51481A1A1DD605D324FF2E9F4F3EA65964B8A23F1", ReleasedCatalogGate.VersionReader),
 ];
 
 Release? selected = null;
@@ -117,7 +121,13 @@ static async Task VerifyAsync(string root, string cache, string framework, strin
         var migrated = await File.ReadAllBytesAsync(path);
         Require(migrated.AsSpan().StartsWith(System.Text.Encoding.ASCII.GetBytes(layout)), $"Migration did not publish {layout}.");
         await RequireMigratedAsync(path, migrated);
-        await ExpectAsync(released, path, paged && release.Paged ? "rejected=System.IO.InvalidDataException:Malformed recovery payload." : Refusal, $"released-package boundary for {layout}");
+        var refusal = release.Reader switch
+        {
+            ReleasedCatalogGate.VersionReader => ReleasedCatalogGate.NewerCheckpoint,
+            ReleasedCatalogGate.PagedReader when paged => ReleasedCatalogGate.Malformed,
+            _ => Refusal,
+        };
+        await ExpectAsync(released, path, refusal, $"released-package boundary for {layout}");
         await RequireMigratedAsync(path, migrated);
         await using (var reopened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
         {
@@ -128,7 +138,7 @@ static async Task VerifyAsync(string root, string cache, string framework, strin
     }
 
     var gate = await CopyPairAsync(root, "catalog-gate", checkpoint, segment);
-    await ReleasedCatalogGate.VerifyAsync(gate, async target => (await RunAsync(released, target)).Trim(), release.Paged);
+    await ReleasedCatalogGate.VerifyAsync(gate, async target => (await RunAsync(released, target)).Trim(), release.Reader);
     await ExpectAsync(released, rollback, expected, "released package reopens the preserved rollback copy");
     await RequireUnchangedAsync(rollback, checkpoint, segment);
     await Console.Out.WriteLineAsync($"PASS: ReactiveDB {release.Version} on {framework} recovered the released rows and version and enforced the migration and catalog compatibility boundaries.");
@@ -211,7 +221,7 @@ static async Task WriteConsumerAsync(string consumer, string project, string con
           </packageSources>
         </configuration>
         """);
-    await WriteConsumerSourceAsync(consumer, release.Paged);
+    await WriteConsumerSourceAsync(consumer, release.Reader >= ReleasedCatalogGate.PagedReader);
 }
 
 static Task WriteConsumerSourceAsync(string consumer, bool paged)

@@ -20,7 +20,7 @@ namespace ReactiveDB;
 /// <param name="options">Optional SQL defaults, secondary key resolution and unchecked readers for unassigned columns.</param>
 internal sealed partial class SqlWriter<TKey, TRow>(
     Table<TKey, TRow> table,
-    IReadOnlyDictionary<string, Func<TRow, object?>> columns,
+    OrderedDictionary<string, Func<TRow, object?>> columns,
     Func<TRow, TKey> keySelector,
     Func<Row, TRow>? factory,
     ImmutableHashSet<string> keyColumns,
@@ -39,26 +39,22 @@ internal sealed partial class SqlWriter<TKey, TRow>(
     /// <param name="context">Source catalog.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Number of rows affected.</returns>
-    internal async ValueTask<long> ExecuteAsync(Match command, SqlWriteContext context, CancellationToken token)
+    internal ValueTask<long> ExecuteAsync(Match command, SqlWriteContext context, CancellationToken token)
     {
         var groups = command.Groups;
         if (groups["input"].Success)
         {
             var source = Source(groups, context, token);
-            return await InsertAsync(groups, source, context.Transaction.Started, token).ConfigureAwait(false);
+            return InsertAsync(groups, source, context.Transaction.Started, token);
         }
 
-        var bindings = new Dictionary<string, Func<TRow, object?>>(columns, StringComparer.OrdinalIgnoreCase);
-        SqlClock.MapWrite(command.Value, context.Transaction.Started, bindings);
         var name = SqlProjection.Source(command, false);
-        foreach (var column in columns)
-        {
-            bindings.Add($"{name}.{column.Key}", column.Value);
-        }
+        var bindings = Bindings(name);
+        SqlClock.MapWrite(command.Value, context.Transaction.Started, bindings);
 
         if (groups["merge"].Success)
         {
-            return await MergeIntoAsync(groups["merge"].Value, name, bindings, context, token).ConfigureAwait(false);
+            return MergeIntoAsync(groups["merge"].Value, name, bindings, context, token);
         }
 
         var input = SqlMutationInput.Parse(groups);
@@ -66,22 +62,13 @@ internal sealed partial class SqlWriter<TKey, TRow>(
         if (SqlNesting.Nested.IsMatch(input.Condition) || SqlNesting.Nested.IsMatch(input.Assignments))
         {
             var scope = context.Scope ?? context.Transaction.WriteScope(command.Value, token);
-            return await NestedAsync(command, input, bindings, join, scope, token).ConfigureAwait(false);
+            return NestedAsync(command, input, bindings, join, scope, token);
         }
 
         var filter = Filter(input.Condition, bindings);
-        if (join is not null)
-        {
-            filter = await join.MatchAsync(input.Condition, columns, filter, token).ConfigureAwait(false);
-        }
-
-        if (input.Assignments.Length != 0)
-        {
-            var replace = Replacement(input.Assignments, bindings, name, static row => row);
-            return await UpdateAsync(replace, filter, token).ConfigureAwait(false);
-        }
-
-        return await DeleteAsync(filter, token).ConfigureAwait(false);
+        return join is null
+            ? ApplyAsync(filter, Rewrite(input.Assignments, bindings, name), 1, token)
+            : JoinedAsync(join, (input, name, filter), bindings, token);
     }
 
     /// <summary>Binds a SQL WHERE predicate against original rows.</summary>
@@ -100,26 +87,99 @@ internal sealed partial class SqlWriter<TKey, TRow>(
         return row => evaluate(row) == true;
     }
 
+    /// <summary>Records the original value of each row that a delete selects.</summary>
+    /// <param name="filter">Bound predicate.</param>
+    /// <param name="returning">Destination of the original rows.</param>
+    /// <returns>Recording predicate.</returns>
+    private static Func<TRow, bool> Captured(Func<TRow, bool> filter, SqlReturning<TRow> returning) => row =>
+    {
+        if (!filter(row))
+        {
+            return false;
+        }
+
+        returning.Add(row);
+        return true;
+    };
+
+    /// <summary>Binds each column by its plain and its qualified name.</summary>
+    /// <param name="name">Target name.</param>
+    /// <returns>New bindings, with room for one more of the connection.</returns>
+    private Dictionary<string, Func<TRow, object?>> Bindings(string name)
+    {
+        const int names = 2;
+        var bindings = new Dictionary<string, Func<TRow, object?>>((columns.Count * names) + 1, StringComparer.OrdinalIgnoreCase);
+        foreach (var (column, read) in columns)
+        {
+            bindings.Add(column, read);
+            bindings.Add($"{name}.{column}", read);
+        }
+
+        return bindings;
+    }
+
+    /// <summary>Selects and changes rows that match another input.</summary>
+    /// <param name="join">Bound source.</param>
+    /// <param name="statement">Parsed clauses, target name and predicate.</param>
+    /// <param name="bindings">Qualified and unqualified columns.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Affected row count.</returns>
+    private async ValueTask<long> JoinedAsync(
+        SqlMutationJoin<TRow> join,
+        (SqlMutationInput Input, string Name, Func<TRow, bool> Filter) statement,
+        Dictionary<string, Func<TRow, object?>> bindings,
+        CancellationToken token)
+    {
+        var filter = await join.MatchAsync(statement.Input.Condition, columns, statement.Filter, token).ConfigureAwait(false);
+        return await ApplyAsync(filter, Rewrite(statement.Input.Assignments, bindings, statement.Name), join.Candidates, token).ConfigureAwait(false);
+    }
+
+    /// <summary>Binds the assignments of an update.</summary>
+    /// <param name="assignments">Update expressions, empty for a delete.</param>
+    /// <param name="bindings">Qualified and unqualified columns.</param>
+    /// <param name="name">Target name.</param>
+    /// <returns>Row replacement, or null for a delete.</returns>
+    private Func<TRow, TRow>? Rewrite(string assignments, Dictionary<string, Func<TRow, object?>> bindings, string name) =>
+        assignments.Length == 0 ? null : Replacement(assignments, bindings, name, static row => row);
+
+    /// <summary>Changes the selected rows. A mutation that visits at least one scan batch runs on the thread pool.</summary>
+    /// <param name="filter">Bound predicate.</param>
+    /// <param name="replace">Row replacement, or null for a delete.</param>
+    /// <param name="candidates">Source rows that the predicate can visit for one target row.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Affected row count.</returns>
+    private ValueTask<long> ApplyAsync(Func<TRow, bool> filter, Func<TRow, TRow>? replace, int candidates, CancellationToken token) =>
+        (long)table.Current.Rows.Count * candidates < AsyncWork.ScanBatch
+            ? new(Apply(filter, replace, token))
+            : new(Task.Factory.StartNew(
+                static state =>
+                {
+                    // The work has no asynchronous step, so one work item is smaller than a continuation of this statement.
+                    var work = (Work)state!;
+                    return work.Writer.Apply(work.Filter, work.Replace, work.Token);
+                },
+                new Work(this, filter, replace, token),
+                token,
+                TaskCreationOptions.DenyChildAttach,
+                TaskScheduler.Default));
+
+    /// <summary>Changes the selected rows on the current thread.</summary>
+    /// <param name="filter">Bound predicate.</param>
+    /// <param name="replace">Row replacement, or null for a delete.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Affected row count.</returns>
+    private long Apply(Func<TRow, bool> filter, Func<TRow, TRow>? replace, CancellationToken token) =>
+        replace is null ? Delete(filter, token) : Update(replace, filter, token);
+
     /// <summary>Deletes selected rows and captures original values.</summary>
     /// <param name="filter">Bound predicate.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Deleted row count.</returns>
-    private async ValueTask<long> DeleteAsync(Func<TRow, bool> filter, CancellationToken token)
+    private long Delete(Func<TRow, bool> filter, CancellationToken token)
     {
         var before = table.Current.Rows.Count;
-        _ = await table.DeleteAsync(returning is null ? filter : Capture, token).ConfigureAwait(false);
+        _ = table.Delete(returning is null ? filter : Captured(filter, returning), token);
         return before - table.Current.Rows.Count;
-
-        bool Capture(TRow row)
-        {
-            if (!filter(row))
-            {
-                return false;
-            }
-
-            returning.Add(row);
-            return true;
-        }
     }
 
     /// <summary>Chooses a target-aware VALUES parser for SQL-defined tables.</summary>
@@ -296,10 +356,14 @@ internal sealed partial class SqlWriter<TKey, TRow>(
         var seen = options.Secondary is null && (ignore || groups[Change].Success) ? new HashSet<TKey>() : null;
         Dictionary<string, object?>? buffer = null;
         var batch = new List<TRow>();
+        var departure = new AsyncWork.Departure(AsyncWork.ScanBatch);
         await using var cursor = source.Rows.GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
+
+            // The rest of a long statement, including its index updates, runs on the thread pool.
+            await departure.Visit(token);
             var input = cursor.Current;
             if (!direct)
             {
@@ -344,10 +408,10 @@ internal sealed partial class SqlWriter<TKey, TRow>(
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Number of rows matched.</returns>
     /// <exception cref="FormatException">Missing, unknown or duplicate assignment.</exception>
-    private async ValueTask<long> UpdateAsync(Func<TRow, TRow> replace, Func<TRow, bool> filter, CancellationToken token)
+    private long Update(Func<TRow, TRow> replace, Func<TRow, bool> filter, CancellationToken token)
     {
         long count = 0;
-        _ = await table.UpdateAsync(filter, Replace, token).ConfigureAwait(false);
+        _ = table.Update(filter, Replace, token);
         return count;
 
         TRow Replace(TRow original)
@@ -494,4 +558,11 @@ internal sealed partial class SqlWriter<TKey, TRow>(
     /// <returns>The configured row constructor.</returns>
     /// <exception cref="InvalidOperationException">No factory was configured.</exception>
     private Func<Row, TRow> RequireFactory() => factory ?? throw new InvalidOperationException("Register WithRowFactory before inserting or updating SQL rows.");
+
+    /// <summary>One mutation for the thread pool.</summary>
+    /// <param name="Writer">Statement owner.</param>
+    /// <param name="Filter">Bound predicate.</param>
+    /// <param name="Replace">Row replacement, or null for a delete.</param>
+    /// <param name="Token">Statement cancellation.</param>
+    private sealed record Work(SqlWriter<TKey, TRow> Writer, Func<TRow, bool> Filter, Func<TRow, TRow>? Replace, CancellationToken Token);
 }

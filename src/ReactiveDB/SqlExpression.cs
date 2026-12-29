@@ -102,7 +102,7 @@ internal sealed partial class SqlExpression<T>(
             _remaining = MaximumOperands;
         }
 
-        return Expression(1);
+        return Expression(SqlGrammar.Extraction);
     }
 
     /// <summary>Parses the whole expression before reading any input.</summary>
@@ -169,6 +169,7 @@ internal sealed partial class SqlExpression<T>(
     private static Func<T, object?> BindSpecializedFunction(string name, List<Func<T, object?>> args) =>
         SqlEnumFunctions.Bind(name, args)
         ?? SqlUuid.Bind(name, args)
+        ?? SqlValueHash.Bind(name, args)
         ?? SqlPrecision.Bind(name, args)
         ?? SqlDecimalMath.Bind(name, args)
         ?? SqlQuotient.Bind(name, args)
@@ -239,7 +240,7 @@ internal sealed partial class SqlExpression<T>(
     /// <returns>Conditional reader.</returns>
     private static Func<T, object?> NullIf(Func<T, object?> value, Func<T, object?> excluded)
     {
-        var compare = SqlCollatedReader<T>.CompareLocale(SqlComparison.Compare, value, excluded);
+        var compare = SqlCollatedReader<T>.CompareLocale(SqlRealLiteral.Bind(value, excluded, SqlComparison.Compare), value, excluded);
         return SqlConditional<T>.Bind([value], row =>
         {
             var first = value(row);
@@ -318,7 +319,7 @@ internal sealed partial class SqlExpression<T>(
         Func<T, object?>? first = null;
         if (!Is("NOT"))
         {
-            first = Expression(1);
+            first = Expression(SqlGrammar.Extraction);
             if (!SqlGrammar.Operators.ContainsKey(_current) && !SqlGrammar.PredicateKeywords.Contains(_current))
             {
                 return first;
@@ -349,7 +350,10 @@ internal sealed partial class SqlExpression<T>(
             var right = Expression(precedence + 1);
             result = precedence switch
             {
-                SqlGrammar.Bitwise => row => SqlBits.Binary(left(row), right(row), operation),
+                SqlGrammar.Bitwise => SqlStaticType.Attach<T>(
+                    row => SqlBits.Binary(left(row), right(row), operation),
+                    SqlOperatorType.Resolve(SqlStaticType.Of(left), SqlStaticType.Of(right), operation)),
+                SqlGrammar.Extraction => SqlJsonRead.Arrow(left, right, operation),
                 SqlGrammar.Exponentiation => SqlLogarithms.Bind("POWER", [left, right])!,
                 _ => new SqlBinaryReader<T>(left, right, operation).Bind(scaleInterval),
             };
@@ -382,7 +386,7 @@ internal sealed partial class SqlExpression<T>(
         if (symbol == "~")
         {
             var operand = Expression(SqlGrammar.Additive);
-            return row => SqlBits.Complement(operand(row));
+            return SqlStaticType.Attach<T>(row => SqlBits.Complement(operand(row)), SqlOperatorType.Complement(SqlStaticType.Of(operand)));
         }
 
         if (symbol is "+" or "-")
@@ -421,7 +425,7 @@ internal sealed partial class SqlExpression<T>(
         return declaration is not null && (SqlFinite.IsFloating(declaration) || SqlGetTypeMetadata.IsDecimal(declaration)
             || (_typeDepth > 0 && (declaration == "NULL" || SqlTypeInfo.Describe(declaration).Radix is not null)))
             ? SqlDeclaredReader<T>.Bind(reader, declaration)
-            : SqlProjectionReader<T>.Bind(reader, declaration is "INTEGER" or "BIGINT" ? declaration : null);
+            : SqlProjectionReader<T>.Bind(reader, SqlOperatorType.Negated(SqlStaticType.Of(value)));
     }
 
     /// <summary>Resolves keyword and atomic primary expressions.</summary>
@@ -497,7 +501,7 @@ internal sealed partial class SqlExpression<T>(
         var operand = Factor();
         var unit = SqlIntervalUnit.Bind(_current);
         Advance();
-        return row => unit(operand(row));
+        return SqlProjectionReader<T>.Bind(row => unit(operand(row)), SqlOperatorType.Interval);
     }
 
     /// <summary>Resolves a column reference or literal.</summary>
@@ -635,7 +639,7 @@ internal sealed partial class SqlExpression<T>(
         Require("FROM");
         var source = Value();
         Require(")");
-        return SqlDateParts.Bind("DATE_PART", new List<Func<T, object?>> { _ => unit, source })!;
+        return SqlStaticType.Attach(SqlDateParts.Bind("DATE_PART", new List<Func<T, object?>> { _ => unit, source })!, SqlFunctionType.Part(unit, SqlStaticType.Of(source)));
     }
 
     /// <summary>Restricts constant-only calls to immutable functions.</summary>
@@ -694,14 +698,14 @@ internal sealed partial class SqlExpression<T>(
             Require(",");
             var schema = Value();
             Require(")");
-            return row => SqlCatalogFunctions.InSearchPath(path, catalog(row), schema(row), activeCatalog);
+            return SqlProjectionReader<T>.Bind(row => SqlCatalogFunctions.InSearchPath(path, catalog(row), schema(row), activeCatalog), "BOOLEAN");
         }
 
         if (name == "CURRENT_SCHEMAS")
         {
             var include = Value();
             Require(")");
-            return row => SqlCatalogFunctions.Schemas(path, include(row));
+            return SqlProjectionReader<T>.Bind(row => SqlCatalogFunctions.Schemas(path, include(row)), "VARCHAR[]");
         }
 
         Require(")");
@@ -804,7 +808,7 @@ internal sealed partial class SqlExpression<T>(
                 _ when upper.EndsWith(".MATCH_BM25", StringComparison.Ordinal) => FullTextArguments(),
                 _ => Arguments(")", constantIndex),
             };
-            var reader = BindOrdinary(upper, arguments);
+            var reader = SqlFunctionType.Attach(upper, arguments, BindOrdinary(upper, arguments));
             return _typeDepth > 0 ? SqlGetTypeMetadata.Function(upper, reader) : reader;
         }
         finally
@@ -819,12 +823,12 @@ internal sealed partial class SqlExpression<T>(
     /// <returns>Position reader.</returns>
     private Func<T, object?> ReadPosition(string name)
     {
-        var first = Expression(1);
+        var first = Expression(SqlGrammar.Extraction);
         var reverse = Is("IN");
         Require(reverse ? "IN" : ",");
         var second = Value();
         Require(")");
-        return Function(name, reverse ? [second, first] : [first, second], columns);
+        return SqlStaticType.Attach(Function(name, reverse ? [second, first] : [first, second], columns), "INTEGER");
     }
 
     /// <summary>Rejects volatile calls in tolerant scopes.</summary>
@@ -1328,7 +1332,7 @@ internal sealed partial class SqlExpression<T>(
         }
 
         var candidate = Value();
-        var compare = SqlCollatedReader<T>.CompareLocale(SqlComparison.Compare, input, candidate);
+        var compare = SqlCollatedReader<T>.CompareLocale(SqlRealLiteral.Bind(input, candidate, SqlComparison.Compare), input, candidate);
         return (row, value) => value is not null && candidate(row) is { } other && compare(value, other) == 0;
     }
 

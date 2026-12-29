@@ -56,25 +56,20 @@ frameworks fail the gate; it never falls back to an older release.
 
 ## Released package comparison evidence
 
-A manual comparison was run on 2026-12-18 against the latest published release:
+The [R13 matrix](api-review.md#nuget-baseline-and-results) records the
+2026-12-28 run for all 15 libraries. For each package, substitute the lowercase
+ID for `id` in the [NuGet flat container](https://api.nuget.org/v3/index.json)
+path `https://api.nuget.org/v3-flatcontainer/id/0.0.1-alpha.5/id.0.0.1-alpha.5.nupkg`.
+Save the response as `baseline.nupkg`. After a Release solution build, run
+these commands for that ID with a separate output directory per project.
 
-| Input | Details |
-| --- | --- |
-| Baseline | `ReactiveDB` `0.0.1-alpha.3` from `https://api.nuget.org/v3-flatcontainer/reactivedb/0.0.1-alpha.3/reactivedb.0.0.1-alpha.3.nupkg`, listed and published 2026-12-18 |
-| Baseline digest | SHA-512 (Base64) `4WU2Ti2iYzXILfPP/orvlHImvG2f4pQ50MLK7KU/x/7+m1jJIdAgdk6TkBcPISmMOkWJjOwA8qsEvmncA14BMg==`, matching the nuget.org catalog `packageHash`; SHA-256 `EE896AD2DD6899F56B82FD8410DA4977F5EE4557EA41B0D3D820ED617E5AB114` |
-| Baseline contracts | `lib/net10.0/ReactiveDB.dll` and `lib/net11.0/ReactiveDB.dll` |
-| Candidate | `main` at `b746f7484bd3576e24c72c5ce091a96ee3f2427d`, packed with .NET SDK 11.0.100 using `dotnet pack src/ReactiveDB/ReactiveDB.csproj -c Release -warnaserror -p:ContinuousIntegrationBuild=true` |
-| Candidate assemblies | SHA-256 `net10.0` `1B38466882DBD00B69EFF793C795E9799E094FC56471638CB77642074EA5DC8D`, `net11.0` `21BD97859BC23915F5A0AAF96F9EC0B2286CA69022822A3CE10DB00CF9FAA81F`; identical across two packs, although the `.nupkg` archive bytes differ |
-| Tool | `Microsoft.DotNet.ApiCompat.Tool` `11.0.101` from `.config/dotnet-tools.json` |
+```text
+dotnet pack src/<ID>/<ID>.csproj -c Release --no-build -warnaserror -o <output>
+dotnet run --file scripts/CheckApi.cs -- baseline.nupkg <output>/<ID>.<candidate-version>.nupkg
+```
 
-`dotnet run --file scripts/CheckApi.cs -- <0.0.1-alpha.3.nupkg> <candidate.nupkg>`
-exited with code 0 and reported no breaking changes. Swapping the arguments also
-reported none, consistent with the source diff from tag `v0.0.1-alpha.3` touching
-no public declarations. No suppressions were used.
-
-This historical evidence covers one released baseline at one commit. The CI
-gate records the release version used for each new comparison. The limits listed
-above still apply: a compatible package is not evidence of full API stability.
+All eleven available baselines passed with no suppressions. Four IDs lacked
+alpha.5 packages. A missing baseline is not a compatibility pass.
 
 The command and baseline direction follow Microsoft's
 [ApiCompat CLI documentation](https://learn.microsoft.com/en-us/dotnet/fundamentals/apicompat/global-tool)

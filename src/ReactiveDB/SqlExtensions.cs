@@ -81,12 +81,17 @@ public static class SqlExtensions
     {
         var (layout, pointLookup) = scan;
         source = SqlSampling.Scan(source, statement, cancellationToken);
+        if (queries is { HasOperands: true })
+            {
+                queries.PrepareGroups(statement);
+            }
+
         if (queries?.RequiresApply(statement) == true)
         {
             var mapped = new Dictionary<string, Func<SqlApplied<T>, object?>>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, read) in columns)
             {
-                mapped.Add(name, pair => read(pair.Row));
+                mapped.Add(name, SqlStaticType.Attach<SqlApplied<T>>(pair => read(pair.Row), SqlStaticType.Of(read)));
             }
 
             var operands = new SqlDependent<SqlApplied<T>>();
@@ -98,8 +103,7 @@ public static class SqlExtensions
         var plan = new SqlPlan<T>(source, statement, columns, visible, queries, null, pointLookup ? null : layout);
         return new(plan.Names, plan.Core(cancellationToken), Origin(plan.CastTypes, plan.Structs, plan.Collations));
 
-        SqlOrigin? Origin(string?[]? types, ISqlStruct?[]? structs, SqlCollation?[]? collations) =>
-            layout is null && types is null && structs is null && collations is null ? null : new(layout, statement, types, structs) { Collations = collations };
+        SqlOrigin Origin(string?[]? types, ISqlStruct?[]? structs, SqlCollation?[]? collations) => new(layout, statement, types, structs) { Collations = collations };
     }
 
     /// <summary>Parsed query state.</summary>
@@ -117,6 +121,9 @@ public static class SqlExtensions
 
         /// <summary>QUALIFY capture group name.</summary>
         private const string QualifyGroup = "qualify";
+
+        /// <summary>Window detection shared by projection and trailing clauses.</summary>
+        private static readonly Predicate<string> ContainsWindow = SqlWindowExpressions.Contains;
 
         /// <summary>Shared scalar result layout.</summary>
         private readonly SqlRowProjector<T> _projector;
@@ -214,14 +221,14 @@ public static class SqlExtensions
 
             if (Array.Exists(_names, name => !_mapping.ContainsKey(name) && SqlUnnestSyntax.Required(name)))
             {
-                _pipeline = ExpandLists(match, distinct);
+                (_pipeline, CastTypes) = ExpandLists(match, distinct);
                 _order = [];
                 return;
             }
 
             var order = match.Groups["order"].Value;
             var group = match.Groups["group"].Value;
-            var grouped = IsGrouped(selected, group, match.Groups[HavingGroup].Value, out var windows);
+            var grouped = IsGrouped(selected, group, match.Groups[HavingGroup].Value, match.Groups[QualifyGroup].Value, order, out var windows);
             _ = SqlWindowNames.Parse(match.Groups[WindowsGroup].Value);
             var qualify = match.Groups[QualifyGroup].Value;
             if (windows)
@@ -344,16 +351,26 @@ public static class SqlExtensions
             }
         }
 
+        /// <summary>Checks post-projection clauses without allocating a temporary array on every query.</summary>
+        /// <param name="qualify">Window predicate.</param>
+        /// <param name="order">Final sort terms.</param>
+        /// <param name="test">Expression classifier.</param>
+        /// <returns>Whether a supplied clause matches.</returns>
+        private static bool MatchesClause(string qualify, string order, Predicate<string> test) =>
+            (qualify.Length != 0 && test(qualify)) || (order.Length != 0 && test(order));
+
         /// <summary>Determines whether the query needs a reduction.</summary>
         /// <param name="selected">Projection text.</param>
         /// <param name="group">Grouping clause.</param>
         /// <param name="having">Group predicate.</param>
+        /// <param name="qualify">Post-window predicate.</param>
+        /// <param name="order">Final ordering.</param>
         /// <param name="windows">Whether this projection includes a window.</param>
         /// <returns>Whether to group.</returns>
         /// <exception cref="FormatException">A window uses an application aggregate.</exception>
-        private bool IsGrouped(string selected, string group, string having, out bool windows)
+        private bool IsGrouped(string selected, string group, string having, string qualify, string order, out bool windows)
         {
-            windows = Array.Exists(_names, SqlWindowExpressions.Contains);
+            windows = Array.Exists(_names, ContainsWindow) || MatchesClause(qualify, order, ContainsWindow);
             if (SqlStatementBindings.Capture(_mapping) is { Aggregates.IsEmpty: false } service && Array.Exists(_names, service.CallsAggregate))
             {
                 if (windows)
@@ -364,16 +381,17 @@ public static class SqlExtensions
                 return true;
             }
 
-            var aggregate = selected != "*" && Array.Exists(_names, SqlWindowExpressions.HasReduction);
+            var aggregate = (selected != "*" && Array.Exists(_names, SqlWindowExpressions.HasReduction))
+                || MatchesClause(qualify, order, SqlWindowExpressions.HasReduction);
             return aggregate || group.Length > 0 || having.Length > 0;
         }
 
         /// <summary>Applies distinctness, ordering and paging to the expanded output.</summary>
         /// <param name="match">Original statement.</param>
         /// <param name="distinct">Optional distinct keys.</param>
-        /// <returns>Executable list projection.</returns>
+        /// <returns>Executable list projection and its column types.</returns>
         /// <exception cref="FormatException">Conflicting projection stages.</exception>
-        private Func<CancellationToken, IAsyncEnumerable<Row>> ExpandLists(Match match, string[]? distinct)
+        private (Func<CancellationToken, IAsyncEnumerable<Row>> Pipeline, string?[] Types) ExpandLists(Match match, string[]? distinct)
         {
             var groups = match.Groups;
             if (groups["group"].Success || groups[HavingGroup].Success || groups["qualify"].Success || groups["windows"].Success)
@@ -385,7 +403,7 @@ public static class SqlExtensions
             var fetch = groups["fetch"];
             if (SqlUnnestSyntax.Streaming(groups, distinct) && !fetch.Success)
             {
-                return token => unnest.Read(_source, _filter, token);
+                return (token => unnest.Read(_source, _filter, token), unnest.Declarations);
             }
 
             var query = SqlUnnestSyntax.Tail(groups, distinct);
@@ -400,7 +418,7 @@ public static class SqlExtensions
                 fields.Add(name, row => row[name]);
             }
 
-            return new SqlPlan<Row>(unnest.Read(_source, _filter, CancellationToken.None), query, fields, null, null, null).Core;
+            return (new SqlPlan<Row>(unnest.Read(_source, _filter, CancellationToken.None), query, fields, null, null, null).Core, unnest.Declarations);
         }
 
         /// <summary>Binds ordinary grouping and records volatile projections for finite-budget replay.</summary>
@@ -757,7 +775,7 @@ public static class SqlExtensions
                 var key = keys[index];
                 if (!aliases.ContainsKey(key.Name) && key.Name.AsSpan().ContainsAny(SqlOrder.ExpressionMarkers))
                 {
-                    aliases.Add(key.Name, new SqlExpression<T>(key.Name, aliases).Bind());
+                    aliases.Add(key.Name, new SqlExpression<T>(key.Name, aliases) { Outer = queries?.Outer }.Bind());
                 }
 
                 keys[index] = key.WithCollation(aliases.TryGetValue(key.Name, out var read) ? SqlCollatedReader<T>.Policy(read) : null);

@@ -32,6 +32,9 @@ internal sealed partial class NativeSelection(NativeStore store, NativeAttachmen
     /// <summary>Gets the connection.</summary>
     internal DatabaseConnection Connection => _connection ?? throw new InvalidOperationException("The editor is not connected.");
 
+    /// <summary>Gets the connection when it can hold a transaction, or null while an attached database is selected.</summary>
+    internal DatabaseConnection? TransactionConnection => Scope.Catalog is null ? Connection : null;
+
     /// <inheritdoc/>
     public async ValueTask DisposeAsync()
     {
@@ -70,11 +73,6 @@ internal sealed partial class NativeSelection(NativeStore store, NativeAttachmen
     {
         _ = await Connection.ExecuteSqlAsync(Normalize(sql), cancellationToken).ConfigureAwait(false);
         Scope = await NativeScope.ReadAsync(Connection, cancellationToken).ConfigureAwait(false);
-        if (Scope is { Catalog: null, IsMain: true })
-        {
-            await ResetAsync().ConfigureAwait(false);
-        }
-
         return new(sql, null, 0, $"This tab now uses {Scope.Display}.");
     }
 
@@ -90,7 +88,7 @@ internal sealed partial class NativeSelection(NativeStore store, NativeAttachmen
         }
 
         _ = await Connection.ExecuteSqlAsync(UsePrimary, cancellationToken).ConfigureAwait(false);
-        await ResetAsync().ConfigureAwait(false);
+        Scope = await NativeScope.ReadAsync(Connection, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Resolves the database of a statement and removes its name from the text.</summary>
@@ -100,7 +98,7 @@ internal sealed partial class NativeSelection(NativeStore store, NativeAttachmen
     /// <exception cref="InvalidOperationException">The statement changes a table that only its application can change.</exception>
     internal async ValueTask<(NativeScope Scope, NativeTarget? Target)> BindAsync(string sql, CancellationToken cancellationToken)
     {
-        var scope = await Scope.WithNamesAsync(Database.Current, cancellationToken).ConfigureAwait(false);
+        var scope = await Scope.WithNamesAsync(Database.Current, Connection, cancellationToken).ConfigureAwait(false);
         var target = NativeNameBinder.Bind(sql, scope, attachments.Aliases);
         if (target is not null && attachments.Store(target.Catalog) is { ApplicationTables.Count: not 0 } database)
         {
@@ -137,7 +135,7 @@ internal sealed partial class NativeSelection(NativeStore store, NativeAttachmen
         return match.Success ? $"USE {match.Groups["name"].ValueSpan}" : throw new FormatException("A tab searches one schema. Write USE followed by its name.");
     }
 
-    /// <summary>Drops the connection, because one that selected a schema once stays restricted for its whole life.</summary>
+    /// <summary>Drops the connection when the editor closes or its selected database is no longer attached.</summary>
     /// <returns>Completion of the change.</returns>
     private async ValueTask ResetAsync()
     {

@@ -2,8 +2,8 @@
 
 These inputs reproduce failures found by the R22 security review
 ([docs/security-review.md](../../../../docs/security-review.md)). Each one leaked an
-undocumented exception before its fix. `MalformedInputRegressionTests` replays
-every file in each folder and requires the documented exception.
+undocumented exception, or did not end, before its fix. `MalformedInputRegressionTests`
+and `ReaderMutationRegressionTests` replay every file in each folder and require the documented exception.
 
 The inputs were found by seeded mutation of valid seed files with
 `BoundedMutator`. They were captured by running the pre-fix decoders and keeping
@@ -41,6 +41,38 @@ temporary file.
 | `view-constructor-argument-null.dbrx` | `ArgumentNullException` in the `SqlView` constructor |
 | `view-read-index-out-of-range.dbrx` | `IndexOutOfRangeException` in `SqlView.Read` |
 | `view-read-invalid-operation.dbrx` | `InvalidOperationException` in `SqlView.Read` |
+
+## `avro/`
+
+`ReaderMutationTests` found the frames. Each file must raise `InvalidDataException`.
+
+| File | Pre-fix exception and frame |
+| --- | --- |
+| `codec-decoder-fallback.avro` | `DecoderFallbackException` in `AvroFile.Codec` |
+| `map-decoder-fallback.avro` | `DecoderFallbackException` in `AvroFile.Map` |
+| `read-metadata-decoder-fallback.avro` | `DecoderFallbackException` in `AvroFile.ReadMetadataAsync` |
+| `skip-collection-decoder-fallback.avro` | `DecoderFallbackException` in `AvroFile.SkipCollection` |
+| `skip-utf8-decoder-fallback.avro` | `DecoderFallbackException` in `AvroFile.SkipUtf8` |
+| `string-decoder-fallback.avro` | `DecoderFallbackException` in the string decoder of `AvroFile` |
+
+## `xlsx/`
+
+Each file must raise `InvalidDataException`.
+
+| File | Pre-fix result |
+| --- | --- |
+| `column-overflow.xlsx` | `OverflowException` in `ExcelWorkbook.Column` |
+| `defined-name-whole-sheet-hang.xlsx` | The defined name `Data!$A$1:$XFD$1048576` was read without an end in practice |
+| `number-format.xlsx` | `FormatException` in `ExcelWorkbook.Number` |
+
+## `json/` and `csv/`
+
+The files are read by SQL queries and COPY.
+
+| File | Pre-fix exception and frame | Required exception |
+| --- | --- | --- |
+| `json/lone-surrogate-invalid-operation.json` | `InvalidOperationException` in `JsonRecord.Convert` and `SqlCopyJsonInput.Scalar` | `JsonException` |
+| `csv/parse-decoder-fallback.csv` | `DecoderFallbackException` in `Csv.ParseAsync` | `FormatException` |
 
 ## `parquet/`
 

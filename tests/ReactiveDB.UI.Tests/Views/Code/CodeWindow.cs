@@ -40,7 +40,7 @@ internal sealed class CodeWindow : IDisposable
         Editor.Buffer.Load(text);
         _window = new() { Width = WindowWidth, Height = WindowHeight, Content = Panel };
         _window.Show();
-        _ = Editor.Focus();
+        Interface.Focus(Editor);
         Dispatcher.UIThread.RunJobs();
     }
 

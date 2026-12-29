@@ -23,3 +23,5 @@ Each row version computes the fields in dependency order after converting its or
 A checkpoint with persistent generated fields uses `ReactiveDB/Checkpoint5`. A journal segment uses `ReactiveDB/WAL4` when either the previous or resulting persistent catalog contains such fields. This includes the segment removing the final generated field. Subsequent ordinary writes use Checkpoint4 and WAL3 again. Temporary tables alone do not change the format.
 
 The table declaration retains the expression. Recovery rebuilds dependencies from that declaration. Row arrays contain ordinary cells in declaration order, with the usual leading identity for keyless tables. Journal upserts and deleted rows use the same layout. Older readers that lack support for these payload versions must be upgraded before opening such a database.
+
+A generated value can depend on time zone rules. When a file was written with another IANA release, it is [computed again with the embedded rules](ZoneMetadata.md#files-of-another-release) when the file opens.

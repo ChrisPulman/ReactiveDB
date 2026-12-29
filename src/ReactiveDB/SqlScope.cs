@@ -203,20 +203,29 @@ internal sealed class SqlScope(
 
     /// <summary>Materializes only when first used, sharing one result among references within this execution.</summary>
     /// <param name="input">Bound definition.</param>
+    /// <param name="parameters">Enclosing row revision for correlated replay.</param>
     /// <returns>Replayable relation.</returns>
-    private SqlResult Materialize(SqlResult input)
+    private SqlResult Materialize(SqlResult input, SqlCorrelation? parameters = null)
     {
         if (input.Rows is SqlDeferred pending)
         {
             SqlResult? resolved = null;
-            return new SqlDeferred(async token => resolved ??= Materialize(await pending.ResolveAsync(token).ConfigureAwait(false)), cancellationToken).Result;
+            return new SqlDeferred(async token => resolved ??= Materialize(await pending.ResolveAsync(token).ConfigureAwait(false), parameters), cancellationToken).Result;
         }
 
         List<Row>? cache = null;
+        long revision = -1;
         return input with { Rows = Replay(cancellationToken) };
 
         async IAsyncEnumerable<Row> Replay([EnumeratorCancellation] CancellationToken token)
         {
+            var current = parameters?.Revision ?? 0;
+            if (revision != current)
+            {
+                cache = null;
+                revision = current;
+            }
+
             cache ??= await SqlStatementLimits.Active.CollectAsync(input.Rows, token).ConfigureAwait(false);
             foreach (var row in cache)
             {
@@ -244,7 +253,7 @@ internal sealed class SqlScope(
         var text = sql.Trim();
         if (text.StartsWith("WITH", StringComparison.OrdinalIgnoreCase))
         {
-            text = Definitions(text["WITH".Length..], tables, depth);
+            text = Definitions(text["WITH".Length..], tables, depth, parameters);
         }
 
         if (text.StartsWith("SUMMARIZE", StringComparison.OrdinalIgnoreCase))
@@ -433,9 +442,10 @@ internal sealed class SqlScope(
     /// <param name="text">Text following WITH.</param>
     /// <param name="tables">Visible relations.</param>
     /// <param name="depth">Nesting depth.</param>
+    /// <param name="parameters">Enclosing row parameters.</param>
     /// <returns>Body of the main query.</returns>
     /// <exception cref="FormatException">Malformed or duplicate definition.</exception>
-    private string Definitions(string text, Dictionary<string, SqlResult> tables, int depth)
+    private string Definitions(string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters = null)
     {
         var modifier = SqlNesting.Recursive.Match(text);
         text = text[modifier.Length..];
@@ -459,14 +469,14 @@ internal sealed class SqlScope(
             }
             else
             {
-                tables[name] = Definition(header.Groups, definition, modifier.Success, new(tables, StringComparer.OrdinalIgnoreCase), depth + 1);
+                tables[name] = Definition(header.Groups, definition, modifier.Success, new(tables, StringComparer.OrdinalIgnoreCase), depth + 1, parameters);
             }
 
             if (!text.StartsWith(','))
             {
                 if (deferred is not null)
                 {
-                    BindGroups(deferred, tables, depth + 1);
+                    BindGroups(deferred, tables, depth + 1, parameters);
                 }
 
                 return text;
@@ -480,19 +490,20 @@ internal sealed class SqlScope(
     /// <param name="definitions">Local declarations.</param>
     /// <param name="tables">Visible bindings.</param>
     /// <param name="depth">Definition depth.</param>
-    private void BindGroups(List<SqlCte> definitions, Dictionary<string, SqlResult> tables, int depth)
+    /// <param name="parameters">Enclosing row parameters.</param>
+    private void BindGroups(List<SqlCte> definitions, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters)
     {
         foreach (var group in SqlCte.Groups(definitions))
         {
             if (group.Count == 1)
             {
                 var item = group[0];
-                tables[item.Name] = Definition(item.Header, item.Body, true, new(tables, StringComparer.OrdinalIgnoreCase), depth);
+                tables[item.Name] = Definition(item.Header, item.Body, true, new(tables, StringComparer.OrdinalIgnoreCase), depth, parameters);
                 continue;
             }
 
             using var plan = SqlExplain.Enter(SqlExplainScope.Definition);
-            var recursion = Mutual(group, new(tables, StringComparer.OrdinalIgnoreCase), depth);
+            var recursion = Mutual(group, new(tables, StringComparer.OrdinalIgnoreCase), depth, parameters);
             var replay = group.Exists(item => SqlCteSafety.RequiresMaterialization(item.Body, bindings))
                 ? Share(recursion.Share)
                 : null;
@@ -506,7 +517,7 @@ internal sealed class SqlScope(
                 }
 
                 var stream = StreamDefinition(group[i].Header["mode"], group[i].Body, true, group[i].Header["keys"].Success);
-                tables[group[i].Name] = stream ? input : MaterializeRecursive(input, recursion.Bounded);
+                tables[group[i].Name] = stream ? input : MaterializeRecursive(input, recursion.Bounded, parameters);
             }
         }
     }
@@ -515,9 +526,10 @@ internal sealed class SqlScope(
     /// <param name="group">Members of the cycle.</param>
     /// <param name="tables">External inputs.</param>
     /// <param name="depth">Definition depth.</param>
+    /// <param name="parameters">Enclosing row parameters.</param>
     /// <returns>Validated recursive component.</returns>
     /// <exception cref="FormatException">Invalid recursive shape.</exception>
-    private SqlMutualRecursion Mutual(List<SqlCte> group, Dictionary<string, SqlResult> tables, int depth)
+    private SqlMutualRecursion Mutual(List<SqlCte> group, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters)
     {
         var history = group.Exists(static item => item.Body.Contains("recurring.", StringComparison.OrdinalIgnoreCase));
         var plans = new SqlMutualRecursion.Plan[group.Count];
@@ -533,7 +545,7 @@ internal sealed class SqlScope(
 
             var (anchor, step, retain) = SqlCte.Split(item.Body, before);
             var labels = item.Header[Labels].Value;
-            var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Nested(SqlExplainScope.Input, anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth), labels);
+            var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Nested(SqlExplainScope.Input, anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth, parameters), labels);
             steps[i] = step;
             var keys = item.Header["keys"];
             var initial = new SqlSetPlan(seed, seed, seed.Names, false, cancellationToken);
@@ -560,7 +572,7 @@ internal sealed class SqlScope(
                 }
             }
 
-            return Array.ConvertAll(steps, step => Nested(SqlExplainScope.Step, step, new(scope, StringComparer.OrdinalIgnoreCase), depth));
+            return Array.ConvertAll(steps, step => Nested(SqlExplainScope.Step, step, new(scope, StringComparer.OrdinalIgnoreCase), depth, parameters));
         }
     }
 
@@ -570,9 +582,10 @@ internal sealed class SqlScope(
     /// <param name="enabled">Whether recursion is allowed.</param>
     /// <param name="tables">Inherited definitions.</param>
     /// <param name="depth">Nesting depth.</param>
+    /// <param name="parameters">Enclosing row parameters.</param>
     /// <returns>Stream visible to subsequent definitions.</returns>
     /// <exception cref="FormatException">Keyed input without a recursive step.</exception>
-    private SqlResult Definition(GroupCollection header, string text, bool enabled, Dictionary<string, SqlResult> tables, int depth)
+    private SqlResult Definition(GroupCollection header, string text, bool enabled, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters)
     {
         using var plan = SqlExplain.Enter(SqlExplainScope.Definition);
         var name = header["name"].Value;
@@ -583,7 +596,7 @@ internal sealed class SqlScope(
             throw new FormatException("USING KEY requires a recursive definition.");
         }
 
-        var input = recursive ? Recursive(text, header, tables, depth) : Rename(Build(text, tables, depth), header[Labels].Value);
+        var input = recursive ? Recursive(text, header, tables, depth, parameters) : Rename(Build(text, tables, depth, parameters), header[Labels].Value);
         var bounded = recursive && SqlRecursiveKey.Packs(input, keyed ? header["keys"].Value : null);
         if (recursive && SqlCteSafety.RequiresMaterialization(text, bindings))
         {
@@ -591,15 +604,16 @@ internal sealed class SqlScope(
             return replay.Register(input, bounded, cancellationToken);
         }
 
-        return StreamDefinition(header["mode"], text, recursive, keyed) ? input : MaterializeRecursive(input, bounded);
+        return StreamDefinition(header["mode"], text, recursive, keyed) ? input : MaterializeRecursive(input, bounded, parameters);
     }
 
     /// <summary>Materializes a definition using the selected storage path.</summary>
     /// <param name="input">Bound definition.</param>
     /// <param name="bounded">Whether a recursive member uses packed generations.</param>
+    /// <param name="parameters">Enclosing row revision for correlated replay.</param>
     /// <returns>Replayable definition.</returns>
-    private SqlResult MaterializeRecursive(SqlResult input, bool bounded) =>
-        bounded ? Share(_ => input.Rows).RegisterSpill(input, true, cancellationToken) : Materialize(input);
+    private SqlResult MaterializeRecursive(SqlResult input, bool bounded, SqlCorrelation? parameters = null) =>
+        bounded ? Share(_ => input.Rows).RegisterSpill(input, true, cancellationToken) : Materialize(input, parameters);
 
     /// <summary>Registers one producer for all scans of a volatile component.</summary>
     /// <param name="source">Component stream factory.</param>
@@ -627,14 +641,15 @@ internal sealed class SqlScope(
     /// <param name="header">Relation name, labels and keys.</param>
     /// <param name="tables">Enclosing relations.</param>
     /// <param name="depth">Scope depth.</param>
+    /// <param name="parameters">Enclosing row parameters.</param>
     /// <returns>Rows in generation order.</returns>
     /// <exception cref="FormatException">Invalid recursive operator or modifiers.</exception>
-    private SqlResult Recursive(string text, GroupCollection header, Dictionary<string, SqlResult> tables, int depth)
+    private SqlResult Recursive(string text, GroupCollection header, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters)
     {
         var name = header["name"].Value;
         var (anchor, step, all) = SqlCte.Split(text, SqlNesting.FirstRead(text, name));
         var labels = header[Labels].Value;
-        var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Nested(SqlExplainScope.Input, anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth), labels);
+        var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Nested(SqlExplainScope.Input, anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth, parameters), labels);
         var keys = header["keys"];
         return keys.Success
             ? SqlKeyedRecursion.Bind(seed, keys.Value, all, step.Contains("recurring.", StringComparison.OrdinalIgnoreCase), BindStep, cancellationToken)
@@ -648,7 +663,7 @@ internal sealed class SqlScope(
                 scope[$"recurring.{name}"] = accumulated;
             }
 
-            return Nested(SqlExplainScope.Step, step, scope, depth);
+            return Nested(SqlExplainScope.Step, step, scope, depth, parameters);
         }
     }
 
@@ -705,7 +720,14 @@ internal sealed class SqlScope(
             }
 
             var mark = SqlExplain.Mark();
-            relation = SqlSpatialScan.Narrow(Resolve(name), statement, bindings, mark, cancellationToken);
+            relation = Resolve(name);
+            if (relation.Rows is SqlDeferred pending)
+            {
+                // The columns of such a view exist only after its source was read.
+                return pending.Then(found => SqlVirtualColumns.Select(found, statement, queries, cancellationToken));
+            }
+
+            relation = SqlSpatialScan.Narrow(relation, statement, bindings, mark, cancellationToken);
         }
 
         return SqlVirtualColumns.Select(relation, statement, queries, cancellationToken);

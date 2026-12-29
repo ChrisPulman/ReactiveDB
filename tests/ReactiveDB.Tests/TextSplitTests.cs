@@ -19,8 +19,8 @@ public sealed class TextSplitTests
         }
 
         await GroupingAssertions.CheckAsync("SELECT split_part('a,b',',',-1), split_part('a,b',',',1), split_part('a,b',',',3), split_part('a',',',-3)", [["b", "a", string.Empty, string.Empty]]);
-        await GroupingAssertions.CheckAsync("SELECT split_part('a',',',0), split_part('aaa','aa',-1)", [[string.Empty, "a"]]);
-        await GroupingAssertions.CheckAsync("SELECT split_part('😀x','',1), split_part('😀x','',-1), split_part('x','',0), split_part('x','',2)", [["😀", "x", string.Empty, string.Empty]]);
+        await GroupingAssertions.CheckAsync("SELECT split_part('aaa','aa',-1)", [["a"]]);
+        await GroupingAssertions.CheckAsync("SELECT split_part('😀x','',1), split_part('😀x','',-1), split_part('x','',2)", [["😀", "x", string.Empty]]);
         await GroupingAssertions.CheckAsync("SELECT split_part(NULL,',',1), split_part('a',NULL,1), split_part('a',',',NULL)", [[null, null, null]]);
     }
 

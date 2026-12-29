@@ -126,6 +126,12 @@ internal sealed class SqlLayout
     /// <summary>Gets a value indicating whether the logical row includes virtual fields.</summary>
     internal bool HasGenerated => _generation.Length != 0;
 
+    /// <summary>Gets a value indicating whether a generated value of this table was found to depend on time zone rules.</summary>
+    internal bool Zoned { get; private set; }
+
+    /// <summary>Gets a value indicating whether the primary key includes a generated column.</summary>
+    internal bool HasGeneratedKey => Array.Exists(_keys, position => Columns[position].GeneratedExpression is not null);
+
     /// <summary>Gets the names accepted by ON CONFLICT.</summary>
     internal ImmutableHashSet<string> KeyColumns { get; }
 
@@ -175,10 +181,13 @@ internal sealed class SqlLayout
         }
     }
 
-    /// <summary>Preserves the identity sequence when sharing unchanged rows.</summary>
+    /// <summary>Preserves the identity sequence and the time zone dependence when sharing unchanged rows.</summary>
     /// <param name="source">Original layout.</param>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal void ContinueSequence(SqlLayout source) => Volatile.Write(ref _identity, Volatile.Read(ref source._identity));
+    internal void ContinueSequence(SqlLayout source)
+    {
+        Volatile.Write(ref _identity, Volatile.Read(ref source._identity));
+        Zoned |= source.Zoned;
+    }
 
     /// <summary>Converts an insert or replacement into an owned row.</summary>
     /// <param name="input">Named scalar values.</param>
@@ -213,6 +222,15 @@ internal sealed class SqlLayout
     /// <exception cref="InvalidOperationException">Null in a required column.</exception>
     internal SqlRecord Build(object?[] values, long? identity, long csvRecord = 0, bool recovering = false)
     {
+        Convert(values, csvRecord);
+        return Complete(values, identity, recovering);
+    }
+
+    /// <summary>Converts the ordinary cells and leaves generated cells unchanged.</summary>
+    /// <param name="values">Owned storage in column order.</param>
+    /// <param name="csvRecord">Logical CSV record number, or zero outside COPY CSV.</param>
+    internal void Convert(object?[] values, long csvRecord = 0)
+    {
         for (var index = 0; index < Columns.Length; index++)
         {
             var column = Columns[index];
@@ -224,35 +242,21 @@ internal sealed class SqlLayout
             values[index] = csvRecord == 0 ? column.ConvertValue(values[index]) : ConvertCsv(column, values[index], csvRecord);
             ValidateNull(column, values[index]);
         }
+    }
 
+    /// <summary>Computes the generated cells and the key from converted ordinary cells.</summary>
+    /// <param name="values">Owned storage in column order.</param>
+    /// <param name="identity">Recovered identity of a keyless row.</param>
+    /// <param name="recovering">Whether checks already passed when the row was written.</param>
+    /// <returns>Indexed record.</returns>
+    internal SqlRecord Complete(object?[] values, long? identity, bool recovering)
+    {
         if (HasGenerated)
         {
-            using var schema = SqlStatementLimits.EnterSchema();
-            var input = new SqlRecord(this, values);
-            foreach (var (position, evaluate) in _generation)
-            {
-                var column = Columns[position];
-                try
-                {
-                    values[position] = column.ConvertValue(evaluate(input));
-                }
-                catch (ExtensionCodecUnavailableException error) when (recovering || !column.Required)
-                {
-                    values[position] = SqlUnavailableValue.From(error);
-                }
-
-                ValidateNull(column, values[position]);
-            }
+            Generate(values, recovering);
         }
 
-        var key = _keys.Length switch
-        {
-            0 => Identity(identity),
-            1 => values[_keys[0]]!,
-            _ => Composite(values),
-        };
-
-        var record = new SqlRecord(key, values);
+        var record = new SqlRecord(_keys.Length == 0 ? Identity(identity) : Key(values), values);
         if (_checks.Length != 0)
         {
             Validate(record, recovering);
@@ -260,6 +264,29 @@ internal sealed class SqlLayout
 
         return record;
     }
+
+    /// <summary>Computes the primary key of a row when every IANA release gives the same result.</summary>
+    /// <param name="values">Converted ordinary cells, which stay unchanged.</param>
+    /// <returns>Primary key, or null when it depends on time zone rules.</returns>
+    internal object? StableKey(object?[] values)
+    {
+        var lookups = SqlZoneRules.Lookups;
+        try
+        {
+            var copy = (object?[])values.Clone();
+            Generate(copy, true);
+            return SqlZoneRules.Lookups != lookups ? null : Key(copy);
+        }
+        catch (Exception error) when (SqlZoneRules.Lookups != lookups && RecoveryContent.IsMalformed(error))
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Reads the declared primary key.</summary>
+    /// <param name="values">Complete row.</param>
+    /// <returns>Single value or composite key.</returns>
+    internal object Key(object?[] values) => _keys.Length == 1 ? values[_keys[0]]! : Composite(values);
 
     /// <summary>Reports a conversion failure without exposing the input field.</summary>
     /// <param name="column">Destination column.</param>
@@ -369,6 +396,40 @@ internal sealed class SqlLayout
         return stored;
     }
 
+    /// <summary>Evaluates the virtual fields in dependency order and records whether they used time zone rules.</summary>
+    /// <param name="values">Converted ordinary cells and destination.</param>
+    /// <param name="recovering">Whether to keep a value whose codec is unavailable.</param>
+    private void Generate(object?[] values, bool recovering)
+    {
+        using var schema = SqlStatementLimits.EnterSchema();
+        var lookups = SqlZoneRules.Lookups;
+        var input = new SqlRecord(this, values);
+        try
+        {
+            foreach (var (position, evaluate) in _generation)
+            {
+                var column = Columns[position];
+                try
+                {
+                    values[position] = column.ConvertValue(evaluate(input));
+                }
+                catch (ExtensionCodecUnavailableException error) when (recovering || !column.Required)
+                {
+                    values[position] = SqlUnavailableValue.From(error);
+                }
+
+                ValidateNull(column, values[position]);
+            }
+        }
+        finally
+        {
+            if (SqlZoneRules.Lookups != lookups)
+            {
+                Zoned = true;
+            }
+        }
+    }
+
     /// <summary>Copies only the components of a multi-column key.</summary>
     /// <param name="values">Converted values in declaration order.</param>
     /// <returns>Comparable key.</returns>
@@ -439,14 +500,15 @@ internal sealed class SqlLayout
 
     /// <summary>Evaluates the checks independently of the session time zone.</summary>
     /// <param name="record">Converted row.</param>
-    /// <param name="recovering">Whether to skip a check that needs an unavailable codec.</param>
+    /// <param name="recovering">Whether to skip a check that needs an unavailable codec, or whose result can differ with another IANA release.</param>
     /// <exception cref="InvalidOperationException">The row violates a check.</exception>
     private void Validate(SqlRecord record, bool recovering)
     {
         using var schema = SqlStatementLimits.EnterSchema();
+        var lookups = SqlZoneRules.Lookups;
         foreach (var check in _checks)
         {
-            if (Test(check) == false)
+            if (Test(check) == false && !Skips())
             {
                 throw SqlDiagnostic.Constraint("Row violates a CHECK constraint.");
             }
@@ -458,10 +520,12 @@ internal sealed class SqlLayout
             {
                 return check(record);
             }
-            catch (ExtensionCodecUnavailableException) when (recovering)
+            catch (Exception error) when (recovering && (error is ExtensionCodecUnavailableException || Skips()))
             {
                 return null;
             }
         }
+
+        bool Skips() => recovering && (Zoned || SqlZoneRules.Lookups != lookups);
     }
 }

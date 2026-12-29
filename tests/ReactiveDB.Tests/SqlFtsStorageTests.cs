@@ -37,7 +37,7 @@ public sealed class SqlFtsStorageTests
     public async Task RejectsMalformedDefinition(string definition)
     {
         using var entry = JsonDocument.Parse($"""["fixture","id INTEGER PRIMARY KEY, body VARCHAR",0,[],[{definition}]]""");
-        await Assert.That(() => SqlTableStorage.Read(entry.RootElement, CancellationToken.None)).Throws<InvalidDataException>();
+        await Assert.That(() => SqlTableStorage.Read(entry.RootElement, false, CancellationToken.None)).Throws<InvalidDataException>();
     }
 
     /// <summary>Rejects repeated full-text definitions in a single stored table.</summary>
@@ -46,6 +46,6 @@ public sealed class SqlFtsStorageTests
     public async Task RejectsDuplicateDefinitions()
     {
         using var entry = JsonDocument.Parse($"""["fixture","id INTEGER PRIMARY KEY, body VARCHAR",0,[],[{Valid},{Valid}]]""");
-        await Assert.That(() => SqlTableStorage.Read(entry.RootElement, CancellationToken.None)).Throws<InvalidDataException>();
+        await Assert.That(() => SqlTableStorage.Read(entry.RootElement, false, CancellationToken.None)).Throws<InvalidDataException>();
     }
 }

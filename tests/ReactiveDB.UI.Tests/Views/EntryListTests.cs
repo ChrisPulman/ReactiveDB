@@ -53,7 +53,7 @@ public sealed class EntryListTests
         entries.Fill(Numbers(0, "old"));
         list.SelectedIndex = Chosen;
         list.UpdateLayout();
-        _ = list.ContainerFromIndex(Chosen)!.Focus();
+        Interface.Focus(list.ContainerFromIndex(Chosen)!);
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         var place = Place(list, Chosen);
         await Assert.That(choices).IsEqualTo(1);
@@ -136,7 +136,7 @@ public sealed class EntryListTests
         entries.Fill(Of(Names));
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
         var same = list.ContainerFromIndex(0);
-        _ = Interface.Find<Button>(list.ContainerFromIndex(1)!, static button => Interface.NameOf(button) == "Stop").Focus();
+        Interface.Focus(Interface.Find<Button>(list.ContainerFromIndex(1)!, static button => Interface.NameOf(button) == "Stop"));
         entries.Fill([new("a", string.Empty), new("0", string.Empty), new("b", "changed"), new("c", string.Empty)]);
         await Assert.That(list.ContainerFromIndex(0)).IsSameReferenceAs(same);
         var button = (Button)Interface.Focused(view)!;
@@ -161,7 +161,7 @@ public sealed class EntryListTests
         _ = view.Shell.Pages.Open("page", () => new FakePage("page") { Content = new StackPanel { Children = { box } } });
         entries.Fill(Of(Names));
         entries.Select(0);
-        _ = box.Focus();
+        Interface.Focus(box);
         Interface.Press(view, PhysicalKey.F4);
         Interface.Press(view, PhysicalKey.ArrowDown);
         entries.Fill(isOffered ? Of("0", "a", "c") : Of("0", "a", "b"));
@@ -194,7 +194,7 @@ public sealed class EntryListTests
         entries.Fill(Of(Names));
         list.SelectedIndex = Names.Length - 1;
         list.UpdateLayout();
-        _ = list.ContainerFromIndex(Names.Length - 1)!.Focus();
+        Interface.Focus(list.ContainerFromIndex(Names.Length - 1)!);
         var answer = view.Shell.Dialogs.ConfirmAsync("Delete it?", "It is gone afterwards.", "Delete");
         entries.Fill(Of(after.Split(',')));
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
@@ -274,7 +274,7 @@ public sealed class EntryListTests
 
         // The user can leave the empty list.
         entries.Fill([]);
-        _ = other.Focus();
+        Interface.Focus(other);
         entries.Fill(Of(Names));
         await Assert.That(Interface.Focused(view)).IsSameReferenceAs(other);
         await Assert.That(list.Focusable).IsFalse();
@@ -321,7 +321,7 @@ public sealed class EntryListTests
         _ = view.Shell.Pages.Open("page", () => new FakePage("page") { Content = list });
         entries.Fill(Of(Names));
         list.UpdateLayout();
-        _ = list.ContainerFromIndex(0)!.Focus();
+        Interface.Focus(list.ContainerFromIndex(0)!);
         Interface.Press(view, PhysicalKey.ArrowDown);
         await Assert.That(choices).IsEqualTo(1);
         await Assert.That(entries.Chosen).IsEqualTo(fills ? new("b", "1") : new("d", string.Empty));
@@ -396,7 +396,7 @@ public sealed class EntryListTests
         var entries = EntryList<Entry>.Create(box, static entry => entry.Name, static () => { });
         _ = view.Shell.Pages.Open("page", () => new FakePage("page") { Content = new StackPanel { Children = { box } } });
         entries.Fill(Of(Names));
-        _ = box.Focus();
+        Interface.Focus(box);
         Interface.Press(view, PhysicalKey.F4);
         entries.Fill(Of("a", "b", "c"), true);
         await Assert.That(entries.Entries.Count).IsEqualTo(Names.Length - 1);

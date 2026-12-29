@@ -44,7 +44,7 @@ internal static class SqlTextSimilarity
             var cutoff = args.Count == maximum ? args[pair](row) : 0D;
             return a is null || b is null || cutoff is null
                 ? null
-                : Score(SqlMath.Text(a)!, SqlMath.Text(b)!, name, Convert.ToDouble(cutoff, System.Globalization.CultureInfo.InvariantCulture));
+                : Score(SqlMath.Text(a)!, SqlMath.Text(b)!, name, SqlWideMath.ToDouble(cutoff));
         };
     }
 

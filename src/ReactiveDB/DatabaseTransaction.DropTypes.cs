@@ -201,7 +201,7 @@ public sealed partial class DatabaseTransaction
             return;
         }
 
-        foreach (var schema in Basis.SearchPath)
+        foreach (var schema in SearchPath)
         {
             var key = SqlSchemaNames.Key(schema, name);
             if (!_definitions.Types.ContainsKey(key))

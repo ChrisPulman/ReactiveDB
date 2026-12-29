@@ -9,10 +9,10 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks checkpoint timezone release compatibility before recovery mutates files.</summary>
 public sealed class ZoneMetadataCheckpointTests
 {
-    /// <summary>Gets a checksum-valid checkpoint with an unsupported timezone release after its commit identity.</summary>
+    /// <summary>Gets a checksum-valid checkpoint with another timezone release after its commit identity.</summary>
     private static ReadOnlySpan<byte> MismatchedCheckpoint => "[\"ReactiveDB/Checkpoint4\",1,\"00000000-0000-0000-0000-000000000001\",\"2025a\"]"u8;
 
-    /// <summary>Rejects mismatched timezone metadata despite a valid envelope checksum without changing recovery files.</summary>
+    /// <summary>Opens a checkpoint of another timezone release without changing recovery files.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     public async Task MismatchedZoneReleaseLeavesFilesUnchanged()
@@ -37,10 +37,11 @@ public sealed class ZoneMetadataCheckpointTests
             saved.Add(file, await File.ReadAllBytesAsync(file));
         }
 
-        await Assert.That(async () =>
+        await using (var opened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
         {
-            await using var rejected = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
-        }).Throws<InvalidDataException>();
+            await Assert.That(opened.Current.Version).IsEqualTo(1);
+        }
+
         await Assert.That(Directory.GetFiles(root.Path, "*", SearchOption.AllDirectories)).IsEquivalentTo(files);
         foreach (var file in files)
         {

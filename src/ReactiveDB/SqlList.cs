@@ -149,7 +149,12 @@ internal static class SqlList
     private static Func<T, object?> BindPack<T>(List<Func<T, object?>> args)
     {
         var declaration = CollectionType(args, false);
-        return declaration is not null && args.TrueForAll(static read => read.Target is SqlLiteralReader<T>)
+        if (declaration is null)
+        {
+            return SqlProjectionReader<T>.Bind(row => Pack(args, row), SqlStaticType.List(args));
+        }
+
+        return args.TrueForAll(static read => read.Target is SqlLiteralReader<T>)
             ? new SqlDeclaredReader<T>(row => Pack(args, row), declaration) { Constant = Pack(args, default!) }.Read
             : SqlDeclaredReader<T>.Bind(row => Pack(args, row), declaration);
     }
@@ -295,7 +300,10 @@ internal static class SqlList
     private static Func<T, object?> BindPop<T>(Func<T, object?> read, bool front)
     {
         var declaration = SqlCollectionDeclaration.List(read);
-        return SqlDeclaredReader<T>.Bind(row => read(row) is { } value ? Pop(List(value), front) : null, declaration);
+        Func<T, object?> pop = row => read(row) is { } value ? Pop(List(value), front) : null;
+        return declaration is null
+            ? SqlStaticType.Attach(pop, SqlStaticType.Of(read) is { } type && SqlStaticType.Element(type) is { } element ? $"{element}[]" : SqlStaticType.Of(read))
+            : SqlDeclaredReader<T>.Bind(pop, declaration);
     }
 
     /// <summary>Records a common declaration that preserves every declared element domain.</summary>

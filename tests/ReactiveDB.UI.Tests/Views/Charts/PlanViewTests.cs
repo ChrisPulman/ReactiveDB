@@ -35,7 +35,7 @@ public sealed class PlanViewTests
         Interface.Click(view, "Create index…");
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         await Assert.That(string.Join('\n', LayoutCheck.Problems(view))).IsEmpty();
-        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.SubmitAsync(view.Shell.Dialogs);
         await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen && plan is { IsBusy: false, Plan.Findings.Count: 0 });
         await Assert.That(plan.Plan.Nodes[0].Step).IsEqualTo(PlanStep.Index);
         await Assert.That(FocusFinder.IsWithin(plan)).IsTrue();

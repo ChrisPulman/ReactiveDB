@@ -112,7 +112,7 @@ public sealed class FormDialogTests
         Interface.Press(view, PhysicalKey.ArrowDown);
         Interface.Press(view, PhysicalKey.Tab);
         Interface.Press(view, PhysicalKey.Space);
-        Interface.Click(view.Shell.Dialogs, Create);
+        await Interface.SubmitAsync(view.Shell.Dialogs, Create);
         var values = await shown;
         await Assert.That(values!.Text(Name)).IsEqualTo("by_city");
         await Assert.That(values.Whole(Count)).IsEqualTo(Entered);
@@ -181,8 +181,7 @@ public sealed class FormDialogTests
         var spec = new FormSpec("Key", Create, [FormField.Columns(Columns, ColumnsTitle, FormChoice.From(names))]);
         var shown = FormDialog.ShowAsync(view.Shell, spec);
         var search = Interface.Find<TextBox>(view, static box => NameOf(box) == "Find a column");
-        _ = search.Focus();
-        Interface.Type(view, "T 4");
+        Interface.Enter(search, "T 4");
         await Interface.UntilAsync(() => Listed() == Matching);
         Interface.Press(view, PhysicalKey.ArrowDown);
         Interface.Press(view, PhysicalKey.Space);
@@ -229,14 +228,14 @@ public sealed class FormDialogTests
         FormField[] fields = [FormField.Text(Name, "Name"), FormField.Choice(Kind, "Kind", new FormChoice(Ordered, nameof(IComparable)), new FormChoice(Hashed, nameof(GetHashCode)))];
         var shown = FormDialog.ShowAsync(view.Shell, new("Another index", Create, fields));
         var list = Interface.Find<ComboBox>(view.Shell.Dialogs);
-        _ = list.Focus();
+        Interface.Focus(list);
         list.IsDropDownOpen = true;
         await Interface.UntilAsync(() => Interface.Focused(view) is ComboBoxItem);
         Interface.Press(view, PhysicalKey.ArrowDown);
         Interface.Press(view, PhysicalKey.Enter);
         await Assert.That(list.IsDropDownOpen).IsFalse();
         await Assert.That(shown.IsCompleted).IsFalse();
-        Interface.Click(view.Shell.Dialogs, Create);
+        await Interface.SubmitAsync(view.Shell.Dialogs, Create);
         var values = await shown;
         await Assert.That(values!.Choice<string>(Kind)).IsEqualTo(nameof(GetHashCode));
     });
@@ -287,7 +286,7 @@ public sealed class FormDialogTests
         Interface.Find<TextBox>(form).Text = "people";
         await Interface.UntilAsync(() => form.Values.Text(Kind) == "people_id");
         await Assert.That(string.Join(',', read)).IsEqualTo("orders,items,people");
-        Interface.Click(view.Shell.Dialogs, Create);
+        await Interface.SubmitAsync(view.Shell.Dialogs, Create);
         _ = await shown;
 
         async Task<IReadOnlyList<FormChoice>> LoadAsync(FormValues values, CancellationToken token)

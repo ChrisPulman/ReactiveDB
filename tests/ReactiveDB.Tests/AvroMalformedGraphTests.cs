@@ -25,6 +25,8 @@ public sealed class AvroMalformedGraphTests
     [Arguments("""{"type":"record","name":"nested","fields":[{"name":"1bad","type":"int"}]}""")]
     [Arguments("""{"type":"record","name":"nested","fields":[{"name":"bad-name","type":"int"}]}""")]
     [Arguments("""{"type":"record","name":"nested","fields":[{"name":"bad.name","type":"int"}]}""")]
+    [Arguments("""{"type":"record","name":"nested","fields":[{"name":"\ud800","type":"int"}]}""")]
+    [Arguments("""{"type":"\udc00"}""")]
     [Arguments("""{"type":"map"}""")]
     [Arguments("""{"type":"array"}""")]
     [Arguments("""{"type":"map","values":null}""")]

@@ -19,8 +19,17 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     /// <summary>Existence predicate.</summary>
     private const string Exists = "EXISTS";
 
+    /// <summary>Group predicate capture.</summary>
+    private const string HavingGroup = "having";
+
+    /// <summary>Predicate capture.</summary>
+    private const string FilterGroup = "filter";
+
     /// <summary>Array constructor.</summary>
     private const string ArrayMode = "ARRAY";
+
+    /// <summary>Token distance from an aggregate close to the FILTER opening parenthesis.</summary>
+    private const int FilterOpenOffset = 2;
 
     /// <summary>Skips quoted text and set operands while locating query expressions.</summary>
     private static readonly Regex Expressions = new(
@@ -36,6 +45,12 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
 
     /// <summary>Dependent sources by generated relation name.</summary>
     private Dictionary<string, SqlLateral>? _lateral;
+
+    /// <summary>Statement supplying completed grouping keys to dependent operands.</summary>
+    private Match? _groupStatement;
+
+    /// <summary>Gets a value indicating whether this block has subquery expressions.</summary>
+    internal bool HasOperands => _slots.Count != 0;
 
     /// <summary>Gets the shared temporal values.</summary>
     internal SqlClock? Clock { get; } = time;
@@ -73,6 +88,94 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
 
         return null;
     }
+
+    /// <summary>Separates completed-group operands from predicates and aggregate arguments.</summary>
+    /// <param name="statement">Current query block.</param>
+    internal void PrepareGroups(Match statement)
+    {
+        var selected = statement.Groups["select"].Value;
+        if (!IsGrouped(statement, selected))
+        {
+            return;
+        }
+
+        _groupStatement = statement;
+        foreach (var slot in _slots)
+        {
+            slot.Grouped = slot.Correlation is not null && !slot.InJoin
+                && !statement.Groups[FilterGroup].Value.Contains(slot.Name, StringComparison.Ordinal)
+                && !statement.Groups["group"].Value.Contains(slot.Name, StringComparison.Ordinal)
+                && !InReduction(string.Concat(selected, ", ", statement.Groups[HavingGroup].Value, ", ", statement.Groups["order"].Value), slot.Name)
+                && statement.ValueSpan.Contains(slot.Name, StringComparison.Ordinal);
+            slot.GroupFilter = UsedInHaving(statement, slot.Name);
+        }
+    }
+
+    /// <summary>Binds outer references against validated completed group expressions.</summary>
+    /// <param name="columns">Completed grouping keys and projected aggregate aliases.</param>
+    /// <returns>Asynchronous group preparation, when any operand depends on the group.</returns>
+    internal Func<object?[], bool, CancellationToken, ValueTask>? BindGroups(Dictionary<string, Func<object?[], object?>> columns)
+    {
+        var slots = _slots.FindAll(static slot => slot.Grouped);
+        if (slots.Count == 0)
+        {
+            return null;
+        }
+
+        var statement = _groupStatement!;
+        var local = new Dictionary<string, Func<object?[], object?>>(columns, StringComparer.OrdinalIgnoreCase);
+        var source = SqlProjection.Source(statement, false);
+        foreach (var column in columns)
+        {
+            _ = local.TryAdd($"{source}.{column.Key}", column.Value);
+        }
+
+        var assignments = new List<Action<object?[]>>();
+        foreach (var slot in slots)
+        {
+            slot.Correlation!.Bind(statement, local, assignments, parameters);
+        }
+
+        return PrepareAsync;
+
+        async ValueTask PrepareAsync(object?[] row, bool filter, CancellationToken token)
+        {
+            if (filter)
+            {
+                foreach (var assignment in assignments)
+                {
+                    assignment(row);
+                }
+            }
+
+            foreach (var slot in slots)
+            {
+                if (slot.GroupFilter == filter)
+                {
+                    slot.Value = await slot.ReadAsync(token).ConfigureAwait(false);
+                }
+            }
+        }
+    }
+
+    /// <summary>Retains dependent values with their completed group through window buffering.</summary>
+    /// <param name="outputs">First-stage aggregate projections.</param>
+    internal void AddGroupOutputs(List<string> outputs)
+    {
+        foreach (var slot in _slots)
+        {
+            if (slot.Grouped && slot.Name[0] == '$')
+            {
+                outputs.Add($"{slot.Name} AS {SqlIdentifier.Quote(slot.Name)}");
+            }
+        }
+    }
+
+    /// <summary>Checks whether an expression needs completed-group dependent values.</summary>
+    /// <param name="text">Scalar expression.</param>
+    /// <returns>Whether a grouped operand occurs in the expression.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool ContainsGroupOperand(string text) => _slots.Exists(slot => slot.Grouped && text.Contains(slot.Name, StringComparison.Ordinal));
 
     /// <summary>Looks up a captured application table registration.</summary>
     /// <param name="name">Registered function name.</param>
@@ -112,7 +215,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
             slot.Correlation.Bind(statement, schema.Scope, inputs.Assignments, parameters);
             inputs.Slots.Add(slot);
             slot.InJoin = true;
-            schema.Scope.Add(slot.Name, SqlDeclaredReader<Pair>.Bind(_ => slot.Value, slot.Declaration));
+            schema.Scope.Add(slot.Name, slot.Declare<Pair>(_ => slot.Value));
         }
 
         return (left is null ? null : left.PrepareAsync, pairs is null ? null : pairs.PrepareAsync);
@@ -125,7 +228,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     {
         foreach (var slot in _slots)
         {
-            if (slot.Correlation is not null && !slot.InJoin && statement.ValueSpan.Contains(slot.Name, StringComparison.Ordinal))
+            if (slot.Correlation is not null && !slot.InJoin && !slot.Grouped && statement.ValueSpan.Contains(slot.Name, StringComparison.Ordinal))
             {
                 return true;
             }
@@ -216,9 +319,13 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         bindings?.Map(columns);
         foreach (var slot in _slots)
         {
-            if (slot.Correlation is null)
+            if (slot.Grouped)
             {
-                columns[slot.Name] = SqlDeclaredReader<T>.Bind(_ => slot.Value, slot.Declaration);
+                _ = columns.TryAdd(slot.Name, SqlDeclaredReader<T>.Bind(_ => slot.Value, slot.Declaration));
+            }
+            else if (slot.Correlation is null)
+            {
+                columns[slot.Name] = slot.Declare<T>(_ => slot.Value);
             }
         }
     }
@@ -239,31 +346,21 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         CancellationToken token)
     {
         var assignments = new List<Action<T>>();
-        var filter = statement.Groups["filter"].Value;
-        if (parameters is not null)
-        {
-            var local = new Dictionary<string, Func<T, object?>>(columns, StringComparer.OrdinalIgnoreCase);
-            if (!statement.Groups["right"].Success)
-            {
-                SqlProjection.Qualify(statement, columns, local);
-            }
-
-            parameters.Discover(statement, local);
-            source = parameters.Optimize(source, filter, local, statement);
-        }
+        var filter = statement.Groups[FilterGroup].Value;
+        source = OptimizeApplied(source, statement, columns);
 
         var tests = new List<(Slot Slot, int Index)>();
         var projections = new List<(Slot Slot, int Index)>();
         foreach (var slot in _slots)
         {
-            if (slot.Correlation is null || slot.InJoin || !statement.ValueSpan.Contains(slot.Name, StringComparison.Ordinal))
+            if (slot.Correlation is null || slot.InJoin || slot.Grouped || !statement.ValueSpan.Contains(slot.Name, StringComparison.Ordinal))
             {
                 continue;
             }
 
             slot.Correlation.Bind(statement, columns, assignments, parameters);
             var index = bindings.Bindings.Count;
-            bindings.Bindings.Add(slot.Name, SqlDeclaredReader<SqlApplied<T>>.Bind(row => row[index], slot.Declaration));
+            bindings.Bindings.Add(slot.Name, slot.Declare<SqlApplied<T>>(row => row[index]));
             var phase = filter.Contains(slot.Name, StringComparison.Ordinal) ? tests : projections;
             phase.Add((slot, index));
         }
@@ -283,7 +380,8 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
                 var applied = new SqlApplied<T>(row, bindings.Bindings.Count);
                 foreach (var (slot, index) in tests)
                 {
-                    applied[index] = await slot.ReadAsync(cancellationToken).ConfigureAwait(false);
+                    slot.Value = await slot.ReadAsync(cancellationToken).ConfigureAwait(false);
+                    applied[index] = slot.Value;
                 }
 
                 if (bindings.Filter is { } predicate && predicate(applied) != true)
@@ -293,7 +391,8 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
 
                 foreach (var (slot, index) in projections)
                 {
-                    applied[index] = await slot.ReadAsync(cancellationToken).ConfigureAwait(false);
+                    slot.Value = await slot.ReadAsync(cancellationToken).ConfigureAwait(false);
+                    applied[index] = slot.Value;
                 }
 
                 yield return applied;
@@ -328,7 +427,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
             text = Add(text, expression, close, result, correlation);
             var slot = _slots[^1];
             slot.Correlation?.Bind(command, bindings, assignments);
-            bindings.Add(slot.Name, SqlDeclaredReader<T>.Bind(_ => slot.Value, slot.Declaration));
+            bindings.Add(slot.Name, slot.Declare<T>(_ => slot.Value));
         }
 
         var end = _slots.Count;
@@ -390,6 +489,77 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         return outer with { Names = names, Rows = SqlSet.Remap(rows, names, outer.Names, token) };
     }
 
+    /// <summary>Recognizes a hidden operand consumed by a source-row reduction.</summary>
+    /// <param name="text">Selected expressions.</param>
+    /// <param name="name">Hidden operand name.</param>
+    /// <returns>Whether a reduction encloses the operand.</returns>
+    private static bool InReduction(string text, string name)
+    {
+        var tokens = SqlTokens.Tokenize(text);
+        for (var index = 1; index < tokens.Count; index++)
+        {
+            if (tokens[index].Kind != SqlTokenKind.Open)
+            {
+                continue;
+            }
+
+            var close = SqlTokens.Matching(tokens, index);
+            var start = tokens[index - 1].Start;
+            var end = tokens[close].Start + tokens[close].Length;
+            if (!SqlGrammar.AggregateCall.IsMatch(text[start..end]))
+            {
+                continue;
+            }
+
+            if (SqlTokens.Upper(text, tokens[close + 1]) == "FILTER")
+            {
+                close = SqlTokens.Matching(tokens, close + FilterOpenOffset);
+                end = tokens[close].Start + tokens[close].Length;
+            }
+
+            if (SqlTokens.Upper(text, tokens[close + 1]) != "OVER"
+                && text.AsSpan(tokens[index].Start, end - tokens[index].Start).Contains(name, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Recognizes aggregate query blocks without treating window reductions as grouping.</summary>
+    /// <param name="statement">Query block.</param>
+    /// <param name="selected">Selection expressions.</param>
+    /// <returns>Whether operands may depend on completed groups.</returns>
+    private static bool IsGrouped(Match statement, string selected) =>
+        statement.Groups["group"].Success || statement.Groups[HavingGroup].Success
+            || SqlWindowExpressions.HasReduction(string.Concat(selected, ", ", statement.Groups["qualify"].Value, ", ", statement.Groups["order"].Value));
+
+    /// <summary>Recognizes dependent HAVING operands, including a selected operand's alias.</summary>
+    /// <param name="statement">Grouped query.</param>
+    /// <param name="name">Dependent operand marker.</param>
+    /// <returns>Whether the operand must run before HAVING.</returns>
+    private static bool UsedInHaving(Match statement, string name)
+    {
+        var having = statement.Groups[HavingGroup].Value;
+        if (having.Contains(name, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        foreach (var selected in SqlGrammar.Split(statement.Groups["select"].Value))
+        {
+            var alias = SqlGrammar.ColumnAlias.Match(selected);
+            if (alias.Success && alias.Groups["input"].Value.Contains(name, StringComparison.Ordinal)
+                && having.Contains(alias.Groups["output"].Value, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Determines whether comparisons need the full membership index.</summary>
     /// <param name="mode">Quantifier.</param>
     /// <param name="op">Comparison.</param>
@@ -397,23 +567,56 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     private static bool NeedsIndex(string mode, string op) =>
         mode == "IN" || (mode == "ALL" ? op is "<>" or "!=" : op == "=");
 
+    /// <summary>Maps enclosing references before preparing the dependent row scan.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="source">Original rows.</param>
+    /// <param name="statement">Current query.</param>
+    /// <param name="columns">Input bindings.</param>
+    /// <returns>Input rows with any available correlation lookup.</returns>
+    private IAsyncEnumerable<T> OptimizeApplied<T>(IAsyncEnumerable<T> source, Match statement, IReadOnlyDictionary<string, Func<T, object?>> columns)
+    {
+        if (parameters is null)
+        {
+            return source;
+        }
+
+        var local = new Dictionary<string, Func<T, object?>>(columns, StringComparer.OrdinalIgnoreCase);
+        if (!statement.Groups["right"].Success)
+        {
+            SqlProjection.Qualify(statement, columns, local);
+        }
+
+        parameters.Discover(statement, local);
+        return parameters.Optimize(source, statement.Groups[FilterGroup].Value, local, statement);
+    }
+
     /// <summary>Resolves operands before scanning the parent.</summary>
     /// <param name="rows">Parent query.</param>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Projected results.</returns>
     private async IAsyncEnumerable<Row> Execute(IAsyncEnumerable<Row> rows, [EnumeratorCancellation] CancellationToken token)
     {
-        foreach (var slot in _slots)
+        try
         {
-            if (slot.Correlation is null)
+            foreach (var slot in _slots)
             {
-                slot.Value = await slot.ReadAsync(token).ConfigureAwait(false);
+                if (slot.Correlation is null)
+                {
+                    slot.Value = await slot.ReadAsync(token).ConfigureAwait(false);
+                }
+            }
+
+            await foreach (var row in rows.WithCancellation(token).ConfigureAwait(false))
+            {
+                yield return row;
             }
         }
-
-        await foreach (var row in rows.WithCancellation(token).ConfigureAwait(false))
+        finally
         {
-            yield return row;
+            foreach (var slot in _slots)
+            {
+                slot.Value = null;
+            }
         }
     }
 
@@ -458,6 +661,12 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         /// <summary>Gets or sets a value indicating whether this operand belongs to a join predicate.</summary>
         internal bool InJoin { get; set; }
 
+        /// <summary>Gets or sets whether this operand runs after aggregation.</summary>
+        internal bool Grouped { get; set; }
+
+        /// <summary>Gets or sets whether the operand is required before HAVING.</summary>
+        internal bool GroupFilter { get; set; }
+
         /// <summary>Gets the hidden operand.</summary>
         internal string Name => name;
 
@@ -465,13 +674,37 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         internal string? Declaration => mode == ArrayMode && SqlTableSource.OutputTypes(1, input.Origin)[0] is { } type ? $"{type}[]" : null;
 
         /// <summary>Gets or sets the result.</summary>
-        internal object? Value { get; set; }
+        internal object? Value
+        {
+            get;
+            set
+            {
+                (field as SqlMembership)?.Dispose();
+                field = value;
+            }
+        }
+
+        /// <summary>Gets the type of a single value or an existence test.</summary>
+        private string? StaticType => mode switch
+        {
+            Exists => "BOOLEAN",
+            "" => SqlTableSource.OutputTypes(1, input.Origin)[0],
+            _ => null,
+        };
+
+        /// <summary>Attaches the operand type to its reader.</summary>
+        /// <typeparam name="T">Input row type.</typeparam>
+        /// <param name="read">Operand reader.</param>
+        /// <returns>Typed reader.</returns>
+        internal Func<T, object?> Declare<T>(Func<T, object?> read) =>
+            Declaration is { } type ? SqlDeclaredReader<T>.Bind(read, type) : SqlProjectionReader<T>.Bind(read, StaticType);
 
         /// <summary>Reads only the rows needed by the comparison.</summary>
         /// <param name="token">Query cancellation.</param>
         /// <returns>Scalar, truth value or collection.</returns>
         internal async ValueTask<object?> ReadAsync(CancellationToken token)
         {
+            Value = null;
             if (mode == Exists)
             {
                 return SqlComparison.Box(await input.Rows.AnyAsync(token).ConfigureAwait(false));
@@ -491,11 +724,15 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
                 return row?[key];
             }
 
-            var set = new SqlMembership(indexed, input.Origin?.Collations?[0] is { IsLocale: true } policy ? policy : null);
-            await using var cursor = input.Rows.GetAsyncEnumerator(token);
-            while (await cursor.MoveNextAsync().ConfigureAwait(false))
+            var set = new SqlMembership(indexed, input.Origin!.Collations?[0] is { IsLocale: true } policy ? policy : null);
+            try
             {
-                set.Add(cursor.Current[key]);
+                await set.ReadAsync(input.Rows, key, token).ConfigureAwait(false);
+            }
+            catch
+            {
+                set.Dispose();
+                throw;
             }
 
             return set;

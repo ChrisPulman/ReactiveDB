@@ -62,10 +62,13 @@ public sealed partial class Database : ISqlReturningExecutor
     /// <summary>Gets or sets the host registration for SQL remote object reads and publication.</summary>
     public ISqlRemoteFileAccess? RemoteFiles { get; set; }
 
+    /// <summary>Gets the current file grant for connection statements.</summary>
+    internal SqlFileAccess? Files => Volatile.Read(ref _files);
+
     /// <summary>Opens a SQL-only session after the host authenticates a principal.</summary>
     /// <param name="principal">Authenticated identity corresponding to a catalog role or the local owner.</param>
     /// <returns>Session restricted to the principal's effective privileges.</returns>
-    public DatabaseSqlSession OpenSqlSession(string principal) => new(principal, () => Current, WriteAsync);
+    public DatabaseSqlSession OpenSqlSession(string principal) => new(principal, new PooledCatalog(new PooledSession(this, principal)));
 
     /// <inheritdoc/>
     public async ValueTask<IReadOnlyList<IReadOnlyDictionary<string, object?>>> ExecuteReturningAsync(string sql, CancellationToken cancellationToken)
@@ -127,7 +130,7 @@ public sealed partial class Database : ISqlReturningExecutor
 
             var command = new SqlCommand(sql);
             _ = await WriteAsync(command.StageAsync, cancellationToken).ConfigureAwait(false);
-            return command.Affected;
+            return await command.Affected.ConfigureAwait(false);
         }
         catch (Exception error)
         {

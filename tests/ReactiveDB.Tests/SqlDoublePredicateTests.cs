@@ -52,7 +52,7 @@ public sealed class SqlDoublePredicateTests
         await Assert.That(() => new SqlDoublePredicateFilter(0).Filter(batch, VectorComparison.Equal, VectorExecution.Vector, selected, source.Token)).Throws<OperationCanceledException>();
     }
 
-    /// <summary>Clustered boundaries preserve interior NaNs and decimal ties.</summary>
+    /// <summary>Clustered boundaries preserve interior NaNs and the value next to the operand.</summary>
     /// <param name="last">Value at the end of the batch.</param>
     /// <returns>Test completion.</returns>
     [Test]
@@ -65,16 +65,10 @@ public sealed class SqlDoublePredicateTests
         var filter = new SqlDoublePredicateFilter(1D);
         var output = new int[values.Length];
         var count = filter.Filter(batch, VectorComparison.Greater, VectorExecution.Vector, output, CancellationToken.None);
-
-        // The runtime's decimal conversion determines whether the adjacent value is a tie.
         const int adjacentIndex = 2;
-        var includesAdjacent = (decimal)values[adjacentIndex] > decimal.One;
-        await Assert.That(count).IsEqualTo(includesAdjacent ? adjacentIndex : 1);
+        await Assert.That(count).IsEqualTo(adjacentIndex);
         await Assert.That(output[0]).IsEqualTo(1);
-        if (includesAdjacent)
-        {
-            await Assert.That(output[1]).IsEqualTo(adjacentIndex);
-        }
+        await Assert.That(output[1]).IsEqualTo(adjacentIndex);
     }
 
     /// <summary>All comparison operators match both reference engines across batches.</summary>

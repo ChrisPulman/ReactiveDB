@@ -2,13 +2,15 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using ReactiveDB.UI.State;
 
 namespace ReactiveDB.UI.Data.Transfer;
 
 /// <summary>Reads the file that describes a folder with an exported database. The folder can come from somebody else, so nothing in the file is trusted.</summary>
-internal static class FolderManifest
+internal static partial class FolderManifest
 {
     /// <summary>File in the folder.</summary>
     internal const string FileName = "manifest.json";
@@ -19,8 +21,8 @@ internal static class FolderManifest
     /// <summary>Oldest supported export manifest.</summary>
     private const int FirstVersion = 1;
 
-    /// <summary>Manifest version that supports schemas and quoted names.</summary>
-    private const int LatestVersion = 3;
+    /// <summary>Newest manifest version, which can hold macros, full-text indexes and tables that refer to each other.</summary>
+    private const int LatestVersion = 5;
 
     /// <summary>Largest file that the database accepts.</summary>
     private const long MaximumLength = 16 * 1024 * 1024;
@@ -28,8 +30,8 @@ internal static class FolderManifest
     /// <summary>Character that separates the schema from the name of a table in the files.</summary>
     private const char SchemaSeparator = '\u2040';
 
-    /// <summary>Character for the names of tables that is no letter and no digit.</summary>
-    private const char Underscore = '_';
+    /// <summary>Start of a stored name that needs quotes in a statement.</summary>
+    private const string QuotedPrefix = "_\u02BA";
 
     /// <summary>Formats of the rows.</summary>
     private static readonly string[] Formats = [DatabaseFolder.Json, DatabaseFolder.Csv, DatabaseFolder.Parquet];
@@ -80,24 +82,17 @@ internal static class FolderManifest
         }
 
         List<string> tables = [];
-        List<string> schemas = [];
         var bytes = 0L;
         foreach (var entry in entries.EnumerateArray())
         {
-            var (name, file) = Table(entry, format);
-            var separator = name.IndexOf(SchemaSeparator, StringComparison.Ordinal);
-            if (separator > 0 && !schemas.Contains(name[..separator]))
-            {
-                schemas.Add(name[..separator]);
-            }
-
-            tables.Add(name.Replace(SchemaSeparator, '.'));
+            var (name, file) = Table(entry, format, tables.Count + 1);
+            tables.Add(Displayed(name));
             var info = new FileInfo(Path.Combine(path, file));
             CheckLink(info);
             bytes += info.Exists ? info.Length : throw new InputException($"The file {file} is missing in this folder.");
         }
 
-        return new(format, tables, schemas, bytes);
+        return new(format, tables, bytes);
     }
 
     /// <summary>Reads the format of the rows, and checks that this application can read the folder.</summary>
@@ -119,24 +114,27 @@ internal static class FolderManifest
         return Text(root, "data") is { } format && Array.IndexOf(Formats, format) >= 0 ? format : throw Unknown();
     }
 
-    /// <summary>Reads one table. Its file must have the name of the table, so that it cannot lie outside the folder.</summary>
+    /// <summary>Reads one table. Its file must have the name or the number of the table, so that it cannot lie outside the folder.</summary>
     /// <param name="entry">Description of the table.</param>
     /// <param name="format">Format of the rows.</param>
+    /// <param name="number">Number of the table. A name that files cannot have is replaced by it.</param>
     /// <returns>Name of the table and its file.</returns>
     /// <exception cref="InputException">A name is missing or not allowed.</exception>
-    private static (string Name, string File) Table(in JsonElement entry, string format)
+    private static (string Name, string File) Table(in JsonElement entry, string format, int number)
     {
         if (Text(entry, "name") is not { } name || Text(entry, "file") is not { } file)
         {
             throw Unknown();
         }
 
-        if (!IsName(name))
+        if (!NameSyntax().IsMatch(name))
         {
             throw Refused("table", name, "Names of tables have only letters, digits and underscores");
         }
 
-        return file == $"{name}.{format}" ? (name, file) : throw Refused("file", file, $"The rows of {name.Replace(SchemaSeparator, '.')} must be in the file {name}.{format} of this folder");
+        return file == $"{name}.{format}" || file == string.Create(CultureInfo.InvariantCulture, $"table-{number}.{format}")
+            ? (name, file)
+            : throw Refused("file", file, $"The rows of {Displayed(name)} must be in the file {name}.{format} of this folder");
     }
 
     /// <summary>Reads a text.</summary>
@@ -146,21 +144,30 @@ internal static class FolderManifest
     private static string? Text(in JsonElement parent, string name) =>
         parent.ValueKind is JsonValueKind.Object && parent.TryGetProperty(name, out var value) && value.ValueKind is JsonValueKind.String ? value.GetString() : null;
 
-    /// <summary>Checks the name of a table.</summary>
-    /// <param name="name">Name.</param>
-    /// <returns>Whether an export writes such a name.</returns>
-    private static bool IsName(string name)
-    {
-        foreach (var character in name)
-        {
-            if (!char.IsLetterOrDigit(character) && character is not (Underscore or SchemaSeparator))
-            {
-                return false;
-            }
-        }
+    /// <summary>Matches the names that an export writes.</summary>
+    /// <returns>The expression.</returns>
+    [GeneratedRegex(@"\A\w+\z", RegexOptions.CultureInvariant)]
+    private static partial Regex NameSyntax();
 
-        return name.Length != 0;
-    }
+    /// <summary>Matches a character that a stored name replaces by its number.</summary>
+    /// <returns>The expression.</returns>
+    [GeneratedRegex("\u02BA(?<code>[0-9A-Fa-f]{4})", RegexOptions.CultureInvariant)]
+    private static partial Regex ReplacedCharacter();
+
+    /// <summary>Writes a stored name as the user knows it.</summary>
+    /// <param name="name">Name in the description.</param>
+    /// <returns>Schema and table with a period between them.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static string Displayed(string name) => string.Join('.', Array.ConvertAll(name.Split(SchemaSeparator), Decode));
+
+    /// <summary>Reads the name that a table or schema had in quotes.</summary>
+    /// <param name="part">Stored name of a table or schema.</param>
+    /// <returns>Exact name.</returns>
+    private static string Decode(string part) => part.StartsWith(QuotedPrefix, StringComparison.Ordinal)
+        ? ReplacedCharacter().Replace(
+            part[QuotedPrefix.Length..],
+            static match => ((char)ushort.Parse(match.Groups["code"].ValueSpan, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture)).ToString())
+        : part;
 
     /// <summary>Refuses a link, which could lead to a file that the user did not mean.</summary>
     /// <param name="file">File in the folder.</param>

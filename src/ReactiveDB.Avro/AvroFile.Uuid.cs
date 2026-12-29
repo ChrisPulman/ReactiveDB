@@ -19,7 +19,7 @@ public static partial class AvroFile
     /// <returns>UUID conversion, or null for an invalid annotation.</returns>
     private static Logical? UuidLogical(string kind, int size) => kind switch
     {
-        "string" => CodecFor(static (source, token) => Utf8.GetString(Bytes(source, token)), static value => DecodeUuidString(value), EncodeUuidString),
+        "string" => CodecFor(static (source, token) => ReadText(Bytes(source, token)), static value => DecodeUuidString(value), EncodeUuidString),
         "fixed" when size == UuidBytes => CodecFor(static (source, token) => Fixed(source, UuidBytes, token), static value => new Guid(value, bigEndian: true), EncodeUuidFixed),
         _ => null,
     };

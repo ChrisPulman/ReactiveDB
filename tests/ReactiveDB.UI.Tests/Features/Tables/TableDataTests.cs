@@ -430,7 +430,7 @@ public sealed class TableDataTests
             page.Click(ColumnsButton);
             var dialog = await page.DialogAsync();
             page.Click("Hide listed");
-            _ = Interface.Find<TextBox>(dialog, static box => box.PlaceholderText == "Find a column").Focus();
+            Interface.Focus(Interface.Find<TextBox>(dialog, static box => box.PlaceholderText == "Find a column"));
             page.Type("c99x");
             await Assert.That(Interface.Find<TextBlock>(dialog, static text => text.Text == "No column name contains this text.").IsEffectivelyVisible).IsTrue();
             page.Press(PhysicalKey.Backspace);

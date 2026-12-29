@@ -132,6 +132,16 @@ internal static class RecoveryFraming
         return first;
     }
 
+    /// <summary>Checks whether a validated payload was written with other time zone rules.</summary>
+    /// <param name="root">Validated recovery payload.</param>
+    /// <param name="journal">Whether the payload is a journal.</param>
+    /// <returns>Whether the recorded release differs. A payload without a release cannot hold generated columns.</returns>
+    internal static bool Foreign(JsonElement root, bool journal)
+    {
+        const int checkpoint = 3;
+        return Zoned(root[0], journal) && !root[journal ? checkpoint + 1 : checkpoint].ValueEquals(SqlZoneRules.Version);
+    }
+
     /// <summary>Checks a security record or an ordinary definition.</summary>
     /// <param name="tag">Payload format.</param>
     /// <param name="entry">Definition entry.</param>
@@ -227,21 +237,28 @@ internal static class RecoveryFraming
         return first;
     }
 
-    /// <summary>Rejects changes of civil-time rules before reconstructing any tables.</summary>
+    /// <summary>Checks the form of the recorded release. Recovery accepts every release and rebuilds the values that depend on it.</summary>
     /// <param name="root">Recovery payload.</param>
     /// <param name="index">Release field position.</param>
     /// <returns>First catalog entry.</returns>
-    /// <exception cref="InvalidDataException">The recorded rules are unavailable.</exception>
     private static int ValidateRelease(JsonElement root, int index)
     {
         Require(root.GetArrayLength() > index);
         Require(root[index].ValueKind == JsonValueKind.String);
-        if (!root[index].ValueEquals(SqlZoneRules.Version))
-        {
-            throw new InvalidDataException($"The stored time zone release does not match the embedded IANA release {SqlZoneRules.Version}.");
-        }
-
+        Require(IsRelease(root[index].GetString()));
         return index + 1;
+    }
+
+    /// <summary>Recognizes an IANA release: a year, then one or two lowercase letters.</summary>
+    /// <param name="release">Recorded text.</param>
+    /// <returns>Whether the text names a release.</returns>
+    private static bool IsRelease(ReadOnlySpan<char> release)
+    {
+        const int year = 4;
+        const int longest = 6;
+        return release.Length is > year and <= longest
+            && !release[..year].ContainsAnyExceptInRange('0', '9')
+            && !release[year..].ContainsAnyExceptInRange('a', 'z');
     }
 
     /// <summary>Describes an unknown format tag, naming the supported range when the tag is from a newer version.</summary>

@@ -46,7 +46,10 @@ Roles can inherit one another with `GRANT role TO role`. Remove an edge with
 `REVOKE role FROM role`. Cycles and attempts to drop roles with dependencies
 fail. Object privileges use `GRANT privilege ON kind name TO role
 [WITH GRANT OPTION]` and `REVOKE [GRANT OPTION FOR] privilege ON kind name FROM
-role [RESTRICT | CASCADE]`. The default is `RESTRICT`.
+role [RESTRICT | CASCADE]`. The default is `RESTRICT`. A `REVOKE` by the owner
+removes the privilege whoever granted it. Any other session removes only the
+grants it made. Put a schema, table, view or macro name that
+is not a simple word in double quotes.
 
 | Object kind | Privileges |
 | --- | --- |
@@ -77,7 +80,7 @@ containing wildcards.
 The owner manages roles and membership. A restricted principal can delegate
 an object privilege if it has the grant option for that privilege.
 The supported `information_schema` relations show objects according to the
-session's privileges and omit stored macro bodies. `SHOW TABLES` and
+session's privileges and omit stored macro bodies and view definitions. `SHOW TABLES` and
 `SHOW ALL TABLES` also use this filtered catalog.
 
 ReactiveDB does not implement row-level policies or per-row read predicates and

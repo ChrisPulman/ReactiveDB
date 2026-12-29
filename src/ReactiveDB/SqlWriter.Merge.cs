@@ -45,9 +45,15 @@ internal sealed partial class SqlWriter<TKey, TRow>
 
         var rows = await SqlStatementLimits.Active.CollectAsync(relation.Input.Rows, token).ConfigureAwait(false);
         var source = new SqlMergeSource<TRow>(rows, join, predicate, token);
+        var stored = (long)table.Current.Rows.Count;
         if (join.Key(condition, columns) is { } key)
         {
+            await AsyncWork.BeforeScan(stored + rows.Count, token);
             source.Index(key);
+        }
+        else
+        {
+            await AsyncWork.BeforeScan((stored + 1) * (rows.Count + 1), token);
         }
 
         batch.Execute(table, source, token);

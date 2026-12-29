@@ -65,13 +65,20 @@ internal static class SqlWideMath
         System.Numerics.BigInteger integer => SqlIntegerRatio.ToDouble(integer),
         Int128 wide => (double)wide,
         ExactDecimal exact => exact.ToDouble(),
+        decimal number => SqlRealNumber.FromDecimal(number),
         _ => Convert.ToDouble(value, CultureInfo.InvariantCulture),
     };
 
-    /// <summary>Converts wide or ordinary decimal operands.</summary>
+    /// <summary>Converts wide, ordinary and floating operands. A floating value gives the shortest digits of its own type on every target.</summary>
     /// <param name="value">Operand.</param>
     /// <returns>Decimal.</returns>
-    internal static decimal ToDecimal(object? value) => value is Int128 wide ? checked((decimal)wide) : Convert.ToDecimal(value, CultureInfo.InvariantCulture);
+    internal static decimal ToDecimal(object? value) => value switch
+    {
+        Int128 wide => checked((decimal)wide),
+        double real => SqlRealNumber.ToDecimal(real),
+        float real when float.IsFinite(real) => decimal.Parse(real.ToString("R", CultureInfo.InvariantCulture), NumberStyles.Float, CultureInfo.InvariantCulture),
+        _ => Convert.ToDecimal(value, CultureInfo.InvariantCulture),
+    };
 
     /// <summary>Combines a wide integer and a decimal without narrowing either operand.</summary>
     /// <param name="left">Left operand.</param>

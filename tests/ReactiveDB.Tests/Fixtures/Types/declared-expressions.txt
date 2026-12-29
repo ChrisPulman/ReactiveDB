@@ -1,0 +1,645 @@
+# BIGINT
+greatest(b, i)
+ifnull(b, 3)
+if(i > 1, i, b)
+i + b
+-b
+i | b
+gcd(i, 2)
+lcm(i, 2)
+length(s)
+strlen(s)
+levenshtein(s, 'a')
+hamming(s, s)
+octet_length(bl)
+bit_length(s)
+len(l)
+cardinality(m)
+dt - dt
+epoch_ms(ts)
+epoch_us(ts)
+epoch_ns(ts)
+date_diff('day', dt, dt)
+date_sub('day', dt, dt)
+datediff('day', dt, dt)
+count(*)
+count(i)
+approx_count_distinct(i)
+count_if(o)
+countif(o)
+count(DISTINCT i)
+row_number() OVER (ORDER BY i)
+rank() OVER (ORDER BY i)
+dense_rank() OVER (ORDER BY i)
+ntile(2) OVER (ORDER BY i)
+count(*) OVER ()
+count(i) OVER ()
+CASE WHEN o THEN i + b ELSE 5 END
+year(iv)
+length(trim(s)) + 1
+CAST(5 AS UINTEGER) + 1
+add(i, b)
+subtract(dt, dt)
+xor(i, b)
+mod(b, i)
+multiply(i, b)
+length(greatest(s, 'x'))
+length(max(s))
+ceil(greatest(p, b))
+# BIGINT[]
+range(3)
+generate_series(1, 3)
+list_value(i, b)
+equi_width_bins(0, 10, 2, true)
+equi_width_bins(0, 10, 2, false)
+[i + b] || l
+# BIGNUM
+CAST(5 AS UHUGEINT) + 1
+CAST(5 AS BIGNUM) + 1
+CAST(5 AS UHUGEINT) | i
+greatest(CAST(5 AS UHUGEINT), i)
+# BIGNUM[]
+equi_width_bins(h, h, 2, false)
+# BIT
+bitstring('0101', 8)
+set_bit(bt, 0, 1)
+bt & bt
+~bt
+bitstring_agg(i, 0, 10)
+# BLOB
+unhex(s)
+encode(s)
+bl || bl
+repeat(bl, 2)
+# BOOLEAN
+isnan(d)
+isinf(d)
+isfinite(d)
+signbit(d)
+contains(s, 'a')
+starts_with(s, 'a')
+ends_with(s, 'a')
+prefix(s, 'a')
+suffix(s, 'a')
+regexp_matches(s, 'a')
+regexp_full_match(s, 'a')
+s LIKE 'a%'
+s ILIKE 'a%'
+i IS NULL
+i BETWEEN 1 AND 3
+i IN (1, 2)
+NOT o
+o AND true
+i = 1
+list_contains(l, 1)
+map_contains(m, 'a')
+json_valid(s)
+json_contains(j, '1')
+TRUE
+EXISTS (SELECT 1 FROM t)
+i IN (SELECT i FROM t)
+bool_and(o)
+bool_or(o)
+bool_and(o) OVER ()
+l && l
+isnan(greatest(d, r))
+# DATE
+dt + 1
+date_trunc('month', dt)
+last_day(dt)
+make_date(2020, 1, 1)
+current_date
+today()
+DATE '2020-01-01'
+dt - 1
+1 + dt
+greatest(dt, NULL)
+# DATE[]
+equi_width_bins(DATE '2020-01-01', DATE '2020-02-01', 2, true)
+# DECIMAL(10,2)
+-n
+abs(n)
+min(n)
+last_value(n) OVER (ORDER BY i)
+min(n) OVER ()
+# DECIMAL(11,1)
+greatest(p, 1.5)
+least(p, 1.5)
+greatest(i, 1.5)
+greatest(max(i), 1.5)
+abs(greatest(p, 1.5))
+i % 2.5
+trunc(greatest(p, 1.5))
+# DECIMAL(11,2)
+ceil(n)
+round(n, 1)
+# DECIMAL(11,3)
+median(n)
+quantile_cont(n, 0.5)
+# DECIMAL(12,1)
+i * 1.5
+round(greatest(p, 1.5))
+greatest(p, 1.5) + 1
+floor(greatest(p, 1.5))
+even(greatest(p, 1.5))
+-greatest(p, 1.5)
+# DECIMAL(12,1)[]
+list_transform(l, x -> x * 1.5)
+# DECIMAL(12,2)
+lag(n, 1, 0) OVER (ORDER BY i)
+abs(greatest(n, 1))
+# DECIMAL(12,4)
+mad(n)
+# DECIMAL(13,2)
+n + i
+abs(n + 1)
+# DECIMAL(14,2)
+ceil(n + 1)
+# DECIMAL(18,4)
+n * n
+# DECIMAL(21,1)
+count(*) OVER () * 1.5
+# DECIMAL(28,1)
+coalesce(i, 1.5)
+CASE WHEN i > 1 THEN i ELSE 1.5 END
+1.5
+# DECIMAL(38,0)
+u + 1
+u * u
+# DECIMAL(38,1)
+greatest(sum(i) OVER (), 1.5)
+greatest(h, 1.5)
+# DECIMAL(38,2)
+sum(n)
+sum(n) OVER ()
+n + h
+ceil(sum(n))
+round(sum(n))
+# DECIMAL(9,2)
+CAST(i AS DECIMAL(9,2))
+# DOUBLE
+greatest(d, r)
+i / 2
+d + i
+-d
+i ** 2
+abs(d)
+ceil(d)
+floor(i)
+round(d, 1)
+round(d)
+trunc(d)
+sqrt(d)
+exp(d)
+ln(d)
+log(d)
+log2(d)
+pow(d, 2)
+sin(d)
+cos(d)
+tan(d)
+atan2(d, d)
+pi()
+degrees(d)
+radians(d)
+random()
+fmod(d, 2)
+even(d)
+jaccard(s, 'a')
+jaro_similarity(s, 'a')
+list_avg(l)
+list_product(l)
+list_median(l)
+list_dot_product([1.0,2.0],[1.0,2.0])
+epoch(ts)
+julian(dt)
+1e3
+try(i / 0)
+nextafter(d, d)
+list_cosine_similarity([1.0],[1.0])
+array_distance([1.0,2.0]::DOUBLE[2],[1.0,2.0]::DOUBLE[2])
+nullif(d, 0)
+greatest(n, d)
+sum(d)
+sum(r)
+avg(i)
+avg(n)
+avg(d)
+median(i)
+median(d)
+quantile(d, 0.5)
+quantile_cont(d, 0.5)
+quantile_cont(i, 0.5)
+stddev(d)
+stddev_samp(d)
+stddev_pop(d)
+variance(d)
+var_samp(d)
+var_pop(d)
+sem(d)
+skewness(d)
+kurtosis(d)
+kurtosis_pop(d)
+entropy(i)
+mad(d)
+mad(i)
+corr(d, d)
+covar_pop(d, d)
+covar_samp(d, d)
+regr_slope(d, d)
+regr_intercept(d, d)
+regr_r2(d, d)
+regr_avgx(d, d)
+regr_avgy(d, d)
+regr_sxx(d, d)
+regr_sxy(d, d)
+regr_syy(d, d)
+any_value(d)
+product(i)
+fsum(d)
+favg(d)
+kahan_sum(d)
+approx_quantile(d, 0.5)
+reservoir_quantile(d, 0.5)
+geometric_mean(d)
+geomean(d)
+weighted_avg(d, i)
+sum(i) / count(*)
+round(avg(d), 2)
+percent_rank() OVER (ORDER BY i)
+cume_dist() OVER (ORDER BY i)
+sum(d) OVER ()
+avg(i) OVER ()
+median(d) OVER ()
+stddev(d) OVER ()
+quantile_cont(d, 0.5) OVER ()
+product(i) OVER ()
+list_quantile_cont(l, 0.5)
+list_mad(l)
+date_part('epoch', ts)
+epoch(iv)
+d // 2
+u // 3
+r + r
+r * 2
+r + 1.5
+d % 2
+least(r, 1.5)
+list_quantile_cont(l, 0.25)
+list_quantile_cont(l || l, 0.5)
+list_aggregate(l || l, 'quantile_cont', 0.5)
+sqrt(greatest(p, 1.5))
+mad(h)
+# DOUBLE[]
+quantile_cont(d, [0.25, 0.5])
+equi_width_bins(0, 10.5, 2, true)
+# HUGEINT
+factorial(5)
+list_sum(l)
+list_aggregate(l, 'sum')
+h + 1
+h % 3
+sum(i)
+sum(b)
+sum(h)
+sum(o)
+sum(i) + 1
+sum(i) FILTER (WHERE i > 1)
+coalesce(sum(i), 0)
+sum(i) OVER (ORDER BY i)
+sum(i) OVER () + 1
+b + h
+u | i
+greatest(u, i)
+greatest(h, i)
+abs(sum(i))
+floor(sum(i))
+# INTEGER
+nullif(i, 2)
+i + 1
+i // 2
+i % 2
+-i
+~i
+i & 1
+i << 2
+xor(i, 1)
+abs(i)
+mod(i, 2)
+position('a' IN s)
+instr(s, 'a')
+strpos(s, 'a')
+ascii(s)
+unicode(s)
+l[1]
+array_length(l)
+list_min(l)
+list_max(l)
+list_count(l)
+list_unique(l)
+list_position(l, 1)
+list_reduce(l, (x, y) -> x + y)
+list_extract(l, 1)
+unnest(l)
+m['a']
+st.a
+struct_extract(st, 'a')
+date_part('year', ts)
+extract(year FROM ts)
+year(ts)
+month(ts)
+day(ts)
+hour(ts)
+minute(ts)
+second(ts)
+microsecond(ts)
+dayofweek(dt)
+dayofyear(dt)
+week(dt)
+quarter(dt)
+isodow(dt)
+era(ts)
+century(dt)
+decade(dt)
+millennium(dt)
+get_bit(bt, 0)
+try_cast(s AS INTEGER)
+1
+NULL
+(SELECT max(i) FROM t)
+greatest(NULL, i)
+coalesce(NULL, NULL)
+min(i)
+quantile_disc(i, 0.5)
+mode(i)
+first(i)
+arbitrary(i)
+arg_max(i, d)
+max_by(i, d)
+min_by(i, d)
+bit_and(i)
+bit_or(i)
+bit_xor(i)
+approx_quantile(i, 0.5)
+max(i) - min(i)
+lag(i) OVER (ORDER BY i)
+first_value(i) OVER (ORDER BY i)
+nth_value(i, 2) OVER (ORDER BY i)
+mode(i) OVER ()
+arg_max(i, d) OVER ()
+bit_and(i) OVER ()
+unnest(l) + 1
+unnest([[1,2]], recursive := true)
+date_part('week', dt)
+(SELECT max(x.i) FROM t x WHERE x.i = t.i)
+list_reduce(l, (x, y) -> x + y, 0)
+CAST(5 AS TINYINT) + CAST(5 AS TINYINT)
+-CAST(5 AS TINYINT)
+CAST(5 AS UTINYINT) | i
+NULL + 1
+NULL + NULL
+-(NULL)
+switch(s, m)
+m[trim(s)]
+l[1] + 1
+divide(i, 2)
+unnest([[1,2]], max_depth := 5)
+subtract(i, 1)
+array_pop_back(NULL)
+# INTEGER[2]
+array_value(1, 2)
+# INTEGER[]
+l[1:2]
+list_sort(l)
+list_reverse(l)
+list_distinct(l)
+list_append(l, 1)
+list_prepend(1, l)
+list_concat(l, l)
+list_transform(l, x -> x + 1)
+list_filter(l, x -> x > 1)
+list_slice(l, 1, 2)
+flatten([l, l])
+[i, 1]
+map_values(m)
+least(l, l)
+max(i, 2)
+min(i, 2)
+arg_max(i, d, 2)
+list(i)
+approx_top_k(i, 2)
+list(i) OVER ()
+list_quantile_disc(l, [0.5, 0.2])
+unnest([l, l])
+concat(l, l)
+array(SELECT i FROM t)
+l || l
+l || [3]
+map_extract(m, 'a')
+array_slice(l, 1, 2)
+array_pop_back(l || l)
+array_pop_back(l)
+array_pop_front(l || l)
+list_quantile_disc(l || l, [0.5, 0.2])
+# INTERVAL
+ts - ts
+iv + iv
+iv * 2
+-iv
+age(ts, ts)
+to_days(i)
+to_hours(i)
+to_seconds(i)
+to_months(i)
+to_years(i)
+TIME '10:00' - TIME '09:00'
+dt - ts
+iv / 2
+INTERVAL 1 DAY
+INTERVAL (i) DAY
+greatest(iv, iv)
+# JSON
+to_json(i)
+json_extract(j, '$.a')
+j -> '$.a'
+json_object('a', i)
+json_array(i, s)
+json_structure(j)
+json_group_array(i)
+json_group_object(s, i)
+to_json(l)
+# MAP(DOUBLE, UBIGINT)
+histogram(d)
+# MAP(INTEGER, UBIGINT)
+histogram(i)
+list_histogram(l)
+# MAP(VARCHAR, BIGINT)
+map([s], [i + b])
+# MAP(VARCHAR, INTEGER)
+map(['a'], [i])
+map_from_entries([{'k': 'a', 'v': 1}])
+map(list(s), list(i))
+# REAL
+greatest(r, NULL)
+# STRUCT(a BIGINT)
+struct_pack(a := i + b)
+# STRUCT(a VARCHAR)
+{'a': trim(s)}
+# STRUCT(key VARCHAR, value INTEGER)[]
+map_entries(m)
+# STRUCT(x INTEGER)
+struct_pack(x := i)
+# STRUCT(x INTEGER, y VARCHAR)
+{'x': i, 'y': s}
+# STRUCT(year INTEGER, month INTEGER)
+date_part(['year','month'], ts)
+# TIME
+make_time(1, 2, 3.5)
+current_time
+TIME '10:00' + INTERVAL 1 HOUR
+get_current_time()
+# TIMESTAMP
+greatest(dt, ts)
+dt + INTERVAL 1 DAY
+ts + INTERVAL 1 DAY
+ts - INTERVAL 1 DAY
+date_trunc('month', ts)
+date_add(dt, INTERVAL 1 DAY)
+make_timestamp(2020, 1, 1, 1, 1, 1.5)
+try_strptime(s, '%Y')
+now()
+current_timestamp
+time_bucket(INTERVAL 1 DAY, ts)
+least(ts, ts)
+median(ts)
+date_trunc('month', NULL::TIMESTAMP)
+dt + TIME '10:00'
+localtimestamp
+datetrunc('month', ts)
+add(dt, INTERVAL 1 DAY)
+# TIMESTAMP WITH TIME ZONE
+to_timestamp(d)
+timezone('UTC', ts)
+ts::TIMESTAMPTZ + INTERVAL 1 DAY
+# TIMESTAMP_NS
+ts::TIMESTAMP_NS - INTERVAL 1 DAY
+# TIMESTAMP_S
+ts::TIMESTAMP_S + INTERVAL 1 DAY
+# TINYINT
+sign(i)
+bit_count(i)
+sign(greatest(p, 1.5))
+bit_count(greatest(p, b))
+sign(sum(i))
+# TUPLE(INTEGER, INTEGER)[]
+list_zip(l, l)
+# UBIGINT
+hash(s)
+json_array_length(j)
+u & u
+txid_current()
+# UHUGEINT
+CAST(5 AS UHUGEINT) * CAST(5 AS UHUGEINT)
+CAST(5 AS UHUGEINT) | u
+# UINTEGER
+regr_count(d, d)
+# UNION(a INTEGER)
+union_value(a := i)
+# UUID
+gen_random_uuid()
+uuid()
+# VARCHAR
+greatest(s, 'x')
+coalesce(s, 'x')
+CASE i WHEN 1 THEN 'a' ELSE s END
+s || 'x'
+concat(s, i)
+concat_ws(',', s, i)
+upper(s)
+lower(s)
+trim(s)
+ltrim(s)
+rtrim(s)
+substr(s, 1, 2)
+substring(s, 1, 2)
+left(s, 2)
+right(s, 2)
+replace(s, 'a', 'b')
+reverse(s)
+repeat(s, 2)
+lpad(s, 5, ' ')
+rpad(s, 5, ' ')
+chr(65)
+md5(s)
+sha1(s)
+sha256(s)
+split_part(s, ',', 1)
+regexp_replace(s, 'a', 'b')
+regexp_extract(s, 'a')
+format('{}', i)
+printf('%d', i)
+translate(s, 'a', 'b')
+base64(bl)
+to_base64(bl)
+hex(s)
+bin(i)
+decode(bl)
+strip_accents(s)
+s[1]
+s[1:2]
+list_string_agg(l)
+array_to_string(l, ',')
+dayname(dt)
+monthname(dt)
+strftime(ts, '%Y')
+json_extract_string(j, '$.a')
+j ->> '$.a'
+json_type(j)
+typeof(i)
+current_schema()
+version()
+bt || bt
+i::VARCHAR
+'x'
+url_encode(s)
+url_decode(s)
+parse_filename(s)
+parse_dirname(s)
+bar(d, 0, 10, 10)
+format_bytes(b)
+formatReadableSize(b)
+max(s)
+mode(s)
+last(s)
+arg_min(s, d)
+string_agg(s, ',')
+group_concat(s)
+lead(s) OVER (ORDER BY i)
+max(s) OVER ()
+string_agg(s, ',') OVER ()
+coalesce(trim(s), 'x')
+if(o, trim(s), 'y')
+concat(s, NULL)
+substr(bl, 1, 1)
+reverse(l)
+left(l, 1)
+(SELECT trim(s) FROM t LIMIT 1)
+trim(s) || (SELECT max(x.s) FROM t x WHERE x.i = t.i)
+i::VARCHAR || i
+NULL || 'x'
+greatest(s, NULL)
+st.c || 'x'
+regexp_extract(s, '(a)(b)', 1)
+repeat(s, 3)
+# VARCHAR[]
+split(s, ',')
+string_split(s, ',')
+regexp_extract_all(s, 'a')
+regexp_split_to_array(s, 'a')
+map_keys(m)
+json_keys(j)
+parse_path(s)
+array_agg(s)
+[trim(s), 'x']
+list_transform([s], x -> trim(x))
+current_schemas(true)

@@ -90,8 +90,7 @@ public sealed class SqlVectorizedDoubleKeyTests
         var fraction = BitConverter.DoubleToInt64Bits(DecimalTie);
         var adjacent = BitConverter.DoubleToInt64Bits(double.BitIncrement(DecimalTie));
         await Assert.That(fraction).IsNotEqualTo(adjacent);
-        await Assert.That(SqlDoubleGroupKey.Equal(fraction, adjacent)).IsTrue();
-        await Assert.That(SqlDoubleGroupKey.Hash(fraction)).IsEqualTo(SqlDoubleGroupKey.Hash(adjacent));
+        await Assert.That(SqlDoubleGroupKey.Equal(fraction, adjacent)).IsFalse();
         await Assert.That(SqlDoubleGroupKey.Equal(0, NegativeZero)).IsTrue();
         await Assert.That(SqlDoubleGroupKey.Hash(0)).IsEqualTo(SqlDoubleGroupKey.Hash(NegativeZero));
         await Assert.That(SqlDoubleGroupKey.Equal(QuietNanPayload, NegativeNanPayload)).IsTrue();

@@ -27,7 +27,7 @@ public sealed class SqlTaggedStorageTests
     public async Task RejectsCorruptCell(string declaration, string cell)
     {
         using var entry = JsonDocument.Parse($"""["fixture","{declaration}",0,[[1,{cell}]]]""");
-        await Assert.That(() => SqlTableStorage.Read(entry.RootElement, CancellationToken.None)).Throws<FormatException>();
+        await Assert.That(() => SqlTableStorage.Read(entry.RootElement, false, CancellationToken.None)).Throws<FormatException>();
     }
 
     /// <summary>Preserves active null members separately from null union columns across repeated recovery.</summary>
@@ -37,7 +37,7 @@ public sealed class SqlTaggedStorageTests
     {
         const long secondRow = 2;
         using var entry = JsonDocument.Parse("""["fixture","v UNION(i INTEGER, s VARCHAR)",0,[[1,{"s":null}],[2,null]]]""");
-        var table = SqlTableStorage.Read(entry.RootElement, CancellationToken.None);
+        var table = SqlTableStorage.Read(entry.RootElement, false, CancellationToken.None);
         for (var pass = 0; pass < Passes; pass++)
         {
             await Assert.That(table.Data.Current.Rows[1L].Values[0]).IsNotNull();
@@ -54,7 +54,7 @@ public sealed class SqlTaggedStorageTests
         const int width = 2;
         const long expected = 7;
         using var entry = JsonDocument.Parse("""["fixture","v TUPLE(INTEGER, UNION(s VARCHAR, i INTEGER))",0,[[1,["7",{"s":"value"}]]]]""");
-        var table = SqlTableStorage.Read(entry.RootElement, CancellationToken.None);
+        var table = SqlTableStorage.Read(entry.RootElement, false, CancellationToken.None);
         for (var pass = 0; pass < Passes; pass++)
         {
             var tuple = (SqlTuple)table.Data.Current.Rows[1L].Values[0]!;
@@ -71,7 +71,7 @@ public sealed class SqlTaggedStorageTests
     public async Task RecoversTupleList()
     {
         using var entry = JsonDocument.Parse("""["fixture","v TUPLE(INTEGER, VARCHAR)[]",0,[[1,[["1","one"],null]]]]""");
-        var table = RecoverAgain(SqlTableStorage.Read(entry.RootElement, CancellationToken.None));
+        var table = RecoverAgain(SqlTableStorage.Read(entry.RootElement, false, CancellationToken.None));
         var list = (IReadOnlyList<object?>)table.Data.Current.Rows[1L].Values[0]!;
         var tuple = (SqlTuple)list[0]!;
         await Assert.That(tuple[0]).IsEqualTo(1);
@@ -94,6 +94,6 @@ public sealed class SqlTaggedStorageTests
         }
 
         using var entry = JsonDocument.Parse(Encoding.UTF8.GetString(stream.ToArray()));
-        return SqlTableStorage.Read(entry.RootElement, CancellationToken.None);
+        return SqlTableStorage.Read(entry.RootElement, false, CancellationToken.None);
     }
 }

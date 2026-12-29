@@ -2,8 +2,10 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using System.Text.Unicode;
 
 namespace ReactiveDB;
 
@@ -30,11 +32,14 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
     /// <summary>Array value after comma state.</summary>
     private const int AfterComma = 4;
 
-    /// <summary>Strict UTF-8 decoding rejects malformed scalar encodings.</summary>
-    private static readonly System.Text.UTF8Encoding Utf8 = new(false, true);
-
     /// <summary>Buffered value bytes.</summary>
     private readonly List<byte> _bytes = [];
+
+    /// <summary>Position of the current byte in the input.</summary>
+    private long _position;
+
+    /// <summary>Position of the first buffered byte in the input.</summary>
+    private long _start;
 
     /// <summary>Whether the first nonwhitespace byte has been read.</summary>
     private bool _started;
@@ -65,12 +70,14 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
         var input = new byte[BufferSize];
         var count = await stream.ReadAtLeastAsync(input, ByteOrderMarkLength, false, cancellationToken).ConfigureAwait(false);
         var start = SkipByteOrderMark(input, count);
+        _position = start;
         while (count != 0)
         {
             for (var index = start; index < count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var value = Accept(input[index]);
+                _position++;
                 if (value is not null)
                 {
                     yield return value;
@@ -164,6 +171,7 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
 
         _pendingReturn = false;
         Append((byte)'\r');
+        _start = Math.Min(_start, _position - 1);
     }
 
     /// <summary>Appends a byte within the record limit.</summary>
@@ -174,6 +182,11 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
         if (_bytes.Count == limit)
         {
             throw new JsonException("JSON value exceeds the configured byte limit.");
+        }
+
+        if (_bytes.Count == 0)
+        {
+            _start = _position;
         }
 
         _bytes.Add(value);
@@ -306,6 +319,25 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
         return false;
     }
 
+    /// <summary>Decodes strict UTF-8.</summary>
+    /// <param name="value">One JSON value.</param>
+    /// <returns>Text of the value.</returns>
+    /// <exception cref="JsonException">A byte is not valid UTF-8.</exception>
+    private string Decode(ReadOnlySpan<byte> value)
+    {
+        var buffer = ArrayPool<char>.Shared.Rent(value.Length);
+        try
+        {
+            return Utf8.ToUtf16(value, buffer, out var valid, out var length, false) == OperationStatus.Done
+                ? new(buffer, 0, length)
+                : throw new JsonException(string.Create(System.Globalization.CultureInfo.InvariantCulture, $"Invalid UTF-8 in JSON value (byte offset {_start + valid})."));
+        }
+        finally
+        {
+            ArrayPool<char>.Shared.Return(buffer);
+        }
+    }
+
     /// <summary>Attempts a bounded JSON parse.</summary>
     /// <returns>Validated text or null for empty input.</returns>
     /// <exception cref="JsonException">Malformed JSON or UTF-8.</exception>
@@ -316,21 +348,9 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
             return null;
         }
 
-        var reader = new Utf8JsonReader(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_bytes), true, default);
-        _ = reader.Read();
-        reader.Skip();
-        _ = reader.Read();
-
-        string text;
-        try
-        {
-            text = Utf8.GetString(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_bytes));
-        }
-        catch (System.Text.DecoderFallbackException error)
-        {
-            throw new JsonException("Invalid UTF-8 in JSON value.", error);
-        }
-
+        var value = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_bytes);
+        JsonSurrogates.Validate(value, _start);
+        var text = Decode(value);
         _bytes.Clear();
         if (_framing is BeforeValue or AfterComma)
         {

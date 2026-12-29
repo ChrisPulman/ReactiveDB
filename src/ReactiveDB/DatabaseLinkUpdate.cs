@@ -4,8 +4,24 @@
 
 namespace ReactiveDB;
 
-/// <summary>Immutable by convention, shared across subscribers without duplicating the encoded rows.</summary>
-/// <param name="Version">Committed version.</param>
-/// <param name="Rows">UTF-8 JSON array.</param>
+/// <summary>Captures a version and its encoded rows for sharing across subscribers.</summary>
 [System.Diagnostics.DebuggerDisplay("Version = {Version}, Bytes = {Rows.Length}")]
-public sealed record DatabaseLinkUpdate(long Version, byte[] Rows);
+public sealed class DatabaseLinkUpdate
+{
+    /// <summary>Initializes a new instance of the <see cref="DatabaseLinkUpdate"/> class.</summary>
+    /// <param name="version">Committed version.</param>
+    /// <param name="rows">UTF-8 JSON array copied at construction.</param>
+    /// <exception cref="ArgumentNullException">The row buffer is null.</exception>
+    public DatabaseLinkUpdate(long version, byte[] rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        Version = version;
+        Rows = (byte[])rows.Clone();
+    }
+
+    /// <summary>Gets the committed version.</summary>
+    public long Version { get; }
+
+    /// <summary>Gets a read-only view of the shared encoded snapshot.</summary>
+    public ReadOnlyMemory<byte> Rows { get; }
+}

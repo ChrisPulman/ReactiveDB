@@ -121,7 +121,7 @@ public sealed class LiveResultTests
         {
             await window.ExecuteAsync(Read);
             var grid = window.Editor.Results.Grid;
-            _ = grid.Focus();
+            Interface.Focus(grid);
             Interface.Press(grid, PhysicalKey.ArrowDown, RawInputModifiers.Shift);
             Interface.Press(grid, PhysicalKey.ArrowDown, RawInputModifiers.Shift);
             await Assert.That((grid.Range.Top, grid.Range.Bottom)).IsEqualTo((0, 1 + 1));
@@ -149,7 +149,7 @@ public sealed class LiveResultTests
             rows = Added;
             await RepeatAsync(window);
             await Assert.That(City(window.Editor.Results.Grid)).IsEqualTo("Alta");
-            _ = window.Editor.Results.Grid.Focus();
+            Interface.Focus(window.Editor.Results.Grid);
 
             // Whoever goes away from this row and back has chosen it.
             Interface.Press(window.Editor.Results.Grid, PhysicalKey.ArrowDown);
@@ -170,7 +170,7 @@ public sealed class LiveResultTests
         {
             await window.ExecuteAsync(Read);
             var grid = window.Editor.Results.Grid;
-            _ = grid.Focus();
+            Interface.Focus(grid);
             Interface.Press(grid, PhysicalKey.ArrowDown);
             Interface.Press(grid, PhysicalKey.ArrowDown, RawInputModifiers.Shift);
             await Assert.That((grid.Range.Top, grid.Range.Bottom)).IsEqualTo((1, 1 + 1));
@@ -198,7 +198,7 @@ public sealed class LiveResultTests
         {
             await window.ExecuteAsync(Read);
             var grid = window.Editor.Results.Grid;
-            _ = grid.Focus();
+            Interface.Focus(grid);
             Interface.Press(grid, PhysicalKey.ArrowDown);
             Interface.Press(grid, PhysicalKey.ArrowRight);
             var view = Command(grid, grid.Range.Row);
@@ -226,7 +226,7 @@ public sealed class LiveResultTests
         {
             await window.ExecuteAsync(Read);
             var grid = window.Editor.Results.Grid;
-            _ = grid.Focus();
+            Interface.Focus(grid);
             Interface.Press(grid, PhysicalKey.ArrowDown);
             Interface.Press(grid, PhysicalKey.ArrowDown, RawInputModifiers.Shift);
             var view = Command(grid, 1);

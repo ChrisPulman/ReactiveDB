@@ -108,13 +108,20 @@ internal static class SqlMath
             return (string?)value ?? string.Empty;
         }
 
-        if (value is SqlMap or IReadOnlyDictionary<string, object?> or IReadOnlyList<object?>)
-        {
-            return SqlNestedText.Format(value);
-        }
-
-        return SqlSessionZone.For(value) is { } zone ? zone.Text(value) : Convert.ToString(value, CultureInfo.InvariantCulture);
+        return value is SqlMap or IReadOnlyDictionary<string, object?> or IReadOnlyList<object?> ? SqlNestedText.Format(value) : ScalarText(value);
     }
+
+    /// <summary>Formats a value that is not text and has no elements, in the same form as a cast to VARCHAR.</summary>
+    /// <param name="value">Input scalar.</param>
+    /// <returns>Text representation.</returns>
+    private static string? ScalarText(object value) =>
+        value switch
+        {
+            bool truth => truth ? "true" : "false",
+            double real => SqlRealNumber.Text(real),
+            DateOnly or TimeOnly or DateTime or DateTimeOffset => SqlTemporal.Format(value),
+            _ => SqlSessionZone.For(value) is { } zone ? zone.Format(value) : Convert.ToString(value, CultureInfo.InvariantCulture),
+        };
 
     /// <summary>Recognizes known scalar operands whose concatenation produces text.</summary>
     /// <param name="declaration">Known operand declaration.</param>
@@ -171,16 +178,15 @@ internal static class SqlMath
     /// <returns>Computed numeric value.</returns>
     private static object PromotedOrdinary(object left, object right, string operation)
     {
-        var culture = CultureInfo.InvariantCulture;
         if (operation == "/" || Floating(left) || Floating(right))
         {
-            return Apply(Convert.ToDouble(left, culture), Convert.ToDouble(right, culture), operation);
+            return Apply(SqlWideMath.ToDouble(left), SqlWideMath.ToDouble(right), operation);
         }
 
         if (Wide(left) || Wide(right))
         {
             return operation == "//"
-                ? (object)(Convert.ToDouble(left, culture) / Convert.ToDouble(right, culture))
+                ? (object)(SqlWideMath.ToDouble(left) / SqlWideMath.ToDouble(right))
                 : DecimalArithmetic(left, right, operation);
         }
 

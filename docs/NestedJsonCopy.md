@@ -36,8 +36,10 @@ The JSON row has arrays for `samples` and `pair`, objects for `site` and
 `choice`. Fixed arrays are also JSON arrays. Nested values can be combined
 recursively, and SQL nulls become JSON nulls. Empty containers remain distinct
 from null containers. Maps use JSON objects with scalar keys rendered as
-property names. Unsupported complex keys or keys that cannot be represented
-distinctly as property names are rejected.
+property names. A map whose keys are lists, structs, unions, maps or tuples
+is an array of entries such as `[{"key":{"x":1},"value":"a"}]`, and import
+reads it back. Keys that cannot be represented distinctly as property names are
+rejected.
 
 On import, JSON array and object shapes must match the declared SQL types.
 Fixed arrays and tuples require the declared length. A union object must have

@@ -45,7 +45,7 @@ public sealed class OverviewSectionTests
                 static target => target.Session is not null,
                 static context => OverviewSection.Create(context, new([], new Dictionary<string, IReadOnlyList<AdminReport>>(), ["first", "second"]))));
             var overview = (OverviewSection)shell.OpenSource(session, Probe)!.Current!;
-            _ = Find(overview).Focus();
+            Interface.Focus(Find(overview));
             isReady = true;
             overview.Refresh();
             await Assert.That(Interface.Focused(view)).IsSameReferenceAs(Find(overview));

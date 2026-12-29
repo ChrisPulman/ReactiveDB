@@ -22,9 +22,6 @@ internal sealed class PooledCatalog(PooledSession session) : ISqlReturningExecut
     /// <summary>Gets the borrower's random stream and SQL settings.</summary>
     internal SqlConnectionRandom State { get; } = new();
 
-    /// <summary>Gets a value indicating whether the writer requires journal change tracking.</summary>
-    internal bool IsFile => session.IsFile;
-
     /// <summary>Gets the latest shared state with private temporary objects and settings.</summary>
     internal DatabaseSnapshot Current
     {
@@ -43,6 +40,7 @@ internal sealed class PooledCatalog(PooledSession session) : ISqlReturningExecut
 
             return new(shared.Version, (shared.HasTemporary ? Permanent(shared.Tables) : shared.Tables).SetItems(_temporary), shared.CommitId, State)
             {
+                Changed = shared.Changed,
                 Extensions = shared.Extensions,
                 Sequences = shared.Sequences,
                 Relations = FilterRelations(shared.Relations, false).AddRange(_relations),
@@ -51,11 +49,22 @@ internal sealed class PooledCatalog(PooledSession session) : ISqlReturningExecut
         }
     }
 
+    /// <summary>Gets the underlying handle's encryption policy.</summary>
+    internal SqlConnectionRandom HostState => session.Current.RandomState;
+
+    /// <summary>Gets the shared storage handle for checkpoint operations.</summary>
+    internal ISqlReturningExecutor Store => session.Store;
+
     /// <inheritdoc/>
     public async ValueTask<long> ExecuteSqlAsync(string sql, CancellationToken cancellationToken)
     {
         sql = SqlComments.Prepare(sql, cancellationToken);
         var current = Current;
+        if (await current.Extensions!.Dispatcher.TryExecuteAsync(sql, cancellationToken).ConfigureAwait(false))
+        {
+            return 0;
+        }
+
         if ((!SqlSession.IsQueryVariable(sql) && current.TryApplySession(sql)) || SqlStatistics.TryAnalyze(sql, current, cancellationToken))
         {
             return 0;
@@ -74,13 +83,22 @@ internal sealed class PooledCatalog(PooledSession session) : ISqlReturningExecut
         return rows;
     }
 
+    /// <summary>Starts a statement with the current host grants and connection namespace.</summary>
+    /// <param name="basis">Captured session snapshot.</param>
+    /// <param name="path">Selected search path, or null for the one of the session.</param>
+    /// <returns>Isolated transaction.</returns>
+    internal DatabaseTransaction Begin(DatabaseSnapshot basis, string[]? path = null) =>
+        Store is Database memory
+            ? new(basis, false) { Files = memory.Files, RemoteFiles = memory.RemoteFiles, SelectedPath = path }
+            : new(basis, true) { Files = ((DatabaseFile)Store).Files, RemoteFiles = ((DatabaseFile)Store).RemoteFiles, SelectedPath = path };
+
     /// <summary>Stages an authorized callback in the borrower's isolated catalog.</summary>
     /// <param name="write">Statement callback.</param>
     /// <param name="token">Publication cancellation.</param>
     /// <returns>The resulting shared version.</returns>
     internal async ValueTask<long> WriteAsync(Func<DatabaseTransaction, CancellationToken, ValueTask> write, CancellationToken token)
     {
-        var staged = new DatabaseTransaction(Current, IsFile);
+        var staged = Begin(Current);
         var committed = false;
         try
         {

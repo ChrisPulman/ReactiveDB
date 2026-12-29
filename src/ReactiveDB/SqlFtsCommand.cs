@@ -26,8 +26,8 @@ internal sealed record SqlFtsCommand(string Table, SqlFtsDefinition? Definition,
         @"\A\s*PRAGMA\s+(?<action>create_fts_index|drop_fts_index)\s*\((?<args>[^()]*)\)\s*;?\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
-    /// <summary>Recognizes quoted simple identifiers and the field wildcard.</summary>
-    private static readonly Regex Identifier = new(@"\A'(?:[A-Za-z_][A-Za-z0-9_]*|\*)'\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    /// <summary>Recognizes quoted words of the main schema and the field wildcard.</summary>
+    private static readonly Regex Identifier = new(@"\A'(?:[\w-[\u2040]]+|\*)'\z", RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Parses a supported full-text pragma without consuming unrelated SQL.</summary>
     /// <param name="sql">Statement text.</param>

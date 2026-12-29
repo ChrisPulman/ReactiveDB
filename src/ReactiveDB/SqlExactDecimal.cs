@@ -335,7 +335,7 @@ internal static class SqlExactDecimal
             ? Box(Rescale(coefficient, sourceScale, scale), scale, precision)
             : null;
 
-    /// <summary>Preserves the established CLR conversion when it covers the requested domain.</summary>
+    /// <summary>Rounds the SQL number once, using the binary value for results beyond CLR decimal.</summary>
     /// <param name="value">Single or double precision input.</param>
     /// <param name="precision">Target precision.</param>
     /// <param name="scale">Target fractional scale.</param>
@@ -350,9 +350,10 @@ internal static class SqlExactDecimal
 
         if (scale <= ClrScale && real > (double)decimal.MinValue && real < (double)decimal.MaxValue)
         {
-            var legacy = Parts(value);
-            var converted = Box(Rescale(legacy.Coefficient, legacy.Scale, scale), scale, precision);
-            if (precision <= ClrScale || (converted is decimal && (!legacy.Coefficient.IsZero || real == 0)))
+            // Going through decimal first can create a false midpoint at a smaller scale.
+            var number = value is double ? SqlRealNumber.Parts(real) : Parts(SqlWideMath.ToDecimal(value));
+            var converted = Box(Rescale(number.Coefficient, number.Scale, scale), scale, precision);
+            if (precision <= ClrScale || converted is decimal)
             {
                 return converted;
             }

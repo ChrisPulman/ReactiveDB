@@ -59,7 +59,7 @@ public sealed class ExportDialogTests
         var target = await OpenSampleAsync(view);
         var command = view.Shell.Commands.RunAsync(CommandIds.Export, target);
         await Interface.UntilAsync(() => FormKeys.Shows(view, ExportStores));
-        FormKeys.Choose(view, Format, "TSV");
+        FormKeys.Choose(view, Format, "Tab-separated text");
         FormKeys.Choose(view, Format, "CSV");
         await Assert.That(FormKeys.Shows(view, "Character between fields")).IsTrue();
         FormKeys.Enter(view, SaveTo, Stores);

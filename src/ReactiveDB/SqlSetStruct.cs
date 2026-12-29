@@ -61,6 +61,28 @@ internal static class SqlSetStruct
         return $"{family}({string.Join(", ", declarations)})";
     }
 
+    /// <summary>Finds a field of a record declaration.</summary>
+    /// <param name="declaration">Declaration or null.</param>
+    /// <param name="name">Field name.</param>
+    /// <returns>Field declaration, or null for another type or an unknown field.</returns>
+    internal static string? Field(string? declaration, string name)
+    {
+        if (declaration is null || !IsStruct(declaration) || !declaration.EndsWith(')'))
+        {
+            return null;
+        }
+
+        foreach (var field in Fields(declaration))
+        {
+            if (field.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+            {
+                return field.Type;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>Reads only top-level field separators, preserving nested declarations.</summary>
     /// <param name="declaration">Named struct type.</param>
     /// <returns>Ordered fields and their types.</returns>

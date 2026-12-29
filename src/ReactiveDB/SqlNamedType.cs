@@ -110,6 +110,17 @@ internal sealed record SqlNamedType(string Name, Guid Id, string Definition, str
     /// <returns>Physical representation.</returns>
     internal static string Physical(string type) => Find(type)?.Underlying ?? type;
 
+    /// <summary>Resolves the aliases at every depth of a declaration.</summary>
+    /// <param name="declaration">Validated type declaration.</param>
+    /// <returns>Physical representation.</returns>
+    internal static string Expand(string declaration) => Active
+        ? Mention.Replace(declaration, static match =>
+        {
+            var name = match.Groups["type"];
+            return string.Concat(Physical(name.Value), match.ValueSpan[name.Length..]);
+        })
+        : declaration;
+
     /// <summary>Binds a type against earlier declarations only.</summary>
     /// <param name="name">Catalog key.</param>
     /// <param name="id">Persistent identity.</param>

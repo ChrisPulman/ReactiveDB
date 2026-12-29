@@ -310,10 +310,11 @@ public sealed partial class DatabaseConnection : ISqlReturningExecutor, IAsyncDi
     /// <param name="attached">Attached catalogs.</param>
     private void ProtectTemporary(IEnumerable<SqlAttachedDatabase> attached)
     {
-        var states = new List<SqlConnectionRandom> { _primary.Current.RandomState };
+        var states = new List<SqlConnectionRandom> { _primary.Current.RandomState, _primary.Executor.HostState };
         foreach (var database in attached)
         {
             states.Add(database.Current.RandomState);
+            states.Add(database.Executor.HostState);
         }
 
         if (states.Exists(static state => state.ProtectTemporary))

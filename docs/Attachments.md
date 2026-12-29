@@ -53,7 +53,7 @@ SELECT id FROM products;
 
 The selection belongs to this connection and does not change other connections or the underlying database handle's selection. It lasts until changed or the connection closes. An active attachment cannot be detached. Select another catalog first, then detach it. An explicitly qualified reference can still target another catalog, including `reactivedb.main.products` for the primary database.
 
-Selecting a read-only attachment does not grant write access. Unqualified mutations targeting it are rejected, as are explicitly targeted writes to it. A mutation cannot write across catalogs or depend on relations in another catalog. **Transaction limit.** A transaction can write to only one database. Explicit `BEGIN` requires the connection's default catalog and schema. To run an explicit transaction against another writable database, open a connection with that database as its primary. If a later transaction fails, earlier commits remain in effect.
+Selecting a read-only attachment does not grant write access. Unqualified mutations targeting it are rejected, as are explicitly targeted writes to it. A mutation cannot write across catalogs or depend on relations in another catalog. **Transaction limit.** A transaction can write to only one database. Explicit `BEGIN` requires the connection's default catalog. A selected schema of that database stays selected in the transaction. To run an explicit transaction against another writable database, open a connection with that database as its primary. If a later transaction fails, earlier commits remain in effect.
 
 Host-registered live attachments are read-only. See [SQL integration](SqlIntegration.md#live-database-attachments) for registration, query routing and predicate pushdown.
 

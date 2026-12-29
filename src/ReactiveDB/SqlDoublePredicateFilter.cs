@@ -2,46 +2,20 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Globalization;
-
 namespace ReactiveDB;
 
-/// <summary>Vector DOUBLE comparisons with SQL decimal normalization near the comparison boundary.</summary>
+/// <summary>Vector DOUBLE comparisons with an exact SQL constant.</summary>
 internal sealed class SqlDoublePredicateFilter
 {
-    /// <summary>Relative interval wider than DOUBLE to decimal rounding.</summary>
-    private const double RelativeBoundary = 1e-13;
-
-    /// <summary>Absolute interval wider than decimal underflow rounding.</summary>
-    private const double AbsoluteBoundary = 1e-27;
-
-    /// <summary>Literal in the finite SQL comparison domain.</summary>
-    private readonly decimal _decimal;
-
-    /// <summary>Whether the original literal is a decimal at a floating boundary.</summary>
-    private readonly bool _exact;
-
-    /// <summary>Whether the floating literal requires comparison outside the decimal domain.</summary>
-    private readonly bool _outside;
-
-    /// <summary>Binary approximation used by the vector comparison.</summary>
+    /// <summary>The double next to the constant.</summary>
     private readonly double _target;
 
-    /// <summary>Conservative boundary covering decimal conversion rounding and decimal underflow.</summary>
-    private readonly double _boundary;
+    /// <summary>Order of the target relative to the constant, which is zero when they are equal.</summary>
+    private readonly int _order;
 
     /// <summary>Initializes a new instance of the <see cref="SqlDoublePredicateFilter"/> class.</summary>
     /// <param name="constant">SQL numeric literal.</param>
-    internal SqlDoublePredicateFilter(object constant)
-    {
-        _target = Convert.ToDouble(constant, CultureInfo.InvariantCulture);
-        _exact = constant is decimal;
-        _outside = constant is double && (Outside(_target) || SqlNumericKeys.Tiny(_target));
-        _decimal = _outside || double.IsNaN(_target) ? 0 : Convert.ToDecimal(constant, CultureInfo.InvariantCulture);
-
-        // Cover the coarser .NET 10 conversion and underflow at the smallest decimal scale on both runtimes.
-        _boundary = Math.Max(Math.Abs(_target) * RelativeBoundary, AbsoluteBoundary);
-    }
+    internal SqlDoublePredicateFilter(object constant) => (_target, _order) = SqlRealNumber.Locate(constant);
 
     /// <summary>Filters a batch, preserving physical order and SQL null semantics.</summary>
     /// <param name="batch">Candidate rows.</param>
@@ -62,69 +36,70 @@ internal sealed class SqlDoublePredicateFilter
             var length = VectorKernels.Gather(batch, start, values, validity);
             if (mode == VectorExecution.Vector)
             {
-                DoubleVectorKernel.Compare(values[..length], validity, comparison, _target, matches);
+                Compare(values[..length], validity, comparison, matches);
             }
             else
             {
-                matches.Clear();
+                CompareLanes(values[..length], validity, comparison, matches);
             }
 
-            Correct(values[..length], validity, matches, comparison, mode);
             count = VectorKernels.Emit(batch, start, matches[..((length + VectorColumns.BitsPerWord - 1) / VectorColumns.BitsPerWord)], destination, count);
         }
 
         return count;
     }
 
-    /// <summary>Detects values outside the safe decimal conversion range.</summary>
-    /// <param name="value">Floating operand.</param>
-    /// <returns>Whether comparison needs the floating domain.</returns>
-    private static bool Outside(double value) => value <= (double)decimal.MinValue || value >= (double)decimal.MaxValue;
-
-    /// <summary>Corrects close binary values using the row engine's numeric comparison.</summary>
+    /// <summary>Compares vector lanes with the target after moving the boundary off a constant that no double equals.</summary>
     /// <param name="values">Contiguous candidate values.</param>
     /// <param name="validity">Non-null lane bits.</param>
-    /// <param name="matches">Vector comparison result.</param>
     /// <param name="comparison">Requested comparison.</param>
-    /// <param name="mode">Scalar reference or vector execution.</param>
-    private void Correct(ReadOnlySpan<double> values, ReadOnlySpan<ulong> validity, Span<ulong> matches, VectorComparison comparison, VectorExecution mode)
+    /// <param name="matches">Cleared and filled comparison result.</param>
+    private void Compare(ReadOnlySpan<double> values, ReadOnlySpan<ulong> validity, VectorComparison comparison, Span<ulong> matches)
     {
+        if (_order != 0 && comparison is (VectorComparison.Equal or VectorComparison.NotEqual))
+        {
+            CompareLanes(values, validity, comparison, matches);
+            return;
+        }
+
+        DoubleVectorKernel.Compare(values, validity, Bound(comparison), _target, matches);
+    }
+
+    /// <summary>Includes or excludes the target in a range comparison when it only borders the constant.</summary>
+    /// <param name="comparison">Requested comparison.</param>
+    /// <returns>Equivalent comparison with the target.</returns>
+    private VectorComparison Bound(VectorComparison comparison) => (_order, comparison) switch
+    {
+        (< 0, VectorComparison.Less) => VectorComparison.LessOrEqual,
+        (< 0, VectorComparison.GreaterOrEqual) => VectorComparison.Greater,
+        (> 0, VectorComparison.LessOrEqual) => VectorComparison.Less,
+        (> 0, VectorComparison.Greater) => VectorComparison.GreaterOrEqual,
+        _ => comparison,
+    };
+
+    /// <summary>Compares each lane with the row engine's numeric order.</summary>
+    /// <param name="values">Contiguous candidate values.</param>
+    /// <param name="validity">Non-null lane bits.</param>
+    /// <param name="comparison">Requested comparison.</param>
+    /// <param name="matches">Cleared and filled comparison result.</param>
+    private void CompareLanes(ReadOnlySpan<double> values, ReadOnlySpan<ulong> validity, VectorComparison comparison, Span<ulong> matches)
+    {
+        matches.Clear();
         for (var lane = 0; lane < values.Length; lane++)
         {
-            if (!VectorKernels.IsValid(validity, lane) || (mode == VectorExecution.Vector && !(Math.Abs(values[lane] - _target) <= _boundary)))
+            if (VectorKernels.IsValid(validity, lane) && VectorKernels.Matches(Order(values[lane]), comparison))
             {
-                continue;
-            }
-
-            var word = lane / VectorColumns.BitsPerWord;
-            var bit = 1UL << (lane % VectorColumns.BitsPerWord);
-            if (VectorKernels.Matches(Order(values[lane]), comparison))
-            {
-                matches[word] |= bit;
-            }
-            else
-            {
-                matches[word] &= ~bit;
+                VectorKernels.Set(matches, lane);
             }
         }
     }
 
-    /// <summary>Compares a typed lane without boxing using the row engine's numeric domains.</summary>
+    /// <summary>Compares a typed lane without boxing.</summary>
     /// <param name="value">Non-null lane.</param>
-    /// <returns>SQL numeric order relative to the literal.</returns>
+    /// <returns>SQL numeric order relative to the constant.</returns>
     private int Order(double value)
     {
         var order = DoubleVectorKernel.Order(value, _target);
-        if (double.IsNaN(value) || double.IsNaN(_target))
-        {
-            return order;
-        }
-
-        if (Outside(value) || _outside || SqlNumericKeys.Tiny(value))
-        {
-            return order == 0 && _exact ? Math.Sign(value) : order;
-        }
-
-        return ((decimal)value).CompareTo(_decimal);
+        return order == 0 ? _order : order;
     }
 }

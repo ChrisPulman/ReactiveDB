@@ -10,6 +10,10 @@ namespace ReactiveDB;
 /// <summary>Captures statement boundaries without publishing a version.</summary>
 public sealed partial class DatabaseTransaction
 {
+    /// <summary>Gets a value indicating whether the staged catalog is still the captured one.</summary>
+    internal bool Unchanged => _writes.Count == 0 && ReferenceEquals(_originals, Basis.Tables) && ReferenceEquals(Sequences, Basis.Sequences)
+        && _definitions == Basis.Definitions;
+
     /// <summary>Captures the staged catalog and its cumulative transaction changes.</summary>
     /// <returns>Reusable savepoint.</returns>
     internal Savepoint CaptureSavepoint() => new(_originals, CopyWrites(_writes), Sequences, Relations, _definitions);

@@ -10,15 +10,15 @@ internal sealed partial class SqlNameBinder
     /// <summary>Collects direct sources. Views already contain catalog keys, macros bind at invocation.</summary>
     /// <param name="bound">Whether names have already been bound.</param>
     /// <param name="relation">Receives each referenced relation.</param>
-    /// <param name="call">Receives calls to visible macros in unexpanded definitions.</param>
-    internal void Dependencies(bool bound, Action<string> relation, Action<SqlMacro> call)
+    /// <param name="call">Receives calls to visible macros in unexpanded definitions, or null when macros are already expanded.</param>
+    internal void Dependencies(bool bound, Action<string> relation, Action<SqlMacro>? call)
     {
         DeclareCtes();
         for (var index = 0; index < _tokens.Count - 1; index++)
         {
-            if (SqlMacroExpander.IsCall(_tokens, index))
+            if (SqlMacroExpander.IsCall(_tokens, index) && !IsReference(index))
             {
-                if (!bound && SqlMacroExpander.ResolveCall(sql, _tokens, ref index, scope.Definitions.Macros, scope.Definitions.TemporaryMacros, scope.Path) is { } macro)
+                if (call is not null && SqlMacroExpander.ResolveCall(sql, _tokens, ref index, scope.Definitions.Macros, scope.Definitions.TemporaryMacros, scope.Path) is { } macro)
                 {
                     call(macro);
                 }
@@ -34,6 +34,11 @@ internal sealed partial class SqlNameBinder
             ReadSource(ref index, bound, relation);
         }
     }
+
+    /// <summary>Recognizes the parent table of a foreign key, whose column list looks like the arguments of a call.</summary>
+    /// <param name="index">Name token.</param>
+    /// <returns>Whether the name follows REFERENCES.</returns>
+    private bool IsReference(int index) => index > 0 && SqlTokens.Upper(sql, _tokens[index - 1]) == "REFERENCES";
 
     /// <summary>Decodes a source and skips references local to the query.</summary>
     /// <param name="index">Source token, advanced through qualification.</param>
@@ -59,7 +64,7 @@ internal sealed partial class SqlNameBinder
     private bool SourcePosition(int index) => SqlTokens.Upper(sql, _tokens[index - 1]) switch
     {
         "FROM" => index == 1 || Keyword(_tokens[index - NextPart]) != "DISTINCT",
-        "JOIN" or "TABLE" => true,
+        "JOIN" or "TABLE" or "PIVOT" or "PIVOT_WIDER" => true,
         "," => SqlNesting.InSourceList(sql.AsSpan(0, _tokens[index].Start).TrimEnd()),
         _ => false,
     };

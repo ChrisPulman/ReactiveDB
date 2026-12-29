@@ -117,7 +117,7 @@ WHERE device_id IN (1, 2, NULL)
 
 SQL three-valued logic applies. A null input yields unknown for membership or a range comparison. An `IN` match is true even when the list also contains `NULL`; an unmatched value is unknown in that case. `NOT IN` with a null list element is false for matching values and unknown for nonmatches, so it selects no rows by itself in a `WHERE` clause. Negating unknown remains unknown. `IS NULL` can select null inputs explicitly.
 
-DOUBLE membership follows SQL numeric equality. Values representable in the decimal comparison domain are normalized using the target runtime, while non-finite and out-of-domain floating values use the applicable floating comparison rules. Text membership is ordinal and case-sensitive. Unsupported input types, literal conversions, expressions, collations or subqueries retain the row engine. Use `EXPLAIN` to check whether a particular predicate was lowered.
+DOUBLE membership follows SQL numeric equality. Each finite value matches only its [exact number](NumericKeys.md), and NaN matches NaN. Text membership is ordinal and case-sensitive. Unsupported input types, literal conversions, expressions, collations or subqueries retain the row engine. Use `EXPLAIN` to check whether a particular predicate was lowered.
 
 ## Comparisons between columns
 
@@ -348,8 +348,7 @@ Ordering can use one or more direct stored Boolean, integer, DOUBLE, VARCHAR or
 TEXT columns, including mixed types. Each term has its own direction and null
 placement. Rows equal on all ORDER BY terms are SQL peers and retain their input
 order. Text keys are compared directly on retained rows. DOUBLE keys use the row
-engine comparison rules, including decimal normalization within its supported domain,
-and order NaN above positive infinity.
+engine comparison rules and order NaN above positive infinity.
 
 Supported computed outputs can be projected after ordering by direct stored keys. For example, with DOUBLE `temperature`, INTEGER `device_id` and TEXT `site`, this query orders by the stored keys and computes the selected output for the retained page.
 
@@ -407,7 +406,7 @@ ANALYZE also reports the number of nonempty batches.
 
 ## Grouped aggregation
 
-Grouped aggregates can use direct Boolean, integer, DOUBLE, VARCHAR and TEXT columns as keys, including mixed types and nullable components. Supported computed integer and DOUBLE arithmetic expressions can also be grouping keys and arguments to `COUNT`, `SUM`, `AVG`, `MIN`, `MAX` and `COUNT(DISTINCT ...)`. Null key components group together. DOUBLE grouping uses the row engine comparison rules, including decimal normalization where applicable, so distinct DOUBLE values can form one group when their decimal comparisons tie. A direct text or Boolean column can feed `COUNT`, `MIN`, `MAX` and `COUNT(DISTINCT ...)` in the same scan. Boolean columns also support `SUM` and `AVG`. Direct DOUBLE columns support `COUNT(DISTINCT ...)` as well as the supported numeric aggregates.
+Grouped aggregates can use direct Boolean, integer, DOUBLE, VARCHAR and TEXT columns as keys, including mixed types and nullable components. Supported computed integer and DOUBLE arithmetic expressions can also be grouping keys and arguments to `COUNT`, `SUM`, `AVG`, `MIN`, `MAX` and `COUNT(DISTINCT ...)`. Null key components group together. DOUBLE grouping uses the row engine comparison rules: each different value forms its own group, and signed zeros share one. A direct text or Boolean column can feed `COUNT`, `MIN`, `MAX` and `COUNT(DISTINCT ...)` in the same scan. Boolean columns also support `SUM` and `AVG`. Direct DOUBLE columns support `COUNT(DISTINCT ...)` as well as the supported numeric aggregates.
 
 For INTEGER `device_id`, `reading` and `active`, for example:
 
@@ -438,7 +437,7 @@ FROM sensor_readings
 GROUP BY site, device_id, temperature;
 ```
 
-`COUNT(DISTINCT temperature)` uses the row engine distinct-value equality for DOUBLE rather than the decimal comparison used for grouping. Consequently values that tie for grouping may still count separately as distinct inputs. The distinct set retains one entry per different non-null value in each group.
+`COUNT(DISTINCT temperature)` uses the same equality as grouping. The distinct set retains one entry per different non-null value in each group.
 
 ```sql
 SELECT site, COUNT(DISTINCT temperature), AVG(temperature)

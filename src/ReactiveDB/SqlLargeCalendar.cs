@@ -21,6 +21,11 @@ internal static class SqlLargeCalendar
     /// <exception cref="FormatException">Unsupported unit or unrepresentable boundary.</exception>
     internal static object Evaluate(string unit, DateTime date, bool asDate, bool truncate)
     {
+        if (IsEra(unit, truncate))
+        {
+            return 1;
+        }
+
         var width = Width(unit);
 
         const int decade = 10;
@@ -47,6 +52,11 @@ internal static class SqlLargeCalendar
     /// <returns>Ordinal or temporal boundary.</returns>
     internal static object Extended(string unit, object source, long year, bool truncate)
     {
+        if (IsEra(unit, truncate))
+        {
+            return year > 0 ? 1 : 0;
+        }
+
         const int decade = 10;
         var width = Width(unit);
         if (truncate)
@@ -58,6 +68,12 @@ internal static class SqlLargeCalendar
         var ordinal = width == decade ? SqlExtendedTemporal.FloorDivide(year, width) : SqlExtendedTemporal.FloorDivide(year - 1, width) + 1;
         return SqlExtendedTemporal.CalendarNumber((long)ordinal);
     }
+
+    /// <summary>Recognizes the era field, which is one from year 1 and zero before it.</summary>
+    /// <param name="unit">Calendar unit.</param>
+    /// <param name="truncate">Whether a boundary is requested, which an era does not have.</param>
+    /// <returns>Whether the era is requested.</returns>
+    private static bool IsEra(string unit, bool truncate) => !truncate && unit.Equals("era", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Resolves the number of years in a large calendar unit.</summary>
     /// <param name="unit">Requested unit.</param>

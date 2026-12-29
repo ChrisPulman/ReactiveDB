@@ -7,6 +7,5 @@ namespace ReactiveDB.UI.Data.Transfer;
 /// <summary>What a folder with an exported database holds.</summary>
 /// <param name="Format">Format of the rows.</param>
 /// <param name="Tables">Table names with their schemas.</param>
-/// <param name="Schemas">Schemas besides the main one.</param>
 /// <param name="Bytes">Size of the files.</param>
-internal sealed record FolderContents(string Format, IReadOnlyList<string> Tables, IReadOnlyList<string> Schemas, long Bytes);
+internal sealed record FolderContents(string Format, IReadOnlyList<string> Tables, long Bytes);

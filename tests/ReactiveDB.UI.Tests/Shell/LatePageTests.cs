@@ -115,7 +115,7 @@ public sealed class LatePageTests
             return Task.CompletedTask;
         });
         var button = Interface.Find<Button>(pages.Start, static button => button.IsEffectivelyVisible);
-        _ = button.Focus();
+        Interface.Focus(button);
         Interface.Press(view, PhysicalKey.Tab);
         var focused = Interface.Focused(view);
         await Assert.That(focused).IsNotNull();

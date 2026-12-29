@@ -97,8 +97,10 @@ internal sealed partial class SqlSeries
 
         var buffer = new long[FilterCapacity];
         var position = (Int128)start;
+        var departure = new AsyncWork.Departure(AsyncWork.ScanBatch / FilterCapacity);
         do
         {
+            await departure.Visit(token);
             var count = 0;
             do
             {

@@ -32,7 +32,7 @@ internal static class LinkObservation
         await foreach (var _ in changes.Reader.ReadAllAsync(cancellationToken).ConfigureAwait(false))
         {
             var update = await EvaluateAsync(native, evaluate, cancellationToken).ConfigureAwait(false);
-            if (update.Version == previous.Version && update.Rows.AsSpan().SequenceEqual(previous.Rows))
+            if (update.Version == previous.Version && update.Rows.Span.SequenceEqual(previous.Rows.Span))
             {
                 continue;
             }

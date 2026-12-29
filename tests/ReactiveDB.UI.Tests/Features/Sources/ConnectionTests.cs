@@ -174,8 +174,7 @@ public sealed class ConnectionTests
         await Interface.UntilAsync(() => HasText(view, $"will create {path}"));
         await Assert.That(File.Exists(path)).IsFalse();
         Fill(view, DatabaseFile, path);
-        Interface.Press(view, PhysicalKey.Enter);
-        await connecting;
+        await Interface.SubmitAsync(view.Shell.Dialogs, connecting);
         await Assert.That(view.Shell.Sources.Items.Count).IsEqualTo(1);
         await Assert.That(File.Exists(path)).IsTrue();
     });
@@ -326,8 +325,7 @@ public sealed class ConnectionTests
         await Interface.UntilAsync(() => HasText(view, "The connection works."));
         Interface.Find<CheckBox>(view.Shell.Dialogs, static box => AutomationProperties.GetName(box) == SavesConnection).IsChecked = true;
         Fill(view, Name, Renamed);
-        Interface.Press(view, PhysicalKey.Enter);
-        await connecting;
+        await Interface.SubmitAsync(view.Shell.Dialogs, connecting);
         var session = (ProviderSession)view.Shell.Sources.Items[0];
         await Assert.That(session.Name).IsEqualTo(Renamed);
         await Assert.That(session.Provider.Name).IsEqualTo(adapter);
@@ -343,8 +341,7 @@ public sealed class ConnectionTests
             var choosing = RunAsync(view, "open-server-database", session);
             await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
             Interface.Type(view, name);
-            Interface.Press(view, PhysicalKey.Enter);
-            await choosing;
+            await Interface.SubmitAsync(view.Shell.Dialogs, choosing);
             var other = view.Shell.Sources.Items[1];
             await Assert.That(other.Name).IsEqualTo(name);
             await Assert.That(await view.Shell.Sources.CloseAsync(other)).IsTrue();
@@ -365,8 +362,7 @@ public sealed class ConnectionTests
     {
         var connecting = view.Shell.Commands.RunAsync(Connect);
         await FillFileAsync(view, path, option);
-        Interface.Press(view, PhysicalKey.Enter);
-        await connecting;
+        await Interface.SubmitAsync(view.Shell.Dialogs, connecting);
     }
 
     /// <summary>Enters the path of a SQLite file and selects an option.</summary>
@@ -398,9 +394,7 @@ public sealed class ConnectionTests
     private static void Fill(MainView view, string name, string text)
     {
         var box = Box(view, name);
-        _ = box.Focus();
-        box.SelectAll();
-        Interface.Type(view, text);
+        Interface.Enter(box, text);
     }
 
     /// <summary>Finds a named input of a dialog.</summary>

@@ -35,6 +35,12 @@ internal sealed partial class SqlInformation
         ? $"{match.Groups["prefix"].Value} information_schema.reactivedb_{match.Groups["kind"].Value}{match.Groups["pragma"].Value}"
         : match.Value;
 
+    /// <summary>Hides the text of a view from a restricted session, because it can name relations and values that the session cannot read.</summary>
+    /// <param name="entry">Captured entry.</param>
+    /// <returns>View definition, or an empty string.</returns>
+    private static string AccessibleDefinition(ITableState entry) =>
+        SqlPermissionContext.Current is null && entry is SqlView view ? view.Definition : string.Empty;
+
     /// <summary>Builds table metadata and counts visible rows.</summary>
     /// <param name="name">Table name.</param>
     /// <param name="entry">Captured entry.</param>
@@ -49,7 +55,7 @@ internal sealed partial class SqlInformation
         var table = entry as SqlTable;
         var (schema, relation) = SqlSchemaNames.Present(name);
         var definition = layout is null
-            ? SqlQuotedNames.Restore((entry as SqlView)?.Definition ?? string.Empty, true)
+            ? SqlQuotedNames.Restore(AccessibleDefinition(entry), true)
             : $"CREATE TABLE {SqlQuotedNames.Restore(name, true)} ({SqlQuotedNames.Restore(layout.Declaration, true)})";
         return [Catalog, 0, schema, SchemaId(schema), relation, identity, null, null, false, SqlSchemaNames.IsTemporary(name),
             layout?.KeyColumns.Count > 0, count, fields.Length, table is null ? null : table.Indexes.Length + table.Lookups.Length + table.Methods.Length + layout!.Positions.Length.CompareTo(0),

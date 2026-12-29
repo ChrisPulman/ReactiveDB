@@ -90,8 +90,8 @@ public sealed class ServerAdminTests
             var session = await scope.AnotherAsync();
             await view.Shell.Sources.AddAsync(session, null);
             var lists = await AdminPage.OpenAsync(view, session, AdminSections.Storage, NativeHealth.IndexReport);
-            _ = lists.View.Focus();
-            _ = lists.Grid.Focus();
+            Interface.Focus(lists.View);
+            Interface.Focus(lists.Grid);
             await Assert.That(lists.Rows[0].Text(IndexAdvice.KeptBy)).IsEqualTo("ix_ab");
             Interface.Click(lists.View, "Remove index…");
             await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
@@ -122,7 +122,7 @@ public sealed class ServerAdminTests
 
             // An open list belongs to the dialog, so its keys select an entry and do not start the work.
             var work = Interface.Find<ComboBox>(shell.Dialogs);
-            _ = work.Focus();
+            Interface.Focus(work);
             var first = PreviewOf(shell);
             Interface.Press(view, PhysicalKey.Space);
             Interface.Press(view, PhysicalKey.ArrowDown);
@@ -189,12 +189,12 @@ public sealed class ServerAdminTests
             lists.Grid.Select(FindRow(lists, AdminNames.Name, "foreign_keys"), 0);
             await Assert.That(Interface.Find<Button>(lists.View, static button => Interface.NameOf(button) == Change).IsEnabled).IsFalse();
             lists.Grid.Select(FindRow(lists, AdminNames.Name, "user_version"), 0);
-            _ = lists.Grid.Focus();
+            Interface.Focus(lists.Grid);
             Interface.Press(view, PhysicalKey.Enter);
             await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
             Interface.Press(view, PhysicalKey.A, RawInputModifiers.Control);
             Interface.Type(view, "42");
-            Interface.Press(view, PhysicalKey.Enter);
+            await Interface.SubmitAsync(shell.Dialogs);
             await Interface.UntilAsync(() => !shell.Dialogs.IsOpen && !lists.IsLoading && lists.Rows[FindRow(lists, AdminNames.Name, "user_version")].Text(AdminNames.Value) == "42");
         });
     }
@@ -241,12 +241,12 @@ public sealed class ServerAdminTests
             await shell.Sources.AddAsync(session, null);
             var lists = await AdminPage.OpenAsync(view, session, AdminSections.Settings);
             lists.Grid.Select(FindRow(lists, AdminNames.Name, name), 0);
-            _ = lists.Grid.Focus();
+            Interface.Focus(lists.Grid);
             Interface.Press(view, PhysicalKey.Enter);
             await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
             Interface.Press(view, PhysicalKey.A, RawInputModifiers.Control);
             Interface.Type(view, value);
-            Interface.Press(view, PhysicalKey.Enter);
+            await Interface.SubmitAsync(shell.Dialogs);
             await Interface.UntilAsync(() => !shell.Dialogs.IsOpen && !lists.IsLoading && shell.Work.Items.Value.Count == 0);
             await Assert.That(lists.Rows[FindRow(lists, AdminNames.Name, name)].Text(AdminNames.Value)).IsEqualTo(value);
         });
@@ -330,8 +330,7 @@ public sealed class ServerAdminTests
             Interface.Click(lists.View, "New user…");
             await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
             Interface.Type(view, name);
-            _ = Interface.Find<TextBox>(shell.Dialogs, static box => box.PasswordChar != default).Focus();
-            Interface.Type(view, "Secret 1");
+            Interface.Enter(Interface.Find<TextBox>(shell.Dialogs, static box => box.PasswordChar != default), "Secret 1");
             await Assert.That(PreviewOf(shell)).StartsWith(adapter is Servers.SqlServer ? "SET XACT_ABORT ON;" : "CREATE ").And.DoesNotContain("Secret");
             Interface.Press(view, PhysicalKey.Enter);
             await Interface.UntilAsync(() => !lists.IsLoading && FindRow(lists, AdminNames.User, user) >= 0);
@@ -372,8 +371,7 @@ public sealed class ServerAdminTests
             Interface.Click(lists.View, "New user…");
             await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
             Interface.Type(view, name);
-            _ = Interface.Find<TextBox>(shell.Dialogs, static box => box.PasswordChar != default).Focus();
-            Interface.Type(view, "Secret 1");
+            Interface.Enter(Interface.Find<TextBox>(shell.Dialogs, static box => box.PasswordChar != default), "Secret 1");
             Interface.Press(view, PhysicalKey.Enter);
             var refusal = adapter is Servers.MySql ? "CREATE USER failed" : "already exists";
             await Interface.UntilAsync(() => Guides.GuidePages.Texts(shell.Dialogs).Contains(refusal, StringComparison.Ordinal) || !shell.Dialogs.IsOpen);
@@ -414,8 +412,7 @@ public sealed class ServerAdminTests
             await Interface.UntilAsync(() => AdminPage.TextOf(shell.Dialogs).Contains("Command to restore the backup", StringComparison.Ordinal));
             var command = Interface.Find<TextBox>(shell.Dialogs).Text;
             await Assert.That(command).Contains("dump --host=").And.Contains(session.Name);
-            Interface.Click(shell.Dialogs, "Copy the backup command");
-            await done;
+            await Interface.SubmitAsync(shell.Dialogs, done, "Copy the backup command");
             await Assert.That(shell.Work.Latest.Value.Text).IsEqualTo("The backup command was copied.");
         });
     }
@@ -444,12 +441,12 @@ public sealed class ServerAdminTests
                 await shell.Sources.AddAsync(session, null);
                 var lists = await AdminPage.OpenAsync(view, session, AdminSections.Storage, ServerAdmin.DatabasesReport);
                 lists.Grid.Select(FindRow(lists, AdminNames.Name, name), 0);
-                _ = lists.Grid.Focus();
+                Interface.Focus(lists.Grid);
                 Interface.Press(view, PhysicalKey.Enter);
                 await Interface.UntilAsync(() => shell.Sources.Items.Count == 2);
                 await Assert.That(shell.Sources.Items[1].Name).IsEqualTo(name);
                 _ = shell.OpenSource(session, AdminSections.Storage);
-                _ = lists.Grid.Focus();
+                Interface.Focus(lists.Grid);
                 Interface.Press(view, PhysicalKey.Enter);
                 await Assert.That(shell.Sources.Items.Count).IsEqualTo(1 + 1);
             });
@@ -590,7 +587,7 @@ public sealed class ServerAdminTests
             Interface.Click(view.Shell.Dialogs, "Cancel statement");
             await Interface.UntilAsync(() => waiting.IsCompleted && !lists.IsLoading);
             await Interface.ReportsAsync(view.Shell.Work, "was canceled");
-            _ = lists.Grid.Focus();
+            Interface.Focus(lists.Grid);
             for (var index = 0; index < lists.Rows.Count; index++)
             {
                 lists.Grid.Select(index, 0);

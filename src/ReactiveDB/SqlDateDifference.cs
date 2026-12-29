@@ -142,9 +142,14 @@ internal static class SqlDateDifference
         }
 
         const long daysPerWeek = 7;
+
+        // The epoch is a Thursday, three days after the start of its week.
+        const long mondayOffset = 3;
         if (unit == Unit.Week)
         {
-            return checked((long)(complete ? (b - a) / (SqlExtendedTemporal.NanosPerDay * daysPerWeek) : (Day(b) - Day(a)) / daysPerWeek));
+            return checked((long)(complete
+                ? (b - a) / (SqlExtendedTemporal.NanosPerDay * daysPerWeek)
+                : SqlExtendedTemporal.FloorDivide(Day(b) + mondayOffset, daysPerWeek) - SqlExtendedTemporal.FloorDivide(Day(a) + mondayOffset, daysPerWeek)));
         }
 
         var scale = unit switch

@@ -18,6 +18,7 @@ public sealed class ListInferenceTests
     [Arguments("[1::BIGINT, 1::UBIGINT]", "HUGEINT[]")]
     [Arguments("[1::UBIGINT, 1::BIGINT]", "HUGEINT[]")]
     [Arguments("[NULL, 1::BIGINT, 1::UBIGINT]", "HUGEINT[]")]
+    [Arguments("[url_decode('a')]", "VARCHAR[]")]
     [Arguments("[[1::BIGINT], [1::UBIGINT]]", "HUGEINT[][]")]
     [Arguments("[[[1::BIGINT]], [[1::UBIGINT]]]", "HUGEINT[][][]")]
     public async Task DeclaredElements(string expression, string expected)
@@ -31,7 +32,6 @@ public sealed class ListInferenceTests
     /// <returns>Verification completion.</returns>
     [Test]
     [Arguments("[1::BIGINT, 'x'::VARCHAR]")]
-    [Arguments("[url_decode('a')]")]
     public async Task UnknownElements(string expression)
     {
         var row = await new Database().Current.QuerySql($"DESCRIBE SELECT {expression} AS v", CancellationToken.None).SingleAsync();

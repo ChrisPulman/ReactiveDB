@@ -108,6 +108,20 @@ public sealed class SqlPackedJoinTests
         await SqlSpillFixture.AssertEquivalentAsync(database, sql, Large, false);
     }
 
+    /// <summary>A build input that no table or projection describes keeps its columns under a budget.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task SummariesJoinAsBuildInput()
+    {
+        const string sql = "SELECT k.v AS v, s.column_type AS t, s.max AS m FROM (VALUES ('i'), ('g'), ('x')) k(v) "
+            + "LEFT JOIN (SUMMARIZE SELECT i, 'g' || CAST(i AS VARCHAR) AS g FROM range(9) t(i)) s ON k.v = s.column_name";
+        var database = new Database();
+        await Assert.That(await SqlSpillFixture.PlanAsync(database, sql, Large, Field)).IsEqualTo(KeyPlan);
+        await SqlSpillFixture.AssertEquivalentAsync(database, sql, Large, false);
+        var rows = await database.Current.QuerySql(sql, CancellationToken.None).ToArrayAsync();
+        await Assert.That(string.Join('|', Array.ConvertAll(rows, static row => $"{row["v"]},{row["t"]},{row["m"]}"))).IsEqualTo("i,BIGINT,8|g,VARCHAR,g8|x,,");
+    }
+
     /// <summary>Other key types, chained inputs and condition subqueries keep their comparison rules.</summary>
     /// <param name="sql">Join query.</param>
     /// <returns>Test completion.</returns>

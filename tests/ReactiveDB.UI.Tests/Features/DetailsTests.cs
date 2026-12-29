@@ -49,7 +49,7 @@ public sealed class DetailsTests
             PressHeader(section);
             await Assert.That(FileWindow.Row(section, 0)).IsEqualTo(first);
             var selector = FileWindow.Input<ComboBox>(section.View, "List");
-            _ = selector.Focus();
+            Interface.Focus(selector);
             Interface.Press(view, PhysicalKey.ArrowDown);
             await Interface.UntilAsync(() => section.Current != Overview && !section.IsLoading);
             await Assert.That(section.Current).IsEqualTo("Row groups");

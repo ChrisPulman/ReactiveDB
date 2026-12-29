@@ -16,6 +16,9 @@ namespace ReactiveDB;
 /// <param name="namedType">Optional catalog declaration.</param>
 internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object?>> readers, Func<T, object?> read, bool packed = false, string? namedType = null) : ISqlStruct
 {
+    /// <summary>Characters that end a field name in a declaration.</summary>
+    private static readonly System.Buffers.SearchValues<char> Delimiters = System.Buffers.SearchValues.Create(" \t\r\n,()[]{}'\"");
+
     /// <summary>Gets the conditional source for a field that is itself a struct.</summary>
     internal ChoiceField? Conditional => read.Target as ChoiceField;
 
@@ -141,22 +144,13 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
 
     /// <summary>Describes an anonymous record by its fields.</summary>
     /// <returns>Field declaration or null for unknown fields.</returns>
-    internal string? StructuralDeclaration()
-    {
-        var fields = new string[names.Count];
-        for (var index = 0; index < names.Count; index++)
-        {
-            var type = SqlCastReader<T>.TypeOf(readers[index].Target);
-            if (type is null)
-            {
-                return null;
-            }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal string? StructuralDeclaration() => Describe(static read => SqlCastReader<T>.TypeOf(read.Target));
 
-            fields[index] = $"{names[index]} {type}";
-        }
-
-        return $"STRUCT({string.Join(", ", fields)})";
-    }
+    /// <summary>Describes the record from fields that are typed as projections.</summary>
+    /// <returns>Record declaration or null for unknown fields.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal string? StaticDeclaration() => Describe(SqlStaticType.Of);
 
     /// <summary>Appends bound fields in declaration order.</summary>
     /// <param name="fields">Destination labels.</param>
@@ -200,6 +194,25 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
     /// <exception cref="FormatException">Selected value is scalar.</exception>
     private static object? ReadConditionalField(object value, string key) =>
         value is Row fields ? fields.GetValueOrDefault(key) : throw new FormatException("Conditional result must be a struct.");
+
+    /// <summary>Describes an anonymous record when every field has a type and a name that a declaration can hold.</summary>
+    /// <param name="type">Finds the type of a field.</param>
+    /// <returns>Record declaration or null.</returns>
+    private string? Describe(Func<Func<T, object?>, string?> type)
+    {
+        var fields = new string[names.Count];
+        for (var index = 0; index < fields.Length; index++)
+        {
+            if (names[index].AsSpan().ContainsAny(Delimiters) || type(readers[index]) is not { } declaration)
+            {
+                return null;
+            }
+
+            fields[index] = $"{names[index]} {declaration}";
+        }
+
+        return $"STRUCT({string.Join(", ", fields)})";
+    }
 
     /// <summary>Looks up a declared field once when binding an expression.</summary>
     /// <param name="field">Field label.</param>

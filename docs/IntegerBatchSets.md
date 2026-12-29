@@ -1,5 +1,10 @@
 # Integer batch set operations
 
+For single columns, use `IntegerSetExtensions`. For composite rows,
+`IntegerSetBatchExtensions` supplies the overloads on
+`IAsyncEnumerable<IntegerSetBatch>`. For example, `rows.DistinctBatchesAsync(token)`
+retains the first occurrence of each complete row.
+
 `SetBatchesAsync` combines two `IAsyncEnumerable<IntegerBatch>` streams. Choose an `IntegerSetOperation` to control whether duplicate occurrences are kept:
 
 | Operation | Result |

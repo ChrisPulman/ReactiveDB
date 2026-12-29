@@ -27,10 +27,15 @@ internal static class SqlPredicateJoin
         var rows = await SqlStatementLimits.Active.CollectAsync(right, token).ConfigureAwait(false);
         var seen = Track(kind, rows.Count);
         var preserve = Preserve(kind);
+
+        // One probe row can visit the whole buffered input, so fewer probe rows may run on the caller.
+        var limit = Math.Max(1, AsyncWork.ScanBatch / Math.Max(1, rows.Count));
+        var departure = new AsyncWork.Departure(limit);
         await using var probe = left.GetAsyncEnumerator(token);
         while (await probe.MoveNextAsync().ConfigureAwait(false))
         {
             token.ThrowIfCancellationRequested();
+            await departure.Visit(token);
             var row = probe.Current;
             var index = await NextAsync(row, rows, condition, 0, token).ConfigureAwait(false);
             if (index == rows.Count && preserve)

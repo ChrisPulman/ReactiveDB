@@ -64,7 +64,7 @@ public sealed class FormChangeTests
         var list = Interface.Find<ListBox>(view.Shell.Dialogs);
         await Interface.UntilAsync(() => list.ItemCount == 1 + 1);
         list.SelectedIndex = 1;
-        _ = list.ContainerFromIndex(1)!.Focus();
+        Interface.Focus(list.ContainerFromIndex(1)!);
         Interface.Find<TextBox>(view.Shell.Dialogs, static box => Avalonia.Automation.AutomationProperties.GetName(box) == NameLabel).Text = Stores;
         await Interface.UntilAsync(() => list.ItemCount == 1 + 1 + 1);
         await Assert.That(list.SelectedIndex).IsEqualTo(1);

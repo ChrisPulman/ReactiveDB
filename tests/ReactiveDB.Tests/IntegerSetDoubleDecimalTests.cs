@@ -34,20 +34,19 @@ public sealed class IntegerSetDoubleDecimalTests
         await Assert.That(SqlDoubleGroupKey.Equal(tiny, 0)).IsFalse();
     }
 
-    /// <summary>Checks that nearby values follow the scalar decimal conversion on the target runtime.</summary>
+    /// <summary>Checks that adjacent values are different keys, whatever a decimal conversion keeps of them.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task SetDouble_NearbyDecimalValues_MatchScalarConversion()
+    public async Task SetDouble_AdjacentValues_StayDistinct()
     {
         var lanes = new SqlIntegerSetLanes(1);
-        var distinct = Convert.ToDecimal(double.BitIncrement(DecimalValue)) != Convert.ToDecimal(DecimalValue);
         await Assert.That(Accept(lanes, DecimalValue)).IsTrue();
-        await Assert.That(Accept(lanes, double.BitIncrement(DecimalValue))).IsEqualTo(distinct);
+        await Assert.That(Accept(lanes, double.BitIncrement(DecimalValue))).IsTrue();
         await Assert.That(Accept(lanes, -DecimalValue)).IsTrue();
-        await Assert.That(Accept(lanes, double.BitDecrement(-DecimalValue))).IsEqualTo(distinct);
+        await Assert.That(Accept(lanes, double.BitDecrement(-DecimalValue))).IsTrue();
     }
 
-    /// <summary>Checks binary identity below the decimal threshold and decimal normalization at it.</summary>
+    /// <summary>Checks distinct values on both sides of the smallest decimal fraction.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
     public async Task SetDouble_ValuesAroundDecimalThreshold_UseExpectedDomain()
@@ -58,7 +57,7 @@ public sealed class IntegerSetDoubleDecimalTests
         await Assert.That(Accept(lanes, double.BitDecrement(tiny))).IsTrue();
         await Assert.That(Accept(lanes, tiny)).IsFalse();
         await Assert.That(Accept(lanes, DecimalThreshold)).IsTrue();
-        await Assert.That(Accept(lanes, double.BitIncrement(DecimalThreshold))).IsFalse();
+        await Assert.That(Accept(lanes, double.BitIncrement(DecimalThreshold))).IsTrue();
         await Assert.That(Accept(lanes, -tiny)).IsTrue();
         await Assert.That(Accept(lanes, double.BitIncrement(-tiny))).IsTrue();
     }

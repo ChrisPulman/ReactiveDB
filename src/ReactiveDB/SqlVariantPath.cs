@@ -186,10 +186,10 @@ internal static class SqlVariantPath
         offset++;
         try
         {
-            using var document = System.Text.Json.JsonDocument.Parse(quoted);
+            using var document = SqlJsonText.Parse(quoted);
             return document.RootElement.GetString()!;
         }
-        catch (System.Text.Json.JsonException error)
+        catch (FormatException error)
         {
             throw new FormatException(InvalidPath, error);
         }

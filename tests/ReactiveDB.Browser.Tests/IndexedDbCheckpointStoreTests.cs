@@ -23,6 +23,32 @@ public sealed class IndexedDbCheckpointStoreTests
         await Assert.That(static () => new IndexedDbCheckpointStore(static _ => Task.FromResult(string.Empty), null!)).Throws<ArgumentNullException>();
     }
 
+    /// <summary>Rejects invalid storage keys before invoking application bindings.</summary>
+    /// <param name="name">Invalid storage key.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(null)]
+    [Arguments("")]
+    [Arguments(" ")]
+    public async Task RejectsInvalidKeys(string? name)
+    {
+        var calls = 0;
+        var store = new IndexedDbCheckpointStore(
+            _ =>
+            {
+                calls++;
+                return Task.FromResult(string.Empty);
+            },
+            (_, _) =>
+            {
+                calls++;
+                return Task.CompletedTask;
+            });
+        await Assert.That(async () => await store.ReadAsync(name!, default)).Throws<ArgumentException>();
+        await Assert.That(async () => await store.WriteAsync(name!, Payload, default)).Throws<ArgumentException>();
+        await Assert.That(calls).IsEqualTo(0);
+    }
+
     /// <summary>Reads missing and present images and encodes complete writes.</summary>
     /// <returns>Test completion.</returns>
     [Test]

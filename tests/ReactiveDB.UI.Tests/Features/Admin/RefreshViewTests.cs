@@ -87,8 +87,7 @@ public sealed class RefreshViewTests
         var done = shell.Commands.RunAsync(CommandNames.RefreshView, new(shell, session, item));
         await Interface.UntilAsync(() => shell.Dialogs.IsOpen);
         var preview = Interface.Find<TextBox>(shell.Dialogs, static box => Avalonia.Automation.AutomationProperties.GetName(box) == "SQL preview").Text ?? string.Empty;
-        Interface.Click(shell.Dialogs, "Refresh");
-        await done;
+        await Interface.SubmitAsync(shell.Dialogs, done, "Refresh");
         return preview;
     }
 }

@@ -6,7 +6,7 @@ Supported fields include %Y/%y years, %m months, %d days, %H/%I hours, %M minute
 
 Missing years default to 1900. Two-digit years use 1969 through 2068. Parsing uses an isolated invariant calendar and does not consult the current culture or timezone.
 
-Use `%Y-%j` for an ordinal date or `%G-W%V-%u` for an ISO week date. Weekday 1 is Monday in ISO layouts. Gregorian layouts use `%U` for weeks starting Sunday or `%W` for weeks starting Monday, paired with `%w` where Sunday is 0.
+Use `%Y-%j` for an ordinal date or `%G-W%V-%u` for an ISO week date. Weekday 1 is Monday in ISO layouts. Week 53 is an error in an ISO year that has only 52 weeks. Gregorian layouts use `%U` for weeks starting Sunday or `%W` for weeks starting Monday, paired with `%w` where Sunday is 0.
 
 ```sql
 SELECT strptime('2024-060', '%Y-%j');          -- 2024-02-29

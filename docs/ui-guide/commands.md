@@ -170,7 +170,7 @@ Long menus keep the commands you need most on the first level and put the others
 | Copy tables to… | Copy several tables or the whole database to another source, with their keys and indexes |  | Database, right-click an attached database, right-click a schema |
 | Copy tables from another source… | Choose another open source and copy its tables |  | Database |
 | Compare data… | Find and remove the differences between two tables, queries, files, backups or versions |  | Tools, right-click a tab, right-click a table or view |
-| Export database as a folder… | Write one text file for each table and the definitions that recreate the database |  | Database |
+| Export database as a folder… | Write one file for each table and the definitions that recreate the database |  | Database |
 | Import database folder… | Read a folder that an export of a ReactiveDB database wrote |  | Open, Database |
 | Publish a file to the web… | Upload a file, such as a finished export, to a web server or S3 storage |  | Tools |
 | Show the latest exported files | Open their folder or copy their paths |  | command search |

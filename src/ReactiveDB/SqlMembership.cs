@@ -7,7 +7,7 @@ namespace ReactiveDB;
 /// <summary>Summarizes one input for three-valued membership and quantified comparisons.</summary>
 /// <param name="indexed">Keep every distinct key when the endpoints cannot decide a match.</param>
 /// <param name="policy">Locale collation of the subquery column, or null.</param>
-internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null)
+internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null) : IDisposable
 {
     /// <summary>Limit captured when building the membership index.</summary>
     private readonly SqlStatementLimits _limits = SqlStatementLimits.Active;
@@ -17,6 +17,12 @@ internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null)
 
     /// <summary>Value order of the endpoints.</summary>
     private readonly Comparison<object?> _compare = policy is null ? SqlComparison.Compare : new SqlOrder(string.Empty, false, false, policy).Compare;
+
+    /// <summary>Bytes reserved for the primary index.</summary>
+    private long _bytes;
+
+    /// <summary>Bytes reserved for the secondary index.</summary>
+    private long _collatedBytes;
 
     /// <summary>Keys indexed again for the left operand's locale collation.</summary>
     private (string Name, HashSet<object> Keys)? _collated;
@@ -30,6 +36,39 @@ internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null)
     /// <summary>Highest non-null value for range comparisons.</summary>
     private object? _maximum;
 
+    /// <inheritdoc/>
+    public void Dispose()
+    {
+        SqlStatementLimits.Resources?.Release(_bytes + _collatedBytes);
+        _bytes = 0;
+        _collatedBytes = 0;
+        _keys?.Clear();
+        _collated = null;
+        _minimum = null;
+        _maximum = null;
+    }
+
+    /// <summary>Reads the membership column while the statement owns the retained keys.</summary>
+    /// <param name="rows">Subquery rows.</param>
+    /// <param name="key">Projected name.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Completion of the scan.</returns>
+    internal async ValueTask ReadAsync(IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows, string key, CancellationToken token)
+    {
+        var cursor = rows.GetAsyncEnumerator(token);
+        try
+        {
+            while (await cursor.MoveNextAsync().ConfigureAwait(false))
+            {
+                Add(cursor.Current[key]);
+            }
+        }
+        finally
+        {
+            await cursor.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
     /// <summary>Adds a projected value.</summary>
     /// <param name="value">Right operand.</param>
     internal void Add(object? value)
@@ -42,7 +81,19 @@ internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null)
 
         if (_keys is not null)
         {
-            _ = _limits.Retain(_keys, value);
+            if (SqlStatementLimits.Resources is null)
+            {
+                _ = _limits.Retain(_keys, value);
+                return;
+            }
+
+            if (!_keys.Contains(value))
+            {
+                _limits.CheckBuffer(_keys.Count + 1L);
+                _bytes += SqlRetainedInput.Charge(value);
+                _ = _keys.Add(value);
+            }
+
             return;
         }
 
@@ -132,7 +183,25 @@ internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null)
 
         if (_collated is not { } current || current.Name != bound.Name)
         {
-            current = (bound.Name, new(_keys!, new SqlJoinKeys([], false, [bound])));
+            SqlStatementLimits.Resources?.Release(_collatedBytes);
+            _collatedBytes = 0;
+            _collated = null;
+#if NET11_0_OR_GREATER
+            current = (bound.Name, [with(new SqlJoinKeys([], false, [bound]))]);
+#else
+            current = (bound.Name, new(new SqlJoinKeys([], false, [bound])));
+#endif
+            foreach (var key in _keys!)
+            {
+                if (current.Keys.Contains(key))
+                {
+                    continue;
+                }
+
+                _collatedBytes += SqlRetainedInput.Charge(key);
+                _ = current.Keys.Add(key);
+            }
+
             _collated = current;
         }
 

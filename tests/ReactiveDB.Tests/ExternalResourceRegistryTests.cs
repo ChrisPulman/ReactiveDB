@@ -142,10 +142,15 @@ public sealed class ExternalResourceRegistryTests
         registry.RegisterExternalResourceType(ProviderName, static _ => Payload, static (_, _, _, _) => { });
         await Assert.That(() => registry.RegisterExternalResourceType("FILES", static _ => string.Empty, static (_, _, _, _) => { })).Throws<ArgumentException>();
         await Assert.That(() => registry.CreateExternalResource("missing", Owner)).Throws<KeyNotFoundException>();
+        await Assert.That(() => registry.CreateExternalResource(null!, Owner)).Throws<ArgumentNullException>();
+        await Assert.That(() => registry.CreateExternalResource(" ", Owner)).Throws<ArgumentException>();
+        await Assert.That(() => registry.DeregisterExternalResource(" ")).Throws<ArgumentException>();
         await Assert.That(() => registry.CreateExternalResource(ProviderName, " ")).Throws<ArgumentException>();
         registry.RegisterExternalResourceType("failure", static _ => throw new IOException(), static (_, _, _, _) => { });
         await Assert.That(() => registry.CreateExternalResource("failure", Owner)).Throws<IOException>();
         var handle = registry.CreateExternalResource(ProviderName, Owner);
+        await Assert.That(() => registry.RegisterExternalResource(null!, BindingName, handle)).Throws<ArgumentNullException>();
+        await Assert.That(registry.GetPendingCleanup()[0]).IsEqualTo(handle);
         await Assert.That(() => registry.RegisterExternalResource(ProviderName, " ", handle)).Throws<ArgumentException>();
         await Assert.That(registry.GetPendingCleanup()[0]).IsEqualTo(handle);
         await Assert.That(() => registry.RegisterExternalResource(ProviderName, "name", null!)).Throws<ArgumentNullException>();

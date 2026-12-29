@@ -21,15 +21,27 @@ public sealed class DatabaseFolderTests
         CREATE VIEW sales.latest AS SELECT id FROM sales.orders;
         CREATE SEQUENCE numbers START 5;
         CREATE MACRO twice(a) AS a * 2;
+        CREATE MACRO raised(a, extra := 3) AS twice(a) + extra;
+        CREATE MACRO sales.of_person(wanted) AS TABLE SELECT id FROM sales.orders WHERE person = wanted;
+        CREATE VIEW doubled AS SELECT raised(id) AS value FROM people;
         INSERT INTO people VALUES (1, 'Ann', ['a', 'b'], 1.50, TIMESTAMP '2026-01-02 03:04:05.123456', 7), (2, 'Bruno', NULL, NULL, NULL, NULL);
         INSERT INTO sales.orders VALUES (1, 1), (2, 2);
         """;
+
+    /// <summary>New database that receives a folder.</summary>
+    private const string CopyFile = "copy.dbrx";
+
+    /// <summary>Rows of the tables that refer to each other.</summary>
+    private const long Members = 2;
 
     /// <summary>Rows of both tables.</summary>
     private const long Rows = 4;
 
     /// <summary>Reads the imported tables.</summary>
     private const string All = "SELECT p.name, p.tags[2], p.amount, p.at, o.id FROM people p JOIN sales.orders o ON o.person = p.id ORDER BY o.id";
+
+    /// <summary>Names and parameters of the macros.</summary>
+    private const string Macros = "SELECT schema_name, function_name, parameters FROM reactivedb_functions() WHERE internal = false ORDER BY function_name";
 
     /// <summary>Writes a database, reads it into a new file, and refuses to read it twice.</summary>
     /// <returns>Completion of the test.</returns>
@@ -42,11 +54,6 @@ public sealed class DatabaseFolderTests
         _ = await source.ExecuteAsync(Shop, CancellationToken.None);
         var working = source.WorkingFolder;
         var limits = await DatabaseFolder.LimitsAsync(source, CancellationToken.None);
-        await Assert.That(string.Join(',', limits.Macros)).IsEqualTo("twice");
-        await Assert.That(limits.Reserved).IsEmpty();
-        _ = await source.ExecuteAsync("CREATE TABLE aux (id INTEGER, name VARCHAR)", CancellationToken.None);
-        await Assert.That(string.Join(',', (await DatabaseFolder.LimitsAsync(source, CancellationToken.None)).Reserved)).IsEqualTo("aux");
-        _ = await source.ExecuteAsync("DROP TABLE aux", CancellationToken.None);
         await Assert.That(string.Join(',', limits.NotCsv)).IsEqualTo("people.tags (VARCHAR[])");
         await Assert.That(string.Join(',', limits.NotParquet)).IsEqualTo("people.big (HUGEINT)");
 
@@ -56,17 +63,51 @@ public sealed class DatabaseFolderTests
         var contents = await DatabaseFolder.ReadAsync(folder, CancellationToken.None);
         await Assert.That(string.Join(',', contents.Tables)).IsEqualTo("people,sales.orders");
 
-        var path = Path.Combine(directory.Path, "copy.dbrx");
+        var path = Path.Combine(directory.Path, CopyFile);
         await using (var copy = await DatabaseFolder.CreateAsync(path, folder, CancellationToken.None))
         {
             await Assert.That(await SessionReader.TextAsync(copy, All)).IsEqualTo(await SessionReader.TextAsync(source, All));
             await Assert.That(await SessionReader.TextAsync(copy, "SELECT count(*) FROM sales.latest")).IsEqualTo("2");
+            await Assert.That(await SessionReader.TextAsync(copy, Macros)).IsEqualTo(await SessionReader.TextAsync(source, Macros));
+            await Assert.That(await SessionReader.TextAsync(copy, "SELECT twice(21)")).IsEqualTo("42");
+            await Assert.That(await SessionReader.TextAsync(copy, "SELECT raised(4, extra := 1)")).IsEqualTo("9");
+            await Assert.That(await SessionReader.TextAsync(copy, "SELECT max(value) FROM doubled")).IsEqualTo("7");
+            await Assert.That(await SessionReader.TextAsync(copy, "SELECT id FROM sales.of_person(2)")).IsEqualTo("2");
             await Assert.That(async () => await DatabaseFolder.ImportAsync((NativeSession)copy, folder, CancellationToken.None)).Throws<InputException>();
         }
 
         File.Delete(Path.Combine(folder, "people.json"));
         await Assert.That(async () => await DatabaseFolder.CreateAsync(Path.Combine(directory.Path, "broken.dbrx"), folder, CancellationToken.None)).Throws<InputException>();
         await Assert.That(Directory.GetFileSystemEntries(directory.Path, "broken*")).IsEmpty();
+    }
+
+    /// <summary>A folder keeps roles, full-text indexes and tables that refer to each other.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task LaterObjectsSurviveFolder()
+    {
+        using var directory = new TemporaryDirectory();
+        var folder = Path.Combine(directory.Path, "team");
+        await using var source = SourceFactory.CreateMemory(1);
+        foreach (var statement in new[]
+        {
+            "CREATE TABLE staff (id INTEGER PRIMARY KEY, team INTEGER, note VARCHAR)",
+            "CREATE TABLE teams (id INTEGER PRIMARY KEY, lead INTEGER REFERENCES staff(id))",
+            "INSERT INTO staff VALUES (1, 1, 'red apples')",
+            "INSERT INTO teams VALUES (1, 1)",
+            "ALTER TABLE staff ADD FOREIGN KEY (team) REFERENCES teams(id)",
+            "PRAGMA create_fts_index('staff', 'id', 'note')",
+            "CREATE ROLE reader",
+        })
+        {
+            _ = await source.ExecuteAsync(statement, CancellationToken.None);
+        }
+
+        await Assert.That(await DatabaseFolder.ExportAsync(source, folder, DatabaseFolder.Json, CancellationToken.None)).IsEqualTo(Members);
+        await using var copy = await DatabaseFolder.CreateAsync(Path.Combine(directory.Path, CopyFile), folder, CancellationToken.None);
+        await Assert.That(await SessionReader.TextAsync(copy, "SELECT id FROM staff WHERE fts_main_staff.match_bm25(id, 'apples') IS NOT NULL")).IsEqualTo("1");
+        await Assert.That(async () => await copy.ExecuteAsync("INSERT INTO staff VALUES (2, 9, 'pears')", CancellationToken.None)).ThrowsException();
+        await Assert.That(async () => await copy.ExecuteAsync("INSERT INTO teams VALUES (2, 9)", CancellationToken.None)).ThrowsException();
     }
 
     /// <summary>Exact numbers, times, lists and structures come back from Parquet files as they were.</summary>
@@ -86,7 +127,7 @@ public sealed class DatabaseFolderTests
             CancellationToken.None);
         await Assert.That((await DatabaseFolder.LimitsAsync(source, CancellationToken.None)).NotParquet).IsEmpty();
         _ = await DatabaseFolder.ExportAsync(source, folder, DatabaseFolder.Parquet, CancellationToken.None);
-        await using var copy = await DatabaseFolder.CreateAsync(Path.Combine(directory.Path, "copy.dbrx"), folder, CancellationToken.None);
+        await using var copy = await DatabaseFolder.CreateAsync(Path.Combine(directory.Path, CopyFile), folder, CancellationToken.None);
         await Assert.That(await SessionReader.TextAsync(copy, Read)).IsEqualTo(await SessionReader.TextAsync(source, Read));
     }
 
@@ -113,6 +154,73 @@ public sealed class DatabaseFolderTests
         }
 
         await Assert.That(wrong).IsEmpty();
+    }
+
+    /// <summary>Only values that are written can keep a database from a format, so views and generated columns do not count.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task ViewsDoNotLimitTheFormat()
+    {
+        using var directory = new TemporaryDirectory();
+        await using var source = SourceFactory.CreateMemory(1);
+        _ = await source.ExecuteAsync(
+            """
+            CREATE TABLE aux (id INTEGER, large HUGEINT GENERATED ALWAYS AS (CAST(id AS HUGEINT)));
+            CREATE TABLE manifest (id INTEGER, note VARCHAR);
+            CREATE VIEW listed AS SELECT ['a', 'b'] AS tags, CAST(id AS HUGEINT) AS big FROM aux;
+            INSERT INTO aux (id) VALUES (1);
+            INSERT INTO manifest VALUES (2, 'x');
+            """,
+            CancellationToken.None);
+        var limits = await DatabaseFolder.LimitsAsync(source, CancellationToken.None);
+        await Assert.That(string.Join(',', [.. limits.NotCsv, .. limits.NotParquet])).IsEmpty();
+        const string query = "SELECT a.large, m.note FROM aux a CROSS JOIN manifest m";
+        var expected = await SessionReader.TextAsync(source, query);
+        foreach (var format in new[] { DatabaseFolder.Json, DatabaseFolder.Csv, DatabaseFolder.Parquet })
+        {
+            var folder = Path.Combine(directory.Path, format);
+            await Assert.That(await DatabaseFolder.ExportAsync(source, folder, format, CancellationToken.None)).IsEqualTo(Members);
+            await using var copy = await DatabaseFolder.CreateAsync(Path.Combine(directory.Path, $"{format}.dbrx"), folder, CancellationToken.None);
+            await Assert.That(await SessionReader.TextAsync(copy, query)).IsEqualTo(expected);
+        }
+    }
+
+    /// <summary>Quoted names, combining marks and a parent folder with brackets work, and messages have the written names.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task WrittenNamesAreKept()
+    {
+        const string marked = "cafe\u0301";
+        using var directory = new TemporaryDirectory();
+        var folder = Path.Combine(directory.Path, "data [1] {a}", "names");
+        await using var source = SourceFactory.CreateMemory(1);
+        _ = await source.ExecuteAsync($"CREATE TABLE \"order lines\" (id INTEGER); CREATE TABLE {marked} (id INTEGER); INSERT INTO {marked} VALUES (1), (2)", CancellationToken.None);
+        await Assert.That(await DatabaseFolder.ExportAsync(source, folder, DatabaseFolder.Csv, CancellationToken.None)).IsEqualTo(Members);
+        await Assert.That((await DatabaseFolder.ReadAsync(folder, CancellationToken.None)).Tables).IsEquivalentTo(["order lines", marked]);
+        await using var copy = await DatabaseFolder.CreateAsync(Path.Combine(directory.Path, CopyFile), folder, CancellationToken.None);
+        await Assert.That(await SessionReader.TextAsync(copy, $"SELECT count(*) FROM {marked}")).IsEqualTo("2");
+        await using var taken = SourceFactory.CreateMemory(1);
+        _ = await taken.ExecuteAsync("CREATE TABLE \"order lines\" (id INTEGER)", CancellationToken.None);
+        var error = await Assert.That(async () => await DatabaseFolder.ImportAsync(taken, folder, CancellationToken.None)).Throws<InputException>();
+        await Assert.That(error!.Message).Contains("of this folder: order lines.");
+    }
+
+    /// <summary>A folder of an earlier release has tables of a schema without the statement that creates it.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task EarlierSchemasAreCreated()
+    {
+        using var directory = new TemporaryDirectory();
+        var folder = Directory.CreateDirectory(Path.Combine(directory.Path, "old")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(folder, "sales\u2040t.csv"), "id\n7\n");
+        await File.WriteAllTextAsync(
+            Path.Combine(folder, "manifest.json"),
+            """
+            {"format": "ReactiveDB export", "version": 1, "data": "csv", "schema": ["CREATE TABLE sales\u2040t (id INTEGER)"],
+             "tables": [{"name": "sales\u2040t", "file": "sales\u2040t.csv"}], "sequences": []}
+            """);
+        await using var copy = await DatabaseFolder.CreateAsync(Path.Combine(directory.Path, CopyFile), folder, CancellationToken.None);
+        await Assert.That(await SessionReader.TextAsync(copy, "SELECT id FROM sales.t")).IsEqualTo("7");
     }
 
     /// <summary>Writes a database as Parquet files.</summary>

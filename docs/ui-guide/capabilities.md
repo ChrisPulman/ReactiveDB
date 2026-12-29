@@ -62,7 +62,7 @@ Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd> to find a command by its nam
 | Save rows as CSV, Excel, JSON, Parquet, ORC, Avro, Arrow, SQL, Markdown or a web page | **Export rows…**, **Export several tables…** | [Export rows](moving-data.md#export-rows) |
 | Copy rows or tables to another database | **Copy to…**, **Copy tables to…** | [Copy a table](moving-data.md#copy-a-table-or-result-to-another-source) |
 | Find the differences between two tables, and remove them | **Compare data…** | [Compare two tables](moving-data.md#compare-two-tables) |
-| Save a database as text files, and read them again | **Export database as a folder…**, **Import database folder…** | [Save a database as a folder](moving-data.md#save-a-reactivedb-database-as-a-folder) |
+| Save a database as files, and read them again | **Export database as a folder…**, **Import database folder…** | [Save a database as a folder](moving-data.md#save-a-reactivedb-database-as-a-folder) |
 | Upload a file | **Publish a file to the web…** | [Publish a file](moving-data.md#publish-a-file-to-the-web) |
 
 ### Design a database
@@ -122,7 +122,7 @@ CROSS JOIN LATERAL (
 
 ### Keep rows only until the database closes
 
-A temporary table is not stored in the file.
+A temporary table is not stored in the file, and only the tab that creates it can use it. It also works in a transaction, with savepoints, and after `USE` has selected another schema. One limit remains: while an attached database is selected with `USE`, a transaction from `BEGIN` to `COMMIT` cannot use temporary tables, views and macros of the tab. A message says so and nothing is changed. Run the statements without `BEGIN`, or select the main database first.
 
 ```sql
 CREATE TEMP TABLE large_orders AS

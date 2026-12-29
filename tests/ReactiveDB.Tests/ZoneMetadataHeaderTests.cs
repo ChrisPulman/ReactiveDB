@@ -31,7 +31,25 @@ public sealed class ZoneMetadataHeaderTests
         await Assert.That(document.RootElement[firstEntry - 1].GetString()).IsEqualTo("2025b");
     }
 
-    /// <summary>Rejects absent, malformed, misplaced or incompatible release headers for both formats.</summary>
+    /// <summary>Accepts every well-formed release and recognizes one that differs from the embedded release.</summary>
+    /// <param name="release">Recorded release.</param>
+    /// <param name="foreign">Whether the stored rules can differ.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("2025b", false)]
+    [Arguments("2024a", true)]
+    [Arguments("2031ab", true)]
+    public async Task RecognizesOtherRelease(string release, bool foreign)
+    {
+        foreach (var journal in new[] { false, true })
+        {
+            using var document = JsonDocument.Parse($"{Header(journal)},\"{release}\"]");
+            _ = RecoveryFraming.Validate(document.RootElement, journal, CancellationToken.None);
+            await Assert.That(RecoveryFraming.Foreign(document.RootElement, journal)).IsEqualTo(foreign);
+        }
+    }
+
+    /// <summary>Rejects absent, malformed or misplaced release headers for both formats.</summary>
     /// <param name="suffix">Fields after the commit identities.</param>
     /// <returns>Test completion.</returns>
     [Test]
@@ -44,7 +62,9 @@ public sealed class ZoneMetadataHeaderTests
     [Arguments(",{}")]
     [Arguments(",\"\"")]
     [Arguments(",\" \"")]
-    [Arguments(",\"2024a\"")]
+    [Arguments(",\"2024\"")]
+    [Arguments(",\"2024abc\"")]
+    [Arguments(",\"202xa\"")]
     [Arguments(",\"2025B\"")]
     [Arguments(",[\"view\",[]],\"2025b\"")]
     public async Task RejectsInvalidRelease(string suffix)

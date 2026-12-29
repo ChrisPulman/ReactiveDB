@@ -115,7 +115,7 @@ internal static class SqlVariantText
         null => "null",
         bool boolean => boolean ? "true" : "false",
         float number => number.ToString("R", CultureInfo.InvariantCulture),
-        double number => number.ToString("R", CultureInfo.InvariantCulture),
+        double number => SqlRealNumber.Text(number),
         DateOnly date => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
         TimeOnly time => time.ToString("O", CultureInfo.InvariantCulture),
         DateTime timestamp => timestamp.ToString("O", CultureInfo.InvariantCulture),

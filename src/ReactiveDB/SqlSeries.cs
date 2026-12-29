@@ -24,9 +24,11 @@ internal sealed partial class SqlSeries(long start, long step, Int128 bound, str
     public async IAsyncEnumerator<long> GetAsyncEnumerator(CancellationToken cancellationToken = default)
     {
         await Task.CompletedTask.ConfigureAwait(false);
+        var departure = new AsyncWork.Departure(AsyncWork.ScanBatch);
         for (var current = (Int128)start; Within(current); current += step)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            await departure.Visit(cancellationToken);
             yield return (long)current;
         }
     }

@@ -28,7 +28,7 @@ internal sealed class SqlAlter
         @"\A(?:RENAME\s+(?:(?:COLUMN\s+)?(?<column>\w+)\s+)?TO\s+(?<rename>\w+)"
         + @"|ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+(?<preserve>EXISTS)\s+)?(?<addition>(?<first>\w+)[\s\S]+)"
         + @"|DROP\s+CONSTRAINT\s+(?:IF\s+(?<optional>EXISTS)\s+)?(?<discard>\w+)"
-        + @"|(?<remove>DROP)\s+(?:COLUMN\s+)?(?:IF\s+(?<optional>EXISTS)\s+)?(?<column>\w+)|" + Attribute + @")\z",
+        + @"|(?<remove>DROP)\s+(?:COLUMN\s+)?(?:IF\s+(?<optional>EXISTS)\s+)?(?<column>\w+)(?:\s+(?<behavior>RESTRICT|CASCADE))?|" + Attribute + @")\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Initializes a new instance of the <see cref="SqlAlter"/> class.</summary>

@@ -42,6 +42,21 @@ public sealed class SqlCatalogDetailsTests
         await Assert.That(rows[0]["datetime_precision"]).IsEqualTo(time);
     }
 
+    /// <summary>Generated columns are reported with their expression as it was written.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task GeneratedColumns()
+    {
+        var db = new Database();
+        var token = CancellationToken.None;
+        _ = await db.ExecuteSqlAsync("CREATE TABLE prices (\"net price\" INTEGER, gross INTEGER GENERATED ALWAYS AS (\"net price\" * 2))", token);
+        var rows = await db.Current.QuerySql("SELECT is_generated, generation_expression FROM information_schema.columns ORDER BY ordinal_position", token).ToArrayAsync(token);
+        await Assert.That(rows[0]["is_generated"]).IsEqualTo("NEVER");
+        await Assert.That(rows[0]["generation_expression"]).IsNull();
+        await Assert.That(rows[1]["is_generated"]).IsEqualTo("ALWAYS");
+        await Assert.That(rows[1]["generation_expression"]).IsEqualTo("\"net price\" * 2");
+    }
+
     /// <summary>Reports reverse component order, implicit key names and null checks.</summary>
     /// <returns>Test completion.</returns>
     [Test]

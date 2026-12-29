@@ -18,51 +18,13 @@ internal static class SqlDoubleGroupKey
             return true;
         }
 
-        if (!first.HasValue || !second.HasValue)
-        {
-            return false;
-        }
-
-        var left = BitConverter.Int64BitsToDouble(first.Value);
-        var right = BitConverter.Int64BitsToDouble(second.Value);
-        if (double.IsNaN(left) || double.IsNaN(right))
-        {
-            return double.IsNaN(left) && double.IsNaN(right);
-        }
-
-        return OutsideDecimal(left) || OutsideDecimal(right) || SqlNumericKeys.EitherTiny(left, right)
-            ? left.CompareTo(right) == 0
-            : (decimal)left == (decimal)right;
+        // Different bits are peers only for signed zeros and NaN payloads.
+        return first.HasValue && second.HasValue
+            && DoubleVectorKernel.Order(BitConverter.Int64BitsToDouble(first.Value), BitConverter.Int64BitsToDouble(second.Value)) == 0;
     }
 
-    /// <summary>Hashes a nullable floating key in its shared SQL numeric domain.</summary>
+    /// <summary>Hashes a nullable floating key.</summary>
     /// <param name="bits">Nullable IEEE representation.</param>
-    /// <returns>The normalized scalar hash.</returns>
-    internal static int Hash(long? bits)
-    {
-        if (!bits.HasValue)
-        {
-            return 0;
-        }
-
-        var value = BitConverter.Int64BitsToDouble(bits.Value);
-        if (SqlNumericKeys.Tiny(value))
-        {
-            return value.GetHashCode();
-        }
-
-        if (OutsideDecimal(value) || double.IsNaN(value))
-        {
-            return value >= (double)Int128.MinValue && value < (double)Int128.MaxValue
-                ? ((Int128)value).GetHashCode()
-                : value.GetHashCode();
-        }
-
-        return ((decimal)value).GetHashCode();
-    }
-
-    /// <summary>Identifies values outside the floating bounds available for decimal conversion.</summary>
-    /// <param name="value">Floating value.</param>
-    /// <returns>Whether conversion uses the wider numeric domain.</returns>
-    private static bool OutsideDecimal(double value) => value <= (double)decimal.MinValue || value >= (double)decimal.MaxValue;
+    /// <returns>A hash shared by both zeros and by all NaN values.</returns>
+    internal static int Hash(long? bits) => bits.HasValue ? BitConverter.Int64BitsToDouble(bits.Value).GetHashCode() : 0;
 }

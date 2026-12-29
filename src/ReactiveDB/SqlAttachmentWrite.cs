@@ -9,6 +9,9 @@ namespace ReactiveDB;
 /// <summary>Routes a single mutation without rewriting literals or column qualifiers.</summary>
 internal static class SqlAttachmentWrite
 {
+    /// <summary>Rejected cross-catalog and read-only write message.</summary>
+    private const string WritableError = "A mutation requires a single writable catalog.";
+
     /// <summary>Target modifiers.</summary>
     private static readonly FrozenSet<string> Modifiers = FrozenSet.ToFrozenSet(["IF", "EXISTS", "NOT", "OR", "REPLACE", "IGNORE", "TEMP", "TEMPORARY"], StringComparer.Ordinal);
 
@@ -52,8 +55,37 @@ internal static class SqlAttachmentWrite
         SqlCatalogSelection? selection)
     {
         var tokens = SqlTokens.Tokenize(sql);
+        var target = selection?.Database ?? primary;
+        var head = SqlTokens.Upper(sql, tokens[0]);
+        if (head is "PREPARE" or "DEALLOCATE")
+        {
+            return target.ReadOnly
+                ? throw new InvalidOperationException(WritableError)
+                : (target.Executor, sql);
+        }
+
+        return RouteRelations(sql, tokens, primary, bindings, selection);
+    }
+
+    /// <summary>Routes table targets and dependencies within the chosen catalog.</summary>
+    /// <param name="sql">Normalized SQL.</param>
+    /// <param name="tokens">Statement tokens.</param>
+    /// <param name="primary">Primary catalog.</param>
+    /// <param name="bindings">Attached catalogs.</param>
+    /// <param name="selection">Selected namespace.</param>
+    /// <returns>Executor and statement.</returns>
+    /// <exception cref="InvalidOperationException">The target is read-only or references another catalog.</exception>
+    /// <exception cref="FormatException">The statement is empty.</exception>
+    private static (ISqlReturningExecutor Executor, string Statement) RouteRelations(
+        string sql,
+        List<SqlToken> tokens,
+        SqlAttachedDatabase primary,
+        Dictionary<string, SqlAttachedDatabase> bindings,
+        SqlCatalogSelection? selection)
+    {
         var edits = new List<SqlEdit>();
         var target = selection?.Database ?? primary;
+        var head = SqlTokens.Upper(sql, tokens[0]);
         var first = Target(sql, tokens);
         if (tokens.Count == 1)
         {
@@ -68,7 +100,8 @@ internal static class SqlAttachmentWrite
                 continue;
             }
 
-            var routed = Relation(sql, tokens, index, primary, bindings, selection, schemaDefinition);
+            var options = Options(sql, tokens, index, first, schemaDefinition, head);
+            var routed = Relation(sql, tokens, index, primary, bindings, selection, options);
             if (index == first)
             {
                 target = routed.Database;
@@ -76,7 +109,7 @@ internal static class SqlAttachmentWrite
 
             if (target != routed.Database)
             {
-                throw new InvalidOperationException("A mutation requires a single writable catalog.");
+                throw new InvalidOperationException(WritableError);
             }
 
             if (routed.Edit is { } edit)
@@ -87,7 +120,7 @@ internal static class SqlAttachmentWrite
 
         if (target.ReadOnly)
         {
-            throw new InvalidOperationException("A mutation requires a single writable catalog.");
+            throw new InvalidOperationException(WritableError);
         }
 
         return (target.Executor, SqlTokens.Apply(sql, edits));
@@ -100,7 +133,7 @@ internal static class SqlAttachmentWrite
     /// <param name="primary">Primary catalog.</param>
     /// <param name="bindings">Attached catalogs.</param>
     /// <param name="selection">Active namespace.</param>
-    /// <param name="schemaDefinition">Whether schema names are being declared.</param>
+    /// <param name="options">The relation's role in the statement.</param>
     /// <returns>Resolved database and optional SQL edit.</returns>
     private static (SqlAttachedDatabase Database, SqlEdit? Edit) Relation(
         string sql,
@@ -109,23 +142,74 @@ internal static class SqlAttachmentWrite
         SqlAttachedDatabase primary,
         Dictionary<string, SqlAttachedDatabase> bindings,
         SqlCatalogSelection? selection,
-        bool schemaDefinition)
+        RelationOptions options)
     {
         var database = selection?.Database ?? primary;
         var qualified = tokens[index + 1].Kind == SqlTokenKind.Dot;
         var name = SqlIdentifier.Decode(SqlTokens.Text(sql, tokens[index]));
-        if (qualified && Catalog(name, primary, bindings) is { } attached)
+        return qualified && Catalog(name, primary, bindings) is { } attached
+            ? (attached, Prefix(tokens, index, options.SchemaDefinition))
+            : (database, SelectedEdit(tokens[index], name, selection, qualified, options));
+    }
+
+    /// <summary>Determines whether selection requires an edit for a relation.</summary>
+    /// <param name="token">Name token.</param>
+    /// <param name="name">Decoded name.</param>
+    /// <param name="selection">Selected namespace.</param>
+    /// <param name="qualified">Whether the name is already qualified.</param>
+    /// <param name="options">The relation's role.</param>
+    /// <returns>Qualification edit, if needed.</returns>
+    private static SqlEdit? SelectedEdit(SqlToken token, string name, SqlCatalogSelection? selection, bool qualified, RelationOptions options) =>
+        !qualified && selection is not null && !options.SchemaDefinition && !options.Temporary
+            ? SelectedRelation(token, name, selection, options.Creation)
+            : null;
+
+    /// <summary>Qualifies an unqualified name using temporary shadowing and the selected schema.</summary>
+    /// <param name="token">Name token.</param>
+    /// <param name="name">Decoded name.</param>
+    /// <param name="selection">Selected catalog and schema.</param>
+    /// <param name="creation">Whether this is a newly created object.</param>
+    /// <returns>Qualification edit.</returns>
+    private static SqlEdit SelectedRelation(SqlToken token, string name, SqlCatalogSelection selection, bool creation)
+    {
+        var snapshot = selection.Database.Current;
+        var scope = new SqlNameScope(snapshot.Definitions, selection.Path, snapshot, snapshot.HasTemporary);
+        var key = creation ? null : scope.Find(token.Kind == SqlTokenKind.Quoted ? SqlQuotedNames.Encode(name) : name);
+        var schema = key is not null && SqlSchemaNames.IsTemporary(key) ? SqlSchemaNames.Temporary : selection.Schema;
+        var replacement = $"{SqlIdentifier.Quote(schema)}.{SqlIdentifier.Quote(name)}";
+        return new(token.Start, token.Length, replacement);
+    }
+
+    /// <summary>Determines the role of a relation in a mutation.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <param name="tokens">Statement tokens.</param>
+    /// <param name="index">Relation index.</param>
+    /// <param name="first">Target index.</param>
+    /// <param name="schemaDefinition">Whether this is a schema declaration.</param>
+    /// <param name="head">Leading command.</param>
+    /// <returns>Relation options.</returns>
+    private static RelationOptions Options(string sql, List<SqlToken> tokens, int index, int first, bool schemaDefinition, string head)
+    {
+        var creation = index == first && head == "CREATE";
+        return new(schemaDefinition, creation, creation && IsTemporary(sql, tokens, first));
+    }
+
+    /// <summary>Checks the modifiers preceding a created target.</summary>
+    /// <param name="sql">Statement text.</param>
+    /// <param name="tokens">Token stream.</param>
+    /// <param name="target">Target index.</param>
+    /// <returns>Whether TEMP or TEMPORARY appears before the target.</returns>
+    private static bool IsTemporary(string sql, List<SqlToken> tokens, int target)
+    {
+        for (var index = 1; index < target; index++)
         {
-            return (attached, Prefix(tokens, index, schemaDefinition));
+            if (SqlTokens.Upper(sql, tokens[index]) is "TEMP" or "TEMPORARY")
+            {
+                return true;
+            }
         }
 
-        if (!qualified && selection is not null && !schemaDefinition)
-        {
-            var replacement = $"{SqlIdentifier.Quote(selection.Schema)}.{SqlIdentifier.Quote(name)}";
-            return (database, new SqlEdit(tokens[index].Start, tokens[index].Length, replacement));
-        }
-
-        return (database, null);
+        return false;
     }
 
     /// <summary>Resolves a catalog prefix or leaves an ordinary schema intact.</summary>
@@ -210,4 +294,10 @@ internal static class SqlAttachmentWrite
             ("" or "TRUNCATE", _) => index,
             _ => -1,
         };
+
+    /// <summary>Describes a relation's role within a mutation.</summary>
+    /// <param name="SchemaDefinition">Whether a schema is being declared.</param>
+    /// <param name="Creation">Whether this is a newly created target.</param>
+    /// <param name="Temporary">Whether the created target is temporary.</param>
+    private readonly record struct RelationOptions(bool SchemaDefinition, bool Creation, bool Temporary);
 }

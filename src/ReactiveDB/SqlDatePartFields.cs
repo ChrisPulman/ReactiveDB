@@ -21,6 +21,7 @@ internal static class SqlDatePartFields
             throw new FormatException("Expected a nonempty list of unique date part names.");
         }
 
+        var type = SqlStaticType.Of(input);
         var readers = new List<Func<T, object?>>(names.Count);
         foreach (var name in names)
         {
@@ -29,7 +30,7 @@ internal static class SqlDatePartFields
                 throw new FormatException("Unsupported date part field.");
             }
 
-            readers.Add(row => Read(name, input(row)));
+            readers.Add(SqlProjectionReader<T>.Bind(row => Read(name, input(row)), SqlFunctionType.Part(name, type)));
         }
 
         return new SqlStructReader<T>(names, readers, row =>

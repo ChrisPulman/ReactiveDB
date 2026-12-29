@@ -44,6 +44,14 @@ public sealed class ReleasedPackageFixtureTests
     [Arguments("alpha2.wal", "AEE04510192631709ABD51F21571E777675C15C3454799DEAAF8CD3019F41322")]
     [Arguments("alpha3.dbrx", "E59C4C9A4ADAA08C22B9659264EFA3046806D6AD5F67E38E067A0B21DDAF3ADB")]
     [Arguments("alpha3.wal", "33F7881F19FDF4D194EE572B96C9345225ED8E068C82892101E17E2654425DAD")]
+    [Arguments("alpha4.dbrx", "FA98C4FC712BEB71100A4458E3B58A77270F0A8B1489DBD3EF72424B1B4AB7CE")]
+    [Arguments("alpha4.wal", "2EC441E97F53A8AE3CCE65FE16C80E5426387ECB8D4B5E23D9BE063EF5EAFB72")]
+    [Arguments("alpha4-catalog.dbrx", "7140BF16DC9714E9C167EFB1586A1427D756BB63360F3AFCCDD299F1AD0777C5")]
+    [Arguments("alpha4-catalog.wal", "D4D994E53EECD96EC0547A7E986F60B5F5EB5D4318FBA8F8530EACA32C7EB837")]
+    [Arguments("alpha5.dbrx", "F9190C2980E9ABE72EAA05716E502C562DD5A530AC18B90216FD02BFA8E33BEF")]
+    [Arguments("alpha5.wal", "4895406B6AB6F170E2E167E51481A1A1DD605D324FF2E9F4F3EA65964B8A23F1")]
+    [Arguments("alpha5-catalog.dbrx", "C7C278844B23AFD84109BD5062EF51063C04D4F03457298E7C3FDF17F357D00B")]
+    [Arguments("alpha5-catalog.wal", "6F718DC076E24DFA7B3B8D94A58F121FA0590BF11D7315B42140120438B9F6BD")]
     public async Task FixtureBytesArePinned(string name, string sha256)
     {
         var bytes = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(name));
@@ -62,6 +70,8 @@ public sealed class ReleasedPackageFixtureTests
     [Arguments("alpha2.dbrx", "alpha2.wal", "57653244-2d82-445c-9c6f-20593916abc6", false)]
     [Arguments("alpha2.dbrx", "alpha2.wal", "57653244-2d82-445c-9c6f-20593916abc6", true)]
     [Arguments("alpha3.dbrx", "alpha3.wal", "fe908a14-0263-4177-ab5d-d3268200cff6", true)]
+    [Arguments("alpha4.dbrx", "alpha4.wal", "9c32173a-4115-4fba-a404-f62d7e23fbad", true)]
+    [Arguments("alpha5.dbrx", "alpha5.wal", "351b3fe5-5a5d-4cbc-8ec9-538b61388dec", false)]
     public async Task InterruptedMigrationRecoversReleasedHistory(string checkpointName, string segmentName, string commitId, bool format3)
     {
         var directory = Directory.CreateTempSubdirectory();
@@ -90,10 +100,10 @@ public sealed class ReleasedPackageFixtureTests
             await File.WriteAllBytesAsync(stagedPath, migrated);
             await AssertReopensUnchangedAsync(path, checkpoint, commit);
             await Assert.That(await File.ReadAllBytesAsync(segmentPath)).IsEquivalentTo(segment);
-            await Assert.That(await File.ReadAllBytesAsync(stagedPath)).IsEquivalentTo(migrated);
+            await Assert.That(File.Exists(stagedPath)).IsFalse();
 
             // After replacement, the old segment is redundant but must not be changed by opening.
-            File.Move(stagedPath, path, overwrite: true);
+            await File.WriteAllBytesAsync(path, migrated);
             await AssertReopensUnchangedAsync(path, migrated, commit);
             await AssertUnchangedAsync(directory.FullName, path, migrated, segmentPath, segment);
 
@@ -134,6 +144,8 @@ public sealed class ReleasedPackageFixtureTests
     [Arguments(CheckpointName, SegmentName)]
     [Arguments("alpha2.dbrx", "alpha2.wal")]
     [Arguments("alpha3.dbrx", "alpha3.wal")]
+    [Arguments("alpha4.dbrx", "alpha4.wal")]
+    [Arguments("alpha5.dbrx", "alpha5.wal")]
     public async Task CatalogFeaturesGateReleasedHistory(string checkpointName, string segmentName)
     {
         var directory = Directory.CreateTempSubdirectory();

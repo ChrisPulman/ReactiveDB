@@ -36,45 +36,100 @@ internal sealed record PageManifest(long Version, int Columns, long Count, long 
     /// <summary>Maximum key field.</summary>
     private const int KeyOffset = 40;
 
+    /// <summary>Marker of the fields that earlier versions ignore.</summary>
+    private const int MarkerOffset = 48;
+
+    /// <summary>Confirmed version field.</summary>
+    private const int ConfirmedOffset = 56;
+
+    /// <summary>First page with a store identity.</summary>
+    private const int TaggedOffset = 64;
+
+    /// <summary>Store identity field.</summary>
+    private const int StoreOffset = 72;
+
+    /// <summary>Bytes of a store identity.</summary>
+    private const int StoreSize = 16;
+
+    /// <summary>Confirmed version of a slot that an earlier version wrote.</summary>
+    private const long Unrecorded = -1;
+
     /// <summary>Start of the final page digest.</summary>
     private const int Digest = PageCache.PageSize - SHA256.HashSizeInBytes;
 
-    /// <summary>Initializes a new file or selects the newest intact commit.</summary>
-    /// <param name="file">Exclusive file.</param>
+    /// <summary>Gets the identity in the data pages of this store, or an empty value for a file of an earlier version.</summary>
+    internal Guid Store { get; init; }
+
+    /// <summary>Gets the first page that must have the store identity.</summary>
+    internal long Tagged { get; init; }
+
+    /// <summary>Gets the newest version that a caller could have received when this slot was written, or minus one when it is not recorded.</summary>
+    internal long Confirmed { get; init; } = Unrecorded;
+
+    /// <summary>Gets the marker of a slot with a confirmed version and a store identity.</summary>
+    private static ReadOnlySpan<byte> Marker => "DBRXCNF1"u8;
+
+    /// <summary>Writes the first generation of a new store.</summary>
+    /// <param name="file">Empty exclusive file.</param>
     /// <param name="columns">Requested schema.</param>
-    /// <param name="token">Open cancellation.</param>
     /// <returns>Active generation.</returns>
-    /// <exception cref="InvalidDataException">Missing manifest, wrong schema or truncated pages.</exception>
-    internal static async Task<PageManifest> OpenAsync(FileStream file, int columns, CancellationToken token)
+    internal static PageManifest Create(FileStream file, int columns)
     {
-        const int headers = First * PageCache.PageSize;
-        if (file.Length == 0)
-        {
-            var initial = new PageManifest(0, columns, 0, First, 0);
-            file.SetLength(headers);
-            initial.Publish(file);
-            return initial;
-        }
-
-        if (file.Length < headers)
-        {
-            throw new InvalidDataException("Incomplete paged database header.");
-        }
-
-        var buffer = new byte[headers];
-        await file.ReadExactlyAsync(buffer, token).ConfigureAwait(false);
-        var left = Decode(buffer.AsSpan(0, PageCache.PageSize), 0);
-        var right = Decode(buffer.AsSpan(PageCache.PageSize), 1);
-        var current = right is not null && (left is null || right.Version > left.Version) ? right : left;
-        if (current is null || current.Columns != columns || current.End > file.Length / PageCache.PageSize)
-        {
-            throw new InvalidDataException("Wrong file profile, mismatched column count or damaged paged database.");
-        }
-
-        return current;
+        var initial = new PageManifest(0, columns, 0, First, 0) { Store = Guid.NewGuid(), Tagged = First };
+        file.SetLength(First * PageCache.PageSize);
+        initial.Publish(file);
+        return initial;
     }
 
-    /// <summary>Publishes the new root only after all data has reached disk.</summary>
+    /// <summary>Verifies a commit slot before accepting its offsets.</summary>
+    /// <param name="page">Header bytes.</param>
+    /// <param name="slot">Expected parity.</param>
+    /// <returns>Valid header or null.</returns>
+    internal static PageManifest? Decode(ReadOnlySpan<byte> page, int slot) =>
+        SHA256.HashData(page[..Digest]).AsSpan().SequenceEqual(page[Digest..]) && Parse(page) is { } fields && fields.Version % First == slot
+            ? fields
+            : null;
+
+    /// <summary>Reads the fields of a slot without verifying its checksum.</summary>
+    /// <param name="page">Header bytes.</param>
+    /// <returns>Possible header, or null when the fields are not valid.</returns>
+    internal static PageManifest? Parse(ReadOnlySpan<byte> page)
+    {
+        var version = BinaryPrimitives.ReadInt64LittleEndian(page[GenerationOffset..]);
+        var columns = BinaryPrimitives.ReadInt32LittleEndian(page[WidthOffset..]);
+        var count = BinaryPrimitives.ReadInt64LittleEndian(page[CountOffset..]);
+        var end = BinaryPrimitives.ReadInt64LittleEndian(page[EndOffset..]);
+        if (!page.StartsWith("DBRXCOL1"u8) || version < 0 || !HasValidDimensions(columns, count, end))
+        {
+            return null;
+        }
+
+        var fields = new PageManifest(version, columns, count, end, BinaryPrimitives.ReadInt64LittleEndian(page[KeyOffset..]));
+        return !page[MarkerOffset..].StartsWith(Marker) ? fields : fields with
+        {
+            Confirmed = BinaryPrimitives.ReadInt64LittleEndian(page[ConfirmedOffset..]),
+            Tagged = BinaryPrimitives.ReadInt64LittleEndian(page[TaggedOffset..]),
+            Store = new(page.Slice(StoreOffset, StoreSize)),
+        };
+    }
+
+    /// <summary>Gives a file of an earlier version an identity for its next pages.</summary>
+    /// <returns>This generation, or a copy with a new identity.</returns>
+    internal PageManifest Identify() => Store == Guid.Empty ? this with { Store = Guid.NewGuid(), Tagged = End } : this;
+
+    /// <summary>Rejects an intact page that another store wrote.</summary>
+    /// <param name="page">Verified page.</param>
+    /// <param name="number">Physical page.</param>
+    /// <exception cref="InvalidDataException">The page has no identity or another one.</exception>
+    internal void ValidateStore(ReadOnlySpan<byte> page, long number)
+    {
+        if (Store != Guid.Empty && number >= Tagged && ColumnPage.Store(page) != Store)
+        {
+            throw new InvalidDataException("The page belongs to another paged database.");
+        }
+    }
+
+    /// <summary>Writes this generation to its slot and waits for the disk.</summary>
     /// <param name="file">Owning file.</param>
     internal void Publish(FileStream file)
     {
@@ -85,30 +140,13 @@ internal sealed record PageManifest(long Version, int Columns, long Count, long 
         BinaryPrimitives.WriteInt64LittleEndian(page.AsSpan(CountOffset), Count);
         BinaryPrimitives.WriteInt64LittleEndian(page.AsSpan(EndOffset), End);
         BinaryPrimitives.WriteInt64LittleEndian(page.AsSpan(KeyOffset), LastKey);
+        Marker.CopyTo(page.AsSpan(MarkerOffset));
+        BinaryPrimitives.WriteInt64LittleEndian(page.AsSpan(ConfirmedOffset), Math.Max(Confirmed, Version));
+        BinaryPrimitives.WriteInt64LittleEndian(page.AsSpan(TaggedOffset), Tagged);
+        _ = Store.TryWriteBytes(page.AsSpan(StoreOffset));
         _ = SHA256.HashData(page.AsSpan(0, Digest), page.AsSpan(Digest));
         RandomAccess.Write(file.SafeFileHandle, page, (Version % First) * PageCache.PageSize);
         file.Flush(true);
-    }
-
-    /// <summary>Verifies a commit slot before accepting its offsets.</summary>
-    /// <param name="page">Header bytes.</param>
-    /// <param name="slot">Expected parity.</param>
-    /// <returns>Valid header or null.</returns>
-    private static PageManifest? Decode(ReadOnlySpan<byte> page, int slot)
-    {
-        if (!page.StartsWith("DBRXCOL1"u8) || !SHA256.HashData(page[..Digest]).AsSpan().SequenceEqual(page[Digest..]))
-        {
-            return null;
-        }
-
-        var version = BinaryPrimitives.ReadInt64LittleEndian(page[GenerationOffset..]);
-        var columns = BinaryPrimitives.ReadInt32LittleEndian(page[WidthOffset..]);
-        var count = BinaryPrimitives.ReadInt64LittleEndian(page[CountOffset..]);
-        var end = BinaryPrimitives.ReadInt64LittleEndian(page[EndOffset..]);
-        var key = BinaryPrimitives.ReadInt64LittleEndian(page[KeyOffset..]);
-        return version < 0 || version % First != slot || !HasValidDimensions(columns, count, end)
-            ? null
-            : new(version, columns, count, end, key);
     }
 
     /// <summary>Checks representable byte offsets and row capacity without multiplication overflow.</summary>

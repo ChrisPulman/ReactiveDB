@@ -25,7 +25,7 @@ internal sealed class PooledSession : IDisposable
     /// <param name="database">Shared database.</param>
     /// <param name="principal">Host identity.</param>
     internal PooledSession(Database database, string? principal)
-        : this(() => database.Current, database.WriteAsync, principal)
+        : this(database, () => database.Current, database.WriteAsync, principal)
     {
     }
 
@@ -33,14 +33,22 @@ internal sealed class PooledSession : IDisposable
     /// <param name="file">Shared file handle.</param>
     /// <param name="principal">Host identity.</param>
     internal PooledSession(DatabaseFile file, string? principal)
-        : this(() => file.Current, file.WriteAsync, principal) => IsFile = true;
+        : this(file, () => file.Current, file.WriteAsync, principal)
+    {
+    }
 
     /// <summary>Initializes a new instance of the <see cref="PooledSession"/> class.</summary>
+    /// <param name="store">Underlying database handle.</param>
     /// <param name="current">Snapshot provider.</param>
     /// <param name="write">Storage writer.</param>
     /// <param name="principal">Host identity.</param>
-    private PooledSession(Func<DatabaseSnapshot> current, Func<Func<DatabaseTransaction, CancellationToken, ValueTask>, CancellationToken, ValueTask<long>> write, string? principal)
+    private PooledSession(
+        ISqlReturningExecutor store,
+        Func<DatabaseSnapshot> current,
+        Func<Func<DatabaseTransaction, CancellationToken, ValueTask>, CancellationToken, ValueTask<long>> write,
+        string? principal)
     {
+        Store = store;
         _current = current;
         _write = write;
         Principal = principal ?? DatabaseSqlSession.LocalOwner;
@@ -50,11 +58,11 @@ internal sealed class PooledSession : IDisposable
         _ = Gate.Writer.TryWrite(0);
     }
 
+    /// <summary>Gets the underlying database handle for storage operations.</summary>
+    internal ISqlReturningExecutor Store { get; }
+
     /// <summary>Gets the fixed principal.</summary>
     internal string Principal { get; }
-
-    /// <summary>Gets a value indicating whether journal tracking is required.</summary>
-    internal bool IsFile { get; }
 
     /// <summary>Gets the live snapshot.</summary>
     internal DatabaseSnapshot Current => _current();

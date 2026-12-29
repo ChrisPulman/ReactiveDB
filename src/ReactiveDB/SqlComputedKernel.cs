@@ -19,7 +19,7 @@ internal static class SqlComputedKernel
         {
             var word = validity[lane / VectorColumns.BitsPerWord];
             var bit = 1UL << (lane % VectorColumns.BitsPerWord);
-            destination[lane] = (word & bit) == 0 ? 0D : (double)source[lane];
+            destination[lane] = (word & bit) == 0 ? 0D : SqlRealNumber.FromDecimal(source[lane]);
         }
     }
 

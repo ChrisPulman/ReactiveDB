@@ -26,7 +26,7 @@ internal static class SqlPrecision
     /// <exception cref="FormatException">Unsupported arity.</exception>
     internal static Func<T, object?>? Bind<T>(string name, List<Func<T, object?>> args)
     {
-        if (name is not ("ROUND" or "ROUND_EVEN" or "ROUND_BANKERS" or "ROUNDBANKERS" or "TRUNC"))
+        if (!IsRounding(name))
         {
             return SqlTimeWithOffset.Bind(name, args) ?? SqlTryExpression.Bind(name, args) ?? SqlTypeInspection.Bind(name, args);
         }
@@ -44,6 +44,22 @@ internal static class SqlPrecision
         return result is null ? SqlProjectionReader<T>.Bind(read, DecimalResult(declaration, mode == MidpointRounding.ToZero)) : SqlDeclaredReader<T>.Bind(read, result);
     }
 
+    /// <summary>Resolves rounding for an operand that is typed only as a projection.</summary>
+    /// <param name="name">Normalized function name.</param>
+    /// <param name="type">Operand declaration.</param>
+    /// <returns>Result declaration, or null for another function or type.</returns>
+    internal static string? Rounded(string name, string? type)
+    {
+        if (!IsRounding(name))
+        {
+            return null;
+        }
+
+        var mode = Mode(name);
+        var input = SqlOperatorType.Name(type);
+        return ResultType(input, mode) ?? DecimalResult(input, mode == MidpointRounding.ToZero);
+    }
+
     /// <summary>Retains the input scale and allows a carry when rounding can increase the integral width.</summary>
     /// <param name="type">Input declaration.</param>
     /// <param name="preserve">Whether the operation cannot increase the magnitude.</param>
@@ -59,6 +75,11 @@ internal static class SqlPrecision
         var width = Math.Min(SqlExactDecimal.MaximumPrecision, input.Precision!.Value + 1);
         return preserve ? input.Name : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"DECIMAL({width},{input.Scale})");
     }
+
+    /// <summary>Recognizes rounding functions.</summary>
+    /// <param name="name">Normalized function name.</param>
+    /// <returns>Whether the binder rounds its operand.</returns>
+    private static bool IsRounding(string name) => name is "ROUND" or "ROUND_EVEN" or "ROUND_BANKERS" or "ROUNDBANKERS" or "TRUNC";
 
     /// <summary>Matches the integral promotions used by the rounding operation even for missing inputs.</summary>
     /// <param name="type">Canonical input declaration.</param>

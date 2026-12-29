@@ -2,7 +2,6 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using Avalonia.Input;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Features.Queries;
 using ReactiveDB.UI.Features.Sources;
@@ -116,8 +115,7 @@ public sealed class SourcesTests
             var creating = view.Shell.Commands.RunAsync(CommandIds.NewDatabase);
             await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
             FormKeys.Enter(view, "Database file", path);
-            Interface.Press(view, PhysicalKey.Enter);
-            await creating;
+            await Interface.SubmitAsync(view.Shell.Dialogs, creating);
             await Assert.That(view.Shell.Sources.Items.Count).IsEqualTo(1);
             await Assert.That(Array.Exists([.. view.Shell.Pages.Items], static page => page is QueryPage { Sql: Unsaved })).IsFalse();
             await Assert.That(view.Shell.Settings.State.Value.Editors).IsEmpty();

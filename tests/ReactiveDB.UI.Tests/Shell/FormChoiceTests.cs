@@ -166,11 +166,11 @@ public sealed class FormChoiceTests
         _ = view.Shell.Pages.Open("page", () => new FakePage("page") { Content = form });
         await form.WhenLoadedAsync(CancellationToken.None);
         var box = Interface.Find<ComboBox>(form);
-        _ = box.Focus();
+        Interface.Focus(box);
         Interface.Press(view, PhysicalKey.ArrowDown);
         var list = Interface.Find<ListBox>(form);
         list.SelectedIndex = 1;
-        _ = list.ContainerFromIndex(1)!.Focus();
+        Interface.Focus(list.ContainerFromIndex(1)!);
         Interface.Press(view, PhysicalKey.Space);
         await Assert.That((form.Values.Text(Column), string.Join(' ', form.Values.Columns(Table)))).IsEqualTo((Name, "id name"));
         foreach (var isFailure in (bool[])[true, false])
@@ -214,7 +214,7 @@ public sealed class FormChoiceTests
         arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
         form.Reload();
         var box = Interface.Find<ComboBox>(form);
-        _ = box.Focus();
+        Interface.Focus(box);
         Interface.Press(view, PhysicalKey.F4);
         Interface.Press(view, PhysicalKey.ArrowDown);
         arrived.SetResult(isChanged ? FormChoice.From("code", "id", Name, "city") : FormChoice.From("id", Name, "city"));
@@ -257,7 +257,7 @@ public sealed class FormChoiceTests
             "row" => list.ContainerFromIndex(1)!,
             _ => Interface.Find<Button>(picker, button => Interface.NameOf(button) == start),
         };
-        _ = control.Focus();
+        Interface.Focus(control);
         arrived.SetResult();
         await Interface.UntilAsync(() => list.ItemCount == count);
         await Assert.That(FocusFinder.IsWithin(picker)).IsTrue();

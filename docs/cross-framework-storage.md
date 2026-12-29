@@ -1,6 +1,6 @@
 # Cross-framework storage exchange
 
-Ordinary writes use `ReactiveDB/Checkpoint4` and `ReactiveDB/WAL3`. Persistent [generated columns](GeneratedColumns.md) select `ReactiveDB/Checkpoint5` and `ReactiveDB/WAL4`. Each stores the time-zone catalog string `2025b` immediately after its commit GUID fields. Readers reject a mismatching catalog version instead of interpreting persisted values under different rules. Supported older payloads remain readable without rewriting them. Legacy digest framing, `RDBPAGE1` and `RDBRX003` remain distinct existing container formats.
+Typed tables use `ReactiveDB/Checkpoint4` and `ReactiveDB/WAL3`. New SQL tables select `ReactiveDB/Checkpoint7` and `ReactiveDB/WAL6`, and other catalog features select [the versions they need](legacy-persistence-fixtures.md). Each stores the time-zone catalog string `2025b` immediately after its commit GUID fields. A file of another release opens, and [everything that depends on zone rules is rebuilt](ZoneMetadata.md#files-of-another-release). Supported older payloads remain readable without rewriting them. Legacy digest framing, `RDBPAGE1` and `RDBRX003` remain distinct existing container formats.
 
 
 `scripts/CrossFrameworkStorage.cs` checks STORAGE-13 for legacy, opt-in `RDBPAGE1`, and allocated `RDBRX003` checkpoints. It packs the current source with warnings as errors, or uses a supplied package. Then it publishes `tests/ReactiveDB.StorageExchange` as separate .NET 10 and .NET 11 Native AOT executables against that exact package.

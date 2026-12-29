@@ -48,6 +48,11 @@ internal sealed class FocusPlace
     /// <returns>The place, or null when nothing has the keyboard.</returns>
     internal static FocusPlace? Of(Visual visual) => FocusFinder.Current(visual) is { } control ? new(control) : null;
 
+    /// <summary>Reports whether the place is inside a control, and disappears with it.</summary>
+    /// <param name="root">Control.</param>
+    /// <returns>Whether it is the control or one of its descendants.</returns>
+    internal bool IsWithin(Visual root) => ReferenceEquals(_control, root) || root.IsVisualAncestorOf(_control);
+
     /// <summary>Returns the keyboard to the control. When its row shows another entry now, the chosen entry receives it, or the one that has its place.</summary>
     /// <returns>Whether the keyboard moved.</returns>
     internal bool Return()

@@ -127,30 +127,14 @@ internal static class SqlJsonInspect
             return null;
         }
 
-        JsonDocument document;
-        try
+        var json = Convert.ToString(source, CultureInfo.InvariantCulture)!;
+        if (name == ValidFunction)
         {
-            document = JsonDocument.Parse(Convert.ToString(source, CultureInfo.InvariantCulture)!);
-        }
-        catch (JsonException error)
-        {
-            if (name == ValidFunction)
-            {
-                return false;
-            }
-
-            throw new FormatException("Invalid JSON document.", error);
+            return IsValid(json);
         }
 
-        using (document)
-        {
-            if (name == ValidFunction)
-            {
-                return true;
-            }
-
-            return name == StructureFunction ? SqlJsonSchema.Infer(document.RootElement).ToJsonString() : Read(document.RootElement, path!);
-        }
+        using var document = SqlJsonText.Parse(json);
+        return name == StructureFunction ? SqlJsonSchema.Infer(document.RootElement).ToJsonString() : Read(document.RootElement, path!);
 
         object? Read(JsonElement root, object selectedPath)
         {
@@ -340,6 +324,22 @@ internal static class SqlJsonInspect
         using var quoted = SqlJsonText.Parse(path[offset..(end + 1)]);
         offset = end + 1;
         return quoted.RootElement.GetString()!;
+    }
+
+    /// <summary>Checks the syntax of a document.</summary>
+    /// <param name="json">JSON text.</param>
+    /// <returns>Whether the text is JSON.</returns>
+    private static bool IsValid(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            return true;
+        }
+        catch (Exception error) when (error is JsonException or ArgumentException)
+        {
+            return false;
+        }
     }
 
     /// <summary>Checks reverse array indexing.</summary>

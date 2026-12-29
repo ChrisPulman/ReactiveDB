@@ -20,6 +20,11 @@ retain DOUBLE for DOUBLE inputs. `ROUND` uses ties away from zero, while
 operations are applied to the represented binary value, so decimal literals
 such as 2.675 need not be exactly representable after conversion.
 
+For a cast to `DECIMAL(p,s)`, see the [fixed-point conversion rule](WideMath.md).
+Casting a finite `DOUBLE` to `VARCHAR` and back preserves its bits, including
+the sign of zero. In particular, 2<sup>−25</sup> prints as
+`2.9802322387695312E-08` and 2<sup>−958</sup> as `4.1045368012983762E-289`.
+
 At sufficiently extreme negative decimal positions, rounding or truncating a
 finite FLOAT or DOUBLE yields zero with the input sign. Extremely positive
 positions leave finite values unchanged. Infinities and NaNs remain nonfinite.
@@ -39,8 +44,8 @@ null. `SIGNBIT` reports the sign of negative zero and signed NaNs, while
 `NEXTAFTER(x, y)` moves one representable value from `x` toward `y`. When
 both operands are FLOAT/REAL, the result is single precision. Other known
 numeric pairs produce DOUBLE. When declarations are known, this type is
-available for empty result schemas as well. Unknown operand types may still
-use value inference. Equal operands return the target, including its zero
+available for empty result schemas as well. Unknown operand types need a
+`CAST` in `CREATE TABLE AS`. Equal operands return the target, including its zero
 sign. Moving from zero toward a positive value yields the smallest positive
 subnormal of the selected precision. NaN propagates, and a null operand
 returns null.

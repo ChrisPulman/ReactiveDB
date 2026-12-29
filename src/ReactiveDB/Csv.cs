@@ -88,7 +88,7 @@ public static class Csv
         try
         {
             int count;
-            while ((count = await reader.ReadAsync(buffer.AsMemory(0, BufferSize), cancellationToken).ConfigureAwait(false)) != 0)
+            while ((count = await ReadTextAsync(reader, buffer.AsMemory(0, BufferSize), parser, cancellationToken).ConfigureAwait(false)) != 0)
             {
                 for (var index = 0; index < count; index++)
                 {
@@ -109,6 +109,24 @@ public static class Csv
         finally
         {
             ArrayPool<char>.Shared.Return(buffer, clearArray: true);
+        }
+    }
+
+    /// <summary>Reads the next text and reports input that the encoding does not allow as malformed CSV.</summary>
+    /// <param name="reader">CSV input.</param>
+    /// <param name="buffer">Destination.</param>
+    /// <param name="parser">Current position.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    /// <returns>Number of characters.</returns>
+    private static async ValueTask<int> ReadTextAsync(TextReader reader, Memory<char> buffer, Parser parser, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await reader.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+        }
+        catch (DecoderFallbackException error)
+        {
+            throw parser.Malformed(error.Message.TrimEnd('.'), error);
         }
     }
 
@@ -290,6 +308,13 @@ public static class Csv
             return _fields.Count > 0 || _closed || _text.Length > 0 ? Complete() : null;
         }
 
+        /// <summary>Identifies the logical record and field containing malformed data.</summary>
+        /// <param name="reason">Description of the malformed text.</param>
+        /// <param name="error">Decoding error, or null for invalid quoting.</param>
+        /// <returns>A format exception with one-based record and field numbers.</returns>
+        internal FormatException Malformed(string reason, Exception? error = null) =>
+            new($"{reason} at CSV record {_record}, field {_fields.Count + 1}.", error);
+
         /// <summary>Handles separators, escaped quotes and plain text.</summary>
         /// <param name="character">Next character.</param>
         /// <returns>A row at a line ending.</returns>
@@ -376,12 +401,6 @@ public static class Csv
             _afterReturn = terminator == '\r';
             return Finish();
         }
-
-        /// <summary>Identifies the logical record and field containing malformed data.</summary>
-        /// <param name="reason">Description of the invalid quoting.</param>
-        /// <returns>A format exception with one-based record and field numbers.</returns>
-        private FormatException Malformed(string reason) =>
-            new($"{reason} at CSV record {_record}, field {_fields.Count + 1}.");
 
         /// <summary>Finalizes a field.</summary>
         private void Field()

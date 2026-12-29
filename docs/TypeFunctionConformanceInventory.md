@@ -153,8 +153,8 @@ limits. `NumericReductionTypeTests`, `WindowReductionTypeTests` and
 `WindowNavigationTypeTests` and `WindowRankingTypeTests` cover navigation and
 ranking declarations. Mixed navigation defaults declare a shared type or `VARIANT`
 (`NavigationDefaultTypeTests`). Dynamic JSON schemas declare `VARIANT`
-(`DynamicResultTypeTests`). Expressions without a bound declaration can still
-use value inference.
+(`DynamicResultTypeTests`). `DeclaredExpressionTypesTests` checks 586 expressions for empty and
+filled sources. CTAS rejects an expression without a bound declaration and asks for a `CAST`.
 
 [JSON result schemas](JsonResultSchemas.md) covers grouped and window JSON
 documents, inspection and extraction types, and nested literal transformations.

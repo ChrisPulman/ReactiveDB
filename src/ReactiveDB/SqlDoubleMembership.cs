@@ -4,68 +4,32 @@
 
 namespace ReactiveDB;
 
-/// <summary>Looks up DOUBLE membership using SQL decimal-normalized numeric equality.</summary>
+/// <summary>Looks up DOUBLE membership using exact SQL numeric equality.</summary>
 internal sealed class SqlDoubleMembership
 {
-    /// <summary>Finite literals in the decimal comparison domain.</summary>
-    private readonly HashSet<decimal> _decimal = [];
+    /// <summary>Values that equal a literal. Double equality joins both zeros and all NaN values.</summary>
+    private readonly HashSet<double> _values = [];
 
-    /// <summary>Floating literals outside decimal bounds, including infinities and NaN.</summary>
-    private readonly HashSet<double> _floating = [];
-
-    /// <summary>Adds a supported numeric literal to its SQL comparison domain.</summary>
+    /// <summary>Adds the double that equals a numeric literal, when one exists.</summary>
     /// <param name="numeric">An integer, decimal, or double literal.</param>
     /// <exception cref="ArgumentException">The literal is not a supported numeric type.</exception>
     internal void Add(object numeric)
     {
-        switch (numeric)
+        if (numeric is not (int or long or decimal or double))
         {
-            case int integer:
-            {
-                _ = _decimal.Add(integer);
-                break;
-            }
+            throw new ArgumentException("DOUBLE membership requires an integer, decimal, or double literal.", nameof(numeric));
+        }
 
-            case long integer:
-            {
-                _ = _decimal.Add(integer);
-                break;
-            }
-
-            case decimal exact:
-            {
-                _ = _decimal.Add(exact);
-                break;
-            }
-
-            case double real:
-            {
-                if (Outside(real) || double.IsNaN(real) || SqlNumericKeys.Tiny(real))
-                {
-                    _ = _floating.Add(real);
-                }
-                else
-                {
-                    _ = _decimal.Add((decimal)real);
-                }
-
-                break;
-            }
-
-            default:
-                throw new ArgumentException("DOUBLE membership requires an integer, decimal, or double literal.", nameof(numeric));
+        var (target, order) = SqlRealNumber.Locate(numeric);
+        if (order == 0)
+        {
+            _ = _values.Add(target);
         }
     }
 
     /// <summary>Tests a nonnull DOUBLE lane without boxing or allocating.</summary>
     /// <param name="value">Stored DOUBLE value.</param>
     /// <returns>Whether a numeric literal compares equal in SQL.</returns>
-    internal bool Contains(double value) => Outside(value) || double.IsNaN(value) || SqlNumericKeys.Tiny(value)
-        ? _floating.Contains(value)
-        : _decimal.Contains((decimal)value);
-
-    /// <summary>Identifies floating values whose SQL equality uses binary comparison.</summary>
-    /// <param name="value">Floating value.</param>
-    /// <returns>Whether the value reaches or exceeds rounded decimal bounds.</returns>
-    private static bool Outside(double value) => value <= (double)decimal.MinValue || value >= (double)decimal.MaxValue;
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal bool Contains(double value) => _values.Contains(value);
 }

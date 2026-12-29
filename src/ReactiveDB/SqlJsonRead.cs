@@ -25,6 +25,16 @@ internal static class SqlJsonRead
     internal static bool IsFunction(string name) => name is
         "JSON_EXTRACT" or "JSON_EXTRACT_PATH" or TextFunction or TextAlias or "JSON_VALUE" or ExistsFunction;
 
+    /// <summary>Binds an extraction operator.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="document">JSON reader.</param>
+    /// <param name="path">Path reader.</param>
+    /// <param name="operation">Extraction operator.</param>
+    /// <returns>JSON or text reader.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Func<T, object?> Arrow<T>(Func<T, object?> document, Func<T, object?> path, string operation) =>
+        Bind(operation == SqlGrammar.TextArrow ? TextFunction : "JSON_EXTRACT", [document, path]);
+
     /// <summary>Binds extraction.</summary>
     /// <typeparam name="T">Row type.</typeparam>
     /// <param name="name">Function.</param>
@@ -71,15 +81,8 @@ internal static class SqlJsonRead
             return null;
         }
 
-        try
-        {
-            using var document = JsonDocument.Parse(Convert.ToString(source, CultureInfo.InvariantCulture)!);
-            return Select(name, document.RootElement, path);
-        }
-        catch (JsonException error)
-        {
-            throw new FormatException("Invalid JSON document.", error);
-        }
+        using var document = SqlJsonText.Parse(Convert.ToString(source, CultureInfo.InvariantCulture)!);
+        return Select(name, document.RootElement, path);
     }
 
     /// <summary>Selects paths in order.</summary>

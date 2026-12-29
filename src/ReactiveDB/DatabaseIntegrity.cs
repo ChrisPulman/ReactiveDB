@@ -40,12 +40,7 @@ public static class DatabaseIntegrity
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentNullException.ThrowIfNull(schema);
         token.ThrowIfCancellationRequested();
-        var fullPath = Path.GetFullPath(path);
-        if (!Path.HasExtension(fullPath) && !File.Exists(fullPath) && !Directory.Exists($"{fullPath}.wal"))
-        {
-            fullPath += DatabaseFile.FileExtension;
-        }
-
+        var fullPath = DatabaseFile.Locate(path);
         using var lease = File.OpenHandle($"{fullPath}.lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         DatabaseProtection? protection = null;
         System.Text.Json.JsonDocument document;

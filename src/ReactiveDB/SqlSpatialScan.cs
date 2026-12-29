@@ -16,7 +16,7 @@ internal static class SqlSpatialScan
     private const int Surfaces = (1 << (int)GeometryKind.Polygon) | (1 << (int)GeometryKind.MultiPolygon);
 
     /// <summary>Narrows a materialized table relation when that cannot change the result or hide an error.</summary>
-    /// <param name="relation">Complete table relation.</param>
+    /// <param name="relation">Relation of a table, a view with known columns, or a function.</param>
     /// <param name="statement">Query over the relation.</param>
     /// <param name="bindings">Loaded extension functions.</param>
     /// <param name="mark">Plan position before the relation was bound.</param>
@@ -25,7 +25,7 @@ internal static class SqlSpatialScan
     internal static SqlResult Narrow(SqlResult relation, Match statement, SqlStatementBindings? bindings, int mark, CancellationToken token)
     {
         var filter = statement.Groups["filter"];
-        if (bindings is null || relation.Origin?.Table is not { } table || !filter.Success || SqlSampling.Requested(statement)
+        if (bindings is null || relation.Origin!.Table is not { } table || !filter.Success || SqlSampling.Requested(statement)
             || Search(table, SqlProjection.Source(statement, false), filter.Value, bindings, token) is not { } found)
         {
             return relation;

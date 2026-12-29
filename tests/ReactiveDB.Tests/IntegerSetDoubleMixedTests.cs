@@ -40,11 +40,11 @@ public sealed class IntegerSetDoubleMixedTests
     /// <summary>Different NaN representation.</summary>
     private const long OtherNaNBits = 0x7ff8000000000002;
 
-    /// <summary>Double that rounds to the smallest positive decimal in the decimal grouping domain.</summary>
-    private const double DecimalPeer = 1.0000000000000001E-28;
+    /// <summary>Zero with a sign, which is equal to zero.</summary>
+    private const double SignedPeer = -0.0;
 
-    /// <summary>Decimal-domain peer of the nearby double.</summary>
-    private const double Quantum = 1E-28;
+    /// <summary>Zero without a sign.</summary>
+    private const double PlainPeer = 0.0;
 
     /// <summary>Different double key value.</summary>
     private const double OtherValue = 2.0;
@@ -61,11 +61,11 @@ public sealed class IntegerSetDoubleMixedTests
     public async Task Accept_DoubleAndTextPair_NormalizesDoublePeers()
     {
         var lanes = new SqlIntegerSetLanes(PairWidth);
-        lanes.SetDouble(FirstPosition, true, BitConverter.DoubleToInt64Bits(DecimalPeer));
+        lanes.SetDouble(FirstPosition, true, BitConverter.DoubleToInt64Bits(SignedPeer));
         lanes.SetText(SecondPosition, Text);
         await Assert.That(lanes.Accept()).IsTrue();
 
-        lanes.SetDouble(FirstPosition, true, BitConverter.DoubleToInt64Bits(Quantum));
+        lanes.SetDouble(FirstPosition, true, BitConverter.DoubleToInt64Bits(PlainPeer));
         lanes.SetText(SecondPosition, Text);
         await Assert.That(lanes.Accept()).IsFalse();
 
@@ -82,11 +82,11 @@ public sealed class IntegerSetDoubleMixedTests
         lanes.SetText(FirstPosition, Text);
         lanes.SetDouble(SecondPosition, true, 0);
         lanes.Key[IntegerPosition] = (true, IntegerValue);
-        lanes.SetDouble(SecondDoublePosition, true, BitConverter.DoubleToInt64Bits(DecimalPeer));
+        lanes.SetDouble(SecondDoublePosition, true, BitConverter.DoubleToInt64Bits(SignedPeer));
         await Assert.That(lanes.Accept()).IsTrue();
 
         lanes.SetDouble(SecondPosition, true, long.MinValue);
-        lanes.SetDouble(SecondDoublePosition, true, BitConverter.DoubleToInt64Bits(Quantum));
+        lanes.SetDouble(SecondDoublePosition, true, BitConverter.DoubleToInt64Bits(PlainPeer));
         await Assert.That(lanes.Accept()).IsFalse();
 
         lanes.SetDouble(SecondPosition, true, BitConverter.DoubleToInt64Bits(OtherValue));
@@ -96,7 +96,7 @@ public sealed class IntegerSetDoubleMixedTests
         lanes.SetDouble(SecondDoublePosition, true, BitConverter.DoubleToInt64Bits(OtherValue));
         await Assert.That(lanes.Accept()).IsTrue();
 
-        lanes.SetDouble(SecondDoublePosition, true, BitConverter.DoubleToInt64Bits(Quantum));
+        lanes.SetDouble(SecondDoublePosition, true, BitConverter.DoubleToInt64Bits(PlainPeer));
         lanes.Key[IntegerPosition] = (true, OtherIntegerValue);
         await Assert.That(lanes.Accept()).IsTrue();
 

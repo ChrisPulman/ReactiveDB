@@ -19,6 +19,9 @@ internal sealed partial class SqlWindowProjection<T>
     /// <summary>Private window operand labels.</summary>
     private readonly List<string> _hidden = [];
 
+    /// <summary>Window operands retained through qualification and final ordering.</summary>
+    private readonly List<string> _clauseHidden = [];
+
     /// <summary>Non-window accessors.</summary>
     private readonly Func<T, object?>?[] _readers;
 
@@ -74,14 +77,7 @@ internal sealed partial class SqlWindowProjection<T>
 
             var reader = new SqlExpression<T>(input, columns) { Outer = outer, OutputAlias = alias.Success ? name : null }.Bind();
             _readers[index] = reader;
-            declarations[index] = SqlCastReader<T>.TypeOf(reader.Target);
-        }
-
-        (Order, _sort) = BindOrder(order, names, outputs, columns, outer, distinct, Collation);
-
-        if (qualify.Length == 0)
-        {
-            return;
+            declarations[index] = SqlStaticType.Of(reader);
         }
 
         var bindings = SourceBindings(columns);
@@ -91,6 +87,14 @@ internal sealed partial class SqlWindowProjection<T>
         }
 
         queries?.Map(bindings);
+        qualify = BindClauseWindows(qualify, bindings, columns, outer, definitions);
+        (Order, _sort) = BindOrder(order, outputs, bindings, columns, outer, definitions, distinct);
+
+        if (qualify.Length == 0)
+        {
+            return;
+        }
+
         _qualify = new SqlPredicate<(T Source, Dictionary<string, object?> Result)>(
             new SqlExpression<(T Source, Dictionary<string, object?> Result)>(qualify, bindings, true) { Outer = outer },
             SqlComparison.Values,
@@ -162,7 +166,9 @@ internal sealed partial class SqlWindowProjection<T>
             Qualify(rows, results, _qualify, token);
         }
 
-        return _sort?.Apply(rows, results, token) ?? results;
+        var sorted = _sort?.Apply(rows, results, token) ?? results;
+        CleanClauseWindows(sorted);
+        return sorted;
     }
 
     /// <summary>Retains qualifying outputs in order, observing cancellation before each predicate.</summary>
@@ -221,35 +227,47 @@ internal sealed partial class SqlWindowProjection<T>
         var bindings = new Dictionary<string, Func<(T Source, Dictionary<string, object?> Result), object?>>(StringComparer.OrdinalIgnoreCase);
         foreach (var pair in columns)
         {
-            bindings.Add(pair.Key, SqlDeclaredReader<(T Source, Dictionary<string, object?> Result)>.Bind(row => pair.Value(row.Source), SqlCastReader<T>.TypeOf(pair.Value.Target)));
+            Func<(T Source, Dictionary<string, object?> Result), object?> read = row => pair.Value(row.Source);
+            var type = SqlCastReader<T>.TypeOf(pair.Value.Target);
+            bindings.Add(pair.Key, type is null
+                ? SqlStaticType.Attach(read, SqlStaticType.Of(pair.Value))
+                : SqlDeclaredReader<(T Source, Dictionary<string, object?> Result)>.Bind(read, type));
         }
 
         return bindings;
     }
 
+    /// <summary>Gets the lexical scope for the query, when available.</summary>
+    /// <param name="queries">Query bindings.</param>
+    /// <returns>Enclosing scope.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static SqlCorrelation? Scope(SqlSubqueries? queries) => queries?.Outer;
+
     /// <summary>Binds visible or hidden final ordering.</summary>
     /// <param name="order">Order clause.</param>
-    /// <param name="names">Visible output labels.</param>
     /// <param name="outputs">Output accessors.</param>
-    /// <param name="columns">Input scope.</param>
+    /// <param name="bindings">Combined source and output scope.</param>
+    /// <param name="columns">Window input scope.</param>
     /// <param name="outer">Enclosing scope.</param>
+    /// <param name="definitions">Named windows.</param>
     /// <param name="distinct">Require projected keys.</param>
-    /// <param name="collation">Resolution of explicit collation on each output.</param>
     /// <returns>Visible ordering and optional hidden sorter.</returns>
     /// <exception cref="FormatException">Hidden key with DISTINCT.</exception>
-    private static (SqlOrder[] Order, SqlWindowSort<T>? Sort) BindOrder(
+    private (SqlOrder[] Order, SqlWindowSort<T>? Sort) BindOrder(
         string order,
-        string[] names,
         Dictionary<string, Func<Dictionary<string, object?>, object?>> outputs,
+        Dictionary<string, Func<(T Source, Dictionary<string, object?> Result), object?>> bindings,
         Dictionary<string, Func<T, object?>> columns,
         SqlCorrelation? outer,
-        bool distinct,
-        Func<string, SqlCollation?> collation)
+        Dictionary<string, string>? definitions,
+        bool distinct)
     {
-        var terms = SqlOrder.Bind(order, names);
+        var terms = SqlOrder.Bind(order, _names, arithmetic: true);
         for (var i = 0; i < terms.Length; i++)
         {
-            terms[i] = terms[i].WithCollation(collation(terms[i].Name));
+            var term = terms[i];
+            var name = outputs.ContainsKey(term.Name) ? term.Name : BindClauseWindows(term.Name, bindings, columns, outer, definitions);
+            terms[i] = term.WithCollation(Collation(term.Name)) with { Name = name };
         }
 
         if (!Array.Exists(terms, term => !outputs.ContainsKey(term.Name)))
@@ -262,14 +280,56 @@ internal sealed partial class SqlWindowProjection<T>
             throw new FormatException("Order distinct window results by projected columns.");
         }
 
-        return ([], new(terms, new HashSet<string>(outputs.Keys, StringComparer.OrdinalIgnoreCase), columns, outer));
+        return ([], new(terms, bindings, outer));
     }
 
-    /// <summary>Gets the lexical scope for the query, when available.</summary>
-    /// <param name="queries">Query bindings.</param>
-    /// <returns>Enclosing scope.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    private static SqlCorrelation? Scope(SqlSubqueries? queries) => queries?.Outer;
+    /// <summary>Binds window calls used only by qualification or final ordering.</summary>
+    /// <param name="input">Clause text.</param>
+    /// <param name="bindings">Combined source and output bindings.</param>
+    /// <param name="columns">Window input bindings.</param>
+    /// <param name="outer">Enclosing query scope.</param>
+    /// <param name="definitions">Named windows.</param>
+    /// <returns>Clause with private window references.</returns>
+    private string BindClauseWindows(
+        string input,
+        Dictionary<string, Func<(T Source, Dictionary<string, object?> Result), object?>> bindings,
+        Dictionary<string, Func<T, object?>> columns,
+        SqlCorrelation? outer,
+        Dictionary<string, string>? definitions)
+    {
+        var operands = SqlWindowExpressions.Find(input);
+        for (var index = operands.Count - 1; index >= 0; index--)
+        {
+            var (start, length) = operands[index];
+            var hidden = HiddenName(input, bindings, _hidden);
+            _clauseHidden.Add(hidden);
+            var declaration = BindOperand(input[start..(start + length)], hidden, columns, outer, definitions);
+            bindings.Add(hidden, SqlDeclaredReader<(T Source, Dictionary<string, object?> Result)>.Bind(row => row.Result[hidden], declaration));
+            input = string.Concat(input.AsSpan(0, start), hidden, input.AsSpan(start + length));
+        }
+
+        return input;
+    }
+
+    /// <summary>Removes operands private to post-window clauses.</summary>
+    /// <param name="result">Completed visible output.</param>
+    private void CleanClauseWindows(Dictionary<string, object?> result)
+    {
+        foreach (var hidden in _clauseHidden)
+        {
+            _ = result.Remove(hidden);
+        }
+    }
+
+    /// <summary>Removes private post-window operands from completed rows.</summary>
+    /// <param name="results">Completed outputs.</param>
+    private void CleanClauseWindows(List<Dictionary<string, object?>> results)
+    {
+        foreach (var result in results)
+        {
+            CleanClauseWindows(result);
+        }
+    }
 
     /// <summary>Binds composed scalar outputs.</summary>
     /// <param name="input">Expression.</param>
@@ -308,7 +368,7 @@ internal sealed partial class SqlWindowProjection<T>
 
         var read = new SqlExpression<(T Source, Dictionary<string, object?> Result)>(input, bindings) { Outer = outer, OutputAlias = outputAlias }.Bind();
         _expressions.Add(name, read);
-        declaration = SqlCastReader<(T Source, Dictionary<string, object?> Result)>.TypeOf(read.Target);
+        declaration = SqlStaticType.Of(read);
         return true;
     }
 

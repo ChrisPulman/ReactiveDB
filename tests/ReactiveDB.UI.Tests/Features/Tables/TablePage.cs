@@ -163,7 +163,7 @@ internal sealed class TablePage(MainView view, DataSection section)
     /// <param name="column">Column name.</param>
     internal void Select(int row, string column)
     {
-        _ = Grid.Focus();
+        Interface.Focus(Grid);
         Grid.Select(row, Rows.IndexOf(column));
         Avalonia.Threading.Dispatcher.UIThread.RunJobs();
     }
@@ -221,7 +221,7 @@ internal sealed class TablePage(MainView view, DataSection section)
     /// <summary>Waits until every dialog is closed.</summary>
     /// <returns>Completion when the page is used again.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal Task ClosedAsync() => Interface.UntilAsync(() => !Shell.Dialogs.IsOpen);
+    internal Task ClosedAsync() => Interface.ClosedAsync(Shell.Dialogs);
 
     /// <summary>Saves the changes with the keyboard and waits for the result.</summary>
     /// <returns>Completion of the save.</returns>

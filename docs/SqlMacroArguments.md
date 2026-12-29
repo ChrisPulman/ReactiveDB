@@ -99,7 +99,7 @@ DROP TEMP MACRO adjustment;
 SELECT adjustment(1); -- 2
 ```
 
-A temporary macro shadows permanent macros with the same unqualified name on the search path. Temporary definitions belong to the database instance and last for its lifetime. They are never persisted. Changes to them follow database snapshot behavior. `DROP MACRO` removes the visible definition, while `DROP TEMP MACRO` explicitly removes the temporary definition. Dropping a shadowing temporary macro makes the permanent definition visible again.
+A temporary macro shadows permanent macros with the same unqualified name on the search path. Temporary definitions belong to the [session](Schemas.md) that creates them. Closing a connection or returning a pooled lease removes its definitions. They are never persisted. Changes to them follow database snapshot behavior. `DROP MACRO` removes the visible definition, while `DROP TEMP MACRO` explicitly removes the temporary definition. Dropping a shadowing temporary macro makes the permanent definition visible again.
 
 ## Local variable shadowing
 

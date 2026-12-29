@@ -115,10 +115,9 @@ public static partial class CsvQueryExtensions
         IReadOnlyDictionary<string, Func<string, object?>> schema,
         [EnumeratorCancellation] CancellationToken token)
     {
-        var prefix = await CsvAutoReplayReader.Sample(reader, token).ConfigureAwait(false);
+        var (prefix, error) = await CsvAutoReplayReader.Sample(reader, token).ConfigureAwait(false);
         var options = DetectDialect(prefix, out var length);
-        var first = prefix[..length];
-        using var headerReader = new StringReader(first);
+        using var headerReader = new CsvAutoReplayReader((prefix[..length], length == prefix.Length ? error : null), TextReader.Null);
         var records = await Csv.ReadAsync(headerReader, options, token).ToArrayAsync(token).ConfigureAwait(false);
         var names = new List<string?>(schema.Keys).ToArray();
         if (records.Length != 0 && !records[0].AsSpan().SequenceEqual(names))
@@ -128,7 +127,7 @@ public static partial class CsvQueryExtensions
             prefix = headerWriter.ToString() + prefix;
         }
 
-        using var replay = new CsvAutoReplayReader(prefix, reader);
+        using var replay = new CsvAutoReplayReader((prefix, error), reader);
         await foreach (var row in replay.QueryCsvAsync(bound, options, schema, token).ConfigureAwait(false))
         {
             yield return row;

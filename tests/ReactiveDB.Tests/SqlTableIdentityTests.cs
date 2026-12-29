@@ -88,8 +88,8 @@ public sealed class SqlTableIdentityTests
             return;
         }
 
-        var first = SqlTableStorage.Read(document.RootElement, CancellationToken.None);
-        var second = SqlTableStorage.Read(document.RootElement, CancellationToken.None);
+        var first = SqlTableStorage.Read(document.RootElement, false, CancellationToken.None);
+        var second = SqlTableStorage.Read(document.RootElement, false, CancellationToken.None);
         await Assert.That(first.ObjectId).IsEqualTo(second.ObjectId);
         await Assert.That(first.ObjectId).IsGreaterThan(0);
     }

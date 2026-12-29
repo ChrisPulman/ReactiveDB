@@ -4,7 +4,6 @@
 
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Text;
 
 namespace ReactiveDB;
 
@@ -13,9 +12,6 @@ internal static partial class SqlFileCsv
 {
     /// <summary>Maximum number of data records used for inference.</summary>
     private const int SampleRows = 256;
-
-    /// <summary>Text reader buffer size.</summary>
-    private const int BufferSize = 4096;
 
     /// <summary>Largest magnitude at which every integer is exactly representable as a double.</summary>
     private const long ExactDoubleInteger = 9_007_199_254_740_992;
@@ -34,9 +30,6 @@ internal static partial class SqlFileCsv
 
     /// <summary>Timestamp type declaration.</summary>
     private const string TimestampType = "TIMESTAMP";
-
-    /// <summary>Strict UTF-8 decoder.</summary>
-    private static readonly UTF8Encoding Utf8 = new(true, true);
 
     /// <summary>Binds explicit column declarations through the standard SQL converter.</summary>
     /// <param name="columns">Optional named types.</param>

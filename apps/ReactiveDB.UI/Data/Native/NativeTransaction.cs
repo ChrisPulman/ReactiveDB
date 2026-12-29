@@ -7,6 +7,9 @@ namespace ReactiveDB.UI.Data.Native;
 /// <summary>A transaction that stays open between scripts until the user ends it. It holds the turn to write.</summary>
 internal sealed class NativeTransaction
 {
+    /// <summary>Statement that undoes a transaction.</summary>
+    private const string Undo = "ROLLBACK";
+
     /// <summary>Turn to write.</summary>
     private readonly IDisposable _turn;
 
@@ -19,16 +22,21 @@ internal sealed class NativeTransaction
     /// <summary>The running write, which waits for the end of the transaction.</summary>
     private readonly Task<long> _writing;
 
+    /// <summary>Editor-owned transaction, or null when staging directly in an attached database.</summary>
+    private readonly DatabaseConnection? _connection;
+
     /// <summary>Whether the script that started the transaction is over.</summary>
     private volatile bool _isWaiting;
 
     /// <summary>Initializes a new instance of the <see cref="NativeTransaction"/> class.</summary>
     /// <param name="store">Database to change.</param>
     /// <param name="turn">Turn to write.</param>
-    private NativeTransaction(NativeStore store, IDisposable turn)
+    /// <param name="connection">Editor connection, or null for direct staging.</param>
+    private NativeTransaction(NativeStore store, IDisposable turn, DatabaseConnection? connection)
     {
         _turn = turn;
-        _writing = store.CommitAsync(StageAsync, CancellationToken.None).AsTask();
+        _connection = connection;
+        _writing = connection is null ? store.CommitAsync(StageAsync, CancellationToken.None).AsTask() : Task.FromResult(0L);
         Store = store;
     }
 
@@ -48,15 +56,32 @@ internal sealed class NativeTransaction
     /// <summary>Gets the staged database, which sees the changes made so far.</summary>
     internal Task<DatabaseTransaction> Staged => _started.Task;
 
+    /// <summary>Gets the editor's connection when it owns the transaction.</summary>
+    internal DatabaseConnection? Connection => _connection;
+
     /// <summary>Starts a transaction after earlier writers finished.</summary>
     /// <param name="store">Database to change.</param>
+    /// <param name="connection">Editor connection, or null for direct staging.</param>
     /// <param name="cancellationToken">Stops waiting.</param>
     /// <returns>The open transaction.</returns>
-    internal static async ValueTask<NativeTransaction> BeginAsync(NativeStore store, CancellationToken cancellationToken)
+    internal static async ValueTask<NativeTransaction> BeginAsync(NativeStore store, DatabaseConnection? connection, CancellationToken cancellationToken)
     {
         var turn = await store.Writer.EnterAsync(cancellationToken).ConfigureAwait(false);
-        var transaction = new NativeTransaction(store, turn);
-        if (await Task.WhenAny(transaction.Staged, transaction._writing).ConfigureAwait(false) == transaction._writing)
+        if (connection is not null)
+        {
+            try
+            {
+                _ = await connection.ExecuteSqlAsync("BEGIN", cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                turn.Dispose();
+                throw;
+            }
+        }
+
+        var transaction = new NativeTransaction(store, turn, connection);
+        if (connection is null && await Task.WhenAny(transaction.Staged, transaction._writing).ConfigureAwait(false) == transaction._writing)
         {
             transaction.Close();
             _ = await transaction._writing.ConfigureAwait(false);
@@ -74,7 +99,23 @@ internal sealed class NativeTransaction
         try
         {
             _ = _ending.TrySetResult(!cancellationToken.IsCancellationRequested);
+            if (_connection is not null)
+            {
+                _ = await _connection.ExecuteSqlAsync(cancellationToken.IsCancellationRequested ? Undo : "COMMIT", CancellationToken.None).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
             _ = await _writing.ConfigureAwait(false);
+        }
+        catch
+        {
+            // A connection keeps a transaction that it could not store, and would refuse every later statement.
+            if (_connection is { InTransaction: true })
+            {
+                _ = await _connection.ExecuteSqlAsync(Undo, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            throw;
         }
         finally
         {
@@ -86,9 +127,20 @@ internal sealed class NativeTransaction
     /// <returns>Completion of the change.</returns>
     internal async ValueTask RollbackAsync()
     {
-        _ = _ending.TrySetResult(false);
-        await ((Task)_writing).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        Close();
+        try
+        {
+            _ = _ending.TrySetResult(false);
+            if (_connection is not null && _connection.InTransaction)
+            {
+                _ = await _connection.ExecuteSqlAsync(Undo, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            await ((Task)_writing).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
+        finally
+        {
+            Close();
+        }
     }
 
     /// <summary>Publishes the staged database and waits for the decision of the user.</summary>

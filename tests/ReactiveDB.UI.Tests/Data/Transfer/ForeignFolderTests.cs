@@ -23,6 +23,9 @@ public sealed class ForeignFolderTests
     /// <summary>File with the rows of the only table.</summary>
     private const string Rows = "people.json";
 
+    /// <summary>Lists the tables of a database.</summary>
+    private const string Tables = "SELECT table_name FROM information_schema.tables";
+
     /// <summary>Rows of the only table.</summary>
     private const int Count = 2;
 
@@ -52,7 +55,7 @@ public sealed class ForeignFolderTests
     [Arguments("\"tables\"", "\"others\"", "does not describe an exported database")]
     [Arguments("\"data\": \"json\"", "\"data\": \"exe\"", "does not describe an exported database")]
     [Arguments("ReactiveDB export", "Another export", "does not describe an exported database")]
-    [Arguments("\"version\": 1", "\"version\": 4", "Another version of the application wrote this folder")]
+    [Arguments("\"version\": 1", "\"version\": 6", "Another version of the application wrote this folder")]
     [Arguments("\"version\": 1", "\"version\": \"1\"", "Another version of the application wrote this folder")]
     [Arguments("{", "[", "is damaged")]
     public async Task ChangedDescriptionsAreRefused(string original, string replacement, string message)
@@ -107,7 +110,7 @@ public sealed class ForeignFolderTests
         _ = await session.ExecuteAsync("CREATE TABLE own (id INTEGER)", CancellationToken.None);
         var error = await Assert.That(async () => await DatabaseFolder.ImportAsync(session, folder, CancellationToken.None)).ThrowsException();
         await Assert.That(ErrorText.For(error!)).StartsWith("The file manifest.json of the folder is damaged or was changed, so nothing was imported.");
-        await Assert.That(await SessionReader.TextAsync(session, "SELECT table_name FROM information_schema.tables")).IsEqualTo("own");
+        await Assert.That(await SessionReader.TextAsync(session, Tables)).IsEqualTo("own");
     }
 
     /// <summary>The definitions of a changed folder cannot read other files.</summary>
@@ -128,7 +131,25 @@ public sealed class ForeignFolderTests
         await File.WriteAllTextAsync(manifest, text.Replace("\"schema\": [", $"\"schema\": [\"{definition}\",", StringComparison.Ordinal));
         await using var session = SourceFactory.CreateMemory(1);
         await Assert.That(async () => await DatabaseFolder.ImportAsync(session, folder, CancellationToken.None)).ThrowsException();
-        await Assert.That(await SessionReader.TextAsync(session, "SELECT table_name FROM information_schema.tables")).IsEmpty();
+        await Assert.That(await SessionReader.TextAsync(session, Tables)).IsEmpty();
+    }
+
+    /// <summary>A macro of a changed folder can be stored, but the import does not run it, and a view cannot read a file through it.</summary>
+    /// <returns>Completion of the test.</returns>
+    [Test]
+    public async Task MacrosCannotReadFilesDuringImport()
+    {
+        using var directory = new TemporaryDirectory();
+        var folder = await ExportAsync(directory);
+        var manifest = Path.Combine(folder, Manifest);
+        await File.WriteAllTextAsync(directory.File(Outside), "[{\"id\":1,\"name\":\"secret\"}]");
+        var text = (await File.ReadAllTextAsync(manifest)).Replace("\"version\": 1", "\"version\": 5", StringComparison.Ordinal);
+        const string macro = "\"CREATE MACRO steal() AS TABLE SELECT * FROM read_json('secret.json')\"";
+        await File.WriteAllTextAsync(manifest, text.Replace("\"schema\": [", $"\"schema\": [{macro}, \"CREATE TABLE stolen AS SELECT * FROM steal()\",", StringComparison.Ordinal));
+        await using var session = SourceFactory.CreateMemory(1);
+        await Assert.That(async () => await DatabaseFolder.ImportAsync(session, folder, CancellationToken.None)).ThrowsException();
+        await Assert.That(await SessionReader.TextAsync(session, Tables)).IsEmpty();
+        await Assert.That(await SessionReader.TextAsync(session, "SELECT function_name FROM reactivedb_functions() WHERE internal = false")).IsEmpty();
     }
 
     /// <summary>Links inside the folder are refused, but the chosen folder can be a link.</summary>

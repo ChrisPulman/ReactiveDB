@@ -49,6 +49,7 @@ ReactiveDB clears its copies of data keys with `CryptographicOperations.ZeroMemo
 | Plaintext or foreign file, provider supplied | `DatabaseKeyException`. ReactiveDB never opens a plaintext file when a key was demanded. |
 | Unknown identifier, provider failure or wrong key | `DatabaseKeyException`. The original provider exception is not included, because it could contain key details. |
 | Modified, truncated, moved or copied page or segment | `InvalidDataException` |
+| File too short to identify, or with a damaged signature | `DatabaseKeyException` |
 | Older ReactiveDB release | `InvalidDataException`: unsupported `RDBRX003` format version |
 
 All pages of a file must authenticate before any content reaches the caller. Error messages contain no stored values and no key bytes.
@@ -61,7 +62,7 @@ ReactiveDB creates the following files. "Protected" means that the content is en
 | --- | --- |
 | Checkpoint `<database>`, in the JSON, `RDBPAGE1` and `RDBRX003` formats | Protected. This includes tables, indexes, sequences, views, names, statistics and all other catalog metadata. |
 | Journal segments `<database>.wal/<version>.wal` | Protected. A plaintext segment is rejected. |
-| Staged files `<file>.<random>.tmp` beside a checkpoint, segment or backup | Protected from the first byte. |
+| Staged files `<file>.<random>.tmp` and `<file>.<random>.backup.tmp` beside a checkpoint, segment or backup | Protected from the first byte. |
 | Backups and restored files | Protected. A backup without a provider is refused for a snapshot of an encrypted database. A restore copies the encrypted bytes. |
 | Query temporary files `reactivedb-query-<random>/` for sorts, joins, groups and windows | Protected with a random key that exists only in memory. This applies to every catalog of a connection when one of them is encrypted. |
 | Staging for `COPY ... TO` a remote location | Kept in memory. No local file is created. |

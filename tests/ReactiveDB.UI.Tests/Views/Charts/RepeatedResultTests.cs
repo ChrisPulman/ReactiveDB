@@ -86,7 +86,7 @@ public sealed class RepeatedResultTests
         await Interface.UntilAsync(() => pane.View.Model is not null);
         view.UpdateLayout();
         var kinds = Interface.Find<ComboBox>(pane, static box => box.IsEffectivelyVisible);
-        _ = kinds.Focus();
+        Interface.Focus(kinds);
         kinds.IsDropDownOpen = true;
         var earlier = pane.View.Model;
         _ = await session.ExecuteAsync(Another, default);

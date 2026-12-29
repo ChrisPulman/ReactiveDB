@@ -62,7 +62,7 @@ internal readonly record struct SqlLambda(object? Source, object? Item, int Inde
 
         if (reduce)
         {
-            scope[names[0]] = static frame => frame.Accumulator;
+            scope[names[0]] = SqlProjectionReader<SqlLambda>.Bind(static frame => frame.Accumulator, element);
         }
 
         scope[names[required - 1]] = SqlDeclaredReader<SqlLambda>.Bind(SqlLambdaItemReader.Reader, element);
@@ -89,7 +89,9 @@ internal readonly record struct SqlLambda(object? Source, object? Item, int Inde
         }
 
         var element = body == SqlLambdaItemReader.Reader ? SqlCollectionDeclaration.Element(input) : SqlTypeInspection.Declaration(body);
-        return SqlDeclaredReader<T>.Bind(read, element is null or "NULL" ? null : $"{element}[]");
+        return element is null or "NULL"
+            ? SqlStaticType.Attach(read, SqlStaticType.Of(body) is { } type ? $"{type}[]" : null)
+            : SqlDeclaredReader<T>.Bind(read, $"{element}[]");
     }
 
     /// <summary>Retains the fold declaration only when every possible result has the same type.</summary>
@@ -104,11 +106,14 @@ internal readonly record struct SqlLambda(object? Source, object? Item, int Inde
         var element = SqlCollectionDeclaration.Element(input);
         var result = SqlTypeInspection.Declaration(body);
         var initial = seed is null ? element : SqlTypeInspection.Declaration(seed);
-        return element is not null && result is not null && initial is not null
-            && element.Equals(result, StringComparison.OrdinalIgnoreCase)
-            && (initial == "NULL" || element.Equals(initial, StringComparison.OrdinalIgnoreCase))
+        if (element is null || (initial != "NULL" && !element.Equals(initial, StringComparison.OrdinalIgnoreCase)))
+        {
+            return read;
+        }
+
+        return element.Equals(result, StringComparison.OrdinalIgnoreCase)
             ? SqlDeclaredReader<T>.Bind(read, element)
-            : read;
+            : SqlStaticType.Attach(read, SqlStaticType.Of(body) == element ? element : null);
     }
 
     /// <summary>Applies a transformation or predicate to a list in source order.</summary>

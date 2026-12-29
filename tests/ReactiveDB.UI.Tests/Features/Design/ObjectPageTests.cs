@@ -71,7 +71,7 @@ public sealed class ObjectPageTests
         Interface.Click(page, "Run…");
         _ = await DesignWindow.DialogAsync(view);
         Interface.Type(view, "21");
-        Interface.Press(view, PhysicalKey.Enter);
+        await Interface.SubmitAsync(view.Shell.Dialogs);
         await Interface.UntilAsync(() => !view.Shell.Dialogs.IsOpen && DesignWindow.Texts(page).Contains("1 row.", StringComparison.Ordinal));
         await Assert.That(CellText.Format(Interface.Find<ResultGrid>(page).Source!.Row(0)![0])).IsEqualTo("42");
         await Assert.That(string.Join('\n', LayoutCheck.Problems(page))).IsEmpty();

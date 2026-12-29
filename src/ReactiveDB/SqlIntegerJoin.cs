@@ -47,7 +47,7 @@ internal static class SqlIntegerJoin
         if (!Enabled
             || join.Kind is not ("" or "INNER" or "LEFT") || join.Shared.Length != 0
             || keys is not { NullSafe: false } names
-            || !SupportedInputs(probe, names.Left, rightTypes, right.Origin))
+            || !SupportedInputs(probe, names.Left, rightTypes, right))
         {
             return null;
         }
@@ -57,19 +57,24 @@ internal static class SqlIntegerJoin
         return Execute(left, right, (names.Left, names.Right), join.Kind == "LEFT", workers, token);
     }
 
+    /// <summary>Detects the working set of a budgeted recursion, whose own storage needs the memory that a batch join would hold.</summary>
+    /// <param name="right">Build input.</param>
+    /// <returns>Whether the packed join serves the step instead.</returns>
+    private static bool SharesBudget(SqlResult right) => right.Rows is SqlRecursiveRows;
+
     /// <summary>Checks the source declarations and comparison policies.</summary>
     /// <param name="probe">Probe labels, declarations and collations.</param>
     /// <param name="key">Probe key column.</param>
     /// <param name="rightTypes">Build declarations.</param>
-    /// <param name="origin">Build metadata.</param>
+    /// <param name="right">Build input.</param>
     /// <returns>Whether both inputs are eligible.</returns>
     private static bool SupportedInputs(
         (string[] Names, string?[] Types, SqlCollation?[]? Policies) probe,
         string key,
         string?[] rightTypes,
-        SqlOrigin? origin)
+        SqlResult right)
     {
-        if (probe.Types.Length == 0 || probe.Policies is not null || origin is { Collations: not null } or { Hidden: not null })
+        if (probe.Types.Length == 0 || probe.Policies is not null || SharesBudget(right) || right.Origin is { Collations: not null } or { Hidden: not null })
         {
             return false;
         }

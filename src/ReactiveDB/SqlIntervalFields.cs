@@ -30,7 +30,7 @@ internal static class SqlIntervalFields
     /// <summary>Function identifiers independent of unit aliases.</summary>
     private static readonly FrozenSet<string> Functions = new[]
     {
-        "MILLENNIUM", "CENTURY", "DECADE", "YEAR", "QUARTER", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND", "MILLISECOND", "MICROSECOND", "EPOCH",
+        "ERA", "MILLENNIUM", "CENTURY", "DECADE", "YEAR", "QUARTER", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND", "MILLISECOND", "MICROSECOND", "EPOCH",
     }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>Checks whether a unit alias is recognized.</summary>
@@ -75,6 +75,7 @@ internal static class SqlIntervalFields
         const int century = 100;
         const int millennium = 1000;
         var fields = new Dictionary<string, Field>(StringComparer.OrdinalIgnoreCase);
+        Register(new(static _ => throw NoEra(), static _ => throw NoEra()), "era");
         Register(Years(millennium), "millennium", "millenniums", "millennia", "millenium", "mil", "mils");
         Register(Years(century), "century", "centuries", "cent", "c");
         Register(Years(decade), "decade", "decades", "dec", "decs");
@@ -99,6 +100,10 @@ internal static class SqlIntervalFields
             }
         }
     }
+
+    /// <summary>Reports a calendar field that a duration does not have.</summary>
+    /// <returns>Binding error.</returns>
+    private static FormatException NoEra() => new("Intervals have no era.");
 
     /// <summary>Builds a calendar field with a whole-year resolution.</summary>
     /// <param name="years">Years per unit.</param>

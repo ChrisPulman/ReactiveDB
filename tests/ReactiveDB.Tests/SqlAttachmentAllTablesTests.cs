@@ -64,17 +64,18 @@ public sealed class SqlAttachmentAllTablesTests
         var token = CancellationToken.None;
         _ = await primary.ExecuteBatchAsync(
             "CREATE TABLE local_items (id INTEGER, label VARCHAR); "
-            + "CREATE VIEW local_view (code, caption) AS SELECT id, label FROM local_items; "
-            + "CREATE TEMP TABLE scratch (flag BOOLEAN)", token);
+            + "CREATE VIEW local_view (code, caption) AS SELECT id, label FROM local_items", token);
         _ = await alpha.ExecuteBatchAsync(
             "CREATE SCHEMA reporting; CREATE TABLE reporting.z_items (id INTEGER, label VARCHAR); "
-            + "CREATE VIEW reporting.a_view (code, caption) AS SELECT id, label FROM reporting.z_items; "
-            + "CREATE TEMP VIEW temp_view AS SELECT id FROM reporting.z_items", token);
+            + "CREATE VIEW reporting.a_view (code, caption) AS SELECT id, label FROM reporting.z_items", token);
         _ = await zeta.ExecuteSqlAsync("CREATE TABLE z_table (amount BIGINT)", token);
         _ = await replacement.ExecuteSqlAsync("CREATE TABLE replacement (value INTEGER)", token);
         await using var connection = new DatabaseConnection(primary);
         await connection.AttachAsync(Zeta, zeta, false, token);
         await connection.AttachAsync(Alpha, alpha, false, token);
+        _ = await connection.ExecuteScriptAsync(
+            "CREATE TEMP TABLE scratch (flag BOOLEAN); USE alpha; "
+            + "CREATE TEMP VIEW temp_view AS SELECT id FROM reporting.z_items; USE reactivedb", token);
         var capturedShow = connection.QuerySql(Show, token);
         var capturedPragma = connection.QuerySql(Pragma, token);
 

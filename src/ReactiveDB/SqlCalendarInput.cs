@@ -306,7 +306,13 @@ internal record struct SqlCalendarInput
             return null;
         }
 
-        var anchor = new DateOnly(_isoYear == 0 ? defaultYear : _isoYear, 1, fourth);
+        var year = _isoYear == 0 ? defaultYear : _isoYear;
+        if (_number > ISOWeek.GetWeeksInYear(year))
+        {
+            return null;
+        }
+
+        var anchor = new DateOnly(year, 1, fourth);
         var first = anchor.DayNumber - (((int)anchor.DayOfWeek + Week - 1) % Week);
         var offset = ((Math.Max(_number, 1) - 1) * Week) + Math.Max(_isoDay, 1) - 1;
         return Combine(first + offset, value);
