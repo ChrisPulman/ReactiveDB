@@ -10,6 +10,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Data.Sqlite;
 using MySqlConnector;
 using Npgsql;
+using ReactiveDB.UI.Data.Links;
 
 namespace ReactiveDB.UI.State;
 
@@ -150,6 +151,9 @@ internal static class ErrorText
     private static (string Message, string? Hint)? Known(Exception error) => error switch
     {
         OperationCanceledException => ("Canceled.", null),
+
+        // The cause must not hide that a command may have been executed.
+        UncertainCommandException => (error.Message, null),
         ObjectDisposedException => ("This result was closed or replaced by a newer one.", "Run the query again."),
         IOException when error.Message.Contains(".lock", StringComparison.Ordinal) =>
             ("This database is already open here or in another program.", "Close it first, then try again."),

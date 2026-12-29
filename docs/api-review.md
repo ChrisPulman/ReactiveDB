@@ -1,6 +1,6 @@
 # Public API contracts
 
-R13 covers **245 named exports per target** across the 15 shipping libraries.
+R13 covers **246 named exports per target** across the 15 shipping libraries.
 The [inventory](#exported-type-inventory) identifies each type by assembly and CLR
 name, including generic arity and nested types. It groups overloads, combines
 property accessors and includes public and protected declarations, operators,
@@ -39,10 +39,10 @@ libraries have no alpha.5 contract to compare. No substitute baseline was used.
 | ReactiveDB.Relational | 9 | 87 | 78 | Pass | Pass |
 | ReactiveDB.Sqlite | 2 | 24 | 14 | Pass | Pass |
 | ReactiveDB.SqlServer | 1 | 12 | 8 | Pass | Pass |
-| ReactiveDB.Sync | 2 | 29 | 29 | No baseline | No baseline |
+| ReactiveDB.Sync | 3 | 34 | 34 | No baseline | No baseline |
 
-Counts are per framework. The separate declaration audit counted **1,933
-public members** including overloads, with 778 in alpha.5 and 1,155 additions.
+Counts are per framework. The separate declaration audit counted **1,938
+public members** including overloads, with 778 in alpha.5 and 1,160 additions.
 For packages without a baseline all members count as additions. This count
 includes generated record methods but excludes protected members, accessor
 methods, nested types counted separately, backing fields and clone helpers.
@@ -199,7 +199,7 @@ operation validates it. A non-nullable annotation alone provides no runtime guar
 | `SqlShellEnvironment` | Hosts check permitted names and explicitly enable a copied, flow-local snapshot. Null names now fail at entry. Missing permission fails closed. Dispose nested scopes in reverse order. A null variable value is distinct from a disallowed name. |
 | `ExternalResourceRegistry`, `ExternalResourceHandle` | A handle is an opaque host generation, constructed only by its registry. Registration and removal serialize access. Provider callbacks must not block on another registry operation. Create, register and deregister now reject missing or blank identifiers. A failed binding of an owned resource enters pending cleanup. Deregister only removes a name. Destruction requires no live bindings and explicit approval. Retry with the same operation ID after failure. |
 | `DatabaseFileOptions`, `IDatabaseKeyProvider`, `DatabaseKeyRing`, `DatabaseEncryptionStatus`, `DatabaseKeyException` | The host owns the optional provider and disposes its ring. A missing provider selects plaintext for creation. A missing or wrong key can prevent open. Copy into the supplied buffer within the call. The synchronized ring rejects duplicate IDs and removal of its current key. Ring rotation and file wrapping/data key rotation are separate operations. Read revision, generation and pending state before retrying. See [storage](EncryptedStorage.md). |
-| `DatabaseLinkTls`, `DatabaseLinkServer`, `DatabaseLinkClient` | Dispose authenticated streams returned by TLS. Connect transfers transport ownership to the client. Server overloads distinguish host-owned authenticated streams from owned raw transports. Register and authorize fixed operation names. Validate origins for WebSockets. Authentication, cancellation, I/O and remote refusal can terminate a call. A dropped response leaves a command outcome uncertain. |
+| `DatabaseLinkTls`, `DatabaseLinkServer`, `DatabaseLinkClient` | Dispose authenticated streams returned by TLS. Connect transfers transport ownership to the client. Server overloads distinguish host-owned authenticated streams from owned raw transports. Register and authorize fixed operation names. Validate origins for WebSockets. `ConnectWebSocketAsync` with a client certificate and optional private roots requires `wss` and mutual authentication, and throws `PlatformNotSupportedException` in browsers. `ServeReactiveWebSocketAsync` serves a WebSocket of an authenticated principal with the callbacks of a custom host. Authentication, cancellation, I/O and remote refusal can terminate a call. A dropped response, a cancellation after submission or an invalid answer leaves a command outcome uncertain, and the message says so. |
 | `DatabaseLinkSubscriptionManager`, `DatabaseLinkUpdate`, `ReconnectingDatabaseLink`, `DatabaseLinkConnectionState` | Share a manager only within one authorization scope. The operation name selects a single producer. Disposing the last watcher stops it. Updates copy required UTF-8 bytes on construction and expose a read-only view. Keep the reconnecting client alive for subscriptions, observe state transitions, then dispose asynchronously. Query watches resume at the latest snapshot. Commands are never automatically replayed. |
 
 ### Host extension points
@@ -245,8 +245,8 @@ operation validates it. A non-nullable annotation alone provides no runtime guar
 
 ## Optional library contracts
 
-Alpha.5 exported 17 types across the ten released optional packages. The 49
-additional optional types include all ten exports of Browser, Http, Paged
+Alpha.5 exported 17 types across the ten released optional packages. The 50
+additional optional types include all eleven exports of Browser, Http, Paged
 and Sync. The public facades isolate optional dependencies. Descriptors are
 public where callers construct schemas, plan work or inspect results. Keep
 parsers, wire encoders, caches and provider plumbing internal.
@@ -275,7 +275,7 @@ trimming and AOT validation.
 | Browser | `IBrowserCheckpointStore` permits a missing image. `IndexedDbCheckpointStore` now rejects blank or null keys before calling bindings. Invalid base64 fails decoding. `BrowserDatabase.OpenAsync` checks cancellation on both sides of the read even when the store ignores it. Saves serialize per handle. Concurrent handles can overwrite each other. Dispose the handle after outstanding work. The host retains the store and generated schema. |
 | Http | `HttpObject` and `HttpObjectEntry` identify bounded remote content. Range reads depend on a stable representation. Dispose opened streams and retain the owning `HttpSqlFileAccess` policy until completion. Listing and transfers honor cancellation. Check publication state after ambiguous transfer failure. Do not infer that the remote operation was undone. |
 | Paged | `PagedDatabase` owns the file and cache. Keep it open for `PagedSnapshot` finds, scans, counts, table adapters and watches. Append validates shape and order. A missing row is allowed. Corrupt data can fail with `InvalidDataException`. Metrics describe the live cache. Dispose asynchronously after readers finish. |
-| Sync | `SyncChange` carries an identity, logical clock, key and nullable value. Distinguish tombstones from present values. `SyncStore` serializes mutation, validates conflicting identities and exposes export, snapshot, server and pull operations. Stop pumps before asynchronous disposal. Use the supplied static serialization metadata for persisted changes. |
+| Sync | `SyncChange` carries an identity, logical clock, key and nullable value. Distinguish tombstones from present values. `SyncStore` serializes mutation, validates conflicting identities and exposes export, snapshot, server and pull operations. `CreatePagedServer` returns a `SyncLinkServer`, which transfers a history of any length over TLS streams and WebSockets and does not own the store. Stop pumps before asynchronous disposal. Use the supplied static serialization metadata for persisted changes. |
 
 ## Released issues and compatible follow-up
 
@@ -363,7 +363,7 @@ The XML review found places where a summary alone is insufficient.
 | ReactiveDB | ``ReactiveDB.DatabaseKeyRing`` | .ctor, CopyKeyAsync, CurrentKeyId, Dispose, KeySize, Remove, Rotate |
 | ReactiveDB | ``ReactiveDB.DatabaseLinkClient`` | ConnectAsync, ConnectReactiveAsync, ConnectWebSocketAsync, DisposeAsync, ExecuteAsync, ObserveQuery, WatchQueryAsync |
 | ReactiveDB | ``ReactiveDB.DatabaseLinkConnectionState`` | Connected, Connecting, Disconnected, Disposed, Faulted, Reconnecting |
-| ReactiveDB | ``ReactiveDB.DatabaseLinkServer`` | .ctor, ServeAsync, ServeReactiveAsync, ServeWebSocketAsync, ValidateWebSocketOrigin |
+| ReactiveDB | ``ReactiveDB.DatabaseLinkServer`` | .ctor, ServeAsync, ServeReactiveAsync, ServeReactiveWebSocketAsync, ServeWebSocketAsync, ValidateWebSocketOrigin |
 | ReactiveDB | ``ReactiveDB.DatabaseLinkSubscriptionManager`` | .ctor, WatchAsync |
 | ReactiveDB | ``ReactiveDB.DatabaseLinkTls`` | AcceptAsync, ConnectAsync |
 | ReactiveDB | ``ReactiveDB.DatabaseLinkUpdate`` | .ctor, Rows, Version |
@@ -557,4 +557,5 @@ The XML review found places where a summary alone is insufficient.
 | ReactiveDB.Sqlite | ``ReactiveDB.SqliteLiveMigration`` | ImportAsync, ImportProjectedAsync |
 | ReactiveDB.Sqlite | ``ReactiveDB.SqliteLive`` | CheckForeignKeysAsync, ColumnsAsync, Connect, ExplainScanAsync, ForeignKeysAsync, IndexColumnsAsync, IndexesAsync, IntegrityCheckAsync, QuickCheckAsync, ReadTableAsync, ScanAsync, SchemasAsync, StorageAsync, TableOptionsAsync, TablesAsync, TriggersAsync, ViewsAsync |
 | ReactiveDB.Sync | ``ReactiveDB.Sync.SyncChange`` | .ctor, Clock, Deconstruct, Deleted, Equals, GetHashCode, Id, Key, Replica, Sequence, ToString, Value, op_Equality, op_Inequality |
-| ReactiveDB.Sync | ``ReactiveDB.Sync.SyncStore`` | ApplyAsync, CreateServer, DisposeAsync, Export, OpenAsync, PullAsync, Replica, SetAsync, Snapshot, SnapshotSql |
+| ReactiveDB.Sync | ``ReactiveDB.Sync.SyncLinkServer`` | ServeAsync, ServeWebSocketAsync |
+| ReactiveDB.Sync | ``ReactiveDB.Sync.SyncStore`` | ApplyAsync, CreatePagedServer, CreateServer, DisposeAsync, Export, OpenAsync, PullAsync, Replica, SetAsync, Snapshot, SnapshotSql |

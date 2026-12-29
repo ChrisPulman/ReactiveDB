@@ -8,7 +8,8 @@ namespace ReactiveDB.UI.Data.Links;
 
 /// <summary>Runs operations of a database link one after another. A link has no transactions.</summary>
 /// <param name="session">Session of the link.</param>
-internal sealed class LinkChannel(LinkSession session) : IQueryChannel
+/// <param name="onlyQueries">Whether the server must confirm before each run that the operation is a query, because nobody was asked about a command.</param>
+internal sealed class LinkChannel(LinkSession session, bool onlyQueries = false) : IQueryChannel
 {
     /// <inheritdoc/>
     public bool InTransaction => false;
@@ -18,7 +19,9 @@ internal sealed class LinkChannel(LinkSession session) : IQueryChannel
     {
         foreach (var operation in LinkNames.Split(sql))
         {
-            yield return await session.RunAsync(operation, cancellationToken).ConfigureAwait(false);
+            yield return onlyQueries
+                ? await session.QueryAsync(operation, cancellationToken).ConfigureAwait(false)
+                : await session.RunAsync(operation, cancellationToken).ConfigureAwait(false);
         }
     }
 

@@ -51,23 +51,13 @@ public static class DatabaseLinkTls
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(targetHost);
         CheckCertificate(certificate);
-        var stream = new SslStream(transport, false);
+        var stream = new OwnedClientSslStream(transport);
         var authenticated = false;
         try
         {
-            await stream.AuthenticateAsClientAsync(
-                new SslClientAuthenticationOptions
-            {
-                TargetHost = targetHost,
-                ClientCertificates = [certificate],
-                CertificateChainPolicy = Policy(trustedRoots, revocationMode, "1.3.6.1.5.5.7.3.1"),
-                EnabledSslProtocols = SslProtocols.None,
-                AllowRenegotiation = false,
-
-                // A resumed session does not present the client certificate again. .NET 10 on Linux then reports no mutual authentication.
-                AllowTlsResume = false,
-            },
-                cancellationToken).ConfigureAwait(false);
+            var options = ClientOptions(certificate, trustedRoots, revocationMode);
+            options.TargetHost = targetHost;
+            await stream.AuthenticateAsClientAsync(options, cancellationToken).ConfigureAwait(false);
             CheckSession(stream);
             authenticated = true;
             return stream;
@@ -137,6 +127,27 @@ public static class DatabaseLinkTls
         }
     }
 
+    /// <summary>Builds the strict client settings of every link. The transport supplies the expected server name.</summary>
+    /// <param name="certificate">Client certificate with private key.</param>
+    /// <param name="trustedRoots">Private PKI roots; null uses platform trust.</param>
+    /// <param name="revocationMode">Certificate revocation policy.</param>
+    /// <returns>New settings without callbacks that could skip a check.</returns>
+    /// <exception cref="ArgumentException">Private key is missing.</exception>
+    internal static SslClientAuthenticationOptions ClientOptions(X509Certificate2 certificate, X509Certificate2Collection? trustedRoots, X509RevocationMode revocationMode)
+    {
+        CheckCertificate(certificate);
+        return new()
+        {
+            ClientCertificates = [certificate],
+            CertificateChainPolicy = Policy(trustedRoots, revocationMode, "1.3.6.1.5.5.7.3.1"),
+            EnabledSslProtocols = SslProtocols.None,
+            AllowRenegotiation = false,
+
+            // A resumed session does not present the client certificate again. .NET 10 on Linux then reports no mutual authentication.
+            AllowTlsResume = false,
+        };
+    }
+
     /// <summary>Rejects incomplete authentication and obsolete negotiated protocols.</summary>
     /// <param name="stream">Authenticated TLS stream.</param>
     /// <exception cref="AuthenticationException">Peer authentication or protocol is insufficient.</exception>
@@ -190,5 +201,70 @@ public static class DatabaseLinkTls
         }
 
         return policy;
+    }
+
+    /// <summary>A client TLS stream that owns the certificate object exposed by SslStream.</summary>
+    /// <param name="transport">The connected transport owned by this stream.</param>
+    private sealed class OwnedClientSslStream(Stream transport) : SslStream(transport, leaveInnerStreamOpen: false)
+    {
+        /// <summary>The peer certificate exposed by the base stream.</summary>
+        private X509Certificate? _remoteCertificate;
+
+        /// <summary>Whether the exposed peer certificate has been disposed.</summary>
+        private int _remoteCertificateDisposed;
+
+        /// <summary>Gets and records the peer certificate instance exposed by the base stream.</summary>
+        public override X509Certificate? RemoteCertificate
+        {
+            get
+            {
+                var certificate = base.RemoteCertificate;
+                if (certificate is not null)
+                {
+                    _ = Interlocked.CompareExchange(ref _remoteCertificate, certificate, null);
+                }
+
+                return certificate;
+            }
+        }
+
+        /// <inheritdoc />
+        public override async ValueTask DisposeAsync()
+        {
+            try
+            {
+                await base.DisposeAsync().ConfigureAwait(false);
+            }
+            finally
+            {
+                DisposeRemoteCertificate();
+                GC.SuppressFinalize(this);
+            }
+        }
+
+        /// <inheritdoc />
+        protected override void Dispose(bool disposing)
+        {
+            try
+            {
+                base.Dispose(disposing);
+            }
+            finally
+            {
+                if (disposing)
+                {
+                    DisposeRemoteCertificate();
+                }
+            }
+        }
+
+        /// <summary>Disposes the peer certificate exactly once.</summary>
+        private void DisposeRemoteCertificate()
+        {
+            if (Interlocked.Exchange(ref _remoteCertificateDisposed, 1) == 0)
+            {
+                Interlocked.Exchange(ref _remoteCertificate, null)?.Dispose();
+            }
+        }
     }
 }

@@ -22,23 +22,46 @@ try
         return 0;
     }
 
+    if (args is ["enroll", var created, var role, var host, .. var port] && port.Length <= 1)
+    {
+        var (path, fingerprint) = Enrollment.Create(created, role, host, port is [var number] ? number : null);
+        await Console.Out.WriteLineAsync($"Created the private keys of {role}. They stay in this directory.").ConfigureAwait(false);
+        await Console.Out.WriteLineAsync($"Public file for the peers: {path}").ConfigureAwait(false);
+        await Console.Out.WriteLineAsync($"SHA-256 of the public file: {fingerprint}").ConfigureAwait(false);
+        return 0;
+    }
+
+    if (args is ["import", var site, var file, var expected])
+    {
+        var peer = Enrollment.Import(site, file, expected);
+        await Console.Out.WriteLineAsync($"Imported {peer.Role} at {peer.Host}:{peer.Port}. Client certificate SHA-256: {peer.Fingerprint}").ConfigureAwait(false);
+        return 0;
+    }
+
     if (args is not (["run", _] or ["run", _, "--lab"]))
     {
-        await Console.Error.WriteLineAsync("Use setup DIR CENTRAL_DNS A_DNS B_DNS or run SITE_DIR [--lab]").ConfigureAwait(false);
+        await Console.Error.WriteLineAsync(
+            "Use enroll SITE_DIR ROLE DNS_NAME [PORT], import SITE_DIR PUBLIC_FILE SHA256, "
+            + "setup DIR CENTRAL_DNS A_DNS B_DNS or run SITE_DIR [--lab]").ConfigureAwait(false);
         return 1;
     }
 
     var directory = args[1];
     var config = SiteConfig.Read(directory);
-    var key = $"FACTORY_{config.Role.ToUpperInvariant()}_PASSWORD";
+    var key = SiteConfig.PasswordVariable(config.Role);
     var password = Environment.GetEnvironmentVariable(key);
     if (string.IsNullOrWhiteSpace(password))
     {
         throw new InvalidOperationException($"Set {key} before starting this site.");
     }
 
+    if (config.Notice is { } notice)
+    {
+        await Console.Error.WriteLineAsync(notice).ConfigureAwait(false);
+    }
+
     var mode = args[^1] == "--lab" ? X509RevocationMode.NoCheck : X509RevocationMode.Online;
-    using var transport = new SiteTransport(directory, password, mode);
+    using var transport = new SiteTransport(directory, password, config.Peers, mode);
     await Site.RunAsync(directory, config, transport, shutdown.Token).ConfigureAwait(false);
     return 0;
 }

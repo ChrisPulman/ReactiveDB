@@ -23,6 +23,9 @@ internal sealed record QueryOutcome(string Sql, ResultPages? Rows, long Affected
     /// <summary>Gets a value indicating whether a failure or the user ended the statement before all of its rows were received.</summary>
     internal bool IsStopped { get; init; }
 
+    /// <summary>Gets a value indicating whether every row of the statement was received, so that the rows can be saved or copied as the whole result.</summary>
+    internal bool IsWhole => this is { Rows: not null, Duration: not null, IsStopped: false, Truncated: false };
+
     /// <summary>Gets one line that describes the outcome.</summary>
     internal string Summary => (Duration, IsStopped) switch
     {

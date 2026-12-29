@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Globalization;
+using System.Security.Authentication;
 using System.Threading.Channels;
 using ReactiveDB;
 
@@ -31,7 +32,7 @@ internal static class Site
         await InitializeAsync(db, config.Role, token).ConfigureAwait(false);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         var inbox = Channel.CreateBounded<Change>(capacity);
-        var workers = new List<Task> { transport.ListenAsync(Endpoint(db, config), config.Listen, stop.Token) };
+        var workers = new List<Task> { transport.ListenAsync(ready => Endpoint(db, config, ready), config.Listen, stop.Token) };
         foreach (var peer in config.Peers)
         {
             workers.Add(WatchAsync(config.Role, peer, transport, inbox.Writer, stop.Token));
@@ -82,8 +83,9 @@ internal static class Site
     /// <summary>Grants each client exactly one registered query and no remote commands.</summary>
     /// <param name="db">Host database.</param>
     /// <param name="config">Peer grants.</param>
-    /// <returns>Shared server instance.</returns>
-    private static DatabaseLinkServer Endpoint(DatabaseFile db, SiteConfig config)
+    /// <param name="ready">Disarms the startup deadline on the first authorized operation.</param>
+    /// <returns>Server for one inbound connection.</returns>
+    private static DatabaseLinkServer Endpoint(DatabaseFile db, SiteConfig config, Action ready)
     {
         var queries = new Dictionary<string, string>();
         var grants = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -103,7 +105,16 @@ internal static class Site
             db,
             queries,
             new Dictionary<string, string>(),
-            (id, name, _) => ValueTask.FromResult(grants.TryGetValue(id, out var allowed) && name == allowed),
+            (id, name, _) =>
+            {
+                var authorized = grants.TryGetValue(id, out var allowed) && name == allowed;
+                if (authorized)
+                {
+                    ready();
+                }
+
+                return ValueTask.FromResult(authorized);
+            },
             subscriptions: queries.Keys);
     }
 
@@ -121,12 +132,39 @@ internal static class Site
         var name = collector ? Total : $"settings.{role}";
         var site = role == "a" || peer.Role == "a" ? 1 : Second;
         var column = collector ? "units" : "revision";
-        await using var link = new ReconnectingDatabaseLink(stop => transport.ConnectAsync(peer.Host, peer.Port, stop));
+        var authenticationFailed = 0;
+        await using var link = new ReconnectingDatabaseLink(ConnectPeerAsync);
+
+        async Task<DatabaseLinkClient> ConnectPeerAsync(CancellationToken stop)
+        {
+            try
+            {
+                return await transport.ConnectAsync(peer, stop).ConfigureAwait(false);
+            }
+            catch (AuthenticationException error)
+            {
+                if (Interlocked.Exchange(ref authenticationFailed, 1) == 0)
+                {
+                    var message = $"{peer.Role} authentication failed: {error.Message} "
+                        + "Check certificate name, trust, lifetime and revocation. "
+                        + "Retrying this peer with backoff capped at 5 seconds.";
+                    await Console.Error.WriteLineAsync(message.AsMemory(), stop).ConfigureAwait(false);
+                }
+
+                // Only this outbound handshake is retryable. TLS validation still rejects the peer.
+                throw new IOException($"Waiting for a valid certificate from {peer.Role}.", error);
+            }
+        }
+
         using var status = link.ConnectionState.Subscribe(new LinkStatus(peer.Role, Console.Error));
         long? last = null;
         await foreach (var result in link.WatchQueryAsync(name, token).ConfigureAwait(false))
         {
             var value = Validate(result, site, column);
+            if (Interlocked.Exchange(ref authenticationFailed, 0) == 1)
+            {
+                await Console.Error.WriteLineAsync($"{peer.Role} authentication recovered. Received a fresh snapshot.".AsMemory(), token).ConfigureAwait(false);
+            }
 
             // A commit to another column can publish the same value. Never echo it back.
             if (last == value)

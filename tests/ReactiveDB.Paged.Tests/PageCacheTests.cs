@@ -102,7 +102,7 @@ public sealed class PageCacheTests
     public async Task InvalidArgumentsAreRejected()
     {
         await using var file = CreateFile(1);
-        await Assert.That(static () => new PageCache(null!, PageCache.PageSize)).Throws<ArgumentNullException>();
+        await Assert.That(static () => new PageCache((FileStream)null!, PageCache.PageSize)).Throws<ArgumentNullException>();
         await Assert.That(() => new PageCache(file, PageCache.PageSize - 1)).Throws<ArgumentOutOfRangeException>();
         await using var cache = new PageCache(file, PageCache.PageSize);
         await Assert.That(async () => await cache.ReadAsync(-1, default)).Throws<ArgumentOutOfRangeException>();

@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using ReactiveDB.UI.Data.Links;
 using ReactiveDB.UI.Data.Native;
 using ReactiveDB.UI.State.Code;
 
@@ -27,7 +28,9 @@ internal static class RunText
         var time = StatusText.Duration(run.Elapsed);
         return run.Phase.Value switch
         {
+            RunPhase.Failed when run.Failure is UncertainCommandException => $"Not confirmed after {time}. The command may have been executed.",
             RunPhase.Failed => $"Failed after {time}{Undone(run, inTransaction)}",
+            RunPhase.Canceled when run.Failure is UnansweredRequestException => $"Canceled after {time}. The server may still finish the request.",
             RunPhase.Canceled when run.Rows is { } rows => $"Canceled after {time}, {StatusText.Rows(rows.Count)} received{Undone(run, inTransaction)}",
             RunPhase.Canceled => $"Canceled after {time}{Undone(run, inTransaction)}",
             _ => Completed(run, syntax),

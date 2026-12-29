@@ -2,24 +2,28 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
-using System.Threading.Channels;
+using System.Runtime.ExceptionServices;
 
 namespace ReactiveDB.Paged;
 
-/// <summary>A bounded cache of immutable file pages. The caller owns the file.</summary>
+/// <summary>A bounded cache of immutable, verified file pages. The caller owns the file.</summary>
+/// <remarks>
+/// The lock protects only the bookkeeping. Pages are read and verified outside it, so a slow read delays nobody except the readers of its page.
+/// A page enters the budget when its read has succeeded. Until then its buffer belongs to its readers.
+/// </remarks>
 internal sealed class PageCache : IAsyncDisposable
 {
     /// <summary>The fixed file page size in bytes.</summary>
     internal const int PageSize = 16_384;
 
-    /// <summary>The caller-owned file.</summary>
-    private readonly FileStream _file;
+    /// <summary>Reads the caller-owned file.</summary>
+    private readonly PageReader _read;
 
     /// <summary>The maximum resident page count.</summary>
     private readonly long _capacity;
 
-    /// <summary>Serializes reads and cache updates.</summary>
-    private readonly Channel<int> _gate = Channel.CreateBounded<int>(1);
+    /// <summary>Protects all fields below.</summary>
+    private readonly Lock _gate = new();
 
     /// <summary>Indexes resident pages.</summary>
     private readonly Dictionary<long, LinkedListNode<(long Number, byte[] Data)>> _pages = [];
@@ -27,67 +31,98 @@ internal sealed class PageCache : IAsyncDisposable
     /// <summary>Orders pages from most to least recently used.</summary>
     private readonly LinkedList<(long Number, byte[] Data)> _lru = [];
 
+    /// <summary>Reads that later readers of the same page can join.</summary>
+    private readonly Dictionary<long, PageLoad> _loads = [];
+
+    /// <summary>Reads that still use the file, including abandoned ones.</summary>
+    private int _active;
+
+    /// <summary>Signals that a closed cache no longer uses the file.</summary>
+    private TaskCompletionSource? _idle;
+
     /// <summary>The current cached byte count.</summary>
     private long _residentBytes;
 
-    /// <summary>The number of uncached read requests.</summary>
+    /// <summary>The number of started page reads.</summary>
     private long _misses;
 
-    /// <summary>The number of cached read requests.</summary>
+    /// <summary>The number of requests served without an own read.</summary>
     private long _hits;
 
-    /// <summary>Whether the cache has stopped accepting reads, checked under the gate.</summary>
+    /// <summary>Whether the cache has stopped accepting reads.</summary>
     private bool _closed;
 
     /// <summary>Initializes a new instance of the <see cref="PageCache"/> class.</summary>
     /// <param name="file">The caller-owned backing file.</param>
     /// <param name="budgetBytes">The cache byte budget.</param>
     internal PageCache(FileStream file, long budgetBytes)
+        : this(Reader(file), budgetBytes)
     {
-        ArgumentNullException.ThrowIfNull(file);
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="PageCache"/> class.</summary>
+    /// <param name="read">Reads the backing file.</param>
+    /// <param name="budgetBytes">The cache byte budget.</param>
+    internal PageCache(PageReader read, long budgetBytes)
+    {
         ArgumentOutOfRangeException.ThrowIfLessThan(budgetBytes, PageSize);
-        _file = file;
+        _read = read;
         _capacity = budgetBytes / PageSize;
     }
 
     /// <summary>Gets the number of resident cached bytes.</summary>
     internal long ResidentBytes => Interlocked.Read(ref _residentBytes);
 
-    /// <summary>Gets the uncached read request count.</summary>
+    /// <summary>Gets the number of started page reads.</summary>
     internal long Misses => Interlocked.Read(ref _misses);
 
-    /// <summary>Gets the cached read request count.</summary>
+    /// <summary>Gets the number of requests served by a resident page or by the read of another request.</summary>
     internal long Hits => Interlocked.Read(ref _hits);
 
-    /// <summary>Waits for the active page read before clearing resident data and rejecting further reads.</summary>
+    /// <summary>Clears resident data, rejects further reads and waits until no read uses the file.</summary>
     /// <returns>Completion of cache shutdown.</returns>
     public async ValueTask DisposeAsync()
     {
-        await _gate.Writer.WriteAsync(0).ConfigureAwait(false);
-        try
+        Task idle;
+        lock (_gate)
         {
             _closed = true;
             _pages.Clear();
             _lru.Clear();
             _ = Interlocked.Exchange(ref _residentBytes, 0);
+            _idle ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (_active == 0)
+            {
+                _ = _idle.TrySetResult();
+            }
+
+            idle = _idle.Task;
         }
-        finally
-        {
-            _ = _gate.Reader.TryRead(out _);
-        }
+
+        await idle.ConfigureAwait(false);
     }
 
-    /// <summary>Reads a complete immutable file page.</summary>
+    /// <summary>Reads a complete immutable file page without verifying its content.</summary>
     /// <param name="pageNumber">The zero-based absolute page number.</param>
     /// <param name="token">The cancellation token.</param>
     /// <returns>The immutable page data.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal ValueTask<ReadOnlyMemory<byte>> ReadAsync(long pageNumber, CancellationToken token) => ReadAsync(pageNumber, null, token);
+
+    /// <summary>Reads a complete immutable file page and verifies it once, before any reader receives it.</summary>
+    /// <param name="pageNumber">The zero-based absolute page number.</param>
+    /// <param name="manifest">Generation that contains the page. All generations of one file accept the same page.</param>
+    /// <param name="token">Stops waiting. The read itself stops when no reader waits for it.</param>
+    /// <returns>The immutable page data.</returns>
     /// <exception cref="EndOfStreamException">The file does not contain a complete page.</exception>
-    internal async ValueTask<ReadOnlyMemory<byte>> ReadAsync(long pageNumber, CancellationToken token)
+    /// <exception cref="InvalidDataException">The page is damaged or belongs to another store.</exception>
+    internal async ValueTask<ReadOnlyMemory<byte>> ReadAsync(long pageNumber, PageManifest? manifest, CancellationToken token)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(pageNumber);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(pageNumber, (long.MaxValue - PageSize) / PageSize);
-        await _gate.Writer.WriteAsync(0, token).ConfigureAwait(false);
-        try
+        PageLoad? load;
+        Task<(byte[] Data, Exception? Failure)>? joined = null;
+        lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_closed, this);
             token.ThrowIfCancellationRequested();
@@ -99,39 +134,147 @@ internal sealed class PageCache : IAsyncDisposable
                 return cached.Value.Data;
             }
 
-            _ = Interlocked.Increment(ref _misses);
-            if (_pages.Count >= _capacity)
+            if (_loads.TryGetValue(pageNumber, out load))
             {
-                var oldest = _lru.Last!;
-                _ = _pages.Remove(oldest.Value.Number);
-                _lru.RemoveLast();
-                _ = Interlocked.Add(ref _residentBytes, -PageSize);
+                joined = load.Join();
+            }
+            else
+            {
+                load = new(pageNumber);
+                _loads.Add(pageNumber, load);
+                _active++;
+                _ = Interlocked.Increment(ref _misses);
+            }
+        }
+
+        try
+        {
+            var (data, failure) = await (joined ?? LoadAsync(load, manifest)).WaitAsync(token).ConfigureAwait(false);
+            if (failure is not null)
+            {
+                ExceptionDispatchInfo.Throw(failure);
             }
 
-            // Never pool these arrays: a returned page can outlive its cache entry.
-            var data = new byte[PageSize];
-            var offset = pageNumber * PageSize;
-            var read = 0;
-            while (read < PageSize)
+            if (joined is not null)
             {
-                var count = await RandomAccess.ReadAsync(_file.SafeFileHandle, data.AsMemory(read), offset + read, token).ConfigureAwait(false);
-                if (count == 0)
-                {
-                    throw new EndOfStreamException($"Page {pageNumber} is incomplete.");
-                }
-
-                read += count;
+                _ = Interlocked.Increment(ref _hits);
             }
 
-            token.ThrowIfCancellationRequested();
-            var node = _lru.AddFirst((pageNumber, data));
-            _pages.Add(pageNumber, node);
-            _ = Interlocked.Add(ref _residentBytes, PageSize);
             return data;
         }
-        finally
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
-            _ = _gate.Reader.TryRead(out _);
+            Leave(load);
+            throw;
         }
+    }
+
+    /// <summary>Creates the reader of a file.</summary>
+    /// <param name="file">Caller-owned file.</param>
+    /// <returns>Reader that leaves the file position unchanged.</returns>
+    private static PageReader Reader(FileStream file)
+    {
+        ArgumentNullException.ThrowIfNull(file);
+        return (buffer, offset, token) => RandomAccess.ReadAsync(file.SafeFileHandle, buffer, offset, token);
+    }
+
+    /// <summary>Reads and verifies one page, then publishes it to the cache and to its readers.</summary>
+    /// <param name="load">Registered read.</param>
+    /// <param name="manifest">Generation that contains the page, or null.</param>
+    /// <returns>Page, and the failure that prevents its use. A result cannot be lost when its reader has left.</returns>
+    private async Task<(byte[] Data, Exception? Failure)> LoadAsync(PageLoad load, PageManifest? manifest)
+    {
+        // Never pool these arrays: a returned page can outlive its cache entry.
+        var data = new byte[PageSize];
+        Exception? failure = null;
+        try
+        {
+            await FillAsync(data, load.Number, load.Token).ConfigureAwait(false);
+            manifest?.ValidatePage(data, load.Number);
+        }
+        catch (Exception error)
+        {
+            failure = error;
+        }
+
+        lock (_gate)
+        {
+            if (load.Readers != 0)
+            {
+                // A finished read counts itself, so that a reader that leaves now cannot stop it.
+                load.Readers++;
+                load.Dispose();
+                _ = _loads.Remove(load.Number);
+                if (failure is null && !_closed)
+                {
+                    Add(load.Number, data);
+                }
+            }
+
+            _active--;
+            if (_active == 0)
+            {
+                _ = _idle?.TrySetResult();
+            }
+        }
+
+        // Nobody can join after the lock was released.
+        _ = load.Joined?.TrySetResult((data, failure));
+        return (data, failure);
+    }
+
+    /// <summary>Reads until the page is complete.</summary>
+    /// <param name="data">Page buffer.</param>
+    /// <param name="number">Physical page.</param>
+    /// <param name="token">Cancels the read.</param>
+    /// <returns>Completion of the read.</returns>
+    /// <exception cref="EndOfStreamException">The file does not contain a complete page.</exception>
+    private async ValueTask FillAsync(byte[] data, long number, CancellationToken token)
+    {
+        var read = 0;
+        while (read < PageSize)
+        {
+            var count = await _read(data.AsMemory(read), (number * PageSize) + read, token).ConfigureAwait(false);
+            if (count == 0)
+            {
+                throw new EndOfStreamException($"Page {number} is incomplete.");
+            }
+
+            read += count;
+        }
+    }
+
+    /// <summary>Makes a page resident and evicts the least recently used one when the budget is full. The caller holds the lock.</summary>
+    /// <param name="number">Physical page.</param>
+    /// <param name="data">Verified page.</param>
+    private void Add(long number, byte[] data)
+    {
+        if (_pages.Count >= _capacity)
+        {
+            _ = _pages.Remove(_lru.Last!.Value.Number);
+            _lru.RemoveLast();
+            _ = Interlocked.Add(ref _residentBytes, -PageSize);
+        }
+
+        _pages.Add(number, _lru.AddFirst((number, data)));
+        _ = Interlocked.Add(ref _residentBytes, PageSize);
+    }
+
+    /// <summary>Removes a canceled reader and stops the read when it was the last one.</summary>
+    /// <param name="load">Read that the reader waited for.</param>
+    private void Leave(PageLoad load)
+    {
+        lock (_gate)
+        {
+            load.Readers--;
+            if (load.Readers != 0)
+            {
+                return;
+            }
+
+            _ = _loads.Remove(load.Number);
+        }
+
+        load.Abandon();
     }
 }

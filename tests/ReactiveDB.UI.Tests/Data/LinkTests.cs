@@ -6,6 +6,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Links;
 using ReactiveDB.UI.Tests.Data.Native;
 
 namespace ReactiveDB.UI.Tests.Data;
@@ -22,6 +23,9 @@ public sealed class LinkTests
     /// <summary>Host name in the server certificate.</summary>
     private const string Host = "localhost";
 
+    /// <summary>Reserved name of the list of operations.</summary>
+    private const string ListOperation = "reactivedb.operations";
+
     /// <summary>A link lists and runs the operations of its server.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -32,7 +36,7 @@ public sealed class LinkTests
         {
             [Read] = "SELECT 42 AS id, 1.5 AS price, NULL AS empty, true AS flag",
             ["broken"] = "SELECT * FROM missing",
-            ["reactivedb.operations"] = "SELECT * FROM (VALUES ('read', 'query', 'All rows'), ('items.add', 'command', NULL)) AS v(name, kind, description)",
+            [ListOperation] = "SELECT * FROM (VALUES ('read', 'query', 'All rows'), ('items.add', 'command', NULL)) AS v(name, kind, description)",
         };
         await using var server = LinkServer.Start(queries, new() { [Add] = "CREATE TABLE added (id INTEGER)" });
         await using var session = await LinkSession.OpenAsync(await DetailsAsync(server, directory), CancellationToken.None);
@@ -45,8 +49,36 @@ public sealed class LinkTests
         await Assert.That(await ScriptReader.RunAsync(channel, "-- both\nread; items.add\nread")).IsEqualTo("42|1.5|NULL|true / affected 0 / 42|1.5|NULL|true");
         await Assert.That(() => ScriptReader.RunAsync(channel, "SELECT 1")).Throws<ArgumentException>().WithMessageContaining("name of an operation");
         await Assert.That(() => ScriptReader.RunAsync(channel, "unknown")).Throws<UnauthorizedAccessException>().WithMessageContaining("'unknown'");
-        await Assert.That(() => ScriptReader.RunAsync(channel, "broken")).Throws<InvalidOperationException>().WithMessageContaining("failed on localhost");
+
+        // The server does not list this name, so it could be a command.
+        await Assert.That(() => ScriptReader.RunAsync(channel, "broken")).Throws<UncertainCommandException>().WithMessageContaining("localhost did not confirm 'broken'");
         await Assert.That(await ScriptReader.RunAsync(channel, Read)).IsNotEmpty();
+    }
+
+    /// <summary>A command whose answer was lost may have been executed, whatever the server answers afterwards, and it is not sent again.</summary>
+    /// <param name="losses">Connections without an answer. The first one runs the command, and the next two ask the server what happened.</param>
+    /// <param name="message">Beginning of the explanation.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(1, "localhost did not confirm 'items.add'.")]
+    [Arguments(3, "The answer to 'items.add' was lost.")]
+    public async Task ReportsUncertainCommands(int losses, string message)
+    {
+        using var directory = new TemporaryDirectory();
+        var queries = new Dictionary<string, string>
+        {
+            [ListOperation] = "SELECT * FROM (VALUES ('items.add', 'command', NULL)) AS v(name, kind, description)",
+            [Read] = "SELECT count(*) AS n FROM items",
+        };
+        await using var server = LinkServer.Start(queries, new() { [Add] = "INSERT INTO items VALUES (1)" });
+        _ = await server.Database.ExecuteSqlAsync("CREATE TABLE items (id INTEGER)", CancellationToken.None);
+        await using var session = await LinkSession.OpenAsync(await DetailsAsync(server, directory), CancellationToken.None);
+        await using var channel = session.OpenChannel();
+        server.LoseAnswers(losses);
+        var error = await Assert.That(() => ScriptReader.RunAsync(channel, Add)).ThrowsException();
+        await Assert.That(error!.Message).StartsWith($"{message} The command may have been executed, so check the data before you run it again.");
+        await Assert.That(error.Message).DoesNotContain("try again");
+        await Assert.That(await SessionReader.TextAsync(session, Read)).IsEqualTo("1");
     }
 
     /// <summary>A server without a list still accepts names that the user knows.</summary>
@@ -61,7 +93,7 @@ public sealed class LinkTests
         await Assert.That((await SessionReader.ItemsAsync(session, null)).Count).IsEqualTo(0);
         await Assert.That(await SessionReader.TextAsync(session, Read)).IsEqualTo("42|NULL");
 
-        await using var failing = LinkServer.Start(new() { [Read] = "SELECT 1 AS id", ["reactivedb.operations"] = "SELECT * FROM missing" });
+        await using var failing = LinkServer.Start(new() { [Read] = "SELECT 1 AS id", [ListOperation] = "SELECT * FROM missing" });
         await using var other = await LinkSession.OpenAsync(await DetailsAsync(failing, directory), CancellationToken.None);
         await Assert.That(other.ListsOperations).IsFalse();
     }

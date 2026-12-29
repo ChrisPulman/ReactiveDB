@@ -118,7 +118,7 @@ internal sealed class OperationPage : IPage, IRowsOwner
     public IReadOnlyList<Control> Areas => [_results, _run];
 
     /// <inheritdoc/>
-    public RowsOffer? Offer => _results.Selected is { Rows: not null } outcome ? new(Item.Name, _session, null, Item.Name, outcome.Rows) { IsComplete = outcome.Duration is not null } : null;
+    public RowsOffer? Offer => _results.Selected is { Rows: not null } outcome ? new(Item.Name, _session, null, Item.Name, outcome.Rows) { IsComplete = outcome.IsWhole } : null;
 
     /// <summary>Gets the rows and messages.</summary>
     internal ResultView Results => _results;
@@ -191,13 +191,13 @@ internal sealed class OperationPage : IPage, IRowsOwner
             return;
         }
 
-        if (_session.SupportsLiveQueries)
+        if (!_liveTask.IsCompleted)
         {
-            if (!_liveTask.IsCompleted)
-            {
-                return;
-            }
+            return;
+        }
 
+        if (_session.CanWatch(Item.Name))
+        {
             _liveStop?.Dispose();
             _liveStop = new();
             _liveStatus = null;
@@ -207,7 +207,9 @@ internal sealed class OperationPage : IPage, IRowsOwner
 
         StopWaiting();
         var previous = _current;
-        var run = new QueryRun(_session.OpenChannel(), Item.Name, ExecutionOptions.Everything);
+
+        // This also runs without a click after an interruption, so it must never run a command.
+        var run = new QueryRun(LinkSession.OpenQueries(_session), Item.Name, ExecutionOptions.Everything);
         _current = run;
         SetRunning($"Asking {_session.Name}…");
         _ = FinishAsync(run, previous);
@@ -231,6 +233,11 @@ internal sealed class OperationPage : IPage, IRowsOwner
             SetRunning(_liveStatus);
         }
     }
+
+    /// <summary>Describes a run. A name that does not mean a query any more was not run.</summary>
+    /// <param name="run">Run that has ended.</param>
+    /// <returns>Text for the status.</returns>
+    private static string Outcome(QueryRun run) => run.Failure is InputException ? "Not run" : RunText.Outcome(run);
 
     /// <summary>Shows each pushed snapshot through the existing result view.</summary>
     /// <param name="cancellationToken">Stops the live query.</param>
@@ -294,7 +301,7 @@ internal sealed class OperationPage : IPage, IRowsOwner
     {
         _liveStop?.Cancel();
         _current?.Cancel();
-        if (_session.SupportsLiveQueries)
+        if (!_liveTask.IsCompleted || _session.CanWatch(Item.Name))
         {
             SetStopped("Live query stopped. Run again to resume.");
             return;
@@ -349,7 +356,7 @@ internal sealed class OperationPage : IPage, IRowsOwner
         {
             if (_session.IsReachable.Value)
             {
-                SetStopped(RunText.Outcome(run));
+                SetStopped(Outcome(run));
                 _results.ShowError(ErrorText.Describe(failure, null), null);
                 return;
             }
@@ -379,7 +386,7 @@ internal sealed class OperationPage : IPage, IRowsOwner
         }
     }
 
-    /// <summary>Tries to reach the server until it answers, then runs the query again.</summary>
+    /// <summary>Tries to reach the server until it answers, then runs the query again if it is still one.</summary>
     /// <returns>Completion of the attempts.</returns>
     private async Task WaitAsync()
     {

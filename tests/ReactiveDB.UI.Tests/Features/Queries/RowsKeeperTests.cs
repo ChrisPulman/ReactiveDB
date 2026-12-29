@@ -4,9 +4,11 @@
 
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Features.Queries;
+using ReactiveDB.UI.Tests.Data;
 using ReactiveDB.UI.Tests.Views;
 
 namespace ReactiveDB.UI.Tests.Features.Queries;
@@ -146,6 +148,54 @@ public sealed class RowsKeeperTests
             window.Shell.Pages.Activate(window.Page);
             await Assert.That($"{await window.ExecuteAsync("SELECT CAST(sum(price) AS INTEGER) FROM prices")}").IsEqualTo("4");
         });
+    }
+
+    /// <summary>The rows before a failure are offered as a part, so that saving them runs the query again.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RowsBeforeAFailureAreAPart()
+    {
+        var fails = false;
+        await QueryWindow.RunAsync(new ScriptSession(sql => [new(sql, new(Names(), NumbersAsync(fails)), 0)]), async window =>
+        {
+            _ = await window.ExecuteAsync(Query);
+            await Assert.That(window.Page.Offer!.IsComplete).IsTrue();
+            fails = true;
+            window.Press(Query, PhysicalKey.F5);
+            await Interface.UntilAsync(() => window.IsFinished && window.Query.Current!.Failure is not null);
+
+            // The failure is shown first. The user goes back to the rows.
+            Interface.Find<TabStripItem>(window.Query, static item => item.Content is "Result 1 (2)").IsSelected = true;
+            await Assert.That(window.Page.Offer!.Rows!.Count).IsEqualTo(Expected);
+            await Assert.That(window.Page.Offer!.IsComplete).IsFalse();
+        });
+    }
+
+    /// <summary>Creates the name of the only column.</summary>
+    /// <returns>One name.</returns>
+    private static ColumnNames Names()
+    {
+        var names = new ColumnNames();
+        names.Set(["id"]);
+        return names;
+    }
+
+    /// <summary>Returns two rows, and then ends or fails.</summary>
+    /// <param name="fails">Whether the source fails.</param>
+    /// <returns>Rows with one number.</returns>
+    /// <exception cref="InvalidOperationException">The source fails.</exception>
+    private static async IAsyncEnumerable<object?[]> NumbersAsync(bool fails)
+    {
+        await Task.Yield();
+        for (var index = 0L; index < Expected; index++)
+        {
+            yield return [index];
+        }
+
+        if (fails)
+        {
+            throw new InvalidOperationException("Broken.");
+        }
     }
 
     /// <summary>Enters the name of the new table or view.</summary>

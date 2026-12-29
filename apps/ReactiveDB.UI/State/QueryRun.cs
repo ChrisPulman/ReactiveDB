@@ -4,6 +4,7 @@
 
 using System.Diagnostics;
 using ReactiveDB.UI.Data;
+using ReactiveDB.UI.Data.Links;
 using ReactiveDB.UI.Data.Results;
 using ReactiveUI.Primitives.Signals;
 
@@ -121,10 +122,11 @@ internal sealed class QueryRun : IAsyncDisposable
 
     /// <summary>Gets the rows of the last result for work that must not use only a part of them.</summary>
     /// <returns>The rows.</returns>
-    /// <exception cref="InputException">There is no result, or its rows did not fit.</exception>
+    /// <exception cref="InputException">There is no result, its rows did not fit, or it was stopped before its end.</exception>
     internal ResultPages CompleteRows() => Array.FindLast(Volatile.Read(ref _outcomes), static outcome => outcome.Rows is not null) switch
     {
-        { Rows: { } rows, Truncated: false } => rows,
+        { Rows: { } rows, IsWhole: true } => rows,
+        { Rows: { } rows, Truncated: false } => throw new InputException($"The query stopped after {StatusText.Rows(rows.Count)}, so the result is not complete. Run it again."),
         { Rows: { } rows } => throw new InputException($"Only the first {StatusText.Rows(rows.Count)} of the result could be read: {rows.Problem ?? "the limit was reached"}."),
         _ => throw new InputException("The query returned no rows."),
     };
@@ -144,8 +146,8 @@ internal sealed class QueryRun : IAsyncDisposable
 
     /// <summary>Reports whether a failure is only the consequence of a cancellation. Providers use their own exceptions for it.</summary>
     /// <param name="error">Failure.</param>
-    /// <returns>Whether nothing else went wrong.</returns>
-    private bool IsStop(Exception error) => IsCanceling || error is OperationCanceledException;
+    /// <returns>Whether nothing else went wrong. A command that may have been executed is never only canceled.</returns>
+    private bool IsStop(Exception error) => error is not UncertainCommandException && (IsCanceling || error is OperationCanceledException);
 
     /// <summary>Executes the script and records how it ended.</summary>
     /// <param name="channel">Execution scope.</param>
@@ -165,8 +167,8 @@ internal sealed class QueryRun : IAsyncDisposable
                 await track(token => ReceiveAsync(channel, token), _canceling.Token).ConfigureAwait(false);
             }
 
-            // A source can end quietly when it is stopped, and then rows are missing.
-            phase = IsCanceling ? RunPhase.Canceled : phase;
+            // A source can end quietly when it is stopped, and then rows are missing. A cancellation that comes after the last answer has stopped nothing.
+            phase = Array.Exists(_outcomes, static outcome => outcome.IsStopped) ? RunPhase.Canceled : phase;
         }
         catch (Exception error)
         {

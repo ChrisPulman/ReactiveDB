@@ -77,7 +77,7 @@ internal sealed class QueryPage : IPage, IRowsOwner
             var outcome = _view.Results.Selected;
             var sql = outcome?.Sql ?? _view.Current?.Sql ?? Sql;
             return SqlScript.IsReadOnly(sql)
-                ? new(Item?.Name ?? "results", Session, Item, sql, outcome?.Rows) { IsComplete = outcome is { Rows: not null, Truncated: false, Duration: not null }, Parameters = _view.Parameters }
+                ? new(Item?.Name ?? "results", Session, Item, sql, outcome?.Rows) { IsComplete = outcome is { IsWhole: true }, Parameters = _view.Parameters }
                 : null;
         }
     }

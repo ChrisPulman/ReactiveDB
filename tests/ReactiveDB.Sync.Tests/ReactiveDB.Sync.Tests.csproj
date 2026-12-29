@@ -5,6 +5,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/ReactiveDB.Sync/ReactiveDB.Sync.csproj" />
+    <Compile Include="../ReactiveDB.PowerLoss/SeededSequence.cs" Link="SeededSequence.cs" />
+    <Compile Include="../ReactiveDB.Tests/TestHangGuard.cs" Link="TestHangGuard.cs" />
     <PackageReference Include="TUnit" />
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
   </ItemGroup>

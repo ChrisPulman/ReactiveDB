@@ -3,6 +3,8 @@
 // See the LICENSE file in the project root for full license information.
 
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.Threading;
 using ReactiveDB.UI.Tests.Shell;
 
@@ -47,6 +49,25 @@ public sealed class InterfaceTests
         button.IsEnabled = true;
         await click;
 
+        await Assert.That(clicks).IsEqualTo(1);
+    });
+
+    /// <summary>A list that arrives between the measurement and the press moves the button away. The click still reaches it, exactly once.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ClickFollowsMovedButton() => Interface.RunAsync(static async view =>
+    {
+        const double height = 200;
+        var clicks = 0;
+        var button = new Button { Content = "Apply" };
+        button.Click += (_, _) => clicks++;
+        var list = new Border { Height = 0 };
+        var panel = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        panel.Children.AddRange([list, button]);
+        ((Window)TopLevel.GetTopLevel(view)!).Content = panel;
+        Interface.Draw();
+        Interface.ClickAtCenter(button, MouseButton.Left, 1, () => list.Height = height);
         await Assert.That(clicks).IsEqualTo(1);
     });
 }

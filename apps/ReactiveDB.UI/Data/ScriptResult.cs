@@ -22,7 +22,9 @@ internal static class ScriptResult
         await foreach (var result in channel.ExecuteAsync(sql, ExecutionOptions.Everything, cancellationToken).ConfigureAwait(false))
         {
             rows = result.Rows;
-            affected += rows is null ? result.Affected : 0;
+
+            // A statement with RETURNING has rows and still changes some.
+            affected += result.Affected;
             count++;
         }
 

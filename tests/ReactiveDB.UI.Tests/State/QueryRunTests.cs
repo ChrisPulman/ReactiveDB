@@ -173,6 +173,63 @@ public sealed class QueryRunTests
         await Assert.That(rows.Row(0)).IsNull();
     }
 
+    /// <summary>The rows before a failure or a cancellation are not taken for the whole result.</summary>
+    /// <param name="fails">Whether the source fails instead of being stopped.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task StoppedResultIsNotComplete(bool fails)
+    {
+        await using var channel = new ScriptChannel(sql => [new(sql, new(Names(), fails ? BrokenAsync(1) : EndlessAsync()), 0)]);
+        await using var run = new QueryRun(channel, Script, new());
+        while (!fails && run.Rows is not { Count: > 0 })
+        {
+            await Task.Yield();
+        }
+
+        if (!fails)
+        {
+            run.Cancel();
+        }
+
+        await run.Completion;
+        await Assert.That(run.Phase.Value).IsEqualTo(fails ? RunPhase.Failed : RunPhase.Canceled);
+        await Assert.That(run.CompleteRows).Throws<InputException>().WithMessageContaining("the result is not complete");
+    }
+
+    /// <summary>A cancellation that comes after the last answer has stopped nothing, so the description tells what the script did.</summary>
+    /// <param name="hasRows">Whether the script returns rows instead of changing some.</param>
+    /// <param name="expected">Start of the description.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(false, "5 rows changed in ")]
+    [Arguments(true, "3 rows in ")]
+    public async Task LateCancellationStopsNothing(bool hasRows, string expected)
+    {
+        var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var channel = new ScriptChannel(sql => [hasRows ? new(sql, SessionReader.Rows(Column, Three), 0) : new(sql, null, Changed)]);
+        await using var run = new QueryRun(
+            channel,
+            Script,
+            new(),
+            track: async (receive, token) =>
+            {
+                await receive(token);
+                answered.SetResult();
+                await release.Task;
+            });
+        await answered.Task.WaitAsync(TestHangGuard.Duration);
+        run.Cancel();
+        release.SetResult();
+        await run.Completion;
+        await Assert.That(run.IsCanceling).IsTrue();
+        await Assert.That(run.Phase.Value).IsEqualTo(RunPhase.Completed);
+        await Assert.That(run.Outcomes[0].IsStopped).IsFalse();
+        await Assert.That(RunText.Outcome(run)).StartsWith(expected);
+    }
+
     /// <summary>A result that fills the disk limit keeps the received rows and says why it stopped.</summary>
     /// <returns>Test completion.</returns>
     [Test]

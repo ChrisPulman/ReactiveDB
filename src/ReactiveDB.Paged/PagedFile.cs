@@ -23,7 +23,7 @@ internal static class PagedFile
     {
         if (!File.Exists(path))
         {
-            Create(path, $"{path}.{Guid.NewGuid():N}{Staged}", columns);
+            Create(path, $"{path}.{Guid.NewGuid():N}{Staged}", columns, StorageBarrier.Platform);
         }
 
         var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.Asynchronous | FileOptions.RandomAccess);
@@ -35,7 +35,9 @@ internal static class PagedFile
     /// <param name="path">Absolute store path.</param>
     /// <param name="staged">Unpublished file.</param>
     /// <param name="columns">Validated schema width.</param>
-    internal static void Create(string path, string staged, int columns)
+    /// <param name="barrier">Forces the file and its directory entry to stable storage.</param>
+    /// <exception cref="IOException">The store could not be written, published or made durable.</exception>
+    internal static void Create(string path, string staged, int columns, StorageBarrier barrier)
     {
         try
         {
@@ -44,11 +46,11 @@ internal static class PagedFile
                 _ = PageManifest.Create(file, columns);
             }
 
-            File.Move(staged, path);
+            barrier.Publish(staged, path, overwrite: false);
         }
-        catch (IOException) when (File.Exists(path))
+        catch (IOException) when (File.Exists(staged) && File.Exists(path))
         {
-            // Another process published the store first. The staged file is removed below, and the caller opens the published one.
+            // The rename did not happen. Another process published the store first. The staged file is removed below, and the caller opens the published one.
         }
         finally
         {

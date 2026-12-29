@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Text;
+using ReactiveDB.UI.Data.Schema;
 
 namespace ReactiveDB.UI.Data.Native;
 
@@ -134,6 +135,79 @@ internal sealed class NativeNameBinder
         {
             var end = words.Start + words.Current.Length;
             if (end < sql.Length && sql[end] is '.' && (words.Start == 0 || sql[words.Start - 1] is not '.') && IsCatalog(words.Current.ToString(), aliases))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Finds an attached database that a statement reads. A table or an alias can have the same name, and then the name before a column means that one.</summary>
+    /// <param name="sql">One statement.</param>
+    /// <param name="aliases">Names of attached databases.</param>
+    /// <returns>The name of the database, or null when the statement reads none.</returns>
+    internal static string? AttachedName(string sql, IReadOnlySet<string> aliases) =>
+        aliases.Count == 0 ? null : AttachedName(StoredToken.Read(sql), aliases, NativeStatement.WithoutComments(sql).Contains("query_table", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Finds an attached database that a statement or the name of a table refers to.</summary>
+    /// <param name="tokens">Statement or name.</param>
+    /// <param name="aliases">Names of attached databases.</param>
+    /// <param name="readsTexts">Whether texts can be names of tables, as for the function query_table.</param>
+    /// <returns>The name of the database, or null.</returns>
+    private static string? AttachedName(List<StoredToken> tokens, IReadOnlySet<string> aliases, bool readsTexts)
+    {
+        for (var index = 0; index < tokens.Count; index++)
+        {
+            var name = tokens[index].Text;
+            if (IsQualifier(tokens, index) && aliases.Contains(name) && (FollowsSource(tokens, index) || !IsRelation(tokens, name)))
+            {
+                return name;
+            }
+
+            if (readsTexts && WrittenName(tokens[index], aliases) is { } written)
+            {
+                return written;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Finds an attached database in a text that names a table. A list of texts in brackets is read as one quoted name.</summary>
+    /// <param name="token">Token of a statement.</param>
+    /// <param name="aliases">Names of attached databases.</param>
+    /// <returns>The name of the database, or null.</returns>
+    private static string? WrittenName(in StoredToken token, IReadOnlySet<string> aliases) => token.Kind switch
+    {
+        StoredTokenKind.Literal => AttachedName(StoredToken.Read(token.Text.Trim('\'')), aliases, false),
+        StoredTokenKind.Quoted => AttachedName(StoredToken.Read(token.Text), aliases, token.Text.Contains('\'')),
+        _ => null,
+    };
+
+    /// <summary>Reports whether a name is the first part of a longer one.</summary>
+    /// <param name="tokens">Statement.</param>
+    /// <param name="index">Token to inspect.</param>
+    /// <returns>Whether only a period follows it.</returns>
+    private static bool IsQualifier(List<StoredToken> tokens, int index) =>
+        tokens[index].IsName && index + 1 < tokens.Count && tokens[index + 1].IsSymbol(".") && (index == 0 || !tokens[index - 1].IsSymbol("."));
+
+    /// <summary>Reports whether a name stands where only a table can.</summary>
+    /// <param name="tokens">Statement.</param>
+    /// <param name="index">Token to inspect.</param>
+    /// <returns>Whether a word such as FROM precedes it.</returns>
+    private static bool FollowsSource(List<StoredToken> tokens, int index) =>
+        index > 0 && tokens[index - 1].Kind is StoredTokenKind.Word && SourceWords.Contains(tokens[index - 1].Text);
+
+    /// <summary>Reports whether a statement uses a name without qualifying anything with it, as for a table or an alias.</summary>
+    /// <param name="tokens">Statement.</param>
+    /// <param name="name">Name.</param>
+    /// <returns>Whether a column can be qualified with it.</returns>
+    private static bool IsRelation(List<StoredToken> tokens, string name)
+    {
+        for (var index = 0; index < tokens.Count; index++)
+        {
+            if (tokens[index].IsName && tokens[index].Text.Equals(name, StringComparison.OrdinalIgnoreCase) && !(index + 1 < tokens.Count && tokens[index + 1].IsSymbol(".")))
             {
                 return true;
             }

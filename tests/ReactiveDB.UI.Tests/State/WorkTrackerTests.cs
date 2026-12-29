@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using ReactiveDB.UI.Data.Links;
 using ReactiveDB.UI.State;
 
 namespace ReactiveDB.UI.Tests.State;
@@ -62,6 +63,22 @@ public sealed class WorkTrackerTests
         await Assert.That(work.Latest.Value.Text).IsEqualTo("Canceled: Stopped.");
         gate.SetResult(1);
         await Assert.That((await kept).Succeeded).IsTrue();
+    }
+
+    /// <summary>A canceled command that may have been executed is reported as a problem, not as canceled.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CancelKeepsUncertainCommands()
+    {
+        const string warning = "The command may have been executed.";
+        using var work = new WorkTracker();
+        var gate = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var running = work.RunAsync("Running", _ => gate.Task);
+        work.Items.Value[0].Cancel();
+        gate.SetException(new UncertainCommandException(warning));
+        await Assert.That((await running.WaitAsync(Limit)).Succeeded).IsFalse();
+        await Assert.That(work.Latest.Value.IsError).IsTrue();
+        await Assert.That(work.Latest.Value.Text).IsEqualTo(warning);
     }
 
     /// <summary>Progress keeps its text when only the amount changes.</summary>

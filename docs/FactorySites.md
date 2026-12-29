@@ -8,6 +8,8 @@
 
 Every process hosts a [V1 database link](ReactiveLinks.md) and opens outbound subscriptions. A client initiates TCP and the host pushes the current result back over that connection. Each direction uses its own mutually authenticated session.
 
+Each listener has 32 places for inbound connections. A single 15-second startup deadline covers TLS and negotiation through the first authorized site operation. After that operation, the deadline is disarmed so subscriptions can continue under the normal link limits.
+
 | Listener | Example DNS name | TCP port | Allowed inbound clients | Published query |
 | --- | --- | ---: | --- | --- |
 | Central | central.example.net | 7440 | Factory A, Factory B | A can watch `settings.a`. B can watch `settings.b`. |
@@ -28,7 +30,64 @@ Copy the **entire** publish directory to each computer. Run the remaining comman
 
 ## 2. Create certificates and configuration
 
-### Private lab
+Choose one of three ways. A group of sites uses the same way everywhere.
+
+| Way | Private keys | Trust |
+| --- | --- | --- |
+| [Enrollment](#enroll-sites-on-separate-computers) | Each site creates its own. They never leave its computer. | Each peer's own certificates, imported from its public file |
+| [Private lab](#private-lab-on-one-computer) | `setup` creates all of them on one computer. | A temporary shared root |
+| [Managed certificates](#managed-certificates-for-long-lived-or-internet-connected-sites) | Your certificate service | Your dedicated CA |
+
+### Enroll sites on separate computers
+
+1. On **each** computer, choose a password for the local keys and create the site in a **new** directory. The DNS name is the one that the peers dial. Add a port after the name to replace the default from the connection table.
+
+   ```powershell
+   # Central computer
+   $env:FACTORY_CENTRAL_PASSWORD = Read-Host "Central PFX password" -MaskInput
+   dotnet FactorySites.dll enroll "$HOME/factory-sites/central" central central.example.net
+
+   # Factory A computer
+   $env:FACTORY_A_PASSWORD = Read-Host "Factory A PFX password" -MaskInput
+   dotnet FactorySites.dll enroll "$HOME/factory-sites/a" a a.example.net
+
+   # Factory B computer
+   $env:FACTORY_B_PASSWORD = Read-Host "Factory B PFX password" -MaskInput
+   dotnet FactorySites.dll enroll "$HOME/factory-sites/b" b b.example.net
+   ```
+
+   Each command writes `server.pfx`, `client.pfx`, `site.json` and one public file such as `a.public.json`. It prints the SHA-256 fingerprint of the public file. The public file contains the role, the DNS name, the port and two certificates. It contains no private key and no password.
+
+2. Copy **only** the public files. Central needs the files of A and B. Each factory needs the file of central. The files are not secret, so any transfer will do. Pass on each printed fingerprint over a separate channel that you trust, such as a call.
+
+3. Import the files with the fingerprints that you received.
+
+   ```powershell
+   # Central computer
+   dotnet FactorySites.dll import "$HOME/factory-sites/central" ./a.public.json FINGERPRINT_FROM_A
+   dotnet FactorySites.dll import "$HOME/factory-sites/central" ./b.public.json FINGERPRINT_FROM_B
+
+   # Factory A computer, and the same with the directory of B on its computer
+   dotnet FactorySites.dll import "$HOME/factory-sites/a" ./central.public.json FINGERPRINT_FROM_CENTRAL
+   ```
+
+`import` refuses a file that does not match the fingerprint. It also refuses an expired certificate, a wrong name, a wrong usage, an authority, and a certificate that another authority issued. It then writes both certificates and the client fingerprint for the permission into `site.json`. No shared root exists. A site trusts one server certificate for each peer that it dials, and only the imported client certificates for incoming connections. Name, chain, validity and usage checks stay active for every connection.
+
+The certificates are self-signed and valid for 90 days. They have no revocation service, and none is needed: stop a site and remove a peer from its `site.json` to withdraw the trust. Start enrolled sites **without** `--lab`. The revocation policy then stays at its default.
+
+To renew a site, stop it and its peers. Enroll the same role, name and port into another new directory, and copy the new `server.pfx` and `client.pfx` over the old ones. The password variable must match the new files. Import the new public file at the peers, which replaces the old entry, then start all sites. The databases and the other settings remain.
+
+#### Run central with one factory
+
+Central requires both factories, and refuses to start while one is missing. To run it with one factory on purpose, add this field to the `site.json` of central.
+
+```json
+"factories": ["a"]
+```
+
+Central then prints that it runs without the other factory. It accepts exactly the named factories, so an entry for B is an error until you add `"b"` or remove the field. A factory cannot use this field.
+
+### Private lab on one computer
 
 On one trusted provisioning computer, choose three different strong passwords. Keep them in your secret manager. Enter them at the masked prompts. Use a **new** output directory outside the repository with access restricted to the provisioning account.
 
@@ -52,9 +111,9 @@ Replace the three example names with DNS names that the peers can resolve, in **
 | `site.json` | Local bind address, port, outbound targets and incoming client grants |
 | `.gitignore` | Helps keep the bundle and local data out of Git |
 
-Transfer each folder through a protected channel to the corresponding machine. Supply its password separately. Restrict the folder to the application account, which needs write access for the database and its sidecars. Keep private keys out of the publish directory and source control.
+If you run the lab on several machines, transfer each folder through a protected channel to the corresponding machine and supply its password separately. Restrict the folder to the application account, which needs write access for the database and its sidecars. Keep private keys out of the publish directory and source control.
 
-The lab CA has no revocation service. The explicit `--lab` flag sets [revocation checking](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509revocationmode) to `NoCheck` for these sessions. Chain, DNS name, client certificate and operation grant checks remain active. Use this mode only in an isolated lab. For an internet deployment use the next section.
+The lab CA has no revocation service. The explicit `--lab` flag sets [revocation checking](https://learn.microsoft.com/en-us/dotnet/api/system.security.cryptography.x509certificates.x509revocationmode) to `NoCheck` for these sessions. Chain, DNS name, client certificate and operation grant checks remain active. Use this mode only in an isolated lab. For separate computers use the enrollment above. For an internet deployment with a certificate service use the next section.
 
 ### Managed certificates for long-lived or internet-connected sites
 
@@ -79,7 +138,7 @@ try {
 
 ## 3. Configure addresses and routing
 
-[SiteConfig.cs](../samples/FactorySites/SiteConfig.cs) generates listeners bound to `127.0.0.1`. For separate machines, edit **each** `site.json` and change `bind` to the machine's own LAN or VPN interface IP. Here is Factory A with an illustrative address. Retain the actual fingerprint generated for central.
+`setup` and `enroll` generate listeners bound to `127.0.0.1`. For separate machines, edit **each** `site.json` and change `bind` to the machine's own LAN or VPN interface IP. Here is Factory A from `setup` with an illustrative address. Retain the actual fingerprint generated for central. An enrolled peer also has the fields `serverCertificate` and `clientCertificate`. Leave them unchanged.
 
 ```json
 {
@@ -97,7 +156,7 @@ try {
 }
 ```
 
-- `role` is `central`, `a` or `b`. Central requires two peers, `a` and `b`. Each factory requires exactly one peer, `central`.
+- `role` is `central`, `a` or `b`. Central requires two peers, `a` and `b`, unless its [`factories` field](#run-central-with-one-factory) names one. Each factory requires exactly one peer, `central`.
 - The top-level `port` belongs to this machine. Each peer's `host` and `port` are the destination this process dials. The host name is also the expected server certificate name.
 - A peer's `clientSha256` authorizes that same peer when it connects **back**. Central stores A's and B's different client fingerprints. Both factories store central's client fingerprint.
 
@@ -107,7 +166,7 @@ try {
 
 ## 4. Start the applications
 
-Place the appropriate site folder under the application account's `factory-lab` directory or adjust the path. Set only the local password in each process's environment. These commands use the generated lab identities. **Omit `--lab` when using managed certificates.**
+Place the appropriate site folder under the application account's `factory-lab` directory or adjust the path. Set only the local password in each process's environment. These commands use the generated lab identities. **Omit `--lab` for enrolled sites and for managed certificates**, and use the directory of the enrolled site.
 
 **Central computer**
 
@@ -157,6 +216,12 @@ Subscriptions carry complete current results. The receiving process replaces tot
 | Certificate name mismatch | Make the peer's `host` match the server DNS SAN. An IP address cannot substitute for a DNS-only certificate. |
 | Link operation denied | Compare the caller's client certificate fingerprint with the host's grant for that role. |
 | Trust or revocation failure | Check the clock, certificate lifetime, root, intermediates and access to the issuer's revocation service. |
+| Missing site peer | Import the public file of the named peer. For central with one factory, set [`factories`](#run-central-with-one-factory). |
+| Public file refused | Compare the fingerprint with its owner over the trusted channel. Copy the file again without changing its line endings or encoding. |
 | Database already open | Stop the other instance using that site directory. Each role needs its own local storage. |
 
-Correct terminal authentication or configuration errors and restart the affected process. See [the single-process C# examples](FactoryFlows.md) and [V1 delivery guarantees and limits](ReactiveLinks.md#delivery-and-resource-limits).
+An outbound TLS authentication failure, including a wrong or expired peer server certificate, affects only that peer. The diagnostic names the peer and asks you to check name, trust, lifetime and revocation. Central keeps receiving the other factory, and local commands remain available. The failed peer retries with exponential backoff and jitter capped at five seconds; each connection attempt has a 15-second deadline. Authentication failures are reported once per outage, and successful authentication is reported when it recovers. TLS validation remains active on every attempt.
+
+Correct and restart the remote site to replace its served certificate; the running caller reconnects and receives a fresh snapshot automatically. If you change the caller's imported trust or `site.json`, restart that caller to load the change. Other terminal protocol or configuration errors still require correction and restart. See [the single-process C# examples](FactoryFlows.md) and [V1 delivery guarantees and limits](ReactiveLinks.md#delivery-and-resource-limits).
+
+To verify isolation locally, use fresh loopback lab bundles and retain A's valid server identity inside A's own directory. Stop A, replace only its server identity with a certificate whose name or trust is wrong, then start all three sites. Central should report `a authentication failed` while B's `produce` still reaches central and central's `approve b` still reaches B. Stop A, restore its valid server identity in the same directory and restart A. Without restarting central, expect `a authentication recovered` and A's current total, followed by further live production updates. A local three-process run verified B advancing from 38 to 39 units and applying revision 9 during A's certificate failure, then central receiving A's 42-unit snapshot and subsequent 43-unit update after correction. Keep all private identities within their originating site directories throughout this check.

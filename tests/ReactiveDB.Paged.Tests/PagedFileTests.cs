@@ -53,7 +53,7 @@ public sealed class PagedFileTests
         using var file = new StoreFile();
         await file.CommitAsync(1);
         var staged = $"{file.Path}.{Id}.tmp";
-        PagedFile.Create(file.Path, staged, Columns);
+        PagedFile.Create(file.Path, staged, Columns, StorageBarrier.Platform);
         await Assert.That(File.Exists(staged)).IsFalse();
         await Assert.That(await file.VersionAsync()).IsEqualTo(1);
     }
@@ -65,7 +65,64 @@ public sealed class PagedFileTests
     {
         using var file = new StoreFile();
         var missing = Path.Combine(file.Path, "missing", "store.dbrx");
-        await Assert.That(() => PagedFile.Create(missing, $"{missing}.{Id}.tmp", Columns)).Throws<IOException>();
+        await Assert.That(() => PagedFile.Create(missing, $"{missing}.{Id}.tmp", Columns, StorageBarrier.Platform)).Throws<IOException>();
         await Assert.That(File.Exists(missing)).IsFalse();
+    }
+
+    /// <summary>A new store is durable: its file is flushed before the rename, and its directory after it.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task CreationFlushesFileAndDirectory()
+    {
+        using var file = new StoreFile();
+        var staged = $"{file.Path}.{Id}.tmp";
+        var calls = new BarrierCalls(file.Path, null);
+        PagedFile.Create(file.Path, staged, Columns, new(calls));
+        await Assert.That(calls.Flushed).IsEquivalentTo((string[])[$"{staged} False", $"{Path.GetDirectoryName(file.Path)} True"]);
+        await Assert.That(await file.VersionAsync()).IsEqualTo(0);
+    }
+
+    /// <summary>A failed directory flush is reported and not mistaken for a store of another process.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task FailedDirectoryFlushIsReported()
+    {
+        using var file = new StoreFile();
+        var staged = $"{file.Path}.{Id}.tmp";
+        var calls = new BarrierCalls(file.Path, Path.GetDirectoryName(file.Path));
+        await Assert.That(() => PagedFile.Create(file.Path, staged, Columns, new(calls))).Throws<IOException>();
+        await Assert.That(File.Exists(staged)).IsFalse();
+    }
+
+    /// <summary>Records flushes instead of executing them.</summary>
+    /// <param name="published">Final store name.</param>
+    /// <param name="failing">Path whose flush fails, or null.</param>
+    private sealed class BarrierCalls(string published, string? failing) : IStorageBarrierCalls
+    {
+        /// <summary>Handle of every opened path.</summary>
+        private const nint Handle = 1;
+
+        /// <summary>Path of the open handle.</summary>
+        private string _open = string.Empty;
+
+        /// <summary>Gets each flushed path and whether the store had its final name at that time.</summary>
+        internal List<string> Flushed { get; } = [];
+
+        /// <inheritdoc/>
+        public (nint Handle, int Error) Open(string path)
+        {
+            _open = path;
+            return (Handle, 0);
+        }
+
+        /// <inheritdoc/>
+        public (bool Succeeded, int Error) Flush(nint handle)
+        {
+            Flushed.Add($"{_open} {File.Exists(published)}");
+            return (_open != failing, 0);
+        }
+
+        /// <inheritdoc/>
+        public (bool Succeeded, int Error) Close(nint handle) => (true, 0);
     }
 }

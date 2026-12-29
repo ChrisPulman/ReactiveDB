@@ -208,16 +208,16 @@ public sealed class SyncStoreTests
         }
     }
 
-    /// <summary>Identity conflicts within one batch and exhausted clocks cannot partially publish.</summary>
+    /// <summary>Identity conflicts and refused clocks cannot partially publish, and a restored change continues its sequence.</summary>
     /// <returns>The verification task.</returns>
     [Test]
-    public async Task ConflictingIdentityAndClockOverflowPreserveHistory()
+    public async Task ConflictingIdentityAndRefusedClockPreserveHistory()
     {
         var directory = Directory.CreateTempSubdirectory(DirectoryPrefix);
         var replica = Guid.NewGuid();
         var path = Path.Combine(directory.FullName, "clock.dbrx");
         const long importedSequence = 7;
-        var change = new SyncChange(replica, importedSequence, long.MaxValue, SharedKey, SampleValue, false);
+        var change = new SyncChange(replica, importedSequence, importedSequence, SharedKey, SampleValue, false);
         try
         {
             await using (var store = await SyncStore.OpenAsync(path, replica))
@@ -225,15 +225,15 @@ public sealed class SyncStoreTests
                 await Assert.That(async () => await store.ApplyAsync([change, change with { Value = "collision" }])).Throws<InvalidOperationException>();
                 await Assert.That(store.Export().Length).IsEqualTo(0);
                 await Assert.That(await store.ApplyAsync([change, change])).IsEqualTo(1);
-                await Assert.That(async () => await store.SetAsync(SharedKey, null)).Throws<OverflowException>();
+                await Assert.That(async () => await store.ApplyAsync([change, change with { Sequence = importedSequence + 1, Clock = long.MaxValue }])).Throws<ArgumentException>();
                 await Assert.That(store.Export().Length).IsEqualTo(1);
                 await Assert.That(store.Snapshot()[SharedKey]).IsEqualTo(change);
             }
 
             await using var recovered = await SyncStore.OpenAsync(path, replica);
-            await Assert.That(async () => await recovered.SetAsync(SharedKey, SampleValue)).Throws<OverflowException>();
-            await Assert.That(recovered.Export().Length).IsEqualTo(1);
             await Assert.That(recovered.Snapshot()[SharedKey]).IsEqualTo(change);
+            var next = await recovered.SetAsync(SharedKey, SampleValue);
+            await Assert.That((next.Sequence, next.Clock)).IsEqualTo((importedSequence + 1, importedSequence + 1));
         }
         finally
         {

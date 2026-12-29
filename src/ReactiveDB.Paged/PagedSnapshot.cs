@@ -121,10 +121,10 @@ public sealed class PagedSnapshot
         return new(name, [], schema, BatchesAsync);
     }
 
-    /// <summary>Streams bounded SQL batches for this generation.</summary>
-    /// <param name="scan">Advisory scan settings.</param>
+    /// <summary>Streams bounded SQL batches of the pages that can contain requested rows.</summary>
+    /// <param name="scan">Requested columns, key comparisons and row limit. The engine applies the complete query again.</param>
     /// <param name="token">Read cancellation.</param>
-    /// <returns>Rows in schema order.</returns>
+    /// <returns>Rows in schema order. Columns that were not requested are null.</returns>
     private IAsyncEnumerable<IReadOnlyList<object?[]>> BatchesAsync(ApplicationTableScan scan, CancellationToken token)
     {
         return EnumerateAsync();
@@ -132,16 +132,31 @@ public sealed class PagedSnapshot
         async IAsyncEnumerable<IReadOnlyList<object?[]>> EnumerateAsync()
         {
             const int batchSize = 128;
-            var batch = new List<object?[]>(batchSize);
             token.ThrowIfCancellationRequested();
-            for (long number = PageManifest.First; number < Manifest.End; number++)
+            var range = KeyRange.From(scan.Filters);
+            var remaining = range.Low > range.High ? 0 : scan.Limit ?? long.MaxValue;
+            if (remaining == 0)
+            {
+                yield break;
+            }
+
+            var batch = new List<object?[]>(batchSize);
+            var isLast = false;
+            for (var number = await SeekAsync(range.Low, token).ConfigureAwait(false); number < Manifest.End && !isLast; number++)
             {
                 var page = await ReadAsync(number, token).ConfigureAwait(false);
-                var length = ColumnPage.Values(page.Span, 0).Length;
-                for (var index = 0; index < length; index++)
+                (var index, var end, isLast) = range.Locate(ColumnPage.Values(page.Span, 0));
+                if (end - index >= remaining)
+                {
+                    end = index + (int)remaining;
+                    isLast = true;
+                }
+
+                remaining -= end - index;
+                for (; index < end; index++)
                 {
                     token.ThrowIfCancellationRequested();
-                    batch.Add(Array.ConvertAll(Row(page.Span, index), static value => (object?)value));
+                    batch.Add(Project(page.Span, index, scan.Projection));
                     if (batch.Count < batchSize)
                     {
                         continue;
@@ -159,16 +174,52 @@ public sealed class PagedSnapshot
         }
     }
 
-    /// <summary>Verifies the requested data page before exposing any value.</summary>
+    /// <summary>Finds the first page that can contain a key or a greater one.</summary>
+    /// <param name="key">Lower bound.</param>
+    /// <param name="token">Read cancellation.</param>
+    /// <returns>Physical page, or the end of this generation.</returns>
+    private async ValueTask<long> SeekAsync(long key, CancellationToken token)
+    {
+        long low = PageManifest.First;
+        var high = key == long.MinValue ? low : Manifest.End;
+        while (low < high)
+        {
+            var middle = low + ((high - low) >> 1);
+            var page = await ReadAsync(middle, token).ConfigureAwait(false);
+            if (ColumnPage.Values(page.Span, 0)[^1] < key)
+            {
+                low = middle + 1;
+            }
+            else
+            {
+                high = middle;
+            }
+        }
+
+        return low;
+    }
+
+    /// <summary>Reads a data page, which the cache verifies before it exposes any value.</summary>
     /// <param name="number">Physical page.</param>
     /// <param name="token">Read cancellation.</param>
     /// <returns>Validated bytes.</returns>
-    private async ValueTask<ReadOnlyMemory<byte>> ReadAsync(long number, CancellationToken token)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private ValueTask<ReadOnlyMemory<byte>> ReadAsync(long number, CancellationToken token) => _cache.ReadAsync(number, Manifest, token);
+
+    /// <summary>Materializes the requested columns of one row.</summary>
+    /// <param name="page">Validated page.</param>
+    /// <param name="index">Page-local ordinal.</param>
+    /// <param name="columns">Requested column ordinals.</param>
+    /// <returns>Row in schema order.</returns>
+    private object?[] Project(ReadOnlySpan<byte> page, int index, IReadOnlyList<int> columns)
     {
-        var page = await _cache.ReadAsync(number, token).ConfigureAwait(false);
-        _ = ColumnPage.Validate(page.Span, number, Columns);
-        Manifest.ValidateStore(page.Span, number);
-        return page;
+        var row = new object?[Columns];
+        for (var i = 0; i < columns.Count; i++)
+        {
+            row[columns[i]] = ColumnPage.Values(page, columns[i])[index];
+        }
+
+        return row;
     }
 
     /// <summary>Materializes just one selected row.</summary>

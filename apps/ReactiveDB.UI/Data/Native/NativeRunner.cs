@@ -54,6 +54,28 @@ internal sealed class NativeRunner(NativeStore store, NativeAttachments attachme
         }
     }
 
+    /// <summary>Runs one query on the newest committed state of a database, without the attached databases and temporary objects of an editor.</summary>
+    /// <param name="store">Database.</param>
+    /// <param name="sql">One query without parameters.</param>
+    /// <param name="rowLimit">Rows that the caller keeps, or zero for all.</param>
+    /// <param name="cancellationToken">Stops the query.</param>
+    /// <returns>Its lazy rows, and the version of the state that they come from, whatever is committed while they are read.</returns>
+    /// <exception cref="InvalidOperationException">The statement is no query.</exception>
+    internal static (StatementResult Result, long Version) ReadCommitted(NativeStore store, string sql, int rowLimit, CancellationToken cancellationToken)
+    {
+        if (SqlScript.Split(sql) is not [var query] || SqlScript.Classify(query) is not StatementKind.Query)
+        {
+            throw new InvalidOperationException("Only one statement that returns rows can be read here.");
+        }
+
+        var snapshot = store.Current;
+        var text = RowLimit.Apply(NativeNameBinder.Bind(query, NativeScope.Primary, NativeScope.Primary.Tables)!.Sql, rowLimit);
+        var result = NativeStatement.Route(query) is NativeRoute.Files
+            ? QueryFiles(query, text, snapshot, store.WorkingFolder, cancellationToken)
+            : NativeRows.Create(query, snapshot.QuerySql(text, cancellationToken), cancellationToken, () => snapshot.QuerySql(NativeRows.Description(text), cancellationToken));
+        return (result, snapshot.Version);
+    }
+
     /// <summary>Runs one statement.</summary>
     /// <param name="sql">Statement text.</param>
     /// <param name="options">Limits and parameters.</param>
@@ -134,6 +156,25 @@ internal sealed class NativeRunner(NativeStore store, NativeAttachments attachme
         return isShared ? result with { Message = "The setting applies to every tab of this database until it is closed." } : result;
     }
 
+    /// <summary>Runs a query that reads files together with one state of a database.</summary>
+    /// <param name="sql">Statement as the user wrote it.</param>
+    /// <param name="complete">Query with its limit and values, and without the name of the database.</param>
+    /// <param name="snapshot">State of the database.</param>
+    /// <param name="workingFolder">Only directory that the query can read, or null.</param>
+    /// <param name="cancellationToken">Stops the query.</param>
+    /// <returns>Its rows.</returns>
+    /// <exception cref="InvalidOperationException">The folder is missing.</exception>
+    private static StatementResult QueryFiles(string sql, string complete, DatabaseSnapshot snapshot, string? workingFolder, CancellationToken cancellationToken)
+    {
+        var folder = workingFolder ?? throw new InvalidOperationException(
+            "Queries can only read files in the working folder, and this database has none. Right-click it in the explorer, and select 'Data sources' and 'Working folder'.");
+        return NativeRows.Create(
+            sql,
+            FileQuery.RunAsync(snapshot, complete, folder, cancellationToken),
+            cancellationToken,
+            () => FileQuery.RunAsync(snapshot, NativeRows.Description(complete), folder, cancellationToken));
+    }
+
     /// <summary>Runs a query through the connection, or directly on one database when it has parameters.</summary>
     /// <param name="sql">Query text.</param>
     /// <param name="options">Limits and parameters.</param>
@@ -145,8 +186,8 @@ internal sealed class NativeRunner(NativeStore store, NativeAttachments attachme
         if (options.Parameters is not { } parameters || SqlMarkers.Find(sql).Count == 0)
         {
             var connection = selection.Connection;
-            var rows = connection.QuerySql(RowLimit.Apply(sql, options.RowLimit), cancellationToken);
-            return NativeRows.Create(sql, rows, cancellationToken, () => connection.QuerySql(NativeRows.Description(sql), cancellationToken));
+            var text = RowLimit.Apply(sql, options.RowLimit);
+            return NativeRows.Create(sql, connection.QuerySql(text, cancellationToken), cancellationToken, () => connection.QuerySql(NativeRows.Description(sql), cancellationToken));
         }
 
         var (scope, target) = await selection.BindAsync(sql, cancellationToken).ConfigureAwait(false);
@@ -222,8 +263,6 @@ internal sealed class NativeRunner(NativeStore store, NativeAttachments attachme
                 "A statement that reads files cannot also change the database. Run only the query. Then open the menu … above the editor, and select 'Save rows as a table'.");
         }
 
-        var folder = store.WorkingFolder ?? throw new InvalidOperationException(
-            "Queries can only read files in the working folder, and this database has none. Right-click it in the explorer, and select 'Data sources' and 'Working folder'.");
         var (_, target) = await selection.BindAsync(sql, cancellationToken).ConfigureAwait(false);
         if (target is null)
         {
@@ -231,11 +270,6 @@ internal sealed class NativeRunner(NativeStore store, NativeAttachments attachme
         }
 
         var complete = RowLimit.Apply(SqlMarkers.Inline(target.Sql, options.Parameters), options.RowLimit);
-        var snapshot = attachments.Store(target.Catalog).Current;
-        return NativeRows.Create(
-            sql,
-            FileQuery.RunAsync(snapshot, complete, folder, cancellationToken),
-            cancellationToken,
-            () => FileQuery.RunAsync(snapshot, NativeRows.Description(complete), folder, cancellationToken));
+        return QueryFiles(sql, complete, attachments.Store(target.Catalog).Current, store.WorkingFolder, cancellationToken);
     }
 }

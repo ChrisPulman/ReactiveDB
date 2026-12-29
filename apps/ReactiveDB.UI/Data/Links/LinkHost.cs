@@ -212,6 +212,7 @@ internal sealed class LinkHost : IAsyncDisposable
     /// <returns>Completion of the loop.</returns>
     private async Task AcceptAsync()
     {
+        using var credential = await LinkCredential.HoldServerAsync(_context.Certificate).ConfigureAwait(false);
         using var pause = new PeriodicTimer(Pause);
         while (!_stopping.IsCancellationRequested)
         {

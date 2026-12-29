@@ -6,6 +6,6 @@ namespace ReactiveDB.UI.Data;
 
 /// <summary>The outcome of a script.</summary>
 /// <param name="Rows">Lazy rows of the final statement, or null for a command.</param>
-/// <param name="Affected">Rows changed by commands.</param>
+/// <param name="Affected">Rows changed by all statements, also by those that return rows.</param>
 /// <param name="Statements">Number of statements submitted.</param>
 internal sealed record ExecutionResult(ResultSet? Rows, long Affected, int Statements);

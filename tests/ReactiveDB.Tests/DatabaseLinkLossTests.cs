@@ -12,6 +12,9 @@ public sealed class DatabaseLinkLossTests
     /// <summary>Bounded test lifetime in seconds.</summary>
     private const int TimeoutSeconds = TestHangGuard.Seconds;
 
+    /// <summary>Message of a broken transport.</summary>
+    private const string Unplugged = "Unplugged.";
+
     /// <summary>Canceling one watch while its request is being written must not close the connection of the others.</summary>
     /// <returns>Verification completion.</returns>
     [Test]
@@ -54,7 +57,7 @@ public sealed class DatabaseLinkLossTests
         var command = client.ExecuteAsync("write", deadline.Token);
         await stream.Waiting.WaitAsync(deadline.Token);
         var waiting = client.ExecuteAsync("next", deadline.Token);
-        stream.Fail(new IOException("Unplugged."));
+        stream.Fail(new IOException(Unplugged));
         await Assert.That(async () => await command).Throws<IOException>();
         await Assert.That(async () => await waiting).Throws<IOException>();
         await Assert.That(async () => await client.Completion.WaitAsync(deadline.Token)).Throws<IOException>();
@@ -65,7 +68,7 @@ public sealed class DatabaseLinkLossTests
         await Assert.That(async () => await client.ExecuteAsync("disposed", deadline.Token)).Throws<ObjectDisposedException>();
     }
 
-    /// <summary>The caller of a failed write learns its cause, even before the receiver has noticed the loss.</summary>
+    /// <summary>A failed write reports its original cause to the caller and the connection supervisor.</summary>
     /// <returns>Verification completion.</returns>
     [Test]
     public async Task WriteFailureReportsItsCause()
@@ -76,11 +79,31 @@ public sealed class DatabaseLinkLossTests
         stream.Stall();
         var command = client.ExecuteAsync("write", deadline.Token);
         await stream.Waiting.WaitAsync(deadline.Token);
-        var cause = new IOException("Unplugged.");
+        var cause = new IOException(Unplugged);
         stream.Fail(cause);
         var failure = await Assert.That(async () => await command).Throws<IOException>();
         await Assert.That(ReferenceEquals(failure!.InnerException, cause)).IsTrue();
-        await Assert.That(client.Completion.IsCompleted).IsFalse();
+        var terminal = await Assert.That(async () => await client.Completion.WaitAsync(deadline.Token)).Throws<IOException>();
+        await Assert.That(ReferenceEquals(terminal, cause)).IsTrue();
+    }
+
+    /// <summary>A subscription whose request could not be written reports the lost connection and its cause.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task FailedSubscriptionReportsItsCause()
+    {
+        using var deadline = Deadline();
+        await using var stream = new ControlledLinkStream { IsDisposalSilent = true };
+        await using var client = await stream.OpenAsync(deadline.Token);
+        stream.Stall();
+        await using var watch = client.WatchQueryAsync("rows", deadline.Token).GetAsyncEnumerator(deadline.Token);
+        var pending = watch.MoveNextAsync().AsTask();
+        await stream.Waiting.WaitAsync(deadline.Token);
+        var cause = new IOException(Unplugged);
+        stream.Fail(cause);
+        var failure = await Assert.That(async () => await pending).Throws<IOException>();
+        await Assert.That(ReferenceEquals(failure!.InnerException, cause)).IsTrue();
+        await Assert.That(failure.Message).DoesNotContain("may have completed");
     }
 
     /// <summary>A result that is not a list of rows is a protocol error, also for the calls after it.</summary>

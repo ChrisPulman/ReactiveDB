@@ -25,6 +25,9 @@ internal sealed class LinkConversation : IDisposable
     /// <summary>Reason of a failure when the owner changed the rules after a request was accepted.</summary>
     private const string Outdated = "The sharing rules changed.";
 
+    /// <summary>Text for a client whose access ended, or that was never known.</summary>
+    private const string Unknown = "Refused: this certificate was withdrawn or never invited";
+
     /// <summary>Text of an answer that nobody received.</summary>
     private const string Unanswered = "Completed, but the client did not receive the answer";
 
@@ -112,17 +115,21 @@ internal sealed class LinkConversation : IDisposable
         try
         {
             _closing.CancelAfter(HandshakeTime);
-            await using var stream = await DatabaseLinkTls.AcceptAsync(
+            var accepted = await DatabaseLinkTls.AcceptAsync(
                 new NetworkStream(_socket, false),
                 _context.Certificate,
                 _context.Authorities,
                 X509RevocationMode.NoCheck,
                 _closing.Token).ConfigureAwait(false);
-            var fingerprint = LinkFingerprint.Of(stream.RemoteCertificate!);
+
+            // .NET does not dispose a remote certificate that was read. This order releases it after the stream.
+            using var certificate = accepted.RemoteCertificate!;
+            await using var stream = accepted;
+            var fingerprint = LinkFingerprint.Of(certificate);
             _client = _context.Rules.Client(fingerprint);
             if (_client is null)
             {
-                Record(string.Empty, null, started, "Refused: this certificate was withdrawn or never invited", fingerprint);
+                Record(string.Empty, null, started, Unknown, fingerprint);
                 return;
             }
 
@@ -228,8 +235,14 @@ internal sealed class LinkConversation : IDisposable
     {
         var started = Stopwatch.GetTimestamp();
         var rules = _context.Rules;
-        var client = _client!;
-        client = rules.Client(client.Fingerprint) ?? client with { IsRevoked = true };
+        if (rules.Client(_client!.Fingerprint) is not { } client)
+        {
+            // New rules apply before their connections are closed. A withdrawn client must not take this moment for a missing permission.
+            _isRevoked = true;
+            Record(name, null, started, Unknown, string.Empty);
+            return false;
+        }
+
         var operation = rules.Operation(name);
         if (name != LinkProtocol.ListOperation && (operation is null || !client.CanRun(name)))
         {
@@ -280,18 +293,28 @@ internal sealed class LinkConversation : IDisposable
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private Task<LinkAnswer> RunAsync(SharedOperation operation) => RunAsync(operation, _closing.Token);
 
-    /// <summary>Runs one evaluation with its caller's lifetime and the host concurrency limit.</summary>
+    /// <summary>Runs an ordinary request with its caller's lifetime.</summary>
     /// <param name="operation">Fixed shared operation.</param>
     /// <param name="cancellationToken">Stops the execution.</param>
     /// <returns>The bounded answer.</returns>
-    private async Task<LinkAnswer> RunAsync(SharedOperation operation, CancellationToken cancellationToken)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private Task<LinkAnswer> RunAsync(SharedOperation operation, CancellationToken cancellationToken) =>
+        LimitAsync(operation, token => LinkRunner.RunAsync(_context.Session, operation, token), cancellationToken);
+
+    /// <summary>Runs one evaluation within its time limit and the host concurrency limit.</summary>
+    /// <typeparam name="T">Outcome.</typeparam>
+    /// <param name="operation">Fixed shared operation.</param>
+    /// <param name="evaluate">Runs the operation.</param>
+    /// <param name="cancellationToken">Stops the execution.</param>
+    /// <returns>The outcome.</returns>
+    private async Task<T> LimitAsync<T>(SharedOperation operation, Func<CancellationToken, Task<T>> evaluate, CancellationToken cancellationToken)
     {
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         await _context.Running.WaitAsync(limit.Token).ConfigureAwait(false);
         try
         {
             limit.CancelAfter(TimeSpan.FromSeconds(operation.Seconds));
-            return await LinkRunner.RunAsync(_context.Session, operation, limit.Token).ConfigureAwait(false);
+            return await evaluate(limit.Token).ConfigureAwait(false);
         }
         finally
         {
@@ -304,7 +327,7 @@ internal sealed class LinkConversation : IDisposable
     /// <param name="client">Authenticated client.</param>
     /// <returns>Operation discovery rows.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private Task<LinkAnswer> ListAsync(LinkRules rules, SharedClient client) => LinkRunner.ListAsync(rules.For(client), _context.Session is NativeSession);
+    private Task<LinkAnswer> ListAsync(LinkRules rules, SharedClient client) => LinkRunner.ListAsync(rules.For(client), _context.Session as NativeSession);
 
     /// <summary>Checks a multiplexed request and records a denial, as for an ordinary request.</summary>
     /// <param name="name">Requested operation.</param>
@@ -376,6 +399,7 @@ internal sealed class LinkConversation : IDisposable
     /// <param name="cancellationToken">Stops this watcher.</param>
     /// <returns>Committed query snapshots.</returns>
     /// <exception cref="UnauthorizedAccessException">The client grants or sharing rules no longer allow this query.</exception>
+    /// <exception cref="NotSupportedException">The query reads an attached database.</exception>
     private IAsyncEnumerable<DatabaseLinkUpdate> WatchReactiveAsync(string name, CancellationToken cancellationToken)
     {
         var grants = _context.Grants;
@@ -385,13 +409,21 @@ internal sealed class LinkConversation : IDisposable
         }
 
         var operation = grants.Rules.Operation(name)!;
+        var session = (NativeSession)_context.Session;
+        if (LinkRunner.LiveProblem(session, operation.Sql) is { } problem)
+        {
+            // The client learns only that the request failed, so the owner has to see the reason.
+            Record(name, null, Stopwatch.GetTimestamp(), $"Failed: {problem}", string.Empty);
+            throw new NotSupportedException(problem);
+        }
+
         Record(name, null, Stopwatch.GetTimestamp(), "Subscribed", null);
         return grants.Subscriptions.WatchAsync(
             $"{_client!.Fingerprint}:{name}",
             token => LinkObservation.WatchAsync(
-                _context.Session,
+                session,
                 evaluationToken => ReferenceEquals(grants, _context.Grants)
-                    ? RunAsync(operation, evaluationToken)
+                    ? LimitAsync(operation, limited => LinkRunner.ObserveAsync(session, operation, limited), evaluationToken)
                     : throw new UnauthorizedAccessException(Outdated),
                 token),
             cancellationToken);

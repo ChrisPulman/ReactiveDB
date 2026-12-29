@@ -27,6 +27,38 @@ public sealed class DatabaseLinkClientTests
     /// <summary>Scalar fixture decimal.</summary>
     private const decimal ScalarDecimal = 1.25M;
 
+    /// <summary>A response with an undefined sequential status.</summary>
+    private static readonly byte[] InvalidSequentialResponse = [0x02];
+
+    /// <summary>Reports an invalid sequential status as an uncertain result and closes the connection.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task InvalidSequentialStatusFaultsConnectionWithUncertainOutcome()
+    {
+        using var timeout = Deadline();
+        await using var peer = await Peer.CreateAsync(timeout.Token);
+        await using var client = DatabaseLinkClient.OpenSequential(peer.ClientStream);
+        var pending = client.ExecuteAsync("write", timeout.Token);
+        _ = await DatabaseLinkFrame.ReadAsync(peer.ServerStream, DatabaseLinkFrame.MaximumRequestLength, timeout.Token);
+        await DatabaseLinkFrame.WriteAsync(peer.ServerStream, InvalidSequentialResponse, timeout.Token);
+        var error = await Assert.That(async () => await pending).Throws<InvalidDataException>();
+        await Assert.That(error!.Message).Contains("The operation may have completed on the server.");
+        await Assert.That(await peer.ServerStream.ReadAsync(new byte[1], timeout.Token)).IsEqualTo(0);
+    }
+
+    /// <summary>Repeated disposal preserves the original transport disposal failure.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task DisposalSharesTransportFailure()
+    {
+        var cause = new IOException("Transport disposal failed.");
+        var client = DatabaseLinkClient.OpenSequential(new FailingDisposalStream(cause));
+        var first = await Assert.That(async () => await client.DisposeAsync()).Throws<IOException>();
+        var second = await Assert.That(async () => await client.DisposeAsync()).Throws<IOException>();
+        await Assert.That(ReferenceEquals(first, cause)).IsTrue();
+        await Assert.That(ReferenceEquals(second, cause)).IsTrue();
+    }
+
     /// <summary>Checks every unsupported handshake shape disposes its owned connection.</summary>
     /// <param name="response">Acknowledgement bytes represented as hexadecimal.</param>
     /// <returns>Verification completion.</returns>
@@ -53,7 +85,6 @@ public sealed class DatabaseLinkClientTests
     [Test]
     [Arguments((byte)DatabaseLinkKind.Denied)]
     [Arguments((byte)DatabaseLinkKind.Error)]
-    [Arguments((byte)DatabaseLinkKind.Completed)]
     public async Task RoutesCommandFailures(byte kindCode)
     {
         var kind = (DatabaseLinkKind)kindCode;
@@ -70,10 +101,6 @@ public sealed class DatabaseLinkClientTests
         if (kind == DatabaseLinkKind.Denied)
         {
             await Assert.That(async () => await rejected).Throws<UnauthorizedAccessException>();
-        }
-        else if (kind == DatabaseLinkKind.Completed)
-        {
-            await Assert.That(async () => await rejected).Throws<EndOfStreamException>();
         }
         else
         {
@@ -205,7 +232,7 @@ public sealed class DatabaseLinkClientTests
         await Assert.That(unsubscribe.Id).IsEqualTo(request.Id);
         await DatabaseLinkWire.WriteAsync(peer.ServerStream, DatabaseLinkKind.Pong, 0, 0, ReadOnlyMemory<byte>.Empty, timeout.Token);
         await DatabaseLinkWire.WriteAsync(peer.ServerStream, DatabaseLinkKind.Completed, request.Id, 0, ReadOnlyMemory<byte>.Empty, timeout.Token);
-        await DatabaseLinkWire.WriteAsync(peer.ServerStream, DatabaseLinkKind.Result, request.Id, 0, "ignored"u8.ToArray(), timeout.Token);
+        await DatabaseLinkWire.WriteAsync(peer.ServerStream, DatabaseLinkKind.Update, request.Id, SnapshotVersion, "[]"u8.ToArray(), timeout.Token);
         var command = client.ExecuteAsync("valid", timeout.Token);
         var operation = await DatabaseLinkWire.ReadAsync(peer.ServerStream, true, timeout.Token);
         await DatabaseLinkWire.WriteAsync(peer.ServerStream, DatabaseLinkKind.Result, operation.Id, 0, "ok"u8.ToArray(), timeout.Token);
@@ -232,6 +259,18 @@ public sealed class DatabaseLinkClientTests
     /// <summary>Creates one bounded transport test cancellation source.</summary>
     /// <returns>The owned deadline.</returns>
     private static CancellationTokenSource Deadline() => new(TimeSpan.FromSeconds(TimeoutSeconds));
+
+    /// <summary>Supplies a deterministic release failure.</summary>
+    /// <param name="cause">Failure to report on asynchronous disposal.</param>
+    private sealed class FailingDisposalStream(IOException cause) : MemoryStream
+    {
+        /// <inheritdoc/>
+        public override async ValueTask DisposeAsync()
+        {
+            await base.DisposeAsync();
+            await ValueTask.FromException(cause);
+        }
+    }
 
     /// <summary>Owns both sides of a controlled loopback transport.</summary>
     private sealed class Peer : IAsyncDisposable

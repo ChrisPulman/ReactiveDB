@@ -61,7 +61,7 @@ On a LAN, one application can connect to several hosts and combine their replies
 
 [![Remote apps use mutual TLS to access an authorized query and command on one site database.](diagrams/internet.svg)](diagrams/internet.svg)
 
-The application provides connected duplex streams. The deployment supplies reachable endpoints, routing, firewall rules and certificate trust. The server denies operations by default. Limit connections and set deadlines. If the connection drops after a write, check the resulting state before retrying. See the [transport and response limits](SecureDatabaseLinks.md).
+The application provides connected duplex streams. The deployment supplies reachable endpoints, routing, firewall rules and certificate trust. The server denies operations by default. Limit connections and set deadlines. If a command loses its connection or receives an invalid reply after submission, check the resulting state before issuing it again. When only HTTPS passes the network, use [WebSocket links](WebSocketLinks.md). Native links with explicit client certificates connect directly. Native `wss` links using platform TLS settings can use the configured proxy. `ReconnectingDatabaseLink` retries temporary proxy refusals and stops after a permanent refusal. Native clients do not follow redirects. See the [transport and response limits](SecureDatabaseLinks.md).
 
 ## Reactive updates and remote refresh
 
@@ -79,7 +79,7 @@ Each subscription identifies a named query; clients still cannot supply SQL or s
 
 [![After a dropped Internet session, a new authenticated connection restores query subscriptions and receives current snapshots.](diagrams/internet-reconnect.svg)](diagrams/internet-reconnect.svg)
 
-`ReconnectingDatabaseLink` restores query subscriptions after reconnecting. It receives current full snapshots, without replaying missed versions. It does not retry commands: reconcile an uncertain command outcome before deciding whether to issue it again.
+`ReconnectingDatabaseLink` restores query subscriptions after reconnecting. It receives current full snapshots, without replaying missed versions. It does not retry commands. The exception says when a command may have completed. Check the data before deciding whether to issue it again. A failed write ends the connection and releases its waiters. Transport failures can trigger a reconnect. A protocol violation ends the link. A WebSocket close attempt has a two-second deadline, after which the client aborts an unfinished handshake.
 
 ## SQL attachments
 

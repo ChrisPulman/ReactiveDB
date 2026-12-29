@@ -66,9 +66,9 @@ public sealed class LinkLoadTests
             {
                 _ = await ada.RunAsync(count.Name, leaving.Token);
             }
-            catch (OperationCanceledException)
+            catch (Exception error) when (error is OperationCanceledException or UncertainCommandException)
             {
-                // The client left before it had an answer, at a different moment each time.
+                // The client left before it had an answer, at a different moment each time. After the request was sent, the end is uncertain.
             }
         }
 

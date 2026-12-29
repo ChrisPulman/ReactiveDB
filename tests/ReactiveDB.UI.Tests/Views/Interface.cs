@@ -6,6 +6,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using ReactiveDB.UI.Shell;
@@ -311,6 +312,48 @@ internal static class Interface
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static void Click(Visual root, string name) => Click(Find<Button>(root, button => NameOf(button) == name && button.IsEffectivelyVisible));
 
+    /// <summary>Sends pointer input after the control has been laid out.</summary>
+    /// <param name="control">Control to click.</param>
+    /// <param name="button">Mouse button.</param>
+    /// <param name="count">Number of clicks.</param>
+    /// <param name="measured">Runs between the measurement and the first press, or null.</param>
+    internal static void ClickAtCenter(Control control, MouseButton button, int count, Action? measured = null)
+    {
+        var window = TopLevel.GetTopLevel(control)!;
+        var point = Center()!.Value;
+        measured?.Invoke();
+        var isReached = false;
+        EventHandler<PointerPressedEventArgs> pressed = (_, _) => isReached = true;
+        control.AddHandler(InputElement.PointerPressedEvent, pressed, RoutingStrategies.Tunnel, true);
+        Press();
+
+        // Every press first runs waiting work. A list that arrived in the meantime can have moved the control away from the measured place.
+        while (!isReached && Center() is { } center && center != point)
+        {
+            point = center;
+            Press();
+        }
+
+        for (var click = 1; click < count; click++)
+        {
+            Press();
+        }
+
+        control.RemoveHandler(InputElement.PointerPressedEvent, pressed);
+
+        // The tooltip of the control would cover it, because popups are drawn inside the window here.
+        window.MouseMove(default);
+        Dispatcher.UIThread.RunJobs();
+
+        Point? Center() => control.TranslatePoint(new Rect(control.Bounds.Size).Center, window);
+
+        void Press()
+        {
+            window.MouseDown(point, button);
+            window.MouseUp(point, button);
+        }
+    }
+
     /// <summary>Waits until a named button can receive input, then clicks it.</summary>
     /// <param name="root">Search root.</param>
     /// <param name="name">Text or accessible name.</param>
@@ -391,25 +434,6 @@ internal static class Interface
     private static Task DisappearsAsync(DialogHost dialogs, DialogLayer layer, string answer) => UntilAsync(() => layer is { Closed.IsCompleted: false, Running: null }
         ? throw new InvalidOperationException($"The dialog did not accept {answer}, and {Describe(Focused(dialogs))} has the keyboard. It shows: {Texts(layer)}")
         : !dialogs.Children.Contains(layer));
-
-    /// <summary>Sends pointer input after the control has been laid out.</summary>
-    /// <param name="control">Control to click.</param>
-    /// <param name="button">Mouse button.</param>
-    /// <param name="count">Number of clicks.</param>
-    private static void ClickAtCenter(Control control, MouseButton button, int count)
-    {
-        var window = TopLevel.GetTopLevel(control)!;
-        var point = control.TranslatePoint(new Rect(control.Bounds.Size).Center, window)!.Value;
-        for (var click = 0; click < count; click++)
-        {
-            window.MouseDown(point, button);
-            window.MouseUp(point, button);
-        }
-
-        // The tooltip of the control would cover it, because popups are drawn inside the window here.
-        window.MouseMove(default);
-        Dispatcher.UIThread.RunJobs();
-    }
 
     /// <summary>Checks visibility, input state and layout before clicking.</summary>
     /// <param name="control">Control to check.</param>

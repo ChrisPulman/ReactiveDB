@@ -81,6 +81,8 @@ public sealed class ReconnectingDatabaseLink : IAsyncDisposable
     /// <param name="cancellationToken">Request cancellation.</param>
     /// <returns>The operation response.</returns>
     /// <exception cref="IOException">The connection was lost. A command may have committed, so reconcile its outcome before sending another.</exception>
+    /// <exception cref="InvalidDataException">The server violated the protocol, which ends this link. A submitted command may have committed.</exception>
+    /// <exception cref="OperationCanceledException">The caller stopped waiting. The message says when the command was already sent and may have committed.</exception>
     public async Task<byte[]> ExecuteAsync(string operation, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(operation);
@@ -93,7 +95,9 @@ public sealed class ReconnectingDatabaseLink : IAsyncDisposable
         catch (Exception error) when (!linked.IsCancellationRequested && IsConnectionLost(error))
         {
             Break(connection, error);
-            throw new IOException("The database link connection was lost. The operation may have completed on the server.", error);
+
+            // The message of the client says whether the operation was sent before the loss.
+            throw new IOException(error.Message, error);
         }
     }
 

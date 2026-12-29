@@ -59,11 +59,35 @@ internal sealed class SyncJson
             writer.WriteString("Replica", value.Replica);
             writer.WriteNumber("Sequence", value.Sequence);
             writer.WriteNumber("Clock", value.Clock);
-            writer.WriteString("Key", value.Key);
-            writer.WriteString("Value", value.Value);
+            writer.WritePropertyName("Key");
+            WriteText(writer, value.Key);
+            writer.WritePropertyName("Value");
+            WriteText(writer, value.Value);
             writer.WriteBoolean("Deleted", value.Deleted);
             writer.WriteString("Id", value.Id);
             writer.WriteEndObject();
+        }
+
+        /// <summary>Bounds the writer's scratch space even for a single large field.</summary>
+        /// <param name="writer">Destination.</param>
+        /// <param name="text">Field value.</param>
+        private static void WriteText(Utf8JsonWriter writer, string? text)
+        {
+            const int segment = 4096;
+            if (text is null)
+            {
+                writer.WriteNullValue();
+                return;
+            }
+
+            var remaining = text.AsSpan();
+            while (remaining.Length > segment)
+            {
+                writer.WriteStringValueSegment(remaining[..segment], false);
+                remaining = remaining[segment..];
+            }
+
+            writer.WriteStringValueSegment(remaining, true);
         }
 
         /// <summary>Matches property tokens without allocating their names.</summary>

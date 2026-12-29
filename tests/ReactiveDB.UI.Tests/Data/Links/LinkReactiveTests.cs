@@ -9,6 +9,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading.Channels;
+using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Links;
 using ReactiveDB.UI.State.Charts;
 
@@ -71,6 +72,27 @@ public sealed class LinkReactiveTests
         }
 
         await Assert.That(string.Join(",", names)).IsEqualTo(operation.Name);
+    }
+
+    /// <summary>A query of an attached database is offered without live results. A client that watches it anyway is refused, and the owner sees why.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RefusesToWatchAttachedDatabases()
+    {
+        SharedOperation[] operations = [new(OperationName, "SELECT id FROM other.items", false), new("items.own", ItemsSql, false)];
+        await using var fixture = await LinkFixture.StartAsync(InitialScript, operations);
+        var (_, identity) = fixture.Invite("Client");
+        fixture.Update(operations);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(TimeoutSeconds));
+        _ = await ((NativeSession)fixture.Database).AttachAsync("other", ":memory:", false, timeout.Token);
+        _ = await fixture.Database.ExecuteAsync("CREATE TABLE other.items (id INTEGER); INSERT INTO other.items VALUES (7)", timeout.Token);
+        await using var session = await fixture.ConnectAsync(identity);
+        await Assert.That(session.CanWatch(OperationName)).IsFalse();
+        await Assert.That(session.CanWatch("items.own")).IsTrue();
+        await Assert.That(await SessionReader.TextAsync(session, OperationName)).IsEqualTo("7");
+        await using var watch = session.WatchQueryAsync(OperationName, timeout.Token).GetAsyncEnumerator(timeout.Token);
+        await Assert.That(async () => await watch.MoveNextAsync()).Throws<InvalidOperationException>();
+        _ = await fixture.RequestsAsync($"Client|{OperationName}||Failed: A live query can read only the shared database itself, but this one reads the attached database 'other'.");
     }
 
     /// <summary>Only published, observable query names can run in a dashboard.</summary>
@@ -271,6 +293,27 @@ public sealed class LinkReactiveTests
         fixture.Start(port, operation);
         var restored = await NextAsync(updates.Reader, static state => state.Error is null && state.Result!.Rows.Length == UpdatedRows, timeout.Token);
         await Assert.That(restored.IsMissing).IsFalse();
+    }
+
+    /// <summary>A tile whose shared query has become a command shows a problem. The new subscription never runs the command.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task NeverRunsACommandForATile()
+    {
+        var operation = new SharedOperation(OperationName, ItemsSql, false);
+        await using var fixture = await LinkFixture.StartAsync(InitialScript, operation);
+        var (_, identity) = fixture.Invite("Tile owner");
+        fixture.Update(operation);
+        await using var session = await fixture.ConnectAsync(identity);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(TimeoutSeconds));
+        var updates = Channel.CreateUnbounded<TileState>();
+        await using var feed = new DashboardFeed(_ => session, state => updates.Writer.TryWrite(state), TimeProvider.System);
+        feed.Replace([new("tile", TileTitle, TileKind.Table, TileSource.Of(session), operation.Name)]);
+        feed.Resume();
+        _ = await NextAsync(updates.Reader, static state => state.Result is not null, timeout.Token);
+        fixture.Update(operation with { Sql = InsertSecond, IsCommand = true });
+        _ = await NextAsync(updates.Reader, static state => state is { IsBusy: false, Error: not null }, timeout.Token);
+        await Assert.That(await SessionReader.TextAsync(fixture.Database, "SELECT count(*) FROM items")).IsEqualTo("1");
     }
 
     /// <summary>A tile whose shared query failed asks again after a while without a click.</summary>

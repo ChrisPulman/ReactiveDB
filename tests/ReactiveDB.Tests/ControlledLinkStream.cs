@@ -108,6 +108,10 @@ internal sealed class ControlledLinkStream : Stream
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal void Fail(Exception error) => _accepting.TrySetException(error);
 
+    /// <summary>Lets the peer read to the end of everything that was written.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void EndOutput() => _outgoing.Writer.Complete();
+
     /// <summary>Opens a reactive client on this transport.</summary>
     /// <param name="cancellationToken">Test deadline.</param>
     /// <returns>The negotiated client.</returns>
