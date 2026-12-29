@@ -72,11 +72,7 @@ public sealed class ExportDialogTests
         await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo("old");
         FormKeys.Toggle(view, "Replace existing files");
         Interface.Click(view.Shell.Dialogs, Export);
-        await Interface.UntilAsync(() => FormKeys.Shows(view, Finished));
-        await Assert.That(FormKeys.Shows(view, path)).IsTrue();
-        Interface.Click(view.Shell.Dialogs, "Copy path");
-        Interface.Press(view, PhysicalKey.Escape);
-        await command;
+        await CheckReportAsync(view, command, path);
         await Assert.That((await File.ReadAllLinesAsync(path))[0]).StartsWith("id;");
         await Assert.That(view.Shell.Work.Latest.Value.Text).IsEqualTo("Copied the path");
         await Assert.That(view.Shell.Settings.State.Value.TransferFolder).IsEqualTo(directory.Path);
@@ -115,9 +111,8 @@ public sealed class ExportDialogTests
         var path = directory.File("one.csv");
         FormKeys.Enter(view, SaveTo, path);
         Interface.Press(view, PhysicalKey.Enter);
-        await Interface.UntilAsync(() => FormKeys.Shows(view, Finished));
+        await CheckReportAsync(view);
         await Assert.That((await File.ReadAllLinesAsync(path))[1]).IsEqualTo(shown);
-        Interface.Press(view, PhysicalKey.Escape);
     });
 
     /// <summary>Recognizes that a page shows a whole table, whose declared types and changes then apply, and that other queries do not.</summary>
@@ -165,19 +160,14 @@ public sealed class ExportDialogTests
 
         FormKeys.Enter(view, "Folder", directory.Path);
         await Interface.ClickWhenReadyAsync(view.Shell.Dialogs, Export);
-        await Interface.UntilAsync(() => FormKeys.Shows(view, Finished));
-        Interface.Press(view, PhysicalKey.Escape);
-        await command;
+        await CheckReportAsync(view, command);
         await Assert.That(Directory.GetFiles(directory.Path, "*.xlsx").Length).IsEqualTo(1);
         command = shell.Commands.RunAsync(ExportTables, target);
         await Interface.UntilAsync(() => FormKeys.Shows(view, View));
         FormKeys.Choose(view, Format, "Parquet");
         FormKeys.Enter(view, "Folder", directory.File("all"));
         await Interface.ClickWhenReadyAsync(view.Shell.Dialogs, Export);
-        await Interface.UntilAsync(() => FormKeys.Shows(view, Finished) || command.IsCompleted);
-        await Assert.That(FormKeys.Shows(view, Finished)).IsTrue().Because(shell.Work.Latest.Value.Text);
-        Interface.Press(view, PhysicalKey.Escape);
-        await command;
+        await CheckReportAsync(view, command);
         await Assert.That(File.Exists(Path.Combine(directory.File("all"), "sales_by_store.parquet"))).IsTrue();
     });
 
@@ -208,9 +198,7 @@ public sealed class ExportDialogTests
         await Assert.That(tried!.Value.Answer).Contains("is in use");
         await Assert.That(await tried.Value.Closing).IsFalse();
         await Assert.That(tried.Value.Item.Loss).IsNotNull();
-        await Interface.UntilAsync(() => FormKeys.Shows(view, Finished));
-        Interface.Press(view, PhysicalKey.Escape);
-        await command;
+        await CheckReportAsync(view, command);
     });
 
     /// <summary>The page of a sequence or function has no tables. The command then offers those of its source.</summary>
@@ -263,12 +251,42 @@ public sealed class ExportDialogTests
         await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
         FormKeys.Enter(view, SaveTo, path);
         Interface.Click(view.Shell.Dialogs, Export);
-        await Interface.UntilAsync(() => FormKeys.Shows(view, Finished));
-        Interface.Press(view, PhysicalKey.Escape);
-        await command;
+        await CheckReportAsync(view, command);
         await using var stream = File.OpenRead(path);
         await Assert.That((await Parquet.ReadBloomFiltersAsync(stream, ["id"], CancellationToken.None))[0]).IsNotNull();
     });
+
+    /// <summary>Checks the report, opening it explicitly when a long export only updated the status bar.</summary>
+    /// <param name="view">Window that started the export.</param>
+    /// <param name="command">Export command, or null for the keyboard shortcut.</param>
+    /// <param name="copyPath">Path to check and copy, if requested.</param>
+    /// <returns>Completion after the report closes.</returns>
+    private static async Task CheckReportAsync(MainView view, Task? command = null, string? copyPath = null)
+    {
+        const string exported = "Exported ";
+        var shell = view.Shell;
+        await Interface.UntilAsync(() => FormKeys.Shows(view, Finished)
+            || (command?.IsCompleted ?? (shell.Work.Latest.Value.IsError || shell.Work.Latest.Value.Text.StartsWith(exported, StringComparison.Ordinal))));
+        if (!FormKeys.Shows(view, Finished))
+        {
+            await Assert.That(shell.Work.Latest.Value.Text).StartsWith(exported);
+            command = shell.Commands.RunAsync("show-export");
+            await Interface.UntilAsync(() => FormKeys.Shows(view, Finished) || command.IsCompleted);
+            await Assert.That(FormKeys.Shows(view, Finished)).IsTrue().Because(shell.Work.Latest.Value.Text);
+        }
+
+        if (copyPath is not null)
+        {
+            await Assert.That(FormKeys.Shows(view, copyPath)).IsTrue();
+            Interface.Click(shell.Dialogs, "Copy path");
+        }
+
+        Interface.Press(view, PhysicalKey.Escape);
+        if (command is not null)
+        {
+            await command;
+        }
+    }
 
     /// <summary>Opens the sample and gets one of its tables.</summary>
     /// <param name="view">Main view.</param>

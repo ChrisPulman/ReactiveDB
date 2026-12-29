@@ -250,7 +250,8 @@ Use this when a client has a certificate already, for example because it uses an
 | Message | What to do |
 | --- | --- |
 | **The server cannot be reached.** | The owner checks that the database is shared, that **Who can connect** is **Computers in your network**, and that the firewall allows the port. |
-| … **refused the client certificate.** | The access has ended or was withdrawn. Ask the owner for a new invitation. |
+| **The connection ended before access was confirmed.** | The server refused the client certificate, or the sign-in took too long. The owner sees the reason in **Activity**. If the access has ended or was withdrawn, ask for a new invitation. |
+| **The connection to** … **ended during TLS authentication.** | The connection broke off while both sides checked each other. Try again. If it happens again, the owner checks **Activity** for a timeout or a certificate problem. |
 | **The identity of** … **could not be verified.** | Another computer answers at this address, or the owner created a new authority. Ask the owner for the present fingerprint and a new invitation. |
 | … **failed on** … | The owner sees the reason in **Activity**. Often the operation took longer than its time limit, the answer is larger than 1 MiB, or an open transaction of the owner blocks a command. |
 | **Port** … **is used by another program.** | The owner chooses another **Port** in **Settings…**, or closes the other program. |

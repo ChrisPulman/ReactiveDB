@@ -23,10 +23,19 @@ On an Android development machine with a configured SDK and a connected 64-bit d
 ```powershell
 dotnet build samples/MobileEngine/MobileEngine.csproj -c Release -f net11.0-android -p:MobileEngineTargetFrameworks=net11.0-android -p:RuntimeIdentifier=android-arm64 -t:Run
 adb logcat -s ReactiveDB.Mobile
-adb shell run-as org.reactivedb.mobileengine cat files/result.txt
 ```
 
+`adb shell run-as org.reactivedb.mobileengine cat files/result.txt` reads the stored result of a Debug build. Android refuses this command for a Release build, so use the log there.
+
 Use `android-x64` for an x64 emulator. The sample requires no network or shared-storage permission.
+
+Start the activity with `--ez lifetime true` to test suspension and sudden ends. The application then keeps one database across launches. It logs `RESTORED` with the last row it finds, checks that no earlier row is missing, and logs `COMMITTED` after each finished commit. End the process at any time and start it again. `RESTORED` must not be lower than the last `COMMITTED` of the launch before.
+
+```powershell
+$activity = adb shell cmd package resolve-activity --brief org.reactivedb.mobileengine | Select-Object -Last 1
+adb shell am start -n $activity --ez lifetime true
+adb shell am force-stop org.reactivedb.mobileengine
+```
 
 On a Mac with the matching .NET iOS workload, Xcode, and an available simulator:
 
@@ -38,4 +47,14 @@ Use `iossimulator-x64` on an Intel Mac. Select an iPhone and an iPad simulator/d
 
 ## Qualification status
 
-The shared smoke completed successfully on the Windows x64 host (committed version 2). Run the same host check with `dotnet run --project samples/MobileEngine/MobileEngine.csproj -c Release -f net11.0 -p:MobileEngineTargetFrameworks=net11.0`. The sample is an executable qualification harness, not evidence that a device has passed. On the current Windows development host the Android and iOS workloads and Android SDK are installed, but `adb devices -l` reports no devices and no Android emulator installation is present. iOS execution additionally requires a Mac with Xcode. Device execution, Release AOT/trimming qualification on Apple, suspend/resume testing, and hardware durability testing remain required before declaring a mobile deployment qualified.
+The shared smoke completed successfully on the Windows x64 host (committed version 2). Run the same host check with `dotnet run --project samples/MobileEngine/MobileEngine.csproj -c Release -f net11.0 -p:MobileEngineTargetFrameworks=net11.0`. The sample is an executable qualification harness, not evidence that a device has passed. iOS execution additionally requires a Mac with Xcode. Device execution, Release AOT/trimming qualification on Apple, suspend/resume testing, and hardware durability testing remain required before declaring a mobile deployment qualified.
+
+**Android emulator, 29 December 2026.** The Release build for `android-x64` ran on the Pixel 7 emulator with Android 16 (API 36) on a Windows x64 host.
+
+| Check | Result |
+| --- | --- |
+| Push, checkpoint and reopen | `PASS` in 5 of 5 launches |
+| Background for 8 seconds, then return | The same process continued, and commits went on without a restart |
+| Process ended during writes, 5 times | Each next launch restored the last reported commit: rows 275, 1,039, 2,384, 3,261 and 3,657 |
+
+This covers the x64 build on an emulator. It does not cover arm64 hardware, a process that Android itself ends because of low memory, or a loss of power.

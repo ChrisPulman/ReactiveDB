@@ -59,6 +59,47 @@ public sealed class CompressedQueryTests
         await Assert.That(input.CanRead).IsTrue();
     }
 
+    /// <summary>A gzip member that is cut at any place is reported as truncated, and only bytes of the original are read before that.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task CutMemberHasNoFalseData()
+    {
+        const int blocks = 50;
+        var text = new System.Text.StringBuilder();
+        for (var block = 0; block < blocks; block++)
+        {
+            _ = text.Append(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(BitConverter.GetBytes(block))));
+        }
+
+        var original = System.Text.Encoding.ASCII.GetBytes(text.ToString());
+        await using var compressed = await Compress(original, QueryCompression.GZip);
+        var member = compressed.ToArray();
+        var wrong = new List<string>();
+        for (var length = 1; length < member.Length; length++)
+        {
+            await using var stream = new BoundedDecodedStream(
+                new GZipStream(new GzipFrameSource(new MemoryStream(member, 0, length)), CompressionMode.Decompress),
+                long.MaxValue);
+            await using var decoded = new MemoryStream();
+            var message = string.Empty;
+            try
+            {
+                await stream.CopyToAsync(decoded);
+            }
+            catch (InvalidDataException error)
+            {
+                message = error.Message;
+            }
+
+            if (message != "Truncated gzip member." || !original.AsSpan().StartsWith(decoded.ToArray()))
+            {
+                wrong.Add($"{length}: {decoded.Length} {message}");
+            }
+        }
+
+        await Assert.That(string.Join('\n', wrong)).IsEmpty();
+    }
+
     /// <summary>Covers forward-only stream entry points and cumulative limits.</summary>
     /// <returns>Test completion.</returns>
     [Test]

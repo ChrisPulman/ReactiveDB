@@ -55,7 +55,7 @@ public sealed class ShareTests
         await LinkWindow.UntilShownAsync("Restore access", view);
         await window.RunAsync(remote, LinkWindow.Operation);
         await window.UntilTextAsync("memory 1 refused the client certificate");
-        await window.UntilTextAsync("Ask the owner of the database for a new invitation.");
+        await window.UntilTextAsync("Ask the owner to check Activity");
     });
 
     /// <summary>The selection in the list of requests follows its request when clients send others.</summary>
