@@ -15,9 +15,13 @@ internal static class Program
     /// <param name="args">Command line arguments.</param>
     /// <returns>The process exit code.</returns>
     [STAThread]
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static int Main(string[] args)
     {
+        if (InstallerRequest.TryHandle(args, out var status))
+        {
+            return status;
+        }
+
         using var installation = UpdateInstallation.Open(args, out var handled);
         return handled ? 0 : BuildApplication().StartWithClassicDesktopLifetime(args);
     }

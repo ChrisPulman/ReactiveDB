@@ -12,6 +12,7 @@ on:
       - apps/ReactiveDB.UI/**
       - tests/ReactiveDB.UI.Tests/**
       - branding/**
+      - installer/**
       - scripts/*Ui*.cs
       - scripts/DirectoryCleanup.cs
       - scripts/PortablePdbIdentity.cs
@@ -28,8 +29,14 @@ concurrency:
 jobs:
   # Uses certificates that the test creates. It needs no secrets and does not compile the application.
   test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    name: Release tools (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Only Windows can build an installer and read its tables, so the cases of the installers run there.
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -41,7 +48,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for script in ArchiveUi PackageUi SignMacUi SignUiRelease StartUi VerifyMacUi VerifyUiRelease; do
+          for script in ArchiveUi BuildUiInstaller InstallUi PackageUi ReleaseVersion SignMacUi SignUiInstallers SignUiRelease StartUi VerifyMacUi VerifyUiInstallers VerifyUiRelease; do
             dotnet build "scripts/$script.cs" -c Release -p:TreatWarningsAsErrors=true
           done
       - name: Pack, sign and verify a test release and reject damaged ones

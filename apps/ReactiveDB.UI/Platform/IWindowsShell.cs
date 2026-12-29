@@ -13,6 +13,11 @@ internal interface IWindowsShell
     /// <returns>The value, or <see langword="null"/>.</returns>
     string? Read(string key, string name);
 
+    /// <summary>Lists the names of the values of a key.</summary>
+    /// <param name="key">The key path.</param>
+    /// <returns>The names, or nothing when the key does not exist.</returns>
+    string[] ReadNames(string key);
+
     /// <summary>Writes a value, creating its key.</summary>
     /// <param name="key">The key path.</param>
     /// <param name="name">The value name; empty for the default value.</param>

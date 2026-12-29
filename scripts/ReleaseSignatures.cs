@@ -6,6 +6,7 @@ using System.Diagnostics;
 using System.Formats.Asn1;
 using System.IO.Compression;
 using System.Reflection.PortableExecutable;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.Pkcs;
 using System.Xml.Linq;
@@ -171,6 +172,12 @@ internal static class ReleaseSignatures
             ? $"{label}: kept the trusted and timestamped signature of {signer.Certificate?.Subject}."
             : VerifySigner(signer, pin, AuthenticodeTimestamp, label);
     }
+
+    /// <summary>Requires a trusted and timestamped Authenticode signature of a file that is no program, such as an installer.</summary>
+    /// <param name="path">The file.</param>
+    /// <returns>A task that completes after the check.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Task VerifyFileAsync(string path) => VerifyAuthenticodeAsync(FindSignTool(), path);
 
     /// <summary>Returns the SHA-256 of a file in uppercase hexadecimal.</summary>
     /// <param name="path">Path to the file to hash.</param>

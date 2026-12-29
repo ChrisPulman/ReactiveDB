@@ -4,6 +4,7 @@
 // See the LICENSE file in the project root for full license information.
 
 #:include ReleasePackages.cs
+#:include UiInstallerVersion.cs
 
 using System.Diagnostics;
 using System.Text.RegularExpressions;
@@ -80,6 +81,9 @@ if (tags.Contains($"v{version}", StringComparer.OrdinalIgnoreCase))
 {
     throw new InvalidOperationException($"Tag v{version} already exists.");
 }
+
+// Fails here, before anything is built, when Windows Installer could not order the version.
+_ = UiInstallerVersion.Map(version);
 
 File.AppendAllText(
     Environment.GetEnvironmentVariable("GITHUB_OUTPUT") ?? throw new InvalidOperationException("Missing GITHUB_OUTPUT."),

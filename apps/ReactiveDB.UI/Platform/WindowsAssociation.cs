@@ -31,6 +31,9 @@ internal sealed class WindowsAssociation(IWindowsShell shell, string? executable
     /// <summary>The document type registration.</summary>
     private const string ProgramKey = $@"{Classes}\{ProgramId}";
 
+    /// <summary>The command that opens a database.</summary>
+    private const string CommandKey = $@"{ProgramKey}\shell\open\command";
+
     /// <summary>The vendor settings.</summary>
     private const string VendorKey = @"Software\ReactiveDB";
 
@@ -84,6 +87,44 @@ internal sealed class WindowsAssociation(IWindowsShell shell, string? executable
     public Task<AssociationResult> UnregisterAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        Unregister();
+        return Task.FromResult(new AssociationResult(AssociationState.Removed, "ReactiveDB no longer handles .dbrx files."));
+    }
+
+    /// <summary>Lists the registration, with the extension default last so it never names an incomplete type.</summary>
+    /// <param name="executable">The file to start.</param>
+    /// <param name="icon">The database icon.</param>
+    /// <returns>The values to write.</returns>
+    internal static (string Key, string Name, string Value)[] CreateValues(string executable, string icon) =>
+    [
+        (ProgramKey, string.Empty, "ReactiveDB database"),
+        ($@"{ProgramKey}\DefaultIcon", string.Empty, $"\"{icon}\",0"),
+        (CommandKey, string.Empty, CreateCommand(executable)),
+        (CapabilitiesKey, "ApplicationName", ApplicationName),
+        (CapabilitiesKey, "ApplicationDescription", "Create, query and explore ReactiveDB databases and other data sources."),
+        ($@"{CapabilitiesKey}\FileAssociations", Extension, ProgramId),
+        (ApplicationsKey, ApplicationName, CapabilitiesKey),
+        (OpenWithKey, ProgramId, string.Empty),
+        (ExtensionKey, string.Empty, ProgramId),
+    ];
+
+    /// <summary>Removes the registration only when it starts this executable, so that another copy of the application keeps its own.</summary>
+    internal void UnregisterOwn()
+    {
+        if (executable is not null && string.Equals(shell.Read(CommandKey, string.Empty), CreateCommand(executable), StringComparison.OrdinalIgnoreCase))
+        {
+            Unregister();
+        }
+    }
+
+    /// <summary>Creates the command that opens a database.</summary>
+    /// <param name="executable">The file to start.</param>
+    /// <returns>The command.</returns>
+    private static string CreateCommand(string executable) => $"\"{executable}\" \"%1\"";
+
+    /// <summary>Removes every value and the icon.</summary>
+    private void Unregister()
+    {
         if (shell.Read(ExtensionKey, string.Empty) == ProgramId)
         {
             shell.DeleteValue(ExtensionKey, string.Empty);
@@ -102,23 +143,5 @@ internal sealed class WindowsAssociation(IWindowsShell shell, string? executable
         }
 
         shell.NotifyChanged();
-        return Task.FromResult(new AssociationResult(AssociationState.Removed, "ReactiveDB no longer handles .dbrx files."));
     }
-
-    /// <summary>Lists the registration, with the extension default last so it never names an incomplete type.</summary>
-    /// <param name="executable">The file to start.</param>
-    /// <param name="icon">The database icon.</param>
-    /// <returns>The values to write.</returns>
-    internal static (string Key, string Name, string Value)[] CreateValues(string executable, string icon) =>
-    [
-        (ProgramKey, string.Empty, "ReactiveDB database"),
-        ($@"{ProgramKey}\DefaultIcon", string.Empty, $"\"{icon}\",0"),
-        ($@"{ProgramKey}\shell\open\command", string.Empty, $"\"{executable}\" \"%1\""),
-        (CapabilitiesKey, "ApplicationName", ApplicationName),
-        (CapabilitiesKey, "ApplicationDescription", "Create, query and explore ReactiveDB databases and other data sources."),
-        ($@"{CapabilitiesKey}\FileAssociations", Extension, ProgramId),
-        (ApplicationsKey, ApplicationName, CapabilitiesKey),
-        (OpenWithKey, ProgramId, string.Empty),
-        (ExtensionKey, string.Empty, ProgramId),
-    ];
 }

@@ -381,6 +381,195 @@ jobs:
           export REACTIVEDB_MAC_UPDATE_ARCHIVE="$PWD/signed-ui/ReactiveDB.UI-$VERSION-$RID.tar.gz"
           dotnet run --project release-tools/tests/ReactiveDB.UI.Tests -c Release -f net11.0 -p:TreatWarningsAsErrors=true -- --treenode-filter '/*/*/MacBundleReplacementTests/*'
 
+  # Builds the Windows installers from the signed archives, so their files are the released ones. WiX checks a package with tools that only an x64 Windows has,
+  # and it can build the Arm64 package there too. WiX and the build run code of other packages, so this job has no secrets.
+  installers:
+    needs: [version, sign]
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      unsigned: ${{ steps.checksums.outputs.unsigned }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: release-tools
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: signed-ui
+          path: signed-ui
+      - name: Compile the release tool
+        run: dotnet build release-tools/scripts/BuildUiInstaller.cs -p:TreatWarningsAsErrors=true
+      # The older packages exist only for the installation check. They are neither signed nor released.
+      - name: Build the installers and the older packages for the upgrade check
+        run: |
+          set -euo pipefail
+          for rid in win-x64 win-arm64; do
+            archive="signed-ui/ReactiveDB.UI-$VERSION-$rid.zip"
+            dotnet run --no-build --file release-tools/scripts/BuildUiInstaller.cs -- "$rid" "$VERSION" "$archive" unsigned-installers
+            dotnet run --no-build --file release-tools/scripts/BuildUiInstaller.cs -- "$rid" "$VERSION" "$archive" older-installers --older
+          done
+      # The job sign-installers signs only files with these checksums.
+      - name: Record the checksums of the unsigned installers
+        id: checksums
+        working-directory: unsigned-installers
+        run: |
+          set -euo pipefail
+          {
+            echo 'unsigned<<END'
+            sha256sum -- *
+            echo END
+          } | tee -a "$GITHUB_OUTPUT"
+      # The check compares the signed installers with this original input.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-installers
+          path: unsigned-installers/*
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: older-installers
+          path: older-installers/*
+          if-no-files-found: error
+          compression-level: 0
+
+  # Only this job of the installers has secrets. It builds no installer and runs nothing from the artifacts.
+  sign-installers:
+    needs: [version, installers]
+    runs-on: windows-latest
+    environment: release
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: release-tools
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      # Compilers and analyzers run here, in a step that cannot read the secrets.
+      - name: Compile the installer signer
+        run: dotnet build release-tools/scripts/SignUiInstallers.cs -p:TreatWarningsAsErrors=true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: unsigned-installers
+          path: unsigned-installers
+      - name: Check that the unsigned installers are those of the build
+        working-directory: unsigned-installers
+        env:
+          UNSIGNED: ${{ needs.installers.outputs.unsigned }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$UNSIGNED" > "$RUNNER_TEMP/unsigned.sha256"
+          sha256sum --check --strict "$RUNNER_TEMP/unsigned.sha256"
+          shopt -s nullglob dotglob
+          files=(*)
+          test "$(wc -l < "$RUNNER_TEMP/unsigned.sha256")" -eq 2
+          test "${#files[@]}" -eq 2
+      - name: Sign both installers in one Certum session
+        env:
+          CERTUM_USER_ID: ${{ secrets.CERTUM_USER_ID }}
+          CERTUM_OTP_URI: ${{ secrets.CERTUM_OTP_URI }}
+        run: |
+          : "${CERTUM_USER_ID:?Missing Certum user ID}" "${CERTUM_OTP_URI:?Missing Certum OTP URI}"
+          set -euo pipefail
+          # Certum accepts a one-time code once. Two periods of 30 seconds separate this sign-in from the last one of the job sign.
+          sleep 65
+          dotnet run --no-build --file release-tools/scripts/SignUiInstallers.cs -- "$VERSION" unsigned-installers signed-installers
+      # Verification-only runs keep these files too. 90 days is the longest time that GitHub allows for a public repository.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: signed-installers
+          path: signed-installers/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 90
+
+  # It has no secrets, and it changes only its own runner.
+  verify-installers:
+    name: Verify installers (${{ matrix.rid }})
+    needs: [version, sign, installers, sign-installers]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+          - os: windows-11-vs2026-arm
+            rid: win-arm64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    # Each processor reports the installer that it has installed. An empty output does not replace the value of the other processor.
+    outputs:
+      win-x64: ${{ steps.checksum.outputs.win-x64 }}
+      win-arm64: ${{ steps.checksum.outputs.win-arm64 }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: signed-installers
+          path: signed-installers
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: unsigned-installers
+          path: unsigned-installers
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: older-installers
+          path: older-installers
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: signed-ui
+          path: signed-ui
+      # Taken from the build jobs. They show which libraries already had the signature of their publisher.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: unsigned-ui-win-*
+          merge-multiple: true
+          path: unsigned-ui
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: release-tools
+      - name: Verify the signatures and compare the installers with the signed archives
+        run: dotnet run --file release-tools/scripts/VerifyUiInstallers.cs -- "$VERSION" unsigned-ui signed-ui unsigned-installers signed-installers
+      - name: Install, upgrade, start and remove the application
+        run: >-
+          dotnet run --file release-tools/scripts/InstallUi.cs -- "$RID" "$VERSION" "older-installers/ReactiveDB.UI-0.0.0-alpha.1-$RID.msi"
+          "signed-installers/ReactiveDB.UI-$VERSION-$RID.msi" "signed-ui/ReactiveDB.UI-$VERSION-$RID.zip"
+      # The job create-release publishes only a file with this checksum.
+      - name: Record the checksum of the verified installer
+        id: checksum
+        run: |
+          set -euo pipefail
+          checksum=$(sha256sum < "signed-installers/ReactiveDB.UI-$VERSION-$RID.msi")
+          echo "$RID=${checksum%% *}" | tee -a "$GITHUB_OUTPUT"
+
   verify-signatures:
     needs: [version, sign]
     runs-on: windows-latest
@@ -442,7 +631,7 @@ jobs:
 
   publish-nuget:
     if: ${{ !inputs.verifyOnly }}
-    needs: [version, verify-signatures, verify-installed-package, verify-ui]
+    needs: [version, verify-signatures, verify-installed-package, verify-ui, verify-installers]
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -479,7 +668,7 @@ jobs:
   # The shared release workflow publishes at once and attaches only packages, so the application needs its own job.
   # A draft is invisible to the updater until every file is attached.
   create-release:
-    needs: [version, publish-nuget, verify-ui]
+    needs: [version, publish-nuget, verify-ui, verify-installers]
     if: ${{ !inputs.verifyOnly }}
     runs-on: ubuntu-latest
     permissions:
@@ -495,6 +684,10 @@ jobs:
         with:
           name: signed-ui
           path: signed-ui
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: signed-installers
+          path: signed-installers
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 11.0.x
@@ -512,6 +705,29 @@ jobs:
           files=(*)
           test "$(wc -l < "$RUNNER_TEMP/ui.sha256")" -eq 6
           test "${#files[@]}" -eq 8
+      # The signed manifest does not list the installers, because the updater only knows archives. These checksums come from the job that has verified and installed them.
+      - name: Check both downloaded installers
+        shell: bash
+        working-directory: signed-installers
+        env:
+          X64_SHA256: ${{ needs.verify-installers.outputs.win-x64 }}
+          ARM64_SHA256: ${{ needs.verify-installers.outputs.win-arm64 }}
+        run: |
+          set -euo pipefail
+          {
+            echo "${X64_SHA256:?Missing checksum of the x64 installer}  ReactiveDB.UI-$VERSION-win-x64.msi"
+            echo "${ARM64_SHA256:?Missing checksum of the Arm64 installer}  ReactiveDB.UI-$VERSION-win-arm64.msi"
+          } > "$RUNNER_TEMP/installers.sha256"
+          sha256sum --check --strict "$RUNNER_TEMP/installers.sha256"
+          shopt -s nullglob dotglob
+          files=(*)
+          test "${#files[@]}" -eq 2
+          {
+            echo '### Windows installers of this release'
+            echo '| SHA-256 | File |'
+            echo '| --- | --- |'
+            sha256sum -- * | awk '{ print "| `" $1 "` | " $2 " |" }'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Generate release notes
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -540,7 +756,7 @@ jobs:
           gh release upload "$TAG" packages/*.nupkg packages/*.snupkg
           # The updater trusts the manifest, so it and its signature follow the archives.
           manifest="signed-ui/ReactiveDB.UI-$VERSION-manifest.json"
-          gh release upload "$TAG" signed-ui/*.zip signed-ui/*.tar.gz
+          gh release upload "$TAG" signed-ui/*.zip signed-ui/*.tar.gz signed-installers/*.msi
           gh release upload "$TAG" "$manifest"
           gh release upload "$TAG" "$manifest.p7s"
           # Publication creates the tag at the tested commit.

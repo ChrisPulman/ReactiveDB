@@ -86,6 +86,15 @@ jobs:
       # Artifacts lose Unix permissions, so the archives are created here.
       - name: Create the archive
         run: dotnet run --file release-tools/scripts/ArchiveUi.cs -- "$RID" "$VERSION" layout archive
+      # A release run installs the signed packages instead. This check needs a computer on which the application never ran, so it comes before the start.
+      - name: Install, upgrade, start and remove the application with an unsigned installer
+        if: matrix.rid == 'win-x64' && !inputs.keep
+        run: |
+          set -euo pipefail
+          archive="archive/ReactiveDB.UI-$VERSION-$RID.zip"
+          dotnet run --file release-tools/scripts/BuildUiInstaller.cs -- "$RID" "$VERSION" "$archive" installer-check
+          dotnet run --file release-tools/scripts/BuildUiInstaller.cs -- "$RID" "$VERSION" "$archive" installer-check --older
+          dotnet run --file release-tools/scripts/InstallUi.cs -- "$RID" "$VERSION" "installer-check/ReactiveDB.UI-0.0.0-alpha.1-$RID.msi" "installer-check/ReactiveDB.UI-$VERSION-$RID.msi" "$archive"
       - name: Start the packaged application
         run: |
           set -euo pipefail

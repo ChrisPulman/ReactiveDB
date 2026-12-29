@@ -30,6 +30,18 @@ Use `win-x64`, `win-arm64`, `linux-x64`, `linux-arm64`, `osx-x64` or `osx-arm64`
 
 On Linux, the SQL Server client needs the ICU library (`libicu`).
 
+## Install on Windows
+
+Download `ReactiveDB.UI-<version>-win-x64.msi`, or `-win-arm64.msi` for an Arm processor, from the [releases](https://github.com/ChrisPulman/ReactiveDB/releases) and open it. The installer needs no administrator. It copies the application to `%LocalAppData%\Programs\ReactiveDB` for your account and adds an entry to the start menu. For an installation without a window, run `msiexec /i <file> /qn`.
+
+The ZIP archive has the same files. Use it if you want to choose the folder yourself. Linux and macOS have only archives.
+
+- **Update:** the installed application [updates itself](#desktop-updates) like a copy from an archive. You can also open a newer installer. It closes the application, but not while it asks about unsaved work. In that case Windows can ask for a restart. An installer replaces all program files, also those of a newer version that the application has installed itself. Afterwards the application removes files that only its own updates had added. If one of them is in use, the next start repeats this.
+- **Older version:** the installer refuses to replace a newer package. Uninstall that first.
+- **Remove:** choose **ReactiveDB** in **Settings > Apps > Installed apps**. This also removes the file association, files that updates have added, and temporary data. Your databases, settings and queries stay, and so do saved passwords. The settings and queries are in `%APPDATA%\ReactiveDB`, which you can delete yourself.
+
+If you use the ZIP archive as well, both copies have the same settings. The copy that you started last opens `.dbrx` files.
+
 ## Desktop updates
 
 By default, stable Native AOT builds for Windows, Linux and macOS on x64 and Arm64 check the [latest public release](https://github.com/ChrisPulman/ReactiveDB/releases/latest) at startup and every 24 hours. This includes local packages with a stable version above `0.0.0`. Prereleases and SDK runs do not self-update. The updater reads the assembly informational version and ignores build metadata. See [Using updates](ui-guide/getting-started.md#update-the-application).
@@ -64,6 +76,8 @@ Keep personal files outside the bundle. On the first update there is no reliable
 On Windows and Linux the `.reactivedb-files` inventory identifies files supplied by a previous update. Only unchanged inventoried files omitted from the next release are removed. On the first update there is no inventory, so incoming paths replace matching paths and unmatched files remain. Once an inventory exists, the helper refuses to overwrite a locally changed file or a user file that conflicts with a new release path.
 
 Before starting Avalonia or loading its native dependencies, startup takes the installation gate and checks the transaction. A partial switch rolls back. A complete switch gets one launch to open the window and confirm. If that launch exits before confirmation, the next start restores the previous release. A separate helper can replace the Windows executable once the running image exits. Recovery checks file hashes before replaying changes and stops on unexpected contents. Confirmation persists a commit marker before deleting backups. Leave the sibling transaction directory in place during recovery.
+
+A copy from the Windows installer does not update itself while Windows Installer changes any program. The helper waits for up to five minutes and then reports that Windows is busy. A copy from the ZIP archive does not wait. After an installation, startup and the helper first finish the [cleanup](Releases.md#windows-installers) that the application could not do at that time, under the same gate. Until then, they do not recover an older transaction, because that would put older files over those of the installer.
 
 The [Windows desktop proof](../tests/ReactiveDB.UI.DesktopProof/README.md) uses an isolated Native AOT build, a loopback release server and synthetic certificates. The release application has no fixture endpoint or test root.
 
@@ -115,7 +129,7 @@ It contains the settings, recent sources, saved connections, queries and questio
 
 At startup, the application registers itself as the default for `.dbrx` files. Registration affects only your user account and is repeated only when the executable has moved. Clear the option in the settings to remove it.
 
-- **Windows:** the registration is stored under `HKEY_CURRENT_USER`. If you have already chosen another application for `.dbrx`, Windows keeps that choice. Change it in **Settings > Apps > Default apps**.
+- **Windows:** the registration is stored under `HKEY_CURRENT_USER`. The installer leaves it to the application, and uninstalling removes it. If you have already chosen another application for `.dbrx`, Windows keeps that choice. Change it in **Settings > Apps > Default apps**.
 - **Linux:** a desktop entry, a MIME type and icons are installed under `~/.local/share`.
 - **macOS:** the application must run from its `.app` bundle.
 

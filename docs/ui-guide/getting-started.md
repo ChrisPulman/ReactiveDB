@@ -27,6 +27,8 @@ When a newer release is available for your computer, an **Update** icon appears 
 - Choose **Install** when the download is ready to close and restart. Answer any questions about unsaved edits or transactions. Cancelling the close keeps your session open.
 - Choose **Later** to keep working. After a verified download, closing the application normally installs the update without reopening it. If you have several instances open, replacement waits for the last one to close.
 
+On Windows, an application from the installer updates itself in the same way. It waits while Windows installs or removes another program. If that takes longer than five minutes, the update is offered again after the next start. [Install on Windows](../ReactiveDBUI.md#install-on-windows) explains installing and removing it.
+
 If the location is read-only, use **Download page** to get the [latest release](https://github.com/ChrisPulman/ReactiveDB/releases/latest). Extract it to a dedicated folder where you can also create files beside the installation. The updater never asks for administrator rights.
 
 On macOS, place the app on a writable volume that supports atomic exchange, such as APFS. Keep personal files outside the app. After the first successful update, check the saved `ReactiveDB.app.saved-…` folder beside the app for personal files before deleting it.
