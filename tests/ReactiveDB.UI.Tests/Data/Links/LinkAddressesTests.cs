@@ -29,6 +29,12 @@ public sealed class LinkAddressesTests
         using var reserved = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
         reserved.ExclusiveAddressUse = true;
         reserved.Bind(new IPEndPoint(address, 0));
+        if (!OperatingSystem.IsWindows())
+        {
+            // Unix Bind enables SO_REUSEADDR, so disable it afterwards to reserve the port exclusively.
+            reserved.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, false);
+        }
+
         var port = ((IPEndPoint)reserved.LocalEndPoint!).Port;
 
         await Assert.That(LinkAddresses.FreePort(port)).IsNotEqualTo(port);
