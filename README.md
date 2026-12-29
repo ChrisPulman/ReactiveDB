@@ -30,7 +30,13 @@ Track the remaining release blockers in the [production readiness checklist](doc
 
 ## Installation
 
-Use a .NET 10 or .NET 11 application on a [supported platform](docs/PlatformVerification.md#support-status). When a release is available on your configured feed, install it with `dotnet add package ReactiveDB`.
+Use a .NET 10 or .NET 11 application on a [supported platform](docs/PlatformVerification.md#support-status). The releases so far are prereleases, so add `--prerelease`:
+
+```sh
+dotnet add package ReactiveDB --prerelease
+```
+
+Prereleases are for testing. APIs and file formats can still change, so keep a copy of your data. [Report problems and ideas](https://github.com/ChrisPulman/ReactiveDB/issues) with the version, the operating system and the steps that lead to the problem.
 
 The verified matrix covers Ubuntu 26.04 LTS (x64 and Arm64), Windows Server 2025 (x64), Windows 11 25H2 (Arm64), and macOS 26 (x64 and Arm64). See [platform verification](docs/PlatformVerification.md) for the exact RIDs, exclusions, and the known upstream macOS Native AOT warning.
 
@@ -436,7 +442,9 @@ The [optional live adapters](docs/LiveDatabases.md) support parameterized comman
 
 ## Desktop application
 
-[ReactiveDB.UI](docs/ReactiveDBUI.md) creates, queries and maintains `.dbrx` databases and works with every adapter on Windows, Linux and macOS:
+[ReactiveDB.UI](docs/ReactiveDBUI.md) creates, queries and maintains `.dbrx` databases and works with every adapter on Windows, Linux and macOS. The [releases](https://github.com/ChrisPulman/ReactiveDB/releases) contain a Windows installer (`.msi`) and archives for each system, starting with version 0.1.0-alpha.1. [Install on Windows](docs/ReactiveDBUI.md#install-on-windows) explains the installer. Prereleases do not update themselves.
+
+To run it from the source code:
 
 ```bash
 dotnet run --project apps/ReactiveDB.UI -f net11.0
