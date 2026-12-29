@@ -57,11 +57,14 @@ public sealed class LinkCredentialTests
     {
         using var openings = new Openings();
         openings.Follow();
-        var name = $"reactivedb-test-{Guid.NewGuid():N}";
-        var accepting = AcceptAsync(name, server, root);
+
+        // On macOS, the pipe is a file in a folder with a long path, and the complete path has a limit of 104 characters.
+        var name = $"rdb-{Guid.NewGuid():N}";
+        using var limit = new CancellationTokenSource(TestHangGuard.Duration);
+        var accepting = AcceptAsync(new(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, BufferSize, BufferSize), server, root, limit.Token);
         var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
-        await pipe.ConnectAsync();
-        await using var asking = await DatabaseLinkTls.ConnectAsync(pipe, LinkAddresses.Localhost, client, [root], X509RevocationMode.NoCheck, CancellationToken.None);
+        await pipe.ConnectAsync(limit.Token);
+        await using var asking = await DatabaseLinkTls.ConnectAsync(pipe, LinkAddresses.Localhost, client, [root], X509RevocationMode.NoCheck, limit.Token);
         await using var answering = await accepting;
         return asking.IsMutuallyAuthenticated && answering.IsMutuallyAuthenticated && openings.Any;
     }
@@ -82,15 +85,15 @@ public sealed class LinkCredentialTests
     }
 
     /// <summary>Accepts one connection.</summary>
-    /// <param name="name">Name of the pipe.</param>
+    /// <param name="pipe">Open pipe.</param>
     /// <param name="server">Certificate of the server.</param>
     /// <param name="root">Authority of the client.</param>
+    /// <param name="cancellationToken">Ends the attempt.</param>
     /// <returns>The end of the server, which owns the pipe.</returns>
-    private static async Task<SslStream> AcceptAsync(string name, X509Certificate2 server, X509Certificate2 root)
+    private static async Task<SslStream> AcceptAsync(NamedPipeServerStream pipe, X509Certificate2 server, X509Certificate2 root, CancellationToken cancellationToken)
     {
-        var pipe = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, BufferSize, BufferSize);
-        await pipe.WaitForConnectionAsync();
-        return await DatabaseLinkTls.AcceptAsync(pipe, server, [root], X509RevocationMode.NoCheck, CancellationToken.None);
+        await pipe.WaitForConnectionAsync(cancellationToken);
+        return await DatabaseLinkTls.AcceptAsync(pipe, server, [root], X509RevocationMode.NoCheck, cancellationToken);
     }
 
     /// <summary>Notices new credentials of the connections that it follows, as .NET reports them. Those of other tests do not count.</summary>
