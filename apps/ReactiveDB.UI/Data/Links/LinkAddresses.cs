@@ -80,7 +80,7 @@ internal static class LinkAddresses
         }
     }
 
-    /// <summary>Opens a port for a moment.</summary>
+    /// <summary>Binds a port for a moment without accepting connections.</summary>
     /// <param name="port">Port, or 0 for any free one.</param>
     /// <returns>The free port, or null when it is used.</returns>
     private static int? TryPort(int port)
@@ -91,17 +91,18 @@ internal static class LinkAddresses
         }
 
         // Both kinds of addresses, because a program that uses only one of them takes the port as well.
-        using var listener = TcpListener.Create(port);
+        using var socket = new Socket(SocketType.Stream, ProtocolType.Tcp);
         try
         {
             if (OperatingSystem.IsWindows())
             {
                 // Otherwise Windows allows the port here although a program uses it on one address.
-                listener.ExclusiveAddressUse = true;
+                socket.ExclusiveAddressUse = true;
             }
 
-            listener.Start();
-            return ((IPEndPoint)listener.LocalEndpoint).Port;
+            // Binding checks availability without listening, which can trigger a Windows firewall prompt.
+            socket.Bind(new IPEndPoint(socket.AddressFamily is AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any, port));
+            return ((IPEndPoint)socket.LocalEndPoint!).Port;
         }
         catch (SocketException)
         {
