@@ -225,13 +225,13 @@ internal sealed class LinkConnection(LinkTarget target, LinkIdentity identity) :
         ? socket.ConnectAsync([LinkAddresses.OnlyThisComputer, IPAddress.IPv6Loopback], target.Port, cancellationToken)
         : socket.ConnectAsync(host, target.Port, cancellationToken);
 
-    /// <summary>Explains that the server does not accept this client.</summary>
+    /// <summary>Explains why the connection can end before the server confirms access.</summary>
     /// <param name="error">Error of the connection.</param>
     /// <returns>The error to throw.</returns>
     private AuthenticationException Refusal(Exception error)
     {
-        const string reasons = "It may be expired, withdrawn, unknown to the server or meant for another purpose. Ask the owner of the database for a new invitation.";
-        return new($"{target.Name} refused the client certificate. {reasons} {error.GetBaseException().Message}", error);
+        var advice = $"Ask the owner to check Activity to see whether {target.Name} refused the client certificate or authentication timed out.";
+        return new($"The connection ended before access was confirmed. {advice} {error.GetBaseException().Message}", error);
     }
 
     /// <summary>Proves both identities on a connected socket.</summary>
@@ -255,13 +255,18 @@ internal sealed class LinkConnection(LinkTarget target, LinkIdentity identity) :
             socket.Dispose();
             throw new IOException($"{target.Address(_host)} did not answer within {Timeout} seconds. Check the port, and whether a ReactiveDB database link listens there.", error);
         }
+        catch (IOException error) when (!waiting.IsCancellationRequested)
+        {
+            socket.Dispose();
+            const string advice = "Ask the owner to check Activity for a timeout or a certificate problem.";
+            throw new IOException($"The connection to {target.Address(_host)} ended during TLS authentication. {advice} {error.Message}", error);
+        }
         catch (AuthenticationException error)
         {
             socket.Dispose();
             if (error.GetBaseException() is not AuthenticationException)
             {
-                // The certificate of the server passed its check, so the other side ended the handshake.
-                // Up to TLS 1.2, which macOS uses, the server checks the client certificate before the handshake ends.
+                // The peer can close during TLS or before the first answer, depending on the TLS version.
                 throw Refusal(error);
             }
 

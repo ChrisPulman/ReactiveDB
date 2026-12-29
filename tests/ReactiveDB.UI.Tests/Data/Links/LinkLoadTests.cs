@@ -116,6 +116,30 @@ public sealed class LinkLoadTests
         await Assert.That(ada.IsReachable.Value).IsTrue();
     }
 
+    /// <summary>A server that closes during TLS has not told the client whether it accepted the certificate.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ExplainsInterruptedHandshake()
+    {
+        await using var fixture = await LinkFixture.StartAsync(string.Empty);
+        var (_, identity) = fixture.Invite("Ada");
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        using var connection = new LinkConnection(new("Shop", [LinkAddresses.Localhost], port), identity);
+        using var limit = new CancellationTokenSource(Limit);
+        var connecting = connection.ListAsync(limit.Token);
+        using var peer = await listener.AcceptTcpClientAsync(limit.Token);
+        var hello = new byte[1];
+        await peer.GetStream().ReadExactlyAsync(hello, limit.Token);
+        peer.Client.Shutdown(SocketShutdown.Send);
+
+        var error = await Assert.That(async () => await connecting).Throws<IOException>();
+        await Assert.That(error?.Message).Contains($"localhost:{port}");
+        await Assert.That(error?.Message).Contains("Activity");
+        await Assert.That(error?.InnerException).IsTypeOf<IOException>();
+    }
+
     /// <summary>Connections that break before they are served do not stop the server.</summary>
     /// <returns>Test completion.</returns>
     [Test]

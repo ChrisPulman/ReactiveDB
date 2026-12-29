@@ -9,6 +9,9 @@ namespace ReactiveDB;
 /// <param name="maximum">Decoded byte budget.</param>
 internal sealed class BoundedDecodedStream(Stream source, long maximum) : Stream
 {
+    /// <summary>Message for a gzip member without its end.</summary>
+    private const string Truncated = "Truncated gzip member.";
+
     /// <summary>Total decoded bytes consumed.</summary>
     private long _read;
 
@@ -26,6 +29,9 @@ internal sealed class BoundedDecodedStream(Stream source, long maximum) : Stream
 
     /// <inheritdoc/>
     public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+    /// <summary>Gets a value indicating whether a gzip decoder asked for more than the input has.</summary>
+    private bool IsPastEnd => source is System.IO.Compression.GZipStream { BaseStream: GzipFrameSource { Ended: true } };
 
     /// <inheritdoc/>
     public override void Flush() => throw new NotSupportedException();
@@ -49,9 +55,9 @@ internal sealed class BoundedDecodedStream(Stream source, long maximum) : Stream
         {
             return buffer.IsEmpty ? 0 : Account(source.Read(buffer[..Allowed(buffer.Length)]));
         }
-        catch (Exception exception) when (exception is ZstdSharp.ZstdException or EndOfStreamException)
+        catch (Exception exception) when (IsInvalidInput(exception))
         {
-            throw new InvalidDataException("Invalid compressed input.", exception);
+            throw Invalid(exception);
         }
     }
 
@@ -73,9 +79,9 @@ internal sealed class BoundedDecodedStream(Stream source, long maximum) : Stream
             var count = await source.ReadAsync(buffer[..Allowed(buffer.Length)], cancellationToken).ConfigureAwait(false);
             return Account(count);
         }
-        catch (Exception exception) when (exception is ZstdSharp.ZstdException or EndOfStreamException)
+        catch (Exception exception) when (IsInvalidInput(exception))
         {
-            throw new InvalidDataException("Invalid compressed input.", exception);
+            throw Invalid(exception);
         }
     }
 
@@ -99,15 +105,27 @@ internal sealed class BoundedDecodedStream(Stream source, long maximum) : Stream
         return remaining >= requested ? requested : (int)Math.Max(1, remaining + 1);
     }
 
+    /// <summary>Selects decoder errors that need a common type or a message about the missing end.</summary>
+    /// <param name="exception">Error of the decoder.</param>
+    /// <returns>Whether to replace the error.</returns>
+    private bool IsInvalidInput(Exception exception) =>
+        exception is ZstdSharp.ZstdException or EndOfStreamException || (exception is InvalidDataException && IsPastEnd);
+
+    /// <summary>Replaces a decoder error.</summary>
+    /// <param name="exception">Error of the decoder.</param>
+    /// <returns>Error for the reader.</returns>
+    private InvalidDataException Invalid(Exception exception) => new(IsPastEnd ? Truncated : "Invalid compressed input.", exception);
+
     /// <summary>Accounts for bytes consumed by every read entry point.</summary>
     /// <param name="count">Decoded bytes.</param>
     /// <returns>Read count.</returns>
-    /// <exception cref="InvalidDataException">Decoded budget exceeded.</exception>
+    /// <exception cref="InvalidDataException">Decoded budget exceeded, or the gzip input does not end after its last member.</exception>
     private int Account(int count)
     {
-        if (count == 0 && source is System.IO.Compression.GZipStream { BaseStream: GzipFrameSource { Ended: false } })
+        // The end marker of the frame source follows the last byte of the input. Data that is decoded after it comes from the marker itself.
+        if (source is System.IO.Compression.GZipStream { BaseStream: GzipFrameSource frame } && frame.Ended == count > 0)
         {
-            throw new InvalidDataException("Trailing data after gzip member.");
+            throw new InvalidDataException(frame.Ended ? Truncated : "Trailing data after gzip member.");
         }
 
         if (count > maximum - _read)

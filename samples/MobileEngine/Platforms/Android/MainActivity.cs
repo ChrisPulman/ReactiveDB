@@ -13,6 +13,9 @@ namespace MobileEngine;
 [Activity(Label = "ReactiveDB Engine Smoke", MainLauncher = true, Exported = true)]
 public sealed class MainActivity : Activity
 {
+    /// <summary>Name of the entries in the device log.</summary>
+    private const string Tag = "ReactiveDB.Mobile";
+
     /// <inheritdoc/>
     protected override async void OnCreate(Bundle? savedInstanceState)
     {
@@ -24,12 +27,16 @@ public sealed class MainActivity : Activity
         try
         {
             status.Text = await EngineSmoke.RunAsync(FilesDir!.AbsolutePath, timeout.Token);
-            _ = Android.Util.Log.Info("ReactiveDB.Mobile", status.Text);
+            _ = Android.Util.Log.Info(Tag, status.Text);
+            if (Intent?.GetBooleanExtra("lifetime", false) == true)
+            {
+                await EngineLifetime.RunAsync(FilesDir.AbsolutePath, static text => _ = Android.Util.Log.Info(Tag, text), CancellationToken.None);
+            }
         }
         catch (Exception error)
         {
             status.Text = $"FAIL: {error}";
-            _ = Android.Util.Log.Error("ReactiveDB.Mobile", status.Text);
+            _ = Android.Util.Log.Error(Tag, status.Text);
         }
     }
 }
