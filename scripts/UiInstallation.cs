@@ -256,8 +256,10 @@ internal sealed record UiInstallation(string Older, string Installer)
     /// <summary>Requires that no transaction of the updater is left beside the installation.</summary>
     private static void RequireNoTransaction()
     {
+        // On Windows, the pattern "ReactiveDB.*" would also find the installation folder itself.
         var parent = Path.GetDirectoryName(Folder)!;
-        Require(!Directory.Exists(parent) || Directory.GetFileSystemEntries(parent, "ReactiveDB.*").Length == 0, "A transaction of the updater is left.");
+        var left = Directory.Exists(parent) ? Directory.GetFileSystemEntries(parent, $"{Name}.reactivedb-update*") : [];
+        Require(left.Length == 0, $"A transaction of the updater is left: {string.Join(", ", left)}.");
     }
 
     /// <summary>Counts what Windows shows as ReactiveDB in the list of installed applications.</summary>

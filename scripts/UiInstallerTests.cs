@@ -31,19 +31,19 @@ public sealed class UiInstallerTests
     private static readonly UiTestAuthority Other = new();
 
     /// <summary>The archives, the unsigned installers and the installers with other content, which all tests share.</summary>
-    private static DirectoryInfo _shared = null!;
+    private static DirectoryInfo? _shared;
 
     /// <summary>The working directory of one test.</summary>
     private DirectoryInfo _work = null!;
 
     /// <summary>Gets the directory with the archives.</summary>
-    private static string Archives => Path.Combine(_shared.FullName, "archives");
+    private static string Archives => Path.Combine(_shared!.FullName, "archives");
 
     /// <summary>Gets the directory with the unsigned installers.</summary>
-    private static string Unsigned => Path.Combine(_shared.FullName, "unsigned");
+    private static string Unsigned => Path.Combine(_shared!.FullName, "unsigned");
 
     /// <summary>Gets the directory with installers that do not have the content of the archives.</summary>
-    private static string Different => Path.Combine(_shared.FullName, "different");
+    private static string Different => Path.Combine(_shared!.FullName, "different");
 
     /// <summary>Gets the directory with the signed installers.</summary>
     private string Signed => Path.Combine(_work.FullName, "signed");
@@ -82,11 +82,11 @@ public sealed class UiInstallerTests
         await Task.WhenAll(builds);
     }
 
-    /// <summary>Deletes the installers.</summary>
+    /// <summary>Deletes the installers. Other systems than Windows skip all tests and have built none.</summary>
     /// <returns>The asynchronous cleanup.</returns>
     [After(Class)]
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static Task DeleteSharedAsync() => DirectoryCleanup.DeleteAsync(_shared);
+    public static Task DeleteSharedAsync() => _shared is null ? Task.CompletedTask : DirectoryCleanup.DeleteAsync(_shared);
 
     /// <summary>Signs the installers.</summary>
     /// <returns>The asynchronous setup.</returns>
