@@ -83,7 +83,7 @@ public sealed class LocaleCollationQueryTests
         using var set = new SqlMembership(true);
         set.Add("O");
         await Assert.That(set.Contains("ö")).IsFalse();
-        await Assert.That(set.Contains("ö", SqlCollation.Parse("nocase.noaccent"))).IsFalse();
+        await Assert.That(set.Contains("ö", SqlCollation.Parse("nocase.noaccent"))).IsTrue();
         await Assert.That(set.Contains("ö", SqlCollation.Parse("de.primary"))).IsTrue();
         await Assert.That(set.Contains("Ö", SqlCollation.Parse("de.primary"))).IsTrue();
         await Assert.That(set.Contains("ö", SqlCollation.Parse("sv.primary"))).IsFalse();

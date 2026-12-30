@@ -240,12 +240,14 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
         {
             Require("TO");
             var pattern = scalar.Operand(embedded);
+            SqlCollatedReader<T>.RequireUncollated(left, pattern);
             return row => SqlSimilar.Match(left(row), pattern(row)) ^ negate;
         }
 
         if (Take("GLOB") || Take("~~~"))
         {
             var pattern = scalar.Operand(embedded);
+            SqlCollatedReader<T>.RequireUncollated(left, pattern);
             return row => SqlLike.Glob(left(row), pattern(row)) ^ negate;
         }
 
@@ -254,6 +256,7 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
         {
             var pattern = scalar.Operand(embedded);
             var escape = Take("ESCAPE") ? scalar.Operand(embedded) : static _ => string.Empty;
+            SqlCollatedReader<T>.RequireUncollated(left, pattern, escape);
             return row => SqlLike.Match(left(row), pattern(row), escape(row), insensitive) ^ negate;
         }
 

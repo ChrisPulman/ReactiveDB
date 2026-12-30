@@ -161,6 +161,7 @@ internal sealed partial class SqlExpression<T>
         while (true);
 
         Require(literal ? "}" : ")");
+        SqlCollatedReader<T>.RequireUncollated(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(readers));
         if (function == "UNION_VALUE")
         {
             return SqlUnion.Pack(names, readers);

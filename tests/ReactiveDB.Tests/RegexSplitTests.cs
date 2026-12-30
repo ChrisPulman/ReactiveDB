@@ -17,7 +17,7 @@ public sealed class RegexSplitTests
             await GroupingAssertions.CheckAsync($"SELECT {name}('hello world; 42',';? ')[2], {name}('a1a11a','[0-9]+')[3], {name}('a,b,',',')[3]", [["world", "a", string.Empty]]);
             await GroupingAssertions.CheckAsync($"SELECT {name}('','')[1]", [[string.Empty]]);
             await GroupingAssertions.CheckAsync($"SELECT {name}('😀x','')[1], {name}('abc','(|abc)')[2], {name}('AbA','a','i')[2]", [["😀", "b", "b"]]);
-            await GroupingAssertions.CheckAsync($"SELECT {name}(NULL,','), {name}('abc',NULL)[1], {name}('a',',',NULL)", [[null, "abc", null]]);
+            await GroupingAssertions.CheckAsync($"SELECT {name}(NULL,','), {name}('abc',NULL)[1], {name}('a',',',NULL)", [[null, null, null]]);
             await GroupingAssertions.CheckAsync($"SELECT {name}('a.b','.','l')[2], {name}('abc','z')[1], {name}('','z')[1]", [["b", "abc", string.Empty]]);
             await GroupingAssertions.CheckAsync($"SELECT {name}('AbA','a','ic')[1], {name}('a,b',',')[2], {name}('abc','abc')[2]", [["AbA", "b", string.Empty]]);
         }

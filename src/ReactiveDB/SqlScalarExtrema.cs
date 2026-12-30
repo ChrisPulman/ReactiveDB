@@ -28,7 +28,7 @@ internal static class SqlScalarExtrema
         }
 
         var greatest = name == "GREATEST";
-        var compare = SqlCollatedReader<T>.CompareLocale(SqlComparison.Compare, args.ToArray());
+        var compare = SqlCollatedReader<T>.ExplicitOrder(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(args)) ?? SqlComparison.Compare;
         Func<T, object?> select = row => Select(args, row, greatest, compare);
         var type = SharedType(args);
         if (type is null && args.TrueForAll(static read => SqlIntegerMath.KnownInteger(SqlCast.ScalarDeclaration(read))))

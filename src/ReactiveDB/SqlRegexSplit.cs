@@ -61,16 +61,12 @@ internal static class SqlRegexSplit
     /// <exception cref="FormatException">Unsupported option.</exception>
     private static object?[]? Split(SqlRegex cache, object? input, object? pattern, object? flags)
     {
-        if (input is null || flags is null)
+        if (input is null || pattern is null || flags is null)
         {
             return null;
         }
 
         var text = SqlMath.Text(input)!;
-        if (pattern is null)
-        {
-            return [text];
-        }
 
         var (ignoreCase, literal) = Options(SqlMath.Text(flags)!);
         var expression = SqlMath.Text(pattern)!;

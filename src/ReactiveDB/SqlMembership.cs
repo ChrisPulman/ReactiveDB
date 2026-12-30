@@ -6,7 +6,7 @@ namespace ReactiveDB;
 
 /// <summary>Summarizes one input for three-valued membership and quantified comparisons.</summary>
 /// <param name="indexed">Keep every distinct key when the endpoints cannot decide a match.</param>
-/// <param name="policy">Locale collation of the subquery column, or null.</param>
+/// <param name="policy">Collation of the subquery column, or null.</param>
 internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null) : IDisposable
 {
     /// <summary>Limit captured when building the membership index.</summary>
@@ -24,7 +24,7 @@ internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null) :
     /// <summary>Bytes reserved for the secondary index.</summary>
     private long _collatedBytes;
 
-    /// <summary>Keys indexed again for the left operand's locale collation.</summary>
+    /// <summary>Keys indexed again for the left operand's collation.</summary>
     private (string Name, HashSet<object> Keys)? _collated;
 
     /// <summary>Whether any row has a missing value.</summary>
@@ -114,12 +114,13 @@ internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null) :
     /// <returns>SQL membership truth value.</returns>
     internal bool? Contains(object? value, SqlCollation? collation = null)
     {
+        var bound = Bind(collation);
         if (value is null)
         {
             return _hasNull || _keys!.Count > 0 ? null : false;
         }
 
-        if (Index(collation).Contains(value))
+        if (Index(bound).Contains(value))
         {
             return true;
         }
@@ -133,7 +134,7 @@ internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null) :
     /// <param name="all">Require every comparison to hold.</param>
     /// <param name="collation">Explicit collation of the left operand, or null.</param>
     /// <returns>SQL truth value.</returns>
-    /// <exception cref="FormatException">Only the left operand of a range comparison has a locale collation.</exception>
+    /// <exception cref="FormatException">Only the left operand of a range comparison has a collation.</exception>
     internal bool? Test(object? value, Func<int, bool> operation, bool all, SqlCollation? collation = null)
     {
         if (_keys is not null)
@@ -144,7 +145,7 @@ internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null) :
         if (Bind(collation) is not null && policy is null)
         {
             // The endpoints were selected before the left operand's order was known.
-            throw new FormatException("A quantified range comparison needs its locale collation on the subquery column.");
+            throw new FormatException("A quantified range comparison needs its collation on the subquery column.");
         }
 
         if (_minimum is null)
@@ -165,18 +166,18 @@ internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null) :
         return _hasNull ? null : all;
     }
 
-    /// <summary>Resolves the locale collation of the comparison.</summary>
+    /// <summary>Resolves the collation of the comparison.</summary>
     /// <param name="collation">Explicit collation of the left operand.</param>
-    /// <returns>Locale collation, or null for the default comparison.</returns>
+    /// <returns>Collation, or null for the default comparison.</returns>
     private SqlCollation? Bind(SqlCollation? collation) =>
-        policy is not null || collation is { IsLocale: true } ? SqlCollation.Resolve(collation, policy) : null;
+        policy is not null || collation is not null ? SqlCollation.Resolve(collation, policy) : null;
 
     /// <summary>Selects the key index that matches the comparison.</summary>
     /// <param name="collation">Explicit collation of the left operand.</param>
     /// <returns>Distinct keys.</returns>
     private HashSet<object> Index(SqlCollation? collation)
     {
-        if (Bind(collation) is not { } bound || policy is not null)
+        if (collation is not { } bound || policy is not null)
         {
             return _keys!;
         }

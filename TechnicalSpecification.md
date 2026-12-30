@@ -1897,7 +1897,7 @@ Floating equality treats NaN values as equal for SQL comparison and places NaN a
 
 Lists and arrays compare lexicographically after child type resolution. When one sequence is an equal prefix, the shorter sorts first. Nested nulls follow the documented nested ordering with null above non-null. Struct comparison visits fields in bound descriptor order. Union ordering considers member order then payload. A type without a registered ordering implementation fails ordered comparison at binding. Equality-only types remain usable in equality contexts when they provide a coherent hash.
 
-Default text comparison uses deterministic binary UTF-8 order. NOCASE, NOACCENT, NFC and registered locale collations carry explicit identities. Collation derivation propagates through expressions, detects conflicting explicit collations, and prevents implicit mixing of incompatible collations. Equal collation keys must produce equal hashes wherever that collation supports equality-based operators. Each operator declares whether it supports a collation, and unsupported combinations fail explicitly. Case folding, accent removal and Unicode normalization are distinct transforms. Persisted collation-dependent indexes include collation implementation versions and require rebuild when comparison behavior changes.
+Default text comparison uses deterministic binary UTF-8 order. NOCASE, NOACCENT, NFC and registered locale collations carry explicit identities. Collation derivation propagates through expressions, detects conflicting explicit collations, and prevents implicit mixing of incompatible collations. Equal collation keys must produce equal hashes wherever that collation supports equality-based operators. Each operator declares whether it supports a collation, and unsupported combinations fail explicitly. Case folding, accent removal and Unicode normalization are distinct transforms. For subquery membership, simple CASE, NULLIF, LEAST, GREATEST, MIN and MAX, use the resolved operand collation. Reject collated pattern operands, ordinal substring searches and nested values without child policy metadata as described in [explicit comparison policies](docs/explicit-collate.md). Index probes require the same policy as the comparison. Persisted collation-dependent indexes include collation implementation versions and require rebuild when comparison behavior changes.
 
 ### 10.7 Result schemas and persistence
 
@@ -2131,7 +2131,7 @@ Session setting accessors, variables, dynamic query execution and environment id
 
 **Baseline** at `4285590` includes text slicing, Unicode helpers, concatenation, padding, trimming and splitting in `src/ReactiveDB/SqlText.cs`, `src/ReactiveDB/SqlTextSlice.cs`, `src/ReactiveDB/SqlTextCode.cs`, `src/ReactiveDB/SqlTextConcat.cs`, `src/ReactiveDB/SqlTextPadding.cs`, `src/ReactiveDB/SqlTextTrim.cs` and `src/ReactiveDB/SqlTextSplit.cs`. `docs/TextFunctions.md` describes scalar indexing and grapheme variants. `tests/ReactiveDB.Tests/BlobFunctionTests.cs` verifies UTF-8 and Base64 round trips, detached binary concatenation and strict decoding failures. `tests/ReactiveDB.Tests/RegexFunctionTests.cs` verifies search, full matching, literal and case options, nulls and invalid-pattern errors. Portable path binding exists in `src/ReactiveDB/SqlPathFunctions.cs`. Formatting exists in `src/ReactiveDB/SqlStringFormat.cs`, with coverage in `tests/ReactiveDB.Tests/StringFormatTests.cs` and `tests/ReactiveDB.Tests/StringFormatExpansionTests.cs`. These observations establish function families, without asserting complete conformance for every overload below.
 
-**Target** applies throughout the remaining chapter. `S` denotes VARCHAR, `B` denotes BLOB and `I` denotes an integral SQL argument. Counts and positions return BIGINT unless an explicit return type is specified. Aliases share binding, coercion, null handling and diagnostics. Function names bind without case sensitivity. Invalid arity and incompatible types fail during binding. Malformed data and invalid dynamic options fail during evaluation with a stable SQL error category and expression context.
+**Target** applies throughout the remaining chapter. `S` denotes VARCHAR, `B` denotes BLOB and `I` denotes an integral SQL argument. Counts and positions return BIGINT unless an explicit return type is specified. The function catalog identifies the canonical name of a synonym in `alias_of` and leaves it null for primary spellings. Aliases share binding, coercion, null handling and diagnostics. Function names bind without case sensitivity. Invalid arity and incompatible types fail during binding. Malformed data and invalid dynamic options fail during evaluation with a stable SQL error category and expression context.
 
 Ordinary scalar functions propagate any null required argument. An omitted optional argument receives its documented default. An explicitly null optional argument propagates null. Exceptions are concatenation and extrema as specified below. No function silently substitutes an empty value for null. Embedded U+0000 is ordinary text and must survive storage and parameter round trips.
 
@@ -2175,11 +2175,11 @@ Index zero and out-of-range extraction return null. Negative extraction addresse
 | `trim(S[,S])`, `ltrim(S[,S])`, `rtrim(S[,S])` | Remove members of a scalar set from the selected ends |
 | `lpad(S,I,S)`, `rpad(S,I,S)` | Reach target scalar width by cycling the pad string |
 | `contains(S,S)` | Ordinal substring predicate |
-| `starts_with(S,S)`, `prefix(S,S)`, `S ^@ S` | Ordinal prefix predicate |
+| `starts_with(S,S)`, `prefix(S,S)` | Ordinal prefix predicate |
 | `ends_with(S,S)`, `suffix(S,S)` | Ordinal suffix predicate |
-| `instr(S,S)`, `strpos(S,S)`, `position(S,S)` | First scalar position, zero if absent |
-| `position(needle IN haystack)` | Same search with syntactic operand reordering |
-| `least(S,...)`, `greatest(S,...)` | Binary lexicographic extrema, skip nulls and return null if all null |
+| `instr(S,S)`, `strpos(S,S)`, `position(S,S)` → INTEGER | First scalar position, zero if absent |
+| `position(needle IN haystack)` → INTEGER | Same search with syntactic operand reordering |
+| `least(S,...)`, `greatest(S,...)` | Use the resolved collation (binary by default). Skip nulls and return null if all inputs are null. |
 
 An empty search string matches at position one and satisfies all three predicates. `concat(NULL,NULL)` produces empty text after overload resolution. A null separator makes `concat_ws` null. Empty non-null operands still participate in separator placement. Text concatenation accepts values only through documented binder casts, without calling arbitrary object formatting methods.
 
@@ -2187,7 +2187,7 @@ An empty search string matches at position one and satisfies all three predicate
 
 ### 12.4 Tokenization
 
-`string_split(S,S) -> LIST<VARCHAR>` has aliases `split`, `str_split` and `string_to_array`. Literal delimiters may contain multiple scalars. Preserve leading, adjacent and trailing empty fields. An empty delimiter splits into scalars. Null input or delimiter returns null. `split_part(S,S,I) -> S` selects a one-based field, supports negative indices from the end, returns empty text outside the field range and rejects zero.
+`string_split(S,S) -> LIST<VARCHAR>` has aliases `split`, `str_split` and `string_to_array`. Both literal and regex split functions return NULL for a NULL delimiter. Literal delimiters may contain multiple scalars. Preserve leading, adjacent and trailing empty fields. An empty delimiter splits into scalars. Null input or delimiter returns null. `split_part(S,S,I) -> S` selects a one-based field, supports negative indices from the end, returns empty text outside the field range and rejects zero.
 
 `string_split_regex(S,S[,options]) -> LIST<VARCHAR>` has aliases `str_split_regex` and `regexp_split_to_array`. `regexp_split_to_table(S,S[,options])` emits each field as a row in source order. Capturing delimiters do not become output fields. Empty-match handling must use scalar-safe progress, avoid infinite loops and have independent fixtures for empty input, anchors and boundaries. Correlated table splitting inherits the enclosing query's ordering guarantees and cancellation behavior.
 
@@ -2195,7 +2195,7 @@ An empty search string matches at position one and satisfies all three predicate
 
 `LIKE`, `NOT LIKE`, `ILIKE` and `NOT ILIKE` match the whole input. Percent matches any scalar sequence, including empty text, and underscore matches one scalar. Ordinary newline is eligible for both wildcards. `ESCAPE` selects either one scalar or the empty escape designation. Reject a multi-scalar escape and a dangling active escape. The functions `like_escape(S,S,S)`, `not_like_escape(S,S,S)`, `ilike_escape(S,S,S)` and `not_ilike_escape(S,S,S)` have identical behavior to their operator forms. Null remains unknown through negation. Case-insensitive matching follows the declared collation or locale contract and must be reproducible in persisted query plans.
 
-`GLOB` and its operator spelling `~~~` match whole inputs with star, question mark and bracket classes. Support class negation, ranges and literal escaping through bracket syntax. Filesystem glob expansion uses the file provider contract and does not inherit scalar path traversal authority from a successful match. `SIMILAR TO` and `NOT SIMILAR TO` use whole-input regular-expression matching. Operator aliases `~~`, `!~~`, `~~*` and `!~~*` bind to LIKE family semantics. Regex operators `~` and `!~` use whole-input matching where exposed.
+`GLOB` and its operator spelling `~~~` match whole inputs with star, question mark and bracket classes. Support class negation, ranges and literal escaping through bracket syntax. Filesystem glob expansion uses the file provider contract and does not inherit scalar path traversal authority from a successful match. `SIMILAR TO` and `NOT SIMILAR TO` use whole-input regular-expression matching. Use the keyword forms for LIKE and SIMILAR TO and `starts_with` for a prefix. The spellings `~~`, `!~~`, `~~*`, `!~~*`, `~`, `!~` and `^@` are unsupported as text predicates.
 
 ### 12.6 Regular expressions
 
@@ -2236,7 +2236,7 @@ Global matching advances at least one scalar after an empty match while preservi
 | `hex(S or B or integer) -> S`, `to_hex` | Uppercase hexadecimal representation |
 | `bin(S or B or integer) -> S`, `to_binary` | Binary representation |
 | `unhex(S) -> B`, `from_hex` | Decode hexadecimal, accepting either letter case |
-| `unbin(S) -> B`, `from_binary` | Decode binary digits |
+| `unbin(S) -> B`, `from_binary` | Decode binary digits as SQL BLOB. Direct query results preserve the `byte[]` representation of `unbin` and `from_binary`. `unhex` returns `Blob`. |
 | `url_encode(S) -> S` | Percent-encode UTF-8 bytes with uppercase hexadecimal escapes |
 | `url_decode(S) -> S` | Decode percent bytes then validate UTF-8 |
 | `to_base(integer,radix[,min_length]) -> S` | Radix conversion with optional leading zero padding |

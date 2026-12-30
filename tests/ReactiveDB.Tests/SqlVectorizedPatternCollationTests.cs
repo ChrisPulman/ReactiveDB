@@ -11,8 +11,6 @@ public sealed class SqlVectorizedPatternCollationTests
     /// <param name="predicate">Pattern predicate that requires the row engine.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments("s COLLATE nocase LIKE 'X%'")]
-    [Arguments("s COLLATE nocase ILIKE 'X%'")]
     [Arguments("s LIKE p")]
     [Arguments("s NOT LIKE p")]
     [Arguments("s ILIKE p")]

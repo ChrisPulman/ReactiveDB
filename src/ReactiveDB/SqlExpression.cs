@@ -28,6 +28,22 @@ internal sealed partial class SqlExpression<T>(
     /// <summary>Error for a nonconstant first operand.</summary>
     private const string ConstantError = "CONSTANT_OR_NULL requires a constant first operand.";
 
+    /// <summary>Operations without a collation-aware matcher or nested value descriptor.</summary>
+    private static readonly FrozenSet<string> OrdinalFunctions = new[]
+    {
+        "CONTAINS", "STARTS_WITH", "PREFIX", "ENDS_WITH", "SUFFIX", "INSTR",
+        "STRPOS", "POSITION", "REPLACE", "LIKE_ESCAPE", "ILIKE_ESCAPE", "NOT_LIKE_ESCAPE",
+        "NOT_ILIKE_ESCAPE", "REGEXP_MATCHES", "REGEXP_FULL_MATCH", "REGEXP_EXTRACT", "REGEXP_EXTRACT_ALL", "REGEXP_REPLACE",
+        "STRING_SPLIT_REGEX", "STR_SPLIT_REGEX", "REGEXP_SPLIT_TO_ARRAY", "SPLIT", "STRING_SPLIT", "STR_SPLIT",
+        "STRING_TO_ARRAY", "SPLIT_PART", "LIST_VALUE", "ARRAY_VALUE", "ROW", "LIST_CONTAINS",
+        "ARRAY_CONTAINS", "LIST_HAS", "ARRAY_HAS", "LIST_POSITION", "ARRAY_POSITION", "LIST_INDEXOF",
+        "ARRAY_INDEXOF", "JARO_SIMILARITY", "JARO_WINKLER_SIMILARITY", "JACCARD", "LEVENSHTEIN", "EDITDIST3",
+        "DAMERAU_LEVENSHTEIN", "HAMMING", "MISMATCHES", "STRUCT_CONTAINS", "STRUCT_INDEXOF", "STRUCT_POSITION",
+        "MAP_CONTAINS", "MAP_CONTAINS_ENTRY", "MAP_CONTAINS_VALUE", "MAP_EXTRACT", "MAP_EXTRACT_VALUE", "ELEMENT_AT",
+        "LIST_PACK", "UNPIVOT_LIST", "LIST_APPEND", "ARRAY_APPEND", "ARRAY_PUSH_BACK", "ARRAY_PUSH_FRONT",
+        "LIST_PREPEND", "ARRAY_PREPEND", "LIST_RESIZE", "ARRAY_RESIZE",
+    }.ToFrozenSet(StringComparer.Ordinal);
+
     /// <summary>Volatile functions prohibited inside tolerant expressions.</summary>
     private static readonly FrozenSet<string> VolatileFunctions = new[]
     {
@@ -147,6 +163,11 @@ internal sealed partial class SqlExpression<T>(
     private static Func<T, object?> BindScalar(string name, List<Func<T, object?>> args)
     {
         const int pair = 2;
+        if (OrdinalFunctions.Contains(name))
+        {
+            SqlCollatedReader<T>.RequireUncollated(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(args));
+        }
+
         if (name == "IFNULL" && args.Count == pair)
         {
             return SqlConditional<T>.Bind(args, row => args[0](row) ?? args[1](row));
@@ -240,7 +261,7 @@ internal sealed partial class SqlExpression<T>(
     /// <returns>Conditional reader.</returns>
     private static Func<T, object?> NullIf(Func<T, object?> value, Func<T, object?> excluded)
     {
-        var compare = SqlCollatedReader<T>.CompareLocale(SqlRealLiteral.Bind(value, excluded, SqlComparison.Compare), value, excluded);
+        var compare = SqlCollatedReader<T>.Compare(value, excluded, SqlComparison.Compare);
         return SqlConditional<T>.Bind([value], row =>
         {
             var first = value(row);
@@ -1332,7 +1353,7 @@ internal sealed partial class SqlExpression<T>(
         }
 
         var candidate = Value();
-        var compare = SqlCollatedReader<T>.CompareLocale(SqlRealLiteral.Bind(input, candidate, SqlComparison.Compare), input, candidate);
+        var compare = SqlCollatedReader<T>.Compare(input, candidate, SqlComparison.Compare);
         return (row, value) => value is not null && candidate(row) is { } other && compare(value, other) == 0;
     }
 

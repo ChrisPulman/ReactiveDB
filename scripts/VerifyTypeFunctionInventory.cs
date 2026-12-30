@@ -9,7 +9,27 @@ const string id = "(R15-[A-Z]+(?:-[A-Z]+)*)";
 
 const RegexOptions options = RegexOptions.Multiline | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking;
 
-var inventory = new Regex($@"^\| {id} \|", options).Matches(await File.ReadAllTextAsync("docs/TypeFunctionConformanceInventory.md"));
+var document = await File.ReadAllTextAsync("docs/TypeFunctionConformanceInventory.md");
+
+var inventory = new Regex($@"^\| {id} \|", options).Matches(document);
+
+var links = new Regex(@"\[(\w+)\]\(\.\./(tests/[\w./-]+\.cs)#L(\d+)\)", options);
+
+var methods = new Regex(@"^\s*public\s+(?:static\s+)?(?:async\s+)?[\w<>?]+\s+(\w+)\s*\(", options);
+
+var references = links.Matches(document);
+
+for (var index = 0; index < references.Count; index++)
+{
+    var link = references[index];
+    var path = link.Groups[2].Value;
+    var line = int.Parse(link.Groups[3].Value, System.Globalization.CultureInfo.InvariantCulture);
+    var source = await File.ReadAllLinesAsync(path);
+    if (line < 1 || line > source.Length || methods.Match(source[line - 1]).Groups[1].Value != link.Groups[1].Value)
+    {
+        throw new InvalidDataException($"Test link does not point to its named method: {link.Value}");
+    }
+}
 
 var fixtures = new Regex($"""^\s*\[Arguments\("{id}", """, options).Matches(await File.ReadAllTextAsync("tests/ReactiveDB.Tests/TypeFunctionConformanceTests.cs"));
 

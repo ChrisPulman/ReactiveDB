@@ -22,6 +22,21 @@ public sealed class SignatureInventoryTests
     /// <summary>Native signature identity ordinal.</summary>
     private const int IdentityColumn = 16;
 
+    /// <summary>Aliases point to canonical functions while primary spellings have no alias target.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task CanonicalNames()
+    {
+        await GroupingAssertions.CheckAsync(
+            "SELECT DISTINCT function_name, alias_of FROM reactivedb_functions() WHERE function_name IN ('mean', 'power', 'datepart', 'array_agg') ORDER BY function_name",
+            [["array_agg", "list"], ["datepart", "date_part"], ["mean", "avg"], ["power", "pow"]]);
+        await GroupingAssertions.CheckAsync(
+            "SELECT DISTINCT function_name, alias_of FROM reactivedb_functions() "
+            + "WHERE function_name IN ('str_split', 'substr', 'ord', 'base64', 'from_binary', 'lcase', 'lower', 'strpos', 'position') ORDER BY function_name",
+            [["base64", "to_base64"], ["from_binary", "unbin"], ["lcase", "lower"], ["lower", null], ["ord", "unicode"],
+                ["position", "instr"], ["str_split", "string_split"], ["strpos", "instr"], ["substr", "substring"]]);
+    }
+
     /// <summary>Every overload has a unique identity and aligned parameter declarations.</summary>
     /// <returns>Verification completion.</returns>
     [Test]

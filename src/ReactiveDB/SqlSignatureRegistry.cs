@@ -123,7 +123,7 @@ internal sealed class SqlSignatureRegistry
         var declarations = Array.AsReadOnly(types);
         foreach (var name in names.Split(' '))
         {
-            _rows.Add([SqlInformation.Catalog, 0, SqlInformation.Schema, name, null, kind, null, null, null, result,
+            _rows.Add([SqlInformation.Catalog, 0, SqlInformation.Schema, name, SqlBuiltInFunctions.AliasOf(name), kind, null, null, null, result,
                 arguments, declarations, varargs, null, sideEffects, true, FirstIdentity - _rows.Count, null, Stability(volatility), null, false]);
         }
     }

@@ -58,6 +58,9 @@ public sealed class SqlGroupedAggregateSpillTests
     /// <summary>Width of the growing aggregate endpoint.</summary>
     private const int EndpointWidth = 16;
 
+    /// <summary>Input ordinal field.</summary>
+    private const string PositionColumn = "position";
+
     /// <summary>Second grouping field.</summary>
     private const string LabelColumn = "label";
 
@@ -83,6 +86,27 @@ public sealed class SqlGroupedAggregateSpillTests
         await Assert.That(await SqlVectorizedFixture.RunAsync(database, Sql, true, VectorExecution.Vector)).IsEqualTo(expected);
     }
 
+    /// <summary>Deferred groups retain the ordering of the original aggregate argument.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task CollatedExtremaSpill()
+    {
+        const string projection = "k, label, min(word COLLATE nocase) AS lo, max(word COLLATE nocase) AS hi";
+        using var resources = new SqlQueryResources(MemoryBytes, SpillBudget);
+        using (var account = new SqlStatementLimits.AccountScope(resources))
+        {
+            var rows = await Aggregate(projection).ReduceAsync(Input(), null, SqlComparison.Values, default);
+            foreach (var row in rows)
+            {
+                await Assert.That(row["lo"]).IsEqualTo("a");
+                await Assert.That(row["hi"]).IsEqualTo("B");
+            }
+        }
+
+        await Assert.That(resources.SpillBytesWritten).IsGreaterThan(0L);
+        await Clean(resources);
+    }
+
     /// <summary>Filtered nullable composite keys, statistics, HAVING and first-appearance ordering match the row engine.</summary>
     /// <param name="filtered">Whether to exclude some input rows.</param>
     /// <returns>Test completion.</returns>
@@ -91,7 +115,7 @@ public sealed class SqlGroupedAggregateSpillTests
     [Arguments(true)]
     public async Task CompositeGroupsMatchRowEngine(bool filtered)
     {
-        Func<Row, bool?>? filter = filtered ? static row => (int)row["position"]! % FractionInterval != 0 : null;
+        Func<Row, bool?>? filter = filtered ? static row => (int)row[PositionColumn]! % FractionInterval != 0 : null;
         var expected = await Aggregate(DetailedProjection, "COUNT(*) > 1").ReduceAsync(Input(), filter, SqlComparison.Values, default);
         using var resources = new SqlQueryResources(MemoryBytes, SpillBudget);
         using (var account = new SqlStatementLimits.AccountScope(resources))
@@ -382,6 +406,7 @@ public sealed class SqlGroupedAggregateSpillTests
     {
         var columns = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase)
         {
+            ["word"] = static row => (int)row[PositionColumn]! < Keys ? "B" : "a",
             ["k"] = static row => row["k"],
             [LabelColumn] = static row => row[LabelColumn],
             ["v"] = static row => row["v"],
@@ -431,7 +456,7 @@ public sealed class SqlGroupedAggregateSpillTests
         var nullableKey = key % NullKeyInterval == 0 ? (int?)null : key;
         var label = skewed ? null : $"key-{key}";
         var value = position % ValueNullInterval == 0 ? (long?)null : position - ValueOffset;
-        return new() { ["k"] = nullableKey, [LabelColumn] = label, ["v"] = value, ["d"] = decimalValue, ["position"] = position };
+        return new() { ["k"] = nullableKey, [LabelColumn] = label, ["v"] = value, ["d"] = decimalValue, [PositionColumn] = position };
     }
 
     /// <summary>Compares two result sequences in encounter order.</summary>

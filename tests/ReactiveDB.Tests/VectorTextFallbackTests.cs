@@ -21,7 +21,6 @@ public sealed class VectorTextFallbackTests
     [Arguments("contains(CAST(k AS VARCHAR), '1')")]
     [Arguments("contains(k, '1')")]
     [Arguments("instr(k, '1') > 0")]
-    [Arguments("contains(s COLLATE nocase, 'A')")]
     [Arguments("length(s COLLATE nocase) > 0")]
     [Arguments("regexp_matches(s, 'a')")]
     public async Task UnsupportedShapesRetainRowExecution(string predicate)
@@ -39,6 +38,20 @@ public sealed class VectorTextFallbackTests
     /// <param name="predicate">Invalid function predicate.</param>
     /// <returns>Verification completion.</returns>
     [Test]
+    [Arguments("contains(s COLLATE nocase, 'A')")]
+    [Arguments("starts_with(s, 'A' COLLATE nocase)")]
+    [Arguments("ends_with(s COLLATE nfc, 'A')")]
+    [Arguments("list_contains(['a'], 'A' COLLATE nocase)")]
+    [Arguments("s COLLATE nocase GLOB 'x*'")]
+    [Arguments("s COLLATE nocase SIMILAR TO 'x'")]
+    [Arguments("s COLLATE nocase LIKE 'X%'")]
+    [Arguments("s COLLATE nocase ILIKE 'X%'")]
+    [Arguments("['a' COLLATE nocase] = ['A']")]
+    [Arguments("struct_pack(a := 'a' COLLATE nocase) = struct_pack(a := 'A')")]
+    [Arguments("instr(s COLLATE nfc, 'a') > 0")]
+    [Arguments("regexp_matches(s COLLATE noaccent, 'a')")]
+    [Arguments("levenshtein(s COLLATE nocase, 'x') > 0")]
+    [Arguments("struct_contains(struct_pack(a := s), 'A' COLLATE nocase)")]
     [Arguments("contains(s)")]
     [Arguments("contains(s, p, 'a')")]
     [Arguments("starts_with()")]

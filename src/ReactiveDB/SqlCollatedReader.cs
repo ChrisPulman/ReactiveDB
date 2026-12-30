@@ -65,36 +65,32 @@ internal sealed class SqlCollatedReader<T>(Func<T, object?> source, SqlCollation
         };
     }
 
-    /// <summary>Applies a locale policy to operations that otherwise use the default value order.</summary>
-    /// <param name="fallback">Default value comparison.</param>
+    /// <summary>Resolves the collation of an operation.</summary>
     /// <param name="readers">Operand accessors.</param>
-    /// <returns>Locale comparison, or the default when no operand has a locale policy.</returns>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static Comparison<object?> CompareLocale(Comparison<object?> fallback, params ReadOnlySpan<Func<T, object?>?> readers) => LocaleOrder(readers) ?? fallback;
-
-    /// <summary>Resolves the locale policy of an operation.</summary>
-    /// <param name="readers">Operand accessors.</param>
-    /// <returns>Locale comparison, or null when no operand has a locale policy.</returns>
-    internal static Comparison<object?>? LocaleOrder(params ReadOnlySpan<Func<T, object?>?> readers)
+    /// <returns>Collated comparison, or null when no operand has a collation.</returns>
+    internal static Comparison<object?>? ExplicitOrder(params ReadOnlySpan<Func<T, object?>?> readers)
     {
-        var locale = false;
-        foreach (var read in readers)
-        {
-            locale |= Policy(read) is { IsLocale: true };
-        }
-
-        if (!locale)
-        {
-            return null;
-        }
-
         SqlCollation? policy = null;
         foreach (var read in readers)
         {
             policy = Policy(read) is { } current ? SqlCollation.Resolve(policy, current) : policy;
         }
 
-        return (x, y) => x is string left && y is string right ? policy!.Compare(left, right) : SqlComparison.Compare(x, y);
+        return policy is null ? null : new SqlOrder(string.Empty, false, false, policy).Compare;
+    }
+
+    /// <summary>Rejects comparison metadata where the operation has only ordinal semantics.</summary>
+    /// <param name="readers">Operands of the operation.</param>
+    /// <exception cref="FormatException">An operand carries a collation.</exception>
+    internal static void RequireUncollated(params ReadOnlySpan<Func<T, object?>> readers)
+    {
+        foreach (var read in readers)
+        {
+            if (Policy(read) is not null)
+            {
+                throw new FormatException("This operation does not support COLLATE.");
+            }
+        }
     }
 
     /// <summary>Reads the original text, preserving SQL nulls.</summary>

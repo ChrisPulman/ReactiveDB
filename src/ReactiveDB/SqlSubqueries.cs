@@ -750,7 +750,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
                 return row?[key];
             }
 
-            var set = new SqlMembership(indexed, input.Origin!.Collations?[0] is { IsLocale: true } policy ? policy : null);
+            var set = new SqlMembership(indexed, input.Origin!.Collations?[0]);
             try
             {
                 await set.ReadAsync(input.Rows, key, token).ConfigureAwait(false);

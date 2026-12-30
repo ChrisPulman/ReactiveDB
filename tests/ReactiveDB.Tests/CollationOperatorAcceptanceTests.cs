@@ -34,6 +34,54 @@ public sealed class CollationOperatorAcceptanceTests
         ("tr.nocase", "i", "\u0130", "J"),
     ];
 
+    /// <summary>Subqueries, conditional expressions and extrema share comparison policies.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task BuiltInPolicies()
+    {
+        await GroupingAssertions.CheckAsync(
+            "SELECT 'A' COLLATE nocase IN (SELECT 'a'), 'A' = ANY (SELECT 'a' COLLATE nocase), "
+            + "'A' COLLATE nocase <> ALL (SELECT 'a'), 'A' COLLATE nocase NOT IN (SELECT 'a')",
+            [[true, true, false, false]]);
+        await GroupingAssertions.CheckAsync(
+            "SELECT CASE 'É' COLLATE noaccent WHEN 'E' THEN 1 ELSE 0 END, nullif('é' COLLATE nfc, 'é'), "
+            + "least('B' COLLATE nocase, 'a'), greatest('B', 'a' COLLATE nocase)",
+            [[1, null, "a", "B"]]);
+        const string source = " FROM (VALUES ('a'), ('B'), ('A')) t(v)";
+        await GroupingAssertions.CheckAsync($"SELECT min(DISTINCT v COLLATE nocase), max(v COLLATE nocase){source}", [["a", "B"]]);
+        await GroupingAssertions.CheckAsync($"SELECT min(v COLLATE nocase) OVER (), max(v COLLATE nocase) OVER (){source}", [["a", "B"], ["a", "B"], ["a", "B"]]);
+    }
+
+    /// <summary>Observed extrema track the original spellings across commits.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ObservedExtrema()
+    {
+        var database = new Database();
+        _ = await database.ExecuteSqlAsync("CREATE TABLE words(v VARCHAR)", default);
+        _ = await database.ExecuteSqlAsync("INSERT INTO words VALUES ('B')", default);
+        var first = database.Current;
+        _ = await database.ExecuteSqlAsync("INSERT INTO words VALUES ('a')", default);
+        const string sql = "SELECT min(v COLLATE nocase) AS lo, max(v COLLATE nocase) AS hi FROM words";
+        var snapshots = new[] { first, database.Current }.ToAsyncEnumerable();
+        var results = await QueryObservationMaterializer.ObserveSnapshots(snapshots, sql, default).ToArrayAsync();
+        await Assert.That(results[0].Rows[0]["lo"]).IsEqualTo("B");
+        await Assert.That(results[1].Rows[0]["lo"]).IsEqualTo("a");
+        await Assert.That(results[1].Rows[0]["hi"]).IsEqualTo("B");
+    }
+
+    /// <summary>Binary uniqueness permits both spellings and cannot answer a collated probe.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task BinaryUniqueKey()
+    {
+        var database = new Database();
+        _ = await database.ExecuteSqlAsync("CREATE TABLE words(v VARCHAR PRIMARY KEY)", default);
+        _ = await database.ExecuteSqlAsync("INSERT INTO words VALUES ('a'), ('A')", default);
+        var rows = await database.Current.QuerySql("SELECT v FROM words WHERE v = 'a' COLLATE nocase", default).CountAsync();
+        await Assert.That(rows).IsEqualTo((int)Pair);
+    }
+
     /// <summary>Comparison operators use the collation of either operand and agree with hash-based operators.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -71,6 +119,9 @@ public sealed class CollationOperatorAcceptanceTests
     /// <param name="sql">Statement with conflicting collations.</param>
     /// <returns>Test completion.</returns>
     [Test]
+    [Arguments("SELECT 'a' COLLATE nocase IN (SELECT 'a' COLLATE noaccent)")]
+    [Arguments("SELECT CASE 'a' COLLATE nocase WHEN 'a' COLLATE noaccent THEN 1 END")]
+    [Arguments("SELECT nullif('a' COLLATE nocase, 'a' COLLATE noaccent)")]
     [Arguments("SELECT 'a' COLLATE nocase = 'a' COLLATE noaccent")]
     [Arguments("SELECT 'a' COLLATE nocase <> 'a' COLLATE noaccent")]
     [Arguments("SELECT 'a' COLLATE nocase != 'a' COLLATE noaccent")]
@@ -124,7 +175,7 @@ public sealed class CollationOperatorAcceptanceTests
     [Arguments("SELECT 'a' COLLATE nfc.noaccent", "Unsupported collation: nfc.noaccent")]
     [Arguments("SELECT v FROM (VALUES ('a')) t(v) ORDER BY v COLLATE unknown", "Unsupported collation: unknown")]
     [Arguments("SELECT 'a' COLLATE", "Expected a collation name.")]
-    [Arguments("SELECT 'a' COLLATE sv > ALL (SELECT 'z')", "A quantified range comparison needs its locale collation on the subquery column.")]
+    [Arguments("SELECT 'a' COLLATE sv > ALL (SELECT 'z')", "A quantified range comparison needs its collation on the subquery column.")]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task RejectsUnsupportedCombinations(string sql, string message) => RejectAsync(sql, message);
 
