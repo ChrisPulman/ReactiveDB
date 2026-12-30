@@ -63,27 +63,16 @@ catch (Exception exception) when (exception is IOException or InvalidDataExcepti
     return InvalidInputExitCode;
 }
 
-// Compare every shipping package that has a baseline and name the packages that have none.
+// Require a complete pair for every shipping package.
 static async Task<int> CompareDirectoriesAsync(string baselines, string candidates)
 {
     var pairs = new List<(string Baseline, string Candidate)>();
-    var absent = new List<string>();
     foreach (var id in ReleasePackages.Ids)
     {
         var candidate = ApiPackage.Find(candidates, id) ?? throw new InvalidDataException($"Candidate package {id} is missing.");
-        if (ApiPackage.Find(baselines, id) is not { } baseline)
-        {
-            absent.Add(id);
-            continue;
-        }
-
+        var baseline = ApiPackage.Find(baselines, id) ?? throw new InvalidDataException($"Baseline package {id} is missing.");
         ValidatePair(baseline, candidate);
         pairs.Add((baseline, candidate));
-    }
-
-    if (pairs.Count == 0)
-    {
-        throw new InvalidDataException("No shipping package has a baseline.");
     }
 
     var restored = await RestoreAsync();
@@ -102,12 +91,7 @@ static async Task<int> CompareDirectoriesAsync(string baselines, string candidat
         await Console.Out.WriteLineAsync($"Compared {Path.GetFileName(pair.Candidate)} with {Path.GetFileName(pair.Baseline)}{Environment.NewLine}{report}".AsMemory(), token);
     });
 
-    foreach (var id in absent)
-    {
-        await Console.Out.WriteLineAsync($"NO BASELINE: {id} has no released version. Its API was not compared.");
-    }
-
-    await Console.Out.WriteLineAsync($"{pairs.Count} packages compared, {failures} incompatible, {absent.Count} without a baseline.");
+    await Console.Out.WriteLineAsync($"{pairs.Count} packages compared, {failures} incompatible.");
     return failures == 0 ? 0 : 1;
 }
 

@@ -60,37 +60,16 @@ dotnet pack ReactiveDB.slnx -c Release --no-build -warnaserror -o <candidate-dir
 dotnet run --file scripts/CheckApi.cs -- --released <candidate-directory>
 ```
 
-The packages come from the list in `scripts/ReleasePackages.cs`, which the release
-workflow also uses. For each one the script finds the newest published, non-draft
-GitHub release that contains the package, including prereleases. It downloads that
-version from nuget.org into a new temporary directory. While nuget.org has not
-indexed it, the script uses the release asset after checking its digest and signature.
+The Ubuntu .NET 11 pull-request job runs the comparison once for both targets.
+`--released` downloads exactly `0.1.0-alpha.1` from NuGet.org into a new temporary
+directory for every ID in `scripts/ReleasePackages.cs`. All 15 are required,
+including Http, Paged, Browser and Sync. Missing downloads, missing candidates
+and duplicate packages fail the check. The script deletes its downloads on exit.
 
-- A package that no release contains is reported as `NO BASELINE` with its name. It is not counted as compared.
-- A candidate package that is missing, a latest release without the core package, or a failed download fails the check.
-- `--directories <baseline-directory> <candidate-directory>` does the same comparison with local files only.
-
-The pull-request job for Ubuntu and .NET 11 runs this comparison. On 2026-12-29 it was
-run on Windows x64 against `0.0.1-alpha.5`: 11 packages were compared without a breaking
-change. `ReactiveDB.Http`, `ReactiveDB.Paged`, `ReactiveDB.Browser` and `ReactiveDB.Sync`
-have no released version and were not compared.
-
-## Released package comparison evidence
-
-The [R13 matrix](api-review.md#nuget-baseline-and-results) records the
-2026-12-28 run for all 15 libraries. For each package, substitute the lowercase
-ID for `id` in the [NuGet flat container](https://api.nuget.org/v3/index.json)
-path `https://api.nuget.org/v3-flatcontainer/id/0.0.1-alpha.5/id.0.0.1-alpha.5.nupkg`.
-Save the response as `baseline.nupkg`. After a Release solution build, run
-these commands for that ID with a separate output directory per project.
-
-```text
-dotnet pack src/<ID>/<ID>.csproj -c Release --no-build -warnaserror -o <output>
-dotnet run --file scripts/CheckApi.cs -- baseline.nupkg <output>/<ID>.<candidate-version>.nupkg
-```
-
-All eleven available baselines passed with no suppressions. Four IDs lacked
-alpha.5 packages. A missing baseline is not a compatibility pass.
+For local archives, use `--directories <baseline-directory> <candidate-directory>`.
+The TUnit fixture checks the complete set, a missing Http baseline, a missing
+candidate and a breaking change in Sync. See the
+[R13 matrix](api-review.md#nuget-baseline-and-results) for package results.
 
 The command and baseline direction follow Microsoft's
 [ApiCompat CLI documentation](https://learn.microsoft.com/en-us/dotnet/fundamentals/apicompat/global-tool)

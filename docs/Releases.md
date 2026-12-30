@@ -204,15 +204,15 @@ The release workflow takes these checks from the workflow commit, even when the 
 
 On Windows x64, install the .NET 10 and 11 SDKs, the Native AOT C++ build tools, and Windows SDK SignTool. Use a full clone of the repository, with the published tags available locally (`git fetch origin --tags`). The verifier resolves the public GitHub tag and uses its commit's project and smoke sources without checking out or rebuilding the library.
 
-For [ReactiveDB 0.0.1-alpha.3 on NuGet.org](https://www.nuget.org/packages/ReactiveDB/0.0.1-alpha.3), run from the repository root in PowerShell:
+Use `0.1.0-alpha.1` from `e2ba77553d26f0ef0dbebae0baf7ff8e910a38ef` as the first baseline for all 15 [API comparisons](api-compatibility.md) and the [storage drill](legacy-persistence-fixtures.md). Earlier releases below are historical records only.
 
 ```powershell
 dotnet run --file scripts\VerifyPublishedRelease.cs -- `
-  0.0.1-alpha.3 `
-  EE896AD2DD6899F56B82FD8410DA4977F5EE4557EA41B0D3D820ED617E5AB114 `
-  B2987C90EFE9CA11924919394F2E256FD6F502D8A37D5547E7BAF3DB74BC9039 `
-  B306DD8211C841AE0E98FFF3AFEDDDD4B0930FAF6259CF1BD513F04496694590 `
-  1F4B311D9ACC115C8DC8018B5A49E00FCE6DA8E2855F9F014CA6F34570BC482D
+  0.1.0-alpha.1 `
+  $NuGetPackageSha256 `
+  $SymbolsSha256 `
+  $AuthorCertificateSha256 `
+  $RepositoryCertificateSha256
 ```
 
 In order, the pins are SHA-256 digests of the **NuGet.org** `.nupkg`, the `.snupkg`, the Certum author certificate, and the NuGet.org repository certificate. For a different version, use independently recorded pins for that version; do not generate the expected pins from the download being checked. NuGet.org serves the symbol archive through its Gallery's `api/v2/symbolpackage` download, not the v3 flat container. NuGet.org countersigns the `.nupkg`, so its archive hash differs from the author-signed `.nupkg` attached to the GitHub release.

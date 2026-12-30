@@ -7,39 +7,17 @@ using System.Text.Json;
 
 namespace ReactiveDB.Verification;
 
-/// <summary>Checks that released packages refuse current checkpoint and journal payloads.</summary>
+/// <summary>Checks that released packages read current checkpoint and journal payloads.</summary>
 internal static class ReleasedCatalogGate
 {
-    /// <summary>Alpha.1 and alpha.2, which know only digest-framed files.</summary>
-    internal const int DigestReader = 1;
-
-    /// <summary>Alpha.3, which recognizes paged files and validates the recovery framing.</summary>
-    internal const int PagedReader = 2;
-
-    /// <summary>Alpha.4 and alpha.5, which name the version of a payload that they refuse.</summary>
-    internal const int VersionReader = 3;
-
-    /// <summary>Report of alpha.3, which recognizes the framing but not the payload.</summary>
-    internal const string Malformed = $"{Rejected}Malformed recovery payload.";
-
-    /// <summary>Report of alpha.4 and alpha.5 for a checkpoint from this version.</summary>
-    internal const string NewerCheckpoint = $"{Rejected}Trying to read a ReactiveDB checkpoint with format version 4, but this version of ReactiveDB can only read checkpoint versions 1 to 3.";
-
-    /// <summary>Report of alpha.4 and alpha.5 for a journal segment from this version.</summary>
-    private const string NewerSegment = $"{Rejected}Trying to read a ReactiveDB journal segment with format version 3, but this version of ReactiveDB can only read journal segment versions 1 to 2.";
-
-    /// <summary>Report prefix of a refused open.</summary>
-    private const string Rejected = "rejected=System.IO.InvalidDataException:";
-
     /// <summary>
-    /// Adds and removes catalog definitions on a copied released pair. The released reader must refuse every newly written
+    /// Adds and removes catalog definitions on a copied released pair. The released reader must read every newly written
     /// journal and checkpoint without changing files, including after the definitions are removed.
     /// </summary>
     /// <param name="path">Copied released checkpoint.</param>
     /// <param name="read">Runs the released reader on a checkpoint and returns its report.</param>
-    /// <param name="reader">Capability of the released reader.</param>
     /// <returns>Verification completion.</returns>
-    internal static async Task VerifyAsync(string path, Func<string, Task<string>> read, int reader)
+    internal static async Task VerifyAsync(string path, Func<string, Task<string>> read)
     {
         await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
         {
@@ -47,20 +25,15 @@ internal static class ReleasedCatalogGate
         }
 
         await RequireCurrentPayloadAsync(Path.Combine($"{path}.wal", "00000000000000000004.wal"), true);
-        var (checkpointFailure, segmentFailure) = reader switch
-        {
-            DigestReader => ($"{Rejected}Unsupported ReactiveDB checkpoint format.", $"{Rejected}Unexpected journal format, version or parent commit."),
-            PagedReader => (Malformed, Malformed),
-            _ => (NewerCheckpoint, NewerSegment),
-        };
-        await ExpectUnchangedAsync(read, path, segmentFailure, "current journal segment");
+        const string WithDefinitions = "version=4;rows=1:checkpoint,2:journal";
+        await ExpectUnchangedAsync(read, path, WithDefinitions, "current journal segment");
         await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
         {
             await database.CheckpointAsync(CancellationToken.None);
         }
 
         await RequireCurrentPayloadAsync(path, false);
-        await ExpectUnchangedAsync(read, path, checkpointFailure, "current checkpoint");
+        await ExpectUnchangedAsync(read, path, WithDefinitions, "current checkpoint");
         string plain;
         await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
         {
@@ -71,7 +44,7 @@ internal static class ReleasedCatalogGate
         }
 
         await RequireCurrentPayloadAsync(path, false);
-        await ExpectUnchangedAsync(read, path, checkpointFailure, "checkpoint after dropping definitions");
+        await ExpectUnchangedAsync(read, path, plain, "checkpoint after dropping definitions");
         await using var reopened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
         Require(await DescribeAsync(reopened.Current) == plain, "Current reader lost rows after dropping definitions.");
     }
@@ -88,7 +61,7 @@ internal static class ReleasedCatalogGate
         const int parentOrCommit = 2;
         const int journalCommit = 3;
         const int journalZone = 4;
-        Require(payload[0].GetString() == (journal ? "ReactiveDB/WAL3" : "ReactiveDB/Checkpoint4"), "Unexpected current payload tag.");
+        Require(payload[0].GetString() == (journal ? "ReactiveDB/WAL6" : "ReactiveDB/Checkpoint7"), "Unexpected current payload tag.");
         Require(Guid.TryParse(payload[parentOrCommit].GetString(), out _), "Invalid payload identity.");
         Require(!journal || Guid.TryParse(payload[journalCommit].GetString(), out _), "Invalid journal commit identity.");
         Require(payload[journal ? journalZone : journalCommit].GetString() == "2025b", "Unexpected persisted time zone version.");
@@ -98,15 +71,15 @@ internal static class ReleasedCatalogGate
     /// <param name="read">Released reader.</param>
     /// <param name="path">Checkpoint path.</param>
     /// <param name="expected">Exact failure report.</param>
-    /// <param name="description">File being refused.</param>
+    /// <param name="description">File being read.</param>
     /// <returns>Verification completion.</returns>
     private static async Task ExpectUnchangedAsync(Func<string, Task<string>> read, string path, string expected, string description)
     {
         var before = await FingerprintAsync(path);
         var report = await read(path);
-        Require(report == expected, $"Expected refusal for the {description} but the released package reported '{report}'.");
+        Require(report == expected, $"Unexpected state for the {description} but the released package reported '{report}'.");
         Require(await FingerprintAsync(path) == before, $"Reading the {description} changed the database files.");
-        await Console.Out.WriteLineAsync($"PASS: released package refuses a {description}: {report}");
+        await Console.Out.WriteLineAsync($"PASS: released package reads a {description}: {report}");
     }
 
     /// <summary>Formats the current version and released fixture rows.</summary>

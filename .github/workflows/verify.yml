@@ -286,11 +286,9 @@ jobs:
       - name: Check package API compatibility tool fixture
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: dotnet run --file scripts/TestCheckApi.cs -- --maximum-parallel-tests 1
-      # One comparison per package checks both framework contracts. Packages without a released baseline are listed by name.
-      - name: Compare the API of every shipping package with its latest published release
+      # One comparison per package checks both framework contracts.
+      - name: Compare the API of every shipping package with 0.1.0-alpha.1
         if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest' && matrix.framework == 'net11.0'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           dotnet pack ReactiveDB.slnx -c Release --no-build -warnaserror -o "$RUNNER_TEMP/api-candidates"
           dotnet run --file scripts/CheckApi.cs -- --released "$RUNNER_TEMP/api-candidates"
@@ -348,7 +346,7 @@ jobs:
       - name: Compile documented C# examples against the local package
         run: dotnet run --file scripts/VerifyDocumentedExamples.cs -- ${{ matrix.framework }}
       # Single-framework drills can replace the library's multi-target restore assets.
-      - name: Rehearse rollback with the pinned released Native AOT packages
+      - name: Rehearse rollback with the pinned 0.1.0-alpha.1 Native AOT package
         if: inputs.releaseVersion == ''
         run: dotnet run --file scripts/ReleasedStorageRollback.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
       # R07: every lane (Linux, macOS and Windows on x64 and Arm64) has its own barrier calls, so each hard-kills a writer.

@@ -5,6 +5,7 @@
 
 #:project ../src/ReactiveDB/ReactiveDB.csproj
 #:include ReleasedCatalogGate.cs
+#:include ReleasedReaderSource.cs
 #:include DirectoryCleanup.cs
 
 using System.Diagnostics;
@@ -12,7 +13,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using ReactiveDB;
 using ReactiveDB.Verification;
-using Release = (string Version, string PackageHash, string Checkpoint, string Segment, string CheckpointHash, string SegmentHash, int Reader);
+using Release = (string Version, string PackageHash, string CheckpointHash, string SegmentHash);
 
 const int UsageError = 2;
 
@@ -22,20 +23,10 @@ const string SegmentName = "00000000000000000003.wal";
 
 const string Rows = ";rows=1:checkpoint,2:journal";
 
-const string Refusal = "rejected=System.IO.InvalidDataException:Incomplete or corrupt ReactiveDB checkpoint or journal segment.";
-
+// Supply the NuGet.org SHA-256 before capture, then pin the two hashes printed by --capture.
 Release[] releases =
 [
-    ("0.0.1-alpha.1", "B80212BEFD46C24C47E4AE732BF8D4A1C384C1F9424445D49FE20460F564E711", "alpha1.dbrx", SegmentName,
-        "219B6528DF1832282411D9B7C2B6A0FD890E4CC16D9B8A60AB329B117C2CD7FD", "10C7B55CC9FC4E58FBDAFB2045A676AC4F71671627B070A5BB1ABC9219954188", ReleasedCatalogGate.DigestReader),
-    ("0.0.1-alpha.2", "029BBC41148613B716BCF05428BC8119A675719D8C33E7651689764A398FE36C", "alpha2.dbrx", "alpha2.wal",
-        "07A27141F8C002533A1C99D407192D267F59699122A6309255FFCC08C049C30F", "AEE04510192631709ABD51F21571E777675C15C3454799DEAAF8CD3019F41322", ReleasedCatalogGate.DigestReader),
-    ("0.0.1-alpha.3", "EE896AD2DD6899F56B82FD8410DA4977F5EE4557EA41B0D3D820ED617E5AB114", "alpha3.dbrx", "alpha3.wal",
-        "E59C4C9A4ADAA08C22B9659264EFA3046806D6AD5F67E38E067A0B21DDAF3ADB", "33F7881F19FDF4D194EE572B96C9345225ED8E068C82892101E17E2654425DAD", ReleasedCatalogGate.PagedReader),
-    ("0.0.1-alpha.4", "E9843455333D7D67C8B6273147076B5416962048908D694EA5E889D655AD941B", "alpha4.dbrx", "alpha4.wal",
-        "FA98C4FC712BEB71100A4458E3B58A77270F0A8B1489DBD3EF72424B1B4AB7CE", "2EC441E97F53A8AE3CCE65FE16C80E5426387ECB8D4B5E23D9BE063EF5EAFB72", ReleasedCatalogGate.VersionReader),
-    ("0.0.1-alpha.5", "8F870AEB7F707F3C5806756773F89CE710D34AE45221FEF09B8578D6B3948448", "alpha5.dbrx", "alpha5.wal",
-        "F9190C2980E9ABE72EAA05716E502C562DD5A530AC18B90216FD02BFA8E33BEF", "4895406B6AB6F170E2E167E51481A1A1DD605D324FF2E9F4F3EA65964B8A23F1", ReleasedCatalogGate.VersionReader),
+    ("0.1.0-alpha.1", string.Empty, string.Empty, string.Empty),
 ];
 
 Release? selected = null;
@@ -85,6 +76,11 @@ try
 
     return 0;
 }
+catch (InvalidOperationException error)
+{
+    await Console.Error.WriteLineAsync(error.Message);
+    return 1;
+}
 finally
 {
     await ReactiveDB.Verification.DirectoryCleanup.DeleteAsync(root);
@@ -92,8 +88,9 @@ finally
 
 static async Task VerifyAsync(string root, string cache, string framework, string fixtures, Release release)
 {
-    var checkpoint = await PinnedAsync(Path.Combine(fixtures, release.Checkpoint), release.CheckpointHash);
-    var segment = await PinnedAsync(Path.Combine(fixtures, release.Segment), release.SegmentHash);
+    Require(release.CheckpointHash.Length != 0 && release.SegmentHash.Length != 0, $"Missing fixture SHA-256 pins for ReactiveDB {release.Version}.");
+    var checkpoint = await PinnedAsync(Path.Combine(fixtures, $"{release.Version}.dbrx"), release.CheckpointHash);
+    var segment = await PinnedAsync(Path.Combine(fixtures, $"{release.Version}.wal"), release.SegmentHash);
     var released = await PublishReleasedAsync(root, cache, framework, release);
     const string expected = $"version=3{Rows}";
     var rollback = await CopyPairAsync(root, "rollback", checkpoint, segment);
@@ -121,13 +118,7 @@ static async Task VerifyAsync(string root, string cache, string framework, strin
         var migrated = await File.ReadAllBytesAsync(path);
         Require(migrated.AsSpan().StartsWith(System.Text.Encoding.ASCII.GetBytes(layout)), $"Migration did not publish {layout}.");
         await RequireMigratedAsync(path, migrated);
-        var refusal = release.Reader switch
-        {
-            ReleasedCatalogGate.VersionReader => ReleasedCatalogGate.NewerCheckpoint,
-            ReleasedCatalogGate.PagedReader when paged => ReleasedCatalogGate.Malformed,
-            _ => Refusal,
-        };
-        await ExpectAsync(released, path, refusal, $"released-package boundary for {layout}");
+        await ExpectAsync(released, path, expected, $"released package reads {layout}");
         await RequireMigratedAsync(path, migrated);
         await using (var reopened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
         {
@@ -138,7 +129,7 @@ static async Task VerifyAsync(string root, string cache, string framework, strin
     }
 
     var gate = await CopyPairAsync(root, "catalog-gate", checkpoint, segment);
-    await ReleasedCatalogGate.VerifyAsync(gate, async target => (await RunAsync(released, target)).Trim(), release.Reader);
+    await ReleasedCatalogGate.VerifyAsync(gate, async target => (await RunAsync(released, target)).Trim());
     await ExpectAsync(released, rollback, expected, "released package reopens the preserved rollback copy");
     await RequireUnchangedAsync(rollback, checkpoint, segment);
     await Console.Out.WriteLineAsync($"PASS: ReactiveDB {release.Version} on {framework} recovered the released rows and version and enforced the migration and catalog compatibility boundaries.");
@@ -151,17 +142,26 @@ static async Task CaptureAsync(string root, string cache, string framework, Rele
     var path = Path.Combine(root, CheckpointName);
     var report = (await RunAsync(reader, path, "--write")).Trim();
     Require(report == $"version=3{Rows}", $"Unexpected capture report: {report}");
-    var checkpoint = await File.ReadAllBytesAsync(path);
-    var segment = await File.ReadAllBytesAsync(Path.Combine($"{path}.wal", SegmentName));
+    var catalog = Path.Combine(root, "catalog.dbrx");
+    var catalogReport = (await RunAsync(reader, catalog, "--catalog")).Trim();
+    Require(catalogReport == "version=12;rows=1:checkpoint,10:journal", $"Unexpected catalog report: {catalogReport}");
     _ = Directory.CreateDirectory(destination);
-    foreach (var (name, bytes) in new[] { (release.Checkpoint, checkpoint), (release.Segment, segment) })
+    foreach (var (name, source) in new[]
     {
+        ($"{release.Version}.dbrx", path),
+        ($"{release.Version}.wal", Path.Combine($"{path}.wal", SegmentName)),
+        ($"{release.Version}-catalog.dbrx", catalog),
+        ($"{release.Version}-catalog.wal", Path.Combine($"{catalog}.wal", "00000000000000000012.wal")),
+    })
+    {
+        var bytes = await File.ReadAllBytesAsync(source);
         await using var target = File.Open(Path.Combine(destination, name), FileMode.CreateNew);
         await target.WriteAsync(bytes);
         await Console.Out.WriteLineAsync($"{name} {bytes.Length} {Convert.ToHexString(SHA256.HashData(bytes))}");
     }
 
     await Console.Out.WriteLineAsync(report);
+    await Console.Out.WriteLineAsync(catalogReport);
 }
 
 // Reads a fixture and requires its pinned SHA-256.
@@ -175,6 +175,7 @@ static async Task<byte[]> PinnedAsync(string path, string sha256)
 // Restores the exact released package from nuget.org into an isolated cache and publishes a Native AOT reader.
 static async Task<string> PublishReleasedAsync(string root, string cache, string framework, Release release)
 {
+    Require(release.PackageHash.Length != 0, $"Missing NuGet.org SHA-256 pin for ReactiveDB {release.Version}.");
     var consumer = Directory.CreateDirectory(Path.Combine(root, "consumer")).FullName;
     var output = Path.Combine(root, "native");
     var project = Path.Combine(consumer, "ReleasedReader.csproj");
@@ -221,42 +222,7 @@ static async Task WriteConsumerAsync(string consumer, string project, string con
           </packageSources>
         </configuration>
         """);
-    await WriteConsumerSourceAsync(consumer, release.Reader >= ReleasedCatalogGate.PagedReader);
-}
-
-static Task WriteConsumerSourceAsync(string consumer, bool paged)
-{
-    var checkpointMethod = paged ? "CheckpointPagedAsync" : "CheckpointAsync";
-    return File.WriteAllTextAsync(Path.Combine(consumer, "Program.cs"), $$"""
-        using ReactiveDB;
-
-        if (args is [var path, "--write"])
-        {
-            await using var writer = await DatabaseFile.OpenAsync(path, new DatabaseSchema(), CancellationToken.None);
-            await writer.ExecuteSqlAsync("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)", CancellationToken.None);
-            await writer.ExecuteSqlAsync("INSERT INTO items VALUES (1, 'checkpoint')", CancellationToken.None);
-            await writer.{{checkpointMethod}}(CancellationToken.None);
-            await writer.ExecuteSqlAsync("INSERT INTO items VALUES (2, 'journal')", CancellationToken.None);
-        }
-
-        try
-        {
-            await using var database = await DatabaseFile.OpenAsync(args[0], new DatabaseSchema(), CancellationToken.None);
-            var rows = new List<string>();
-            await foreach (var row in database.Current.QuerySql("SELECT id, name FROM items ORDER BY id", CancellationToken.None))
-            {
-                rows.Add($"{row["id"]}:{row["name"]}");
-            }
-
-            Console.WriteLine($"version={database.Current.Version};rows={string.Join(',', rows)}");
-            return 0;
-        }
-        catch (InvalidDataException error)
-        {
-            Console.WriteLine($"rejected={error.GetType().FullName}:{error.Message}");
-            return 0;
-        }
-        """);
+    await ReleasedReaderSource.WriteAsync(consumer);
 }
 
 // Runs a separate process and requires a zero exit code.

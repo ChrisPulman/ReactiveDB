@@ -17,40 +17,44 @@ does not discover a changed overload if the member name stays the same.
 
 ## NuGet baseline and results
 
-On 2026-12-28 the NuGet version was `0.0.1-alpha.5`. Each pass below is a
-forward comparison of the released package to a local Release pack on SDK
-11.0.100. ApiCompat 11.0.101 checked both assets in one invocation per ID.
-No baseline means the exact NuGet package URL returned HTTP 404. These four
-libraries have no alpha.5 contract to compare. No substitute baseline was used.
+All 15 packages use the NuGet.org `0.1.0-alpha.1` release from
+`e2ba77553d26f0ef0dbebae0baf7ff8e910a38ef`. The [package comparison](api-compatibility.md#compare-every-shipping-package)
+checks both framework assets with ApiCompat 11.0.101. The candidate is a
+Release pack from `bbb03345250a074b91cabb296381a12191a7e794`.
 
-| Assembly | Types | Public members | Added members | net10.0 | net11.0 |
-| --- | ---: | ---: | ---: | --- | --- |
-| ReactiveDB | 180 | 1223 | 548 | Pass | Pass |
-| ReactiveDB.Avro | 8 | 93 | 91 | Pass | Pass |
-| ReactiveDB.Browser | 6 | 21 | 21 | No baseline | No baseline |
-| ReactiveDB.DeltaLake | 4 | 37 | 33 | Pass | Pass |
-| ReactiveDB.Excel | 6 | 103 | 99 | Pass | Pass |
-| ReactiveDB.Http | 3 | 20 | 20 | No baseline | No baseline |
-| ReactiveDB.Iceberg | 5 | 46 | 20 | Pass | Pass |
-| ReactiveDB.MySql | 1 | 12 | 8 | Pass | Pass |
-| ReactiveDB.Orc | 19 | 218 | 182 | Pass | Pass |
-| ReactiveDB.Paged | 2 | 16 | 16 | No baseline | No baseline |
-| ReactiveDB.PostgreSql | 1 | 12 | 8 | Pass | Pass |
-| ReactiveDB.Relational | 9 | 87 | 78 | Pass | Pass |
-| ReactiveDB.Sqlite | 2 | 24 | 14 | Pass | Pass |
-| ReactiveDB.SqlServer | 1 | 12 | 8 | Pass | Pass |
-| ReactiveDB.Sync | 3 | 34 | 34 | No baseline | No baseline |
+The core archive returned HTTP 404 through 14:07 UTC on 2026-12-30.
+The full comparison stopped at that download. Each of the other 14 packages
+was checked individually using the two-file command.
 
-Counts are per framework. The separate declaration audit counted **1,958
-public members** including overloads, with 778 in alpha.5 and 1,180 additions.
-For packages without a baseline all members count as additions. This count
-includes generated record methods but excludes protected members, accessor
-methods, nested types counted separately, backing fields and clone helpers.
-The inventory below also includes protected codec hooks. Comparing matching
-public declarations by reflection on both targets found no change in parameter
-names, defaults, enum constants, generic constraints or nullable read/write
-states, including array elements and generic arguments. Every named type had an XML entry. This does not prove
-runtime null checks, callback safety or completeness of exception documentation.
+Each row covers both `net10.0` and `net11.0`. The forward comparison
+checks for breaking changes. Reversing the two package arguments identifies
+additions, which are permitted.
+
+| Package | Forward comparison | Additions on each target |
+| --- | --- | --- |
+| ReactiveDB | Pending NuGet indexing | Pending |
+| ReactiveDB.Avro | Pass | None |
+| ReactiveDB.Browser | Pass | See below |
+| ReactiveDB.DeltaLake | Pass | None |
+| ReactiveDB.Excel | Pass | None |
+| ReactiveDB.Http | Pass | None |
+| ReactiveDB.Iceberg | Pass | None |
+| ReactiveDB.MySql | Pass | None |
+| ReactiveDB.Orc | Pass | None |
+| ReactiveDB.Paged | Pass | `PagedDatabase.OpenAsync(string, int, long, MemoryBudget, CancellationToken)` |
+| ReactiveDB.PostgreSql | Pass | None |
+| ReactiveDB.Relational | Pass | None |
+| ReactiveDB.Sqlite | Pass | None |
+| ReactiveDB.SqlServer | Pass | None |
+| ReactiveDB.Sync | Pass | None |
+
+Browser adds `BrowserCheckpoint(byte[]? image, string revision)` with
+`Image` and `Revision`, and `BrowserCheckpointConflictException` with
+parameterless, message and message-plus-inner-exception constructors.
+`BrowserDatabase.ReloadAsync(CancellationToken)` reloads a snapshot.
+`IndexedDbCheckpointStore` now implements the new `IVersionedBrowserCheckpointStore`
+interface. Both expose `ReadVersionedAsync(string, CancellationToken)` and
+`WriteVersionedAsync(string, ReadOnlyMemory<byte>, string, CancellationToken)`.
 
 ## Host acceptance
 
@@ -180,7 +184,6 @@ and request count, including removal.
 
 ## Additional core contracts
 
-Of the 179 types, 106 existed in alpha.5. The remaining 73 are additions.
 A released type can also have new overloads. The following decisions apply to
 every member family in the inventory alongside the conventions above. Synchronous
 values and options have no independent cancellation or disposal. Treat a default
@@ -245,9 +248,7 @@ operation validates it. A non-nullable annotation alone provides no runtime guar
 
 ## Optional library contracts
 
-Alpha.5 exported 17 types across the ten released optional packages. The 53
-additional optional types include all fourteen exports of Browser, Http, Paged
-and Sync. The public facades isolate optional dependencies. Descriptors are
+All fourteen optional packages have released contracts. The public facades isolate optional dependencies. Descriptors are
 public where callers construct schemas, plan work or inspect results. Keep
 parsers, wire encoders, caches and provider plumbing internal.
 

@@ -2,14 +2,14 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Security.Cryptography;
+using System.Text;
+
 namespace ReactiveDB.Tests;
 
-/// <summary>Checks zone metadata upgrades of released recovery payloads.</summary>
+/// <summary>Checks zone metadata upgrades of pre-zone recovery payloads.</summary>
 public sealed class ZoneMetadataLegacyTests
 {
-    /// <summary>Checkpoint fixture written by a released package.</summary>
-    private const string Checkpoint = "alpha1.dbrx";
-
     /// <summary>Legacy journal fixture at version three.</summary>
     private const string LegacySegment = "00000000000000000003.wal";
 
@@ -35,22 +35,20 @@ public sealed class ZoneMetadataLegacyTests
     private const int RowCount = 3;
 
     /// <summary>Replays the old files, writes new metadata, checkpoints, and reopens all data.</summary>
+    /// <param name="catalog">Include the schema and macro supported by Checkpoint3 and WAL2.</param>
+    /// <param name="paged">Wrap the checkpoint in pages.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    public async Task LegacyCheckpointAndJournalUpgrade()
+    [MatrixDataSource]
+    public async Task LegacyCheckpointAndJournalUpgrade([Matrix(false, true)] bool catalog, [Matrix(false, true)] bool paged)
     {
         var directory = Directory.CreateTempSubdirectory();
         var path = Path.Combine(directory.FullName, "upgrade.dbrx");
         var token = CancellationToken.None;
         try
         {
-            File.Copy(LegacyFixtureTests.Fixture(Checkpoint), path);
             var journal = Directory.CreateDirectory($"{path}.wal");
-            var legacyPath = Path.Combine(journal.FullName, LegacySegment);
-            File.Copy(LegacyFixtureTests.Fixture(LegacySegment), legacyPath);
-            await Assert.That(await CatalogFormatGateTests.TagAsync(path)).IsEqualTo("ReactiveDB/Checkpoint2");
-            await Assert.That(await CatalogFormatGateTests.TagAsync(legacyPath)).IsEqualTo("ReactiveDB/WAL1");
-
+            var commitId = await WriteLegacyAsync(path, journal.FullName, catalog, paged, token);
             Guid parent;
             Guid committed;
             await using (var database = await DatabaseFile.OpenAsync(path, new(), token))
@@ -60,6 +58,14 @@ public sealed class ZoneMetadataLegacyTests
                 await Assert.That(initial[0][NameColumn]).IsEqualTo("checkpoint");
                 await Assert.That(initial[1][NameColumn]).IsEqualTo("journal");
                 parent = database.Current.CommitId;
+                await Assert.That(parent).IsEqualTo(commitId);
+                if (catalog)
+                {
+                    var row = await database.Current.QuerySql("SELECT twice(1) AS n", token).SingleAsync();
+                    await Assert.That(row["n"]).IsEqualTo(ThirdIndex);
+                    await Assert.That(async () => await database.ExecuteSqlAsync("CREATE SCHEMA s", token)).Throws<InvalidOperationException>().WithMessage("Schema 's' already exists.");
+                }
+
                 _ = await database.ExecuteSqlAsync("INSERT INTO items VALUES (3,'after')", token);
                 committed = database.Current.CommitId;
                 using var segment = await JournalFiles.ReadAsync(Path.Combine(journal.FullName, NewSegment), token);
@@ -93,6 +99,39 @@ public sealed class ZoneMetadataLegacyTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    /// <summary>Builds a pre-zone checkpoint and a contiguous journal independently of the current writer.</summary>
+    /// <param name="path">Checkpoint path.</param>
+    /// <param name="journal">Journal directory.</param>
+    /// <param name="catalog">Include the schema and macro.</param>
+    /// <param name="paged">Use page framing.</param>
+    /// <param name="token">Cancellation token.</param>
+    /// <returns>Commit identity after replay.</returns>
+    private static async Task<Guid> WriteLegacyAsync(string path, string journal, bool catalog, bool paged, CancellationToken token)
+    {
+        const string parentId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        const string commitId = "11111111-2222-3333-4444-555555555555";
+        var schema = catalog ? """,["\u0000schema","s","s"]""" : string.Empty;
+        var macro = catalog ? """,["\u0000macro","twice","CREATE MACRO twice(x) AS x * 2"]""" : string.Empty;
+        var checkpointTag = catalog ? "ReactiveDB/Checkpoint3" : "ReactiveDB/Checkpoint2";
+        var segmentTag = catalog ? "ReactiveDB/WAL2" : "ReactiveDB/WAL1";
+        var payload = Encoding.UTF8.GetBytes(
+            $"""["{checkpointTag}",2,"{parentId}"{schema},["items","id INTEGER PRIMARY KEY, name TEXT",1,[["1","checkpoint"]]]]""");
+        if (paged)
+        {
+            await CheckpointPages.WriteAsync(path, payload, token);
+        }
+        else
+        {
+            await File.WriteAllBytesAsync(path, [.. SHA256.HashData(payload), .. payload], token);
+        }
+
+        var legacyPath = Path.Combine(journal, LegacySegment);
+        var wal = Encoding.UTF8.GetBytes(
+            $"""["{segmentTag}",3,"{parentId}","{commitId}"{macro},["items",null,2,[["2","journal"]],[]]]""");
+        await File.WriteAllBytesAsync(legacyPath, [.. SHA256.HashData(wal), .. wal], token);
+        return Guid.Parse(commitId);
     }
 
     /// <summary>Checks the checkpoint, legacy journal and new journal values.</summary>

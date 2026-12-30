@@ -115,7 +115,7 @@ public sealed class TestCheckApi
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static string GetScript([CallerFilePath] string source = "") => Path.Combine(Path.GetDirectoryName(source)!, "CheckApi.cs");
 
-    /// <summary>Compares every shipping package that has a baseline, names the others and rejects a missing or changed package.</summary>
+    /// <summary>Compares every shipping package and rejects a missing or changed package.</summary>
     /// <param name="directory">The working directory.</param>
     /// <param name="script">The checker source.</param>
     /// <param name="earlier">The package with the smaller contract.</param>
@@ -124,8 +124,7 @@ public sealed class TestCheckApi
     private static async Task CheckDirectoriesAsync(string directory, string script, string earlier, string later)
     {
         const int InvalidInputExitCode = 2;
-        const int ComparedCount = 2;
-        const string Compared = "ReactiveDB";
+        const int ComparedCount = 15;
         const string Optional = "ReactiveDB.Sync";
         const string Absent = "ReactiveDB.Http";
         var baselines = Directory.CreateDirectory(Path.Combine(directory, "baselines")).FullName;
@@ -133,20 +132,21 @@ public sealed class TestCheckApi
         foreach (var id in ReleasePackages.Ids)
         {
             await RenameAsync(later, candidates, id);
+            if (id != Absent)
+            {
+                await RenameAsync(earlier, baselines, id);
+            }
         }
 
         string[] arguments = ["run", FileOption, script, "--", "--directories", baselines, candidates];
         var (exitCode, output) = await CaptureAsync(directory, arguments);
         await Assert.That(exitCode).IsEqualTo(InvalidInputExitCode);
-        await Assert.That(output).Contains("No shipping package has a baseline.");
+        await Assert.That(output).Contains($"Baseline package {Absent} is missing.");
 
-        await RenameAsync(earlier, baselines, Compared);
-        await RenameAsync(earlier, baselines, Optional);
+        await RenameAsync(earlier, baselines, Absent);
         (exitCode, output) = await CaptureAsync(directory, arguments);
         await Assert.That(exitCode).IsEqualTo(0);
-        await Assert.That(output).Contains($"NO BASELINE: {Absent} ");
-        await Assert.That(output).DoesNotContain($"NO BASELINE: {Optional} ");
-        await Assert.That(output).Contains($"{ComparedCount} packages compared, 0 incompatible, {ReleasePackages.Ids.Length - ComparedCount} without a baseline.");
+        await Assert.That(output).Contains($"{ComparedCount} packages compared, 0 incompatible.");
 
         // The optional package loses a member, and the core package stays compatible.
         File.Delete(Path.Combine(baselines, $"{Optional}.1.0.0.nupkg"));
