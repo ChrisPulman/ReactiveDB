@@ -1,6 +1,6 @@
 # IoT and enterprise deployment requirements
 
-These are acceptance criteria for R25. Each result must identify the exact commit, package hash, runtime, operating system, architecture, hardware, dataset, client count, durability configuration and measurement interval. The original audit at `bed4da13` is historical. PR #809 implements S1–S13, T1–T5, V1–V8 and X1–X14; the coordinator reports 26,717 library tests passing with exact 100% line and branch coverage on both targets, all examples compiling and all 22 performance cases passing after recheck. Those engine results do not establish deployment-specific capacity or latency. The 12 CI lanes are running; F1 and R25 remain pending.
+These are acceptance criteria for R25. Each result must identify the exact commit, package hash, runtime, operating system, architecture, hardware, dataset, client count, durability configuration and measurement interval. The original audit at `bed4da13` is historical. PR #809 implements S1–S13, T1–T5, V1–V8 and X1–X14; the coordinator reports 26,717 library tests passing with exact 100% line and branch coverage on both targets, all examples compiling and all 22 performance cases passing after recheck. Those engine results do not establish deployment-specific capacity or latency. All 12 CI lanes passed for `6da1fa54` in [run 52507338115](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52507338115). F1 and R25 remain pending for the integrated revision.
 
 ## Telemetry ingestion and concurrent clients
 

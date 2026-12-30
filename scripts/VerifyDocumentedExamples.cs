@@ -155,6 +155,14 @@ try
         throw new InvalidDataException("No C# examples found in README.md or docs/*.md.");
     }
 
+    // Compile as external consumers even when the temporary directory is inside the checkout.
+    foreach (var import in new[] { "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props" })
+    {
+        await File.WriteAllTextAsync(Path.Combine(root.FullName, import), "<Project />");
+    }
+
+    await File.WriteAllTextAsync(Path.Combine(root.FullName, ".editorconfig"), "root = true\n");
+
     for (var index = 0; index < projects.Count; index++)
     {
         var isLibrary = libraries.Contains(projects[index]);

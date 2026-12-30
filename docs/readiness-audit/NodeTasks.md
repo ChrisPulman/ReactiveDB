@@ -29,7 +29,7 @@ To issue a task, send the node: "Read `docs/readiness-audit/NodeTasks.md`. Follo
 
 [PR #809](https://github.com/ChrisPulman/ReactiveDB/pull/809) implements S1–S13, T1–T5, V1–V8 and X1–X14. [Engine qualification](EngineQualification.md) records 26,717 passing library tests per target, exact coverage, compiled examples and 22 passing performance cases. [R1](EngineQualification.md#r1-evidence-check) mapped 266 criteria. The three defects that R1 reproduced now have regression tests.
 
-Pull requests #813, #814 and #815 add reactive links, paged and browser storage, roles, encrypted files, pooling, spilling and parallel aggregation. The [preliminary review of 28 December 2026](F1-preliminary-review.md) checked R01–R24 on that state. It corrected defects and lists [16 remaining tasks in order of importance](F1-preliminary-review.md#remaining-tasks). Those tasks prevent sign-off.
+Pull requests #813, #814 and #815 add reactive links, paged and browser storage, roles, encrypted files, pooling, spilling and parallel aggregation. The [preliminary review of 28 December 2026](F1-preliminary-review.md) checked R01–R24 on that state. It corrected defects and records the outcomes of the [16 review tasks](F1-preliminary-review.md#review-tasks-and-outcomes). Integrated release qualification remains open.
 
 **F1 [#342](https://github.com/ChrisPulman/ReactiveDB/issues/342)** remains open. On one merged revision complete the following checks.
 

@@ -125,13 +125,15 @@ public static class SharedMemory
 | A statement starts | It leases `StatementBytes`, or `query_memory_bytes` when that is lower. It does this at its first step, before it does any work, and returns the lease when it ends, fails, is cancelled or its cursor is closed. |
 | A statement needs more than its lease | It spills to disk, or fails with the same `InvalidOperationException` as with `query_memory_bytes`. It never asks the budget for more. |
 | No lease is free | The page caches first give pages back. Then the statement waits. Requests are served in order, and a small request does not overtake a large one. The cancellation token of the query stops the wait. |
-| A caller reads an open result and starts another statement | Both share the lease of the open result, so the caller does not wait for itself. |
+| A caller reads an open result and starts another statement | Both share the lease of the open result, including an update submitted through [SqlWriteQueue](sql-write-queue.md) while reading a logged query. |
 | A page is read | It enters the cache when memory is free and no statement waits. Otherwise it replaces the oldest page of its cache. If its cache is empty, the reader receives the page and the cache does not keep it. |
 | Several caches fill the budget | A cache that loads a page takes one from the largest cache, until both have about the same size. `cacheBytes` remains the upper limit of each cache. |
 
 Every statement needs a lease, also a small one. `TotalBytes` divided by `StatementBytes` is therefore the number of statements that can run at the same time. A lease must be large enough for the operators of a query, see [Buffer limits](BufferLimits.md). Read results to the end or dispose their cursors, because an open result keeps its lease.
 
 The engine recognizes an open result of the same caller when the caller reads the rows directly. If your own `async` method or iterator hides the cursor, the caller can wait for a lease that its own open results hold. Close the outer result first, or pass a cancellation token with a deadline.
+
+An independent operation needs its own lease. This includes writes submitted with execution context flow suppressed and requests sent over a database link, even if the server runs in the same process. When a reader holds the last lease, release it before waiting for an independent operation or for a queue that is draining one.
 
 Three more rules follow from this:
 

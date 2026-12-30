@@ -57,35 +57,49 @@ internal sealed record UiInstallation(string Older, string Installer)
     private static string Shortcut { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "ReactiveDB.lnk");
 
     /// <summary>Runs Windows Installer without a window and requires its result.</summary>
+    /// <param name="phase">The change being checked.</param>
     /// <param name="action">The action, such as <c>/i</c>.</param>
     /// <param name="installer">The installer.</param>
     /// <param name="expected">The expected exit code. Zero also means that Windows does not have to restart.</param>
     /// <returns>A task that completes after the change.</returns>
     /// <exception cref="InvalidOperationException">The result is different.</exception>
-    internal static async Task RunAsync(string action, string installer, int expected = 0)
+    internal static async Task RunAsync(string phase, string action, string installer, int expected = 0)
     {
         const int shown = 200;
         var log = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
         try
         {
-            using var process = Process.Start("msiexec.exe", [action, installer, "/qn", "/norestart", "/l*v", log]);
-            var status = (await process.WaitForExitStatusAsync()).ExitCode;
-            var text = await File.ReadAllLinesAsync(log);
-            if (status != expected)
+            await PhaseAsync(phase, async token =>
             {
-                foreach (var line in text.AsSpan(Math.Max(0, text.Length - shown)).ToArray())
+                using var process = Process.Start("msiexec.exe", [action, installer, "/qn", "/norestart", "/l*v", log]);
+                int status;
+                try
                 {
-                    await Console.Out.WriteLineAsync(line);
+                    status = (await process.WaitForExitStatusAsync(token)).ExitCode;
+                    token.ThrowIfCancellationRequested();
+                }
+                finally
+                {
+                    await StopAsync(process);
                 }
 
-                throw new InvalidOperationException($"msiexec {action} {Path.GetFileName(installer)} ended with {status} instead of {expected}.");
-            }
+                var text = await File.ReadAllLinesAsync(log, token);
+                if (status != expected)
+                {
+                    foreach (var line in text.AsSpan(Math.Max(0, text.Length - shown)).ToArray())
+                    {
+                        await Console.Out.WriteLineAsync(line.AsMemory(), token);
+                    }
 
-            // The installer ignores errors of the application, so that a removal always succeeds. The check must not ignore them.
-            if (Array.Find(text, static line => line.Contains("returned actual error code", StringComparison.Ordinal)) is { } problem)
-            {
-                throw new InvalidOperationException($"The application failed during the installation: {problem}");
-            }
+                    throw new InvalidOperationException($"msiexec {action} {Path.GetFileName(installer)} ended with {status} instead of {expected}.");
+                }
+
+                // The installer ignores errors of the application, so that a removal always succeeds. The check must not ignore them.
+                if (Array.Find(text, static line => line.Contains("returned actual error code", StringComparison.Ordinal)) is { } problem)
+                {
+                    throw new InvalidOperationException($"The application failed during the installation: {problem}");
+                }
+            });
         }
         finally
         {
@@ -93,58 +107,94 @@ internal sealed record UiInstallation(string Older, string Installer)
         }
     }
 
-    /// <summary>Starts the installed application and waits until it has a window and has registered itself.</summary>
-    /// <returns>The running application.</returns>
-    /// <exception cref="InvalidOperationException">The application ended or did not register itself.</exception>
-    internal static async Task<Process> StartAsync()
+    /// <summary>Starts the application and checks that it closes normally during an upgrade or on request.</summary>
+    /// <param name="upgrade">The installer to run while the application is open, if any.</param>
+    /// <returns>A task that completes after the application exits.</returns>
+    internal static async Task CheckApplicationAsync(string? upgrade = null)
     {
         var path = Path.Combine(Folder, Program);
-        var process = Process.Start(new ProcessStartInfo(path) { UseShellExecute = false }) ?? throw new InvalidOperationException($"Cannot start '{path}'.");
-        var start = Stopwatch.GetTimestamp();
-        using var timer = new PeriodicTimer(Step);
-        while (process.MainWindowHandle == 0 || Read(Command, string.Empty) != $"\"{path}\" \"%1\"")
+        using var process = new Process { StartInfo = new(path) { UseShellExecute = false } };
+        var started = false;
+        try
         {
-            if (process.HasExited || Stopwatch.GetElapsedTime(start) > Limit)
+            await PhaseAsync("Start the application and wait for its window and registration", async token =>
             {
-                throw new InvalidOperationException($"The installed application did not open its window and register itself. It has {(process.HasExited ? "ended" : "not ended")}.");
+                started = process.Start();
+                Require(started, $"Cannot start '{path}'.");
+                using var timer = new PeriodicTimer(Step);
+                while (process.MainWindowHandle == 0 || Read(Command, string.Empty) != $"\"{path}\" \"%1\"")
+                {
+                    Require(!process.HasExited, "The application exited before opening its window and registering itself.");
+                    _ = await timer.WaitForNextTickAsync(token);
+                    process.Refresh();
+                }
+            });
+
+            if (upgrade is not null)
+            {
+                await RunAsync("Upgrade the running application", "/i", upgrade);
             }
 
-            _ = await timer.WaitForNextTickAsync();
-            process.Refresh();
-        }
+            var phase = upgrade is null ? "Close the application" : "Wait for the upgraded application to exit";
+            await PhaseAsync(phase, async token =>
+            {
+                if (upgrade is null)
+                {
+                    Require(process.CloseMainWindow(), "The window of the application cannot be closed.");
+                }
 
-        return process;
+                var status = await process.WaitForExitStatusAsync(token);
+                token.ThrowIfCancellationRequested();
+                Require(status is { ExitCode: 0, Signal: null, Canceled: false }, $"The application was not closed in the normal way. It ended with {status}.");
+            });
+        }
+        finally
+        {
+            // An unsuccessful upgrade can leave the application running.
+            if (started)
+            {
+                await StopAsync(process);
+            }
+        }
     }
 
-    /// <summary>Requires that the application has ended in the normal way.</summary>
-    /// <param name="process">The application.</param>
-    /// <returns>A task that completes after the end.</returns>
-    /// <exception cref="InvalidOperationException">Windows had to end the application.</exception>
-    internal static async Task RequireEndedAsync(Process process)
+    /// <summary>Records the start of a check and gives it a fresh deadline.</summary>
+    /// <param name="phase">The operation about to run.</param>
+    /// <param name="check">The work to complete before the deadline.</param>
+    /// <returns>A task that completes with the check.</returns>
+    /// <exception cref="TimeoutException">The phase exceeded its deadline.</exception>
+    internal static async Task PhaseAsync(string phase, Func<CancellationToken, Task> check)
     {
-        var status = (await process.WaitForExitStatusAsync().WaitAsync(Limit)).ExitCode;
-        if (status != 0)
+        await Console.Out.WriteLineAsync($"[{TimeProvider.System.GetUtcNow():O}] {phase}.");
+        using var deadline = new CancellationTokenSource(Limit);
+        try
         {
-            throw new InvalidOperationException($"The application was not closed in the normal way. It ended with {status}.");
+            await check(deadline.Token);
+            deadline.Token.ThrowIfCancellationRequested();
+        }
+        catch (OperationCanceledException error) when (deadline.IsCancellationRequested)
+        {
+            throw new TimeoutException($"{phase} timed out after {Limit}.", error);
         }
     }
 
     /// <summary>Leaves what an update of the application itself leaves: changed files, new files, an inventory and an unfinished transaction.</summary>
+    /// <param name="token">The phase deadline.</param>
     /// <returns>A task that completes after all files are written.</returns>
-    internal static async Task SimulateUpdateAsync()
+    internal static async Task SimulateUpdateAsync(CancellationToken token)
     {
         // Each line has the digest before and after a change. A file of the inventory has no change, and a new file has no digest before.
         var before = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var path in Directory.GetFiles(Folder, "*", SearchOption.AllDirectories))
         {
-            before.Add(Path.GetRelativePath(Folder, path), await HashAsync(path));
+            before.Add(Path.GetRelativePath(Folder, path), await HashAsync(path, token));
         }
 
         foreach (var (name, content) in ((string, byte[])[])[("e_sqlite3.dll", "updated"u8.ToArray()), ("added.dll", "added"u8.ToArray()), (Path.Combine("data", "added.txt"), "nested"u8.ToArray())])
         {
             var path = Path.Combine(Folder, name);
             _ = Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            await File.WriteAllBytesAsync(path, content);
+            await File.WriteAllBytesAsync(path, content, token);
         }
 
         // Like the updater, it lists every file of the release with the separators of Windows, also the files that the package has too.
@@ -153,7 +203,7 @@ internal sealed record UiInstallation(string Older, string Installer)
         foreach (var path in Directory.GetFiles(Folder, "*", SearchOption.AllDirectories))
         {
             var name = Path.GetRelativePath(Folder, path);
-            var digest = await HashAsync(path);
+            var digest = await HashAsync(path, token);
             _ = inventory.AppendLine($"{digest}\t-\t{name}");
             if (name != Program)
             {
@@ -163,31 +213,32 @@ internal sealed record UiInstallation(string Older, string Installer)
 
         // The inventory changes before the program, which is always the last file.
         var list = Path.Combine(Folder, Inventory);
-        await File.WriteAllTextAsync(list, inventory.ToString());
-        _ = journal.AppendLine($"-\t{await HashAsync(list)}\t{Inventory}").AppendLine($"{before[Program]}\t{before[Program]}\t{Program}");
+        await File.WriteAllTextAsync(list, inventory.ToString(), token);
+        _ = journal.AppendLine($"-\t{await HashAsync(list, token)}\t{Inventory}").AppendLine($"{before[Program]}\t{before[Program]}\t{Program}");
         var transaction = $"{Folder}.reactivedb-update";
         _ = Directory.CreateDirectory(transaction);
-        await File.WriteAllTextAsync($"{transaction}.owner", Folder);
-        await File.WriteAllTextAsync(Path.Combine(transaction, "journal"), journal.ToString());
+        await File.WriteAllTextAsync($"{transaction}.owner", Folder, token);
+        await File.WriteAllTextAsync(Path.Combine(transaction, "journal"), journal.ToString(), token);
 
         // The updater keeps its downloads here.
         var key = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Path.Combine(Folder, Program).ToUpperInvariant())));
         var download = Directory.CreateDirectory(Path.Combine(Data, "Updates", key, "download")).FullName;
-        await File.WriteAllTextAsync(Path.Combine(download, Program), "download");
+        await File.WriteAllTextAsync(Path.Combine(download, Program), "download", token);
     }
 
     /// <summary>Requires exactly the files and the registration of a package.</summary>
     /// <param name="version">The version that Windows shows.</param>
     /// <param name="files">The files by their path below the folder.</param>
+    /// <param name="token">The phase deadline.</param>
     /// <returns>A task that completes after the check.</returns>
     /// <exception cref="InvalidOperationException">The installation is different.</exception>
-    internal static async Task RequireInstalledAsync(string version, Dictionary<string, byte[]> files)
+    internal static async Task RequireInstalledAsync(string version, Dictionary<string, byte[]> files, CancellationToken token)
     {
         var installed = Directory.GetFiles(Folder, "*", SearchOption.AllDirectories);
         foreach (var path in installed)
         {
             var name = Path.GetRelativePath(Folder, path).Replace('\\', '/');
-            Require(files.TryGetValue(name, out var content) && (await File.ReadAllBytesAsync(path)).AsSpan().SequenceEqual(content), $"'{name}' is not a file of the package.");
+            Require(files.TryGetValue(name, out var content) && (await File.ReadAllBytesAsync(path, token)).AsSpan().SequenceEqual(content), $"'{name}' is not a file of the package.");
         }
 
         Require(installed.Length == files.Count, $"{installed.Length} of {files.Count} files are installed.");
@@ -239,10 +290,27 @@ internal sealed record UiInstallation(string Older, string Installer)
         }
     }
 
+    /// <summary>Ends only the process started by the check and bounds the wait for termination.</summary>
+    /// <param name="process">The process to end.</param>
+    /// <returns>A task that completes after termination.</returns>
+    private static async Task StopAsync(Process process)
+    {
+        const int cleanupSeconds = 10;
+        if (process.HasExited)
+        {
+            return;
+        }
+
+        process.Kill();
+        using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(cleanupSeconds));
+        await process.WaitForExitAsync(cleanup.Token);
+    }
+
     /// <summary>Hashes a file like the updater.</summary>
     /// <param name="path">The file.</param>
+    /// <param name="token">The phase deadline.</param>
     /// <returns>The digest.</returns>
-    private static async Task<string> HashAsync(string path) => Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(path)));
+    private static async Task<string> HashAsync(string path, CancellationToken token) => Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(path, token)));
 
     /// <summary>Requires a value in the list of installed applications.</summary>
     /// <param name="name">The value.</param>

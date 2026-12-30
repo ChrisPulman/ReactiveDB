@@ -26,24 +26,24 @@ internal sealed class UiInstallationCheck(UiInstallation installation, string ve
     internal async Task UpgradeRunningAsync()
     {
         const int fatalError = 1603;
-        UiInstallation.RequireRemoved();
-
-        // A stable version would otherwise install a newer public release when it closes.
-        _ = Directory.CreateDirectory(Path.GetDirectoryName(UiInstallation.Settings)!);
-        await File.WriteAllTextAsync(UiInstallation.Settings, """{ "AutomaticUpdates": false }""");
-        await InstallOlderAsync();
-        using (var running = await UiInstallation.StartAsync())
+        await UiInstallation.PhaseAsync("Prepare a clean installation with automatic updates disabled", static async token =>
         {
-            await UiInstallation.RunAsync("/i", installation.Installer);
-            await UiInstallation.RequireEndedAsync(running);
-        }
+            UiInstallation.RequireRemoved();
+
+            // A stable version would otherwise install a newer public release when it closes.
+            _ = Directory.CreateDirectory(Path.GetDirectoryName(UiInstallation.Settings)!);
+            await File.WriteAllTextAsync(UiInstallation.Settings, """{ "AutomaticUpdates": false }""", token);
+        });
+
+        await InstallOlderAsync();
+        await UiInstallation.CheckApplicationAsync(installation.Installer);
 
         await ReportAsync("upgraded the running application");
-        await UiInstallation.RunAsync("/i", installation.Older, fatalError);
+        await UiInstallation.RunAsync("Reject downgrade to the older version", "/i", installation.Older, fatalError);
         await ReportAsync("refused an older version");
         await StartAndEndAsync();
-        await UiInstallation.SimulateUpdateAsync();
-        await UiInstallation.RunAsync("/x", installation.Installer);
+        await UiInstallation.PhaseAsync("Simulate an application update", UiInstallation.SimulateUpdateAsync);
+        await UiInstallation.RunAsync("Uninstall after a self-update", "/x", installation.Installer);
         UiInstallation.RequireRemoved();
         await Console.Out.WriteLineAsync("Removed everything after an update of the application itself.");
     }
@@ -53,14 +53,14 @@ internal sealed class UiInstallationCheck(UiInstallation installation, string ve
     internal async Task UpgradeUpdatedAsync()
     {
         await InstallOlderAsync();
-        await UiInstallation.SimulateUpdateAsync();
-        await UiInstallation.RunAsync("/i", installation.Installer);
+        await UiInstallation.PhaseAsync("Simulate an application update", UiInstallation.SimulateUpdateAsync);
+        await UiInstallation.RunAsync("Upgrade the self-updated application", "/i", installation.Installer);
         await ReportAsync("replaced an application that had updated itself");
         await StartAndEndAsync();
 
         var database = Path.Combine(UiInstallation.Folder, Database);
-        await File.WriteAllTextAsync(database, Database);
-        await UiInstallation.RunAsync("/x", installation.Installer);
+        await UiInstallation.PhaseAsync("Create a user database before removal", token => File.WriteAllTextAsync(database, Database, token));
+        await UiInstallation.RunAsync("Uninstall with a user database", "/x", installation.Installer);
         UiInstallation.RequireRemoved(Database);
         UiInstallation.Require(File.Exists(UiInstallation.Settings), "The settings of the user are gone.");
         File.Delete(database);
@@ -72,7 +72,7 @@ internal sealed class UiInstallationCheck(UiInstallation installation, string ve
     /// <returns>A task that completes after the check.</returns>
     private async Task InstallOlderAsync()
     {
-        await UiInstallation.RunAsync("/i", installation.Older);
+        await UiInstallation.RunAsync("Install the older version", "/i", installation.Older);
         UiInstallation.Require(File.Exists(Path.Combine(UiInstallation.Folder, UiInstaller.OlderFile)), "The older package is not installed.");
         await Console.Out.WriteLineAsync($"Installed {UiInstaller.OlderVersion}.");
     }
@@ -81,12 +81,7 @@ internal sealed class UiInstallationCheck(UiInstallation installation, string ve
     /// <returns>A task that completes after the end.</returns>
     private async Task StartAndEndAsync()
     {
-        using (var process = await UiInstallation.StartAsync())
-        {
-            UiInstallation.Require(process.CloseMainWindow(), "The window of the application cannot be closed.");
-            await UiInstallation.RequireEndedAsync(process);
-        }
-
+        await UiInstallation.CheckApplicationAsync();
         await ReportAsync("started and closed the application");
     }
 
@@ -95,7 +90,7 @@ internal sealed class UiInstallationCheck(UiInstallation installation, string ve
     /// <returns>A task that completes after the check.</returns>
     private async Task ReportAsync(string step)
     {
-        await UiInstallation.RequireInstalledAsync(version, _files);
+        await UiInstallation.PhaseAsync($"Verify files and registration after we {step}", token => UiInstallation.RequireInstalledAsync(version, _files, token));
         await Console.Out.WriteLineAsync($"{version}: {step}. All {_files.Count} files and the registration are right.");
     }
 }

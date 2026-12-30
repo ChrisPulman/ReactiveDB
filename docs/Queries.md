@@ -909,6 +909,8 @@ The result is 1, 2, 3 and 4. The edge from 3 back to 1 cannot restart the cycle 
 
 The two operands must have the same width. Columns match by position. Put the recursive reference in the final operand and place ordering and paging in the outer query.
 
+In a positional insertion, an explicit recursive heading supplies the names for every anchor and step position. Repeated expressions or expression aliases remain separate values, just as in a headed nonrecursive insertion source. For example, `WITH RECURSIVE t(x, y) AS (SELECT 1, 2 UNION ALL SELECT x + 1, x + 1 FROM t WHERE x < 3) INSERT INTO items SELECT x, y FROM t` inserts `(1, 2)`, `(2, 2)` and `(3, 3)`. The heading must contain unique names and match the source width. Standalone queries retain their existing duplicate projection name validation.
+
 When the seed or step contains a volatile operation, references share the generated rows within one execution under either materialization directive. An unkeyed scan buffers only the prefix produced so far. A later scan can replay that prefix and request more rows. Enumerating the query again starts a fresh execution.
 
 For [mutually recursive definitions](MutualRecursion.md), each step reads the previous generation of every relation it references. A step can read the accumulated rows of a keyed member with `recurring.name`. All members finish reading before any keyed changes become visible. The cycle stops when all members produce no new working rows. A `WITH RECURSIVE` definition can also depend on a helper declared later in the same clause.

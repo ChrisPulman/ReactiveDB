@@ -386,7 +386,7 @@ jobs:
   installers:
     needs: [version, sign]
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
     outputs:
       unsigned: ${{ steps.checksums.outputs.unsigned }}
     defaults:
@@ -411,6 +411,7 @@ jobs:
         run: dotnet build release-tools/scripts/BuildUiInstaller.cs -p:TreatWarningsAsErrors=true
       # The older packages exist only for the installation check. They are neither signed nor released.
       - name: Build the installers and the older packages for the upgrade check
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           for rid in win-x64 win-arm64; do
@@ -514,7 +515,7 @@ jobs:
           - os: windows-11-vs2026-arm
             rid: win-arm64
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 25
     # Each processor reports the installer that it has installed. An empty output does not replace the value of the other processor.
     outputs:
       win-x64: ${{ steps.checksum.outputs.win-x64 }}
@@ -559,6 +560,7 @@ jobs:
       - name: Verify the signatures and compare the installers with the signed archives
         run: dotnet run --file release-tools/scripts/VerifyUiInstallers.cs -- "$VERSION" unsigned-ui signed-ui unsigned-installers signed-installers
       - name: Install, upgrade, start and remove the application
+        timeout-minutes: 15
         run: >-
           dotnet run --file release-tools/scripts/InstallUi.cs -- "$RID" "$VERSION" "older-installers/ReactiveDB.UI-0.0.0-alpha.1-$RID.msi"
           "signed-installers/ReactiveDB.UI-$VERSION-$RID.msi" "signed-ui/ReactiveDB.UI-$VERSION-$RID.zip"

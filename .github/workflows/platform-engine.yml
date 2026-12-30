@@ -139,7 +139,7 @@ jobs:
   browser-engines:
     if: github.event_name != 'workflow_dispatch' || inputs.runner_profile == 'none'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -151,15 +151,18 @@ jobs:
             11.0.x
       - name: Build the browser tests
         run: dotnet build tests/ReactiveDB.Browser.EndToEndTests -c Release -warnaserror
+      - name: Install the WASM workload for the sample published by the tests
+        run: dotnet workload install wasm-tools-net10
       - name: Install the browsers of the pinned test library
         run: pwsh tests/ReactiveDB.Browser.EndToEndTests/bin/Release/net10.0/playwright.ps1 install --with-deps --no-shell chromium firefox webkit
       - name: Run storage and links in Chromium, Firefox and WebKit
-        run: dotnet run --no-build --project tests/ReactiveDB.Browser.EndToEndTests -c Release -- --output Detailed --report-trx --results-directory artifacts/browsers
+        run: dotnet run --no-build --project tests/ReactiveDB.Browser.EndToEndTests -c Release -f net10.0 -- --minimum-expected-tests 21 --output Detailed --report-trx --results-directory artifacts/browsers
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: platform-browsers
           path: artifacts/browsers
+          if-no-files-found: error
 
   # The container has less memory, including its file cache, than the column file has bytes.
   paged-memory-limit:
@@ -328,6 +331,9 @@ jobs:
             docker_arch: arm64
     runs-on: ${{ matrix.target.runner }}
     timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
     env:
       DISTRO: ${{ matrix.distro }}
       REACTIVEDB_EXPECT_OS: linux
@@ -346,7 +352,7 @@ jobs:
           rid="linux-$REACTIVEDB_EXPECT_ARCH"
           if [ "$DISTRO" = alpine ]; then rid="linux-musl-$REACTIVEDB_EXPECT_ARCH"; fi
           dotnet publish samples/PlatformEngine -c Release -f net11.0 -r "$rid" --self-contained true -p:TargetFrameworks=net11.0 -warnaserror -o artifacts/payload/engine
-          dotnet publish scripts/AbruptWriterRecovery.cs -c Release -r "$rid" --self-contained true -p:PublishAot=false -p:TreatWarningsAsErrors=true -o artifacts/payload/recovery
+          dotnet publish scripts/AbruptWriterRecovery.cs -c Release -r "$rid" --self-contained true -p:TargetFramework=net11.0 -p:PublishAot=false -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true -o artifacts/payload/recovery
       - name: Prepare native distribution image
         run: |
           case "$DISTRO" in
@@ -371,7 +377,6 @@ jobs:
           DOCKERFILE
           test "$(docker image inspect --format '{{.Architecture}}' reactivedb-platform)" = "$DOCKER_ARCH"
       - name: Check reactive durability and abrupt writer recovery inside the image
-        shell: bash
         run: |
           mkdir -p artifacts/platform
           docker run --rm --user "$(id -u):$(id -g)" \
@@ -381,7 +386,7 @@ jobs:
               cat /etc/os-release
               uname -m
               ldd /payload/engine/PlatformEngine
-              /payload/engine/PlatformEngine --report-trx --results-directory /results
+              /payload/engine/PlatformEngine --minimum-expected-tests 4 --report-trx --results-directory /results
               /payload/recovery/AbruptWriterRecovery
             ' 2>&1 | tee artifacts/platform/container.log
       - uses: actions/upload-artifact@v7
@@ -393,7 +398,7 @@ jobs:
   ios-simulator-recovery:
     if: github.event_name != 'workflow_dispatch' || inputs.runner_profile == 'none'
     runs-on: xcode-27
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       REACTIVEDB_IOS_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-2
@@ -403,14 +408,21 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@v6.1.0
         with:
-          dotnet-version: 11.0.x
-      - name: Record selected Xcode
-        run: xcodebuild -version
+          dotnet-version: 11.0.101
+      - name: Check selected Xcode and simulator runtime
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          runtimes="$(xcrun simctl list runtimes available)"
+          printf '%s\n' "$runtimes"
+          grep -Fq "$REACTIVEDB_IOS_SIMULATOR_RUNTIME" <<< "$runtimes"
       - name: Install pinned iOS workload
         run: dotnet workload install ios --version 11.0.101.1
       - name: Build iOS simulator app
         run: dotnet build samples/MobileEngine -c Release -f net11.0-ios -r iossimulator-arm64 -p:MobileEngineTargetFrameworks=net11.0-ios -warnaserror
       - name: Verify iPhone simulator process-kill recovery
+        timeout-minutes: 20
         run: dotnet run --file scripts/IosSimulatorRecovery.cs -c Release -p:TargetFramework=net11.0 -p:TreatWarningsAsErrors=true -- iPhone samples/MobileEngine/bin/Release/net11.0-ios/iossimulator-arm64/MobileEngine.app
       - name: Verify iPad simulator process-kill recovery
+        timeout-minutes: 20
         run: dotnet run --file scripts/IosSimulatorRecovery.cs -c Release -p:TargetFramework=net11.0 -p:TreatWarningsAsErrors=true -- iPad samples/MobileEngine/bin/Release/net11.0-ios/iossimulator-arm64/MobileEngine.app

@@ -61,8 +61,8 @@ internal sealed class SampleTab(IPage page)
     /// <returns>Text of the page.</returns>
     private async Task<string> StatusAsync()
     {
-        var status = Page.Locator("#status");
-        await Assertions.Expect(status).Not.ToHaveTextAsync("Checking the stored data…", new() { Timeout = Browsers.TimeoutMilliseconds });
+        var status = Page.Locator("#status").Filter(new() { HasNotText = "Checking the stored data…" });
+        await status.WaitForAsync(new() { Timeout = Browsers.TimeoutMilliseconds });
         return await status.InnerTextAsync();
     }
 }

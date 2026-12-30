@@ -141,10 +141,28 @@ public sealed class BrowserStorageTests(PublishedSample sample, Browsers browser
                 ["legacy.dbrx"] = Convert.ToBase64String(await File.ReadAllBytesAsync(PublishedSample.LegacyCheckpoint, cancellationToken)),
             });
 
-        // The first read upgrades the storage and keeps both images.
-        var (first, status) = await SampleTab.OpenAsync(context, site.Address);
+        // Open both handles before either tab records a visit or writes a revision.
+        const string legacyNote = "from the earlier package";
+        const string firstNote = "first tab";
+        const string secondNote = "second tab";
+        var openOnly = new UriBuilder(site.Address) { Query = "recordVisit=false" }.Uri;
+        var (first, firstNotes) = await SampleTab.OpenAsync(context, openOnly);
+        var (second, secondNotes) = await SampleTab.OpenAsync(context, openOnly);
+        await Assert.That(firstNotes).IsEqualTo(legacyNote);
+        await Assert.That(secondNotes).IsEqualTo(legacyNote);
+
+        _ = await first.StorageAsync(Add, firstNote);
+        _ = await second.StorageAsync(Add, secondNote);
+        var outcomes = await Task.WhenAll(first.StorageAsync(Save), second.StorageAsync(Save));
+        var firstWon = outcomes[0] == Saved;
+        await Assert.That(outcomes[firstWon ? 0 : 1]).IsEqualTo(Saved);
+        await Assert.That(outcomes[firstWon ? 1 : 0]).StartsWith(Conflict);
+
+        // A fresh handle sees the winner, and the original visit and separate legacy image survived.
+        var (reopened, status) = await SampleTab.OpenAsync(context, site.Address);
         await Assert.That(status).IsEqualTo(Passed(SecondVisit));
-        await Assert.That(await first.StorageAsync(List)).IsEqualTo("from the earlier package");
+        var expectedNotes = firstWon ? $"{firstNote}, {legacyNote}" : $"{legacyNote}, {secondNote}";
+        await Assert.That(await reopened.StorageAsync(List)).IsEqualTo(expectedNotes);
         var refusal = await page.EvaluateAsync<string>(
             """
             () => new Promise(resolve => {

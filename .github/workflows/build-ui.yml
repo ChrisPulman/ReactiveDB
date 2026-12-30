@@ -88,6 +88,7 @@ jobs:
         run: dotnet run --file release-tools/scripts/ArchiveUi.cs -- "$RID" "$VERSION" layout archive
       # A release run installs the signed packages instead. This check needs a computer on which the application never ran, so it comes before the start.
       - name: Install, upgrade, start and remove the application with an unsigned installer
+        timeout-minutes: 15
         if: matrix.rid == 'win-x64' && !inputs.keep
         run: |
           set -euo pipefail

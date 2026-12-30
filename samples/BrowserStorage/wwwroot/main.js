@@ -14,5 +14,8 @@ await show(async () => {
         const input = document.getElementById(button.dataset.input);
         button.onclick = () => show(() => StorageSample[button.dataset.method](...(input ? [input.type === 'number' ? input.valueAsNumber : input.value] : [])));
     }
+    if (new URLSearchParams(location.search).get('recordVisit') === 'false') {
+        return await StorageSample.ReloadAsync();
+    }
     return await StorageSample.StartAsync();
 });
