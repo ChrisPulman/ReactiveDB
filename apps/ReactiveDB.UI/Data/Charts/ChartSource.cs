@@ -31,7 +31,7 @@ internal sealed record ChartSource(string[] Names, Func<CancellationToken, IAsyn
     /// <returns>The rows of its first result.</returns>
     internal static async IAsyncEnumerable<object?[]> ReadAsync(IDataSession session, string sql, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var channel = session.OpenChannel();
+        var channel = LinkSession.OpenQueries(session);
         await using var lifetime = channel.ConfigureAwait(false);
         await SafeQuery.ProtectAsync(session, channel, cancellationToken).ConfigureAwait(false);
         await foreach (var result in channel.ExecuteAsync(sql, ExecutionOptions.Everything, cancellationToken).ConfigureAwait(false))

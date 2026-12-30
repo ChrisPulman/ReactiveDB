@@ -656,7 +656,7 @@ internal sealed class QueryView : UserControl, IAsyncDisposable
         }
 
         _timer.Stop();
-        if (Bar.End(run.Phase.Value is RunPhase.Canceled))
+        if (Bar.End(run.IsCanceling || run.Phase.Value is RunPhase.Canceled))
         {
             _keys.Renew();
         }

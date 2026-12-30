@@ -17,5 +17,11 @@ namespace ReactiveDB.Sync;
 public sealed record SyncChange(Guid Replica, long Sequence, long Clock, string Key, string? Value, bool Deleted)
 {
     /// <summary>Gets the stable idempotency key.</summary>
-    public string Id => $"{Replica:N}:{Sequence.ToString(CultureInfo.InvariantCulture)}";
+    public string Id => CreateId(Replica, Sequence);
+
+    /// <summary>Creates the idempotency key of a change.</summary>
+    /// <param name="replica">Origin replica identity.</param>
+    /// <param name="sequence">Origin sequence.</param>
+    /// <returns>Key in the retained history.</returns>
+    internal static string CreateId(Guid replica, long sequence) => $"{replica:N}:{sequence.ToString(CultureInfo.InvariantCulture)}";
 }

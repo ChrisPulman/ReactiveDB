@@ -76,6 +76,16 @@ internal sealed class LinkFixture : IAsyncDisposable
         new(operations, _clients),
         Activity);
 
+    /// <summary>Creates what the connections of a server share, for a test that serves them itself.</summary>
+    /// <param name="rules">Operations and clients.</param>
+    /// <returns>The context, which owns its certificates.</returns>
+    internal LinkHostContext CreateContext(LinkRules rules) => new(
+        Database,
+        LinkIssuer.IssueServer(_authority, "server", [LinkAddresses.Localhost], TimeProvider.System.GetUtcNow()),
+        [X509CertificateLoader.LoadCertificate(_authority.RawData)],
+        Activity,
+        new(1)) { Rules = rules };
+
     /// <summary>Issues a certificate for a new client.</summary>
     /// <param name="name">Name.</param>
     /// <param name="allowed">Allowed operations, or null for all.</param>

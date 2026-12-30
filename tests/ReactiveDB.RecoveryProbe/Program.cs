@@ -21,6 +21,12 @@ if (args.Length == 3 && args[1] == "cycles")
     return;
 }
 
+if (args.Length == 3 && args[1] == "paged")
+{
+    await PagedRecoveryProbe.RunAsync(args[0], int.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture)).ConfigureAwait(false);
+    return;
+}
+
 if (args.Length == 2 && args[1] == "rotate")
 {
     await RotateUntilStoppedAsync(args[0]).ConfigureAwait(false);

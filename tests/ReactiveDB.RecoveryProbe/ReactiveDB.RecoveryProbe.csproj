@@ -4,6 +4,8 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../ReactiveDB.PowerLoss/SeededSequence.cs" Link="SeededSequence.cs" />
     <ProjectReference Include="../../src/ReactiveDB/ReactiveDB.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.Paged/ReactiveDB.Paged.csproj" />
   </ItemGroup>
 </Project>

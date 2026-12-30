@@ -4,6 +4,7 @@
 
 using System.Globalization;
 using System.Text;
+using ReactiveDB.UI.Data.Native;
 using ReactiveDB.UI.State;
 
 namespace ReactiveDB.UI.Data.Links;
@@ -26,11 +27,38 @@ internal static class LinkRunner
     internal static Task<LinkAnswer> RunAsync(IDataSession session, SharedOperation operation, CancellationToken cancellationToken) =>
         operation.IsCommand ? ChangeAsync(session, operation.Sql, cancellationToken) : ReadAsync(session, operation, cancellationToken);
 
+    /// <summary>Runs a query for a live result. It reads one committed state of the shared database, so its rows and their version always belong together.</summary>
+    /// <param name="session">Shared database.</param>
+    /// <param name="operation">Query.</param>
+    /// <param name="cancellationToken">Stops the query.</param>
+    /// <returns>The rows with their version.</returns>
+    /// <exception cref="NotSupportedException">The query reads an attached database.</exception>
+    internal static async Task<DatabaseLinkUpdate> ObserveAsync(NativeSession session, SharedOperation operation, CancellationToken cancellationToken)
+    {
+        if (LiveProblem(session, operation.Sql) is { } problem)
+        {
+            throw new NotSupportedException(problem);
+        }
+
+        using var busy = MemoryTrim.Shared.BeginQuery();
+        var (result, version) = NativeRunner.ReadCommitted(session.Store, operation.Sql, operation.Rows + 1, cancellationToken);
+        var answer = await WriteAsync(result.Rows!, operation.Rows, cancellationToken).ConfigureAwait(false);
+        return new(version, answer.Data.ToArray());
+    }
+
+    /// <summary>Explains why the result of a query cannot be live. An attached database has versions of its own, which say nothing about the shared one.</summary>
+    /// <param name="session">Shared database.</param>
+    /// <param name="sql">Query.</param>
+    /// <returns>The problem, or null.</returns>
+    internal static string? LiveProblem(NativeSession session, string sql) => NativeNameBinder.AttachedName(sql, session.Attachments.Aliases) is { } name
+        ? $"A live query can read only the shared database itself, but this one reads the attached database '{name}'. Clients can still ask for its rows."
+        : null;
+
     /// <summary>Writes the reserved list of operations.</summary>
     /// <param name="operations">Operations that the client can run.</param>
-    /// <param name="snapshots">Whether the host supports live query results.</param>
+    /// <param name="live">Shared database that supports live query results, or null.</param>
     /// <returns>The answer.</returns>
-    internal static async Task<LinkAnswer> ListAsync(SharedOperation[] operations, bool snapshots = false)
+    internal static async Task<LinkAnswer> ListAsync(SharedOperation[] operations, NativeSession? live = null)
     {
         string[] names = ["name", "kind", "description", "rows", "columns", "snapshots"];
         await using var writer = new LinkRowWriter();
@@ -47,7 +75,7 @@ internal static class LinkRunner
             }
 
             space -= columns?.Length ?? 0;
-            writer.Add(names, [operation.Name, kind, operation.Description.Length == 0 ? null : operation.Description, rows, columns, snapshots && !operation.IsCommand]);
+            writer.Add(names, [operation.Name, kind, operation.Description.Length == 0 ? null : operation.Description, rows, columns, CanBeLive(live, operation)]);
         }
 
         return new(writer.Complete(), operations.Length, false);
@@ -71,11 +99,19 @@ internal static class LinkRunner
         await using var channel = session.OpenChannel();
         await foreach (var result in channel.ExecuteAsync(Script(statements, "ROLLBACK"), ExecutionOptions.Everything, cancellationToken).ConfigureAwait(false))
         {
-            affected += await CountAsync(result.Rows, result.Affected, cancellationToken).ConfigureAwait(false);
+            await FinishAsync(result.Rows, cancellationToken).ConfigureAwait(false);
+            affected += result.Affected;
         }
 
         return affected;
     }
+
+    /// <summary>Reports whether clients can receive the result of an operation after every commit.</summary>
+    /// <param name="session">Shared database that supports it, or null.</param>
+    /// <param name="operation">Operation.</param>
+    /// <returns>Whether the operation is a query that reads only this database.</returns>
+    private static bool CanBeLive(NativeSession? session, SharedOperation operation) =>
+        session is not null && !operation.IsCommand && LiveProblem(session, operation.Sql) is null;
 
     /// <summary>Reads the statements of a command that succeed or fail together.</summary>
     /// <param name="sql">Command.</param>
@@ -107,11 +143,21 @@ internal static class LinkRunner
             throw new InvalidOperationException("This operation returns no rows. Share it as a command.");
         }
 
+        return await WriteAsync(rows, operation.Rows, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Writes the rows of a query.</summary>
+    /// <param name="rows">Lazy rows.</param>
+    /// <param name="limit">Largest number of rows in the answer.</param>
+    /// <param name="cancellationToken">Stops reading.</param>
+    /// <returns>The answer.</returns>
+    private static async Task<LinkAnswer> WriteAsync(ResultSet rows, int limit, CancellationToken cancellationToken)
+    {
         await using var writer = new LinkRowWriter();
         var count = 0;
         await foreach (var row in rows.Rows.WithCancellation(cancellationToken).ConfigureAwait(false))
         {
-            if (count == operation.Rows)
+            if (count == limit)
             {
                 return new(writer.Complete(), count, true);
             }
@@ -132,15 +178,19 @@ internal static class LinkRunner
     {
         var statements = Statements(sql);
         var result = await session.ExecuteAsync(statements.Count > 1 ? Script(statements, "COMMIT") : sql, cancellationToken).ConfigureAwait(false);
-        var affected = await CountAsync(result.Rows, result.Affected, cancellationToken).ConfigureAwait(false);
-        return new(Encoding.UTF8.GetBytes(affected.ToString(CultureInfo.InvariantCulture)), affected, false);
+        await FinishAsync(result.Rows, cancellationToken).ConfigureAwait(false);
+        return new(Encoding.UTF8.GetBytes(result.Affected.ToString(CultureInfo.InvariantCulture)), result.Affected, false);
     }
 
-    /// <summary>Counts the rows that a statement changed. Statements with RETURNING change them while their rows are read.</summary>
+    /// <summary>Reads the rows of a statement to its end, because a failure can come with any row. Nobody receives them.</summary>
     /// <param name="rows">Returned rows, or null.</param>
-    /// <param name="affected">Changed rows of a statement without rows.</param>
     /// <param name="cancellationToken">Stops reading.</param>
-    /// <returns>Number of rows.</returns>
-    private static async Task<long> CountAsync(ResultSet? rows, long affected, CancellationToken cancellationToken) =>
-        rows is null ? affected : await rows.Rows.LongCountAsync(cancellationToken).ConfigureAwait(false);
+    /// <returns>Completion of the statement.</returns>
+    private static async Task FinishAsync(ResultSet? rows, CancellationToken cancellationToken)
+    {
+        if (rows is not null)
+        {
+            _ = await rows.Rows.LongCountAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
 }

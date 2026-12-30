@@ -10,6 +10,7 @@ using ReactiveDB.UI.Data.Links;
 using ReactiveDB.UI.Features.Links;
 using ReactiveDB.UI.Shell;
 using ReactiveDB.UI.Tests.Data;
+using ReactiveDB.UI.Tests.Data.Links;
 using ReactiveDB.UI.Tests.Features.Transfer;
 using ReactiveDB.UI.Tests.Views;
 using ReactiveDB.UI.Views;
@@ -28,6 +29,12 @@ public sealed class ShareTests
 
     /// <summary>Part of the status after the query of the test database.</summary>
     private const string AllRows = "3 rows";
+
+    /// <summary>Button that stops a query or the attempts to connect.</summary>
+    private const string CancelButton = "Cancel";
+
+    /// <summary>Part of the status while the server cannot be reached.</summary>
+    private const string EarlierRows = "you see the earlier rows";
 
     /// <summary>Command that ends the sharing of a database.</summary>
     private const string StopSharing = "stop-sharing";
@@ -208,19 +215,83 @@ public sealed class ShareTests
         await window.UntilStatusAsync(AllRows);
         var page = (OperationPage)window.Shell.Pages.Current!;
         var grid = page.Results.Grid;
-        var cancel = Interface.Find<Button>(page.View, static button => Interface.NameOf(button) == "Cancel");
+        var cancel = Interface.Find<Button>(page.View, static button => Interface.NameOf(button) == CancelButton);
         await Assert.That(cancel.IsEnabled).IsFalse();
         var port = server.Suspend();
         page.Run();
-        await window.UntilStatusAsync("you see the earlier rows");
+        await window.UntilStatusAsync(EarlierRows);
         await Assert.That(grid.IsEffectivelyVisible).IsTrue();
         Interface.Click(cancel);
         await Assert.That(page.Status).Contains("Run the query again when it is available.");
         page.Run();
-        await window.UntilStatusAsync("you see the earlier rows");
+        await window.UntilStatusAsync(EarlierRows);
         server.Resume(port);
         await window.UntilStatusAsync(AllRows);
         await Assert.That(grid.Source!.Count).IsEqualTo(1 + 1 + 1);
+    });
+
+    /// <summary>The page of a query that reads an attached database asks for its rows once, and does not call them live.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task AsksOnceForAttachedDatabases() => Interface.RunAsync(static async view =>
+    {
+        SharedOperation[] operations = [new(LinkWindow.Operation, "SELECT id FROM other.items", false), new("items.own", "SELECT 1 AS id", false)];
+        await using var fixture = await LinkFixture.StartAsync(string.Empty, operations);
+        var (_, identity) = fixture.Invite(LinkWindow.Person);
+        fixture.Update(operations);
+        _ = await ((NativeSession)fixture.Database).AttachAsync("other", ":memory:", false, CancellationToken.None);
+        _ = await fixture.Database.ExecuteAsync("CREATE TABLE other.items (id INTEGER); INSERT INTO other.items VALUES (1), (2), (3)", CancellationToken.None);
+        var window = new LinkWindow(view);
+        var remote = await fixture.ConnectAsync(identity);
+        await window.Shell.Sources.AddAsync(remote, null);
+        await Assert.That(remote.SupportsLiveQueries).IsTrue();
+        await window.RunAsync(remote, LinkWindow.Operation);
+        var page = (OperationPage)window.Shell.Pages.Current!;
+        await Assert.That(page.Status).DoesNotContain("live results");
+        await window.UntilStatusAsync(AllRows);
+        await Assert.That(page.Status).StartsWith(AllRows);
+    });
+
+    /// <summary>After an interruption, the page does not run a command that has taken the name of its query, and says when the query is gone.</summary>
+    /// <param name="isCommand">Whether a command has the name now. Otherwise nothing has it.</param>
+    /// <param name="message">Expected explanation.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(true, $"'{LinkWindow.Operation}' is a command now, so it was not run.")]
+    [Arguments(false, $"Shop does not offer '{LinkWindow.Operation}' any more, so it was not run.")]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task NeverRunsACommandByItself(bool isCommand, string message) => Interface.RunAsync(async view =>
+    {
+        await using var fixture = await StartAttachedAsync();
+        var window = new LinkWindow(view);
+        var page = await OpenAttachedAsync(window, fixture);
+        var cancel = Interface.Find<Button>(page.View, static button => Interface.NameOf(button) == CancelButton);
+        var port = fixture.Host.Port;
+        await fixture.Host.DisposeAsync();
+        page.Run();
+        await window.UntilStatusAsync(EarlierRows);
+        fixture.Start(port, isCommand ? [new(LinkWindow.Operation, "INSERT INTO items VALUES (1)", true)] : []);
+        await Interface.UntilAsync(() => !cancel.IsEnabled);
+        await Assert.That(await SessionReader.TextAsync(fixture.Database, "SELECT count(*) FROM items")).IsEqualTo("0");
+        await Assert.That(page.Status).IsEqualTo("Not run");
+        await window.UntilTextAsync(message);
+    });
+
+    /// <summary>The page offers its rows for a copy only as a part when the result was stopped or cut.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task OffersPartsAsParts() => Interface.RunAsync(static async view =>
+    {
+        await using var fixture = await StartAttachedAsync();
+        var page = await OpenAttachedAsync(new(view), fixture);
+        await Assert.That(page.Offer!.IsComplete).IsTrue();
+        var whole = page.Results.Selected!;
+        page.Results.Show([whole with { IsStopped = true }], true);
+        await Assert.That(page.Offer!.IsComplete).IsFalse();
+        page.Results.Show([whole with { Truncated = true }], true);
+        await Assert.That(page.Offer!.IsComplete).IsFalse();
     });
 
     /// <summary>A connection state that arrives after its rows does not hide that they are live, and the end of the query does.</summary>
@@ -261,7 +332,7 @@ public sealed class ShareTests
         await window.UntilStatusAsync(AllRows);
         var page = (OperationPage)window.Shell.Pages.Current!;
         var run = Interface.Find<Button>(page.View, static button => Interface.NameOf(button) == "Run again");
-        var cancel = Interface.Find<Button>(page.View, static button => Interface.NameOf(button) == "Cancel");
+        var cancel = Interface.Find<Button>(page.View, static button => Interface.NameOf(button) == CancelButton);
         await Assert.That(cancel is { IsEffectivelyVisible: true, IsEnabled: true }).IsTrue();
         Interface.Click(cancel);
         await window.UntilStatusAsync(stopped);
@@ -412,6 +483,31 @@ public sealed class ShareTests
         await window.UntilTextAsync("The certificates of this computer were replaced.");
         await Assert.That(window.Shell.Dialogs.IsOpen).IsFalse();
     });
+
+    /// <summary>Shares a query that reads an attached database, whose page therefore asks for its rows once.</summary>
+    /// <returns>The running fixture with an empty table of its own.</returns>
+    private static async Task<LinkFixture> StartAttachedAsync()
+    {
+        var fixture = await LinkFixture.StartAsync("CREATE TABLE items (id INTEGER)");
+        _ = await ((NativeSession)fixture.Database).AttachAsync("other", ":memory:", false, CancellationToken.None);
+        _ = await fixture.Database.ExecuteAsync("CREATE TABLE other.items (id INTEGER); INSERT INTO other.items VALUES (1), (2), (3)", CancellationToken.None);
+        return fixture;
+    }
+
+    /// <summary>Opens the page of the shared query.</summary>
+    /// <param name="window">Window.</param>
+    /// <param name="fixture">Shared database.</param>
+    /// <returns>The page with its rows.</returns>
+    private static async Task<OperationPage> OpenAttachedAsync(LinkWindow window, LinkFixture fixture)
+    {
+        var (_, identity) = fixture.Invite(LinkWindow.Person);
+        fixture.Update(new SharedOperation(LinkWindow.Operation, "SELECT id FROM other.items", false));
+        var remote = await fixture.ConnectAsync(identity);
+        await window.Shell.Sources.AddAsync(remote, null);
+        await window.RunAsync(remote, LinkWindow.Operation);
+        await window.UntilStatusAsync(AllRows);
+        return (OperationPage)window.Shell.Pages.Current!;
+    }
 
     /// <summary>Shares a database again with its button.</summary>
     /// <param name="window">Window.</param>

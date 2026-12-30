@@ -11,6 +11,8 @@ const int columns = 2;
 
 const int cacheBytes = 65_536;
 
+const int pageBytes = 16_384;
+
 const int modulus = 100;
 
 const int threshold = 90;
@@ -58,23 +60,96 @@ try
     }
 
     await ReportAsync("row-scan", watch, reopened);
-    watch.Restart();
-    foreach (var key in new long[] { 0, rows / columns, rows - 1 })
-    {
-        var row = await reopened.Current.FindAsync(key, CancellationToken.None);
-        if (row is null || row[0] != key || row[1] != key % modulus)
-        {
-            throw new InvalidDataException("Seek differs from the generated data.");
-        }
-    }
-
-    await ReportAsync("seek", watch, reopened);
+    await reopened.DisposeAsync();
+    await CheckLookupsAsync(path, rows);
     await Console.Out.WriteLineAsync($"rows={rows} fileBytes={new FileInfo(path).Length} vector={System.Numerics.Vector.IsHardwareAccelerated} "
         + $"heapLimit={GC.GetGCMemoryInfo().TotalAvailableMemoryBytes}");
+    if (args.Length > 1 && args[1] == "constrained")
+    {
+        await RequireConstraintAsync(new FileInfo(path).Length);
+    }
 }
 finally
 {
     File.Delete(path);
+}
+
+static async Task CheckLookupsAsync(string path, int rows)
+{
+    // Each search path has at most 32 pages. This cache keeps the paths of all warm keys.
+    const int warmKeys = 4;
+    const int warmCacheBytes = warmKeys * 32 * pageBytes;
+    const int coldKeys = 64;
+    const int warmRounds = 1_000;
+    var watch = new Stopwatch();
+    var mostPages = 0L;
+    for (var index = 0; index < coldKeys; index++)
+    {
+        // A new page cache makes the lookup cold. The file cache of the operating system is not cleared.
+        await using var cold = await PagedDatabase.OpenAsync(path, columns, cacheBytes, CancellationToken.None);
+        watch.Start();
+        await CheckRowAsync(cold, (long)(rows - 1) * index / (coldKeys - 1));
+        watch.Stop();
+        mostPages = Math.Max(mostPages, cold.Misses);
+        if (index == coldKeys - 1)
+        {
+            await ReportAsync("cold-lookup", watch, cold);
+        }
+    }
+
+    // A binary search over n pages reads at most log2(n) + 1 of them.
+    var pages = new FileInfo(path).Length / pageBytes;
+    var limit = long.Log2(pages) + 1;
+    await Console.Out.WriteLineAsync($"cold-lookup keys={coldKeys} mostPages={mostPages} limit={limit} filePages={pages}");
+    if (mostPages > limit)
+    {
+        throw new InvalidDataException("A cold lookup read too many pages.");
+    }
+
+    await using var warm = await PagedDatabase.OpenAsync(path, columns, warmCacheBytes, CancellationToken.None);
+    for (var key = 0; key < warmKeys; key++)
+    {
+        await CheckRowAsync(warm, (long)(rows - 1) * key / (warmKeys - 1));
+    }
+
+    var loaded = warm.Misses;
+    watch.Restart();
+    for (var index = 0; index < warmRounds * warmKeys; index++)
+    {
+        await CheckRowAsync(warm, (long)(rows - 1) * (index % warmKeys) / (warmKeys - 1));
+    }
+
+    watch.Stop();
+    await Console.Out.WriteLineAsync($"warm-lookup keys={warmKeys} lookups={warmRounds * warmKeys} microsecondsEach={watch.Elapsed.TotalMicroseconds / (warmRounds * warmKeys):F2} "
+        + $"pagesLoaded={loaded} pagesReadWarm={warm.Misses - loaded}");
+    if (warm.Misses != loaded)
+    {
+        throw new InvalidDataException("A warm lookup read a page.");
+    }
+}
+
+static async Task CheckRowAsync(PagedDatabase database, long key)
+{
+    var row = await database.Current.FindAsync(key, CancellationToken.None);
+    if (row is null || row[0] != key || row[1] != key % modulus)
+    {
+        throw new InvalidDataException("Lookup differs from the generated data.");
+    }
+}
+
+static async Task RequireConstraintAsync(long fileBytes)
+{
+    // The limit of a control group includes the file cache. The counters show that the kernel enforced it.
+    const string group = "/sys/fs/cgroup/";
+    var limit = (await File.ReadAllTextAsync($"{group}memory.max")).Trim();
+    var peak = (await File.ReadAllTextAsync($"{group}memory.peak")).Trim();
+    var events = (await File.ReadAllTextAsync($"{group}memory.events")).Trim().ReplaceLineEndings(" ");
+    var swap = (await File.ReadAllTextAsync($"{group}memory.swap.max")).Trim();
+    await Console.Out.WriteLineAsync($"cgroup memory.max={limit} memory.swap.max={swap} memory.peak={peak} fileBytes={fileBytes} memory.events: {events}");
+    if (!long.TryParse(limit, System.Globalization.CultureInfo.InvariantCulture, out var bytes) || bytes >= fileBytes || swap != "0")
+    {
+        throw new InvalidOperationException("The memory limit is not smaller than the file.");
+    }
 }
 
 static async IAsyncEnumerable<long[]> Rows(int count)

@@ -23,6 +23,12 @@ public sealed class DatabaseLinkWebSocketTests
     /// <summary>Registered constant query.</summary>
     private const string ConstantQuery = "SELECT 1 AS id";
 
+    /// <summary>Answer of the constant query.</summary>
+    private const string ConstantRows = "[{\"id\":1}]";
+
+    /// <summary>Message of a failed upgrade.</summary>
+    private const string FailedUpgrade = "Connection failed.";
+
     /// <summary>Loopback endpoint used by URI policy and cancellation checks.</summary>
     private const string LoopbackEndpoint = "ws://localhost/link";
 
@@ -363,7 +369,7 @@ public sealed class DatabaseLinkWebSocketTests
             ["read"]);
         await using var host = new Loopback(endpoint, false);
         await using var client = await host.ConnectPublicAsync(deadline.Token);
-        await Assert.That(Encoding.UTF8.GetString(await client.ExecuteAsync("read", deadline.Token))).IsEqualTo("[{\"id\":1}]");
+        await Assert.That(Encoding.UTF8.GetString(await client.ExecuteAsync("read", deadline.Token))).IsEqualTo(ConstantRows);
         await using var watch = client.WatchQueryAsync("read", deadline.Token).GetAsyncEnumerator(deadline.Token);
         await Assert.That(await watch.MoveNextAsync()).IsTrue();
         await Assert.That(watch.Current.Rows.Length).IsEqualTo(1);
@@ -383,15 +389,16 @@ public sealed class DatabaseLinkWebSocketTests
             static (_, _, _) => ValueTask.FromResult(true),
             ["read"]);
         await using var host = new Loopback(endpoint, false);
-        using var reservation = new TcpListener(IPAddress.Loopback, 0);
-        reservation.Start();
-        var port = ((IPEndPoint)reservation.LocalEndpoint).Port;
-        reservation.Stop();
+
+        // The socket keeps the port and never listens, so every connection is refused and no other test can get the port.
+        using var reservation = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        reservation.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var port = ((IPEndPoint)reservation.LocalEndPoint!).Port;
         var attempts = 0;
         await using var link = new ReconnectingDatabaseLink(token => Interlocked.Increment(ref attempts) == 1
             ? DatabaseLinkClient.ConnectWebSocketAsync(new($"ws://localhost:{port}/link/"), true, token)
             : host.ConnectPublicAsync(token));
-        await Assert.That(Encoding.UTF8.GetString(await link.ExecuteAsync("read", deadline.Token))).IsEqualTo("[{\"id\":1}]");
+        await Assert.That(Encoding.UTF8.GetString(await link.ExecuteAsync("read", deadline.Token))).IsEqualTo(ConstantRows);
         await Assert.That(attempts).IsEqualTo(expectedAttempts);
     }
 
@@ -427,8 +434,214 @@ public sealed class DatabaseLinkWebSocketTests
         var authentication = new AuthenticationException("Untrusted TLS identity.");
         var secure = new HttpRequestException(HttpRequestError.SecureConnectionError, "TLS failed.", authentication);
         var nested = new HttpRequestException(HttpRequestError.Unknown, "TLS failed.", authentication);
-        await Assert.That(DatabaseLinkClient.IsWebSocketTransportFailure(new(WebSocketError.Faulted, "Connection failed.", secure))).IsFalse();
-        await Assert.That(DatabaseLinkClient.IsWebSocketTransportFailure(new(WebSocketError.Faulted, "Connection failed.", nested))).IsFalse();
+        await Assert.That(DatabaseLinkClient.IsWebSocketTransportFailure(new(WebSocketError.Faulted, FailedUpgrade, secure), 0, false)).IsFalse();
+        await Assert.That(DatabaseLinkClient.IsWebSocketTransportFailure(new(WebSocketError.Faulted, FailedUpgrade, nested), 0, false)).IsFalse();
+    }
+
+    /// <summary>A browser hides why an upgrade failed, so every failure counts as temporary there. Elsewhere the answer of the host decides.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task ClassifiesUpgradeFailures()
+    {
+        var failure = new WebSocketException(WebSocketError.Faulted, FailedUpgrade);
+        await Assert.That(DatabaseLinkClient.IsWebSocketTransportFailure(failure, 0, true)).IsTrue();
+        await Assert.That(DatabaseLinkClient.IsWebSocketTransportFailure(failure, 0, false)).IsFalse();
+        await Assert.That(DatabaseLinkClient.IsWebSocketTransportFailure(failure, HttpStatusCode.Unauthorized, false)).IsFalse();
+        await Assert.That(DatabaseLinkClient.IsWebSocketTransportFailure(new(WebSocketError.Faulted, "Offline.", new HttpRequestException(HttpRequestError.ConnectionError)), 0, false)).IsTrue();
+    }
+
+    /// <summary>A proxy that is overloaded or has no host for a moment is asked again.</summary>
+    /// <param name="status">Temporary HTTP answer.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments(408)]
+    [Arguments(429)]
+    [Arguments(502)]
+    [Arguments(503)]
+    [Arguments(504)]
+    public async Task RetriesTemporaryHttpAnswer(int status)
+    {
+        const int expectedAttempts = 2;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(TimeoutSeconds));
+        var endpoint = new DatabaseLinkServer(
+            new Database(),
+            new Dictionary<string, string> { ["read"] = ConstantQuery },
+            new Dictionary<string, string>(),
+            static (_, _, _) => ValueTask.FromResult(true),
+            ["read"]);
+        await using var host = new Loopback(endpoint, false);
+        using var listener = Listen(out var port);
+        var attempts = 0;
+        await using var link = new ReconnectingDatabaseLink(token => Interlocked.Increment(ref attempts) == 1
+            ? DatabaseLinkClient.ConnectWebSocketAsync(new($"ws://localhost:{port}/link/"), true, token)
+            : host.ConnectPublicAsync(token));
+        var context = await listener.GetContextAsync().WaitAsync(deadline.Token);
+        context.Response.StatusCode = status;
+        context.Response.Close();
+        await Assert.That(Encoding.UTF8.GetString(await link.ExecuteAsync("read", deadline.Token))).IsEqualTo(ConstantRows);
+        await Assert.That(attempts).IsEqualTo(expectedAttempts);
+    }
+
+    /// <summary>A client that ends properly sends a close message, so the host sees no failure.</summary>
+    /// <param name="isUpgraded">Whether the connection is a real HTTP upgrade.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ClientDisposalCompletesServer(bool isUpgraded)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(TimeoutSeconds));
+        var endpoint = new DatabaseLinkServer(
+            new Database(),
+            new Dictionary<string, string> { ["read"] = ConstantQuery },
+            new Dictionary<string, string>(),
+            static (_, _, _) => ValueTask.FromResult(true),
+            ["read"]);
+        await using var host = new Loopback(endpoint, false);
+        var client = isUpgraded ? await host.ConnectPublicAsync(deadline.Token) : await host.ConnectAsync(deadline.Token);
+        await using var watch = client.WatchQueryAsync("read", deadline.Token).GetAsyncEnumerator(deadline.Token);
+        await Assert.That(await watch.MoveNextAsync()).IsTrue();
+        var completion = host.TakeCompletion();
+        await client.DisposeAsync();
+        await completion.WaitAsync(deadline.Token);
+        await Assert.That(client.Completion.IsCompletedSuccessfully).IsTrue();
+        await Assert.That(await watch.MoveNextAsync()).IsFalse();
+    }
+
+    /// <summary>A host that does not answer the close message, or does not even read, cannot delay the client for long.</summary>
+    /// <param name="isStalled">Whether the host has stopped reading while a command is written.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task ClientDisposalIsBounded(bool isStalled)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(TimeoutSeconds));
+        var clock = new DatabaseLinkCorrelationTests.DeadlineClock();
+        await using var transport = new ControlledLinkStream();
+        await using var peer = new DatabaseLinkWebSocketStream(WebSocket.CreateFromStream(new Duplex(transport.PeerInput, transport.PeerOutput), true, null, Timeout.InfiniteTimeSpan));
+        var opening = DatabaseLinkClient.OpenReactiveAsync(
+            new DatabaseLinkWebSocketStream(WebSocket.CreateFromStream(transport, false, null, Timeout.InfiniteTimeSpan)),
+            TimeSpan.FromDays(1),
+            TimeSpan.FromDays(1),
+            deadline.Token,
+            clock);
+        _ = await DatabaseLinkFrame.ReadAsync(peer, DatabaseLinkFrame.MaximumRequestLength, deadline.Token);
+        await DatabaseLinkFrame.WriteAsync(peer, Accepted, deadline.Token);
+        var client = await opening;
+        Task<byte[]>? command = null;
+        if (isStalled)
+        {
+            transport.Stall();
+            command = client.ExecuteAsync("read", deadline.Token);
+            await transport.Waiting.WaitAsync(deadline.Token);
+        }
+
+        var closing = client.DisposeAsync().AsTask();
+        await clock.TimerRegistered.WaitAsync(deadline.Token);
+        await Assert.That(clock.TimerCount).IsEqualTo(1);
+        if (!isStalled)
+        {
+            await Assert.That(await peer.ReadAsync(new byte[1], deadline.Token)).IsEqualTo(0);
+        }
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await Assert.That(closing.IsCompleted).IsFalse();
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await closing.WaitAsync(deadline.Token);
+        if (command is not null)
+        {
+            await Assert.That(async () => await command).Throws<ObjectDisposedException>();
+        }
+    }
+
+    /// <summary>Ends the close attempt even when the asynchronous send ignores cancellation.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task CloseSendCannotExtendDeadline()
+    {
+        const int closeSeconds = 2;
+        var clock = new DatabaseLinkCorrelationTests.DeadlineClock();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(TimeoutSeconds));
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(closeSeconds), clock);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var socket = new ScriptedWebSocket { CloseOutput = CloseOutputAsync };
+        await using var stream = new DatabaseLinkWebSocketStream(socket);
+        try
+        {
+            var closing = stream.FinishAsync(limit.Token);
+            await started.Task.WaitAsync(timeout.Token);
+            clock.Advance(TimeSpan.FromSeconds(closeSeconds));
+            await closing.WaitAsync(timeout.Token);
+            await Assert.That(blocked.Task.IsCompleted).IsFalse();
+        }
+        finally
+        {
+            _ = blocked.TrySetResult();
+        }
+
+        Task CloseOutputAsync()
+        {
+            _ = started.TrySetResult();
+            return blocked.Task;
+        }
+    }
+
+    /// <summary>The stream answers a close message once, also when the peer has gone, and does not abort a complete close.</summary>
+    /// <param name="isGone">Whether the answer cannot be sent.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task AnswersCloseMessage(bool isGone)
+    {
+        using var socket = new ScriptedWebSocket { CurrentState = WebSocketState.CloseReceived, Failure = isGone ? new() : null };
+        using var owner = new SocketTransportOwner(socket);
+        var stream = new DatabaseLinkWebSocketStream(socket, owner);
+        await stream.DisposeAsync();
+        await stream.DisposeAsync();
+        await Assert.That(socket.CloseMessages).IsEqualTo(1);
+        await Assert.That(socket.Aborted).IsEqualTo(isGone);
+        await Assert.That(socket.Disposed).IsTrue();
+        await Assert.That(owner.DisposalCount).IsEqualTo(1);
+        await Assert.That(owner.SocketWasDisposed).IsTrue();
+    }
+
+    /// <summary>A custom host must supply every part of its endpoint, and the socket is released without them.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task CustomHostRequiresCallbacks()
+    {
+        Func<string, string, bool, CancellationToken, ValueTask<bool>> authorize = static (_, _, _, _) => ValueTask.FromResult(true);
+        Func<string, CancellationToken, Task<byte[]>> execute = static (_, _) => throw new NotSupportedException();
+        Func<string, CancellationToken, IAsyncEnumerable<DatabaseLinkUpdate>> watch = static (_, _) => throw new NotSupportedException();
+        foreach (var missing in new[] { "authorize", "execute", "watch" })
+        {
+            using var socket = new ScriptedWebSocket();
+            await Assert.That(async () => await DatabaseLinkServer.ServeReactiveWebSocketAsync(
+                socket,
+                new(),
+                missing == "authorize" ? null! : authorize,
+                missing == "execute" ? null! : execute,
+                missing == "watch" ? null! : watch,
+                CancellationToken.None)).Throws<ArgumentNullException>();
+            await Assert.That(socket.Disposed).IsTrue();
+        }
+    }
+
+    /// <summary>A browser connection uses no setting that browsers refuse, and does not depend on the HTTP answer that they hide.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task BrowserRetriesHiddenRejection()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(TimeoutSeconds));
+        using var listener = Listen(out var port);
+        var connecting = DatabaseLinkClient.UpgradeAsync(new($"ws://localhost:{port}/link/"), null, true, deadline.Token);
+        var context = await listener.GetContextAsync().WaitAsync(deadline.Token);
+        context.Response.StatusCode = (int)HttpStatusCode.Unauthorized;
+        context.Response.Close();
+        await Assert.That(async () => await connecting).Throws<IOException>();
     }
 
     /// <summary>Completes both serving overloads after a negotiated peer closes cleanly.</summary>
@@ -511,6 +724,38 @@ public sealed class DatabaseLinkWebSocketTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     private static void FlushSynchronously(DatabaseLinkWebSocketStream stream) => stream.Flush();
 
+    /// <summary>Joins the two directions of a controlled transport.</summary>
+    /// <param name="input">Received bytes.</param>
+    /// <param name="output">Sent bytes.</param>
+    private sealed class Duplex(Stream input, Stream output) : MemoryStream
+    {
+        /// <inheritdoc/>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) => input.ReadAsync(buffer, cancellationToken);
+
+        /// <inheritdoc/>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) => output.WriteAsync(buffer, cancellationToken);
+    }
+
+    /// <summary>Records when the transport resources are released.</summary>
+    /// <param name="socket">Socket using the resources.</param>
+    private sealed class SocketTransportOwner(ScriptedWebSocket socket) : IDisposable
+    {
+        /// <summary>Gets the number of times the owner has been disposed.</summary>
+        internal int DisposalCount { get; private set; }
+
+        /// <summary>Gets a value indicating whether the socket had been disposed first.</summary>
+        internal bool SocketWasDisposed { get; private set; }
+
+        /// <inheritdoc/>
+        public void Dispose()
+        {
+            DisposalCount++;
+            SocketWasDisposed = socket.Disposed;
+        }
+    }
+
     /// <summary>Supplies deterministic WebSocket boundary results without network timing.</summary>
     private sealed class ScriptedWebSocket : WebSocket
     {
@@ -521,10 +766,19 @@ public sealed class DatabaseLinkWebSocketTests
         public override string? CloseStatusDescription => null;
 
         /// <inheritdoc/>
-        public override WebSocketState State => WebSocketState.Open;
+        public override WebSocketState State => CurrentState;
 
         /// <inheritdoc/>
         public override string? SubProtocol => null;
+
+        /// <summary>Gets or sets the reported state.</summary>
+        internal WebSocketState CurrentState { get; set; } = WebSocketState.Open;
+
+        /// <summary>Gets the number of attempts to send a close message.</summary>
+        internal int CloseMessages { get; private set; }
+
+        /// <summary>Gets or sets the scripted asynchronous close output.</summary>
+        internal Func<Task>? CloseOutput { get; set; }
 
         /// <summary>Gets ordered receive results.</summary>
         internal Queue<ValueWebSocketReceiveResult> Receives { get; } = new();
@@ -557,7 +811,22 @@ public sealed class DatabaseLinkWebSocketTests
         public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         /// <inheritdoc/>
-        public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public override Task CloseOutputAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken cancellationToken)
+        {
+            CloseMessages++;
+            if (CloseOutput is { } close)
+            {
+                return close();
+            }
+
+            if (Failure is { } failure)
+            {
+                throw failure;
+            }
+
+            CurrentState = WebSocketState.Closed;
+            return Task.CompletedTask;
+        }
 
         /// <inheritdoc/>
         public override Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken cancellationToken) => throw new NotSupportedException();

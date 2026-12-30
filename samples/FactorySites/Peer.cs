@@ -9,4 +9,6 @@ namespace FactorySites;
 /// <param name="Host">Target DNS name.</param>
 /// <param name="Port">Target TCP port.</param>
 /// <param name="Fingerprint">Expected client SHA-256 fingerprint.</param>
-internal sealed record Peer(string Role, string Host, int Port, string Fingerprint);
+/// <param name="ServerCertificate">Imported server certificate as Base64 DER, or null when the sites share a root.</param>
+/// <param name="ClientCertificate">Imported client certificate as Base64 DER, or null when the sites share a root.</param>
+internal sealed record Peer(string Role, string Host, int Port, string Fingerprint, string? ServerCertificate = null, string? ClientCertificate = null);

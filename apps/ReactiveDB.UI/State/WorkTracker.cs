@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using ReactiveDB.UI.Data.Links;
 using ReactiveUI.Primitives.Signals;
 
 namespace ReactiveDB.UI.State;
@@ -147,7 +148,7 @@ internal sealed class WorkTracker : IDisposable
 
             return (true, result);
         }
-        catch (Exception) when (item.IsCanceling)
+        catch (Exception error) when (item.IsCanceling && error is not UncertainCommandException)
         {
             Report($"Canceled: {request.Text}.");
             return default;

@@ -339,51 +339,155 @@ public sealed class DatabaseLinkSessionTests
             });
     }
 
-    /// <summary>A full operation queue stops the reader until the oldest operation has ended.</summary>
+    /// <summary>A released client sends any number of commands at once. They wait for their turn, while heartbeats and removals continue.</summary>
     /// <returns>Verification completion.</returns>
     [Test]
-    public async Task BoundsWaitingOperations()
+    public async Task KeepsCommandsOfOldClientsWaiting()
     {
-        const int maximumOperations = 32;
+        const int commands = 100;
+        const int watchId = commands + 1;
         using var permits = new SemaphoreSlim(0);
         await WithSessionAsync(
             async (stream, token) =>
             {
-                for (var id = 1; id <= maximumOperations + 1; id++)
+                await SendNamedAsync(stream, DatabaseLinkKind.Subscribe, watchId, "rows", token);
+                await Assert.That((await DatabaseLinkWire.ReadAsync(stream, false, token)).Kind).IsEqualTo(DatabaseLinkKind.Snapshot);
+                for (var id = 1; id <= commands; id++)
                 {
                     await SendNamedAsync(stream, DatabaseLinkKind.Execute, id, "slow", token);
                 }
 
-                await DatabaseLinkWire.WriteAsync(stream, DatabaseLinkKind.Ping, 0, 0, ReadOnlyMemory<byte>.Empty, token);
-                _ = permits.Release();
-                await Assert.That((await DatabaseLinkWire.ReadAsync(stream, false, token)).Id).IsEqualTo(1);
-                await Assert.That((await DatabaseLinkWire.ReadAsync(stream, false, token)).Kind).IsEqualTo(DatabaseLinkKind.Pong);
-                _ = permits.Release(maximumOperations);
-                for (var id = 1 + 1; id <= maximumOperations + 1; id++)
+                await VerifyHeartbeatAsync(stream, token);
+                await DatabaseLinkWire.WriteAsync(stream, DatabaseLinkKind.Unsubscribe, watchId, 0, ReadOnlyMemory<byte>.Empty, token);
+                await Assert.That((await DatabaseLinkWire.ReadAsync(stream, false, token)).Kind).IsEqualTo(DatabaseLinkKind.Completed);
+                _ = permits.Release(commands);
+                for (var id = 1; id <= commands; id++)
                 {
-                    await Assert.That((await DatabaseLinkWire.ReadAsync(stream, false, token)).Id).IsEqualTo(id);
+                    var result = await DatabaseLinkWire.ReadAsync(stream, false, token);
+                    await Assert.That(result.Kind).IsEqualTo(DatabaseLinkKind.Result);
+                    await Assert.That(result.Id).IsEqualTo(id);
                 }
             },
-            execute: async (_, token) =>
+            execute: async (name, token) =>
             {
                 await permits.WaitAsync(token);
                 return "ok"u8.ToArray();
-            });
+            },
+            watch: static (_, token) => HoldSnapshot(static () => { }, token));
     }
 
-    /// <summary>A disconnect cancels the running operation and never starts the waiting one.</summary>
+    /// <summary>A full operation queue refuses the next operation at once, while heartbeats and removals continue.</summary>
     /// <returns>Verification completion.</returns>
     [Test]
-    public async Task DisconnectCancelsRunningAndWaitingOperations()
+    public async Task RefusesExcessOperationsWithoutWaiting()
     {
+        const int maximumOperations = 1024;
+        const int excessId = maximumOperations + 1;
+        const int watchId = excessId + 1;
+        using var permits = new SemaphoreSlim(0);
+        var started = 0;
+        await WithSessionAsync(
+            async (stream, token) =>
+            {
+                await SendNamedAsync(stream, DatabaseLinkKind.Subscribe, watchId, "rows", token);
+                await Assert.That((await DatabaseLinkWire.ReadAsync(stream, false, token)).Kind).IsEqualTo(DatabaseLinkKind.Snapshot);
+                for (var id = 1; id <= excessId; id++)
+                {
+                    await SendNamedAsync(stream, DatabaseLinkKind.Execute, id, "slow", token);
+                }
+
+                var refused = await DatabaseLinkWire.ReadAsync(stream, false, token);
+                await Assert.That(refused.Kind).IsEqualTo(DatabaseLinkKind.Error);
+                await Assert.That(refused.Id).IsEqualTo(excessId);
+                await VerifyHeartbeatAsync(stream, token);
+                await DatabaseLinkWire.WriteAsync(stream, DatabaseLinkKind.Unsubscribe, watchId, 0, ReadOnlyMemory<byte>.Empty, token);
+                await Assert.That((await DatabaseLinkWire.ReadAsync(stream, false, token)).Kind).IsEqualTo(DatabaseLinkKind.Completed);
+                _ = permits.Release(excessId);
+                for (var id = 1; id <= maximumOperations; id++)
+                {
+                    var result = await DatabaseLinkWire.ReadAsync(stream, false, token);
+                    await Assert.That(result.Kind).IsEqualTo(DatabaseLinkKind.Result);
+                    await Assert.That(result.Id).IsEqualTo(id);
+                }
+
+                await Assert.That(Volatile.Read(ref started)).IsEqualTo(maximumOperations);
+                await SendNamedAsync(stream, DatabaseLinkKind.Execute, excessId, "slow", token);
+                await Assert.That((await DatabaseLinkWire.ReadAsync(stream, false, token)).Kind).IsEqualTo(DatabaseLinkKind.Result);
+            },
+            execute: async (name, token) =>
+            {
+                _ = Interlocked.Increment(ref started);
+                await permits.WaitAsync(token);
+                return "ok"u8.ToArray();
+            },
+            watch: static (_, token) => HoldSnapshot(static () => { }, token));
+    }
+
+    /// <summary>A second request and a removal with the identifier of a running or waiting operation are protocol errors.</summary>
+    /// <param name="kindCode">Second request.</param>
+    /// <param name="isWaiting">Whether the operation still waits for its predecessor.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments((byte)DatabaseLinkKind.Execute, false)]
+    [Arguments((byte)DatabaseLinkKind.Execute, true)]
+    [Arguments((byte)DatabaseLinkKind.Subscribe, false)]
+    [Arguments((byte)DatabaseLinkKind.Subscribe, true)]
+    [Arguments((byte)DatabaseLinkKind.Unsubscribe, false)]
+    [Arguments((byte)DatabaseLinkKind.Unsubscribe, true)]
+    public async Task RejectsIdentifierOfActiveOperation(byte kindCode, bool isWaiting)
+    {
+        var kind = (DatabaseLinkKind)kindCode;
         var started = 0;
         var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await WithSessionAsync(
             async (stream, token) =>
             {
                 await SendNamedAsync(stream, DatabaseLinkKind.Execute, OperationId, "slow", token);
-                await SendNamedAsync(stream, DatabaseLinkKind.Execute, SubscriptionId, "slow", token);
                 await running.Task.WaitAsync(token);
+                if (isWaiting)
+                {
+                    await SendNamedAsync(stream, DatabaseLinkKind.Execute, SubscriptionId, "slow", token);
+                }
+
+                await SendNamedAsync(stream, kind, isWaiting ? SubscriptionId : OperationId, kind == DatabaseLinkKind.Unsubscribe ? string.Empty : "rows", token);
+                await Assert.That(await stream.ReadAsync(new byte[1], token)).IsEqualTo(0);
+            },
+            execute: async (name, token) =>
+            {
+                _ = Interlocked.Increment(ref started);
+                _ = running.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                return [];
+            },
+            malformed: true);
+        await Assert.That(Volatile.Read(ref started)).IsEqualTo(1);
+    }
+
+    /// <summary>A disconnect is noticed while operations wait, also with a full queue. It cancels the running operation and never starts the others.</summary>
+    /// <param name="operations">Requested operations.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments(2)]
+    [Arguments(1025)]
+    public async Task DisconnectCancelsRunningAndWaitingOperations(int operations)
+    {
+        var started = 0;
+        var running = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await WithSessionAsync(
+            async (stream, token) =>
+            {
+                for (var id = 1; id <= operations; id++)
+                {
+                    await SendNamedAsync(stream, DatabaseLinkKind.Execute, id, "slow", token);
+                }
+
+                await running.Task.WaitAsync(token);
+                if (operations > OperationId)
+                {
+                    // Reading the refusal avoids a reset of the connection.
+                    await Assert.That((await DatabaseLinkWire.ReadAsync(stream, false, token)).Kind).IsEqualTo(DatabaseLinkKind.Error);
+                }
+
                 stream.Close();
             },
             execute: async (name, token) =>
@@ -411,6 +515,8 @@ public sealed class DatabaseLinkSessionTests
                     await SendNamedAsync(stream, DatabaseLinkKind.Subscribe, SubscriptionId, "rows", token);
                     await Assert.That((await DatabaseLinkWire.ReadAsync(stream, false, token)).Kind).IsEqualTo(DatabaseLinkKind.Snapshot);
                     await Assert.That((await DatabaseLinkWire.ReadAsync(stream, false, token)).Kind).IsEqualTo(DatabaseLinkKind.Completed);
+                    await SendNamedAsync(stream, DatabaseLinkKind.Execute, SubscriptionId, "rows", token);
+                    await Assert.That((await DatabaseLinkWire.ReadAsync(stream, false, token)).Kind).IsEqualTo(DatabaseLinkKind.Result);
                 }
             });
 

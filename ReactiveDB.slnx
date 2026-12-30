@@ -36,4 +36,5 @@
   <Project Path="src/ReactiveDB.SqlServer/ReactiveDB.SqlServer.csproj" />
   <Project Path="apps/ReactiveDB.UI/ReactiveDB.UI.csproj" />
   <Project Path="tests/ReactiveDB.UI.Tests/ReactiveDB.UI.Tests.csproj" />
+  <Project Path="tests/ReactiveDB.TwoComputers/ReactiveDB.TwoComputers.csproj" />
 </Solution>

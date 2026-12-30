@@ -4,13 +4,21 @@
 
 using System.Runtime.CompilerServices;
 using Avalonia;
+#if !REACTIVEDB_HEADLESS
 using ReactiveDB.UI.Updates;
+#endif
 
 namespace ReactiveDB.UI;
 
 /// <summary>Starts the desktop workbench.</summary>
 internal static class Program
 {
+#if REACTIVEDB_HEADLESS
+    /// <summary>Prevents a headless acceptance dependency from launching the desktop application.</summary>
+    /// <returns>The process exit code.</returns>
+    /// <exception cref="InvalidOperationException">The headless build must be used through the acceptance executable.</exception>
+    internal static int Main() => throw new InvalidOperationException("Run ReactiveDB.TwoComputers to use the headless desktop build.");
+#else
     /// <summary>Runs the application, opening any database paths supplied by the operating system.</summary>
     /// <param name="args">Command line arguments.</param>
     /// <returns>The process exit code.</returns>
@@ -25,6 +33,7 @@ internal static class Program
         using var installation = UpdateInstallation.Open(args, out var handled);
         return handled ? 0 : BuildApplication().StartWithClassicDesktopLifetime(args);
     }
+#endif
 
     /// <summary>Configures the platform backend and the bundled fallback font.</summary>
     /// <returns>The configured builder.</returns>

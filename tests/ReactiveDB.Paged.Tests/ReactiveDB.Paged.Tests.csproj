@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../ReactiveDB.Tests/TestHangGuard.cs" Link="TestHangGuard.cs" />
+    <Compile Include="../ReactiveDB.PowerLoss/SeededSequence.cs" Link="SeededSequence.cs" />
     <PackageReference Include="TUnit" />
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />
     <ProjectReference Include="../../src/ReactiveDB.Paged/ReactiveDB.Paged.csproj" />

@@ -271,23 +271,61 @@ public sealed class ReconnectingDatabaseLinkTests
     [Test]
     public async Task ReportsUncertainCommandWhenClientCloses()
     {
+        const int replacementAttempt = 2;
         using var deadline = Deadline();
         await using var stream = new ControlledLinkStream();
         var client = await stream.OpenAsync(deadline.Token);
         await using var second = new ControlledLinkStream();
-        var replacement = await second.OpenAsync(deadline.Token);
-        var clients = new Queue<DatabaseLinkClient>([client, replacement]);
-        await using var link = new ReconnectingDatabaseLink(_ => Task.FromResult(clients.Dequeue()));
+        var attempts = 0;
+        await using var link = new ReconnectingDatabaseLink(ConnectAsync);
+        await using var states = link.WatchStateAsync(deadline.Token).GetAsyncEnumerator(deadline.Token);
+        await WaitForConnectedAsync();
         var command = link.ExecuteAsync(WriteOperation, deadline.Token);
-        _ = await DatabaseLinkWire.ReadAsync(stream.PeerInput, true, deadline.Token);
+        _ = await ReadOperationAsync(stream, deadline.Token);
         await client.DisposeAsync();
         var failure = await Assert.That(async () => await command).Throws<IOException>();
         await Assert.That(failure!.Message).Contains("may have completed");
+        await WaitForConnectedAsync();
         var next = link.ExecuteAsync("read", deadline.Token);
-        var request = await DatabaseLinkWire.ReadAsync(second.PeerInput, true, deadline.Token);
+        var request = await ReadOperationAsync(second, deadline.Token);
         await Assert.That(System.Text.Encoding.ASCII.GetString(request.Payload)).IsEqualTo("read");
         await DatabaseLinkWire.WriteAsync(second.PeerOutput, DatabaseLinkKind.Result, request.Id, 0, "ok"u8.ToArray(), deadline.Token);
         _ = await next;
+
+        Task<DatabaseLinkClient> ConnectAsync(CancellationToken token) => Interlocked.Increment(ref attempts) switch
+        {
+            1 => Task.FromResult(client),
+            replacementAttempt => second.OpenAsync(token),
+            _ => Task.FromException<DatabaseLinkClient>(new InvalidOperationException("The replacement connection was lost.")),
+        };
+
+        async Task WaitForConnectedAsync()
+        {
+            while (await states.MoveNextAsync())
+            {
+                await Assert.That(states.Current).IsNotEqualTo(DatabaseLinkConnectionState.Faulted);
+                if (states.Current == DatabaseLinkConnectionState.Connected)
+                {
+                    return;
+                }
+            }
+
+            await Assert.That(states.Current).IsEqualTo(DatabaseLinkConnectionState.Connected);
+        }
+
+        static async Task<DatabaseLinkMessage> ReadOperationAsync(ControlledLinkStream transport, CancellationToken cancellationToken)
+        {
+            while (true)
+            {
+                var message = await DatabaseLinkWire.ReadAsync(transport.PeerInput, true, cancellationToken);
+                if (message.Kind != DatabaseLinkKind.Ping)
+                {
+                    return message;
+                }
+
+                await DatabaseLinkWire.WriteAsync(transport.PeerOutput, DatabaseLinkKind.Pong, 0, 0, ReadOnlyMemory<byte>.Empty, cancellationToken);
+            }
+        }
     }
 
     /// <summary>Checks that disposing the link ends a submitted command without reporting a lost connection.</summary>

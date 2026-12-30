@@ -178,6 +178,7 @@ public sealed partial class DatabaseLinkServer
     /// <param name="cancellationToken">Connection lifetime.</param>
     /// <returns>Session completion.</returns>
     /// <exception cref="InvalidOperationException">The transport is not an authenticated TLS server stream.</exception>
+    /// <remarks>The session closes the stream. The host must then dispose its <see cref="SslStream.RemoteCertificate"/>, which .NET does not release after it was read.</remarks>
     public static Task ServeReactiveAsync(
         SslStream stream,
         Func<string, bool, CancellationToken, ValueTask<bool>> authorize,
@@ -220,15 +221,33 @@ public sealed partial class DatabaseLinkServer
     /// <param name="cancellationToken">Lifetime/deadline cancellation; caller must set an appropriate deadline.</param>
     /// <returns>Session completion. EOF and malformed requests terminate the session.</returns>
     /// <exception cref="InvalidDataException">Malformed request or result.</exception>
-    public async Task ServeAsync(
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ServeAsync(
         Stream transport,
         X509Certificate2 certificate,
         X509Certificate2Collection? trustedRoots,
         X509RevocationMode revocationMode,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        ServeOwnedAsync(DatabaseLinkTls.AcceptAsync(transport, certificate, trustedRoots, revocationMode, cancellationToken), cancellationToken);
+
+    /// <summary>Writes supported scalar types after checking variable-size values before encoding.</summary>
+    /// <param name="writer">Response writer.</param>
+    /// <param name="value">SQL scalar.</param>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static void WriteValue(Utf8JsonWriter writer, object? value) => WriteValue(writer, value, 0);
+
+    /// <summary>Serves one owned authenticated stream until cancellation, EOF or failure.</summary>
+    /// <param name="accepting">Provides the mutually authenticated server stream, which is released together with its client certificate.</param>
+    /// <param name="cancellationToken">Session cancellation.</param>
+    /// <returns>Session completion. EOF and malformed requests terminate the session.</returns>
+    /// <exception cref="InvalidDataException">Malformed request or result.</exception>
+    internal async Task ServeOwnedAsync(Task<SslStream> accepting, CancellationToken cancellationToken)
     {
-        await using var stream = await DatabaseLinkTls.AcceptAsync(transport, certificate, trustedRoots, revocationMode, cancellationToken).ConfigureAwait(false);
-        using var peer = X509CertificateLoader.LoadCertificate(stream.RemoteCertificate!.GetRawCertData());
+        var authenticated = await accepting.ConfigureAwait(false);
+
+        // .NET does not dispose a remote certificate that was read. This order releases it after the stream.
+        using var peer = authenticated.RemoteCertificate!;
+        await using var stream = authenticated;
         var identity = peer.GetCertHashString(HashAlgorithmName.SHA256);
         while (true)
         {
@@ -259,12 +278,6 @@ public sealed partial class DatabaseLinkServer
                 : RespondAsync(stream, identity, name, cancellationToken)).ConfigureAwait(false);
         }
     }
-
-    /// <summary>Writes supported scalar types after checking variable-size values before encoding.</summary>
-    /// <param name="writer">Response writer.</param>
-    /// <param name="value">SQL scalar.</param>
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static void WriteValue(Utf8JsonWriter writer, object? value) => WriteValue(writer, value, 0);
 
     /// <summary>Writes bounded structural values without reflection or runtime serializers.</summary>
     /// <param name="writer">Response writer.</param>

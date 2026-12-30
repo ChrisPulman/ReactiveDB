@@ -9,6 +9,9 @@
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <Description>Cross-platform Native AOT workbench for ReactiveDB databases and data source adapters.</Description>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(ReactiveDBHeadless)' == 'true'">
+    <DefineConstants>$(DefineConstants);REACTIVEDB_HEADLESS</DefineConstants>
+  </PropertyGroup>
   <ItemGroup>
     <!-- Returns unused heap memory sooner, which matters more here than collection throughput. -->
     <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="5" />
@@ -19,6 +22,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="ReactiveDB.UI.Tests" />
+    <InternalsVisibleTo Include="ReactiveDB.TwoComputers" />
     <AvaloniaResource Include="../../branding/ReactiveDB.png" Link="Assets/ReactiveDB.png" />
     <EmbeddedResource Include="../../branding/ReactiveDB.svg" LogicalName="reactivedb.svg" />
     <EmbeddedResource Include="../../branding/ReactiveDB-file.svg" LogicalName="reactivedb-file.svg" />

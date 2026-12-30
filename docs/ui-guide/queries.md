@@ -87,7 +87,8 @@ The line below the results tells you what happened:
 | **First 1,000 rows in 20 ms. More are available…** | The row limit was reached. See [Show more rows](#show-more-rows). |
 | **3 statements in 9 ms, 6 rows changed** | The script is complete and changed data. |
 | **Failed after 3 ms** | A statement failed. The results area gives the reason. |
-| **Canceled after 2.4 s, 5,000 rows received** | You stopped the query. The rows that arrived stay visible. |
+| **Canceled after 2.4 s, 5,000 rows received** | You stopped the query. The rows that arrived stay visible, but they are not the whole result, so **Export…**, **Copy to…** and **Save rows as a table…** run the query again. If the script had already finished when you canceled it, the line shows its outcome instead. |
+| **Not confirmed after 2.4 s. The command may have been executed.** | A command was sent to a shared database, but no answer came or you stopped waiting. Check the data before you run it again. |
 
 ### Correct a mistake
 

@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
+
 namespace ReactiveDB.UI.Data.Links;
 
 /// <summary>A named operation that a server offers.</summary>
@@ -30,4 +32,11 @@ internal sealed record LinkOperation(string Name, bool IsCommand, string? Descri
         (false, true) => "query",
         _ => Description!,
     };
+
+    /// <summary>Finds an operation in the list of a server.</summary>
+    /// <param name="operations">Operations, or null when the server does not list them.</param>
+    /// <param name="name">Name.</param>
+    /// <returns>The operation, or null.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static LinkOperation? Find(LinkOperation[]? operations, string name) => Array.Find(operations ?? [], operation => operation.Name == name);
 }

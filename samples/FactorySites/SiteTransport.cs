@@ -16,8 +16,11 @@ internal sealed class SiteTransport : IDisposable
     /// <summary>Maximum simultaneous authenticated or negotiating sessions.</summary>
     private const int MaximumSessions = 32;
 
-    /// <summary>Private root trusted for inbound and outbound connections.</summary>
-    private readonly X509Certificate2 _root;
+    /// <summary>Trust for the clients that connect to this site.</summary>
+    private readonly X509Certificate2Collection _clients = [];
+
+    /// <summary>Trust for the server of each peer, indexed by role.</summary>
+    private readonly Dictionary<string, X509Certificate2Collection> _servers = [];
 
     /// <summary>Inbound server identity.</summary>
     private readonly X509Certificate2 _server;
@@ -29,32 +32,33 @@ internal sealed class SiteTransport : IDisposable
     private readonly X509RevocationMode _mode;
 
     /// <summary>Initializes a new instance of the <see cref="SiteTransport"/> class.</summary>
-    /// <param name="directory">Directory containing root.cer, server.pfx and client.pfx.</param>
+    /// <param name="directory">Directory containing server.pfx, client.pfx and, for sites that share a root, root.cer.</param>
     /// <param name="password">Password protecting the private identities.</param>
+    /// <param name="peers">Permitted peers with their imported certificates, if any.</param>
     /// <param name="mode">Certificate revocation policy.</param>
-    internal SiteTransport(string directory, string password, X509RevocationMode mode)
+    internal SiteTransport(string directory, string password, Peer[] peers, X509RevocationMode mode)
     {
-        _root = X509CertificateLoader.LoadCertificateFromFile(Path.Combine(directory, "root.cer"));
+        _mode = mode;
+        _server = X509CertificateLoader.LoadPkcs12FromFile(Path.Combine(directory, Provision.ServerFile), password);
         try
         {
-            _server = X509CertificateLoader.LoadPkcs12FromFile(Path.Combine(directory, "server.pfx"), password);
+            _client = X509CertificateLoader.LoadPkcs12FromFile(Path.Combine(directory, Provision.ClientFile), password);
             try
             {
-                _client = X509CertificateLoader.LoadPkcs12FromFile(Path.Combine(directory, "client.pfx"), password);
+                LoadTrust(directory, peers);
             }
             catch
             {
-                _server.Dispose();
+                DisposeTrust();
+                _client.Dispose();
                 throw;
             }
         }
         catch
         {
-            _root.Dispose();
+            _server.Dispose();
             throw;
         }
-
-        _mode = mode;
     }
 
     /// <inheritdoc/>
@@ -62,7 +66,7 @@ internal sealed class SiteTransport : IDisposable
     {
         _client.Dispose();
         _server.Dispose();
-        _root.Dispose();
+        DisposeTrust();
     }
 
     /// <summary>Serves a bounded set of sessions and drains them when stopped.</summary>
@@ -70,7 +74,7 @@ internal sealed class SiteTransport : IDisposable
     /// <param name="bind">Local listening endpoint.</param>
     /// <param name="token">Listener and session lifetime.</param>
     /// <returns>Completion after all accepted connections close.</returns>
-    internal async Task ListenAsync(DatabaseLinkServer server, IPEndPoint bind, CancellationToken token)
+    internal async Task ListenAsync(Func<Action, DatabaseLinkServer> server, IPEndPoint bind, CancellationToken token)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var listener = new TcpListener(bind);
@@ -111,12 +115,11 @@ internal sealed class SiteTransport : IDisposable
     }
 
     /// <summary>Connects and negotiates TLS and the reactive protocol within a deadline.</summary>
-    /// <param name="host">DNS host used for server certificate validation.</param>
-    /// <param name="port">Remote listening port.</param>
+    /// <param name="peer">Destination, whose host is also the expected name in the server certificate.</param>
     /// <param name="token">Connection cancellation.</param>
     /// <returns>A client owning its connected transport.</returns>
     /// <exception cref="IOException">The connection deadline expired.</exception>
-    internal async Task<DatabaseLinkClient> ConnectAsync(string host, int port, CancellationToken token)
+    internal async Task<DatabaseLinkClient> ConnectAsync(Peer peer, CancellationToken token)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         const int connectSeconds = 15;
@@ -124,8 +127,8 @@ internal sealed class SiteTransport : IDisposable
         var socket = new TcpClient();
         try
         {
-            await socket.ConnectAsync(host, port, deadline.Token).ConfigureAwait(false);
-            return await DatabaseLinkClient.ConnectReactiveAsync(socket.GetStream(), host, _client, [_root], _mode, deadline.Token).ConfigureAwait(false);
+            await socket.ConnectAsync(peer.Host, peer.Port, deadline.Token).ConfigureAwait(false);
+            return await DatabaseLinkClient.ConnectReactiveAsync(socket.GetStream(), peer.Host, _client, _servers[peer.Role], _mode, deadline.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException error) when (!token.IsCancellationRequested)
         {
@@ -139,12 +142,52 @@ internal sealed class SiteTransport : IDisposable
         }
     }
 
+    /// <summary>Trusts each imported peer by its own certificates only, or all peers by the shared root.</summary>
+    /// <param name="directory">Local site directory.</param>
+    /// <param name="peers">Permitted peers.</param>
+    private void LoadTrust(string directory, Peer[] peers)
+    {
+        foreach (var peer in peers)
+        {
+            if (peer is { ServerCertificate: { } server, ClientCertificate: { } client })
+            {
+                _servers.Add(peer.Role, [X509CertificateLoader.LoadCertificate(Convert.FromBase64String(server))]);
+                _ = _clients.Add(X509CertificateLoader.LoadCertificate(Convert.FromBase64String(client)));
+                continue;
+            }
+
+            if (_clients.Count == 0)
+            {
+                _ = _clients.Add(X509CertificateLoader.LoadCertificateFromFile(Path.Combine(directory, Provision.RootFile)));
+            }
+
+            _servers.Add(peer.Role, _clients);
+        }
+    }
+
+    /// <summary>Releases the certificates of the peers.</summary>
+    private void DisposeTrust()
+    {
+        foreach (var trust in _servers.Values)
+        {
+            foreach (var certificate in trust)
+            {
+                certificate.Dispose();
+            }
+        }
+
+        foreach (var certificate in _clients)
+        {
+            certificate.Dispose();
+        }
+    }
+
     /// <summary>Transfers ownership of an accepted socket to a tracked session.</summary>
     /// <param name="sessions">Tasks joined during shutdown.</param>
     /// <param name="server">Published operations.</param>
     /// <param name="socket">Accepted socket.</param>
     /// <param name="token">Listener cancellation.</param>
-    private void Track(List<Task> sessions, DatabaseLinkServer server, TcpClient socket, CancellationToken token)
+    private void Track(List<Task> sessions, Func<Action, DatabaseLinkServer> server, TcpClient socket, CancellationToken token)
     {
         var session = ServeAsync(server, socket, token);
         sessions.Add(session);
@@ -155,14 +198,20 @@ internal sealed class SiteTransport : IDisposable
     /// <param name="socket">Owned accepted socket.</param>
     /// <param name="token">Session lifetime.</param>
     /// <returns>Completion when the peer leaves or shutdown finishes.</returns>
-    private async Task ServeAsync(DatabaseLinkServer server, TcpClient socket, CancellationToken token)
+    private async Task ServeAsync(Func<Action, DatabaseLinkServer> server, TcpClient socket, CancellationToken token)
     {
         using (socket)
         await using (token.UnsafeRegister(static state => ((TcpClient)state!).Dispose(), socket))
         {
             try
             {
-                await server.ServeAsync(socket.GetStream(), _server, [_root], _mode, token).ConfigureAwait(false);
+                // The link server handles TLS and capability negotiation internally. Its first
+                // authorized site request proves both have succeeded on this connection.
+                using var session = CancellationTokenSource.CreateLinkedTokenSource(token);
+                const int startupSeconds = 15;
+                session.CancelAfter(TimeSpan.FromSeconds(startupSeconds));
+                var endpoint = server(() => session.CancelAfter(Timeout.InfiniteTimeSpan));
+                await endpoint.ServeAsync(socket.GetStream(), _server, _clients, _mode, session.Token).ConfigureAwait(false);
             }
             catch (Exception error) when (error is IOException or SocketException or AuthenticationException or InvalidDataException or OperationCanceledException
                 || (token.IsCancellationRequested && error is ObjectDisposedException))

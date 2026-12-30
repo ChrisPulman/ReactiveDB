@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <IsPackable>false</IsPackable>
+    <Description>Manually launched two-computer acceptance checks for ReactiveDB.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="TestTwoComputerJson" />
+    <ProjectReference Include="../../src/ReactiveDB/ReactiveDB.csproj" />
+    <ProjectReference Include="../../src/ReactiveDB.Sync/ReactiveDB.Sync.csproj" />
+    <ProjectReference Include="../../apps/ReactiveDB.UI/ReactiveDB.UI.csproj">
+      <!-- Native AOT keeps the entry point of a referenced executable when it retains module metadata. -->
+      <AdditionalProperties Condition="'$(PublishAot)' == 'true'">ReactiveDBHeadless=true</AdditionalProperties>
+    </ProjectReference>
+    <ProjectReference Include="../../samples/FactorySites/FactorySites.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(PublishAot)' == 'true'">
+    <!-- The headless desktop case uses native ReactiveDB and linked sessions. It opens no SQL Server connections. -->
+    <RuntimeHostConfigurationOption Include="Switch.Microsoft.Data.SqlClient.EnableAppConfig" Value="false" Trim="true" />
+    <RuntimeHostConfigurationOption Include="Switch.Microsoft.Data.SqlClient.EnableAzureExtensionDiscovery" Value="false" Trim="true" />
+  </ItemGroup>
+</Project>

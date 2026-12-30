@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Security.Authentication;
 using Microsoft.Data.Sqlite;
 using Npgsql;
+using ReactiveDB.UI.Data.Links;
 using ReactiveDB.UI.State;
 
 namespace ReactiveDB.UI.Tests.State;
@@ -93,6 +94,8 @@ public sealed class ErrorTextTests
         (
             new IOException("Closed", new AuthenticationException("Untrusted")),
             "The secure connection was refused. Check that the certificate is valid and names this server. For a private certificate, choose the file of its certificate authority."),
+        (new UncertainCommandException("The command may have been executed.", new SocketException()), "The command may have been executed."),
+        (new UncertainCommandException("The command may have been executed.", new OperationCanceledException()), "The command may have been executed."),
         (new InvalidOperationException("Exception while writing to stream"), "The connection to the server was lost. Check the network and the server, then try again."),
         (new ObjectDisposedException("pages"), "This result was closed or replaced by a newer one. Run the query again."),
         (

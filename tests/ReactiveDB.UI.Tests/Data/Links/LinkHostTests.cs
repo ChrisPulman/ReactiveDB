@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Net;
+using System.Net.Sockets;
 using System.Security.Authentication;
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Links;
@@ -158,9 +160,31 @@ public sealed class LinkHostTests
         await Assert.That(await fixture.RequestsAsync(operation.Name)).Contains("Ada|slow||Failed: it took longer than the limit of 1 second");
         fixture.Update(operation with { Seconds = SharedOperation.DefaultSeconds });
         var running = Task.Run(() => SessionReader.TextAsync(ada, operation.Name));
-        await Eventually.HoldsAsync(() => fixture.Host.Connected().Count == 1);
+
+        // An earlier connection can still be open, so only the work itself shows that the operation runs.
+        await Eventually.HoldsAsync(() => fixture.Host.Running() == 1);
         fixture.Revoke(client, operation);
         await Assert.That(async () => await running).Throws<AuthenticationException>();
+        const string withdrawn = "Ada|slow||Failed: the access was withdrawn while it was running";
+        await Assert.That(await fixture.RequestsAsync(withdrawn)).Contains(withdrawn);
+    }
+
+    /// <summary>A request that arrives between the new rules and the end of its connection is refused like a withdrawn certificate, not like a missing permission.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RefusesWithdrawnClientBeforeItsConnectionCloses()
+    {
+        await using var fixture = await LinkFixture.StartAsync(Items);
+        var (client, identity) = fixture.Invite("Ada");
+        var port = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var stopping = new CancellationTokenSource();
+
+        var serving = ServeWithdrawingAsync(fixture, client, port, stopping.Token);
+        using var connection = new LinkConnection(new("Shop", [LinkAddresses.Localhost], await port.Task), identity);
+        await Assert.That(() => connection.RunAsync(new(ListName, false, null), CancellationToken.None)).Throws<AuthenticationException>().WithMessageContaining("refused the client certificate");
+        await stopping.CancelAsync();
+        await serving;
+        await Assert.That(await fixture.RequestsAsync(ListName)).Contains($"Ada|{ListName}||{Withdrawn}");
     }
 
     /// <summary>A failed operation, an answer that is too large and a wrong kind have clear reasons for the owner and none for the client.</summary>
@@ -199,6 +223,25 @@ public sealed class LinkHostTests
         await Assert.That(await SessionReader.TextAsync(fixture.Database, "SELECT count(*) FROM items")).IsEqualTo("1");
     }
 
+    /// <summary>A command counts the changed rows of all its statements, also of those that return rows, and a trial tells the same number.</summary>
+    /// <param name="sql">Command.</param>
+    /// <param name="expected">Changed rows.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("UPDATE items SET name = 'A' WHERE id < 3 RETURNING id; UPDATE items SET name = 'B' WHERE id = 3 RETURNING id", 3)]
+    [Arguments("BEGIN; UPDATE items SET name = 'A' RETURNING id; DELETE FROM items WHERE id = 1; COMMIT", 4)]
+    [Arguments("DELETE FROM items WHERE id = 1; SELECT id FROM items; INSERT INTO items VALUES (4, 'Nib') RETURNING id", 2)]
+    public async Task CountsRowsOfEveryStatement(string sql, long expected)
+    {
+        await using var fixture = await LinkFixture.StartAsync(Items);
+        var (_, identity) = fixture.Invite("Ada");
+        fixture.Update(new SharedOperation(ClearName, sql, true));
+        await using var ada = await fixture.ConnectAsync(identity);
+        await Assert.That(await LinkRunner.TryAsync(fixture.Database, sql, CancellationToken.None)).IsEqualTo(expected);
+        await Assert.That((await ada.RunAsync(ClearName, CancellationToken.None)).Affected).IsEqualTo(expected);
+        _ = await fixture.RequestsAsync($"Ada|{ClearName}|{expected}|OK");
+    }
+
     /// <summary>A server that stops abruptly makes the client unreachable until it runs again.</summary>
     /// <returns>Test completion.</returns>
     [Test]
@@ -229,11 +272,11 @@ public sealed class LinkHostTests
         using var mixed = new LinkIdentity(stranger.Certificate, known.Authorities);
         await Assert.That(() => fixture.ConnectAsync(mixed)).Throws<AuthenticationException>().WithMessageContaining("refused");
         await Assert.That((await fixture.RequestsAsync("Refused"))[0]).Contains("Refused");
-        using var client = new System.Net.Sockets.TcpClient();
+        using var client = new TcpClient();
         await client.ConnectAsync(LinkAddresses.Localhost, fixture.Host.Port);
         await client.GetStream().WriteAsync("GET / HTTP/1.1\r\n\r\n"u8.ToArray());
         await Eventually.HoldsAsync(() => fixture.Activity.Total > 1);
-        await Assert.That(() => LinkHost.Start(fixture.Database, new(System.Net.IPAddress.Loopback, fixture.Host.Port), stranger.Certificate, [], new([], []), fixture.Activity))
+        await Assert.That(() => LinkHost.Start(fixture.Database, new(IPAddress.Loopback, fixture.Host.Port), stranger.Certificate, [], new([], []), fixture.Activity))
             .Throws<IOException>().WithMessageContaining("is used by another program");
     }
 
@@ -245,5 +288,34 @@ public sealed class LinkHostTests
     [Arguments(80, "Port 80 is not allowed for this account. Choose a port above 1023.")]
     [Arguments(5480, "Port 5480 is reserved on this computer. Choose another port.")]
     public async Task DeniedPortIsExplained(int port, string message) =>
-        await Assert.That(LinkHost.Explain(new((int)System.Net.Sockets.SocketError.AccessDenied), port)).IsEqualTo(message);
+        await Assert.That(LinkHost.Explain(new((int)SocketError.AccessDenied), port)).IsEqualTo(message);
+
+    /// <summary>Serves connections without a host, which would close them after new rules. The access of the client is withdrawn after it was recognized and before its request is read.</summary>
+    /// <param name="fixture">Shared database.</param>
+    /// <param name="client">Client that loses its access.</param>
+    /// <param name="port">Receives the port.</param>
+    /// <param name="stopping">Ends the wait for connections.</param>
+    /// <returns>Completion after the end was requested.</returns>
+    private static async Task ServeWithdrawingAsync(LinkFixture fixture, SharedClient client, TaskCompletionSource<int> port, CancellationToken stopping)
+    {
+        using var context = fixture.CreateContext(new([List], [client]));
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        port.SetResult(((IPEndPoint)listener.LocalEndpoint).Port);
+        while (!stopping.IsCancellationRequested)
+        {
+            Socket socket;
+            try
+            {
+                socket = await listener.AcceptSocketAsync(stopping);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            using var conversation = new LinkConversation(context, socket, stopping);
+            await conversation.RunAsync(() => context.Rules = new([List], [client with { IsRevoked = true }]));
+        }
+    }
 }

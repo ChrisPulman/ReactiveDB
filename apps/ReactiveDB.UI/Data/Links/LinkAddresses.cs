@@ -85,7 +85,7 @@ internal static class LinkAddresses
     /// <returns>The free port, or null when it is used.</returns>
     private static int? TryPort(int port)
     {
-        if (port != 0 && IsUsed(port))
+        if (port != 0 && (IsUsed(port) || IsBound(IPAddress.Loopback, port) || (Socket.OSSupportsIPv6 && IsBound(IPAddress.IPv6Loopback, port))))
         {
             return null;
         }
@@ -107,6 +107,25 @@ internal static class LinkAddresses
         catch (SocketException)
         {
             return null;
+        }
+    }
+
+    /// <summary>Reports whether a program holds a port on one address. macOS allows the port on all addresses although a program holds it on one.</summary>
+    /// <param name="address">Address of this computer.</param>
+    /// <param name="port">Port.</param>
+    /// <returns>Whether the port is used there. An address that this computer does not have is not used.</returns>
+    private static bool IsBound(IPAddress address, int port)
+    {
+        using var socket = new Socket(address.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
+        try
+        {
+            socket.ExclusiveAddressUse = true;
+            socket.Bind(new IPEndPoint(address, port));
+            return false;
+        }
+        catch (SocketException error)
+        {
+            return error.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied;
         }
     }
 

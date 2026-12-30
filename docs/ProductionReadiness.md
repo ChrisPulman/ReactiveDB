@@ -83,7 +83,7 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 | [RL4 · #799](https://github.com/ChrisPulman/ReactiveDB/issues/799) | Reconnect and restore subscriptions without replaying writes | Publish connection state, detect loss, reconnect with bounded jitter and restore current snapshots. Verify terminal failures, cancellation and uncertain command outcomes. |
 | [RL5 · #800](https://github.com/ChrisPulman/ReactiveDB/issues/800) | Integrate push subscriptions with desktop sharing and dashboards | Support live desktop hosts and dashboards, keep V1 compatibility, document LAN and internet patterns and update diagrams. Verify with TUnit. |
 
-**Evidence for each issue, 27 December 2026.** The named tests run on .NET 10 and .NET 11. They use real loopback sockets with mutual TLS unless a controlled in-memory transport is needed to fix the order of events. No test covers routing between two computers.
+**Evidence for each issue, 27 December 2026.** The named tests run on .NET 10 and .NET 11. They use real loopback sockets with mutual TLS unless a controlled in-memory transport is needed to fix the order of events. The CI tests do not cover routing between two computers. A separate program does: on 29 December 2026 it passed all 12 cases between two Windows computers in both directions. See [Two-computer acceptance](TwoComputerAcceptance.md).
 
 | Issue | Proven by |
 | --- | --- |

@@ -39,6 +39,79 @@ public sealed partial class DatabaseLinkServer
         }
     }
 
+    /// <summary>Serves reactive V1 for a custom host on an owned WebSocket of an already authenticated HTTP principal.</summary>
+    /// <param name="socket">Open owned WebSocket accepted by the HTTP host.</param>
+    /// <param name="principal">Trusted authenticated HTTP identity, never supplied by a wire message.</param>
+    /// <param name="authorize">Checks the principal name, the operation and whether it is a subscription.</param>
+    /// <param name="execute">Executes an authorized operation.</param>
+    /// <param name="watch">Provides committed snapshots for an authorized query.</param>
+    /// <param name="cancellationToken">Session lifetime.</param>
+    /// <returns>Session completion.</returns>
+    /// <exception cref="UnauthorizedAccessException">The principal lacks an authenticated name.</exception>
+    /// <exception cref="InvalidOperationException">The socket is not open.</exception>
+    /// <exception cref="InvalidDataException">The peer does not negotiate reactive V1.</exception>
+    /// <exception cref="TaskCanceledException">The host canceled the negotiated session.</exception>
+    /// <remarks>The host must require HTTPS, validate browser Origin with <see cref="ValidateWebSocketOrigin"/> and authenticate before it accepts the upgrade.</remarks>
+    public static async Task ServeReactiveWebSocketAsync(
+        WebSocket socket,
+        ClaimsPrincipal principal,
+        Func<string, string, bool, CancellationToken, ValueTask<bool>> authorize,
+        Func<string, CancellationToken, Task<byte[]>> execute,
+        Func<string, CancellationToken, IAsyncEnumerable<DatabaseLinkUpdate>> watch,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(socket);
+        var stream = new DatabaseLinkWebSocketStream(socket);
+        try
+        {
+            ArgumentNullException.ThrowIfNull(principal);
+            ArgumentNullException.ThrowIfNull(authorize);
+            ArgumentNullException.ThrowIfNull(execute);
+            ArgumentNullException.ThrowIfNull(watch);
+            var identity = principal.Identity;
+            if (identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(identity.Name))
+            {
+                throw new UnauthorizedAccessException("WebSocket links require an authenticated named principal.");
+            }
+
+            if (socket.State != WebSocketState.Open)
+            {
+                throw new InvalidOperationException("WebSocket link must be open.");
+            }
+
+            var request = await DatabaseLinkFrame.ReadAsync(stream, DatabaseLinkFrame.MaximumRequestLength, cancellationToken).ConfigureAwait(false);
+            if (!request.AsSpan().SequenceEqual(DatabaseLinkFrame.Request("reactivedb.subscribe")))
+            {
+                throw new InvalidDataException("WebSocket link requires reactive V1 negotiation.");
+            }
+
+            var session = DatabaseLinkSession.ServeAsync(
+                stream,
+                (name, observing, token) => authorize(identity.Name, name, observing, token),
+                execute,
+                watch,
+                cancellationToken);
+            await session.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            if (session.Exception is { } errors)
+            {
+                var error = errors.InnerExceptions[0];
+                if (error is not EndOfStreamException || socket.CloseStatus != WebSocketCloseStatus.NormalClosure)
+                {
+                    ExceptionDispatchInfo.Throw(error);
+                }
+            }
+
+            if (session.IsCanceled)
+            {
+                throw new TaskCanceledException(session);
+            }
+        }
+        finally
+        {
+            await stream.DisposeAsync().ConfigureAwait(false);
+        }
+    }
+
     /// <summary>Serves an owned authenticated socket after enforcing the browser Origin allowlist.</summary>
     /// <param name="socket">Open owned WebSocket accepted by the HTTP host.</param>
     /// <param name="principal">Trusted authenticated HTTP identity.</param>
@@ -77,56 +150,14 @@ public sealed partial class DatabaseLinkServer
     /// The host must require HTTPS, validate browser Origin, authenticate before accepting the upgrade and pass its trusted principal.
     /// The existing authorization callback receives the principal name on each operation and update.
     /// </remarks>
-    public async Task ServeWebSocketAsync(WebSocket socket, ClaimsPrincipal principal, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(socket);
-        var stream = new DatabaseLinkWebSocketStream(socket);
-        try
-        {
-            ArgumentNullException.ThrowIfNull(principal);
-            var identity = principal.Identity;
-            if (identity?.IsAuthenticated != true || string.IsNullOrWhiteSpace(identity.Name))
-            {
-                throw new UnauthorizedAccessException("WebSocket links require an authenticated named principal.");
-            }
-
-            if (socket.State != WebSocketState.Open)
-            {
-                throw new InvalidOperationException("WebSocket link must be open.");
-            }
-
-            var request = await DatabaseLinkFrame.ReadAsync(stream, DatabaseLinkFrame.MaximumRequestLength, cancellationToken).ConfigureAwait(false);
-            if (!request.AsSpan().SequenceEqual(DatabaseLinkFrame.Request("reactivedb.subscribe")))
-            {
-                throw new InvalidDataException("WebSocket link requires reactive V1 negotiation.");
-            }
-
-            var session = DatabaseLinkSession.ServeAsync(
-                stream,
-                (name, observing, token) => _authorize is null ? ValueTask.FromResult(false) : AuthorizeAsync(identity.Name, name, observing, token),
-                ExecuteAsync,
-                (name, token) => _manager.WatchAsync(name, ct => ObserveAsync(name, ct), token),
-                cancellationToken);
-            await session.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            if (session.Exception is { } errors)
-            {
-                var error = errors.InnerExceptions[0];
-                if (error is not EndOfStreamException || socket.CloseStatus != WebSocketCloseStatus.NormalClosure)
-                {
-                    ExceptionDispatchInfo.Throw(error);
-                }
-            }
-
-            if (session.IsCanceled)
-            {
-                throw new TaskCanceledException(session);
-            }
-        }
-        finally
-        {
-            await stream.DisposeAsync().ConfigureAwait(false);
-        }
-    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task ServeWebSocketAsync(WebSocket socket, ClaimsPrincipal principal, CancellationToken cancellationToken) => ServeReactiveWebSocketAsync(
+        socket,
+        principal,
+        (identity, name, observing, token) => _authorize is null ? ValueTask.FromResult(false) : AuthorizeAsync(identity, name, observing, token),
+        ExecuteAsync,
+        (name, token) => _manager.WatchAsync(name, ct => ObserveAsync(name, ct), token),
+        cancellationToken);
 
     /// <summary>Checks that a URI describes only a browser HTTP origin.</summary>
     /// <param name="origin">Origin to inspect.</param>

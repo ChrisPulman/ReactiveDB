@@ -94,13 +94,19 @@ Double-click an operation in the explorer. With the keyboard, select it and pres
 
 A query opens a page with its rows. You can sort, copy and export them like any other result. When the server advertises live-query support, shared query pages and dashboard tiles receive pushed full results directly. Their rows follow committed changes without polling. Servers without that support retain ordinary request mode.
 
+A live query can read only the shared database itself. A query that also reads a database [attached](opening-sources.md) to it is not live: its page asks for the rows once, and **Run again** asks for them again. It cannot supply a dashboard tile.
+
 - Press <kbd>F5</kbd> or select **Run again** to request rows in ordinary mode, or resume a stopped live query. A running live query already follows new snapshots.
 - Press <kbd>Esc</kbd> or select **Cancel** to stop waiting or stop the live subscription. Run it again to resume.
 - If the text above the rows says that the owner limits them, there may be more rows. Ask the owner for a higher limit or for a query with a narrower choice.
 
 A command changes the shared database for everybody. Read the description in the question, and select **Run command** only if you want this. The message at the bottom shows how many rows changed. There is no undo.
 
-When the connection is lost, the page tells you so, and the earlier rows stay visible. It tries again within a few seconds and shows the new rows as soon as the owner shares the database again. A dashboard tile marks its rows as earlier ones until then. If the owner ends a live query, select **Run again**. A command does not run again by itself. If the connection was lost while it ran, it may have been completed, so check the data first.
+When the connection is lost, the page tells you so, and the earlier rows stay visible. It tries again within a few seconds and shows the new rows as soon as the owner shares the database again. A dashboard tile marks its rows as earlier ones until then. If the owner ends a live query, select **Run again**.
+
+The owner can replace a query by a command with the same name, or stop offering it. The page then shows **Not run** and the reason, also after an interruption. To run the command, open it from the explorer, which asks first. An export or a copy that needs the rows again does not run it either.
+
+A command does not run again by itself. If its answer was lost, it may have been executed, even if the server answers again. Check the data before you run it again, or ask the owner, who sees the outcome in **Activity**. The same applies if you cancel a command after it was sent: the message then says that the command may have been executed. If the answer had already arrived, you see how many rows changed. **Canceled** alone means that it was not sent. If you cancel a query after it was sent, the message adds that the server may still finish the request.
 
 ![Rows of the shared query orders.list, with the operations of the shared database in the explorer](images/shared-query.png)
 
@@ -228,7 +234,7 @@ Whoever has a `.pfx` file and its password can act as your computer. Keep it in 
 
 Other .NET programs connect with the class `DatabaseLinkClient` of ReactiveDB. The page [Secure database links](../SecureDatabaseLinks.md) describes it. Programs that need live results can opt into reactive mode with `ConnectReactiveAsync` and subscribe to an allowed query with `WatchQueryAsync` or `ObserveQuery`; see [reactive links](../ReactiveLinks.md). The owner still chooses the query and its access. Clients cannot subscribe to commands or send their own SQL.
 
-A live query receives full snapshots of current rows. Slow consumers may skip intermediate versions, and reconnecting receives current state rather than missed changes. `ReconnectingDatabaseLink` restores query subscriptions but never retries commands. After a connection fails during a command, check the resulting data before running it again.
+A live query receives full snapshots of current rows. Slow consumers may skip intermediate versions, and reconnecting receives current state rather than missed changes. `ReconnectingDatabaseLink` restores query subscriptions but never retries commands. The version of a snapshot always belongs to its rows, also while the owner changes the database all the time. Queries that read an attached database cannot be watched, because that database has versions of its own. They can still be requested. After a connection fails during a command, check the resulting data before running it again.
 
 1. [Invite](#invite-someone) the program, and choose **Certificate files for other programs (.pfx and .crt)** in **Files**.
 2. Copy both files to the program. The `.pfx` file is its own certificate. The file that ends in `-authority.crt` is your authority.
@@ -253,7 +259,10 @@ Use this when a client has a certificate already, for example because it uses an
 | **The connection ended before access was confirmed.** | The server refused the client certificate, or the sign-in took too long. The owner sees the reason in **Activity**. If the access has ended or was withdrawn, ask for a new invitation. |
 | **The connection to** … **ended during TLS authentication.** | The connection broke off while both sides checked each other. Try again. If it happens again, the owner checks **Activity** for a timeout or a certificate problem. |
 | **The identity of** … **could not be verified.** | Another computer answers at this address, or the owner created a new authority. Ask the owner for the present fingerprint and a new invitation. |
-| … **failed on** … | The owner sees the reason in **Activity**. Often the operation took longer than its time limit, the answer is larger than 1 MiB, or an open transaction of the owner blocks a command. |
+| … **failed on** … | The query failed. The owner sees the reason in **Activity**. Often it took longer than its time limit, or the answer is larger than 1 MiB. |
+| **You stopped waiting before** … **confirmed** …, … **did not confirm** …, **The answer to** … **was lost** or **The answer of** … **cannot be read.** | The command may have been executed. Check the data before you run it again. The owner sees in **Activity** whether it was executed. If it failed, it often took longer than its time limit, or an open transaction of the owner blocked it. |
+| … **is a command now, so it was not run.** | The owner has replaced the query by a command. Open it from the explorer if you want to run it. If the message says that an earlier request got no answer, check the data first. |
+| … **does not offer** … **any more, so it was not run.** | The owner has removed the query, or this client may not use it any more. Ask the owner. |
 | **Port** … **is used by another program.** | The owner chooses another **Port** in **Settings…**, or closes the other program. |
 | **This client could never connect** … | Your certificate authority has not signed the certificate, or it has expired. Invite the client instead. |
 | **The settings for sharing** … **are damaged** … | The owner shares the database again and invites the clients again. The message, which the section **Share** shows too, names a copy of the old file. |
@@ -261,6 +270,7 @@ Use this when a client has a certificate already, for example because it uses an
 ## Limits
 
 - A shared database can have 64 connections at the same time. Four operations run at the same time, and others wait.
+- A live query cannot read an attached database.
 - One answer holds at most 1 MiB and 100,000 rows.
 - Clients see the operations, but no tables, columns or SQL of the database.
 - Dates, times, numbers and binary values arrive with their types. Lists and structures arrive as text, and infinite numbers arrive empty.

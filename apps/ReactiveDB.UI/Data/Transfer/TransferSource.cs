@@ -158,7 +158,7 @@ internal static class TransferSource
         ColumnNames names,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var channel = session.OpenChannel();
+        var channel = LinkSession.OpenQueries(session);
         await using var closing = channel.ConfigureAwait(false);
         await foreach (var statement in channel.ExecuteAsync(sql, new(0, parameters), cancellationToken).ConfigureAwait(false))
         {

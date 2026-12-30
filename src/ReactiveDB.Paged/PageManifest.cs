@@ -117,6 +117,16 @@ internal sealed record PageManifest(long Version, int Columns, long Count, long 
     /// <returns>This generation, or a copy with a new identity.</returns>
     internal PageManifest Identify() => Store == Guid.Empty ? this with { Store = Guid.NewGuid(), Tagged = End } : this;
 
+    /// <summary>Verifies the checksum, the structure and the store of a data page.</summary>
+    /// <param name="page">Bytes of the page.</param>
+    /// <param name="number">Physical page.</param>
+    /// <exception cref="InvalidDataException">The page is damaged or belongs to another store.</exception>
+    internal void ValidatePage(ReadOnlySpan<byte> page, long number)
+    {
+        _ = ColumnPage.Validate(page, number, Columns);
+        ValidateStore(page, number);
+    }
+
     /// <summary>Rejects an intact page that another store wrote.</summary>
     /// <param name="page">Verified page.</param>
     /// <param name="number">Physical page.</param>
