@@ -195,6 +195,44 @@ jobs:
           grep -q '^sql=aggregate groups=100 total=16000000 .*spillBytes=[1-9]' "$log"
           grep -Fxq 'sql-checks=passed' "$log"
 
+  # One undisturbed hour of durable writes on a computer that runs nothing else.
+  capacity-hour:
+    if: github.event_name == 'workflow_dispatch' && inputs.runner_profile == 'none'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Publish the soak with Native AOT
+        run: dotnet publish scripts/CapacitySoak -c Release -f net11.0 --use-current-runtime -warnaserror -o artifacts/capacity
+      - name: Write for one hour, then reopen and compare every row
+        env:
+          DOTNET_GCHeapHardLimit: '10000000'
+          DOTNET_EnableDiagnostics: '0'
+        run: |
+          set -o pipefail
+          mkdir -p artifacts/results
+          artifacts/capacity/CapacitySoak beta | tee artifacts/results/capacity.txt
+          grep -q '^PASS' artifacts/results/capacity.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: platform-capacity-${{ matrix.os }}
+          path: artifacts/results
+
   desktop-full:
     if: github.event_name == 'workflow_dispatch' && inputs.runner_profile == 'none'
     strategy:

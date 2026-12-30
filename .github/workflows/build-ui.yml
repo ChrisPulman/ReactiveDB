@@ -27,6 +27,7 @@ jobs:
   application:
     name: Application (${{ matrix.rid }})
     strategy:
+      fail-fast: false
       matrix:
         rid: ${{ fromJSON(inputs.runtimes) }}
     runs-on: ${{ fromJSON('{"win-x64":"windows-latest","win-arm64":"windows-11-vs2026-arm","linux-x64":"ubuntu-latest","linux-arm64":"ubuntu-26.04-arm","osx-x64":"macos-26-intel","osx-arm64":"macos-latest"}')[matrix.rid] }}

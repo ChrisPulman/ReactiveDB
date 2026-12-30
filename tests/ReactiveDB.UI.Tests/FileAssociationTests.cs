@@ -425,6 +425,24 @@ public sealed partial class FileAssociationTests
         await Assert.That(shell.Read(ExtensionKey, string.Empty)).IsEqualTo(OtherProgram);
     }
 
+    /// <summary>Removes the entry that Explorer copies after it opens a database, and keeps the entry of another application.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task WindowsRemovesTheEntryOfExplorer()
+    {
+        const string explorer = @"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\.dbrx\OpenWithProgids";
+        using var directory = new TemporaryDirectory();
+        var shell = new MemoryShell();
+        shell.Write(explorer, OtherProgram, string.Empty);
+        var association = new WindowsAssociation(shell, WindowsExecutable, directory.Root);
+        _ = await association.RegisterAsync(CancellationToken.None);
+        shell.Write(explorer, WindowsAssociation.ProgramId, string.Empty);
+
+        _ = await association.UnregisterAsync(CancellationToken.None);
+
+        await Assert.That(shell.ReadNames(explorer)).IsEquivalentTo([OtherProgram]);
+    }
+
     /// <summary>Finds only the main executable of an application bundle.</summary>
     /// <param name="executable">The executable.</param>
     /// <param name="expected">The bundle.</param>

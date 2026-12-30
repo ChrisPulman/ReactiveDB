@@ -36,22 +36,22 @@ These labels describe evidence in this repository and its recorded runs. Configu
 | Windows Server 2025 | **native run** | Strict hosted x64 matrix passed. |
 | macOS | **native run** | Hosted aggregate CI passed on x64 and Arm64. |
 | Ubuntu | **native run** | Hosted aggregate CI passed on x64 and Arm64. |
-| Debian | **not verified** | Container recovery jobs are configured and pending CI. |
+| Debian | **container** | Container recovery passed on x64 and Arm64 in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). |
 | Native RHEL | **not verified** | |
 | UBI 9.8 | **not verified** | Container recovery pending CI. |
 | Native Fedora | **not verified** | |
 | Fedora 45 container | **not verified** | Recovery pending CI. |
-| Alpine/musl x64 | **container** | Existing SDK-container checks passed. New distro recovery is pending CI. |
-| Alpine/musl arm64 | **not verified** | Recovery pending CI. |
+| Alpine/musl x64 | **container** | SDK-container checks and the recovery passed in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). |
+| Alpine/musl arm64 | **container** | Recovery passed in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). |
 | Docker | **container** | Standard and Alpine SDK-container checks passed on x64. |
 | Raspberry Pi OS | **not verified** | No Raspberry Pi board run. |
 | Embedded Linux boards | **not verified** | No board run. |
 | Android emulator | **emulator or simulator** | Pixel 7 x64 emulator recovery passed. |
 | Physical Android | **not verified** | |
-| iOS/iPadOS simulator | **build only** | Simulator build passed. New recovery jobs are pending CI. |
+| iOS/iPadOS simulator | **emulator or simulator** | iPhone and iPad recovery passed in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). |
 | Physical iPhone/iPad | **not verified** | |
 | Playwright Chromium and Firefox | **native run** | Candidate Windows runs passed. See [browser evidence](ExtendedPlatforms.md#browser-runs) for the earlier Windows and Ubuntu runs. |
-| Playwright WebKit | **not verified** | Earlier runs passed. Candidate Windows qualification is open after five timeouts. |
+| Playwright WebKit | **native run** | The candidate passed on Ubuntu in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). On Windows five cases timed out. |
 | Safari | **not verified** | |
 | Mobile browsers | **not verified** | |
 

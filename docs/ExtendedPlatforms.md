@@ -11,22 +11,22 @@ The [extended platform workflow](../.github/workflows/platform-engine.yml) suppl
 | Windows Server | x64 | **native run** | Strict hosted matrix passed on Windows Server 2025 x64. | 10, 11 |
 | macOS | x64, arm64 | **native run** | Hosted aggregate CI passed on both architectures. | 10, 11 |
 | Ubuntu | x64, arm64 | **native run** | Hosted aggregate CI passed on both architectures. New Ubuntu container recovery lanes are pending CI. | 10, 11 |
-| Debian | x64, arm64 | **not verified** | Debian 12.12 container recovery lanes are configured. CI has not run. | 11 |
+| Debian | x64, arm64 | **container** | Debian 12 container recovery passed on both architectures in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). | 11 |
 | Native RHEL | x64, arm64 | **not verified** | Native hardware run pending. | 11 |
 | UBI 9.8 | x64, arm64 | **not verified** | RHEL-compatible container recovery lanes are pending CI. | 11 |
 | Native Fedora | x64, arm64 | **not verified** | Earlier WSL2 evidence applies to the capacity profile in that guest. | 11 |
 | Fedora 45 container | x64, arm64 | **not verified** | Container recovery lanes are pending CI. | 11 |
 | Raspberry Pi OS | arm64 | **not verified** | No Raspberry Pi board run. | 10, 11 |
-| Alpine/musl | x64 | **container** | Existing SDK-container checks passed. Alpine 3.23.3 recovery is pending CI. | 10, 11 |
-| Alpine/musl | arm64 | **not verified** | Alpine 3.23.3 recovery is pending CI. | 11 |
+| Alpine/musl | x64 | **container** | SDK-container checks passed. Alpine 3.23.3 recovery passed in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). | 10, 11 |
+| Alpine/musl | arm64 | **container** | Alpine 3.23.3 recovery passed in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). | 11 |
 | Docker | x64 | **container** | Standard and Alpine SDK-container checks passed on x64. New distro recovery lanes are pending CI. | 10, 11 |
 | 64-bit embedded Linux | x64, arm64 | **not verified** | No embedded board run. | 10, 11 |
 | Android emulator | x64 | **emulator or simulator** | Pixel 7 Android 16/API 36 emulator passed push, checkpoint, reopen and process recovery. | 11 |
 | Physical Android | arm64 | **not verified** | No physical-device run. | 11 |
-| iOS/iPadOS simulator | arm64 | **build only** | Hosted simulator build passed; iPhone and iPad recovery jobs are configured and pending CI. | 11 |
+| iOS/iPadOS simulator | arm64 | **emulator or simulator** | iPhone 18 Pro Max and iPad mini simulators with iOS 27.2 kept each observed commit through SIGKILL in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). | 11 |
 | Physical iPhone/iPad | arm64 | **not verified** | No physical-device run. | 11 |
-| Playwright Chromium and Firefox | x64 | **native run** | The candidate passed on Windows 11. Earlier evidence also covers Ubuntu 24.04. The hosted `browser-engines` run is pending. | 10 |
-| Playwright WebKit | x64 | **not verified** | Earlier Windows and Ubuntu runs passed. The candidate passed 2/7 on Windows, with five timeouts. See [browser runs](#browser-runs). | 10 |
+| Playwright Chromium and Firefox | x64 | **native run** | The candidate passed on Windows 11. All 14 cases also passed on Ubuntu 24.04 in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). | 10 |
+| Playwright WebKit | x64 | **native run** | All 7 cases passed on Ubuntu 24.04 in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). On Windows the candidate passed 2/7, with five timeouts. See [browser runs](#browser-runs). | 10 |
 | Safari | 64-bit | **not verified** | No run evidence. | 10 |
 | Mobile browsers | 64-bit | **not verified** | No run evidence. | 10 |
 
@@ -82,7 +82,7 @@ pwsh tests/ReactiveDB.Browser.EndToEndTests/bin/Release/net10.0/playwright.ps1 i
 dotnet run --no-build --project tests/ReactiveDB.Browser.EndToEndTests -c Release
 ```
 
-The `browser-engines` job uses Ubuntu 24.04, installs the .NET 10 WebAssembly workload and has a 30-minute job limit. Its first hosted run is pending.
+The `browser-engines` job uses Ubuntu 24.04, installs the .NET 10 WebAssembly workload and has a 30-minute job limit. It passed all 21 cases for commit `09e472d3` in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489).
 
 Results on 29 December 2026 with Playwright 1.66.1, the .NET 11 SDK and the `net10.0` sample:
 
@@ -92,9 +92,9 @@ Results on 29 December 2026 with Playwright 1.66.1, the .NET 11 SDK and the `net
 | Firefox | 162.0.1 | 7 of 7 cases | 7 of 7 cases |
 | WebKit | 27.2 | 7 of 7 cases | 7 of 7 cases |
 
-The Ubuntu run used the commands of the job in a new system with four processors, on the same computer as the Windows run. Building took 96 seconds, installing the browsers 57 seconds and the tests 135 seconds. A second run of the tests passed as well. The first run on a GitHub runner is not part of this record.
+The Ubuntu run used the commands of the job in a new system with four processors, on the same computer as the Windows run. Building took 96 seconds, installing the browsers 57 seconds and the tests 135 seconds. A second run of the tests passed as well.
 
-**R25 candidate, 30 December 2026.** On this Windows 11 x64 computer, the Release .NET 10 browser suite passed 7/7 on Chromium and 7/7 on Firefox. WebKit 27.2 passed 2/7. The other five reached the three-minute deadline in the foreign-Origin and missing-session, quota, earlier-image, missing-data and restart cases. The run establishes no candidate WebKit acceptance. The earlier results above remain historical evidence and the hosted job is pending.
+**R25 candidate, 30 December 2026.** On this Windows 11 x64 computer, the Release .NET 10 browser suite passed 7/7 on Chromium and 7/7 on Firefox. WebKit 27.2 passed 2/7. The other five reached the three-minute deadline in the foreign-Origin and missing-session, quota, earlier-image, missing-data and restart cases. The WebKit acceptance of the candidate therefore rests on the hosted Ubuntu run. WebKit on Windows has no product that uses it.
 
 Limits of these runs:
 
