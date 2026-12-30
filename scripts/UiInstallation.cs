@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
 using System.Text;
@@ -22,6 +23,9 @@ internal sealed record UiInstallation(string Older, string Installer)
     /// <summary>The inventory of the updater.</summary>
     internal const string Inventory = ".reactivedb-files";
 
+    /// <summary>The time between two looks at the application.</summary>
+    internal static readonly TimeSpan Step = TimeSpan.FromMilliseconds(500);
+
     /// <summary>The name of the application, its folders and its shortcut.</summary>
     private const string Name = "ReactiveDB";
 
@@ -30,9 +34,6 @@ internal sealed record UiInstallation(string Older, string Installer)
 
     /// <summary>Windows needs more time on a busy runner.</summary>
     private static readonly TimeSpan Limit = TimeSpan.FromMinutes(2);
-
-    /// <summary>The time between two looks at the application.</summary>
-    private static readonly TimeSpan Step = TimeSpan.FromMilliseconds(500);
 
     /// <summary>The keys of the current user that must not exist without the application.</summary>
     private static readonly string[] Keys =
@@ -165,7 +166,7 @@ internal sealed record UiInstallation(string Older, string Installer)
     /// <exception cref="TimeoutException">The phase exceeded its deadline.</exception>
     internal static async Task PhaseAsync(string phase, Func<CancellationToken, Task> check)
     {
-        await Console.Out.WriteLineAsync($"[{TimeProvider.System.GetUtcNow():O}] {phase}.");
+        await LogAsync(phase);
         using var deadline = new CancellationTokenSource(Limit);
         try
         {
@@ -177,6 +178,12 @@ internal sealed record UiInstallation(string Older, string Installer)
             throw new TimeoutException($"{phase} timed out after {Limit}.", error);
         }
     }
+
+    /// <summary>Reports a phase or evidence with a UTC timestamp.</summary>
+    /// <param name="message">The phase or evidence.</param>
+    /// <returns>Completion of the write.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Task LogAsync(string message) => Console.Out.WriteLineAsync($"[{TimeProvider.System.GetUtcNow():O}] {message}.");
 
     /// <summary>Leaves what an update of the application itself leaves: changed files, new files, an inventory and an unfinished transaction.</summary>
     /// <param name="token">The phase deadline.</param>
@@ -293,7 +300,7 @@ internal sealed record UiInstallation(string Older, string Installer)
     /// <summary>Ends only the process started by the check and bounds the wait for termination.</summary>
     /// <param name="process">The process to end.</param>
     /// <returns>A task that completes after termination.</returns>
-    private static async Task StopAsync(Process process)
+    internal static async Task StopAsync(Process process)
     {
         const int cleanupSeconds = 10;
         if (process.HasExited)

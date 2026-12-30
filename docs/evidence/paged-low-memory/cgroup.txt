@@ -1,0 +1,14 @@
+operation=reopen milliseconds=8.26 residentBytes=0 managedBytes=316936 peakWorkingSetBytes=53133312 hits=0 misses=0
+operation=column-scan milliseconds=88739.17 residentBytes=65536 managedBytes=793456 peakWorkingSetBytes=59256832 hits=0 misses=15733
+operation=row-scan milliseconds=17313.50 residentBytes=65536 managedBytes=8195016 peakWorkingSetBytes=60923904 hits=0 misses=31466
+scanned=16000000 atLeast90=1600000
+operation=cold-lookup milliseconds=251.45 residentBytes=65536 managedBytes=7790240 peakWorkingSetBytes=60923904 hits=0 misses=13
+cold-lookup keys=64 mostPages=14 limit=14 filePages=15735
+warm-lookup keys=4 lookups=4000 microsecondsEach=1.00 pagesLoaded=50 pagesReadWarm=0 residentBytes=819200
+sql=key first=15999999 last=15999999 rows=1 pages=14 peakBufferedBytes=0 spillBytes=0 peakReservedBytes=1114112 remainingBytes=0 spillFilesRemaining=0 residentBytes=65536 peakWorkingSetBytes=129208320 milliseconds=1096.80
+sql=range first=8000000 last=8000004 rows=5 pages=14 peakBufferedBytes=0 spillBytes=0 peakReservedBytes=1114112 remainingBytes=0 spillFilesRemaining=0 residentBytes=65536 peakWorkingSetBytes=129208320 milliseconds=397.94
+sql=aggregate groups=100 total=16000000 pages=15733 peakBufferedBytes=543152 spillBytes=784747066 peakReservedBytes=1114112 remainingBytes=0 spillFilesRemaining=0 residentBytes=65536 peakWorkingSetBytes=129208320 milliseconds=277027.05
+sql-checks=passed
+rows=16000000 fileBytes=257802240 vector=True heapLimit=100663296
+cgroup memory.max=134217728 memory.swap.max=0 memory.peak=132624384 fileBytes=257802240 memory.events: low 0 high 0 max 0 oom 0 oom_kill 0 oom_group_kill 0 sock_throttled 0
+guest status=0

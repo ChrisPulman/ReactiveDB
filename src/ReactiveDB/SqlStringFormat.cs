@@ -82,7 +82,7 @@ internal static class SqlStringFormat
                 throw new FormatException("Unmatched format brace.");
             }
 
-            _ = output.Append(Field(template[(position + 1)..end], values, ref automatic, ref mode));
+            SqlTextPadding.Append(output, Field(template[(position + 1)..end], values, ref automatic, ref mode));
             position = end;
         }
 
@@ -287,6 +287,7 @@ internal static class SqlStringFormat
     /// <param name="spec">Remaining specification.</param>
     /// <param name="fallback">Value when no digits occur.</param>
     /// <returns>Number.</returns>
+    /// <exception cref="FormatException">The number is too large.</exception>
     private static int ReadNumber(ref ReadOnlySpan<char> spec, int fallback)
     {
         var digits = 0;
@@ -295,7 +296,12 @@ internal static class SqlStringFormat
             digits++;
         }
 
-        var result = digits == 0 ? fallback : int.Parse(spec[..digits], CultureInfo.InvariantCulture);
+        var result = fallback;
+        if (digits > 0 && !int.TryParse(spec[..digits], NumberStyles.None, CultureInfo.InvariantCulture, out result))
+        {
+            throw new FormatException("Invalid format specification.");
+        }
+
         spec = spec[digits..];
         return result;
     }

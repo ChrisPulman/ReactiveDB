@@ -16,7 +16,7 @@ The start page asks what you would like to do. The buttons in the middle are the
 
 ![The start page with the first steps](images/start.png)
 
-When the application starts for the first time, it registers itself for `.dbrx` files, so that a double-click on a ReactiveDB database opens it. [Turn this off](window-and-keyboard.md#open-dbrx-files-with-a-double-click) if you do not want it.
+When the application starts for the first time, it registers itself for `.dbrx` files. Double-click a database to open it when ReactiveDB is the default handler. See [file associations](window-and-keyboard.md#open-dbrx-files-with-a-double-click) for how to change the default or turn off registration.
 
 ## Update the application
 

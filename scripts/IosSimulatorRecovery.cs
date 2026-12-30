@@ -114,9 +114,10 @@ static async Task<(int Pid, long Committed)> ReadEvidenceAsync(StreamReader outp
     var pid = 0;
     long? restored = null;
     var passed = false;
-    while (await output.ReadLineAsync(token) is { } line)
+    while (await output.ReadLineAsync(token) is { } entry)
     {
-        await Console.Out.WriteLineAsync($"[{phase}] {line}".AsMemory(), token);
+        await Console.Out.WriteLineAsync($"[{phase}] {entry}".AsMemory(), token);
+        var line = ReadMessage(entry);
         if (line.StartsWith("FAIL:", StringComparison.Ordinal))
         {
             throw new InvalidOperationException(line);
@@ -148,6 +149,15 @@ static bool HasCommit(int pid, long? restored, long? committed, long minimumRest
 {
     const int FirstLaunchCommits = 3;
     return pid > 0 && committed - restored >= (minimumRestored == 0 ? FirstLaunchCommits : 1);
+}
+
+// iOS writes the time, the application and its process in front of each message, such as "2026-12-30 13:15:16.538 MobileEngine[15630:48158] PROCESS 15630".
+static string ReadMessage(string entry)
+{
+    const string End = "] ";
+    var application = entry.IndexOf(" MobileEngine[", StringComparison.Ordinal);
+    var end = application < 0 ? -1 : entry.IndexOf(End, application, StringComparison.Ordinal);
+    return end < 0 ? entry : entry[(end + End.Length)..];
 }
 
 static long? ReadNumber(string line, string prefix) =>

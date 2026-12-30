@@ -49,19 +49,28 @@ A partial row names the closest test and the behavior still to verify. These gap
 | HOST-03 | [Pooled connections](connection-pooling.md), [Host03ReturnAfterException](../tests/ReactiveDB.Tests/PooledDatabaseConnectionTests.cs) | A failed transaction returns with private writes, a variable, a pending watch and a credential. The same physical resource must serve a clean session. [State tests](../tests/ReactiveDB.Tests/PooledSessionStateTests.cs) and [pool tests](../tests/ReactiveDB.Tests/DatabaseConnectionPoolTests.cs) cover reset and admission. |
 | HOST-04 | `DatabaseLinkStructuralTests.RoundTripsValuesAndSchema` | Passed on both targets. Authenticated one-shot and reactive V1 clients read exact timestamps, decimals, Unicode, nested nulls and the maximum unsigned 64-bit value. A named schema query returns matching column names and types. |
 | HOST-05 | `ReconnectingDatabaseLinkTests.DoesNotReplayCommandAfterLostResponse` | Passed on both targets. A loopback server commits and terminates before replying. The caller gets an uncertain outcome, the next connection receives a read and the table contains exactly one write. |
-| HOST-06 | `FileAssociationTests`, `RunningInstanceTests`, `OpenDatabaseTests`, `WorkbenchTests` | Windows command parsing and simulated association tests cover a path with spaces, an apostrophe and Unicode. Workbench tests cover handover, missing and damaged files, and opening a private copy from a write-protected folder. The [installed Windows association check](#installed-windows-association-check) remains open. |
+| HOST-06 | `FileAssociationTests`, `RunningInstanceTests`, `OpenDatabaseTests`, `WorkbenchTests`, `UiAssociationEvidenceTests` | Windows command parsing and simulated association tests cover a path with spaces, an apostrophe and Unicode. Workbench tests cover handover, missing and damaged files, and opening a private copy from a write-protected folder. The installed MSI check below runs in `build / Application (win-x64)`. Its proof is still to be confirmed. |
 
 ### Installed Windows association check
 
-In a disposable Windows user profile, install ReactiveDB and make it the
-default app for `.dbrx` if Windows asks. With ReactiveDB closed, double-click a
-valid database named `Café 'stock' database.dbrx` in Explorer. Check that one
-window opens the database and its source points to the exact file. With that
-window still open, double-click a second database with a similarly named path.
-Check that the existing window gains exactly one source with the second path
-and that the status bar never reports the database as already open.
-Uninstall ReactiveDB and check that Explorer no longer offers the removed
-installation as the handler for `.dbrx`.
+The installer check runs in a fresh, disposable Windows user profile with no
+`.dbrx` association at the start. After installation and the first startup,
+it verifies the quoted open command, the sole ProgID, the absence of
+`UserChoice`, and the effective executable returned by Windows. A runner
+that requires manual selection cannot provide this proof.
+
+With ReactiveDB closed, the check passes the full path of
+`Café 'stock' database.dbrx` in a folder with a space to Windows `ShellExecute`.
+It opens a second real database the same way with the first window still
+open. The app's saved recent sources confirm each full path, and Windows UI
+Automation counts the live Explorer rows in the original window. The second
+launch hands over the file and exits, leaving the original process and one
+row per database.
+
+After the app closes, the MSI uninstalls it. The check verifies that the
+effective association is gone and compares both database files byte for byte
+with their contents before the shell opens. The job log records each
+successful phase on a timestamped `HOST-06` line.
 
 ## Release acceptance evidence
 

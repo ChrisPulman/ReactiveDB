@@ -1,0 +1,42 @@
+ReactiveDB #801, 30 December 2026
+Source supplied as bbb033452, AgentGrid snapshot 94af8e20 plus probe changes.
+Windows .NET SDK 11.0.100, Release net11.0, framework-dependent Linux x64 runtime 11.0.0.
+Probe DLL SHA256 42eaf54bc301794d791086f68a2eb22e5c6734253e45ee7aa80dfa4005928a27
+Fedora 45 WSL2, QEMU 11.1.3, KVM, q35, -cpu host -smp 2 -m 244M.
+Linux 7.2.13-300.fc45.x86_64, virtio-blk, disposable 2 GiB ext4 root.
+Minimal init mounted proc, sysfs and devtmpfs. No swap device or zram.
+Guest /tmp was on ext4. No host cache flush. No container in the VM.
+
+Guest commands (as root in this disposable guest only)
+export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1 DOTNET_EnableDiagnostics=0
+export DOTNET_GCHeapHardLimit=0x6000000 DOTNET_GCConserveMemory=9
+/runtime/dotnet /app/ReactiveDB.Paged.Probe.dll 16000000 create /tmp/measure.dbrx
+sync
+echo 3 > /proc/sys/vm/drop_caches
+/runtime/dotnet /app/ReactiveDB.Paged.Probe.dll 16000000 verify /tmp/measure.dbrx
+
+The init program waited for a successful exit before the cache drop.
+It checked the write and close, then launched a new process on the same path.
+MemTotal, Cached and SwapTotal are guest /proc/meminfo readings in KiB.
+Each process reports its own high-water working set. Scan misses are cumulative.
+SQL pages are misses on separate empty caches. Two commit pages are outside them.
+
+Earlier 224 MiB configuration with a 64 MiB managed heap on a 4 GiB ext4 disk
+completed the direct checks but raised OutOfMemoryException in SqlGrammar
+during regex initialization (guest wait status 6). No SQL pass at that size.
+An offline edit of that image failed to boot. The measurement used a fresh image.
+
+A 224 MiB guest (164192 KiB MemTotal, SwapTotal 0) with a 96 MiB heap
+and default GC conservation on a fresh 3 GiB disk passed the first check.
+After sync and cache drop it passed both scans and both SQL seeks, then
+exited with signal 9 during the aggregate. Cause unconfirmed. This was
+a failed trial. The 244 MiB configuration changes both RAM and GC policy.
+
+Separate constrained-mode trial (cgroup.txt), same binary and kernel
+A new boot with 224 MiB and two CPUs used the 3 GiB disk. Init enabled
+the cgroup v2 memory controller, set memory.max=134217728 and
+memory.swap.max=0 on a child group, joined it and mounted cgroup2 in a
+new cgroup namespace. With invariant globalization, a 96 MiB managed
+heap and default GC conservation, it launched a fresh temporary file run
+/runtime/dotnet /app/ReactiveDB.Paged.Probe.dll 16000000 constrained
+This measured the CI probe mode without Docker or the hosted workflow.

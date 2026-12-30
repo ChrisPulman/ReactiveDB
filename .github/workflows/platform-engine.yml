@@ -180,12 +180,20 @@ jobs:
             11.0.x
       - name: Build the probe
         run: dotnet build tests/ReactiveDB.Paged.Probe -c Release -f net11.0 -warnaserror
-      - name: Check paged storage above the memory limit
+      - name: Check paged storage and SQL above the memory limit
+        shell: bash
         run: |
+          set -eo pipefail
+          log="$RUNNER_TEMP/paged-memory.log"
           docker run --rm --memory=128m --memory-swap=128m \
+            -e DOTNET_GCHeapHardLimit=0x6000000 \
             -v "$PWD/tests/ReactiveDB.Paged.Probe/bin/Release/net11.0:/probe:ro" \
             mcr.microsoft.com/dotnet/runtime:11.0 \
-            sh -ec 'stat -f -c "Temporary file system: %T" /tmp; echo "memory.max: $(cat /sys/fs/cgroup/memory.max)"; dotnet /probe/ReactiveDB.Paged.Probe.dll 16000000 constrained'
+            sh -ec 'stat -f -c "Temporary file system: %T" /tmp; echo "memory.max: $(cat /sys/fs/cgroup/memory.max)"; dotnet /probe/ReactiveDB.Paged.Probe.dll 16000000 constrained' | tee "$log"
+          grep -q '^sql=key first=15999999 last=15999999 rows=1 ' "$log"
+          grep -q '^sql=range first=8000000 last=8000004 rows=5 ' "$log"
+          grep -q '^sql=aggregate groups=100 total=16000000 .*spillBytes=[1-9]' "$log"
+          grep -Fxq 'sql-checks=passed' "$log"
 
   desktop-full:
     if: github.event_name == 'workflow_dispatch' && inputs.runner_profile == 'none'
@@ -379,7 +387,9 @@ jobs:
       - name: Check reactive durability and abrupt writer recovery inside the image
         run: |
           mkdir -p artifacts/platform
+          # This user has no home folder in the image, and the test platform writes to one.
           docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
             -v "$PWD/artifacts/payload:/payload:ro" -v "$PWD/artifacts/platform:/results" \
             -e REACTIVEDB_EXPECT_OS -e REACTIVEDB_EXPECT_ARCH \
             --entrypoint /bin/sh reactivedb-platform -ec '

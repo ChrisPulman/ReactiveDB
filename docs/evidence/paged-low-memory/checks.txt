@@ -1,0 +1,18 @@
+30 December 2026, Windows x64
+dotnet build tests/ReactiveDB.Paged.Tests -c Release -warnaserror
+dotnet build tests/ReactiveDB.Paged.Probe -c Release -warnaserror --no-restore
+Both builds covered net10.0 and net11.0 with zero warnings and zero errors.
+
+ReactiveDB.Paged.Tests.dll --coverage --coverage-output-format cobertura
+net10.0   144 passed, 0 failed, 0 skipped   ReactiveDB.Paged 589/589 lines, 328/328 branches
+net11.0   144 passed, 0 failed, 0 skipped   ReactiveDB.Paged 576/576 lines, 334/334 branches
+Coverage counts from Mtpunittestmcp get_project_coverage.
+No library changes. ReactiveDB.Tests and Native AOT publish were not run.
+
+actionlint 1.7.12 passed on all workflows.
+Ran the four grep commands extracted from paged-memory-limit using bash -e
+on the first guest pass (serial CR removed). Complete output passed.
+Removing just the key, range, aggregate or completion line failed in each case.
+Removing all SQL lines failed. Replacing every spill byte count with zero failed.
+The pipeline uses pipefail to propagate a nonzero container exit through tee.
+No hosted workflow or Docker job was launched.

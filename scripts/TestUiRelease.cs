@@ -9,6 +9,7 @@
 #:package SafeSign.Signing
 #:package System.Security.Cryptography.Pkcs
 #:package TUnit
+#:project ../src/ReactiveDB/ReactiveDB.csproj
 
 #:include ../apps/ReactiveDB.UI/Platform/MacBundle.cs
 #:include ../apps/ReactiveDB.UI/Updates/UpdateArchive.cs
@@ -18,6 +19,9 @@
 #:include ReleaseProvenance.cs
 #:include ReleaseSignatures.cs
 #:include UiArchive.cs
+#:include UiAssociationEvidence.cs
+#:include UiAssociationEvidenceTests.cs
+#:include UiAssociationFixture.cs
 #:include UiCompoundEntry.cs
 #:include UiCompoundFile.cs
 #:include UiFile.cs
@@ -41,6 +45,7 @@
 #:include UiProvenance.cs
 #:include UiRelease.cs
 #:include UiReleaseSigner.cs
+#:include UiShellOpenEvidence.cs
 #:include UiTestAuthority.cs
 #:include UiTrust.cs
 #:include UiWorkflowTests.cs

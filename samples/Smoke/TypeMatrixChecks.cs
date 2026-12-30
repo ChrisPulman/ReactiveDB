@@ -2,13 +2,14 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using ReactiveDB;
 
 namespace Smoke;
 
-/// <summary>Runs the TYPES-16 storage matrix against the installed package.</summary>
+/// <summary>Runs the TYPES-16 storage matrix and the STRINGS-17 aliases against the installed package.</summary>
 internal static class TypeMatrixChecks
 {
     /// <summary>Canonical catalog names, input expressions and independent recovery predicates.</summary>
@@ -63,6 +64,8 @@ internal static class TypeMatrixChecks
     /// <returns>Completion of the package check.</returns>
     internal static async Task VerifyAsync()
     {
+        await CheckAliasesAsync("tr-TR").ConfigureAwait(false);
+        await CheckAliasesAsync("de-DE").ConfigureAwait(false);
         var directory = Directory.CreateTempSubdirectory("reactivedb-types-");
         var path = Path.Combine(directory.FullName, "matrix.dbrx");
         var token = CancellationToken.None;
@@ -96,6 +99,31 @@ internal static class TypeMatrixChecks
         finally
         {
             directory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>Compares the text aliases with their canonical functions while the process uses another culture.</summary>
+    /// <param name="name">Culture for all threads.</param>
+    /// <returns>Completion of the alias check.</returns>
+    /// <exception cref="InvalidOperationException">An alias or a canonical function changed its result.</exception>
+    private static async Task CheckAliasesAsync(string name)
+    {
+        var (current, threads) = (CultureInfo.CurrentCulture, CultureInfo.DefaultThreadCurrentCulture);
+        var culture = CultureInfo.GetCultureInfo(name);
+        CultureInfo.CurrentCulture = culture;
+        CultureInfo.DefaultThreadCurrentCulture = culture;
+        try
+        {
+            var (compared, differences) = await StringAliasCases.CompareAsync(new Database().Current).ConfigureAwait(false);
+            if (compared == 0 || differences.Count != 0)
+            {
+                throw new InvalidOperationException($"STRINGS-17 {name}: {string.Join(" ", differences)}");
+            }
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = current;
+            CultureInfo.DefaultThreadCurrentCulture = threads;
         }
     }
 

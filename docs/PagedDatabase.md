@@ -155,26 +155,52 @@ The scoped [paged probe](../tests/ReactiveDB.Paged.Probe/Program.cs) generates i
 
 ```powershell
 dotnet build tests/ReactiveDB.Paged.Probe -c Release -warnaserror
-$env:DOTNET_GCHeapHardLimit = '0x2000000'
+$env:DOTNET_GCHeapHardLimit = '0x6000000'
 dotnet tests/ReactiveDB.Paged.Probe/bin/Release/net11.0/ReactiveDB.Paged.Probe.dll 2000000
 ```
 
-Process peak working set is cumulative from startup, including file generation; each operation also reports current managed bytes and cache residency. These measurements exclude SQL. They do not establish that a file exceeds physical RAM or provide filesystem power-loss qualification.
+Process peak working set is cumulative from startup, including file generation in the creating process. The probe now runs three SQL statements on the same file. Each starts with an empty 64 KiB page cache and shares a 1,114,112-byte budget between the cache and a 1 MiB statement lease. The SQL log reports the statement's actual peak buffered bytes and cumulative spill writes separately. The probe checks that only resident pages remain charged after enumeration, the isolated spill directory is empty and the budget returns to zero on close.
+
+The key query selects the last row. The range starts halfway through the file, extends to the last key and stops after five results. Both check every returned key and value and allow at most `floor(log2(data pages)) + 2` misses for the seek and a possible page crossing. The grouped `COUNT(*)` must read every data page once, spill under a 2 GiB disk quota and return every distinct remainder exactly once with its expected frequency. Allow disk space for both the database and spill files.
 
 A focused Windows x64 run on 27 December 2026 used the compiled .NET 10 probe with 8,000,000 rows, a 32 MiB managed heap limit and a Windows Job Object `JOB_OBJECT_LIMIT_PROCESS_MEMORY` limit of 96 MiB. `SetInformationJobObject` and `AssignProcessToJobObject` both succeeded. The 128,663,552-byte file exceeded the 100,663,296-byte OS process committed-memory limit. The process exited successfully after reopen, validating every streamed row, a vectorized threshold count and three seeks. Peak working set was 40,398,848 bytes and cache residency peaked at 65,536 bytes. Reopen, column scan, row scan and seek took 16, 1,028, 1,636 and 13 milliseconds, respectively. The process was attached to the job object immediately after launch, before the measured reopen and reads. Physical RAM and system file-cache qualification were open in that run.
 
+### File larger than guest RAM
+
+On 30 December 2026 a two-vCPU QEMU/KVM Linux x64 guest with 244 MiB configured RAM (255,852,544 bytes), 184,672 KiB usable RAM and zero swap checked a 257,802,240-byte ext4 file. The creating process closed the file and exited. Guest init ran `sync`, wrote `3` to `/proc/sys/vm/drop_caches` and launched a new process. Guest `Cached` was 840 KiB before the second open. See the [method](evidence/paged-low-memory/method.txt) and [guest measurements](evidence/paged-low-memory/guest.txt).
+
+| Measurement | After generation | After cache drop |
+| --- | ---: | ---: |
+| Data pages read on open | 0 | 0 |
+| Rows checked / values ≥ 90 | 16,000,000 / 1,600,000 | 16,000,000 / 1,600,000 |
+| Maximum pages per cold seek / additional pages for 4,000 warm seeks | 14 / 0 | 14 / 0 |
+| SQL key / range / aggregate pages | 14 / 14 / 15,733 | 14 / 14 / 15,733 |
+| Peak process working set (bytes) | 134,709,248 | 134,955,008 |
+| Peak shared reservation (bytes) | 1,114,112 | 1,114,112 |
+| Aggregate peak buffered bytes | 536,784 | 543,152 |
+| Aggregate spill bytes written | 784,755,257 | 784,747,066 |
+
+Both passes returned key 15,999,999 with value 99, keys 8,000,000–8,000,004 with values 0–4 and 160,000 rows for each value 0–99. No reservations or spill files remained. The scans and SQL used 65,536 cache bytes. The separate warm test retained 50 pages (819,200 bytes) in a 2 MiB cache. Only the boundary between processes cleared the guest file cache.
+
+Use `16000000 create /tmp/measure.dbrx` as probe arguments to generate, check and retain a new file. Use `16000000 verify /tmp/measure.dbrx` to check it again without appending. Both leave the file for the caller.
+
+The successful run used a 96 MiB managed heap and `DOTNET_GCConserveMemory=9`. In earlier 224 MiB guests a 64 MiB heap exhausted memory initializing SQL regexes, and a 96 MiB heap with default GC conservation passed once but the second aggregate ended with signal 9. The cause of that signal is unknown. The experiment used framework-dependent .NET 11. It did not cover Native AOT execution, bare metal, other filesystems or arbitrary SQL.
+
 ### Less memory than the file
+
+The [separate cgroup run](evidence/paged-low-memory/cgroup.txt) in a 224 MiB guest passed the SQL probe with a 134,217,728-byte limit, swap disabled and a 132,624,384-byte cgroup peak. The [local workflow checks](evidence/paged-low-memory/checks.txt) rejected missing SQL output and zero spill. Docker and hosted Actions were not run for this change.
 
 With `constrained` as second argument, the probe also reads its Linux control group and fails unless `memory.max` is smaller than the file and swap is off. This limit includes the file cache. The job `paged-memory-limit` in [platform-engine.yml](../.github/workflows/platform-engine.yml) runs on each pull request:
 
 ```bash
 dotnet build tests/ReactiveDB.Paged.Probe -c Release -f net11.0
 docker run --rm --memory=128m --memory-swap=128m \
+  -e DOTNET_GCHeapHardLimit=0x6000000 \
   -v "$PWD/tests/ReactiveDB.Paged.Probe/bin/Release/net11.0:/probe:ro" \
   mcr.microsoft.com/dotnet/runtime:11.0 dotnet /probe/ReactiveDB.Paged.Probe.dll 16000000 constrained
 ```
 
-A local run on 29 December 2026 used rootless Podman on Fedora 45 under WSL 2 with .NET 11. The 257,802,240-byte file had 134,217,728 bytes of memory. `memory.peak` reached exactly this limit and no process was killed. The process working set peaked at 69,148,672 bytes. A cold lookup read at most 14 of 15,735 pages, and warm lookups read none. This limits one container. It does not replace a test on a computer with less RAM.
+A local run on 29 December 2026 used rootless Podman on Fedora 45 under WSL 2 with .NET 11. The 257,802,240-byte file had 134,217,728 bytes of memory. `memory.peak` reached exactly this limit and no process was killed. The process working set peaked at 69,148,672 bytes. A cold lookup read at most 14 of 15,735 pages, and warm lookups read none. This historical container run excluded SQL. The updated job requires the three SQL result lines, positive aggregate spill bytes and the completion marker as well as a successful container exit.
 
 ## Recovery
 

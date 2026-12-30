@@ -91,7 +91,7 @@ internal static class SqlPrintf
                 throw new FormatException("PRINTF argument index is out of range.");
             }
 
-            _ = output.Append(Render(values[position + 1]!, match));
+            SqlTextPadding.Append(output, Render(values[position + 1]!, match));
             index += match.Length;
         }
 
