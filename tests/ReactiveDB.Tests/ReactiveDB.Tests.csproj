@@ -14,6 +14,7 @@
     <Compile Include="../../scripts/ReleasePackages.cs" Link="ReleasePackages.cs" />
     <Compile Include="../../scripts/HostedPlatformRelease.cs" Link="HostedPlatformRelease.cs" />
     <Compile Include="../../scripts/PortablePdbIdentity.cs" Link="PortablePdbIdentity.cs" />
+    <Compile Include="../../samples/Smoke/StringAliasMatrix.cs" Link="StringAliasMatrix.cs" />
     <Compile Include="../../samples/Smoke/SqliteLocatorFixture.cs" Link="SqliteLocatorFixture.cs" />
     <Compile Include="../../samples/Smoke/SqliteCollationFixture.cs" Link="SqliteCollationFixture.cs" />
     <Compile Include="../../samples/Smoke/SqliteExpressionFixture.cs" Link="SqliteExpressionFixture.cs" />

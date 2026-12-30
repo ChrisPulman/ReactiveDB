@@ -58,10 +58,12 @@ internal static class SqlStringFormat
     private static string Format(string template, object?[] values)
     {
         var output = new StringBuilder();
+        var token = SqlQueryScope.Active?.Token ?? CancellationToken.None;
         var automatic = 0;
         var mode = 0;
         for (var position = 0; position < template.Length; position++)
         {
+            token.ThrowIfCancellationRequested();
             var current = template[position];
             if (current is not ('{' or '}'))
             {

@@ -200,6 +200,12 @@ internal sealed class SqlNamePattern
     /// <param name="remaining">Remaining evaluation budget.</param>
     private static void Spend(ref int remaining)
     {
+        const int pollMask = 255;
+        if ((remaining & pollMask) == 0)
+        {
+            SqlQueryScope.Active?.Token.ThrowIfCancellationRequested();
+        }
+
         remaining--;
         if (remaining < 0)
         {

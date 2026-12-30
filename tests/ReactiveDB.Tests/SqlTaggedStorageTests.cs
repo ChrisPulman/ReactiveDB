@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -12,6 +13,60 @@ public sealed class SqlTaggedStorageTests
 {
     /// <summary>Number of consecutive restore cycles.</summary>
     private const int Passes = 2;
+
+    /// <summary>Rejects a damaged second cell after reading a valid table and row.</summary>
+    /// <param name="cell">Replacement JSON for the final tuple.</param>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    [Arguments("""["7"]""")]
+    [Arguments("""["7",{"i":"1"},"extra"]""")]
+    [Arguments("""["7",{"unknown":"1"}]""")]
+    [Arguments("""["7",{}]""")]
+    [Arguments("""["7",{"i":"1","s":"two"}]""")]
+    [Arguments("""["bad",{"i":"1"}]""")]
+    [Arguments("""["7",{"i":"bad"}]""")]
+    public async Task RejectsDamagedCheckpoint(string cell)
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, "nested.dbrx");
+        var token = CancellationToken.None;
+        try
+        {
+            await using (var file = await DatabaseFile.OpenAsync(path, new(), token))
+            {
+                _ = await file.ExecuteSqlAsync("CREATE TABLE first_table (id INTEGER)", token);
+                _ = await file.ExecuteSqlAsync("INSERT INTO first_table VALUES (1)", token);
+                _ = await file.ExecuteSqlAsync("CREATE TABLE nested_rows (v TUPLE(INTEGER, UNION(i INTEGER, s VARCHAR)))", token);
+                _ = await file.ExecuteSqlAsync("INSERT INTO nested_rows VALUES (ROW(1, union_value(i := 1))), (ROW(7, union_value(s := 'marker')))", token);
+                await file.CheckpointAsync(token);
+            }
+
+            var original = await File.ReadAllBytesAsync(path, token);
+            var json = Encoding.UTF8.GetString(original, SHA256.HashSizeInBytes, original.Length - SHA256.HashSizeInBytes);
+            var damaged = json.Replace("""["7",{"s":"marker"}]""", cell, StringComparison.Ordinal);
+            await Assert.That(damaged).IsNotEqualTo(json);
+            var payload = Encoding.UTF8.GetBytes(damaged);
+            byte[] image = [.. SHA256.HashData(payload), .. payload];
+            await File.WriteAllBytesAsync(path, image, token);
+            DatabaseSnapshot? published = null;
+            await Assert.That(async () =>
+            {
+                await using var file = await DatabaseFile.OpenAsync(path, new(), token);
+                published = file.Current;
+            }).Throws<InvalidDataException>();
+            await Assert.That(published).IsNull();
+            await Assert.That((await File.ReadAllBytesAsync(path, token)).SequenceEqual(image)).IsTrue();
+            await File.WriteAllBytesAsync(path, original, token);
+            await using var restored = await DatabaseFile.OpenAsync(path, new(), token);
+            var row = await restored.Current.QuerySql("SELECT count(*) AS n FROM nested_rows", token).SingleAsync();
+            const long expectedRows = 2;
+            await Assert.That(row["n"]).IsEqualTo(expectedRows);
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
 
     /// <summary>Rejects corrupted structured cells during direct recovery.</summary>
     /// <param name="declaration">Stored schema.</param>

@@ -16,7 +16,7 @@ internal sealed record SqlQueryScope(string? Storage, CancellationToken Token, S
 {
     /// <summary>Case-insensitive substrings identifying queries that need an ambient scope.</summary>
     private static readonly SearchValues<string> Candidates = SearchValues.Create(
-        ["sleep_ms", "get_block_size", "app_"],
+        ["sleep_ms", "get_block_size", "app_", "regexp_", "split_regex", "format", "printf"],
         StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Scope of the query whose rows are being produced on this asynchronous flow.</summary>
@@ -33,7 +33,7 @@ internal sealed record SqlQueryScope(string? Storage, CancellationToken Token, S
     /// <param name="route">Optional connection-local accessible catalogs.</param>
     /// <returns>Rows produced inside the scope.</returns>
     internal static IAsyncEnumerable<Row> Apply(string sql, IAsyncEnumerable<Row> rows, DatabaseExtensions? extensions, CancellationToken token, SqlAttachmentRoute? route = null) =>
-        sql.Contains('_') && sql.AsSpan().ContainsAny(Candidates)
+        sql.AsSpan().ContainsAny(Candidates)
             ? new Scoped(rows, new(extensions?.Storage, token, route))
             : rows;
 

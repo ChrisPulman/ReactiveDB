@@ -1919,12 +1919,12 @@ Dictionary compression, bit packing and constant vectors preserve logical equali
 - **TYPES-06** `SELECT [1::BIGINT, 1::UBIGINT]` resolves its element type as HUGEINT. Verify empty set branches produce the same resolution.
 - **TYPES-07** `SELECT CAST([1, NULL] AS BIGINT[])` returns a present two-element list whose second element is null. Persist and reopen it alongside a null list and an empty list.
 - **TYPES-08** `SELECT NULL = NULL, NULL IS NOT DISTINCT FROM NULL` returns unknown and true. Grouping two null rows yields one group.
-- **TYPES-09** `SELECT 'NaN'::DOUBLE = 'NaN'::DOUBLE, 'NaN'::DOUBLE > 'Infinity'::DOUBLE` returns true and true. Hash grouping and ordered grouping agree.
+- **TYPES-09** `SELECT 'NaN'::DOUBLE = 'NaN'::DOUBLE, 'NaN'::DOUBLE > 'Infinity'::DOUBLE` returns true and true. Hash grouping and ordered grouping agree. Compare grouped counts with ordered window peer counts and dense ranks on the same NaNs, signed zeros, infinities and nulls. Verify the selected plans and specify null placement.
 - **TYPES-10** `SELECT CAST('a' AS VARCHAR(1)), CAST('abc' AS VARCHAR(1))` returns a and abc without padding or truncation.
 - **TYPES-11** `SELECT TRY_CAST(['1','bad'] AS INTEGER[])` returns a null list. Normal CAST fails and reports the child position.
 - **TYPES-12** `SELECT CAST('00000000-0000-0000-0000-000000000001' AS UUID)` round trips through text, parameters and `.dbrx` without byte permutation errors.
 - **TYPES-13** `SELECT TIMESTAMPTZ '2024-01-01 00:00:00+00' = TIMESTAMPTZ '2024-01-01 01:00:00+01'` returns true in every session zone. The equal values hash identically.
-- **TYPES-14** `SELECT 'a' COLLATE NOCASE = 'A'` returns true. Exercise every supported collation operator with matching equality and hash behavior, and verify rejected operators report unsupported collation.
+- **TYPES-14** `SELECT 'a' COLLATE NOCASE = 'A'` returns true. Exercise every supported collation operator with matching equality and hash behavior, and verify rejected operators report unsupported collation. Include quantified comparisons and exact errors for invalid chains, conflicting policies, nontext operands and missing subquery collations.
 - **TYPES-15** `SELECT CAST(NULL AS INTEGER), CAST(NULL AS VARCHAR)` retains different field descriptors despite identical null payloads. Repeat through prepared parameters and reactive subscriptions.
 - **TYPES-16** Round trip every type in both matrices through a table, query result and `.dbrx`, including extrema, empty values, null parents, null children and extension-unavailable reads. Run identical fixtures on net10.0 and net11.0 Native AOT builds.
 
@@ -2280,10 +2280,10 @@ All examples are SQL expressions executable as a `SELECT` projection. Conformanc
 - **STRINGS-12** `hex(encode('é'))` returns `C3A9`, `decode(unhex('6869'))` returns `hi` and `decode(unbin('01101000'))` returns `h`.
 - **STRINGS-13** `url_encode('a b+')` returns `a%20b%2B`, `url_decode('a+b')` returns `a+b` and `url_decode('%GG')` raises an invalid-encoding error.
 - **STRINGS-14** `md5('abc')` returns `900150983cd24fb0d6963f7d28e17f72`. `md5_number('abc')` returns `152195979970564155685860391459828531600`.
-- **STRINGS-15** `format('{}-{}','x',2)` returns `x-2`, `printf('%04d',7)` returns `0007` and malformed templates raise errors without partial output.
+- **STRINGS-15** `format('{}-{}','x',2)` returns `x-2`, `printf('%04d',7)` returns `0007` and malformed templates raise errors without partial output. A valid first field followed by an invalid field must fail on the first read.
 - **STRINGS-16** `parse_filename('/a/b.txt',true,'forward_slash')` returns `b`, `parse_dirpath('/a/b.txt','forward_slash')` returns `/a` and `parse_filename('/a/','forward_slash')` must be rejected if the selected overload expects a Boolean second argument.
-- **STRINGS-17** Every alias produces the same result and SQL type as its canonical function for empty input, null, astral text and malformed arguments. Repeat under Native AOT on both target frameworks and under at least two process cultures.
-- **STRINGS-18** Cancel adversarial regex and oversized formatting requests within configured budgets. Verify immutable binary ownership by mutating caller-owned input buffers after evaluation, and verify exact Unicode and BLOB round trips through `.dbrx` reopen.
+- **STRINGS-17** Every alias produces the same result and SQL type as its canonical function for empty input, null, astral text and malformed arguments. Repeat under Native AOT on both target frameworks and under at least two process cultures. Use the same function families in TUnit and the packaged consumer. Compare SQL and runtime types, list elements, binary bytes and the error category for malformed arity.
+- **STRINGS-18** Cancel adversarial regex and oversized formatting requests within configured budgets. Verify immutable binary ownership by mutating caller-owned input buffers after evaluation, and verify exact Unicode and BLOB round trips through `.dbrx` reopen. Cancellation during evaluation must interrupt matching or template expansion before a budget error or output.
 
 ## Chapter 13 Temporal and interval functions
 
@@ -2438,7 +2438,7 @@ Each criterion requires SQL execution and TUnit assertions for values, SQL types
 - **TIME-13** `SELECT make_date(2023,2,29)` raises conversion failure. `SELECT * FROM generate_series(TIMESTAMP '2024-01-01', TIMESTAMP '2024-01-02', INTERVAL '0 seconds')` raises invalid-step failure.
 - **TIME-14** `SELECT isinf(DATE 'infinity'), isfinite(TIMESTAMP '-infinity'), date_part('year', TIMESTAMP 'infinity')` returns `true, false, NULL`.
 - **TIME-15** `SELECT now() = transaction_timestamp(), current_timestamp = get_current_timestamp()` returns `true, true` throughout one transaction even after elapsed wall-clock time.
-- **TIME-16** `.dbrx` round trips of a nanosecond timestamp and `INTERVAL '-2 months 3 days -4 microseconds'` retain their exact precision and component tuple. Reopened queries, scalar kernels, vector kernels and reactive replay produce identical temporal results.
+- **TIME-16** `.dbrx` round trips of a nanosecond timestamp and `INTERVAL '-2 months 3 days -4 microseconds'` retain their exact precision and component tuple. Reopened queries, scalar kernels, vector kernels and reactive replay produce identical temporal results. Force row, scalar-batch and vector-batch scans on recovered data, check the executed plan and batch count, and compare the exact timestamp unit and each interval component.
 
 ## Chapter 14 Nested values, lambdas and JSON
 
@@ -2660,10 +2660,10 @@ Both expose `key VARCHAR`, `value JSON`, `type VARCHAR`, `atom JSON`, `id UBIGIN
   tuples, unions and `[]` suffixes.
 - **NESTED-20** Exercise declared child coercions through insertion, update, `CAST` and `TRY_CAST`. Wrong tuple arity,
   unknown tags and invalid nested values fail with `FormatException`, while `TRY_CAST` returns SQL null. A multirow mutation
-  with an invalid later value and a constraint failure each leave the table unchanged.
+  with an invalid later value and a constraint failure each leave the table unchanged. A well-typed duplicate key after a valid row must preserve snapshot identity, row count and earlier nested values.
 - **NESTED-21** Reopen fixtures with malformed tuple arrays or union objects, including wrong arity, zero or multiple
   properties, unknown tags and invalid child values. Recovery or conversion rejects each without exposing a partial typed
-  value. Check existing inactive-tag `union_extract` behavior independently.
+  value. Check existing inactive-tag `union_extract` behavior independently. Opening a checksummed checkpoint with a malformed later cell must fail without publishing an earlier catalog prefix.
 
 ## Chapter 15 Grouping, aggregates and windows
 
@@ -3010,7 +3010,7 @@ For batch projections and ordering keys, bind `DIVIDE` and `MOD` to the same num
 
 A kernel receives logical indices and applies selection and validity consistently. Constant expressions may produce constant columns. Dictionary selections compose safely or flatten when nesting becomes expensive. Materialization of a variable length value retains its backing storage until every dependent batch is released. A batch cannot return pooled buffers while a consumer still references them.
 
-Source-generated or statically registered typed kernels cover supported types on `net10.0` and `net11.0` under Native AOT. Dynamic code generation and runtime compilation are excluded. SIMD paths require proven equivalence to scalar paths for overflow, decimal precision, nulls and nonfinite values. The public row API materializes stable row values at its boundary. Holding a returned row cannot observe later pool reuse.
+Source-generated or statically registered typed kernels cover supported types on `net10.0` and `net11.0` under Native AOT. Dynamic code generation and runtime compilation are excluded. SIMD paths require proven equivalence to scalar paths for overflow, decimal precision, nulls and nonfinite values. The public row API materializes stable row values at its boundary. Holding a returned row cannot observe later pool reuse. Compare signed 64-bit column scans with a scalar count for each remainder below `Vector<long>.Count`, including empty, sub-vector and multi-vector inputs.
 
 **R18 computed projections.** Eligible unordered direct table scans can evaluate binary `+`, `-`, `*` and `/` expression trees in batches. Leaves are direct INTEGER, BIGINT or DOUBLE columns and integer, long, double or decimal literals. Each binary node must produce DOUBLE: at least one operand is DOUBLE, or the operator is `/`. Thus integral-only addition, subtraction and multiplication are outside this subset, even when enclosed by a DOUBLE expression. Direct output columns may be mixed with computed outputs, including repeated references. Eligible filters and paging retain their ordinary logical behavior. Casts, aggregates, windows, ordering by computed expressions and other unsupported shapes use the row path.
 

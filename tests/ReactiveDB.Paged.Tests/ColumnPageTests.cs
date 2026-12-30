@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers.Binary;
+using System.Numerics;
 using System.Security.Cryptography;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
@@ -159,7 +160,17 @@ public class ColumnPageTests
         var values = CreateScanValues();
         values[0] = long.MinValue;
         values[^1] = long.MaxValue;
-        foreach (var length in new[] { 0, 1, ThreeRows, PageNumberOffset, VectorTailLength, ShortScanLength, ScanLength })
+        var width = Vector<long>.Count;
+        const int vectors = 3;
+        var lengths = new List<int> { ThreeRows, PageNumberOffset, VectorTailLength, ShortScanLength, ScanLength };
+        for (var tail = 0; tail < width; tail++)
+        {
+            lengths.Add(tail);
+            lengths.Add(width + tail);
+            lengths.Add((vectors * width) + tail);
+        }
+
+        foreach (var length in lengths)
         {
             foreach (var threshold in new[] { long.MinValue, -ScanMagnitude, -1, 0, PositiveThreshold, ScanMagnitude, long.MaxValue })
             {

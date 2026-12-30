@@ -59,9 +59,11 @@ internal static class SqlPrintf
     private static string Translate(string template, object?[] values)
     {
         var output = new StringBuilder();
+        var token = SqlQueryScope.Active?.Token ?? CancellationToken.None;
         var automatic = 0;
         for (var index = 0; index < template.Length; index++)
         {
+            token.ThrowIfCancellationRequested();
             var current = template[index];
             if (current != '%')
             {

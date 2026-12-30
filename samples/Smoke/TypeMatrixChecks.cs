@@ -63,6 +63,8 @@ internal static class TypeMatrixChecks
     /// <returns>Completion of the package check.</returns>
     internal static async Task VerifyAsync()
     {
+        await StringAliasMatrix.VerifyAsync("en-US").ConfigureAwait(false);
+        await StringAliasMatrix.VerifyAsync("tr-TR").ConfigureAwait(false);
         var directory = Directory.CreateTempSubdirectory("reactivedb-types-");
         var path = Path.Combine(directory.FullName, "matrix.dbrx");
         var token = CancellationToken.None;
