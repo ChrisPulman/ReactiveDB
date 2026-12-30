@@ -76,7 +76,7 @@ internal static class SqlBitStrings
     /// <summary>Decodes binary digits into bytes, padding the first byte on the left.</summary>
     /// <param name="value">Binary text or null.</param>
     /// <returns>Decoded bytes or null.</returns>
-    private static byte[]? Decode(object? value) => value is null ? null : SqlBitConversion.Blob(Validate(value));
+    private static Blob? Decode(object? value) => value is null ? null : new Blob(SqlBitConversion.Blob(Validate(value)));
 
     /// <summary>Pads a bit sequence.</summary>
     /// <param name="bits">Binary text.</param>

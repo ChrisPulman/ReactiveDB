@@ -57,6 +57,15 @@ Use `iossimulator-x64` on an Intel Mac. Select an iPhone and an iPad simulator/d
 
 The shared smoke completed successfully on the Windows x64 host (committed version 2). Run the same host check with `dotnet run --project samples/MobileEngine/MobileEngine.csproj -c Release -f net11.0 -p:MobileEngineTargetFrameworks=net11.0`. The sample is an executable qualification harness, not evidence that a device has passed. iOS execution additionally requires a Mac with Xcode. Device execution, Release AOT/trimming qualification on Apple, suspend/resume testing, and hardware durability testing remain required before declaring a mobile deployment qualified.
 
+| Target | Verification | Evidence |
+| --- | --- | --- |
+| Android emulator, x64 | **emulator or simulator** | Pixel 7 emulator on Android 16/API 36 passed push, checkpoint, reopen, background continuation and five process-kill recovery runs. |
+| Physical Android, arm64 | **not verified** | Hosted arm64 build coverage does not establish a physical-device run. |
+| iPhone simulator, arm64 | **build only** | Simulator app build is covered. The configured iPhone recovery CI job is pending. |
+| iPad simulator, arm64 | **build only** | Simulator app build is covered. The configured iPad recovery CI job is pending. |
+| Physical iPhone | **not verified** | No device execution evidence. |
+| Physical iPad | **not verified** | No device execution evidence. |
+
 **Android emulator, 29 December 2026.** The Release build for `android-x64` ran on the Pixel 7 emulator with Android 16 (API 36) on a Windows x64 host.
 
 | Check | Result |

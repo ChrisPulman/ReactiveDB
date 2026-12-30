@@ -10,6 +10,9 @@ namespace ReactiveDB;
 /// <summary>Maps one pivot expression to an ordered domain of category labels.</summary>
 internal sealed class SqlPivotAxis
 {
+    /// <summary>Diagnostic of two equal categories.</summary>
+    private const string Repeated = "Repeated PIVOT category.";
+
     /// <summary>Null-safe numeric index.</summary>
     private static readonly SqlJoinKeys Comparer = new([], true);
 
@@ -23,6 +26,9 @@ internal sealed class SqlPivotAxis
 
     /// <summary>Distinct values in declaration or discovery order.</summary>
     private readonly Dictionary<object, Category> _labels;
+
+    /// <summary>Explicit values indexed again with the collation of an enclosing query.</summary>
+    private Dictionary<object, Category>? _correlated;
 
     /// <summary>Initializes a new instance of the <see cref="SqlPivotAxis"/> class.</summary>
     /// <param name="term">Axis expression and optional explicit values.</param>
@@ -78,7 +84,7 @@ internal sealed class SqlPivotAxis
         var value = _read(row);
         if (!Dynamic)
         {
-            return _labels.GetValueOrDefault(Comparer.Scalar(value)!);
+            return Index().GetValueOrDefault(Comparer.Scalar(value)!);
         }
 
         if (value is null)
@@ -109,12 +115,35 @@ internal sealed class SqlPivotAxis
     /// <returns>Empty label index.</returns>
     private static Dictionary<object, Category> CreateLabels(Func<Row, object?> read)
     {
-        var comparer = SqlCollatedReader<Row>.Policy(read) is { } policy ? new SqlJoinKeys([], true, [policy]) : Comparer;
+        var comparer = SqlCollatedReader<Row>.Of(read) is { IsDefined: true } policy ? new SqlJoinKeys([], true, [policy]) : Comparer;
 #if NET11_0_OR_GREATER
         return [with(comparer)];
 #else
         return new(comparer);
 #endif
+    }
+
+    /// <summary>Selects the index of an explicit list. A collation of an enclosing query is known only after binding.</summary>
+    /// <returns>Categories by value.</returns>
+    /// <exception cref="FormatException">Two categories are equal under the collation.</exception>
+    private Dictionary<object, Category> Index()
+    {
+        if (_correlated is not null || SqlCollatedReader<Row>.Of(_read).Deferred is null)
+        {
+            return _correlated ?? _labels;
+        }
+
+        var labels = CreateLabels(_read);
+        foreach (var (value, category) in _labels)
+        {
+            if (!labels.TryAdd(value, category))
+            {
+                throw new FormatException(Repeated);
+            }
+        }
+
+        _correlated = labels;
+        return labels;
     }
 
     /// <summary>Reads an explicit category and its optional output alias.</summary>
@@ -134,7 +163,7 @@ internal sealed class SqlPivotAxis
         var label = alias.Success ? SqlIdentifier.Decode(alias.Groups["output"].Value) : fallback;
         if (!_labels.TryAdd(Comparer.Scalar(value)!, new(label)))
         {
-            throw new FormatException("Repeated PIVOT category.");
+            throw new FormatException(Repeated);
         }
     }
 

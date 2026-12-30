@@ -15,10 +15,10 @@ public sealed class UnbinTests
         var rows = await new Database().Current.QuerySql(
             "SELECT unbin('0110') AS a, from_binary('100000001') AS b, unbin('0100000101000010') AS c, unbin('') AS d, unbin(NULL) AS e",
             CancellationToken.None).ToArrayAsync();
-        await Assert.That(Convert.ToHexString((byte[])rows[0]["a"]!)).IsEqualTo("06");
-        await Assert.That(Convert.ToHexString((byte[])rows[0]["b"]!)).IsEqualTo("0101");
-        await Assert.That(Convert.ToHexString((byte[])rows[0]["c"]!)).IsEqualTo("4142");
-        await Assert.That((byte[])rows[0]["d"]!).IsEmpty();
+        await Assert.That(Convert.ToHexString(((Blob)rows[0]["a"]!).Bytes)).IsEqualTo("06");
+        await Assert.That(Convert.ToHexString(((Blob)rows[0]["b"]!).Bytes)).IsEqualTo("0101");
+        await Assert.That(Convert.ToHexString(((Blob)rows[0]["c"]!).Bytes)).IsEqualTo("4142");
+        await Assert.That(((Blob)rows[0]["d"]!).Bytes.Length).IsEqualTo(0);
         await Assert.That(rows[0]["e"]).IsNull();
     }
 

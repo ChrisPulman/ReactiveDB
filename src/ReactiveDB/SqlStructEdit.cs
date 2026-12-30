@@ -83,7 +83,13 @@ internal static class SqlStructEdit
     {
         if (source.Target is not SqlStructReader<T> bound)
         {
-            return row => Update(source(row), names, readers, row, insert);
+            var policy = SqlCollatedReader<T>.Of(source);
+            foreach (var reader in readers)
+            {
+                policy = SqlTextPolicy.Combine(policy, SqlCollatedReader<T>.Of(reader).Field());
+            }
+
+            return SqlCollatedReader<T>.Inherit(row => Update(source(row), names, readers, row, insert), policy);
         }
 
         var fields = new List<string>();

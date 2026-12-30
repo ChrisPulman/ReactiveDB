@@ -10,8 +10,8 @@ namespace ReactiveDB;
 /// <param name="policy">Late-bound outer policy.</param>
 internal sealed class SqlCorrelationReader<T>(Func<T, object?> source, Func<SqlCollation?> policy)
 {
-    /// <summary>Gets the current outer comparison policy.</summary>
-    internal SqlCollation? Policy => policy();
+    /// <summary>Gets the reader of the current outer comparison policy.</summary>
+    internal Func<SqlCollation?> Policy => policy;
 
     /// <summary>Reads the captured outer value.</summary>
     /// <param name="row">Current inner row.</param>

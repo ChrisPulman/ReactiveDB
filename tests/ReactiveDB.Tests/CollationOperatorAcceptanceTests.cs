@@ -124,7 +124,7 @@ public sealed class CollationOperatorAcceptanceTests
     [Arguments("SELECT 'a' COLLATE nfc.noaccent", "Unsupported collation: nfc.noaccent")]
     [Arguments("SELECT v FROM (VALUES ('a')) t(v) ORDER BY v COLLATE unknown", "Unsupported collation: unknown")]
     [Arguments("SELECT 'a' COLLATE", "Expected a collation name.")]
-    [Arguments("SELECT 'a' COLLATE sv > ALL (SELECT 'z')", "A quantified range comparison needs its locale collation on the subquery column.")]
+    [Arguments("SELECT 'a' COLLATE sv > ALL (SELECT 'z')", "A quantified range comparison needs its collation on the subquery column.")]
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task RejectsUnsupportedCombinations(string sql, string message) => RejectAsync(sql, message);
 

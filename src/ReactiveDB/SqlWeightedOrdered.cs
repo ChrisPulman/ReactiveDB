@@ -11,7 +11,7 @@ namespace ReactiveDB;
 internal sealed class SqlWeightedOrdered<T>(SqlOrderedValues<T>.Term[] terms, bool distinct) : ISqlWeightedResult
 {
     /// <summary>Values and cached ordering keys.</summary>
-    private readonly SqlOrderedValues<T> _rows = new(terms, false);
+    private readonly SqlOrderedValues<T> _rows = new(terms, false, null);
 
     /// <summary>Weights in original insertion order.</summary>
     private readonly List<object> _weights = [];

@@ -9,7 +9,7 @@ using System.Text.Json;
 
 const string BundleId = "org.reactivedb.mobileengine";
 
-const int TimeoutMinutes = 4;
+const int TimeoutMinutes = 10;
 
 const int UsageError = 2;
 

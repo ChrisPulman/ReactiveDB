@@ -4,24 +4,31 @@ V1 targets native 64-bit desktop, server, container and embedded hosts. The engi
 
 The [extended platform workflow](../.github/workflows/platform-engine.yml) supplies repeatable qualification, not a claim that every listed machine has already passed. Retain a successful run URL, commit, exact OS release, architecture, SDK/runtime, filesystem and libc for each deployment baseline. The historical strict hosted release matrix in [PlatformVerification.md](PlatformVerification.md) remains a separate, stronger release gate.
 
-| System | Architecture | Evidence and remaining qualification | .NET |
-| --- | --- | --- | --- |
-| Windows 10 | x64 | Unproven. Run the native command below with profile `windows10` on a Windows 10 machine. | 10, 11 planned |
-| Windows 11 | x64, arm64 | Native PlatformEngine smoke passed on x64 Windows 11 Pro Insider Preview, build 26320. The strict hosted matrix passed on Windows 11 25H2 Arm64. The `windows11` hardware profile checks deployed x64 releases. | 10, 11 |
-| Windows Server | x64 | The strict hosted matrix passed on Windows Server 2025 x64. Use profile `windowsserver` for the deployed Server release. Hosted Windows Arm64 evidence is from Windows 11. | 10, 11 |
-| macOS | x64, arm64 | Hosted aggregate CI passed on both architectures. | 10, 11 |
-| Ubuntu | x64, arm64 | Hosted Linux aggregate CI passed on both architectures. Ubuntu 24.04 containers have an additional `linux-distribution-recovery` lane pending a CI run. | 10, 11 hosted; 11 in the new lane |
-| Debian | x64, arm64 | Debian 12.12 slim container lanes configured. Pending CI execution. | 11 |
-| RHEL | x64, arm64 | RHEL 9-compatible UBI 9.8 container lanes configured. Pending CI execution. Run the native command with profile `rhel` to qualify a RHEL deployment. | 11 in UBI; 10, 11 native command |
-| Fedora | x64, arm64 | Fedora 45 container lanes configured. Pending CI execution. Run the native command with profile `fedora` for a deployed system. | 11 in containers; 10, 11 native command |
-| Raspberry Pi OS | arm64 | Unproven on a Raspberry Pi. Run the native command with profile `raspberrypi` on a board running 64-bit Raspberry Pi OS. | 10, 11 planned |
-| Alpine/musl | x64, arm64 | Existing SDK containers passed on x64. Alpine 3.23.3 recovery lanes cover both architectures and are pending CI execution. | 10, 11 on existing x64 lane; 11 in the new lanes |
-| Docker | x64, arm64 | Existing standard and Alpine SDK container checks passed on x64. The new distro lanes run self-contained executables in the target userland and are pending CI execution. | 10, 11 on existing x64 lanes; 11 in the new lanes |
-| 64-bit embedded Linux | x64, arm64 | Unproven on an embedded board. Run the native command with profile `embedded` on the actual filesystem and device. | 10, 11 planned |
-| Android | x64, arm64 | The Pixel 7 API 36 x64 emulator passed push, checkpoint, reopen and process recovery. Hosted Arm64 build coverage. Physical devices unproven. [Mobile evidence and device commands](MobileEngine.md) | 11 |
-| iOS | arm64 | Hosted simulator build coverage. iPhone simulator recovery lane pending CI execution. Physical devices unproven. [Mobile device commands](MobileEngine.md) | 11 |
-| iPadOS | arm64 | Hosted simulator build coverage. iPad simulator recovery lane pending CI execution. Physical devices unproven. [Mobile device commands](MobileEngine.md) | 11 |
-| Browser WebAssembly | Browser on a 64-bit OS | Storage and links passed in Chromium, Firefox and WebKit on Ubuntu 24.04 x64 and Windows 11 x64. The CI job `browser-engines` repeats this on Linux. Safari and mobile browsers are not covered. See [browser runs](#browser-runs) | 10 |
+| System | Architecture | Verification | Evidence | .NET |
+| --- | --- | --- | --- | --- |
+| Windows 10 | x64 | **not verified** | No Windows 10 run evidence. | 10, 11 |
+| Windows 11 | x64, arm64 | **native run** | PlatformEngine passed on x64 Windows 11 build 26320. The strict hosted matrix passed on Windows 11 25H2 Arm64. | 10, 11 |
+| Windows Server | x64 | **native run** | Strict hosted matrix passed on Windows Server 2025 x64. | 10, 11 |
+| macOS | x64, arm64 | **native run** | Hosted aggregate CI passed on both architectures. | 10, 11 |
+| Ubuntu | x64, arm64 | **native run** | Hosted aggregate CI passed on both architectures. New Ubuntu container recovery lanes are pending CI. | 10, 11 |
+| Debian | x64, arm64 | **not verified** | Debian 12.12 container recovery lanes are configured. CI has not run. | 11 |
+| Native RHEL | x64, arm64 | **not verified** | Native hardware run pending. | 11 |
+| UBI 9.8 | x64, arm64 | **not verified** | RHEL-compatible container recovery lanes are pending CI. | 11 |
+| Native Fedora | x64, arm64 | **not verified** | Earlier WSL2 evidence applies to the capacity profile in that guest. | 11 |
+| Fedora 45 container | x64, arm64 | **not verified** | Container recovery lanes are pending CI. | 11 |
+| Raspberry Pi OS | arm64 | **not verified** | No Raspberry Pi board run. | 10, 11 |
+| Alpine/musl | x64 | **container** | Existing SDK-container checks passed. Alpine 3.23.3 recovery is pending CI. | 10, 11 |
+| Alpine/musl | arm64 | **not verified** | Alpine 3.23.3 recovery is pending CI. | 11 |
+| Docker | x64 | **container** | Standard and Alpine SDK-container checks passed on x64. New distro recovery lanes are pending CI. | 10, 11 |
+| 64-bit embedded Linux | x64, arm64 | **not verified** | No embedded board run. | 10, 11 |
+| Android emulator | x64 | **emulator or simulator** | Pixel 7 Android 16/API 36 emulator passed push, checkpoint, reopen and process recovery. | 11 |
+| Physical Android | arm64 | **not verified** | No physical-device run. | 11 |
+| iOS/iPadOS simulator | arm64 | **build only** | Hosted simulator build passed; iPhone and iPad recovery jobs are configured and pending CI. | 11 |
+| Physical iPhone/iPad | arm64 | **not verified** | No physical-device run. | 11 |
+| Playwright Chromium and Firefox | x64 | **native run** | The candidate passed on Windows 11. Earlier evidence also covers Ubuntu 24.04. The hosted `browser-engines` run is pending. | 10 |
+| Playwright WebKit | x64 | **not verified** | Earlier Windows and Ubuntu runs passed. The candidate passed 2/7 on Windows, with five timeouts. See [browser runs](#browser-runs). | 10 |
+| Safari | 64-bit | **not verified** | No run evidence. | 10 |
+| Mobile browsers | 64-bit | **not verified** | No run evidence. | 10 |
 
 The aggregate test evidence and hosted run are recorded in [V1 expansion](V1Expansion.md#m9-review-evidence-for-r25). The new `linux-distribution-recovery` job runs Debian and Alpine on native x64 and Arm64 runners on pull requests. A manual run with profile `none` adds UBI, Fedora and Ubuntu on both architectures. Each lane publishes .NET 11 self-contained executables for the target libc. It runs PlatformEngine and the [abrupt writer drill](../scripts/AbruptWriterRecovery.cs) in the same digest-pinned image. The drill kills the writer after an acknowledged commit and during serialization of an unacknowledged row, then checks the exact recovered rows and version after each kill.
 
@@ -75,7 +82,7 @@ pwsh tests/ReactiveDB.Browser.EndToEndTests/bin/Release/net10.0/playwright.ps1 i
 dotnet run --no-build --project tests/ReactiveDB.Browser.EndToEndTests -c Release
 ```
 
-The job `browser-engines` runs the same commands on `ubuntu-24.04` with a limit of 20 minutes and without retries. The WebAssembly workload is not needed.
+The `browser-engines` job uses Ubuntu 24.04, installs the .NET 10 WebAssembly workload and has a 30-minute job limit. Its first hosted run is pending.
 
 Results on 29 December 2026 with Playwright 1.66.1, the .NET 11 SDK and the `net10.0` sample:
 
@@ -86,6 +93,8 @@ Results on 29 December 2026 with Playwright 1.66.1, the .NET 11 SDK and the `net
 | WebKit | 27.2 | 7 of 7 cases | 7 of 7 cases |
 
 The Ubuntu run used the commands of the job in a new system with four processors, on the same computer as the Windows run. Building took 96 seconds, installing the browsers 57 seconds and the tests 135 seconds. A second run of the tests passed as well. The first run on a GitHub runner is not part of this record.
+
+**R25 candidate, 30 December 2026.** On this Windows 11 x64 computer, the Release .NET 10 browser suite passed 7/7 on Chromium and 7/7 on Firefox. WebKit 27.2 passed 2/7. The other five reached the three-minute deadline in the foreign-Origin and missing-session, quota, earlier-image, missing-data and restart cases. The run establishes no candidate WebKit acceptance. The earlier results above remain historical evidence and the hosted job is pending.
 
 Limits of these runs:
 

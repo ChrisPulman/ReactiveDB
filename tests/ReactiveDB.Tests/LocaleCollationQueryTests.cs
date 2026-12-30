@@ -83,11 +83,11 @@ public sealed class LocaleCollationQueryTests
         using var set = new SqlMembership(true);
         set.Add("O");
         await Assert.That(set.Contains("ö")).IsFalse();
-        await Assert.That(set.Contains("ö", SqlCollation.Parse("nocase.noaccent"))).IsFalse();
+        await Assert.That(set.Contains("ö", SqlCollation.Parse("nocase.noaccent"))).IsTrue();
         await Assert.That(set.Contains("ö", SqlCollation.Parse("de.primary"))).IsTrue();
         await Assert.That(set.Contains("Ö", SqlCollation.Parse("de.primary"))).IsTrue();
         await Assert.That(set.Contains("ö", SqlCollation.Parse("sv.primary"))).IsFalse();
-        await Assert.That(set.Contains(1, SqlCollation.Parse("sv.primary"))).IsFalse();
+        await Assert.That(() => set.Contains(1, SqlCollation.Parse("sv.primary"))).Throws<FormatException>().WithMessage("COLLATE requires text operands.");
     }
 
     /// <summary>Activates the locale capability any number of times without adding functions or being required.</summary>

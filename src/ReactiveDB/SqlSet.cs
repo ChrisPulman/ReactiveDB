@@ -92,7 +92,7 @@ internal static class SqlSet
     /// <returns>Rows in encounter order.</returns>
     private static IAsyncEnumerable<Row> UnlimitedSet(SqlSetPlan plan, string[] names, IntegerSetOperation kind, CancellationToken token)
     {
-        var comparer = new RowComparer(names, plan.Origin.Collations);
+        var comparer = new RowComparer(names, plan.Origin.Policies);
         if (!SqlVectorization.Enabled || !SqlIntegerSet.Supports(names, plan.Origin.CastTypes))
         {
             SqlExplain.Field(ExecutionField, "row");
@@ -223,9 +223,12 @@ internal static class SqlSet
 
     /// <summary>Compares projected values, treating two nulls as equal for set operations.</summary>
     /// <param name="names">Shared row layout.</param>
-    /// <param name="collations">Optional policy per aligned position.</param>
-    internal sealed class RowComparer(string[] names, SqlCollation?[]? collations = null) : IEqualityComparer<Row>
+    /// <param name="policies">Optional policy per aligned position.</param>
+    internal sealed class RowComparer(string[] names, SqlTextPolicy[]? policies = null) : IEqualityComparer<Row>
     {
+        /// <summary>Collations of the current statement, resolved when the first row is compared.</summary>
+        private SqlCollation?[]? _collations;
+
         /// <inheritdoc/>
         public bool Equals(Row? x, Row? y)
         {
@@ -233,7 +236,7 @@ internal static class SqlSet
             {
                 var left = x![names[index]];
                 var right = y![names[index]];
-                var equal = collations?[index] is { } policy && left is string a && right is string b
+                var equal = Collation(index) is { } policy && left is string a && right is string b
                     ? policy.Equals(a, b)
                     : SqlJoinKeys.Equal(left, right);
                 if (!equal)
@@ -252,10 +255,16 @@ internal static class SqlSet
             for (var index = 0; index < names.Length; index++)
             {
                 var value = obj[names[index]];
-                hash.Add(collations?[index] is { } policy && value is string text ? policy.GetHashCode(text) : SqlJoinKeys.Hash(value));
+                hash.Add(Collation(index) is { } policy && SqlCollation.Text(value) is { } text ? policy.GetHashCode(text) : SqlJoinKeys.Hash(value));
             }
 
             return hash.ToHashCode();
         }
+
+        /// <summary>Gets the collation of one column.</summary>
+        /// <param name="index">Column position.</param>
+        /// <returns>Collation, or null.</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private SqlCollation? Collation(int index) => policies is null ? null : (_collations ??= Array.ConvertAll(policies, static policy => policy.Current))[index];
     }
 }

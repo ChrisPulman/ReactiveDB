@@ -130,6 +130,25 @@ internal static class SqlListAggregate
             : Declare(args, Direct(args, operation), operation, named: false);
     }
 
+    /// <summary>Checks for a function that takes the aggregate name as an argument.</summary>
+    /// <param name="name">Scalar function.</param>
+    /// <returns>Whether an argument selects the reduction.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static bool IsNamed(string name) => NamedFunctions.Contains(name);
+
+    /// <summary>Finds the reduction applied by a short form.</summary>
+    /// <param name="name">Scalar function.</param>
+    /// <returns>Normalized reduction, or null for another function.</returns>
+    internal static string? Operation(string name)
+    {
+        if (name == "ARRAY_MAD")
+        {
+            return "MAD";
+        }
+
+        return name.StartsWith(Prefix, StringComparison.Ordinal) && Operations.TryGetValue(name[Prefix.Length..], out var operation) ? operation : null;
+    }
+
     /// <summary>Retains a safe result declaration without evaluating an operand.</summary>
     /// <typeparam name="T">Row type.</typeparam>
     /// <param name="args">Bound arguments.</param>

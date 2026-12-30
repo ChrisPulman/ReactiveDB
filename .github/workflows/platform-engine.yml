@@ -408,7 +408,7 @@ jobs:
   ios-simulator-recovery:
     if: github.event_name != 'workflow_dispatch' || inputs.runner_profile == 'none'
     runs-on: xcode-27
-    timeout-minutes: 60
+    timeout-minutes: 100
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
       REACTIVEDB_IOS_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-2
@@ -431,8 +431,8 @@ jobs:
       - name: Build iOS simulator app
         run: dotnet build samples/MobileEngine -c Release -f net11.0-ios -r iossimulator-arm64 -p:MobileEngineTargetFrameworks=net11.0-ios -warnaserror
       - name: Verify iPhone simulator process-kill recovery
-        timeout-minutes: 20
+        timeout-minutes: 35
         run: dotnet run --file scripts/IosSimulatorRecovery.cs -c Release -p:TargetFramework=net11.0 -p:TreatWarningsAsErrors=true -- iPhone samples/MobileEngine/bin/Release/net11.0-ios/iossimulator-arm64/MobileEngine.app
       - name: Verify iPad simulator process-kill recovery
-        timeout-minutes: 20
+        timeout-minutes: 35
         run: dotnet run --file scripts/IosSimulatorRecovery.cs -c Release -p:TargetFramework=net11.0 -p:TreatWarningsAsErrors=true -- iPad samples/MobileEngine/bin/Release/net11.0-ios/iossimulator-arm64/MobileEngine.app

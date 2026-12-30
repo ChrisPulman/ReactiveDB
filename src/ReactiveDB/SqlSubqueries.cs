@@ -347,7 +347,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         {
             if (slot.Grouped)
             {
-                _ = columns.TryAdd(slot.Name, SqlDeclaredReader<T>.Bind(_ => slot.Value, slot.Declaration));
+                _ = columns.TryAdd(slot.Name, slot.Declare<T>(_ => slot.Value));
             }
             else if (slot.Correlation is null)
             {
@@ -710,6 +710,17 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
             }
         }
 
+        /// <summary>Gets the collation of the projected column.</summary>
+        private SqlTextPolicy Collation => SqlTextPolicy.At(input.Origin!.Policies, 0);
+
+        /// <summary>Gets the collation carried by the operand.</summary>
+        private SqlTextPolicy Policy => mode switch
+        {
+            Exists => default,
+            ArrayMode => Collation.List(),
+            _ => Collation,
+        };
+
         /// <summary>Gets the type of a single value or an existence test.</summary>
         private string? StaticType => mode switch
         {
@@ -722,8 +733,9 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         /// <typeparam name="T">Input row type.</typeparam>
         /// <param name="read">Operand reader.</param>
         /// <returns>Typed reader.</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
         internal Func<T, object?> Declare<T>(Func<T, object?> read) =>
-            Declaration is { } type ? SqlDeclaredReader<T>.Bind(read, type) : SqlProjectionReader<T>.Bind(read, StaticType);
+            SqlCollatedReader<T>.Inherit(Declaration is { } type ? SqlDeclaredReader<T>.Bind(read, type) : SqlProjectionReader<T>.Bind(read, StaticType), Policy);
 
         /// <summary>Reads only the rows needed by the comparison.</summary>
         /// <param name="token">Query cancellation.</param>
@@ -750,7 +762,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
                 return row?[key];
             }
 
-            var set = new SqlMembership(indexed, input.Origin!.Collations?[0] is { IsLocale: true } policy ? policy : null);
+            var set = new SqlMembership(indexed, Collation.Current);
             try
             {
                 await set.ReadAsync(input.Rows, key, token).ConfigureAwait(false);

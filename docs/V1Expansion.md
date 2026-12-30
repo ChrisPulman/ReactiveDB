@@ -25,6 +25,36 @@ Use separate paths for relational and paged files. The extension alone cannot id
 
 Target 64-bit operating systems only. WebAssembly's linear memory model is independent of the host OS bitness. Run the [platform workflow](../.github/workflows/platform-engine.yml) and keep the [release checks](PlatformVerification.md) in place. Device and browser checks supplement the aggregate TUnit suite.
 
+### Beta platform support
+
+These labels describe evidence in this repository and its recorded runs. Configured jobs without a successful run remain pending and do not count as support evidence.
+
+| Target | Verification | Evidence |
+| --- | --- | --- |
+| Windows 10 | **not verified** | |
+| Windows 11 | **native run** | X64 PlatformEngine smoke and strict hosted Arm64 matrix passed. |
+| Windows Server 2025 | **native run** | Strict hosted x64 matrix passed. |
+| macOS | **native run** | Hosted aggregate CI passed on x64 and Arm64. |
+| Ubuntu | **native run** | Hosted aggregate CI passed on x64 and Arm64. |
+| Debian | **not verified** | Container recovery jobs are configured and pending CI. |
+| Native RHEL | **not verified** | |
+| UBI 9.8 | **not verified** | Container recovery pending CI. |
+| Native Fedora | **not verified** | |
+| Fedora 45 container | **not verified** | Recovery pending CI. |
+| Alpine/musl x64 | **container** | Existing SDK-container checks passed. New distro recovery is pending CI. |
+| Alpine/musl arm64 | **not verified** | Recovery pending CI. |
+| Docker | **container** | Standard and Alpine SDK-container checks passed on x64. |
+| Raspberry Pi OS | **not verified** | No Raspberry Pi board run. |
+| Embedded Linux boards | **not verified** | No board run. |
+| Android emulator | **emulator or simulator** | Pixel 7 x64 emulator recovery passed. |
+| Physical Android | **not verified** | |
+| iOS/iPadOS simulator | **build only** | Simulator build passed. New recovery jobs are pending CI. |
+| Physical iPhone/iPad | **not verified** | |
+| Playwright Chromium and Firefox | **native run** | Candidate Windows runs passed. See [browser evidence](ExtendedPlatforms.md#browser-runs) for the earlier Windows and Ubuntu runs. |
+| Playwright WebKit | **not verified** | Earlier runs passed. Candidate Windows qualification is open after five timeouts. |
+| Safari | **not verified** | |
+| Mobile browsers | **not verified** | |
+
 ```powershell
 dotnet build ReactiveDB.slnx -c Release -warnaserror
 foreach ($framework in 'net10.0', 'net11.0') {
@@ -48,8 +78,8 @@ The review ran on Windows x64 with SDK 11.0.101, .NET 10.0.16 and .NET 11.0.1. R
 | #804 | Scalar and SIMD probes agree on both targets on x64. The paged suite also verifies threshold and streamed SQL results, including every remainder of the vector width. The comparison of both kernels passed on native Arm64 with Linux, Windows and macOS on both targets in [run 52246866484](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52246866484). | Performance on Arm64 and general SQL planner integration. |
 | #805 | Portable tests exercise simultaneous saves, quota failure and retry, legacy and page checkpoint compatibility, and the managed JavaScript adapter contract. Save acknowledgement now waits for the IndexedDB abort event when publication fails. A save compares the stored revision in its transaction, and a tab with older data gets a conflict. [Browser runs](ExtendedPlatforms.md#browser-runs) in Chromium, Firefox and WebKit cover reload, restart, SQL, reactive queries, early checkpoints, real quota errors and two tabs. | Safari and mobile browsers, and eviction by the browser. |
 | #806 | The server exposes a pre-upgrade browser Origin allowlist check and an Origin-aware serving overload. A missing principal releases the owned socket. The ordinary and reactive V1 link paths share operation grants and reconnect semantics. TUnit cases use real `wss` connections with a private certificate authority and client certificates, temporary proxy answers, a lost answer to a committed command, and an orderly close. [Browser runs](ExtendedPlatforms.md#browser-runs) in three engines behind a reverse proxy with TLS cover query, command, live query, denied operations, foreign origins, missing sessions and reconnect. | A deployed proxy with its own time limits, and certificate trust in the browser. |
-| #807 | PlatformEngine passed on Windows x64 on both targets. Three independent FactorySites processes passed mTLS, live updates, per-site revisions and restart catch-up on loopback on each target. The aggregate tests, which include the paged and sync tests, passed on native Arm64 with Linux, Windows and macOS on both targets in [run 52246866484](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52246866484). | Physical mobile devices and separate-network FactorySites. |
-| #808 | Sync TUnit cases cover shuffled and late batches, tombstones, restart, duplicate identities and clock exhaustion. An authenticated link delivered 1,023 and 1,024 retained changes and surfaced an error at 1,025. Direct exchange and restart recovered all 1,025. The paged transfer exchanged two histories of 1,100 offline edits in both directions over authenticated links with an interruption, and three replicas converged in seeded runs with gaps, interruptions and restarts. A `wss` host served more than 1,100 changes in pages. | Production-scale fault and latency measurements. |
+| #807 | PlatformEngine passed on Windows x64 on both targets. Three independent FactorySites processes passed mTLS, live updates, per-site revisions and restart catch-up on loopback on each target. The aggregate tests, which include the paged and sync tests, passed on native Arm64 with Linux, Windows and macOS on both targets in [run 52246866484](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52246866484). | Physical mobile devices and separate-network FactorySites. The [two-computer acceptance](TwoComputerAcceptance.md) covers the tested Windows link scenarios. |
+| #808 | Sync TUnit cases cover shuffled and late batches, tombstones, restart, duplicate identities and clock exhaustion. An authenticated link delivered 1,023 and 1,024 retained changes and surfaced an error at 1,025. Direct exchange and restart recovered all 1,025. The paged transfer exchanged two histories of 1,100 offline edits in both directions over authenticated links with an interruption, and three replicas converged in seeded runs with gaps, interruptions and restarts. A `wss` host served more than 1,100 changes in pages. | Production-scale fault and latency measurements. The [two-computer acceptance](TwoComputerAcceptance.md) covers the tested Windows synchronization scenarios. |
 
 The documented-example verifier compiled 172 C# blocks as 141 programs on `net10.0`. The optional-package audit passed, and the pull request release rehearsal verified 15 NuGet packages and 15 portable symbol packages against the source commit. The complete `net11.0` Native AOT consumer and the core Native AOT consumers on both targets published and ran. The three M9 packages contain both target frameworks and declare the core dependency at the release version. The browser package ships `contentFiles/any/any/reactivedb-storage.js`.
 

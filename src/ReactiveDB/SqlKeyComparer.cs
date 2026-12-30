@@ -37,7 +37,7 @@ internal sealed class SqlKeyComparer(SqlCollation?[]? collations = null) : IEqua
         HashCode hash = default;
         for (var i = 0; i < obj.Length; i++)
         {
-            hash.Add(collations?[i] is { } policy && obj[i] is string text ? policy.GetHashCode(text) : Hash(obj[i], 0));
+            hash.Add(collations?[i] is { } policy && SqlCollation.Text(obj[i]) is { } text ? policy.GetHashCode(text) : Hash(obj[i], 0));
         }
 
         return hash.ToHashCode();

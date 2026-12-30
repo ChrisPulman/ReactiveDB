@@ -6,17 +6,17 @@ namespace ReactiveDB;
 
 /// <summary>Summarizes one input for three-valued membership and quantified comparisons.</summary>
 /// <param name="indexed">Keep every distinct key when the endpoints cannot decide a match.</param>
-/// <param name="policy">Locale collation of the subquery column, or null.</param>
+/// <param name="policy">Collation of the subquery column, or null.</param>
 internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null) : IDisposable
 {
     /// <summary>Limit captured when building the membership index.</summary>
     private readonly SqlStatementLimits _limits = SqlStatementLimits.Active;
 
     /// <summary>All non-null keys for equality searches.</summary>
-    private readonly HashSet<object>? _keys = indexed ? new HashSet<object>(new SqlJoinKeys([], false, [policy])) : null;
+    private readonly HashSet<object>? _keys = indexed ? new HashSet<object>(new SqlJoinKeys([], false, policy is null ? null : [new(policy)])) : null;
 
     /// <summary>Value order of the endpoints.</summary>
-    private readonly Comparison<object?> _compare = policy is null ? SqlComparison.Compare : new SqlOrder(string.Empty, false, false, policy).Compare;
+    private readonly Comparison<object?> _compare = policy is null ? SqlComparison.Compare : new SqlOrder(string.Empty, false, false, new(policy)).Compare;
 
     /// <summary>Bytes reserved for the primary index.</summary>
     private long _bytes;
@@ -24,7 +24,7 @@ internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null) :
     /// <summary>Bytes reserved for the secondary index.</summary>
     private long _collatedBytes;
 
-    /// <summary>Keys indexed again for the left operand's locale collation.</summary>
+    /// <summary>Keys indexed again for the left operand's collation.</summary>
     private (string Name, HashSet<object> Keys)? _collated;
 
     /// <summary>Whether any row has a missing value.</summary>
@@ -110,7 +110,7 @@ internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null) :
 
     /// <summary>Handles equality with ANY and inequality with ALL by probing a shared key index.</summary>
     /// <param name="value">Left operand.</param>
-    /// <param name="collation">Explicit collation of the left operand, or null.</param>
+    /// <param name="collation">Collation of the comparison, or null.</param>
     /// <returns>SQL membership truth value.</returns>
     internal bool? Contains(object? value, SqlCollation? collation = null)
     {
@@ -119,7 +119,7 @@ internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null) :
             return _hasNull || _keys!.Count > 0 ? null : false;
         }
 
-        if (Index(collation).Contains(value))
+        if (Index(collation).Contains(SqlJoinKeys.Validate(value, collation)!))
         {
             return true;
         }
@@ -131,9 +131,9 @@ internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null) :
     /// <param name="value">Left operand.</param>
     /// <param name="operation">Comparison operator.</param>
     /// <param name="all">Require every comparison to hold.</param>
-    /// <param name="collation">Explicit collation of the left operand, or null.</param>
+    /// <param name="collation">Collation of the comparison, or null.</param>
     /// <returns>SQL truth value.</returns>
-    /// <exception cref="FormatException">Only the left operand of a range comparison has a locale collation.</exception>
+    /// <exception cref="FormatException">Only the left operand of a range comparison has a collation.</exception>
     internal bool? Test(object? value, Func<int, bool> operation, bool all, SqlCollation? collation = null)
     {
         if (_keys is not null)
@@ -141,12 +141,7 @@ internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null) :
             return Contains(value, collation) ^ all;
         }
 
-        if (Bind(collation) is not null && policy is null)
-        {
-            // The endpoints were selected before the left operand's order was known.
-            throw new FormatException("A quantified range comparison needs its locale collation on the subquery column.");
-        }
-
+        CheckEndpoints(collation);
         if (_minimum is null)
         {
             return _hasNull ? null : all;
@@ -157,6 +152,7 @@ internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null) :
             return null;
         }
 
+        _ = SqlJoinKeys.Validate(value, collation);
         if (operation(_compare(value, _minimum)) != all || operation(_compare(value, _maximum)) != all)
         {
             return !all;
@@ -165,35 +161,40 @@ internal sealed class SqlMembership(bool indexed, SqlCollation? policy = null) :
         return _hasNull ? null : all;
     }
 
-    /// <summary>Resolves the locale collation of the comparison.</summary>
-    /// <param name="collation">Explicit collation of the left operand.</param>
-    /// <returns>Locale collation, or null for the default comparison.</returns>
-    private SqlCollation? Bind(SqlCollation? collation) =>
-        policy is not null || collation is { IsLocale: true } ? SqlCollation.Resolve(collation, policy) : null;
+    /// <summary>Requires endpoints selected with the order of the comparison.</summary>
+    /// <param name="collation">Collation of the comparison, or null.</param>
+    /// <exception cref="FormatException">Only the left operand has a collation.</exception>
+    private void CheckEndpoints(SqlCollation? collation)
+    {
+        if (policy is null && collation is not null && !ReferenceEquals(collation, SqlCollation.Binary))
+        {
+            throw new FormatException("A quantified range comparison needs its collation on the subquery column.");
+        }
+    }
 
     /// <summary>Selects the key index that matches the comparison.</summary>
-    /// <param name="collation">Explicit collation of the left operand.</param>
+    /// <param name="collation">Collation of the comparison, or null.</param>
     /// <returns>Distinct keys.</returns>
     private HashSet<object> Index(SqlCollation? collation)
     {
-        if (Bind(collation) is not { } bound || policy is not null)
+        if (collation is null || policy is not null)
         {
             return _keys!;
         }
 
-        if (_collated is not { } current || current.Name != bound.Name)
+        if (_collated is not { } current || current.Name != collation.Name)
         {
             SqlStatementLimits.Resources?.Release(_collatedBytes);
             _collatedBytes = 0;
             _collated = null;
 #if NET11_0_OR_GREATER
-            current = (bound.Name, [with(new SqlJoinKeys([], false, [bound]))]);
+            current = (collation.Name, [with(new SqlJoinKeys([], false, [new(collation)]))]);
 #else
-            current = (bound.Name, new(new SqlJoinKeys([], false, [bound])));
+            current = (collation.Name, new(new SqlJoinKeys([], false, [new(collation)])));
 #endif
             foreach (var key in _keys!)
             {
-                if (current.Keys.Contains(key))
+                if (current.Keys.Contains(SqlJoinKeys.Validate(key, collation)!))
                 {
                     continue;
                 }

@@ -12,12 +12,12 @@ public sealed class TextPositionTests
     [Test]
     public async Task PositionsAndBoundaries()
     {
-        const int sixth = 6;
-        const int second = 2;
+        const long sixth = 6;
+        const long second = 2;
         await GroupingAssertions.CheckAsync(
             "SELECT instr('a😀é😀x','x'), strpos('é😀a','😀'), instr('abc','z'), strpos('abc',''), instr('',''), "
             + "prefix('Abc','A'), suffix('Abc','bc'), prefix('abc',''), suffix('abc',''), prefix('abc','B'), suffix('abc','C')",
-            [[sixth, second, 0, 1, 1, true, true, true, true, false, false]]);
+            [[sixth, second, 0L, 1L, 1L, true, true, true, true, false, false]]);
         await GroupingAssertions.CheckAsync(
             "SELECT instr(NULL,'a'), instr('a',NULL), strpos(NULL,'a'), strpos('a',NULL), "
             + "prefix(NULL,'a'), prefix('a',NULL), suffix(NULL,'a'), suffix('a',NULL)",

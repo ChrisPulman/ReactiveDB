@@ -43,8 +43,18 @@ internal sealed partial class SqlAggregate<T>
         /// <summary>Gets a value indicating whether this projection accumulates a second moment.</summary>
         internal bool IsDispersion { get; } = SqlDispersion.Supports(Operation);
 
-        /// <summary>Gets the locale order of extrema, or null for the default value order.</summary>
-        internal Comparison<object?>? Order { get; } = SqlCollatedReader<T>.LocaleOrder(Second ?? Read);
+        /// <summary>Gets the collated order of extrema, or null for the default value order.</summary>
+        internal Comparison<object?>? Order { get; } = SqlCollatedReader<T>.Of(Second ?? Read) is { IsDefined: true } policy ? policy.Compare(SqlComparison.Compare) : null;
+
+        /// <summary>Gets the collation of a result that is one or more of the input values.</summary>
+        internal SqlTextPolicy Returned
+        {
+            get
+            {
+                var policy = ReturnsInput ? SqlCollatedReader<T>.Of(Read) : default;
+                return Operation == ListOperation || ArgLimit > 0 ? policy.List() : policy;
+            }
+        }
 
         /// <summary>Gets a value indicating whether disjoint numeric ranges can be combined.</summary>
         internal bool Invertible => !Distinct && Operation is CountOperation or "SUM" or "AVG";
@@ -62,6 +72,16 @@ internal sealed partial class SqlAggregate<T>
 
         /// <summary>Gets a value indicating whether this reduction records value frequencies.</summary>
         private bool StoresFrequencies => Operation is ModeOperation or SqlEntropy.Name || SqlHistogram.Supports(Operation);
+
+        /// <summary>Gets a value indicating whether the result is made of input values.</summary>
+        private bool ReturnsInput => Operation == ListOperation || ValueOperations.Contains(Operation) || SqlArgExtrema.Supports(Operation);
+
+        /// <summary>Rejects a collation that the reduction has no meaning for.</summary>
+        /// <returns>Reduction whose argument has a supported collation.</returns>
+        internal Projection Checked() =>
+            Quantile is not null || Operation is MedianOperation or "MAD" or SqlDigest.Name or SqlEntropy.Name or SqlApproxDistinct.Name or SqlTopK.Name || SqlHistogram.Supports(Operation)
+                ? this with { Read = SqlCollatedCall.Reject(Operation, Read) }
+                : this;
 
         /// <summary>Checks the aggregate filter before evaluating arguments.</summary>
         /// <param name="row">Current input.</param>

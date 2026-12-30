@@ -38,7 +38,7 @@ internal static class SqlIntegerJoin
     internal static IAsyncEnumerable<SqlJoinPair>? TryBind(
         IAsyncEnumerable<object> left,
         SqlResult right,
-        (string[] Names, string?[] Types, SqlCollation?[]? Policies) probe,
+        (string[] Names, string?[] Types, SqlTextPolicy[]? Policies) probe,
         string?[] rightTypes,
         (string Left, string Right, bool NullSafe)? keys,
         (string Kind, string[] Shared) join,
@@ -69,12 +69,12 @@ internal static class SqlIntegerJoin
     /// <param name="right">Build input.</param>
     /// <returns>Whether both inputs are eligible.</returns>
     private static bool SupportedInputs(
-        (string[] Names, string?[] Types, SqlCollation?[]? Policies) probe,
+        (string[] Names, string?[] Types, SqlTextPolicy[]? Policies) probe,
         string key,
         string?[] rightTypes,
         SqlResult right)
     {
-        if (probe.Types.Length == 0 || probe.Policies is not null || SharesBudget(right) || right.Origin is { Collations: not null } or { Hidden: not null })
+        if (probe.Types.Length == 0 || probe.Policies is not null || SharesBudget(right) || right.Origin is { Policies: not null } or { Hidden: not null })
         {
             return false;
         }

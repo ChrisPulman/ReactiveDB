@@ -155,7 +155,7 @@ public sealed class ComparePageTests
         await shell.Sources.AddAsync(target, null);
         await Interface.UntilAsync(() => shell.Explorer.FindTable(target, Stock) is not null);
         var command = shell.Commands.RunAsync(Compare, new(shell, source, new(CatalogKind.Table, Stock), null));
-        await Interface.UntilAsync(() => FormKeys.Shows(view, Ready) && FormKeys.Shows(view, PriceType));
+        await Interface.UntilAsync(() => FormKeys.Shows(view, Ready) && HasColumns(view));
         Interface.Click(shell.Dialogs, CompareButton);
         await command;
         var page = shell.Pages.Current!;

@@ -11,10 +11,11 @@ namespace ReactiveDB;
 /// <typeparam name="T">Input row type.</typeparam>
 /// <param name="terms">Bound sort terms.</param>
 /// <param name="mode">Whether the reduction selects the most frequent input.</param>
-internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms, bool mode)
+/// <param name="policy">Collation of the input, or null for its original text.</param>
+internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms, bool mode, SqlCollation? policy)
 {
     /// <summary>Resolve ties by the input itself without retaining and sorting every row.</summary>
-    private readonly SqlMode? _frequencies = mode && terms is [{ Read: null }] ? new SqlMode(terms[0].Order) : null;
+    private readonly SqlMode? _frequencies = mode && terms is [{ Read: null }] ? new SqlMode(terms[0].Order, policy) : null;
 
     /// <summary>Flat key storage shared by all rows in this aggregate.</summary>
     private readonly List<object?> _keys = [];
@@ -49,7 +50,7 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms, bool
             var descending = match.Groups["direction"].Value.Equals("DESC", StringComparison.OrdinalIgnoreCase);
             var first = match.Groups["nulls"].Value.Equals("FIRST", StringComparison.OrdinalIgnoreCase);
             var read = new SqlExpression<T>(key, columns, true) { Outer = outer }.Bind();
-            terms[index] = new(new(key, descending, first, SqlCollatedReader<T>.Policy(read)), reuse ? null : read);
+            terms[index] = new(new(key, descending, first, SqlCollatedReader<T>.Of(read)), reuse ? null : read);
         }
 
         return terms;
@@ -141,7 +142,7 @@ internal sealed class SqlOrderedValues<T>(SqlOrderedValues<T>.Term[] terms, bool
         }
 
         _rows.Sort((left, right) => Compare(left.Slot, right.Slot));
-        var mode = new SqlMode();
+        var mode = new SqlMode(policy: policy);
         foreach (var entry in _rows)
         {
             mode.Add(entry.Value!);

@@ -33,3 +33,19 @@ Each drill causes one fault, disposes the file, opens it again and compares ever
 | `scripts/PinnedSnapshotDrill.cs` | Readers keep old versions during checkpoints |
 
 Blocked publication stands for a full volume where a test cannot limit the size of a volume. The drill with a real full volume runs on Linux only.
+
+## R25 Windows results
+
+The source tree was `4d98d2f82` (AgentGrid snapshot `43f4c81a`) on Windows 11 x64 build 26320.10270. The SDK was 11.0.101 and the runs used Release with warnings treated as errors. Each test or drill worked in a private temporary directory on the local NTFS volume.
+
+| Drill | .NET 10.0.16 | .NET 11.0.1 |
+| --- | --- | --- |
+| `OperationalDrills.cs` | 11/11 passed | 11/11 passed |
+| `RecoveryDrill.cs` | Passed journal replay, integrity, backup, exact restore and overwrite refusal | Passed the same checks |
+| Windows storage-fault cases | Four `StorageFailureTests.StageFailure` and three `StorageReplacementTests.OtherFailure` cases passed | Same seven cases passed |
+| `ProcessKillCrashTest.cs`, seed 326 | 40/40 kills, 147 commit acknowledgements verified, 58 backup or restored files verified after the final kill | 40/40 kills, 149 commit acknowledgements verified, 61 backup or restored files verified after the final kill |
+| `AbruptWriterRecovery.cs` | Exact acknowledged commit recovered after exit, with no unacknowledged row after interruption during serialization | Both boundaries passed |
+
+The portable matrix exercised all three checkpoint formats, checked the exact recovered rows and verified another commit and reopen after each fault. Its blocked-publication case and the TUnit disk-full injection cover the Windows failure path, including the `ERROR_DISK_FULL` HRESULT. The physical full-volume test requires the isolated Linux tmpfs fixture and was not run on this host. The forced-termination results preserve acknowledged outcomes across process interruption with the operating system still running.
+
+The allocated-checkpoint crash drill is open on this Windows tree. Both Native AOT publishes succeeded with `-warnaserror`. After termination, the .NET 10 executable reported a sharing violation on `drill.dbrx` during cleanup. The .NET 11 executable reported a sharing violation while opening the image for verification. Initial framework-dependent invocations of the same drill also failed on the locked image (during verification on .NET 10 and cleanup on .NET 11). The drill waits for the child to exit and for the lease sidecar to become available. These failures show that the image was still unavailable after that wait. They leave exact allocated-root recovery and reclamation unqualified on this Windows tree. The preceding portable fault and process-kill results use separate drills.

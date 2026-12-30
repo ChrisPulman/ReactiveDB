@@ -9,6 +9,9 @@ namespace ReactiveDB;
 /// <summary>Reads common scalar tokens directly, preserving the full grammar for complex lexemes.</summary>
 internal static class SqlScalarToken
 {
+    /// <summary>Length of a two-character operator.</summary>
+    private const int Pair = 2;
+
     /// <summary>ASCII subset of the identifier character class.</summary>
     private static readonly SearchValues<char> Word = SearchValues.Create("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_");
 
@@ -60,6 +63,9 @@ internal static class SqlScalarToken
         '>' when text.StartsWith(">>", StringComparison.Ordinal) => ">>",
         '-' when text.StartsWith(SqlGrammar.JsonArrow, StringComparison.Ordinal) =>
             text.StartsWith(SqlGrammar.TextArrow, StringComparison.Ordinal) ? SqlGrammar.TextArrow : SqlGrammar.JsonArrow,
+
+        // An expanded element slot after a power operator also starts with the at sign.
+        '^' when text.Length > 1 && text[1] == '@' && (text.Length == Pair || !char.IsAsciiDigit(text[Pair])) => "^@",
         '-' => "-",
         '+' => "+",
         '(' => "(",

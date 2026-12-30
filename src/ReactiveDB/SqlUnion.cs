@@ -30,7 +30,7 @@ internal static class SqlUnion
         var input = readers[0];
         var child = SqlTypeInspection.Declaration(input);
         var type = child is null ? null : $"UNION({label} {SqlOrigin.Resolve(child)})";
-        return SqlDeclaredReader<T>.Bind(row => new Value(label, input(row)), type);
+        return SqlCollatedReader<T>.Inherit(SqlDeclaredReader<T>.Bind(row => new Value(label, input(row)), type), SqlCollatedReader<T>.Of(input).Field());
     }
 
     /// <summary>Binds union inspection.</summary>

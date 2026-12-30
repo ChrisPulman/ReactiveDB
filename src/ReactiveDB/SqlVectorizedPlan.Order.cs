@@ -27,7 +27,7 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="order">Requested keys.</param>
     /// <param name="reader">Direct key selector.</param>
     /// <returns>Whether the ordering can use typed batches.</returns>
-    internal bool Order(SqlOrder order, object reader)
+    internal bool Order(in SqlOrder order, object reader)
     {
         if (order.Collation is not null)
         {

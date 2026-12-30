@@ -79,7 +79,7 @@ internal sealed class SqlWindow<T>
         }
 
         _partition = Array.ConvertAll(SqlGrammar.Split(match.Groups[1].Value), key => new SqlExpression<T>(key, columns) { Outer = outer }.Bind());
-        _partitionOrder = Array.ConvertAll(_partition, static read => new SqlOrder(string.Empty, false, false, SqlCollatedReader<T>.Policy(read)));
+        _partitionOrder = Array.ConvertAll(_partition, static read => new SqlOrder(string.Empty, false, false, SqlCollatedReader<T>.Of(read)));
     }
 
     /// <summary>Gets whether the window only needs bounded state per retained partition row.</summary>
@@ -99,14 +99,16 @@ internal sealed class SqlWindow<T>
     /// <param name="arguments">Arguments.</param>
     /// <param name="filter">Aggregate filter.</param>
     /// <param name="columns">Column accessors.</param>
+    /// <param name="policy">Collation of the result.</param>
     /// <returns>The declaration carried by the bound operand, when known.</returns>
     /// <exception cref="FormatException">Filter on a scalar function.</exception>
-    internal string? Bind(string name, string function, string arguments, string? filter, Dictionary<string, Func<T, object?>> columns)
+    internal string? Bind(string name, string function, string arguments, string? filter, Dictionary<string, Func<T, object?>> columns, out SqlTextPolicy policy)
     {
         if (SqlGrammar.Reductions.Contains(function))
         {
             var aggregate = new SqlAggregate<T>.Window(name, function, arguments, filter, columns, _outer);
             _aggregates.Add(aggregate);
+            policy = aggregate.Policy;
             return aggregate.Declaration;
         }
 
@@ -115,6 +117,7 @@ internal sealed class SqlWindow<T>
             throw new FormatException("FILTER requires a window aggregate.");
         }
 
+        policy = SqlWindowPolicy<T>.Find(function, arguments, columns, _outer);
         return BindScalar(name, function, arguments, columns);
     }
 

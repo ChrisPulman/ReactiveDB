@@ -5,6 +5,8 @@
 #:package TUnit
 
 #:include DirectoryCleanup.cs
+#:include ReleasedPackage.cs
+#:include ApiBaselines.cs
 #:include ReleasePackages.cs
 
 using System.Diagnostics;
@@ -19,7 +21,13 @@ public sealed class TestCheckApi
     /// <summary>The explicit file-based application switch.</summary>
     private const string FileOption = "--file";
 
-    /// <summary>Accepts additions and rejects removals independently on each framework.</summary>
+    /// <summary>Records requests without contacting NuGet.</summary>
+    private static readonly BaselineHandler Handler = new();
+
+    /// <summary>Client for the in-memory package service.</summary>
+    private static readonly HttpClient Client = new(Handler);
+
+    /// <summary>Accepts additions and rejects removals and signature changes independently on each framework.</summary>
     /// <returns>The asynchronous test.</returns>
     [Test]
     public async Task ChecksBothFrameworksAsync()
@@ -62,6 +70,10 @@ public sealed class TestCheckApi
                 var output = Path.Combine(directory.FullName, framework);
                 await Assert.That(await RunAsync(directory.FullName, "pack", project, "-c", Configuration, Strict, "-o", output, "-p:PackageVersion=2.0.0")).IsEqualTo(0);
                 await CheckRemovalAsync(directory.FullName, script, baseline, Path.Combine(output, "ApiCompatibilityFixture.2.0.0.nupkg"));
+                await WriteContractAsync(source, changeFrom: framework);
+                output = Path.Combine(directory.FullName, $"changed-{framework}");
+                await Assert.That(await RunAsync(directory.FullName, "pack", project, "-c", Configuration, Strict, "-o", output, "-p:PackageVersion=2.0.0")).IsEqualTo(0);
+                await CheckRemovalAsync(directory.FullName, script, baseline, Path.Combine(output, "ApiCompatibilityFixture.2.0.0.nupkg"));
             }
 
             await Assert.That(await RunAsync(directory.FullName, "run", FileOption, script, "--", baseline, Path.Combine(directory.FullName, "missing.nupkg"))).IsEqualTo(InvalidInputExitCode);
@@ -76,13 +88,52 @@ public sealed class TestCheckApi
         }
     }
 
+    /// <summary>Requires an isolated download directory and requests all baselines and rejects a corrupt GitHub asset.</summary>
+    /// <returns>The asynchronous assertions.</returns>
+    [Test]
+    public async Task DownloadsPinnedBaselinesAsync()
+    {
+        var directory = Directory.CreateTempSubdirectory("reactivedb-api-download-fixtures-");
+        try
+        {
+            await Assert.That(async () => await ApiBaselines.DownloadAsync(directory.FullName, Client)).Throws<InvalidDataException>();
+            await Assert.That(ApiBaselines.Version).IsEqualTo("0.1.0-alpha.1");
+            await Assert.That(Handler.Requests.Count).IsEqualTo(ReleasePackages.Ids.Length);
+            foreach (var id in ReleasePackages.Ids)
+            {
+                var lower = id.ToLowerInvariant();
+                var url = id == "ReactiveDB"
+                    ? "https://github.com/ChrisPulman/ReactiveDB/releases/download/v0.1.0-alpha.1/ReactiveDB.0.1.0-alpha.1.nupkg"
+                    : $"https://api.nuget.org/v3-flatcontainer/{lower}/{ApiBaselines.Version}/{lower}.{ApiBaselines.Version}.nupkg";
+                await Assert.That(Handler.Requests.Contains(url)).IsTrue();
+                var path = Path.Combine(directory.FullName, $"{id}.{ApiBaselines.Version}.nupkg");
+                if (id == "ReactiveDB")
+                {
+                    await Assert.That(File.Exists(path)).IsFalse();
+                }
+                else
+                {
+                    await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo("fixture");
+                }
+            }
+
+            await Assert.That(async () => await ApiBaselines.DownloadAsync(directory.FullName, Client)).Throws<InvalidDataException>();
+            await Assert.That(Handler.Requests.Count).IsEqualTo(ReleasePackages.Ids.Length);
+        }
+        finally
+        {
+            await DirectoryCleanup.DeleteAsync(directory);
+        }
+    }
+
     /// <summary>Writes the public contract of one version of the fixture.</summary>
     /// <param name="path">Path of the contract source.</param>
     /// <param name="addMember">Whether to include the compatible addition.</param>
     /// <param name="removeFrom">Preprocessor symbol of the target that loses the original member.</param>
+    /// <param name="changeFrom">Preprocessor symbol of the target whose original member changes return type.</param>
     /// <returns>The asynchronous write.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static Task WriteContractAsync(string path, bool addMember = false, string? removeFrom = null) =>
+    private static Task WriteContractAsync(string path, bool addMember = false, string? removeFrom = null, string? changeFrom = null) =>
         File.WriteAllTextAsync(
             path,
             $$"""
@@ -96,9 +147,15 @@ public sealed class TestCheckApi
             public sealed class Contract
             {
             #if {{(removeFrom is null ? "true" : $"!{removeFrom}")}}
+            #if {{changeFrom ?? "false"}}
+                /// <summary>Reads a value with an incompatible return type.</summary>
+                /// <returns>The object hash code.</returns>
+                public int Existing() => GetHashCode();
+            #else
                 /// <summary>Reads a value from the original contract.</summary>
                 /// <returns>The name of this type.</returns>
                 public string Existing() => GetType().Name;
+            #endif
             #endif
             #if {{(addMember ? "true" : "false")}}
                 /// <summary>Reads a value from the new member.</summary>
@@ -115,7 +172,7 @@ public sealed class TestCheckApi
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static string GetScript([CallerFilePath] string source = "") => Path.Combine(Path.GetDirectoryName(source)!, "CheckApi.cs");
 
-    /// <summary>Compares every shipping package that has a baseline, names the others and rejects a missing or changed package.</summary>
+    /// <summary>Requires all shipping baselines, compares all packages, and reports each incompatible package.</summary>
     /// <param name="directory">The working directory.</param>
     /// <param name="script">The checker source.</param>
     /// <param name="earlier">The package with the smaller contract.</param>
@@ -124,9 +181,6 @@ public sealed class TestCheckApi
     private static async Task CheckDirectoriesAsync(string directory, string script, string earlier, string later)
     {
         const int InvalidInputExitCode = 2;
-        const int ComparedCount = 2;
-        const string Compared = "ReactiveDB";
-        const string Optional = "ReactiveDB.Sync";
         const string Absent = "ReactiveDB.Http";
         var baselines = Directory.CreateDirectory(Path.Combine(directory, "baselines")).FullName;
         var candidates = Directory.CreateDirectory(Path.Combine(directory, "candidates")).FullName;
@@ -138,25 +192,41 @@ public sealed class TestCheckApi
         string[] arguments = ["run", FileOption, script, "--", "--directories", baselines, candidates];
         var (exitCode, output) = await CaptureAsync(directory, arguments);
         await Assert.That(exitCode).IsEqualTo(InvalidInputExitCode);
-        await Assert.That(output).Contains("No shipping package has a baseline.");
+        foreach (var id in ReleasePackages.Ids)
+        {
+            await Assert.That(output).Contains($"Required baseline package {id} is missing.");
+        }
 
-        await RenameAsync(earlier, baselines, Compared);
-        await RenameAsync(earlier, baselines, Optional);
+        foreach (var id in ReleasePackages.Ids)
+        {
+            await RenameAsync(earlier, baselines, id);
+        }
+
         (exitCode, output) = await CaptureAsync(directory, arguments);
         await Assert.That(exitCode).IsEqualTo(0);
-        await Assert.That(output).Contains($"NO BASELINE: {Absent} ");
-        await Assert.That(output).DoesNotContain($"NO BASELINE: {Optional} ");
-        await Assert.That(output).Contains($"{ComparedCount} packages compared, 0 incompatible, {ReleasePackages.Ids.Length - ComparedCount} without a baseline.");
+        await Assert.That(output).Contains($"{ReleasePackages.Ids.Length} packages compared, 0 incompatible, 0 missing required packages.");
+        foreach (var id in ReleasePackages.Ids)
+        {
+            await Assert.That(output).Contains($"COMPATIBLE: {id}.1.0.0.nupkg");
+        }
 
-        // The optional package loses a member, and the core package stays compatible.
-        File.Delete(Path.Combine(baselines, $"{Optional}.1.0.0.nupkg"));
-        await RenameAsync(later, baselines, Optional);
-        File.Delete(Path.Combine(candidates, $"{Optional}.1.0.0.nupkg"));
-        await RenameAsync(earlier, candidates, Optional);
+        string[] incompatible = [Absent, "ReactiveDB.Paged", "ReactiveDB.Browser", "ReactiveDB.Sync"];
+        foreach (var id in incompatible)
+        {
+            File.Delete(Path.Combine(baselines, $"{id}.1.0.0.nupkg"));
+            await RenameAsync(later, baselines, id);
+            File.Delete(Path.Combine(candidates, $"{id}.1.0.0.nupkg"));
+            await RenameAsync(earlier, candidates, id);
+        }
+
         (exitCode, output) = await CaptureAsync(directory, arguments);
         await Assert.That(exitCode).IsEqualTo(1);
         await Assert.That(output).Contains("CP0002");
-        await Assert.That(output).Contains($"{ComparedCount} packages compared, 1 incompatible");
+        await Assert.That(output).Contains($"{ReleasePackages.Ids.Length} packages compared, {incompatible.Length} incompatible");
+        foreach (var id in incompatible)
+        {
+            await Assert.That(output).Contains($"INCOMPATIBLE: {id}.1.0.0.nupkg");
+        }
 
         File.Delete(Path.Combine(candidates, $"{Absent}.1.0.0.nupkg"));
         (exitCode, output) = await CaptureAsync(directory, arguments);
@@ -233,5 +303,19 @@ public sealed class TestCheckApi
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Unable to start dotnet.");
         var status = await process.WaitForExitStatusAsync();
         return status.Signal is not null || status.Canceled ? 1 : status.ExitCode;
+    }
+
+    /// <summary>Records requests without accessing any external package service.</summary>
+    private sealed class BaselineHandler : HttpMessageHandler
+    {
+        /// <summary>Gets the requested package addresses.</summary>
+        internal List<string> Requests { get; } = [];
+
+        /// <inheritdoc />
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request.RequestUri!.AbsoluteUri);
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("fixture") });
+        }
     }
 }

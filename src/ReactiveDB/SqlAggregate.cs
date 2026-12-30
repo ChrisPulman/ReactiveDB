@@ -169,7 +169,7 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="name">Output label.</param>
     /// <returns>Explicit collation, if any.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal SqlCollation? Collation(string name) => OutputCollation(_outputs, name);
+    internal SqlTextPolicy Collation(string name) => OutputCollation(_outputs, name);
 
     /// <summary>Accumulates qualifying rows before projecting the result groups.</summary>
     /// <param name="source">Input stream.</param>
@@ -365,7 +365,7 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="selectors">Bound result selectors.</param>
     /// <param name="name">Output label, which callers have already resolved to a projected output.</param>
     /// <returns>Explicit collation, if any.</returns>
-    private static SqlCollation? OutputCollation((string Name, Func<object?[], object?> Read)[] selectors, string name)
+    private static SqlTextPolicy OutputCollation((string Name, Func<object?[], object?> Read)[] selectors, string name)
     {
         var index = 0;
         while (!StringComparer.OrdinalIgnoreCase.Equals(selectors[index].Name, name))
@@ -373,7 +373,7 @@ internal sealed partial class SqlAggregate<T>
             index++;
         }
 
-        return SqlCollatedReader<object?[]>.Policy(selectors[index].Read);
+        return SqlCollatedReader<object?[]>.Of(selectors[index].Read);
     }
 
     /// <summary>Finds a reduction's static result type, including finalized JSON documents.</summary>
@@ -400,9 +400,10 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="item">Bound reduction.</param>
     /// <param name="read">Result reader.</param>
     /// <returns>Typed reader.</returns>
-    private static Func<object?[], object?> Declare(string expression, in Projection item, Func<object?[], object?> read) => Declaration(expression, item) is { } type
-        ? SqlDeclaredReader<object?[]>.Bind(read, type)
-        : SqlProjectionReader<object?[]>.Bind(read, item.StaticDeclaration());
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static Func<object?[], object?> Declare(string expression, in Projection item, Func<object?[], object?> read) => SqlCollatedReader<object?[]>.Inherit(
+        Declaration(expression, item) is { } type ? SqlDeclaredReader<object?[]>.Bind(read, type) : SqlProjectionReader<object?[]>.Bind(read, item.StaticDeclaration()),
+        item.Returned);
 
     /// <summary>Binds a grouped filter with lexical and local-name rules.</summary>
     /// <param name="having">Predicate text.</param>
@@ -460,9 +461,7 @@ internal sealed partial class SqlAggregate<T>
     private static Func<object?[], object?> GroupReader(int position, Func<T, object?> input)
     {
         Func<object?[], object?> read = values => values[position];
-        return SqlCollatedReader<T>.Policy(input) is { } policy
-            ? SqlCollatedReader<object?[]>.Attach(read, policy)
-            : SqlStaticType.Attach(read, SqlStaticType.Of(input));
+        return SqlCollatedReader<object?[]>.Inherit(SqlStaticType.Attach(read, SqlStaticType.Of(input)), SqlCollatedReader<T>.Of(input));
     }
 
     /// <summary>Builds a group namespace only when there are subquery slots to bind.</summary>
@@ -718,6 +717,9 @@ internal sealed partial class SqlAggregate<T>
 
         /// <summary>Gets the static result declaration derived from the original aggregate call.</summary>
         internal readonly string? Declaration { get; }
+
+        /// <summary>Gets the collation of the result.</summary>
+        internal readonly SqlTextPolicy Policy => _item.Returned;
 
         /// <summary>Advances both frame edges and snapshots mutable list results.</summary>
         /// <param name="frame">Current row and frame bounds.</param>

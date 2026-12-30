@@ -293,7 +293,7 @@ public sealed class TypeFunctionConformanceTests
         await Assert.That(keys.Equals(first, ["A", different])).IsFalse();
         await Assert.That(keys.Equals(first, [null, 1])).IsFalse();
         await Assert.That(keys.Equals([null, 1], equivalent)).IsFalse();
-        var order = new SqlOrder("k", false, false, collation);
+        var order = new SqlOrder("k", false, false, new(collation));
         await Assert.That(() => order.Compare(1, "a")).Throws<FormatException>();
         await Assert.That(() => order.Compare("a", 1)).Throws<FormatException>();
     }

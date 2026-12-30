@@ -4,7 +4,8 @@
 // See the LICENSE file in the project root for full license information.
 
 #:property TargetFramework=net11.0-windows
-#:property TargetFrameworks=net11.0-windows
+#:property TargetFrameworks=
+#:property EnableWindowsTargeting=true
 #:property UseWPF=true
 #:property PublishAot=false
 #:property AllowUnsafeBlocks=true

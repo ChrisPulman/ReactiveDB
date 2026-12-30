@@ -333,9 +333,9 @@ internal sealed class SqlMutualRecursion(SqlMutualRecursion.Plan[] plans, Func<S
         private HashSet<Row>? Seen { get; } = plan.All || plan.Key is not null || spill is not null
             ? null
 #if NET11_0_OR_GREATER
-            : [with(new SqlSet.RowComparer(plan.Seed.Names, plan.Seed.Origin!.Collations))];
+            : [with(new SqlSet.RowComparer(plan.Seed.Names, plan.Seed.Origin!.Policies))];
 #else
-            : new(new SqlSet.RowComparer(plan.Seed.Names, plan.Seed.Origin!.Collations));
+            : new(new SqlSet.RowComparer(plan.Seed.Names, plan.Seed.Origin!.Policies));
 #endif
 
         /// <summary>Gets raw candidates for ordinary recursion and keyed UNION ALL.</summary>

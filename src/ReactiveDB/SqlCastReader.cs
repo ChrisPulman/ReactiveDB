@@ -72,7 +72,7 @@ internal sealed class SqlCastReader<T>(Func<T, object?> input, Func<object, obje
         SqlStructReader<T> record => record.Declaration(),
         SqlLiteralReader<T> literal => literal.Declaration(),
         SqlDeclaredReader<T> declared => declared.Declaration,
-        SqlCollatedReader<T> => TextType,
+        SqlCollatedReader<T> { RequiresText: true } => TextType,
         SqlVariantExtraction<T> => VariantType,
         SqlCastReader<T> reader => reader.Declaration,
         _ => null,

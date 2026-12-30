@@ -19,7 +19,7 @@ public sealed class SignatureTextTests
     [Arguments("substring", 3, "VARCHAR", "substring('abcd',2,2)", "bc")]
     [Arguments("rpad", 3, "VARCHAR", "rpad('a',3,'x')", "axx")]
     [Arguments("trim", 1, "VARCHAR", "trim(' a ')", "a")]
-    [Arguments("instr", 2, "INTEGER", "instr('a😀b','b')", 3)]
+    [Arguments("instr", 2, "BIGINT", "instr('a😀b','b')", 3L)]
     public async Task Signatures_MatchExecutableFunctions(string name, int arity, string resultType, string expression, object expected)
     {
         var database = new Database();

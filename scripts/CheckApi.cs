@@ -6,6 +6,7 @@
 #:include ApiBaselines.cs
 #:include ApiPackage.cs
 #:include DirectoryCleanup.cs
+#:include ReleasedPackage.cs
 #:include ReleasePackages.cs
 
 using System.Diagnostics;
@@ -63,27 +64,20 @@ catch (Exception exception) when (exception is IOException or InvalidDataExcepti
     return InvalidInputExitCode;
 }
 
-// Compare every shipping package that has a baseline and name the packages that have none.
+// Compare every shipping package and reject an incomplete baseline or candidate set.
 static async Task<int> CompareDirectoriesAsync(string baselines, string candidates)
 {
     var pairs = new List<(string Baseline, string Candidate)>();
-    var absent = new List<string>();
-    foreach (var id in ReleasePackages.Ids)
+    var missing = new List<string>();
+    CollectPairs(baselines, candidates, pairs, missing);
+    foreach (var message in missing)
     {
-        var candidate = ApiPackage.Find(candidates, id) ?? throw new InvalidDataException($"Candidate package {id} is missing.");
-        if (ApiPackage.Find(baselines, id) is not { } baseline)
-        {
-            absent.Add(id);
-            continue;
-        }
-
-        ValidatePair(baseline, candidate);
-        pairs.Add((baseline, candidate));
+        await Console.Error.WriteLineAsync(message);
     }
 
     if (pairs.Count == 0)
     {
-        throw new InvalidDataException("No shipping package has a baseline.");
+        return InvalidInputExitCode;
     }
 
     var restored = await RestoreAsync();
@@ -92,23 +86,58 @@ static async Task<int> CompareDirectoriesAsync(string baselines, string candidat
         return restored;
     }
 
-    // The comparisons are independent. Each report is printed as one block.
+    var failures = await ComparePairsAsync(pairs);
+    await Console.Out.WriteLineAsync($"{pairs.Count} packages compared, {failures} incompatible, {missing.Count} missing required packages.");
+    if (missing.Count != 0)
+    {
+        return InvalidInputExitCode;
+    }
+
+    return failures == 0 ? 0 : 1;
+}
+
+// Collect valid pairs and report every absent shipping contract.
+static void CollectPairs(string baselines, string candidates, List<(string Baseline, string Candidate)> pairs, List<string> missing)
+{
+    foreach (var id in ReleasePackages.Ids)
+    {
+        var candidate = ApiPackage.Find(candidates, id);
+        var baseline = ApiPackage.Find(baselines, id);
+        if (candidate is null)
+        {
+            missing.Add($"Candidate package {id} is missing.");
+        }
+
+        if (baseline is null)
+        {
+            missing.Add($"Required baseline package {id} is missing.");
+        }
+
+        if (baseline is null || candidate is null)
+        {
+            continue;
+        }
+
+        ValidatePair(baseline, candidate);
+        pairs.Add((baseline, candidate));
+    }
+}
+
+// The comparisons are independent. Each report is printed as one block.
+static async Task<int> ComparePairsAsync(List<(string Baseline, string Candidate)> pairs)
+{
     const int Parallelism = 4;
     var failures = 0;
     await Parallel.ForEachAsync(pairs, new ParallelOptions { MaxDegreeOfParallelism = Parallelism }, async (pair, token) =>
     {
         var (exitCode, report) = await CaptureAsync(pair.Baseline, pair.Candidate);
         _ = Interlocked.Add(ref failures, exitCode == 0 ? 0 : 1);
-        await Console.Out.WriteLineAsync($"Compared {Path.GetFileName(pair.Candidate)} with {Path.GetFileName(pair.Baseline)}{Environment.NewLine}{report}".AsMemory(), token);
+        var status = exitCode == 0 ? "COMPATIBLE" : "INCOMPATIBLE";
+        var heading = $"{status}: {Path.GetFileName(pair.Candidate)} with {Path.GetFileName(pair.Baseline)}";
+        await Console.Out.WriteLineAsync($"{heading}{Environment.NewLine}{report}".AsMemory(), token);
     });
 
-    foreach (var id in absent)
-    {
-        await Console.Out.WriteLineAsync($"NO BASELINE: {id} has no released version. Its API was not compared.");
-    }
-
-    await Console.Out.WriteLineAsync($"{pairs.Count} packages compared, {failures} incompatible, {absent.Count} without a baseline.");
-    return failures == 0 ? 0 : 1;
+    return failures;
 }
 
 // Require two valid packages with one identity.

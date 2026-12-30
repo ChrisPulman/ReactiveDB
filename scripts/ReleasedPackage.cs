@@ -1,0 +1,41 @@
+// Copyright (c) 2019-2026 Chris Pulman and contributors. All rights reserved.
+// Chris Pulman and contributors licenses this file to you under the MIT license.
+// See the LICENSE file in the project root for full license information.
+
+using System.Security.Cryptography;
+
+namespace ReactiveDB.Verification;
+
+/// <summary>Shared GitHub release pin for storage and API verification.</summary>
+internal static class ReleasedPackage
+{
+    /// <summary>Core package release.</summary>
+    internal const string Version = "0.1.0-alpha.1";
+
+    /// <summary>Digest of the author-signed GitHub archive.</summary>
+    internal const string Digest = "C3636B5FB4E70F269568B4A53127F930366D7E86009AC8EC057EB464718D7DBF";
+
+    /// <summary>Shared release transport.</summary>
+    private static readonly HttpClient Client = new();
+
+    /// <summary>Verifies the archive before making it available to any consumer.</summary>
+    /// <param name="directory">Isolated download directory.</param>
+    /// <param name="version">Release version.</param>
+    /// <param name="digest">Expected SHA-256.</param>
+    /// <param name="client">Optional test transport.</param>
+    /// <returns>Download completion.</returns>
+    /// <exception cref="InvalidDataException">The release digest differs.</exception>
+    internal static async Task DownloadAsync(string directory, string version, string digest, HttpClient? client = null)
+    {
+        var name = $"ReactiveDB.{version}.nupkg";
+        var address = new Uri($"https://github.com/ChrisPulman/ReactiveDB/releases/download/v{version}/{name}");
+        var bytes = await (client ?? Client).GetByteArrayAsync(address);
+        if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(bytes), Convert.FromHexString(digest)))
+        {
+            throw new InvalidDataException($"{address} does not match its pinned SHA-256.");
+        }
+
+        await using var file = File.Open(Path.Combine(directory, name), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        await file.WriteAsync(bytes);
+    }
+}

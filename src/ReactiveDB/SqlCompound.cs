@@ -141,7 +141,7 @@ internal static class SqlCompound
         for (var index = 0; index < result.Names.Length; index++)
         {
             var name = result.Names[index];
-            columns.Add(name, SqlCollatedReader<Row>.Attach(row => row[name], result.Origin?.Collations?[index]));
+            columns.Add(name, SqlCollatedReader<Row>.Attach(row => row[name], SqlTextPolicy.At(result.Origin?.Policies, index)));
         }
 
         return SqlExtensions.Bind(result.Rows, SqlGrammar.Parse($"SELECT * FROM combined {text[tail..]}"), columns, cancellationToken, queries: queries) with { Origin = result.Origin };

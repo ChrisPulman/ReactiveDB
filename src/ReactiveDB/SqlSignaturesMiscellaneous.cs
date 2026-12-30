@@ -71,7 +71,7 @@ internal static class SqlSignaturesMiscellaneous
         registry.Scalar("split str_split string_split string_to_array", VarcharList, source, "separator:VARCHAR");
         registry.Scalar("url_encode url_decode", text, source);
         registry.Scalar("replace", text, source, "search:VARCHAR", "replacement:VARCHAR");
-        registry.Scalar("position", Integer, source, "substring:VARCHAR");
+        registry.Scalar("position", BigInt, source, "substring:VARCHAR");
         registry.Scalar("format_bytes formatreadablesize pg_size_pretty formatreadabledecimalsize", text, "bytes:ANY");
         registry.Scalar("parse_formatted_bytes", BigInt, source);
         registry.Add("format printf", scalar, text, ["format:VARCHAR"], any);

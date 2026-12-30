@@ -78,7 +78,7 @@ internal static class SqlValueHash
             throw new FormatException("HASH requires at least one value.");
         }
 
-        var policies = args.ConvertAll(SqlCollatedReader<T>.Policy);
+        var policies = args.ConvertAll(SqlCollatedReader<T>.Of);
         return SqlDeclaredReader<T>.Bind(
             row =>
             {
@@ -86,7 +86,7 @@ internal static class SqlValueHash
                 for (var index = 0; index < args.Count; index++)
                 {
                     var value = args[index](row);
-                    state = Combine(state, policies[index] is { } policy && value is string text ? Bytes(Kind.Text, policy.SortKey(text)) : Of(value, 0));
+                    state = Combine(state, policies[index].Current is { } policy && SqlCollation.Text(value) is { } text ? Bytes(Kind.Text, policy.SortKey(text)) : Of(value, 0));
                 }
 
                 return state;

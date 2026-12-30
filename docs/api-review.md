@@ -17,40 +17,44 @@ does not discover a changed overload if the member name stays the same.
 
 ## NuGet baseline and results
 
-On 2026-12-28 the NuGet version was `0.0.1-alpha.5`. Each pass below is a
-forward comparison of the released package to a local Release pack on SDK
-11.0.100. ApiCompat 11.0.101 checked both assets in one invocation per ID.
-No baseline means the exact NuGet package URL returned HTTP 404. These four
-libraries have no alpha.5 contract to compare. No substitute baseline was used.
+The [package comparison](api-compatibility.md#compare-every-shipping-package)
+uses the author-signed [GitHub release asset](https://github.com/ChrisPulman/ReactiveDB/releases/tag/v0.1.0-alpha.1)
+for the core and NuGet.org for the other 14 packages. All 15 nuspecs identify
+commit `e2ba77553d26f0ef0dbebae0baf7ff8e910a38ef`. The hashes below identify
+the archives used for the reverse comparison. Only the core hash is enforced
+by the download script.
 
-| Assembly | Types | Public members | Added members | net10.0 | net11.0 |
-| --- | ---: | ---: | ---: | --- | --- |
-| ReactiveDB | 180 | 1223 | 548 | Pass | Pass |
-| ReactiveDB.Avro | 8 | 93 | 91 | Pass | Pass |
-| ReactiveDB.Browser | 6 | 21 | 21 | No baseline | No baseline |
-| ReactiveDB.DeltaLake | 4 | 37 | 33 | Pass | Pass |
-| ReactiveDB.Excel | 6 | 103 | 99 | Pass | Pass |
-| ReactiveDB.Http | 3 | 20 | 20 | No baseline | No baseline |
-| ReactiveDB.Iceberg | 5 | 46 | 20 | Pass | Pass |
-| ReactiveDB.MySql | 1 | 12 | 8 | Pass | Pass |
-| ReactiveDB.Orc | 19 | 218 | 182 | Pass | Pass |
-| ReactiveDB.Paged | 2 | 16 | 16 | No baseline | No baseline |
-| ReactiveDB.PostgreSql | 1 | 12 | 8 | Pass | Pass |
-| ReactiveDB.Relational | 9 | 87 | 78 | Pass | Pass |
-| ReactiveDB.Sqlite | 2 | 24 | 14 | Pass | Pass |
-| ReactiveDB.SqlServer | 1 | 12 | 8 | Pass | Pass |
-| ReactiveDB.Sync | 3 | 34 | 34 | No baseline | No baseline |
+On 2026-12-30, ApiCompat 11.0.101 compared all 15 packages at `0.1.0-alpha.1`
+against the local Release build on Windows x64. Neither framework had a
+removed or incompatible member.
 
-Counts are per framework. The separate declaration audit counted **1,958
-public members** including overloads, with 778 in alpha.5 and 1,180 additions.
-For packages without a baseline all members count as additions. This count
-includes generated record methods but excludes protected members, accessor
-methods, nested types counted separately, backing fields and clone helpers.
-The inventory below also includes protected codec hooks. Comparing matching
-public declarations by reflection on both targets found no change in parameter
-names, defaults, enum constants, generic constraints or nullable read/write
-states, including array elements and generic arguments. Every named type had an XML entry. This does not prove
-runtime null checks, callback safety or completeness of exception documentation.
+| Assembly | net10.0 | net11.0 | Baseline SHA-256 |
+| --- | --- | --- | --- |
+| ReactiveDB | Pass | Pass | `C3636B5FB4E70F269568B4A53127F930366D7E86009AC8EC057EB464718D7DBF` |
+| ReactiveDB.Avro | Pass | Pass | `56FAF8BA13EBDA084BC79252F80FE3BDB10A17A5D81D177A04C9118A4EA4E924` |
+| ReactiveDB.Browser | Pass | Pass | `F9A21A57EEA07F08DFD7E9C0257217C862D4BB6922144657C889141293AD5BB4` |
+| ReactiveDB.DeltaLake | Pass | Pass | `24CFF995C66F5284C8AB79754DE2D7C937F6B1B43803AE7A450BE0060496EE78` |
+| ReactiveDB.Excel | Pass | Pass | `00C5D3C5DCFFB12E052AF4118030F6D41D9A76EB6FFB85E3B27AE2169A032C0C` |
+| ReactiveDB.Http | Pass | Pass | `4697AF1AF4151E53842892508874B443D17E3C6D07124B1358C792C4E9B0A85D` |
+| ReactiveDB.Iceberg | Pass | Pass | `BABBE01D5FD028D0513870D4BCA10AF2179B087C6AF6FDE471CC2A8C488DB8C1` |
+| ReactiveDB.MySql | Pass | Pass | `0B591FF268ED845DB94B509CA7DB17739BBA5B7E4C700F5C8A971E2D564DF0C7` |
+| ReactiveDB.Orc | Pass | Pass | `214E92EC25BFC0E6DB7AD7D14592D73F35D186443C435EFEA76BEFA18A486F41` |
+| ReactiveDB.Paged | Pass | Pass | `CA4F708217060C057FB73A787CD67AFB50D2ED970307A10A8970F86A42D32026` |
+| ReactiveDB.PostgreSql | Pass | Pass | `B1CADA01A1572713DCEE50B11067F88D75CD85A34E6C87E86B238A65FBEE6B90` |
+| ReactiveDB.Relational | Pass | Pass | `DDB6305D893EA977E40A076FB488FF4DCDACC4CCFDFDC6674A4D96C1A19D452F` |
+| ReactiveDB.Sqlite | Pass | Pass | `1854E1DB9360AF74ABBB2EDA13EA3BDF05405F7CF53A4A872B3BE3D9AFC43373` |
+| ReactiveDB.SqlServer | Pass | Pass | `9DE8FE9F61533DADDD591588A0FD21169E558AD21543176DA1F3535C7FBD0C45` |
+| ReactiveDB.Sync | Pass | Pass | `E72CBDFAA474AAB276FAA99808FED23182E66A953322A9FE1EF01F8889970AE1` |
+
+A reverse comparison identified the same additions on both frameworks.
+
+- **ReactiveDB** adds `MemoryBudget` and the read/write `MemoryBudget` properties on `Database` and `DatabaseFile`.
+- **Browser** adds `BrowserCheckpoint` with its image and revision,
+  `BrowserCheckpointConflictException`, and `IVersionedBrowserCheckpointStore`.
+  `IndexedDbCheckpointStore` implements that interface with `ReadVersionedAsync`
+  and `WriteVersionedAsync`. `BrowserDatabase` adds `ReloadAsync(CancellationToken)`.
+- **Paged** adds `PagedDatabase.OpenAsync(string, int, long, MemoryBudget, CancellationToken)`.
+- No API differences were reported for the other twelve optional packages.
 
 ## Host acceptance
 
@@ -180,7 +184,6 @@ and request count, including removal.
 
 ## Additional core contracts
 
-Of the 179 types, 106 existed in alpha.5. The remaining 73 are additions.
 A released type can also have new overloads. The following decisions apply to
 every member family in the inventory alongside the conventions above. Synchronous
 values and options have no independent cancellation or disposal. Treat a default
@@ -245,9 +248,7 @@ operation validates it. A non-nullable annotation alone provides no runtime guar
 
 ## Optional library contracts
 
-Alpha.5 exported 17 types across the ten released optional packages. The 53
-additional optional types include all fourteen exports of Browser, Http, Paged
-and Sync. The public facades isolate optional dependencies. Descriptors are
+The public facades isolate optional dependencies. Descriptors are
 public where callers construct schemas, plan work or inspect results. Keep
 parsers, wire encoders, caches and provider plumbing internal.
 

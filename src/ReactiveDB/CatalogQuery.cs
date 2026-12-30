@@ -119,7 +119,7 @@ internal static class CatalogQuery
 
         left = SqlQuotedNames.Name(left, statement.Value, cancellationToken);
         right = SqlQuotedNames.Name(right, statement.Value, cancellationToken);
-        var (pairs, schema) = Stage(statement, left.Rows, (left.Names, left.Origin?.Collations, left.Origin), right, null, queries, cancellationToken);
+        var (pairs, schema) = Stage(statement, left.Rows, (left.Names, left.Origin?.Policies, left.Origin), right, null, queries, cancellationToken);
         return SqlJoinNullability.Bind(SqlExtensions.Bind(pairs, statement, schema.Columns, cancellationToken, schema.Visible, queries), statement, schema, left, right);
 
         static SqlResult Resume(SqlDeferred pending, SqlResult other, bool first, Match statement, CancellationToken token, SqlSubqueries? queries) =>
@@ -140,7 +140,7 @@ internal static class CatalogQuery
     internal static (IAsyncEnumerable<Pair> Rows, SqlJoinSchema Schema) Stage(
         Match statement,
         IAsyncEnumerable<object> left,
-        (string[] Labels, SqlCollation?[]? Policies, SqlOrigin? Origin) metadata,
+        (string[] Labels, SqlTextPolicy[]? Policies, SqlOrigin? Origin) metadata,
         SqlResult right,
         SqlJoinSchema? previous,
         SqlSubqueries? queries,
@@ -159,7 +159,7 @@ internal static class CatalogQuery
         var kind = statement.Groups["kind"].Value.ToUpperInvariant();
         var condition = statement.Groups["condition"].Value;
         var lateral = queries?.Lateral(statement);
-        var schema = new SqlJoinSchema(statement, labels, right.Names, shared, previous, lateral, (leftPolicies, right.Origin?.Collations));
+        var schema = new SqlJoinSchema(statement, labels, right.Names, shared, previous, lateral, (leftPolicies, right.Origin?.Policies));
         var rightTypes = SqlTableSource.OutputTypes(right.Names.Length, right.Origin);
         schema.Declare(labels, leftTypes, right.Names, rightTypes, shared, previous);
         SqlVirtualColumns.Join(right, statement, schema);

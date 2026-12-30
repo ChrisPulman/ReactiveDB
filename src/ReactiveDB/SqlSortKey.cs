@@ -29,21 +29,23 @@ internal static class SqlSortKey
             throw new FormatException("CREATE_SORT_KEY requires value and order pairs.");
         }
 
-        return row => Create(args, row);
+        var policies = args.ConvertAll(SqlCollatedReader<T>.Of);
+        return row => Create(args, policies, row);
     }
 
     /// <summary>Encodes independent column directions and null placement.</summary>
     /// <typeparam name="T">Row type.</typeparam>
     /// <param name="args">Alternating value and qualifier readers.</param>
+    /// <param name="policies">Collation of each argument.</param>
     /// <param name="row">Current row.</param>
     /// <returns>Owned SQL binary key.</returns>
     /// <exception cref="InvalidOperationException">Invalid qualifier or unsupported value.</exception>
-    private static Blob Create<T>(List<Func<T, object?>> args, T row)
+    private static Blob Create<T>(List<Func<T, object?>> args, List<SqlTextPolicy> policies, T row)
     {
         List<byte> output = [];
         for (var index = 0; index < args.Count; index += Pair)
         {
-            Append(output, args[index](row), args[index + 1](row));
+            Append(output, args[index](row), args[index + 1](row), policies[index].Current);
         }
 
         return new(output.ToArray());
@@ -53,8 +55,9 @@ internal static class SqlSortKey
     /// <param name="output">Destination.</param>
     /// <param name="value">Column value.</param>
     /// <param name="order">Order qualifier.</param>
+    /// <param name="policy">Collation of a text value, or null.</param>
     /// <exception cref="InvalidOperationException">Invalid qualifier.</exception>
-    private static void Append(List<byte> output, object? value, object? order)
+    private static void Append(List<byte> output, object? value, object? order, SqlCollation? policy)
     {
         var qualifier = order is string text ? text.Trim().ToUpperInvariant() : string.Empty;
         if (qualifier is not ("ASC NULLS FIRST" or "ASC NULLS LAST" or "DESC NULLS FIRST" or "DESC NULLS LAST"))
@@ -70,8 +73,15 @@ internal static class SqlSortKey
         }
 
         output.Add((byte)(first ? Pair : 1));
-        AppendValue(output, value, qualifier.StartsWith("DESC", StringComparison.Ordinal));
+        AppendValue(output, Key(value, policy), qualifier.StartsWith("DESC", StringComparison.Ordinal));
     }
+
+    /// <summary>Replaces collated text with its sort key.</summary>
+    /// <param name="value">Non-null column value.</param>
+    /// <param name="policy">Collation of a text value, or null.</param>
+    /// <returns>Value to encode.</returns>
+    private static object Key(object value, SqlCollation? policy) =>
+        policy is null || ReferenceEquals(policy, SqlCollation.Binary) ? value : new Blob(policy.SortKey(SqlCollation.Text(value)!));
 
     /// <summary>Writes self delimiting scalar payloads without escaping fixed domains.</summary>
     /// <param name="output">Destination.</param>

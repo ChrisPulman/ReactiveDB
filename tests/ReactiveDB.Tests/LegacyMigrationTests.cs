@@ -61,9 +61,13 @@ public sealed class LegacyMigrationTests
             }
 
             var before = await File.ReadAllBytesAsync(path);
-            await using (var recovered = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
+
+            // A staged image held by another handle cannot be discarded during recovery.
+            using (var held = state == 0 ? File.OpenHandle(staged, FileMode.Open, FileAccess.Read, FileShare.None) : null)
             {
+                await using var recovered = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
                 await AssertRecoveredAsync(recovered.Current);
+                await Assert.That(File.Exists(staged)).IsEqualTo(state == 0);
             }
 
             await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(before);
@@ -73,10 +77,9 @@ public sealed class LegacyMigrationTests
                 await Assert.That(await File.ReadAllBytesAsync(segmentPath)).IsEquivalentTo(segment);
             }
 
-            await Assert.That(File.Exists(staged)).IsFalse();
-
             await using (var resumed = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
             {
+                await StagedFileAssertions.AssertDiscardedAsync(staged);
                 await resumed.CheckpointPagedAsync(CancellationToken.None);
             }
 

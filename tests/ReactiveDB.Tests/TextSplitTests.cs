@@ -15,7 +15,7 @@ public sealed class TextSplitTests
         foreach (var name in new[] { "string_split", "str_split", "string_to_array", "split" })
         {
             await GroupingAssertions.CheckAsync($"SELECT {name}('a--b--','--')[2], {name}('😀x','')[1], {name}(NULL,',')", [["b", "😀", null]]);
-            await GroupingAssertions.CheckAsync($"SELECT {name}('abc',NULL)[1], list_count({name}('',''))", [["abc", 0]]);
+            await GroupingAssertions.CheckAsync($"SELECT {name}('abc',NULL), list_count({name}('',''))", [[null, 0]]);
         }
 
         await GroupingAssertions.CheckAsync("SELECT split_part('a,b',',',-1), split_part('a,b',',',1), split_part('a,b',',',3), split_part('a',',',-3)", [["b", "a", string.Empty, string.Empty]]);

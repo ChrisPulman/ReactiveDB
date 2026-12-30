@@ -204,7 +204,9 @@ The release workflow takes these checks from the workflow commit, even when the 
 
 On Windows x64, install the .NET 10 and 11 SDKs, the Native AOT C++ build tools, and Windows SDK SignTool. Use a full clone of the repository, with the published tags available locally (`git fetch origin --tags`). The verifier resolves the public GitHub tag and uses its commit's project and smoke sources without checking out or rebuilding the library.
 
-For [ReactiveDB 0.0.1-alpha.3 on NuGet.org](https://www.nuget.org/packages/ReactiveDB/0.0.1-alpha.3), run from the repository root in PowerShell:
+The active [API comparison](api-compatibility.md#compare-every-shipping-package) uses the author-signed `ReactiveDB` `0.1.0-alpha.1` GitHub release asset and the other 14 packages at that version from NuGet.org. The core asset, from `e2ba77553d26f0ef0dbebae0baf7ff8e910a38ef`, is pinned by SHA-256 `C3636B5FB4E70F269568B4A53127F930366D7E86009AC8EC057EB464718D7DBF` in `scripts/ReleasedPackage.cs`; the [storage rollback drill](legacy-persistence-fixtures.md#released-package-rollback-acceptance) uses the same asset. The earlier versions below are historical records only.
+
+The historical verification for [ReactiveDB 0.0.1-alpha.3 on NuGet.org](https://www.nuget.org/packages/ReactiveDB/0.0.1-alpha.3) used this PowerShell command from the repository root:
 
 ```powershell
 dotnet run --file scripts\VerifyPublishedRelease.cs -- `
@@ -220,6 +222,15 @@ In order, the pins are SHA-256 digests of the **NuGet.org** `.nupkg`, the `.snup
 The verifier requires trusted and timestamped NuGet author and NuGet.org repository signatures, then verifies Authenticode and the matching portable PDB for each DLL. It checks both nuspecs against the public tag commit and checks the library's dependency groups against the restore graph of that tagged project. For each target it then restores into an empty package cache, verifies the restored archive's SHA-256 against the pinned download, publishes the tagged smoke consumer as Native AOT, and runs it. The output lists the resolved Native AOT runtime pack and version, plus package versions and NuGet SHA-512 hashes for both frameworks. This is a restore-derived inventory, not a separately published or signed SBOM.
 
 ### Published artifact evidence
+
+The Windows x64 installation check for the GitHub `0.0.1-alpha.2` artifact used the tagged smoke source and package SHA-256 `887523B527A727510D15CED3B982CFD03516DF45FBBECC1FB91174B9E6FA3270`. Signature, timestamp, PDB and both Native AOT consumer checks passed. The NuGet.org archive below has a different hash.
+
+The retired storage drill also recorded these NuGet.org packages. Neither is an active test input.
+
+| Historical version | Source commit | NuGet.org package SHA-256 |
+| --- | --- | --- |
+| `0.0.1-alpha.4` | `1d1d80b240d936fb075dc804a560e0d0d80903f5` | `E9843455333D7D67C8B6273147076B5416962048908D694EA5E889D655AD941B` |
+| `0.0.1-alpha.5` | `ef1ae304f227a1a8ba94baa51a154cca2ede8640` | `8F870AEB7F707F3C5806756773F89CE710D34AE45221FEF09B8578D6B3948448` |
 
 | Version | Tagged commit | NuGet.org `.nupkg` SHA-256 | `.snupkg` SHA-256 |
 | --- | --- | --- | --- |

@@ -6,12 +6,12 @@ using CapacityQualification;
 
 const int UsageError = 2;
 
-if (args is not ([] or ["long"]))
+if (args is not ([] or ["long"] or ["beta"]))
 {
-    await Console.Error.WriteLineAsync("Usage: CapacitySoak [long]");
+    await Console.Error.WriteLineAsync("Usage: CapacitySoak [long|beta]");
     return UsageError;
 }
 
-await CapacitySoakRun.RunAsync(args.Length != 0);
+await CapacitySoakRun.RunAsync(args.Length == 0 ? "short" : args[0]);
 
 return 0;

@@ -29,7 +29,7 @@ internal static class SqlSignaturesText
         registry.Scalar("left right left_grapheme right_grapheme", CatalogVarchar, CatalogStringVarchar, "count:BIGINT");
         registry.Scalar("substr substring substr_grapheme substring_grapheme", CatalogVarchar, CatalogStringVarchar, "start:BIGINT");
         registry.Scalar("substr substring substr_grapheme substring_grapheme", CatalogVarchar, CatalogStringVarchar, "start:BIGINT", "length:BIGINT");
-        registry.Scalar("instr strpos", "INTEGER", CatalogStringVarchar, "substring:VARCHAR");
+        registry.Scalar("instr strpos", "BIGINT", CatalogStringVarchar, "substring:VARCHAR");
         registry.Scalar("split_part", CatalogVarchar, CatalogStringVarchar, "delimiter:VARCHAR", "position:BIGINT");
     }
 
