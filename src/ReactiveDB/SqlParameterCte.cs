@@ -4,7 +4,7 @@
 
 namespace ReactiveDB;
 
-/// <summary>Validates the read-only query shape of parameterized WITH statements.</summary>
+/// <summary>Validates read-only definitions in parameterized WITH queries and insertions.</summary>
 internal static class SqlParameterCte
 {
     /// <summary>Checks each CTE body and its terminal query without executing SQL.</summary>
@@ -13,7 +13,12 @@ internal static class SqlParameterCte
     internal static void Validate(string sql)
     {
         var pending = new Stack<string>();
-        pending.Push(sql);
+        var terminal = Definitions(sql.TrimStart()["WITH".Length..], pending);
+        if (Verb(terminal) != "INSERT")
+        {
+            pending.Push(terminal);
+        }
+
         while (pending.TryPop(out var query))
         {
             var text = query.TrimStart();
@@ -24,7 +29,7 @@ internal static class SqlParameterCte
             }
             else if (verb is not ("SELECT" or "VALUES"))
             {
-                throw new FormatException("Parameterized WITH statements require SELECT or VALUES query bodies and a query result.");
+                throw new FormatException("Parameterized WITH statements require SELECT or VALUES query bodies and a query or outer INSERT result.");
             }
         }
     }

@@ -131,6 +131,8 @@ public static class SharedMemory
 
 Every statement needs a lease, also a small one. `TotalBytes` divided by `StatementBytes` is therefore the number of statements that can run at the same time. A lease must be large enough for the operators of a query, see [Buffer limits](BufferLimits.md). Read results to the end or dispose their cursors, because an open result keeps its lease.
 
+A write submitted through [SqlWriteQueue](sql-write-queue.md) shares the submitting reader’s lease, including when SQL logging is enabled. Suppressing execution context flow prevents that sharing. An unrelated writer ahead of the reader in the queue can still need a separate lease. Close the result before waiting for that writer.
+
 The engine recognizes an open result of the same caller when the caller reads the rows directly. If your own `async` method or iterator hides the cursor, the caller can wait for a lease that its own open results hold. Close the outer result first, or pass a cancellation token with a deadline.
 
 Three more rules follow from this:

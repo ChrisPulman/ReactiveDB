@@ -7,6 +7,12 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks shared serial SQL admission.</summary>
 public sealed class SqlWriteQueueTests
 {
+    /// <summary>Initial table.</summary>
+    private const string Create = "CREATE TABLE item AS SELECT 0 AS n";
+
+    /// <summary>Command that blocks.</summary>
+    private const string First = "first";
+
     /// <summary>Shared increment statement.</summary>
     private const string Increment = "UPDATE item SET n = n + 1";
 
@@ -24,7 +30,7 @@ public sealed class SqlWriteQueueTests
         {
             await using var file = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
             var queue = new SqlWriteQueue(file, 1);
-            _ = await queue.ExecuteSqlAsync("CREATE TABLE item AS SELECT 0 AS n", CancellationToken.None);
+            _ = await queue.ExecuteSqlAsync(Create, CancellationToken.None);
             var writes = new Task<long>[count];
             for (var index = 0; index < count; index++)
             {
@@ -57,7 +63,7 @@ public sealed class SqlWriteQueueTests
     {
         var database = new Database();
         await using var queue = new SqlWriteQueue(database, 1);
-        _ = await queue.ExecuteSqlAsync("CREATE TABLE item AS SELECT 0 AS n", CancellationToken.None);
+        _ = await queue.ExecuteSqlAsync(Create, CancellationToken.None);
         await Assert.That(async () => await queue.ExecuteSqlAsync("INVALID", CancellationToken.None)).Throws<Exception>();
         using var canceled = new CancellationTokenSource();
         await canceled.CancelAsync();
@@ -87,7 +93,7 @@ public sealed class SqlWriteQueueTests
     {
         var executor = new BlockingExecutor();
         await using var queue = new SqlWriteQueue(executor, 1);
-        var first = queue.ExecuteSqlAsync("first", CancellationToken.None).AsTask();
+        var first = queue.ExecuteSqlAsync(First, CancellationToken.None).AsTask();
         await executor.Entered.Task;
         using var cancellation = new CancellationTokenSource();
         var canceled = queue.ExecuteSqlAsync("canceled", cancellation.Token).AsTask();
@@ -110,11 +116,96 @@ public sealed class SqlWriteQueueTests
         var executor = new BlockingExecutor();
         await using var queue = new SqlWriteQueue(executor, 1);
         using var cancellation = new CancellationTokenSource();
-        var first = queue.ExecuteSqlAsync("first", cancellation.Token).AsTask();
+        var first = queue.ExecuteSqlAsync(First, cancellation.Token).AsTask();
         await executor.Entered.Task;
         await cancellation.CancelAsync();
         await Assert.That(async () => await first).Throws<OperationCanceledException>();
         await Assert.That(await queue.ExecuteSqlAsync("last", CancellationToken.None)).IsEqualTo((long)Successful);
+    }
+
+    /// <summary>Queued statements can join the lease of their caller even with diagnostic logging.</summary>
+    /// <param name="logging">Enable SQL logging.</param>
+    /// <param name="token">Test deadline.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [Timeout(TestHangGuard.Milliseconds)]
+    public async Task OpenReader(bool logging, CancellationToken token)
+    {
+        const long bytes = 262_144;
+        var db = new Database();
+        _ = await db.ExecuteSqlAsync(Create, token);
+        if (logging)
+        {
+            _ = await db.ExecuteSqlAsync("SET enable_logging=true", token);
+        }
+
+        var budget = new MemoryBudget(bytes, bytes);
+        db.MemoryBudget = budget;
+        await using var queue = new SqlWriteQueue(db, 1);
+        await foreach (var row in db.Current.QuerySql("SELECT n FROM item", token))
+        {
+            await Assert.That(row["n"]).IsEqualTo(0);
+            await Assert.That(budget.UsedBytes).IsEqualTo(bytes);
+            await Assert.That(await queue.ExecuteSqlAsync(Increment, token)).IsEqualTo(1L);
+        }
+
+        await Assert.That(budget.UsedBytes).IsEqualTo(0L);
+        await Assert.That(await queue.ExecuteSqlAsync(Increment, token)).IsEqualTo(1L);
+    }
+
+    /// <summary>Disposal drains accepted commands while cancellation releases a blocked executor.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task DisposeWhileWaiting()
+    {
+        var executor = new BlockingExecutor();
+        await using var queue = new SqlWriteQueue(executor, 1);
+        using var cancellation = new CancellationTokenSource();
+        var first = queue.ExecuteSqlAsync(First, cancellation.Token).AsTask();
+        await executor.Entered.Task;
+        var pending = queue.ExecuteSqlAsync("pending", CancellationToken.None).AsTask();
+        var waiting = queue.ExecuteSqlAsync("waiting", CancellationToken.None).AsTask();
+        var drain = queue.DisposeAsync().AsTask();
+        await Assert.That(drain.IsCompleted).IsFalse();
+        await cancellation.CancelAsync();
+        await drain;
+        await Assert.That(async () => await first).Throws<OperationCanceledException>();
+        await Assert.That(await pending).IsEqualTo((long)Successful);
+        await Assert.That(async () => await waiting).Throws<ObjectDisposedException>();
+    }
+
+    /// <summary>Each invocation sees its own context, including a caller that suppresses flow.</summary>
+    /// <returns>Completion.</returns>
+    [Test]
+    public async Task CallerContext()
+    {
+        var local = new AsyncLocal<long> { Value = Successful };
+        await using var queue = new SqlWriteQueue(new ContextExecutor(local), 1);
+        local.Value = 1;
+        await Assert.That(await queue.ExecuteSqlAsync(Increment, CancellationToken.None)).IsEqualTo(1L);
+        ValueTask<long> suppressed;
+        using (ExecutionContext.SuppressFlow())
+        {
+            suppressed = queue.ExecuteSqlAsync(Increment, CancellationToken.None);
+        }
+
+        await Assert.That(await suppressed).IsEqualTo(0L);
+        await Assert.That(local.Value).IsEqualTo(1L);
+    }
+
+    /// <summary>Reads the caller value and changes it inside the invocation.</summary>
+    /// <param name="local">Caller value.</param>
+    private sealed class ContextExecutor(AsyncLocal<long> local) : ISqlExecutor
+    {
+        /// <inheritdoc/>
+        public ValueTask<long> ExecuteSqlAsync(string sql, CancellationToken cancellationToken)
+        {
+            var value = local.Value;
+            local.Value++;
+            return new(value);
+        }
     }
 
     /// <summary>Controlled write execution.</summary>

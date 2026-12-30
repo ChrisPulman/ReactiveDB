@@ -38,6 +38,24 @@ public sealed class SqlInsertOrdinalTests
     [Arguments("INSERT INTO items SELECT min(v), min(v) FROM incoming", 3, 3)]
     [Arguments("INSERT INTO items SELECT (SELECT 3), (SELECT 7)", 3, 7)]
     [Arguments("INSERT INTO items SELECT (SELECT 3), (SELECT 7) FROM incoming", 3, 7)]
+    [Arguments("WITH RECURSIVE t(x,y) AS (SELECT 1,2 UNION ALL SELECT x+1,x+1 FROM t WHERE x<3) INSERT INTO items SELECT x,y FROM t WHERE x=3", 3, 3)]
+    [Arguments("WITH RECURSIVE t(x,y) AS (SELECT v,v FROM incoming UNION SELECT x+1,x+1 FROM t WHERE x<4) INSERT INTO items SELECT x,y FROM t WHERE x=4", 4, 4)]
+    [Arguments(
+        "WITH RECURSIVE a(x,y) AS (SELECT 1,2 UNION SELECT x+1,x+1 FROM a WHERE x<2), "
+        + "b(i,j) AS (SELECT x,x FROM a WHERE x=2 UNION ALL SELECT i+1,i+1 FROM b WHERE i<3) INSERT INTO items SELECT i,j FROM b WHERE i=3",
+        3,
+        3)]
+    [Arguments("INSERT INTO items WITH outer_cte(i,j) AS (WITH RECURSIVE t(x,y) AS (SELECT 1,2 UNION SELECT x+1,x+1 FROM t WHERE x<3) SELECT x,y FROM t) SELECT i,j FROM outer_cte WHERE i=3", 3, 3)]
+    [Arguments(
+        "WITH RECURSIVE a(x,y) AS (SELECT v,v FROM incoming UNION SELECT i+1,i+1 FROM b WHERE i<4), "
+        + "b(i,j) AS (SELECT 1,2 UNION SELECT x+1,x+1 FROM a WHERE x<4) INSERT INTO items SELECT x,y FROM a WHERE x=2",
+        2,
+        2)]
+    [Arguments(
+        "WITH RECURSIVE a AS (SELECT 1 AS x UNION SELECT i+1 FROM b WHERE i<3), "
+        + "b(i) AS (SELECT 2 UNION SELECT x+1 FROM a WHERE x<3) INSERT INTO items SELECT x,x FROM a WHERE x=3",
+        3,
+        3)]
     public async Task InsertSelectBindsPositions(string sql, int id, int qty)
     {
         var db = await CreateAsync();
@@ -47,6 +65,35 @@ public sealed class SqlInsertOrdinalTests
         await Assert.That(rows.Length).IsEqualTo(1);
         await Assert.That(rows[0]["id"]).IsEqualTo(id);
         await Assert.That(rows[0]["qty"]).IsEqualTo(qty);
+    }
+
+    /// <summary>Parameters retain distinct values under repeated labels in both recursive operands.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RecursiveParameters()
+    {
+        var db = await CreateAsync();
+        const long expected = 2;
+        var insert = SqlParameters.Prepare("WITH RECURSIVE t(x,y) AS (SELECT $1 AS n,$2 AS n UNION ALL SELECT x+1 AS n,y+1 AS n FROM t WHERE x<4) INSERT INTO items SELECT x,y FROM t");
+        await Assert.That(await insert.Bind(BoundId, BoundQuantity).ExecuteAsync(db)).IsEqualTo(expected);
+        var rows = await db.Current.QuerySql("SELECT qty FROM items WHERE id=4", CancellationToken.None).ToArrayAsync();
+        await Assert.That(rows.Length).IsEqualTo(1);
+        await Assert.That(rows[0]["qty"]).IsEqualTo(BoundQuantity + 1);
+    }
+
+    /// <summary>Headings do not relax width checks or ordinary query naming rules.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RecursiveValidation()
+    {
+        var db = await CreateAsync();
+        var token = CancellationToken.None;
+        const string seed = "WITH RECURSIVE t(x,y) AS (SELECT v,v,v FROM incoming UNION SELECT x,y FROM t) INSERT INTO items SELECT x,y FROM t";
+        await Assert.That(async () => await db.ExecuteSqlAsync(seed, token)).Throws<FormatException>().WithMessageContaining("projection width");
+        const string wrong = "WITH RECURSIVE t(x,y) AS (SELECT 1,2 UNION SELECT x,x,x FROM t) INSERT INTO items SELECT x,y FROM t";
+        await Assert.That(async () => await db.ExecuteSqlAsync(wrong, token)).Throws<FormatException>().WithMessageContaining("number of columns");
+        const string query = "WITH RECURSIVE t(x,y) AS (SELECT 1,2 UNION SELECT x+1,x+1 FROM t WHERE x<3) SELECT x,y FROM t";
+        await Assert.That(async () => await db.Current.QuerySql(query, token).ToArrayAsync()).Throws<FormatException>().WithMessageContaining("Duplicate projection");
     }
 
     /// <summary>Preserves expression values when an expression reads its written alias.</summary>

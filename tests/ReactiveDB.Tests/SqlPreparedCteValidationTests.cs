@@ -10,7 +10,7 @@ public sealed class SqlPreparedCteValidationTests
     /// <summary>Second positional parameter value.</summary>
     private const int SecondParameter = 2;
 
-    /// <summary>Every definition and terminal body must be a query.</summary>
+    /// <summary>Definition bodies must be queries and only an outer insertion can write.</summary>
     /// <param name="sql">Rejected statement.</param>
     /// <returns>Test completion.</returns>
     [Test]
@@ -26,6 +26,7 @@ public sealed class SqlPreparedCteValidationTests
     [Arguments("WITH c AS (SELECT ?), C AS (SELECT 2) SELECT * FROM c")]
     [Arguments("WITH outer_cte AS (WITH inner_cte AS (DELETE FROM items) SELECT ?) SELECT * FROM outer_cte")]
     [Arguments("WITH outer_cte AS (WITH inner_cte AS (SELECT ?) UPDATE items SET id = 1) SELECT * FROM outer_cte")]
+    [Arguments("WITH c AS (WITH d AS (SELECT ?) INSERT INTO items SELECT * FROM d) SELECT * FROM c")]
     [Arguments("WITH c AS (SELECTOR ?) SELECT * FROM c")]
     [Arguments("WITH c AS (VALUES_extra (?)) SELECT * FROM c")]
     [Arguments("WITH_extra c AS (SELECT ?) SELECT * FROM c")]

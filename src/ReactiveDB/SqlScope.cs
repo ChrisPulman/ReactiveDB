@@ -140,6 +140,12 @@ internal sealed class SqlScope(
         return Build(text, tables, 0, parameters, positional);
     }
 
+    /// <summary>Checks whether an insertion supplies names for the definition's output.</summary>
+    /// <param name="positional">Whether the statement inserts rows.</param>
+    /// <param name="labels">Explicit column list.</param>
+    /// <returns>Whether repeated projection labels can be replaced by ordinal.</returns>
+    private static bool UsesPositions(bool positional, string labels) => positional && labels.Length != 0;
+
     /// <summary>Checks the terminal statement before binding CTEs with positional headings.</summary>
     /// <param name="text">Definitions following WITH.</param>
     /// <returns>Whether this WITH supplies an insertion.</returns>
@@ -403,11 +409,12 @@ internal sealed class SqlScope(
     /// <param name="tables">Visible relations.</param>
     /// <param name="depth">Nesting depth.</param>
     /// <param name="parameters">Optional bindings from the enclosing query.</param>
+    /// <param name="positional">Whether an insertion consumes the projection by position.</param>
     /// <returns>Bound query.</returns>
-    private SqlResult Nested(string role, string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters = null)
+    private SqlResult Nested(string role, string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters = null, bool positional = false)
     {
         using var plan = SqlExplain.Enter(role);
-        return Build(text, tables, depth, parameters);
+        return Build(text, tables, depth, parameters, positional);
     }
 
     /// <summary>Completes dynamic schemas before binding projections and joins.</summary>
@@ -539,7 +546,7 @@ internal sealed class SqlScope(
             }
 
             using var plan = SqlExplain.Enter(SqlExplainScope.Definition);
-            var recursion = Mutual(group, new(tables, StringComparer.OrdinalIgnoreCase), depth, parameters);
+            var recursion = Mutual(group, new(tables, StringComparer.OrdinalIgnoreCase), depth, parameters, positional);
             var replay = group.Exists(item => SqlCteSafety.RequiresMaterialization(item.Body, bindings))
                 ? Share(recursion.Share)
                 : null;
@@ -563,13 +570,14 @@ internal sealed class SqlScope(
     /// <param name="tables">External inputs.</param>
     /// <param name="depth">Definition depth.</param>
     /// <param name="parameters">Enclosing row parameters.</param>
+    /// <param name="positional">Whether an insertion consumes explicitly headed members by position.</param>
     /// <returns>Validated recursive component.</returns>
     /// <exception cref="FormatException">Invalid recursive shape.</exception>
-    private SqlMutualRecursion Mutual(List<SqlCte> group, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters)
+    private SqlMutualRecursion Mutual(List<SqlCte> group, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters, bool positional)
     {
         var history = group.Exists(static item => item.Body.Contains("recurring.", StringComparison.OrdinalIgnoreCase));
         var plans = new SqlMutualRecursion.Plan[group.Count];
-        var steps = new string[group.Count];
+        var steps = new (string Text, bool Positional)[group.Count];
         for (var i = 0; i < group.Count; i++)
         {
             var item = group[i];
@@ -581,8 +589,9 @@ internal sealed class SqlScope(
 
             var (anchor, step, retain) = SqlCte.Split(item.Body, before);
             var labels = item.Header[Labels].Value;
-            var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Nested(SqlExplainScope.Input, anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth, parameters), labels);
-            steps[i] = step;
+            var byPosition = UsesPositions(positional, labels);
+            var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Nested(SqlExplainScope.Input, anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth, parameters, byPosition), labels);
+            steps[i] = (step, byPosition);
             var keys = item.Header["keys"];
             var initial = new SqlSetPlan(seed, seed, seed.Names, false, cancellationToken);
             plans[i] = new(seed with { Origin = initial.Origin }, retain, history, keys.Success ? keys.Value : null, seed);
@@ -608,7 +617,7 @@ internal sealed class SqlScope(
                 }
             }
 
-            return Array.ConvertAll(steps, step => Nested(SqlExplainScope.Step, step, new(scope, StringComparer.OrdinalIgnoreCase), depth, parameters));
+            return Array.ConvertAll(steps, step => Nested(SqlExplainScope.Step, step.Text, new(scope, StringComparer.OrdinalIgnoreCase), depth, parameters, step.Positional));
         }
     }
 
@@ -633,7 +642,11 @@ internal sealed class SqlScope(
             throw new FormatException("USING KEY requires a recursive definition.");
         }
 
-        var input = recursive ? Recursive(text, header, tables, depth, parameters) : HeadedInput();
+        var labels = header[Labels].Value;
+        var byPosition = UsesPositions(positional, labels);
+        var input = recursive
+            ? Recursive(text, header, tables, depth, parameters, byPosition)
+            : Rename(Build(text, tables, depth, parameters, byPosition), labels);
         var bounded = recursive && SqlRecursiveKey.Packs(input, keyed ? header["keys"].Value : null);
         if (recursive && SqlCteSafety.RequiresMaterialization(text, bindings))
         {
@@ -642,12 +655,6 @@ internal sealed class SqlScope(
         }
 
         return StreamDefinition(header["mode"], text, recursive, keyed) ? input : MaterializeRecursive(input, bounded, parameters);
-
-        SqlResult HeadedInput()
-        {
-            var labels = header[Labels].Value;
-            return Rename(Build(text, tables, depth, parameters, positional && labels.Length != 0), labels);
-        }
     }
 
     /// <summary>Materializes a definition using the selected storage path.</summary>
@@ -685,14 +692,15 @@ internal sealed class SqlScope(
     /// <param name="tables">Enclosing relations.</param>
     /// <param name="depth">Scope depth.</param>
     /// <param name="parameters">Enclosing row parameters.</param>
+    /// <param name="positional">Whether the heading consumes both operands by position.</param>
     /// <returns>Rows in generation order.</returns>
     /// <exception cref="FormatException">Invalid recursive operator or modifiers.</exception>
-    private SqlResult Recursive(string text, GroupCollection header, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters)
+    private SqlResult Recursive(string text, GroupCollection header, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters, bool positional)
     {
         var name = header["name"].Value;
         var (anchor, step, all) = SqlCte.Split(text, SqlNesting.FirstRead(text, name));
         var labels = header[Labels].Value;
-        var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Nested(SqlExplainScope.Input, anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth, parameters), labels);
+        var seed = SqlConstants.Seed(anchor, labels) ?? Rename(Nested(SqlExplainScope.Input, anchor, new(tables, StringComparer.OrdinalIgnoreCase), depth, parameters, positional), labels);
         var keys = header["keys"];
         return keys.Success
             ? SqlKeyedRecursion.Bind(seed, keys.Value, all, step.Contains("recurring.", StringComparison.OrdinalIgnoreCase), BindStep, cancellationToken)
@@ -706,7 +714,7 @@ internal sealed class SqlScope(
                 scope[$"recurring.{name}"] = accumulated;
             }
 
-            return Nested(SqlExplainScope.Step, step, scope, depth, parameters);
+            return Nested(SqlExplainScope.Step, step, scope, depth, parameters, positional);
         }
     }
 

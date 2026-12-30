@@ -29,7 +29,7 @@ Use `QuerySql` on a snapshot or transaction for reads. Use `ExecuteSqlAsync` for
 - Use `EXECUTE name` or `EXECUTE name()` when there are no arguments. Mixed parameter styles, incomplete bindings and duplicate argument names are rejected.
 - Parameter values remain typed. When values originate outside the application, use `SqlParameters.Prepare` and its `Bind` or `BindNamed` methods from C# so untrusted text never becomes part of a SQL expression.
 
-Registration validates the parameter layout of a single SELECT, VALUES, query with WITH, INSERT, UPDATE or DELETE. Each common table expression and the terminal query in a parameterized WITH statement must produce a read-only query result. Table and column binding happens at execution against the selected snapshot. The template reuses parameter parsing. It does not cache a physical plan or query results. A query created before deallocation retains its own binding. Registering the same name twice or executing a missing name raises `InvalidOperationException`.
+Registration validates the parameter layout of a single SELECT, VALUES, query with WITH, INSERT, UPDATE or DELETE. Each definition in a parameterized WITH statement must produce a read-only result. The outer statement can query those results or insert them into a table. Table and column binding happens at execution against the selected snapshot. The template reuses parameter parsing. It does not cache a physical plan or query results. A query created before deallocation retains its own binding. Registering the same name twice or executing a missing name raises `InvalidOperationException`.
 
 ## Typed sensor readings
 

@@ -28,7 +28,12 @@ public sealed class SqlWriteQueue : ISqlExecutor, IAsyncDisposable
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
         _executor = executor;
         _commands = Channel.CreateBounded<Command>(new BoundedChannelOptions(capacity) { SingleReader = true, FullMode = BoundedChannelFullMode.Wait, AllowSynchronousContinuations = false });
-        _worker = DrainAsync();
+
+        // A caller that suppresses flow must not inherit the constructor's context.
+        using (ExecutionContext.SuppressFlow())
+        {
+            _worker = DrainAsync();
+        }
     }
 
     /// <inheritdoc/>
@@ -36,7 +41,8 @@ public sealed class SqlWriteQueue : ISqlExecutor, IAsyncDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sql);
         cancellationToken.ThrowIfCancellationRequested();
-        var command = new Command(sql, cancellationToken);
+        using var context = ExecutionContext.Capture();
+        var command = new Command(_executor, sql, context, cancellationToken);
         await using var registration = cancellationToken.UnsafeRegister(static state => ((Command)state!).Cancel(), command);
         try
         {
@@ -47,7 +53,7 @@ public sealed class SqlWriteQueue : ISqlExecutor, IAsyncDisposable
             throw new ObjectDisposedException(nameof(SqlWriteQueue));
         }
 
-        return await command.Completion.Task.ConfigureAwait(false);
+        return await command.Task.ConfigureAwait(false);
     }
 
     /// <summary>Stops admission and awaits all accepted work without releasing the executor.</summary>
@@ -73,23 +79,27 @@ public sealed class SqlWriteQueue : ISqlExecutor, IAsyncDisposable
                         continue;
                     }
 
-                    var affected = await _executor.ExecuteSqlAsync(command.Sql, command.CancellationToken).ConfigureAwait(false);
-                    command.Completion.SetResult(affected);
+                    var affected = await command.ExecuteAsync().ConfigureAwait(false);
+                    command.SetResult(affected);
                 }
                 catch (OperationCanceledException exception)
                 {
-                    command.Completion.SetCanceled(exception.CancellationToken);
+                    command.SetCanceled(exception.CancellationToken);
                 }
                 catch (Exception exception)
                 {
-                    command.Completion.SetException(exception);
+                    command.SetException(exception);
                 }
             }
         }
     }
 
     /// <summary>A command and its independent completion.</summary>
-    private sealed class Command
+    /// <param name="executor">Write target.</param>
+    /// <param name="sql">Statement.</param>
+    /// <param name="context">Submitting reader's context before waiting for capacity.</param>
+    /// <param name="token">Cancellation.</param>
+    private sealed class Command(ISqlExecutor executor, string sql, ExecutionContext? context, CancellationToken token) : TaskCompletionSource<long>(TaskCreationOptions.RunContinuationsAsynchronously)
     {
         /// <summary>Execution owns completion.</summary>
         private const int Running = 1;
@@ -100,23 +110,16 @@ public sealed class SqlWriteQueue : ISqlExecutor, IAsyncDisposable
         /// <summary>Pending, executing, or canceled state.</summary>
         private int _state;
 
-        /// <summary>Initializes a new instance of the <see cref="Command"/> class.</summary>
-        /// <param name="sql">Statement.</param>
-        /// <param name="cancellationToken">Cancellation.</param>
-        public Command(string sql, CancellationToken cancellationToken)
+        /// <summary>Operation started synchronously by the context callback.</summary>
+        private Task<long> _operation = null!;
+
+        /// <summary>Starts the executor in the caller's context and restores the worker before it awaits the result.</summary>
+        /// <returns>The operation for the worker to await.</returns>
+        public Task<long> ExecuteAsync()
         {
-            Sql = sql;
-            CancellationToken = cancellationToken;
+            ExecutionContext.Run(context ?? ExecutionContext.Capture()!, static state => ((Command)state!).Start(), this);
+            return _operation;
         }
-
-        /// <summary>Gets the statement.</summary>
-        public string Sql { get; }
-
-        /// <summary>Gets cancellation.</summary>
-        public CancellationToken CancellationToken { get; }
-
-        /// <summary>Gets the asynchronous completion.</summary>
-        public TaskCompletionSource<long> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         /// <summary>Atomically leaves the cancellable pending state.</summary>
         /// <returns>Whether execution should proceed.</returns>
@@ -128,8 +131,11 @@ public sealed class SqlWriteQueue : ISqlExecutor, IAsyncDisposable
         {
             if (Interlocked.CompareExchange(ref _state, Canceled, 0) == 0)
             {
-                _ = Completion.TrySetCanceled(CancellationToken);
+                _ = TrySetCanceled(token);
             }
         }
+
+        /// <summary>Invokes the executor once within the supplied context.</summary>
+        private void Start() => _operation = executor.ExecuteSqlAsync(sql, token).AsTask();
     }
 }

@@ -909,6 +909,19 @@ The result is 1, 2, 3 and 4. The edge from 3 back to 1 cannot restart the cycle 
 
 The two operands must have the same width. Columns match by position. Put the recursive reference in the final operand and place ordering and paging in the outer query.
 
+For an insertion, an explicit column list such as `t(x, y)` names the seed and step columns by position. Either operand can repeat an expression or alias with `UNION` or `UNION ALL`. The heading must contain one distinct name per column. Standalone queries retain their usual projection name checks.
+
+```sql
+WITH RECURSIVE t(x, y) AS (
+    SELECT 1, 2
+    UNION ALL
+    SELECT x + 1, x + 1 FROM t WHERE x < 3
+)
+INSERT INTO items SELECT x, y FROM t
+```
+
+This inserts (1, 2), (2, 2) and (3, 3) into a two-column table.
+
 When the seed or step contains a volatile operation, references share the generated rows within one execution under either materialization directive. An unkeyed scan buffers only the prefix produced so far. A later scan can replay that prefix and request more rows. Enumerating the query again starts a fresh execution.
 
 For [mutually recursive definitions](MutualRecursion.md), each step reads the previous generation of every relation it references. A step can read the accumulated rows of a keyed member with `recurring.name`. All members finish reading before any keyed changes become visible. The cycle stops when all members produce no new working rows. A `WITH RECURSIVE` definition can also depend on a helper declared later in the same clause.
