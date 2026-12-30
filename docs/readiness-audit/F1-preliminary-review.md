@@ -2,6 +2,8 @@
 
 Review date: 28 December 2026. It covers `main` together with pull requests #813, #814 and #815 and the corrections listed below. It ran on Windows 11 x64 with .NET SDK 11.0.101 and runtimes 10.0.16 and 11.0.1. It does not replace the final review of [F1](NodeTasks.md#status) on one merged revision, and it does not close an issue.
 
+Update of 29 December 2026: [Verify run 52507338115](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52507338115) passed all 12 lanes, the performance comparison on three systems and the live database jobs. Its source tree is identical to commit `6da1fa54` on `main`. The [extended platform run](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52591805371) passed on that commit, except for the skipped hardware job. The results below name these runs as "run 52507338115" and "extended run". Changes after `6da1fa54` have no complete green run.
+
 "Met" means that an implementation and a test that asserts the behavior exist, and that an attempt to refute the claim failed or its defect was corrected. "Partly" means that at least one criterion still has a known gap.
 
 ## Results
@@ -10,30 +12,30 @@ Review date: 28 December 2026. It covers `main` together with pull requests #813
 | --- | --- | --- | --- |
 | R01 Restore | Met | `BackupRestoreTests`, `DatabaseFileOverlapTests` | – |
 | R02 Contention | Met | `ConcurrentFileDrillTests`, `SerialTransactionTests` | – |
-| R03 Process termination | Met on Windows | `ProcessRecoveryTests`, 58 forced terminations with 50 online backups | Linux and macOS lanes on the merged revision |
+| R03 Process termination | Met | `ProcessRecoveryTests`, 58 forced terminations with 50 online backups on Windows, `ProcessKillCrashTest.cs` on all 12 lanes in run 52507338115 | – |
 | R04 Coverage gate | Met | `VerifyCoverage.cs`, `TestCoverageGate.cs` | – |
-| R05 Package consumer | Met on Windows x64 | `TestPackageConsumer.cs` | Other platforms |
+| R05 Package consumer | Met | `TestPackageConsumer.cs` passed on all 12 lanes in run 52507338115 | Repeat with the signed release package |
 | R06 Storage failures | Met | `StorageFailureTests`, `CheckpointBoundaryTests`, `LeftoverFilesTests` | – |
-| R07 Power loss | Partly | [Virtual machine experiment](../power-loss-experiment.md) for revision `39ad80cd` | Repeat it for the merged storage code, encrypted files, key rotation and `ReactiveDB.Paged` |
+| R07 Power loss | Partly | [Virtual machine experiment](../power-loss-experiment.md) for revision `39ad80cd` | Not run for the current storage code, encrypted files, key rotation and `ReactiveDB.Paged` |
 | R08 Versioning and upgrade | Met | `ReleasedPackageFixtureTests`, `ReleasedCatalogFixtureTests`, `ZoneReleaseRecoveryTests`, rollback drill for alpha.1 to alpha.5 | – |
 | R09 Invariants | Met | `SerialTransactionTests` | – |
 | R10 Asynchronous execution | Met | `StorageCancellationAuditTests`, `SqlMutationHandoffTests` | – |
 | R11 Reactive streams | Met | `ReactiveContractTests`, `BoundedDeliveryTests` | – |
-| R12 Platforms | Partly | [Verify workflow](../../.github/workflows/verify.yml) | All 12 lanes green on one merged revision; the iOS host check of the extended platforms workflow |
-| R13 Public API | Reviewed | [Package matrix and member review](../api-review.md), `VerifyApiReview.cs`, `CheckApi.cs` | HOST-06 remains partial |
-| R14 SQL | Met | [SQL inventory](../SqlConformance.md) | Tasks 5, 7 and 13 covered by the regression tests below |
-| R15 Types and functions | Partly | [Type inventory](../TypeFunctionConformanceInventory.md), `DoubleIdentityTests`, `DeclaredExpressionTypesTests` | Tasks 2, 4, 8 and 14 below are done. The final review on the merged revision and the [remaining release evidence](../TypeFunctionConformanceInventory.md#remaining-release-evidence) are open. |
+| R12 Platforms | Met for `6da1fa54` | [Verify workflow](../../.github/workflows/verify.yml), run 52507338115 with all 12 lanes, extended run with the iOS, Android and browser hosts | A green run for the release revision |
+| R13 Public API | Met | [Package matrix and member review](../api-review.md), `VerifyApiReview.cs`. [`CheckApi.cs`](../api-compatibility.md#compare-every-shipping-package) compared all 11 packages with a released version on 29 December 2026 without a break. | Http, Paged, Browser and Sync have no released version to compare. The extended CI step has not run yet. |
+| R14 SQL | Partly | [SQL inventory](../SqlConformance.md). Tasks 5, 7 and 13 are covered by the regression tests below. | `INSERT ... SELECT` by position with repeated column names is in progress |
+| R15 Types and functions | Partly | [Type inventory](../TypeFunctionConformanceInventory.md), `DoubleIdentityTests`, `DeclaredExpressionTypesTests` | Tasks 2, 4, 8 and 14 below are done. The conformance tests and values of the [remaining release evidence](../TypeFunctionConformanceInventory.md#remaining-release-evidence) are in progress. |
 | R16 Paged storage | Met | `RDBRX003`: met. `PagedDatabaseTests`, `PagedRecoveryTests`, `PagedFileTests` | – |
 | R17 Optimization | Met | `OptimizerEquivalenceCorpusTests` | – |
-| R18 Vectorized execution | Met on Windows | [R18 qualification](R18-qualification.md), 358 random queries in 9 configurations without a difference | Platform lanes and the performance comparison on the merged revision |
-| R19 Interchange | Partly | [Interchange inventory](../InterchangeInventory.md) | Tasks 10, 11 and 12 below are done. The inventory lists the remaining limits |
-| R20 Performance gate | Met | `TestPerformanceGate.cs` | Fresh comparison on the merged revision |
-| R21 Sustained load | Met for its measured envelope | [Capacity](../capacity-soak.md) | Repeat for the merged revision |
+| R18 Vectorized execution | Partly | [R18 qualification](R18-qualification.md), 358 random queries in 9 configurations without a difference, platform lanes and performance comparison in run 52507338115 | The shared memory budget is in progress |
+| R19 Interchange | Partly | [Interchange inventory](../InterchangeInventory.md), [storage exchange](../cross-framework-storage.md), [shell drill](../shell-drill.md) | Tasks 10, 11 and 12 below are done. The Parquet writer stays within the [limits of the reader](../parquet-reader.md#limits), and the shell can transfer Parquet files. Open: HOST-06 has not run on a real desktop profile. |
+| R20 Performance gate | Met for `6da1fa54` | `TestPerformanceGate.cs`, comparison on Linux, Windows and macOS in run 52507338115 | A fresh comparison for the release revision. Conformance values are in progress. |
+| R21 Sustained load | Met for its measured envelope | [Capacity](../capacity-soak.md). The short profile passed on all 12 lanes in run 52507338115. | The long profile has not run for the current code |
 | R22 Security and malformed input | Partly | [Security review](../security-review.md), `MalformedInputFuzzTests`, `ReaderMutationTests`, `TextEncodingErrorTests` | Tasks 10 and 11 below are done. Repeat for the merged revision |
 | R23 Signed release | Met by the rehearsal | [Installed release package](../installed-release-package.md) | Repeat for the release candidate |
-| R24 Operations | Met on Windows | [Operations](../operations.md) | Platform drills on the merged revision |
+| R24 Operations | Met | [Operations](../operations.md). The recovery, operational, snapshot, heap and rollback drills passed on all 12 lanes in run 52507338115, and the full-volume drill on the four Linux lanes. | Repeat for the release revision |
 
-Security targets SEC-01 to SEC-06 and host contracts HOST-02 to HOST-05 are met on Windows. SEC-04 is met since task 11. [Task 9 host checks](../api-review.md#host-acceptance) passed HOST-01 on both Windows x64 Native AOT targets. HOST-06 passed simulated association and transport tests but still lacks an isolated desktop shell round-trip.
+Security targets SEC-01 to SEC-06 and host contracts HOST-02 to HOST-05 are met on Windows. SEC-04 is met since task 11. Their library tests also passed on Linux and macOS in run 52507338115. [Task 9 host checks](../api-review.md#host-acceptance) passed HOST-01 on both Windows x64 Native AOT targets. HOST-06 passed simulated association and transport tests but an install, open and remove cycle in an isolated desktop profile has not run. The [shell drill](../shell-drill.md) covers the command-line shell, not the file association.
 
 ## Corrected in this review
 
@@ -51,6 +53,8 @@ Security targets SEC-01 to SEC-06 and host contracts HOST-02 to HOST-05 are met 
 | Export | Views could be written before their sources. Macros, full-text indexes and foreign-key cycles were omitted without an error. They are now exported (task 12). Imported sequence values were not validated. |
 | File access | Errors contained local paths. A path could name an alternate data stream on Windows. |
 | Malformed files | An Avro schema with invalid Unicode and a Parquet dictionary with an invalid width gave the wrong error type. Tasks 10 and 11 corrected Avro text, workbook cells and ranges, JSON surrogates and CSV encoding. |
+
+<a id="remaining-tasks"></a>
 
 ## Review tasks and outcomes
 
@@ -86,6 +90,6 @@ The order is the order of importance. Tasks marked "done" were completed after t
 | Coverage, .NET 11 | Exactly 100%. Core library: 62,763 lines and 49,638 branches |
 | Rollback drill for alpha.1 to alpha.5 | Passed on both targets |
 | Packaged consumer, managed and Native AOT, Windows x64 | Passed on both targets |
-| Public API against alpha.5 | No breaks reported for the core and ten released optional packages on either target. Browser, Http, Paged and Sync have no matching baseline. |
+| Public API against alpha.5 | No breaks reported for the core and ten released optional packages on either target, also when repeated with `CheckApi.cs --released` on 29 December 2026. Browser, Http, Paged and Sync have no released version. |
 
-The performance comparison and the forced-termination script were not repeated on the corrected code.
+The performance comparison and the forced-termination script were not repeated on the corrected code in this review. Both passed later in run 52507338115.

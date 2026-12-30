@@ -1,6 +1,6 @@
 # Public API contracts
 
-R13 covers **246 named exports per target** across the 15 shipping libraries.
+R13 covers **250 named exports per target** across the 15 shipping libraries.
 The [inventory](#exported-type-inventory) identifies each type by assembly and CLR
 name, including generic arity and nested types. It groups overloads, combines
 property accessors and includes public and protected declarations, operators,
@@ -25,24 +25,24 @@ libraries have no alpha.5 contract to compare. No substitute baseline was used.
 
 | Assembly | Types | Public members | Added members | net10.0 | net11.0 |
 | --- | ---: | ---: | ---: | --- | --- |
-| ReactiveDB | 179 | 1215 | 540 | Pass | Pass |
+| ReactiveDB | 180 | 1223 | 548 | Pass | Pass |
 | ReactiveDB.Avro | 8 | 93 | 91 | Pass | Pass |
-| ReactiveDB.Browser | 3 | 10 | 10 | No baseline | No baseline |
+| ReactiveDB.Browser | 6 | 21 | 21 | No baseline | No baseline |
 | ReactiveDB.DeltaLake | 4 | 37 | 33 | Pass | Pass |
 | ReactiveDB.Excel | 6 | 103 | 99 | Pass | Pass |
 | ReactiveDB.Http | 3 | 20 | 20 | No baseline | No baseline |
 | ReactiveDB.Iceberg | 5 | 46 | 20 | Pass | Pass |
 | ReactiveDB.MySql | 1 | 12 | 8 | Pass | Pass |
 | ReactiveDB.Orc | 19 | 218 | 182 | Pass | Pass |
-| ReactiveDB.Paged | 2 | 15 | 15 | No baseline | No baseline |
+| ReactiveDB.Paged | 2 | 16 | 16 | No baseline | No baseline |
 | ReactiveDB.PostgreSql | 1 | 12 | 8 | Pass | Pass |
 | ReactiveDB.Relational | 9 | 87 | 78 | Pass | Pass |
 | ReactiveDB.Sqlite | 2 | 24 | 14 | Pass | Pass |
 | ReactiveDB.SqlServer | 1 | 12 | 8 | Pass | Pass |
 | ReactiveDB.Sync | 3 | 34 | 34 | No baseline | No baseline |
 
-Counts are per framework. The separate declaration audit counted **1,938
-public members** including overloads, with 778 in alpha.5 and 1,160 additions.
+Counts are per framework. The separate declaration audit counted **1,958
+public members** including overloads, with 778 in alpha.5 and 1,180 additions.
 For packages without a baseline all members count as additions. This count
 includes generated record methods but excludes protected members, accessor
 methods, nested types counted separately, backing fields and clone helpers.
@@ -245,8 +245,8 @@ operation validates it. A non-nullable annotation alone provides no runtime guar
 
 ## Optional library contracts
 
-Alpha.5 exported 17 types across the ten released optional packages. The 50
-additional optional types include all eleven exports of Browser, Http, Paged
+Alpha.5 exported 17 types across the ten released optional packages. The 53
+additional optional types include all fourteen exports of Browser, Http, Paged
 and Sync. The public facades isolate optional dependencies. Descriptors are
 public where callers construct schemas, plan work or inspect results. Keep
 parsers, wire encoders, caches and provider plumbing internal.
@@ -272,9 +272,9 @@ trimming and AOT validation.
 | Relational | `RelationalDatabase` uses a fresh connection per operation. It disposes connection, command and readers. Configure commands without replacing the connection. Keep parameters stable. Projection callbacks borrow the current record only. Duplicate output names can fail. `RelationalResult<T>` carries result and row ordinals. `RelationalScalar` distinguishes no row, null and a present value. Use `RelationalSession` and savepoints sequentially within the transaction callback. An expired or busy session can reject calls. Keep the `RelationalScan` collection of `RelationalFilter` and `RelationalOrder` descriptors stable. Choose a supported `RelationalComparison`. `RelationalSqlTable` adapts those scans to SQL. |
 | MySql, PostgreSql, SqlServer | `MySqlLive`, `PostgreSqlLive` and `SqlServerLive` remain separate public adapters for identifier quoting and catalog conventions. Pass literal schema and table components. Tables, views, columns, triggers, indexes, foreign keys and projected scans follow provider metadata and nullability. No natural row order is promised. A factory must return fresh connections and support concurrent use if shared. Providers control cancellation, errors and AOT support. |
 | Sqlite | `SqliteLive` additionally exposes attached schemas, table options, storage, integrity checks and plan inspection. Projected reads borrow the current record. `SqliteLiveMigration` requires independent converted rows. Retain the source and destination throughout. Bad column counts, conversion failures or cancellation may leave earlier nonatomic batches committed. |
-| Browser | `IBrowserCheckpointStore` permits a missing image. `IndexedDbCheckpointStore` now rejects blank or null keys before calling bindings. Invalid base64 fails decoding. `BrowserDatabase.OpenAsync` checks cancellation on both sides of the read even when the store ignores it. Saves serialize per handle. Concurrent handles can overwrite each other. Dispose the handle after outstanding work. The host retains the store and generated schema. |
+| Browser | `IBrowserCheckpointStore` permits a missing image. `IndexedDbCheckpointStore` now rejects blank or null keys before calling bindings. Invalid base64 fails decoding. `BrowserDatabase.OpenAsync` checks cancellation on both sides of the read even when the store ignores it. Saves serialize per handle. A handle with older data gets `BrowserCheckpointConflictException` and can call `ReloadAsync`. Only a store without `IVersionedBrowserCheckpointStore` keeps the last save. Dispose the handle after outstanding work. The host retains the store and generated schema. |
 | Http | `HttpObject` and `HttpObjectEntry` identify bounded remote content. Range reads depend on a stable representation. Dispose opened streams and retain the owning `HttpSqlFileAccess` policy until completion. Listing and transfers honor cancellation. Check publication state after ambiguous transfer failure. Do not infer that the remote operation was undone. |
-| Paged | `PagedDatabase` owns the file and cache. Keep it open for `PagedSnapshot` finds, scans, counts, table adapters and watches. Append validates shape and order. A missing row is allowed. Corrupt data can fail with `InvalidDataException`. Metrics describe the live cache. Dispose asynchronously after readers finish. |
+| Paged | `PagedDatabase` owns the file and cache. Keep it open for `PagedSnapshot` finds, scans, counts, table adapters and watches. Append validates shape and order. A missing row is allowed. Corrupt data can fail with `InvalidDataException`. Metrics describe the live cache. An optional `MemoryBudget` is shared with statements and other caches, and the host keeps it. Dispose asynchronously after readers finish. |
 | Sync | `SyncChange` carries an identity, logical clock, key and nullable value. Distinguish tombstones from present values. `SyncStore` serializes mutation, validates conflicting identities and exposes export, snapshot, server and pull operations. `CreatePagedServer` returns a `SyncLinkServer`, which transfers a history of any length over TLS streams and WebSockets and does not own the store. Stop pumps before asynchronous disposal. Use the supplied static serialization metadata for persisted changes. |
 
 ## Released issues and compatible follow-up
@@ -357,7 +357,7 @@ The XML review found places where a summary alone is insufficient.
 | ReactiveDB | ``ReactiveDB.DatabaseConnection`` | .ctor, AttachAsync, AttachedDatabases, DetachAsync, DisposeAsync, ExecuteReturningAsync, ExecuteScriptAsync, ExecuteSqlAsync, InTransaction, QuerySql, RegisterLiveDatabaseAsync |
 | ReactiveDB | ``ReactiveDB.DatabaseEncryptionStatus`` | .ctor, Deconstruct, EnvelopeRevision, Equals, Generation, GetHashCode, KeyId, RotationPending, ToString, op_Equality, op_Inequality |
 | ReactiveDB | ``ReactiveDB.DatabaseFileOptions`` | .ctor, KeyProvider |
-| ReactiveDB | ``ReactiveDB.DatabaseFile`` | CheckpointAsync, CheckpointFormat3Async, CheckpointPagedAsync, Current, DisposeAsync, EncryptionStatus, ExecuteReturningAsync, ExecuteSqlAsync, FileExtension, FileTransferRoot, OpenAsync, OpenSqlSession, RemoteFiles, RotateDataKeyAsync, RotateWrappingKeyAsync, WatchAsync, WriteAsync, WriteWithRetryAsync |
+| ReactiveDB | ``ReactiveDB.DatabaseFile`` | CheckpointAsync, CheckpointFormat3Async, CheckpointPagedAsync, Current, DisposeAsync, EncryptionStatus, ExecuteReturningAsync, ExecuteSqlAsync, FileExtension, FileTransferRoot, MemoryBudget, OpenAsync, OpenSqlSession, RemoteFiles, RotateDataKeyAsync, RotateWrappingKeyAsync, WatchAsync, WriteAsync, WriteWithRetryAsync |
 | ReactiveDB | ``ReactiveDB.DatabaseIntegrity`` | CheckAsync |
 | ReactiveDB | ``ReactiveDB.DatabaseKeyException`` | .ctor |
 | ReactiveDB | ``ReactiveDB.DatabaseKeyRing`` | .ctor, CopyKeyAsync, CurrentKeyId, Dispose, KeySize, Remove, Rotate |
@@ -375,7 +375,7 @@ The XML review found places where a summary alone is insufficient.
 | ReactiveDB | ``ReactiveDB.DatabaseWriteAttempt`` | .ctor, AttemptId, BaseVersion, DatabaseId, Deconstruct, Equals, GetHashCode, Number, ToString, op_Equality, op_Inequality |
 | ReactiveDB | ``ReactiveDB.DatabaseWriteConflictException`` | .ctor, Attempt, LatestVersion |
 | ReactiveDB | ``ReactiveDB.DatabaseWriteRetryOptions`` | .ctor, Delay, MaximumAttempts, Timeout |
-| ReactiveDB | ``ReactiveDB.Database`` | .ctor, Current, ExecuteReturningAsync, ExecuteSqlAsync, FileTransferRoot, FromCheckpointAsync, OpenSqlSession, RemoteFiles, WatchAsync, WriteAsync, WriteWithRetryAsync |
+| ReactiveDB | ``ReactiveDB.Database`` | .ctor, Current, ExecuteReturningAsync, ExecuteSqlAsync, FileTransferRoot, FromCheckpointAsync, MemoryBudget, OpenSqlSession, RemoteFiles, WatchAsync, WriteAsync, WriteWithRetryAsync |
 | ReactiveDB | ``ReactiveDB.ExactDecimal`` | .ctor, Coefficient, Equals, FromDecimal, GetHashCode, MaximumPrecision, Parse, Precision, Scale, ToDecimal, ToString, TryParse, op_Equality, op_Explicit, op_Inequality |
 | ReactiveDB | ``ReactiveDB.ExtensionCodecUnavailableException`` | .ctor, CodecName, RegisteredVersion, StoredVersion |
 | ReactiveDB | ``ReactiveDB.ExtensionCodec`1`` | .ctor, CreateValue, Decode, Encode, Format, Ordering, Parse |
@@ -416,6 +416,7 @@ The XML review found places where a summary alone is insufficient.
 | ReactiveDB | ``ReactiveDB.LateralJoinExtensions`` | LateralJoin |
 | ReactiveDB | ``ReactiveDB.LocalTableCacheExtensions`` | WithLocalCache |
 | ReactiveDB | ``ReactiveDB.LocalTableCache`2`` | Clear, ReadAllAsync, ReadAsync |
+| ReactiveDB | ``ReactiveDB.MemoryBudget`` | .ctor, PeakBytes, StatementBytes, TotalBytes, UsedBytes, WaitingStatements |
 | ReactiveDB | ``ReactiveDB.MultisetExtensions`` | ExceptAll, IntersectAll |
 | ReactiveDB | ``ReactiveDB.NanosecondTimestamp`` | .ctor, Deconstruct, Equals, FromDateTimeOffset, FromEpochMicroseconds, FromJulianDay, FromLocalDateTime, GetHashCode, IsAdjustedToUtc, NanosecondsSinceUnixEpoch, ToEpochMicroseconds, ToJulianDay, ToString, TryGetDateTimeOffset, TryGetLocalDateTime, op_Equality, op_Inequality |
 | ReactiveDB | ``ReactiveDB.NullableIntegerBatchReductionExtensions`` | ReduceIntegersAsync |
@@ -500,9 +501,12 @@ The XML review found places where a summary alone is insufficient.
 | ReactiveDB.Avro | ``ReactiveDB.AvroFile`` | CreateSqlReader, ReadAsync, ReadBlockAsync, ReadBlockLogicalAsync, ReadColumnsAsync, ReadColumnsLogicalAsync, ReadIndexAsync, ReadLogicalAsync, ReadRangeAsync, ReadRangeColumnsAsync, ReadRangeColumnsLogicalAsync, ReadRangeLogicalAsync, ReadResolvedAsync, ReadResolvedLogicalAsync, WriteAsync, WriteLogicalAsync |
 | ReactiveDB.Avro | ``ReactiveDB.AvroNanoseconds`` | .ctor, Deconstruct, Equals, GetHashCode, ToString, Value, op_Equality, op_Inequality |
 | ReactiveDB.Avro | ``ReactiveDB.AvroUnion`` | .ctor, BranchIndex, Deconstruct, Equals, GetHashCode, ToString, Value, op_Equality, op_Inequality |
-| ReactiveDB.Browser | ``ReactiveDB.Browser.BrowserDatabase`` | Database, Dispose, ExportAsync, OpenAsync, SaveAsync |
+| ReactiveDB.Browser | ``ReactiveDB.Browser.BrowserCheckpoint`` | .ctor, Image, Revision |
+| ReactiveDB.Browser | ``ReactiveDB.Browser.BrowserCheckpointConflictException`` | .ctor |
+| ReactiveDB.Browser | ``ReactiveDB.Browser.BrowserDatabase`` | Database, Dispose, ExportAsync, OpenAsync, ReloadAsync, SaveAsync |
 | ReactiveDB.Browser | ``ReactiveDB.Browser.IBrowserCheckpointStore`` | ReadAsync, WriteAsync |
-| ReactiveDB.Browser | ``ReactiveDB.Browser.IndexedDbCheckpointStore`` | .ctor, ReadAsync, WriteAsync |
+| ReactiveDB.Browser | ``ReactiveDB.Browser.IVersionedBrowserCheckpointStore`` | ReadVersionedAsync, WriteVersionedAsync |
+| ReactiveDB.Browser | ``ReactiveDB.Browser.IndexedDbCheckpointStore`` | .ctor, ReadAsync, ReadVersionedAsync, WriteAsync, WriteVersionedAsync |
 | ReactiveDB.DeltaLake | ``ReactiveDB.DeltaLakeAction`` | DataChange, Name, Ordinal, Path, Value, Version |
 | ReactiveDB.DeltaLake | ``ReactiveDB.DeltaLakeCommit`` | ActionCount, AddedFiles, ChangeFiles, EngineInfo, InCommitTimestamp, Info, IsBlindAppend, IsolationLevel, Operation, OperationMetrics, OperationParameters, ReadVersion, RemovedFiles, Timestamp, UserId, UserMetadata, UserName, Version |
 | ReactiveDB.DeltaLake | ``ReactiveDB.DeltaLakeHistory`` | DefaultMaximumLineBytes, ReadActionsAsync, ReadAsync |

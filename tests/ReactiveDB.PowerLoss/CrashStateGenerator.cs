@@ -35,7 +35,12 @@ internal static class CrashStateGenerator
                 end++;
             }
 
-            AddWindow(states, entries, window, start, end, randomSubsets, random);
+            // A final ACK can arrive after the last flush without another write.
+            if (window == 0 || end > start || end == entries.Count)
+            {
+                AddWindow(states, entries, window, start, end, randomSubsets, random);
+            }
+
             start = end + 1;
             window++;
         }
@@ -58,11 +63,6 @@ internal static class CrashStateGenerator
         for (var index = start; index < end; index++)
         {
             (entries[index].Fua ? forced : optional).Add(index);
-        }
-
-        if (window != 0 && end == start)
-        {
-            return;
         }
 
         states.Add(new($"w{window}n", window, start, forced, end, "none"));

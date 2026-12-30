@@ -74,7 +74,7 @@ internal static class StorageExchangeFiles
 
         using var document = JsonDocument.Parse(ReadDigested(paged ? ReadPages(bytes) : bytes));
         var checkpoint = document.RootElement;
-        if (!checkpoint[0].ValueEquals("ReactiveDB/Checkpoint4") || !checkpoint[3].ValueEquals("2025b") || checkpoint[1].GetInt64() != checkpointVersion)
+        if (!checkpoint[0].ValueEquals("ReactiveDB/Checkpoint7") || !checkpoint[3].ValueEquals("2025b") || checkpoint[1].GetInt64() != checkpointVersion)
         {
             throw new InvalidDataException("Unexpected checkpoint format tag or version.");
         }
@@ -88,7 +88,7 @@ internal static class StorageExchangeFiles
         var first = checkpoint[2].GetGuid();
         var (last, count, typedSegments) = await CheckJournalAsync(path, checkpointVersion, finalVersion, first);
         var magic = paged ? "RDBPAGE1 v1" : "legacy digest-prefixed";
-        return $"{magic} Checkpoint4 v{checkpointVersion} {first} + {count} WAL3 segments ({typedSegments} typed) to v{finalVersion} {last}";
+        return $"{magic} Checkpoint7 v{checkpointVersion} {first} + {count} WAL6 segments ({typedSegments} typed) to v{finalVersion} {last}";
     }
 
     /// <summary>Hashes every file below a directory into one ordered description.</summary>
@@ -142,7 +142,7 @@ internal static class StorageExchangeFiles
         }
 
         var (last, count, typed) = await CheckJournalAsync(path, checkpoint - 1, final, prior);
-        return $"RDBRX003 generations 1/2, active v{checkpoint} {active}, {count} WAL3 segments ({typed} typed) to v{final} {last}";
+        return $"RDBRX003 generations 1/2, active v{checkpoint} {active}, {count} WAL6 segments ({typed} typed) to v{final} {last}";
     }
 
     /// <summary>Independently validates one allocated checkpoint superblock.</summary>
@@ -217,7 +217,7 @@ internal static class StorageExchangeFiles
 
         using var journal = JsonDocument.Parse(ReadDigested(await File.ReadAllBytesAsync(path)));
         var entry = journal.RootElement;
-        if (!entry[0].ValueEquals("ReactiveDB/WAL3") || !entry[4].ValueEquals("2025b") || entry[1].GetInt64() != version || entry[2].GetGuid() != parent || entry[3].GetGuid() == parent)
+        if (!entry[0].ValueEquals("ReactiveDB/WAL6") || !entry[4].ValueEquals("2025b") || entry[1].GetInt64() != version || entry[2].GetGuid() != parent || entry[3].GetGuid() == parent)
         {
             throw new InvalidDataException("Journal segment does not continue the committed chain.");
         }

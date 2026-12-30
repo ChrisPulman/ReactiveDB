@@ -145,7 +145,7 @@ internal sealed class SqlExternalSort(SqlQueryResources resources, SqlOrder[] or
             try
             {
                 // Other operators can hold workspaces while this run is being built.
-                var available = resources.MemoryBudgetBytes - resources.MemoryReservedBytes + _reserved + charge;
+                var available = resources.AvailableMemoryBytes + _reserved + charge;
                 if (charge > (available / RunBudgetDivisor) - _reserved)
                 {
                     await Task.Run(() => Flush(token), token).ConfigureAwait(false);
@@ -192,8 +192,10 @@ internal sealed class SqlExternalSort(SqlQueryResources resources, SqlOrder[] or
                     return;
                 }
 
-                using var input = next!;
+                // On failure the finally block still owns the input through next.
+                var input = next!;
                 next = Merge(previous, input, token);
+                input.Dispose();
                 previous.Dispose();
                 _runs[level] = null;
             }

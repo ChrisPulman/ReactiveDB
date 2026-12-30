@@ -19,17 +19,22 @@ public sealed class BrowserDatabase : IDisposable
     /// <summary>Serializes checkpoint publication.</summary>
     private readonly SemaphoreSlim _publication = new(1, 1);
 
+    /// <summary>Stored revision on which this handle is based. Only the owner of the publication gate changes it.</summary>
+    private string _revision;
+
     /// <summary>Initializes a new instance of the <see cref="BrowserDatabase"/> class.</summary>
     /// <param name="database">Recovered catalog.</param>
     /// <param name="store">Storage provider.</param>
     /// <param name="schema">Serialization bindings.</param>
     /// <param name="name">Storage key.</param>
-    private BrowserDatabase(Database database, IBrowserCheckpointStore store, DatabaseSchema schema, string name)
+    /// <param name="revision">Stored revision of the catalog.</param>
+    private BrowserDatabase(Database database, IBrowserCheckpointStore store, DatabaseSchema schema, string name, string revision)
     {
         Database = database;
         _store = store;
         _schema = schema;
         _name = name;
+        _revision = revision;
     }
 
     /// <summary>Gets the normal database, including WatchAsync, transactions and ToSignal extensions.</summary>
@@ -50,15 +55,24 @@ public sealed class BrowserDatabase : IDisposable
         ArgumentNullException.ThrowIfNull(schema);
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         cancellationToken.ThrowIfCancellationRequested();
-        var bytes = await store.ReadAsync(name, cancellationToken).ConfigureAwait(false);
+        var stored = store is IVersionedBrowserCheckpointStore versioned
+            ? await versioned.ReadVersionedAsync(name, cancellationToken).ConfigureAwait(false)
+            : new(await store.ReadAsync(name, cancellationToken).ConfigureAwait(false), string.Empty);
         cancellationToken.ThrowIfCancellationRequested();
-        var database = bytes is null ? new Database() : await Database.FromCheckpointAsync(bytes, schema, cancellationToken).ConfigureAwait(false);
-        return new(database, store, schema, name);
+        var database = stored.Image is null ? new Database() : await Database.FromCheckpointAsync(stored.Image, schema, cancellationToken).ConfigureAwait(false);
+        return new(database, store, schema, name, stored.Revision);
     }
 
     /// <summary>Releases the publication gate after all operations have completed.</summary>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public void Dispose() => _publication.Dispose();
+
+    /// <summary>Opens the stored image again, for example after a save reported a conflict.</summary>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>A new handle with the stored data. This handle keeps its own data and remains usable for reads.</returns>
+    /// <exception cref="OperationCanceledException">Cancellation was requested before or during recovery.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public ValueTask<BrowserDatabase> ReloadAsync(CancellationToken cancellationToken) => OpenAsync(_store, _name, _schema, cancellationToken);
 
     /// <summary>Serializes a consistent snapshot as a desktop-compatible .dbrx image.</summary>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -69,7 +83,12 @@ public sealed class BrowserDatabase : IDisposable
     /// <summary>Publishes the current snapshot. Call after a group of in-memory mutations.</summary>
     /// <param name="cancellationToken">Cancels before storage publication.</param>
     /// <returns>The version persisted by this operation.</returns>
-    /// <remarks>Mutations through Database become durable only after this operation completes. Concurrent handles use last-writer-wins.</remarks>
+    /// <exception cref="BrowserCheckpointConflictException">Another tab or handle stored newer data. It was not replaced.</exception>
+    /// <remarks>
+    /// Mutations through Database become durable only after this operation completes. After a conflict every later save
+    /// of this handle fails too: use <see cref="ReloadAsync"/>. A store without <see cref="IVersionedBrowserCheckpointStore"/>
+    /// cannot detect conflicts and keeps the last save.
+    /// </remarks>
     public async ValueTask<long> SaveAsync(CancellationToken cancellationToken)
     {
         await _publication.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -77,7 +96,15 @@ public sealed class BrowserDatabase : IDisposable
         {
             var snapshot = Database.Current;
             var image = await ExportSnapshotAsync(snapshot, cancellationToken).ConfigureAwait(false);
-            await _store.WriteAsync(_name, image, cancellationToken).ConfigureAwait(false);
+            if (_store is IVersionedBrowserCheckpointStore versioned)
+            {
+                _revision = await versioned.WriteVersionedAsync(_name, image, _revision, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await _store.WriteAsync(_name, image, cancellationToken).ConfigureAwait(false);
+            }
+
             return snapshot.Version;
         }
         finally

@@ -22,6 +22,16 @@ internal sealed class SqlConnectionRandom
     /// <summary>Whether temporary files of this connection's queries must be encrypted.</summary>
     private bool _protectTemporary;
 
+    /// <summary>Gets or sets the database whose budget applies here too, or null.</summary>
+    internal SqlConnectionRandom? MemoryOwner { get; set; }
+
+    /// <summary>Gets or sets the budget for statements that start later, or null.</summary>
+    internal MemoryBudget? MemoryBudget
+    {
+        get => MemoryOwner is { } owner ? owner.MemoryBudget : Volatile.Read(ref field);
+        set => Volatile.Write(ref field, value);
+    }
+
     /// <summary>Gets a value indicating whether the catalog came from encrypted storage, so plaintext copies need an explicit export.</summary>
     internal bool Encrypted => Volatile.Read(ref _encrypted);
 
@@ -37,6 +47,12 @@ internal sealed class SqlConnectionRandom
         get
         {
             var limits = Volatile.Read(ref _session)?.Limits?.Begin();
+            if (MemoryBudget is { } shared)
+            {
+                limits ??= SqlStatementLimits.Default;
+                limits = limits with { SharedBudget = shared, QueryMemoryBytes = Math.Min(limits.QueryMemoryBytes, shared.StatementBytes) };
+            }
+
             return limits is not null && ProtectTemporary ? limits with { ProtectSpill = true } : limits;
         }
     }

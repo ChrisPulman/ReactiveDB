@@ -20,28 +20,35 @@ internal sealed record SqlOrigin(SqlLayout? Layout, Match Statement, string?[]? 
     internal bool?[]? Nullable
     {
         get => _annotations?.Nullable;
-        init => _annotations = Annotate(Collations, Hidden, value, Table);
+        init => _annotations = Annotate(Collations, Hidden, value, Table, RenamedDuplicates);
     }
 
     /// <summary>Gets explicit collations indexed by projection position, inherited by derived queries.</summary>
     internal SqlCollation?[]? Collations
     {
         get => _annotations?.Collations;
-        init => _annotations = Annotate(value, Hidden, Nullable, Table);
+        init => _annotations = Annotate(value, Hidden, Nullable, Table, RenamedDuplicates);
     }
 
     /// <summary>Gets virtual fields excluded from wildcard output.</summary>
     internal Dictionary<string, string>? Hidden
     {
         get => _annotations?.Hidden;
-        init => _annotations = Annotate(Collations, value, Nullable, Table);
+        init => _annotations = Annotate(Collations, value, Nullable, Table, RenamedDuplicates);
     }
 
     /// <summary>Gets the scanned table when it has a spatial, vector or collated index.</summary>
     internal SqlTable? Table
     {
         get => _annotations?.Table;
-        init => _annotations = Annotate(Collations, Hidden, Nullable, value);
+        init => _annotations = Annotate(Collations, Hidden, Nullable, value, RenamedDuplicates);
+    }
+
+    /// <summary>Gets whether some storage keys stand for repeated projection labels.</summary>
+    internal bool RenamedDuplicates
+    {
+        get => _annotations?.RenamedDuplicates == true;
+        init => _annotations = Annotate(Collations, Hidden, Nullable, Table, value);
     }
 
     /// <summary>Applies the default integer type to untyped null elements.</summary>
@@ -71,14 +78,16 @@ internal sealed record SqlOrigin(SqlLayout? Layout, Match Statement, string?[]? 
     /// <param name="hidden">Virtual fields excluded from wildcard output.</param>
     /// <param name="nullable">Joined output nullability.</param>
     /// <param name="table">Scanned table.</param>
+    /// <param name="renamedDuplicates">Whether repeated projection labels were assigned unique storage keys.</param>
     /// <returns>Shared metadata when any annotation is present.</returns>
-    private static Annotations? Annotate(SqlCollation?[]? collations, Dictionary<string, string>? hidden, bool?[]? nullable, SqlTable? table) =>
-        collations is null && hidden is null && nullable is null && table is null ? null : new(collations, hidden, nullable, table);
+    private static Annotations? Annotate(SqlCollation?[]? collations, Dictionary<string, string>? hidden, bool?[]? nullable, SqlTable? table, bool renamedDuplicates) =>
+        collations is null && hidden is null && nullable is null && table is null && !renamedDuplicates ? null : new(collations, hidden, nullable, table, renamedDuplicates);
 
     /// <summary>Optional origin metadata.</summary>
     /// <param name="Collations">Explicit collations by projection position.</param>
     /// <param name="Hidden">Virtual fields excluded from wildcard output.</param>
     /// <param name="Nullable">Joined output nullability.</param>
     /// <param name="Table">Scanned table.</param>
-    private sealed record Annotations(SqlCollation?[]? Collations, Dictionary<string, string>? Hidden, bool?[]? Nullable, SqlTable? Table);
+    /// <param name="RenamedDuplicates">Whether repeated projection labels were assigned unique storage keys.</param>
+    private sealed record Annotations(SqlCollation?[]? Collations, Dictionary<string, string>? Hidden, bool?[]? Nullable, SqlTable? Table, bool RenamedDuplicates);
 }

@@ -54,7 +54,7 @@ internal sealed class SqlConnectionTransaction(PooledCatalog owner, DatabaseSnap
     {
         RequireActive();
         token.ThrowIfCancellationRequested();
-        return new TransactionRows(this, _staged.QuerySql(sql, token));
+        return MemoryFlowRows.Wrap(new TransactionRows(this, _staged.QuerySql(sql, token)), _staged.Basis.RandomState.MemoryBudget);
     }
 
     /// <summary>Restores the most recent matching capture or changes its lifetime.</summary>

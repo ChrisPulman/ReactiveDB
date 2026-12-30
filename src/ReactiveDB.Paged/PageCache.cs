@@ -11,7 +11,7 @@ namespace ReactiveDB.Paged;
 /// The lock protects only the bookkeeping. Pages are read and verified outside it, so a slow read delays nobody except the readers of its page.
 /// A page enters the budget when its read has succeeded. Until then its buffer belongs to its readers.
 /// </remarks>
-internal sealed class PageCache : IAsyncDisposable
+internal sealed class PageCache : IAsyncDisposable, IMemoryBudgetCache
 {
     /// <summary>The fixed file page size in bytes.</summary>
     internal const int PageSize = 16_384;
@@ -21,6 +21,9 @@ internal sealed class PageCache : IAsyncDisposable
 
     /// <summary>The maximum resident page count.</summary>
     private readonly long _capacity;
+
+    /// <summary>Budget shared with statements and other caches, or null. Its lock is taken inside the lock of this cache, never the other way round.</summary>
+    private readonly MemoryBudget? _budget;
 
     /// <summary>Protects all fields below.</summary>
     private readonly Lock _gate = new();
@@ -55,23 +58,26 @@ internal sealed class PageCache : IAsyncDisposable
     /// <summary>Initializes a new instance of the <see cref="PageCache"/> class.</summary>
     /// <param name="file">The caller-owned backing file.</param>
     /// <param name="budgetBytes">The cache byte budget.</param>
-    internal PageCache(FileStream file, long budgetBytes)
-        : this(Reader(file), budgetBytes)
+    /// <param name="budget">Budget shared with statements and other caches, or null.</param>
+    internal PageCache(FileStream file, long budgetBytes, MemoryBudget? budget = null)
+        : this(Reader(file), budgetBytes, budget)
     {
     }
 
     /// <summary>Initializes a new instance of the <see cref="PageCache"/> class.</summary>
     /// <param name="read">Reads the backing file.</param>
     /// <param name="budgetBytes">The cache byte budget.</param>
-    internal PageCache(PageReader read, long budgetBytes)
+    /// <param name="budget">Budget shared with statements and other caches, or null.</param>
+    internal PageCache(PageReader read, long budgetBytes, MemoryBudget? budget = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(budgetBytes, PageSize);
         _read = read;
         _capacity = budgetBytes / PageSize;
+        _budget = budget;
     }
 
     /// <summary>Gets the number of resident cached bytes.</summary>
-    internal long ResidentBytes => Interlocked.Read(ref _residentBytes);
+    public long ResidentBytes => Interlocked.Read(ref _residentBytes);
 
     /// <summary>Gets the number of started page reads.</summary>
     internal long Misses => Interlocked.Read(ref _misses);
@@ -89,7 +95,8 @@ internal sealed class PageCache : IAsyncDisposable
             _closed = true;
             _pages.Clear();
             _lru.Clear();
-            _ = Interlocked.Exchange(ref _residentBytes, 0);
+            var resident = Interlocked.Exchange(ref _residentBytes, 0);
+            _budget?.ReleasePages(this, resident);
             _idle ??= new(TaskCreationOptions.RunContinuationsAsynchronously);
             if (_active == 0)
             {
@@ -100,6 +107,23 @@ internal sealed class PageCache : IAsyncDisposable
         }
 
         await idle.ConfigureAwait(false);
+    }
+
+    /// <inheritdoc/>
+    public long Trim(long bytes)
+    {
+        lock (_gate)
+        {
+            var freed = 0L;
+            while (freed < bytes && _pages.Count != 0)
+            {
+                Evict();
+                freed += PageSize;
+            }
+
+            _budget!.ReleasePages(this, freed);
+            return freed;
+        }
     }
 
     /// <summary>Reads a complete immutable file page without verifying its content.</summary>
@@ -191,6 +215,7 @@ internal sealed class PageCache : IAsyncDisposable
         {
             await FillAsync(data, load.Number, load.Token).ConfigureAwait(false);
             manifest?.ValidatePage(data, load.Number);
+            MakeRoom();
         }
         catch (Exception error)
         {
@@ -244,20 +269,42 @@ internal sealed class PageCache : IAsyncDisposable
         }
     }
 
-    /// <summary>Makes a page resident and evicts the least recently used one when the budget is full. The caller holds the lock.</summary>
+    /// <summary>Asks the largest cache of a full shared budget for one page, unless this cache is at its own limit. The caller does not hold the lock.</summary>
+    private void MakeRoom()
+    {
+        if (_budget is not null && ResidentBytes < _capacity * PageSize)
+        {
+            _budget.Balance(this, PageSize);
+        }
+    }
+
+    /// <summary>Makes a page resident and evicts the least recently used one when a budget is full. The caller holds the lock.</summary>
     /// <param name="number">Physical page.</param>
     /// <param name="data">Verified page.</param>
     private void Add(long number, byte[] data)
     {
-        if (_pages.Count >= _capacity)
+        if (_pages.Count >= _capacity || _budget?.TryTakePage(this, PageSize) == false)
         {
-            _ = _pages.Remove(_lru.Last!.Value.Number);
-            _lru.RemoveLast();
-            _ = Interlocked.Add(ref _residentBytes, -PageSize);
+            if (_pages.Count == 0)
+            {
+                // Statements use the whole shared budget. The readers keep the page, the cache does not.
+                return;
+            }
+
+            // The new page takes over the bytes of the old one.
+            Evict();
         }
 
         _pages.Add(number, _lru.AddFirst((number, data)));
         _ = Interlocked.Add(ref _residentBytes, PageSize);
+    }
+
+    /// <summary>Removes the least recently used page without returning its bytes to the shared budget. The caller holds the lock.</summary>
+    private void Evict()
+    {
+        _ = _pages.Remove(_lru.Last!.Value.Number);
+        _lru.RemoveLast();
+        _ = Interlocked.Add(ref _residentBytes, -PageSize);
     }
 
     /// <summary>Removes a canceled reader and stops the read when it was the last one.</summary>

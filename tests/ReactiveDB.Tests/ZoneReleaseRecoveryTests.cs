@@ -92,6 +92,20 @@ public sealed class ZoneReleaseRecoveryTests
             await Assert.That((await File.ReadAllBytesAsync(file.Path)).AsSpan().SequenceEqual(checkpoint)).IsTrue();
         }
 
+        // A handle that denies sharing prevents cleanup without changing the recovered state.
+        await File.WriteAllBytesAsync(staged, content);
+        await using (new FileStream(staged, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            await Assert.That(await file.ReadAsync(Days)).IsEqualTo(expected);
+            await Assert.That(File.Exists(staged)).IsTrue();
+            await Assert.That((await File.ReadAllBytesAsync(file.Path)).AsSpan().SequenceEqual(checkpoint)).IsTrue();
+        }
+
+        // The next open can remove the same staged file after the denying handle closes.
+        await Assert.That(await file.ReadAsync(Days)).IsEqualTo(expected);
+        await Assert.That(File.Exists(staged)).IsFalse();
+        await Assert.That((await File.ReadAllBytesAsync(file.Path)).AsSpan().SequenceEqual(checkpoint)).IsTrue();
+
         await File.WriteAllBytesAsync(segment, content);
         await Assert.That(await file.ReadAsync(Days)).IsEqualTo($"2025-06-30 new|{expected}");
 

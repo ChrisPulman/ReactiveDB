@@ -105,7 +105,7 @@ internal sealed partial class SqlAggregate<T>
 
             names[index] = name;
             expressions[index] = expression;
-            selected.Add((name, Select(expression, alias, keys, bindings, BindReduction, columns)));
+            selected.Add((name, Select(expression, alias, keys, bindings, BindReduction, columns, queries)));
         }
 
         _visible = names.Length;
@@ -479,6 +479,7 @@ internal sealed partial class SqlAggregate<T>
     /// <param name="bindings">Column references.</param>
     /// <param name="reduce">Reduction binder.</param>
     /// <param name="columns">Names belonging to the local input.</param>
+    /// <param name="queries">Original aliases for rewritten positional projections.</param>
     /// <returns>Completed group selector.</returns>
     private Func<object?[], object?> Select(
         string expression,
@@ -486,7 +487,8 @@ internal sealed partial class SqlAggregate<T>
         List<string> keys,
         Dictionary<string, Func<object?[], object?>> bindings,
         Func<string, string?, Func<object?[], object?>> reduce,
-        Dictionary<string, Func<T, object?>> columns)
+        Dictionary<string, Func<T, object?>> columns,
+        SqlSubqueries? queries)
     {
         var position = keys.IndexOf(expression);
         if (position >= 0)
@@ -499,7 +501,7 @@ internal sealed partial class SqlAggregate<T>
             return reduce(expression, null);
         }
 
-        var output = alias.Success ? SqlIdentifier.Decode(alias.Groups["output"].Value) : null;
+        var output = SqlSubqueries.WrittenAlias(queries, alias.Success ? SqlIdentifier.Decode(alias.Groups["output"].Value) : null);
         return new SqlExpression<object?[]>(expression, bindings, true, reduce) { Outer = _binder.Outer, LocalName = Local(columns), OutputAlias = output }.Bind();
     }
 

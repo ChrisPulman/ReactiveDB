@@ -10,5 +10,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="$(ReactiveDBProject)" />
+    <ProjectReference Include="../../src/ReactiveDB.Paged/ReactiveDB.Paged.csproj" />
   </ItemGroup>
 </Project>

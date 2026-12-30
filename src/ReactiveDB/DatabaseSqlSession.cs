@@ -58,7 +58,8 @@ public sealed class DatabaseSqlSession : ISqlReturningExecutor
     public IAsyncEnumerable<Row> QuerySql(string sql, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(sql);
-        return QuerySnapshot(sql, _current(), cancellationToken);
+        var snapshot = _current();
+        return MemoryFlowRows.Wrap(QuerySnapshot(sql, snapshot, cancellationToken), snapshot.RandomState.MemoryBudget);
     }
 
     /// <inheritdoc/>

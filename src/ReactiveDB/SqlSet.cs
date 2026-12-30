@@ -24,45 +24,30 @@ internal static class SqlSet
     {
         var byName = operation.EndsWith("NAME", StringComparison.OrdinalIgnoreCase);
         var all = operation.Contains("ALL", StringComparison.OrdinalIgnoreCase);
-        var names = left.Names;
-        if (byName)
-        {
-            var known = ValidateNames(left.Names);
-            ValidateRightNames(right.Names);
-
-            var merged = new List<string>(names);
-            foreach (var name in right.Names)
-            {
-                if (known.Add(name))
-                {
-                    merged.Add(name);
-                }
-            }
-
-            names = merged.ToArray();
-        }
-        else if (names.Length != right.Names.Length)
+        if (!byName && left.Names.Length != right.Names.Length)
         {
             throw new FormatException("Set operands must project the same number of columns.");
         }
 
+        var names = byName ? NamedColumns(left, right) : left.Names;
         var plan = new SqlSetPlan(left, right, names, byName, cancellationToken);
+        var origin = left.Origin?.RenamedDuplicates == true ? plan.Origin with { RenamedDuplicates = true } : plan.Origin;
         var first = plan.First;
         var second = plan.Second;
         var kind = SqlIntegerSet.Resolve(operation, all);
         if (kind == IntegerSetOperation.UnionAll)
         {
             SqlExplain.Field(ExecutionField, "streaming concatenation");
-            return new(names, first.Concat(second), plan.Origin);
+            return new(names, first.Concat(second), origin);
         }
 
         if (SqlStatementLimits.Active.QueryMemoryBytes < long.MaxValue)
         {
             SqlExplain.Field(ExecutionField, "budgeted spill");
-            return new(names, SqlBudgetedSet.Run(plan, names, kind, cancellationToken), plan.Origin);
+            return new(names, SqlBudgetedSet.Run(plan, names, kind, cancellationToken), origin);
         }
 
-        return new(names, UnlimitedSet(plan, names, kind, cancellationToken), plan.Origin);
+        return new(names, UnlimitedSet(plan, names, kind, cancellationToken), origin);
     }
 
     /// <summary>Renames or pads one input stream.</summary>
@@ -180,6 +165,32 @@ internal static class SqlSet
                 yield return row;
             }
         }
+    }
+
+    /// <summary>Validates and merges column names from a pair of name-aligned operands.</summary>
+    /// <param name="left">First operand.</param>
+    /// <param name="right">Second operand.</param>
+    /// <returns>First operand labels followed by new labels from the second operand.</returns>
+    /// <exception cref="FormatException">An operand has repeated labels.</exception>
+    private static string[] NamedColumns(SqlResult left, SqlResult right)
+    {
+        if (left.Origin?.RenamedDuplicates == true || right.Origin?.RenamedDuplicates == true)
+        {
+            throw new FormatException("Duplicate projection column.");
+        }
+
+        var known = ValidateNames(left.Names);
+        ValidateRightNames(right.Names);
+        var merged = new List<string>(left.Names);
+        foreach (var name in right.Names)
+        {
+            if (known.Add(name))
+            {
+                merged.Add(name);
+            }
+        }
+
+        return merged.ToArray();
     }
 
     /// <summary>Validates multiple right labels without allocating for singleton projections.</summary>

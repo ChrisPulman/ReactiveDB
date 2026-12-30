@@ -49,8 +49,14 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     /// <summary>Statement supplying completed grouping keys to dependent operands.</summary>
     private Match? _groupStatement;
 
+    /// <summary>The written aliases behind storage keys generated for this projection.</summary>
+    private Dictionary<string, string?>? _projectionAliases;
+
     /// <summary>Gets a value indicating whether this block has subquery expressions.</summary>
     internal bool HasOperands => _slots.Count != 0;
+
+    /// <summary>Gets whether the projection feeds a consumer that binds columns by position.</summary>
+    internal bool Positional { get; private init; }
 
     /// <summary>Gets the shared temporal values.</summary>
     internal SqlClock? Clock { get; } = time;
@@ -66,9 +72,19 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
     /// <param name="sequences">Counter functions.</param>
     /// <param name="clock">Temporal bindings.</param>
     /// <param name="bindings">Captured extension services.</param>
+    /// <param name="positional">Whether the projection is consumed by position.</param>
     /// <returns>Optional scope data.</returns>
-    internal static SqlSubqueries? Create(SqlCorrelation? parameters, SqlSequenceBindings? sequences, SqlClock? clock, SqlStatementBindings? bindings = null) =>
-        parameters is null && sequences is null && clock is null && bindings is null ? null : new(parameters, sequences, clock, bindings);
+    internal static SqlSubqueries? Create(SqlCorrelation? parameters, SqlSequenceBindings? sequences, SqlClock? clock, SqlStatementBindings? bindings = null, bool positional = false) =>
+        parameters is null && sequences is null && clock is null && bindings is null && !positional
+            ? null
+            : new(parameters, sequences, clock, bindings) { Positional = positional };
+
+    /// <summary>Returns the SQL alias visible to an expression that inspects its own name.</summary>
+    /// <param name="queries">Optional projection scope.</param>
+    /// <param name="alias">Name used to store the evaluated result.</param>
+    /// <returns>The original alias, if written.</returns>
+    internal static string? WrittenAlias(SqlSubqueries? queries, string? alias) =>
+        alias is not null && queries?._projectionAliases?.TryGetValue(alias, out var written) == true ? written : alias;
 
     /// <summary>Finds an expression preceding the first derived input.</summary>
     /// <param name="text">Query block.</param>
@@ -87,6 +103,16 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         }
 
         return null;
+    }
+
+    /// <summary>Retains the aliases for one projection without changing sibling set operands.</summary>
+    /// <param name="aliases">Original aliases keyed by generated storage name.</param>
+    /// <returns>Expression bindings for this projection.</returns>
+    internal SqlSubqueries WithProjectionAliases(Dictionary<string, string?> aliases)
+    {
+        var projection = (SqlSubqueries)MemberwiseClone();
+        projection._projectionAliases = aliases;
+        return projection;
     }
 
     /// <summary>Separates completed-group operands from predicates and aggregate arguments.</summary>
@@ -467,7 +493,7 @@ internal sealed class SqlSubqueries(SqlCorrelation? parameters = null, SqlSequen
         }
 
         var rows = Execute(outer.Rows, token);
-        if (!Array.Exists(outer.Names, static name => name.Contains('$')))
+        if (Positional || !Array.Exists(outer.Names, static name => name.Contains('$')))
         {
             return outer with { Rows = rows };
         }

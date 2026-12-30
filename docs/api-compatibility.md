@@ -48,11 +48,32 @@ are created in a temporary directory and deleted after the test. No packages are
 published and no release workflows are modified.
 
 The [Verify workflow](../.github/workflows/verify.yml) runs this fixture once per
-pull request in the Windows .NET 11 lane. A separate pull-request gate resolves
-the most recently published, non-draft GitHub release (including prereleases),
-downloads that exact version from nuget.org, and compares both framework
-contracts with the locally packed candidate. Missing releases, artifacts or
-frameworks fail the gate; it never falls back to an older release.
+pull request in the Windows .NET 11 lane.
+
+## Compare every shipping package
+
+Pack the solution into an empty directory after a Release build, then compare all
+packages with their released versions:
+
+```text
+dotnet pack ReactiveDB.slnx -c Release --no-build -warnaserror -o <candidate-directory>
+dotnet run --file scripts/CheckApi.cs -- --released <candidate-directory>
+```
+
+The packages come from the list in `scripts/ReleasePackages.cs`, which the release
+workflow also uses. For each one the script finds the newest published, non-draft
+GitHub release that contains the package, including prereleases. It downloads that
+version from nuget.org into a new temporary directory. While nuget.org has not
+indexed it, the script uses the release asset after checking its digest and signature.
+
+- A package that no release contains is reported as `NO BASELINE` with its name. It is not counted as compared.
+- A candidate package that is missing, a latest release without the core package, or a failed download fails the check.
+- `--directories <baseline-directory> <candidate-directory>` does the same comparison with local files only.
+
+The pull-request job for Ubuntu and .NET 11 runs this comparison. On 2026-12-29 it was
+run on Windows x64 against `0.0.1-alpha.5`: 11 packages were compared without a breaking
+change. `ReactiveDB.Http`, `ReactiveDB.Paged`, `ReactiveDB.Browser` and `ReactiveDB.Sync`
+have no released version and were not compared.
 
 ## Released package comparison evidence
 

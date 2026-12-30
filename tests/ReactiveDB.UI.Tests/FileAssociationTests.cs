@@ -3,12 +3,16 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using ReactiveDB.UI.Platform;
+using ReactiveDB.UI.Tests.Data;
+using ReactiveDB.UI.Tests.Features.Sources;
+using ReactiveDB.UI.Tests.Views;
 
 namespace ReactiveDB.UI.Tests;
 
 /// <summary>Exercises file association against temporary directories and in-memory operating system services.</summary>
-public sealed class FileAssociationTests
+public sealed partial class FileAssociationTests
 {
     /// <summary>Relative desktop installation path.</summary>
     private const string DesktopFile = "applications/reactivedb-ui.desktop";
@@ -71,10 +75,10 @@ public sealed class FileAssociationTests
         var shell = new MemoryShell();
         var association = new WindowsAssociation(shell, WindowsExecutable, directory.Root);
         await Assert.That((await association.RegisterAsync(CancellationToken.None)).State).IsEqualTo(AssociationState.Registered);
-        await Assert.That(shell.Read($@"{WindowsAssociation.Classes}\{WindowsAssociation.ProgramId}\shell\open\command", string.Empty))
-            .IsEqualTo($"\"{WindowsExecutable}\" \"%1\"");
+        var command = shell.Read($@"{WindowsAssociation.Classes}\{WindowsAssociation.ProgramId}\shell\open\command", string.Empty);
+        await Assert.That(command).IsEqualTo($"\"{WindowsExecutable}\" \"%1\"");
 
-        await AssertOneOpenRequestAsync(directory);
+        await AssertOneOpenRequestAsync(directory, command);
 
         await Assert.That((await association.UnregisterAsync(CancellationToken.None)).State).IsEqualTo(AssociationState.Removed);
         await Assert.That(shell.Describe()).IsEmpty();
@@ -489,10 +493,30 @@ public sealed class FileAssociationTests
 
     /// <summary>Sends a portable filename with spaces and literal quotes to a unique running profile exactly once.</summary>
     /// <param name="directory">The isolated profile directory.</param>
+    /// <param name="command">Windows command template from simulated registration.</param>
     /// <returns>Assertion completion.</returns>
-    private static async Task AssertOneOpenRequestAsync(TemporaryDirectory directory)
+    private static async Task AssertOneOpenRequestAsync(TemporaryDirectory directory, string? command = null)
     {
-        var path = Path.Combine(directory.Root, "sales 'quoted' database.dbrx");
+        var path = Path.Combine(directory.Root, "Café 'stock' database.dbrx");
+        var arguments = new[] { path };
+        if (OperatingSystem.IsWindows() && command is not null)
+        {
+            const int executableAndDocument = 2;
+            var argv = NativeMethods.SplitWindowsCommand(command.Replace("%1", path, StringComparison.Ordinal), out var count);
+            try
+            {
+                await Assert.That(argv).IsNotEqualTo(nint.Zero);
+                await Assert.That(count).IsEqualTo(executableAndDocument);
+                await Assert.That(Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv))).IsEqualTo(WindowsExecutable);
+                arguments[0] = Marshal.PtrToStringUni(Marshal.ReadIntPtr(argv, nint.Size))!;
+                await Assert.That(arguments[0]).IsEqualTo(path);
+            }
+            finally
+            {
+                _ = NativeMethods.FreeWindowsArguments(argv);
+            }
+        }
+
         await File.WriteAllTextAsync(path, string.Empty);
         var instance = new RunningInstance(Path.Combine(directory.Root, "settings.json"));
         var requests = new List<string[]>();
@@ -506,7 +530,7 @@ public sealed class FileAssociationTests
                 await Task.Yield();
             }
 
-            await Assert.That(await instance.TryHandOverAsync([path])).IsTrue();
+            await Assert.That(await instance.TryHandOverAsync(arguments)).IsTrue();
         }
         finally
         {
@@ -516,6 +540,21 @@ public sealed class FileAssociationTests
 
         await Assert.That(requests.Count).IsEqualTo(1);
         await Assert.That(requests[0]).IsEquivalentTo([path]);
+        if (command is null)
+        {
+            return;
+        }
+
+        File.Delete(path);
+        await DatabaseSamples.CreateAsync(path, 1);
+        await Interface.RunAsync(async view =>
+        {
+            await view.Shell.Sources.OpenPathsAsync(requests[0]);
+            await Assert.That(view.Shell.Sources.Items.Count).IsEqualTo(1);
+            var source = view.Shell.Sources.Items[0];
+            await Assert.That(source.Location).IsEqualTo(path);
+            await Assert.That(await SessionReader.TextAsync(source, "SELECT id FROM items")).IsEqualTo("1");
+        });
     }
 
     /// <summary>Creates the Linux implementation over temporary directories.</summary>
@@ -545,6 +584,25 @@ public sealed class FileAssociationTests
         }
 
         return files;
+    }
+
+    /// <summary>Windows command-line parsing used by the association fixture.</summary>
+    private static partial class NativeMethods
+    {
+        /// <summary>Parses the expanded Windows association command.</summary>
+        /// <param name="command">Full command line.</param>
+        /// <param name="count">Number of arguments including the executable.</param>
+        /// <returns>Windows-allocated argument vector.</returns>
+        [LibraryImport("shell32.dll", EntryPoint = "CommandLineToArgvW", StringMarshalling = StringMarshalling.Utf16)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static partial nint SplitWindowsCommand(string command, out int count);
+
+        /// <summary>Frees the buffer returned by the Windows command-line parser.</summary>
+        /// <param name="arguments">Argument vector.</param>
+        /// <returns>Zero on success.</returns>
+        [LibraryImport("kernel32.dll", EntryPoint = "LocalFree")]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        internal static partial nint FreeWindowsArguments(nint arguments);
     }
 
     /// <summary>Owns temporary XDG directories.</summary>

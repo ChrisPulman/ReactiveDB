@@ -418,7 +418,7 @@ Lists retain their order and repeated paths. Each `*` or `?` glob matches filena
 
 ReactiveDB supports [mutually recursive CTEs](docs/MutualRecursion.md) with `UNION` and `UNION ALL`. Each relation can use its own `USING KEY` clause to retain one result per key.
 
-Current limitations include page storage, full SQL grammar, optimizer, vectorized execution, multi-level correlation, full type and function libraries, Parquet and extensions.
+Current limitations include page storage, full SQL grammar, optimizer, vectorized execution, multi-level correlation, full type and function libraries, Parquet and extensions. See the [fixed Parquet limits](docs/parquet-reader.md#limits).
 
 ## Arrow IPC import and export
 

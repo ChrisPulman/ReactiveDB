@@ -43,6 +43,14 @@ On a Mac with the matching .NET iOS workload, Xcode, and an available simulator:
 dotnet build samples/MobileEngine/MobileEngine.csproj -c Release -f net11.0-ios -p:MobileEngineTargetFrameworks=net11.0-ios -p:RuntimeIdentifier=iossimulator-arm64 -t:Run
 ```
 
+The iOS simulator recovery job runs on pull requests and full dispatches. It creates a fresh iPhone and iPad simulator in turn, requires a smoke PASS on the initial launch and on reopening, checks RESTORED 0 and three commits, then sends SIGKILL while the writer is active. On relaunch it requires another smoke PASS, checks that RESTORED is at least the last COMMITTED value observed before the kill, and verifies that another commit succeeds. Run the same check locally on a Mac after building the simulator app.
+
+```sh
+dotnet build samples/MobileEngine -c Release -f net11.0-ios -r iossimulator-arm64 -p:MobileEngineTargetFrameworks=net11.0-ios -warnaserror
+dotnet run --file scripts/IosSimulatorRecovery.cs -c Release -p:TargetFramework=net11.0 -p:TreatWarningsAsErrors=true -- iPhone samples/MobileEngine/bin/Release/net11.0-ios/iossimulator-arm64/MobileEngine.app
+dotnet run --file scripts/IosSimulatorRecovery.cs -c Release -p:TargetFramework=net11.0 -p:TreatWarningsAsErrors=true -- iPad samples/MobileEngine/bin/Release/net11.0-ios/iossimulator-arm64/MobileEngine.app
+```
+
 Use `iossimulator-x64` on an Intel Mac. Select an iPhone and an iPad simulator/device when qualifying both form factors. Physical Apple devices require a signing identity and provisioning profile configured for `org.reactivedb.mobileengine`; build with `ios-arm64` and the appropriate signing properties. Device builds use the platform's AOT pipeline. Inspect the displayed result and retrieve the application container using the normal Xcode device tooling.
 
 ## Qualification status

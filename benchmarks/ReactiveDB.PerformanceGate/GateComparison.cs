@@ -10,7 +10,7 @@ internal static class GateComparison
     /// <summary>The header that starts every measurement round.</summary>
     internal const string Header = "workload\toperations\telapsed_ns\tallocated_bytes";
 
-    /// <summary>First failing candidate-to-main median time ratio.</summary>
+    /// <summary>Largest allowed candidate-to-main median time ratio.</summary>
     private const decimal TimeLimit = 1.15M;
 
     /// <summary>Largest allowed candidate-to-main median allocation ratio.</summary>
@@ -148,7 +148,7 @@ internal static class GateComparison
             var (mainTime, mainBytes) = Median(previous[key]);
             var (candidateTime, candidateBytes) = Median(current[key]);
             var (ratio, split) = TimeRatio(Times(previous[key]), Times(current[key]));
-            var timeRegression = ratio >= TimeLimit;
+            var timeRegression = ratio > TimeLimit;
             var allocationRegression = candidateBytes > mainBytes * AllocationLimit;
             var result = (timeRegression, allocationRegression) switch
             {

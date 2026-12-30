@@ -19,7 +19,7 @@ Run the acceptance console on separate Windows computers to exercise real TCP ro
 
    ```powershell
    $peer = '<public identity line from CHRIS-AICS>'
-   dotnet $runner host $identity --peer $peer --bind 100.114.219.29 --port 7450 --minutes 20
+   dotnet $runner host $identity --peer $peer --bind <address of this computer> --port 7450 --minutes 20
    ```
 
 4. On CHRIS-AICS, run the checker.
@@ -33,7 +33,7 @@ Run the acceptance console on separate Windows computers to exercise real TCP ro
 
    ```powershell
    # CHRIS-AICS
-   dotnet $runner host $identity --peer $peer --bind 100.107.184.5 --port 7451 --minutes 20
+   dotnet $runner host $identity --peer $peer --bind <address of this computer> --port 7451 --minutes 20
    # CHRISP-AICS
    dotnet $runner check $identity --peer $peer --host chris-aics --port 7451 --report artifacts\two-computers\chris-host.json
    ```

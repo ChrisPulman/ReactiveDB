@@ -1,0 +1,88 @@
+state	window	kind	durable	persisted	required	verdict	report
+w0n	0	none	0	0	-1	pass	STATE w0n mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w0a	0	all	0	1	-1	pass	STATE w0a mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w1n	1	none	2	0	-1	pass	STATE w1n mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w1a	1	all	2	2	-1	pass	STATE w1a mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w1r0	1	random	2	2	-1	pass	STATE w1r0 mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w1r1	1	random	2	1	-1	pass	STATE w1r1 mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w1r2	1	random	2	1	-1	pass	STATE w1r2 mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w2n	2	none	5	0	-1	pass	STATE w2n mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w2a	2	all	5	1	-1	pass	STATE w2a mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w4n	4	none	8	0	-1	pass	STATE w4n mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w4a	4	all	8	9	-1	pass	STATE w4a mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w4r0	4	random	8	5	-1	pass	STATE w4r0 mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w4r1	4	random	8	5	-1	pass	STATE w4r1 mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w4r2	4	random	8	4	-1	pass	STATE w4r2 mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w5n	5	none	18	0	-1	pass	STATE w5n mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w5a	5	all	18	1	-1	pass	STATE w5a mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w7n	7	none	21	0	-1	pass	STATE w7n mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w7a	7	all	21	1	-1	pass	STATE w7a mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w8n	8	none	23	0	-1	pass	STATE w8n mount=0 fsck=0 RESULT open=absent version=0 prefix=ok integrity=absent plaintext=clear
+w8a	8	all	23	1	-1	pass	STATE w8a mount=0 fsck=0 RESULT open=ok version=1 rows=0 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w9n	9	none	25	0	1	pass	STATE w9n mount=0 fsck=0 RESULT open=ok version=1 rows=0 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w9a	9	all	25	2	1	pass	STATE w9a mount=0 fsck=0 RESULT open=ok version=1 rows=0 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w9r0	9	random	25	2	1	pass	STATE w9r0 mount=0 fsck=0 RESULT open=ok version=1 rows=0 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w9r1	9	random	25	0	1	pass	STATE w9r1 mount=0 fsck=0 RESULT open=ok version=1 rows=0 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w9r2	9	random	25	1	1	pass	STATE w9r2 mount=0 fsck=0 RESULT open=ok version=1 rows=0 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w10n	10	none	28	0	1	pass	STATE w10n mount=0 fsck=0 RESULT open=ok version=1 rows=0 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w10a	10	all	28	1	1	pass	STATE w10a mount=0 fsck=0 RESULT open=ok version=1 rows=0 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w12n	12	none	31	0	1	pass	STATE w12n mount=0 fsck=0 RESULT open=ok version=1 rows=0 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w12a	12	all	31	1	1	pass	STATE w12a mount=0 fsck=0 RESULT open=ok version=1 rows=0 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w13n	13	none	33	0	1	pass	STATE w13n mount=0 fsck=0 RESULT open=ok version=1 rows=0 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w13a	13	all	33	1	1	pass	STATE w13a mount=0 fsck=0 RESULT open=ok version=2 rows=1 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w14n	14	none	35	0	2	pass	STATE w14n mount=0 fsck=0 RESULT open=ok version=2 rows=1 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w14a	14	all	35	2	2	pass	STATE w14a mount=0 fsck=0 RESULT open=ok version=2 rows=1 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w14r0	14	random	35	1	2	pass	STATE w14r0 mount=0 fsck=0 RESULT open=ok version=2 rows=1 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w14r1	14	random	35	1	2	pass	STATE w14r1 mount=0 fsck=0 RESULT open=ok version=2 rows=1 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w14r2	14	random	35	2	2	pass	STATE w14r2 mount=0 fsck=0 RESULT open=ok version=2 rows=1 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w15n	15	none	38	0	2	pass	STATE w15n mount=0 fsck=0 RESULT open=ok version=2 rows=1 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w15a	15	all	38	1	2	pass	STATE w15a mount=0 fsck=0 RESULT open=ok version=2 rows=1 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w17n	17	none	41	0	2	pass	STATE w17n mount=0 fsck=0 RESULT open=ok version=2 rows=1 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w17a	17	all	41	1	2	pass	STATE w17a mount=0 fsck=0 RESULT open=ok version=2 rows=1 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w18n	18	none	43	0	2	pass	STATE w18n mount=0 fsck=0 RESULT open=ok version=2 rows=1 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w18a	18	all	43	1	2	pass	STATE w18a mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w19n	19	none	45	0	3	pass	STATE w19n mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w19a	19	all	45	2	3	pass	STATE w19a mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w19r0	19	random	45	2	3	pass	STATE w19r0 mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w19r1	19	random	45	0	3	pass	STATE w19r1 mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w19r2	19	random	45	1	3	pass	STATE w19r2 mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w20n	20	none	48	0	3	pass	STATE w20n mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w20a	20	all	48	1	3	pass	STATE w20a mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w22n	22	none	51	0	3	pass	STATE w22n mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w22a	22	all	51	1	3	pass	STATE w22a mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w23n	23	none	53	0	3	pass	STATE w23n mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w23a	23	all	53	1	3	pass	STATE w23a mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w24n	24	none	55	0	3	pass	STATE w24n mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w24a	24	all	55	1	3	pass	STATE w24a mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w25n	25	none	57	0	3	pass	STATE w25n mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w25a	25	all	57	1	3	pass	STATE w25a mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w26n	26	none	59	0	3	pass	STATE w26n mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w26a	26	all	59	2	3	pass	STATE w26a mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w26r0	26	random	59	1	3	pass	STATE w26r0 mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w26r1	26	random	59	1	3	pass	STATE w26r1 mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w26r2	26	random	59	1	3	pass	STATE w26r2 mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w27n	27	none	62	0	3	pass	STATE w27n mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w27a	27	all	62	1	3	pass	STATE w27a mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w29n	29	none	65	0	3	pass	STATE w29n mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w29a	29	all	65	1	3	pass	STATE w29a mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w30n	30	none	67	0	3	pass	STATE w30n mount=0 fsck=0 RESULT open=ok version=3 rows=2 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w30a	30	all	67	1	3	pass	STATE w30a mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w31n	31	none	69	0	4	pass	STATE w31n mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w31a	31	all	69	2	4	pass	STATE w31a mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w31r0	31	random	69	2	4	pass	STATE w31r0 mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w31r1	31	random	69	2	4	pass	STATE w31r1 mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w31r2	31	random	69	1	4	pass	STATE w31r2 mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w32n	32	none	72	0	4	pass	STATE w32n mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w32a	32	all	72	1	4	pass	STATE w32a mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w33n	33	none	74	0	4	pass	STATE w33n mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w33a	33	all	74	2	4	pass	STATE w33a mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w33r0	33	random	74	1	4	pass	STATE w33r0 mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w33r1	33	random	74	2	4	pass	STATE w33r1 mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w33r2	33	random	74	1	4	pass	STATE w33r2 mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w34n	34	none	77	0	4	pass	STATE w34n mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w34a	34	all	77	1	4	pass	STATE w34a mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w36n	36	none	80	0	4	pass	STATE w36n mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w36a	36	all	80	1	4	pass	STATE w36a mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w37n	37	none	82	0	4	pass	STATE w37n mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=old pending=False plaintext=clear
+w37a	37	all	82	1	4	pass	STATE w37a mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=new pending=True plaintext=clear
+w38n	38	none	84	0	4	pass	STATE w38n mount=0 fsck=0 RESULT open=ok version=4 rows=3 prefix=ok integrity=ok key=new pending=True plaintext=clear

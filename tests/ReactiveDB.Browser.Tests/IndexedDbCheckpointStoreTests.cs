@@ -81,6 +81,55 @@ public sealed class IndexedDbCheckpointStoreTests
         await Assert.That(async () => await store.ReadAsync("bad", default)).Throws<FormatException>();
     }
 
+    /// <summary>Exchanges the revisions with the storage module and keeps them away from the image.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ExchangesRevisions()
+    {
+        var stored = ":";
+        var store = new IndexedDbCheckpointStore(
+            _ => Task.FromResult(stored),
+            (_, image) =>
+            {
+                stored = image;
+                return Task.CompletedTask;
+            });
+        var absent = await store.ReadVersionedAsync(ImageKey, default);
+        await Assert.That(absent.Image).IsNull();
+        await Assert.That(absent.Revision).IsEqualTo(string.Empty);
+        await Assert.That(await store.ReadAsync(ImageKey, default)).IsNull();
+        var first = await store.WriteVersionedAsync(ImageKey, Payload, absent.Revision, default);
+        await Assert.That(stored).IsEqualTo($":{first}:AQ==");
+        var second = await store.WriteVersionedAsync(ImageKey, Payload, first, default);
+        await Assert.That(second).IsNotEqualTo(first);
+        await Assert.That(stored).IsEqualTo($"{first}:{second}:AQ==");
+        stored = $"{second}:AQ==";
+        var present = await store.ReadVersionedAsync(ImageKey, default);
+        await Assert.That(present.Revision).IsEqualTo(second);
+        await Assert.That(present.Image!.SequenceEqual(Payload)).IsTrue();
+        await Assert.That((await store.ReadAsync(ImageKey, default))!.SequenceEqual(Payload)).IsTrue();
+    }
+
+    /// <summary>Only a refused revision becomes a conflict. A module without revisions is not used.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ReportsConflictsAndOldModules()
+    {
+        var error = new IOException("Error: REACTIVEDB_CHECKPOINT_CONFLICT");
+        var refusing = new IndexedDbCheckpointStore(static _ => Task.FromResult("AQ=="), (_, _) => Task.FromException(error));
+        var conflict = await Assert.That(async () => await refusing.WriteVersionedAsync(ImageKey, Payload, string.Empty, default)).Throws<BrowserCheckpointConflictException>();
+        await Assert.That(conflict!.InnerException).IsSameReferenceAs(error);
+        await Assert.That(conflict.Message).Contains($"'{ImageKey}'");
+        await Assert.That(async () => await refusing.ReadVersionedAsync(ImageKey, default)).Throws<InvalidOperationException>();
+        var full = new IndexedDbCheckpointStore(static _ => Task.FromResult(":"), static (_, _) => Task.FromException(new IOException("QuotaExceededError")));
+        await Assert.That(async () => await full.WriteVersionedAsync(ImageKey, Payload, string.Empty, default)).Throws<IOException>();
+        await Assert.That(async () => await full.WriteVersionedAsync(ImageKey, Payload, null!, default)).Throws<ArgumentNullException>();
+        await Assert.That(async () => await full.WriteVersionedAsync(" ", Payload, string.Empty, default)).Throws<ArgumentException>();
+        using var canceled = new CancellationTokenSource();
+        await canceled.CancelAsync();
+        await Assert.That(async () => await full.WriteVersionedAsync(ImageKey, Payload, string.Empty, canceled.Token)).Throws<OperationCanceledException>();
+    }
+
     /// <summary>Cancellation prevents work before calls and rejects reads canceled in flight.</summary>
     /// <returns>Test completion.</returns>
     [Test]

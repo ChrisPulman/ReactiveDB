@@ -393,6 +393,11 @@ The example assumes the files contain a compatible physical signed integer `id` 
 
 Pruning is conservative. Complex query shapes retain all row groups, and unsupported predicates do not supply a pruning proof. If the physical column names, order or types differ across files, pruning is disabled for the scan to avoid changing union or conversion semantics. Matching physical schemas may still use pruning when filename or Hive partition columns are requested. Partition columns skip complete files as described in [partition skipping](#partition-skipping), and only physical data-column predicates select row groups. File discovery, root restrictions and the lack of snapshot isolation described above still apply.
 
+## Parquet limits
+
+`read_parquet` rejects files outside the [fixed Parquet limits](parquet-reader.md#limits), for example a page of more than 64 MiB
+or a row group of more than 16,777,216 rows. `FileQueryOptions.MaxWholeFileBytes` does not apply to Parquet files.
+
 ## Parquet metadata
 
 Four functions describe Parquet files from their footers. Data pages are never

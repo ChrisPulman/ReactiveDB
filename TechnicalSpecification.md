@@ -2270,7 +2270,7 @@ All examples are SQL expressions executable as a `SELECT` projection. Conformanc
 - **STRINGS-02** `length('é')` returns `2`, `length_grapheme('é')` returns `1` and `nfc_normalize('é')` returns `é`.
 - **STRINGS-03** `substring('abcdef',4,-2)` returns `bc`, `left('😀cat',1)` returns `😀` and `right_grapheme('a👩‍💻',1)` returns `👩‍💻`.
 - **STRINGS-04** `concat('a',NULL,'b')` returns `ab`, `concat_ws(',', 'a',NULL,'')` returns `a,`, and `'a' || NULL` returns null.
-- **STRINGS-05** `translate('abcaba','ab','X')` returns `XcX`, `replace('aaaa','aa','b')` returns `bb`, and `lpad('ab',5,'xy')` returns `xyxab`.
+- **STRINGS-05** `translate('abcaba','ab','X')` returns `XcXX`, `replace('aaaa','aa','b')` returns `bb`, and `lpad('ab',5,'xy')` returns `xyxab`.
 - **STRINGS-06** `string_split(',a,,',',')` returns `['','a','','']`, `split_part('a,b',',',-1)` returns `b` and index zero raises an invalid-argument error.
 - **STRINGS-07** `like_escape('a%c','a$%c','$')` returns true, `'😀' LIKE '_'` returns true and `NULL NOT LIKE '%'` returns null.
 - **STRINGS-08** `regexp_matches('abc123','[0-9]+')` returns true and `regexp_full_match('abc123','[0-9]+')` returns false.
@@ -2649,7 +2649,7 @@ Both expose `key VARCHAR`, `value JSON`, `type VARCHAR`, `atom JSON`, `id UBIGIN
 - **NESTED-12** `SELECT json_extract('[10,20]','$[0]'), json_extract_string('{"a":"b"}','$.a')` returns JSON `10` and text `b`.
 - **NESTED-13** `SELECT json_exists('{"a":null}','$.a'), json_exists('{}','$.a'), json_valid('{')` returns `(true,false,false)`.
 - **NESTED-14** `SELECT to_json(json_transform('{"a":[1,"2",null]}','{"a":["INTEGER"],"b":"VARCHAR"}'))` returns JSON `{"a":[1,2,null],"b":null}`. Strict conversion of `"bad"` to `INTEGER` raises an error.
-- **NESTED-15** `SELECT key,type FROM json_each('{"a":1,"b":true}')` returns `('a','BIGINT')` then `('b','BOOLEAN')`. `SELECT count(*) FROM json_tree('{"a":[1]}')` returns `3`.
+- **NESTED-15** `SELECT key,type FROM json_each('{"a":1,"b":true}')` returns `('a','UBIGINT')` then `('b','BOOLEAN')`. `SELECT count(*) FROM json_tree('{"a":[1]}')` returns `3`.
 - **NESTED-16** `SELECT unnest([1,2]),unnest([9])` returns `(1,9)` and `(2,NULL)`. `SELECT unnest([])` emits zero rows.
 - **NESTED-17** `SELECT array_inner_product(array_value(1,2),array_value(3,4)), array_cross_product(array_value(1,0,0),array_value(0,1,0))` returns `11` and `[0,0,1]`.
 - **NESTED-18** `SELECT range(1,5,2),generate_series(1,5,2)` returns `([1,3],[1,3,5])`. Persist nested structs containing null lists, empty lists and `[NULL]` into a `.dbrx` table and require identical typed values after reopen.
@@ -3243,7 +3243,7 @@ Each criterion runs against both target frameworks using TUnit through the test 
 
 **Baseline** at `4285590` includes portable Parquet stream readers, writers, page decoders and several managed codecs. `src/ReactiveDB/Parquet.Read.cs` exposes `Parquet.ReadAsync(Stream, CancellationToken)` returning dictionaries in row-group order. It requires a readable seekable stream and leaves it open. `src/ReactiveDB/Parquet.Write.cs` writes caller-owned nonseekable streams. `tests/ReactiveDB.Tests/ParquetReadTests.cs`, `tests/ReactiveDB.Tests/ParquetWriteTests.cs` and `tests/ReactiveDB.Tests/ParquetPagesTests.cs` provide framing, roundtrip and independent wire fixtures. These establish a flat-file foundation. They do not establish the complete SQL, nested-data, encryption or Arrow contracts below.
 
-The reader bounds its footer at 64 MiB, compressed chunks at 256 MiB, row groups at 16,777,216 rows and schemas at 65,536 elements. It retains one decoded row group. The writer accepts explicitly declared bool, int, long, float, double, string and byte-array columns, uses optional fields, and treats absent dictionary keys as null. Its default uses uncompressed v1 PLAIN pages and groups of at most 1024 rows. Gzip and Snappy output overloads exist. Existing defaults and exact CLR-type validation remain compatibility commitments.
+The reader bounds its footer at 64 MiB, compressed chunks at 256 MiB, row groups at 16,777,216 rows and schemas at 65,536 elements. It retains one decoded row group. The writer accepts explicitly declared bool, int, long, float, double, string and byte-array columns, uses optional fields, and treats absent dictionary keys as null. Its default uses uncompressed v1 PLAIN pages and groups of at most 1024 rows. [Pages and groups also end by size](docs/parquet-write.md#page-and-group-sizes), so the reader accepts every written file. Gzip and Snappy output overloads exist. Existing defaults and exact CLR-type validation remain compatibility commitments.
 
 `src/ReactiveDB/Parquet.Read.Integers.cs`, `src/ReactiveDB/Parquet.ReadDate.cs` and `src/ReactiveDB/Parquet.ReadUuid.cs` contain additional logical mappings. `src/ReactiveDB/ParquetPages.cs` handles v1/v2 pages. Codec and encoding evidence lives in `src/ReactiveDB/ParquetCompression.cs`, `src/ReactiveDB/ParquetDeltaBinary.cs`, `src/ReactiveDB/ParquetDeltaBytes.cs`, `src/ReactiveDB/ParquetByteStreamSplit.cs` and corresponding tests. No Arrow implementation is established by this baseline review.
 

@@ -112,7 +112,7 @@ public sealed class PooledDatabaseConnection : ISqlReturningExecutor, IAsyncDisp
     public IAsyncEnumerable<Row> QuerySql(string sql, CancellationToken cancellationToken)
     {
         _ = Active;
-        return ReadAsync(sql, cancellationToken);
+        return new PooledRows(Physical, ReadAsync(sql, cancellationToken));
     }
 
     /// <summary>Yields an initial result and refreshes on shared commits until cancellation or return.</summary>
@@ -271,6 +271,19 @@ public sealed class PooledDatabaseConnection : ISqlReturningExecutor, IAsyncDisp
         finally
         {
             linked.Dispose();
+        }
+    }
+
+    /// <summary>Chooses the budget when reading starts, because the statement binds at its first step.</summary>
+    /// <param name="session">Physical resource of the lease.</param>
+    /// <param name="rows">Rows of one statement.</param>
+    private sealed class PooledRows(PooledSession session, IAsyncEnumerable<Row> rows) : IAsyncEnumerable<Row>
+    {
+        /// <inheritdoc/>
+        public IAsyncEnumerator<Row> GetAsyncEnumerator(CancellationToken cancellationToken = default)
+        {
+            var budget = session.Executor is DatabaseConnection connection ? connection.SelectedBudget : session.Current.RandomState.MemoryBudget;
+            return MemoryFlowRows.Wrap(rows, budget).GetAsyncEnumerator(cancellationToken);
         }
     }
 }

@@ -48,7 +48,7 @@ public sealed class BoundSqlParameters
     public IAsyncEnumerable<Row> Query(DatabaseSnapshot snapshot, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        return QueryCore(snapshot.QuerySql, cancellationToken);
+        return MemoryFlowRows.Wrap(QueryCore(snapshot.QuerySql, cancellationToken), snapshot.RandomState.MemoryBudget);
     }
 
     /// <summary>Queries the staged catalog using this binding.</summary>
@@ -64,7 +64,7 @@ public sealed class BoundSqlParameters
     public IAsyncEnumerable<Row> Query(DatabaseTransaction transaction, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(transaction);
-        return QueryCore(transaction.QuerySql, cancellationToken);
+        return MemoryFlowRows.Wrap(QueryCore(transaction.QuerySql, cancellationToken), transaction.Basis.RandomState.MemoryBudget);
     }
 
     /// <summary>Executes a parameterized write.</summary>

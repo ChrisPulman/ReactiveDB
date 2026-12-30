@@ -23,7 +23,71 @@ A state passes only when all of the following hold:
 
 Any other result fails, including a silently accepted corruption or a missing acknowledged commit.
 
-## Results
+## Current storage trials for R07 and R16
+
+Earlier runs reported on this computer covered `ReactiveDB.Paged` (4 cuts, 1,516/1,516 states) and ordinary files (3 cuts, 953/953 states). An earlier ext4 guest failed to boot following a mid-write cut and supplied **no recovery evidence**. Those figures are separate from both the historical table and the trials below.
+
+The new profiles use the same block recorder, flush-window generator, filesystem checks and host acknowledgement timeline. The Fedora base stays read-only. The recording VM loses its disposable system overlay at SIGKILL. The checker boots from a fresh overlay and replays only the separate ext4 data disk. One VM runs at a time with 2 vCPUs and 1 GiB RAM.
+
+### Encrypted files and rotation
+
+The optional last argument selects `encrypted`, `before`, `during`, `after` or the existing `paged` workload. Omit it for ordinary files. The encrypted writer acknowledges table creation and each inserted row, checkpoints with `CheckpointPagedAsync` and leaves subsequent commits in the journal. Each payload consists of a common marker and a row-specific SHA-256 hex string. Both wrapping keys are public test fixtures.
+
+| Profile | Host trigger | Required final state |
+| --- | --- | --- |
+| `encrypted` | Seeded ACK or `DONE` | Old key, no pending rewrite |
+| `before` | `BEFORE` with the database still open, before changing the ring | Old key, no pending rewrite |
+| `during` | `PENDING` observed through `EncryptionStatus` during `RotateDataKeyAsync` | New wrapping key, pending data-key rewrite |
+| `after` | `ROTATED` after the call returns | New wrapping key, no pending rewrite |
+
+The rotation profiles use `done` mode. Between `ROTATING` and the next marker, reconstructed states may contain either the old envelope or the new one. A pending envelope must use the new wrapping key. Missing the pending window fails the recording. Neither key working, both working, or a completed rewrite at the pending cut fails the check.
+
+Before recovery can discard staging files, the checker searches every file under the database directory recursively for the value marker in UTF-8 and UTF-16LE. This detects intact marked values in visible files. It does not inspect unallocated sectors, memory or fragments missing the marker. It checks integrity with independent single-key rings and opens with the accepted key, verifying the reported key identifier, exact row prefix, version and acknowledgement floor. Only states preceding the first acknowledgement may lack a database. These profiles exercise encrypted checkpoints and WAL, not independently encrypted backups or a wrapping-key-only rotation.
+
+### Results on 30 December 2026
+
+| Workload and evidence | Cuts | ACKs | Requests | States passed | Final recovery |
+| --- | ---: | ---: | ---: | ---: | --- |
+| [Encrypted commits](evidence/r07-power-loss/current-ext4-encrypted) | 1 | 5 | 79 | 80/80 | Old key, version 5 |
+| [Before rotation](evidence/r07-power-loss/current-ext4-before) | 1 | 4 | 69 | 69/69 | Old key, version 4 |
+| [During rotation](evidence/r07-power-loss/current-ext4-during) | 1 | 4 | 84 | 87/87 | New key, pending, version 4 |
+| [After rotation](evidence/r07-power-loss/current-ext4-after) | 1 | 4 | 98 | 102/102 | New key, complete, version 4 |
+| [Ordinary ACK cut](evidence/r07-power-loss/current-ext4-ordinary) | 1 | 21 | 358 | 392/392 | Version 21, three backup/restore pairs |
+| [Ordinary in-flight write](evidence/r07-power-loss/current-ext4-inflight) | 1 | 5 | 103 | 107/107 | Version 5, one backup/restore pair |
+
+All 338 encrypted states passed the plaintext scan. Every acknowledged commit survived. The during-rotation trace shows the switch in window 37. The empty subset opens with the old key, the full subset with the new key and a pending rewrite. The final state after the flush still reports pending. There were no NBD failures. The encrypted commit cut followed ACK 5 (table creation and four rows), before the second checkpoint returned.
+
+The ordinary `random` recording ended on a flush at ACK 21. To target a write in flight, `write` mode arms the host at a seeded ACK. The NBD server records the next WRITE and a `WRITE-CUT` event, then kills QEMU before returning the NBD reply. A recording without that event fails. The last request was a 1,024-byte write at index 102 after ACK 5. Both dropping and persisting it recovered version 5 and the version 4 backup and restore. Across the six cuts, 837/837 states passed.
+
+The new trials used ext4 only. No new XFS, standalone `ReactiveDB.Paged`, Windows or macOS machine cuts, physical power loss, exhaustive write permutations or torn-sector tests were run.
+
+### Reproduction on the current tree
+
+Use the image and Linux prerequisites below. Run the following from the repository with a fresh work directory. The hashes identify the actual executables used for these trials on the working copy based on `027a79a8f3bc57c0ca0317bd1275286fd61ad372`. Local source changes include the new workloads and host checks. The .NET 11 Linux SDK was `11.0.100-rc.3.26522.148`. The build supplied `-p:MinVerVersionOverride=0.0.0-alpha.0.819` from the Windows build for the linked worktree.
+
+- Native AOT guest SHA-256 `c98cd5680a0894e17f0dd85c10c69d5f94c3648c850ab1ce2c76c4655192d543`
+- Host DLL for the four encrypted trials and ordinary ACK cut, SHA-256 `a309d502089aaba22d97ca92e6bafab974e58083cc28d53badf7f2ad70cfae08`
+- Host DLL after adding the in-flight write trigger, SHA-256 `dd3879e61737f22d2658ce0dc559f21263447e2509a094b7f399de2fc49beeb2`
+
+```bash
+work="$PWD/r07"
+mkdir -p "$work"
+# Place the verified Fedora base image at "$work/base.qcow2".
+common=(-c Release -f net11.0 -warnaserror -p:MinVerVersionOverride=0.0.0-alpha.0.819)
+dotnet build tests/ReactiveDB.PowerLoss.Guest "${common[@]}" -r linux-x64
+dotnet publish tests/ReactiveDB.PowerLoss.Guest "${common[@]}" -r linux-x64 -o "$work/native"
+dotnet build tests/ReactiveDB.PowerLoss "${common[@]}" -o "$work/host"
+cd "$work"
+run=(dotnet host/ReactiveDB.PowerLoss.dll /usr/sbin/qemu-system-x86_64 base.qcow2 native/ReactiveDB.PowerLoss.Guest)
+for profile in during before after; do
+  "${run[@]}" "$profile" ext4 3 2 326 done 3 "$profile"
+done
+"${run[@]}" encrypted ext4 8 2 4242 random 3 encrypted
+"${run[@]}" ordinary ext4 24 6 4242 random 3
+"${run[@]}" inflight ext4 8 3 4242 write 3
+```
+
+## Historical results
 
 The historical baseline was `ead7187007f8620f2df1f06ff59c5607ab34ada1` (stage with `WriteThrough`, flush and rename without a directory barrier). [PR #593](https://github.com/ChrisPulman/ReactiveDB/pull/593) recorded the fix at head `96c11f214a3b7504ff8eae1fb010c51855a9cb2b` and merged as `39ad80cd3b8f902514b570a53f582ee1535e34da`. These identifiers establish source history. The archived run labels alone cannot establish the exact guest binary used for each trial.
 
@@ -74,11 +138,11 @@ dotnet ~/r07/harness/ReactiveDB.PowerLoss.dll /usr/sbin/qemu-system-x86_64 \
   ~/r07/runs/fix-ext4-done ext4 24 6 326 done 3
 ```
 
-Use seed `326` with `done`, and seed `4242` with `random`, for both filesystems. For the baseline, publish the guest from the pinned historical baseline (`git worktree add ../main ead71870`, then copy `tests/ReactiveDB.PowerLoss.Guest` into that worktree). The process exits `0` only when every state passes. Each run takes 3 to 10 minutes; the eight runs can execute in parallel on this host. The publish step may report a missing XML documentation file after linking; the native binary is still produced.
+Use seed `326` with `done`, and seed `4242` with `random`, for both filesystems. For the baseline, publish the guest from the pinned historical baseline (`git worktree add ../main ead71870`, then copy `tests/ReactiveDB.PowerLoss.Guest` into that worktree). The process exits `0` only when every state passes. Each run takes 3 to 10 minutes; the eight runs can execute in parallel on this host. Build the guest for the same RID and configuration before publishing to ensure the XML documentation file is available.
 
 ## Limits
 
 - The virtual disk honours flush exactly as the NBD log models it: data written before a completed flush is durable, and later writes may persist in any subset. Drive firmware or controllers that acknowledge flushes without persisting data cannot be detected; on such hardware no software protocol is durable.
 - Crash states are bounded: for each flush window, the empty, full and three seeded random subsets of in-flight writes, not every subset. Writes are applied in whole 512-byte sectors, so torn sectors are not modelled.
 - Only Linux ext4 and XFS on Fedora 45 guest kernels were tested, in a virtual machine on a WSL2/Hyper-V host. Bare-metal hardware, macOS and Windows were not machine-interruption tested.
-- The workload covers commits, the three checkpoint layouts, journal pruning, backup and restore. Parquet export and table snapshots use the same barrier code path and are covered by unit tests and the hosted process-kill drill ([durability.md](durability.md#process-kill-drill)), not by power cuts.
+- The historical workload covers commits, the three checkpoint layouts, journal pruning, backup and restore. Parquet export and table snapshots use the same barrier code path and are covered by unit tests and the hosted process-kill drill ([durability.md](durability.md#process-kill-drill)), not by power cuts.

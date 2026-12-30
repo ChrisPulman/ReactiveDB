@@ -106,11 +106,19 @@ internal sealed partial class SqlTable(SqlLayout layout, Table<object, SqlRecord
 
     /// <inheritdoc/>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    SqlResult ISqlSource.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
+    SqlResult ISqlSource.Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken) =>
+        QueryProjection(statement, cancellationToken);
+
+    /// <summary>Binds a projection directly to the physical scan, retaining indexes and vectorization.</summary>
+    /// <param name="statement">Parsed selection.</param>
+    /// <param name="cancellationToken">Query cancellation.</param>
+    /// <param name="queries">Optional scoped projection bindings.</param>
+    /// <returns>The projected table rows.</returns>
+    internal SqlResult QueryProjection(Match statement, CancellationToken cancellationToken, SqlSubqueries? queries = null)
     {
         var pointLookup = false;
         var source = SqlVectorScan.Read(this, statement, cancellationToken) ?? SqlIndexScan.Read(this, statement, cancellationToken, out pointLookup);
-        var result = SqlExtensions.Bind(source, statement, Layout.Selectors, cancellationToken, scan: (Layout, pointLookup));
+        var result = SqlExtensions.Bind(source, statement, Layout.Selectors, cancellationToken, queries: queries, scan: (Layout, pointLookup));
         return Methods.Length == 0 || !SqlVirtualColumns.Bare(statement) ? result : result with { Origin = result.Origin! with { Table = this } };
     }
 

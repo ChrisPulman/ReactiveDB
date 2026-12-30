@@ -60,10 +60,11 @@ public sealed class TypeFunctionConformanceTests
     {
         var row = await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync();
         await Assert.That(row.Count).IsEqualTo(1).Because(id);
-        foreach (var value in row.Values)
-        {
-            await Assert.That(value).IsEqualTo(expected).Because(id);
-        }
+        using var values = row.Values.GetEnumerator();
+        await Assert.That(values.MoveNext()).IsTrue().Because(id);
+        var actual = values.Current;
+        await Assert.That(actual?.GetType()).IsEqualTo(expected?.GetType()).Because(id);
+        await Assert.That(actual).IsEqualTo(expected).Because(id);
     }
 
     /// <summary>Checks scalar and aggregate VARIANT inventory cases.</summary>
@@ -120,9 +121,11 @@ public sealed class TypeFunctionConformanceTests
     public async Task ExtendedTemporal(string id, string sql, object? expected)
     {
         var row = await new Database().Current.QuerySql(sql, CancellationToken.None).SingleAsync();
-        foreach (var value in row.Values)
+        await Assert.That(row.Count).IsEqualTo(1).Because(id);
+        foreach (var actual in row.Values)
         {
-            await Assert.That(value).IsEqualTo(expected).Because(id);
+            await Assert.That(actual?.GetType()).IsEqualTo(expected?.GetType()).Because(id);
+            await Assert.That(actual).IsEqualTo(expected).Because(id);
         }
     }
 
@@ -151,10 +154,12 @@ public sealed class TypeFunctionConformanceTests
             async (transaction, token) =>
             {
                 var row = await transaction.QuerySql(sql, token).SingleAsync(token);
-                foreach (var value in row.Values)
-                {
-                    await Assert.That(value).IsEqualTo(expected).Because(id);
-                }
+                await Assert.That(row.Count).IsEqualTo(1).Because(id);
+                using var values = row.Values.GetEnumerator();
+                await Assert.That(values.MoveNext()).IsTrue().Because(id);
+                var actual = values.Current;
+                await Assert.That(actual?.GetType()).IsEqualTo(expected?.GetType()).Because(id);
+                await Assert.That(actual).IsEqualTo(expected).Because(id);
             },
             CancellationToken.None);
 

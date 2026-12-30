@@ -32,6 +32,18 @@ internal sealed class Experiment(ExperimentOptions options)
     /// <summary>Guest acknowledgement record prefix.</summary>
     private const string Acknowledgement = "ACK ";
 
+    /// <summary>Before rotation event.</summary>
+    private const string Before = "BEFORE";
+
+    /// <summary>Pending rotation event.</summary>
+    private const string Pending = "PENDING";
+
+    /// <summary>Rotating rotation event.</summary>
+    private const string Rotating = "ROTATING";
+
+    /// <summary>Rotated rotation event.</summary>
+    private const string Rotated = "ROTATED";
+
     /// <summary>Prefix of an acknowledged backup.</summary>
     private const string Backup = "BACKUP ";
 
@@ -55,6 +67,21 @@ internal sealed class Experiment(ExperimentOptions options)
 
     /// <summary>Guest kernel and tool versions reported by the checker.</summary>
     private string _guestVersions = string.Empty;
+
+    /// <summary>Gets the guest recording command suffix.</summary>
+    private string Profile => options.Profile.Length == 0 ? string.Empty : $"-{options.Profile}";
+
+    /// <summary>Gets the record that triggers a non-random cut.</summary>
+    private string CutRecord => options.Profile switch
+    {
+        "before" => Before,
+        "during" => Pending,
+        "after" => Rotated,
+        _ => "DONE",
+    };
+
+    /// <summary>Gets the recovery command suffix.</summary>
+    private string Checker => options.Profile is "" or "paged" ? Profile : "-encrypted";
 
     /// <summary>Runs the experiment and writes requests, acknowledgements, results and a summary.</summary>
     /// <param name="cancellationToken">Cancels the experiment.</param>
@@ -169,6 +196,19 @@ internal sealed class Experiment(ExperimentOptions options)
         return clean && (absent || recovered);
     }
 
+    /// <summary>Only the new envelope can report a pending data-key rewrite.</summary>
+    /// <param name="phase">Last observed rotation marker.</param>
+    /// <param name="key">Sole working key.</param>
+    /// <param name="pending">Reported pending flag.</param>
+    /// <returns>Whether the key and pending flag fit the observed phase.</returns>
+    private static bool ValidKey(string phase, string? key, string? pending) => (key, pending) switch
+    {
+        ("old", "False") => phase is Before or Rotating,
+        ("new", "True") => phase is Rotating or Pending,
+        ("new", "False") => phase is Rotating or Rotated,
+        _ => false,
+    };
+
     /// <summary>Requires every copy present to be valid and every acknowledged backup and restore to be present.</summary>
     /// <param name="report">Guest report.</param>
     /// <param name="events">Guest events.</param>
@@ -202,15 +242,56 @@ internal sealed class Experiment(ExperimentOptions options)
         return true;
     }
 
+    /// <summary>Checks the key obligation at this log position, including the actual final cut.</summary>
+    /// <param name="report">Guest report.</param>
+    /// <param name="events">Host timeline.</param>
+    /// <param name="state">Crash state.</param>
+    /// <returns>Whether the profile-specific checks passed.</returns>
+    private bool JudgeProfile(string report, IReadOnlyList<GuestEvent> events, CrashState state)
+    {
+        if (options.Profile.Length == 0)
+        {
+            return JudgeCopies(report, events, state.Cut);
+        }
+
+        if (options.Profile == "paged")
+        {
+            return true;
+        }
+
+        var fields = Fields(report);
+        if (fields.GetValueOrDefault("plaintext") != "clear")
+        {
+            return false;
+        }
+
+        if (fields.GetValueOrDefault("open") == "absent")
+        {
+            return RequiredVersion(events, state.Cut) < 0;
+        }
+
+        var phase = Before;
+        foreach (var item in events)
+        {
+            if (item.Position <= state.Cut && item.Line is Rotating or Pending or Rotated)
+            {
+                phase = item.Line;
+            }
+        }
+
+        return ValidKey(phase, fields.GetValueOrDefault("key"), fields.GetValueOrDefault("pending"));
+    }
+
     /// <summary>Boots the workload guest on the recording export and cuts its power.</summary>
     /// <param name="port">NBD port.</param>
     /// <param name="log">Request log that also records acknowledgements.</param>
     /// <param name="cancellationToken">Cancels the run.</param>
     /// <returns>A description of the power cut.</returns>
+    /// <exception cref="InvalidDataException">The workload ended before the intended cut.</exception>
     private async Task<string> RecordAsync(int port, WriteLog log, CancellationToken cancellationToken)
     {
         var iso = Path.Combine(options.Work, "run-seed.iso");
-        var config = $"MODE=run\nFS={options.FileSystem}\nCOMMITS={options.Commits}\nEVERY={options.Every}\n";
+        var config = $"MODE=run\nPROFILE={Profile}\nFS={options.FileSystem}\nCOMMITS={options.Commits}\nEVERY={options.Every}\n";
         await GuestSeed.CreateAsync(Path.Combine(options.Work, "run-seed"), iso, options.Guest, config, cancellationToken).ConfigureAwait(false);
         var root = await CreateRootAsync("run-root.qcow2", cancellationToken).ConfigureAwait(false);
         var cutAfter = options.RandomCut ? new SeededSequence(options.Seed).Next(1, options.Commits + 1) : int.MaxValue;
@@ -220,11 +301,23 @@ internal sealed class Experiment(ExperimentOptions options)
         // The cut runs on the receive path, so SIGKILL lands while the guest is still committing.
         void Observe(string line)
         {
-            log.Record(line);
-            if (line.StartsWith(Acknowledgement, StringComparison.Ordinal) && Interlocked.Increment(ref acknowledged) > cutAfter)
+            var active = running ?? throw new InvalidOperationException("No recording VM.");
+            if (line == Pending || (line.StartsWith(Acknowledgement, StringComparison.Ordinal) && Interlocked.Increment(ref acknowledged) > cutAfter))
             {
-                running?.PowerCut();
+                if (options.DuringWrite)
+                {
+                    log.Record(line, active.PowerCut);
+                }
+                else
+                {
+                    log.Record(line);
+                    active.PowerCut();
+                }
+
+                return;
             }
+
+            log.Record(line);
         }
 
         await using var ack = new LineChannel(Observe);
@@ -246,10 +339,30 @@ internal sealed class Experiment(ExperimentOptions options)
         {
             line = await ack.TryReadAsync(timeout.Token).ConfigureAwait(false);
         }
-        while (line is not null && line != "DONE" && !line.StartsWith("FAIL", StringComparison.Ordinal));
+        while (line is not null && line != CutRecord && !line.StartsWith("FAIL", StringComparison.Ordinal));
 
         machine.PowerCut();
+        ValidateRecording(log, acknowledged, cutAfter, line);
         return $"power cut after {Volatile.Read(ref acknowledged)} acknowledgements (cut point {cutAfter}, last line '{line}')";
+    }
+
+    /// <summary>Rejects a recording that missed its requested boundary.</summary>
+    /// <param name="log">Recording timeline.</param>
+    /// <param name="acknowledged">Commit count.</param>
+    /// <param name="cutAfter">Seeded threshold.</param>
+    /// <param name="line">Last received line.</param>
+    /// <exception cref="InvalidDataException">The intended cut was not observed.</exception>
+    private void ValidateRecording(WriteLog log, int acknowledged, int cutAfter, string? line)
+    {
+        if (acknowledged <= (options.RandomCut ? cutAfter : options.Commits) || (!options.RandomCut && line != CutRecord))
+        {
+            throw new InvalidDataException($"Incomplete recording after {acknowledged} acknowledgements: {line}");
+        }
+
+        if (options.DuringWrite && Count(log.Events, "WRITE-CUT") != 1)
+        {
+            throw new InvalidDataException("No in-flight write at the cut.");
+        }
     }
 
     /// <summary>Boots the checker guest and checks each crash state through NBD hotplug.</summary>
@@ -269,7 +382,7 @@ internal sealed class Experiment(ExperimentOptions options)
         CancellationToken cancellationToken)
     {
         var iso = Path.Combine(options.Work, "check-seed.iso");
-        await GuestSeed.CreateAsync(Path.Combine(options.Work, "check-seed"), iso, options.Guest, "MODE=check\n", cancellationToken).ConfigureAwait(false);
+        await GuestSeed.CreateAsync(Path.Combine(options.Work, "check-seed"), iso, options.Guest, $"MODE=check\nPROFILE={Checker}\n", cancellationToken).ConfigureAwait(false);
         var root = await CreateRootAsync("check-root.qcow2", cancellationToken).ConfigureAwait(false);
         await using var monitor = new LineChannel();
         await using var control = new LineChannel();
@@ -311,7 +424,7 @@ internal sealed class Experiment(ExperimentOptions options)
             var report = await CheckStateAsync(qmp, control, nbd.Port, state.Name, cancellationToken).ConfigureAwait(false);
             nbd.Remove(state.Name);
             var required = RequiredVersion(events, state.Cut);
-            results.Add(new(state, required, Judge(report, required) && JudgeCopies(report, events, state.Cut), report));
+            results.Add(new(state, required, Judge(report, required) && JudgeProfile(report, events, state), report));
         }
 
         return results;

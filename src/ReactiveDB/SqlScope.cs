@@ -15,13 +15,15 @@ namespace ReactiveDB;
 /// <param name="clock">Optional shared temporal values.</param>
 /// <param name="cancellationToken">Query cancellation.</param>
 /// <param name="bindings">Immutable activated extension services.</param>
+/// <param name="projection">Outer projection mode and optional direct physical table binder.</param>
 internal sealed class SqlScope(
     string sql,
     Func<Match, SqlResult> bind,
     SqlSequenceBindings? sequences,
     SqlClock? clock,
     CancellationToken cancellationToken,
-    SqlStatementBindings? bindings = null) : IAsyncEnumerable<Row>
+    SqlStatementBindings? bindings = null,
+    (bool Positional, Func<Match, SqlSubqueries, SqlResult?>? ProjectTable) projection = default) : IAsyncEnumerable<Row>
 {
     /// <summary>Optional column aliases in a local heading.</summary>
     private const string Labels = "names";
@@ -60,6 +62,7 @@ internal sealed class SqlScope(
     /// <param name="started">Transaction start when available.</param>
     /// <param name="bindings">Captured extension services.</param>
     /// <param name="token">Query cancellation.</param>
+    /// <param name="projection">Outer projection mode and optional direct physical table binder.</param>
     /// <returns>Reusable result stream.</returns>
     internal static SqlResult ExecuteNormalized(
         string sql,
@@ -67,19 +70,20 @@ internal sealed class SqlScope(
         SqlSequenceBindings? sequences,
         SqlTransactionContext? started,
         SqlStatementBindings? bindings,
-        CancellationToken token)
+        CancellationToken token,
+        (bool Positional, Func<Match, SqlSubqueries, SqlResult?>? ProjectTable) projection = default)
     {
         ArgumentNullException.ThrowIfNull(sql);
         var time = SqlClock.Bind(sql, started);
         sql = SqlQueryTable.Rewrite(sql);
         sql = SqlLateralSources.Expand(SqlUnnestSyntax.Tables(SqlRegexRows.Rewrite(SqlRepeatRow.Rewrite(sql))));
         bindings = bindings?.For(sql);
-        if (bindings is null && time is null && sequences is null && !SqlNesting.Nested.IsMatch(sql))
+        if (!projection.Positional && bindings is null && time is null && sequences is null && !SqlNesting.Nested.IsMatch(sql))
         {
             return SqlCompound.Execute(sql, binder, token);
         }
 
-        var scope = new SqlScope(sql, binder, sequences, time, token, bindings);
+        var scope = new SqlScope(sql, binder, sequences, time, token, bindings, projection);
         var first = scope.CreateStream();
         scope._first = first.Rows;
         return first.Rows is SqlDeferred ? new SqlDeferred(scope.DiscoverAsync, token).Result : first with { Rows = scope };
@@ -113,7 +117,8 @@ internal sealed class SqlScope(
     {
         var locals = new Dictionary<string, SqlResult>(StringComparer.OrdinalIgnoreCase);
         _locals = locals;
-        return Definitions(sql.TrimStart()["WITH".Length..], locals, 0);
+        var definitions = sql.TrimStart()["WITH".Length..];
+        return Definitions(definitions, locals, 0, positional: EndsInInsert(definitions));
     }
 
     /// <summary>Reuses a named source when a write needs all its columns unchanged.</summary>
@@ -125,13 +130,39 @@ internal sealed class SqlScope(
     /// <summary>Builds a source with a private copy of the names and shared materialization buffers.</summary>
     /// <param name="text">Input query.</param>
     /// <param name="parameters">Optional enclosing row parameters.</param>
+    /// <param name="positional">Whether this projection is consumed by position.</param>
     /// <returns>Bound query.</returns>
-    internal SqlResult Input(string text, SqlCorrelation? parameters = null)
+    internal SqlResult Input(string text, SqlCorrelation? parameters = null, bool positional = false)
     {
         var tables = _locals is null
             ? new Dictionary<string, SqlResult>(StringComparer.OrdinalIgnoreCase)
             : new Dictionary<string, SqlResult>(_locals, StringComparer.OrdinalIgnoreCase);
-        return Build(text, tables, 0, parameters);
+        return Build(text, tables, 0, parameters, positional);
+    }
+
+    /// <summary>Checks the terminal statement before binding CTEs with positional headings.</summary>
+    /// <param name="text">Definitions following WITH.</param>
+    /// <returns>Whether this WITH supplies an insertion.</returns>
+    private static bool EndsInInsert(string text)
+    {
+        text = text[SqlNesting.Recursive.Match(text).Length..];
+        while (true)
+        {
+            var header = SqlNesting.Header.Match(text);
+            if (!header.Success)
+            {
+                return false;
+            }
+
+            var close = SqlNesting.Close(text, header.Length);
+            text = text[(close + 1)..].TrimStart();
+            if (!text.StartsWith(','))
+            {
+                return text.StartsWith("INSERT", StringComparison.OrdinalIgnoreCase);
+            }
+
+            text = text[1..];
+        }
     }
 
     /// <summary>Checks a generated name against both visible sources and statement text.</summary>
@@ -161,14 +192,14 @@ internal sealed class SqlScope(
     /// <summary>Binds an independent reader against the captured physical inputs.</summary>
     /// <returns>Fresh execution.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private SqlResult Rebind() => new SqlScope(sql, bind, sequences, clock, cancellationToken, bindings) { _inputs = _inputs }.CreateStream();
+    private SqlResult Rebind() => new SqlScope(sql, bind, sequences, clock, cancellationToken, bindings, projection) { _inputs = _inputs }.CreateStream();
 
     /// <summary>Creates independent materialization buffers for one consumer.</summary>
     /// <returns>Bound query stream.</returns>
     private SqlResult CreateStream()
     {
         var tables = new Dictionary<string, SqlResult>(StringComparer.OrdinalIgnoreCase);
-        var result = Build(sql, tables, 0);
+        var result = Build(sql, tables, 0, positional: projection.Positional);
         if (_replays is null)
         {
             return result;
@@ -240,9 +271,10 @@ internal sealed class SqlScope(
     /// <param name="tables">Inherited names.</param>
     /// <param name="depth">Nested source depth.</param>
     /// <param name="parameters">Optional bindings from the enclosing query.</param>
+    /// <param name="positional">Whether this projection is consumed by position.</param>
     /// <returns>Resolved query.</returns>
     /// <exception cref="FormatException">Nesting limit exceeded.</exception>
-    private SqlResult Build(string sql, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters = null)
+    private SqlResult Build(string sql, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters = null, bool positional = false)
     {
         const int maximumDepth = 64;
         if (depth >= maximumDepth)
@@ -253,7 +285,7 @@ internal sealed class SqlScope(
         var text = sql.Trim();
         if (text.StartsWith("WITH", StringComparison.OrdinalIgnoreCase))
         {
-            text = Definitions(text["WITH".Length..], tables, depth, parameters);
+            text = Definitions(text["WITH".Length..], tables, depth, parameters, positional);
         }
 
         if (text.StartsWith("SUMMARIZE", StringComparison.OrdinalIgnoreCase))
@@ -265,8 +297,8 @@ internal sealed class SqlScope(
         var pivot = SqlPivotSyntax.Parse(text);
         var reshape = SqlUnpivotSyntax.Parse(text);
         return pivot is null && reshape is null
-            ? BindBody(text, tables, depth, parameters)
-            : Reshape(text, tables, depth, parameters, pivot, reshape);
+            ? BindBody(text, tables, depth, parameters, positional)
+            : Reshape(text, tables, depth, parameters, pivot, reshape, positional);
     }
 
     /// <summary>Resolves the source before binding a reshape and its outer projection.</summary>
@@ -276,8 +308,9 @@ internal sealed class SqlScope(
     /// <param name="parameters">Enclosing bindings.</param>
     /// <param name="pivot">Pivot specification.</param>
     /// <param name="reshape">Unpivot specification.</param>
+    /// <param name="positional">Whether the final projection is consumed by position.</param>
     /// <returns>Reshaped relation.</returns>
-    private SqlResult Reshape(string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters, SqlPivotSyntax? pivot, SqlUnpivotSyntax? reshape)
+    private SqlResult Reshape(string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters, SqlPivotSyntax? pivot, SqlUnpivotSyntax? reshape, bool positional)
     {
         var relation = pivot?.Source ?? reshape!.Source;
         var source = ReshapeSource(relation, new(tables, StringComparer.OrdinalIgnoreCase), depth + 1, parameters);
@@ -303,7 +336,7 @@ internal sealed class SqlScope(
 
             tables.Add(name, result);
             var select = projection.Length == 0 ? "SELECT *" : projection;
-            return Build($"{select} FROM {name} {tail}", tables, depth + 1, parameters);
+            return Build($"{select} FROM {name} {tail}", tables, depth + 1, parameters, positional);
         }
     }
 
@@ -333,11 +366,12 @@ internal sealed class SqlScope(
     /// <param name="tables">Visible sources.</param>
     /// <param name="depth">Nesting depth.</param>
     /// <param name="parameters">Optional bindings from the enclosing query.</param>
+    /// <param name="positional">Whether this projection is consumed by position.</param>
     /// <returns>Executable selection.</returns>
-    private SqlResult BindBody(string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters)
+    private SqlResult BindBody(string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters, bool positional)
     {
         text = SqlLateralSources.Expand(SqlUnnestSyntax.Tables(text));
-        var queries = SqlSubqueries.Create(parameters, sequences, clock, bindings);
+        var queries = SqlSubqueries.Create(parameters, sequences, clock, bindings, positional);
         while (true)
         {
             var (open, start, join, expression) = SqlNesting.NextInput(text);
@@ -443,9 +477,10 @@ internal sealed class SqlScope(
     /// <param name="tables">Visible relations.</param>
     /// <param name="depth">Nesting depth.</param>
     /// <param name="parameters">Enclosing row parameters.</param>
+    /// <param name="positional">Whether explicit headings consume projections by position for an insertion.</param>
     /// <returns>Body of the main query.</returns>
     /// <exception cref="FormatException">Malformed or duplicate definition.</exception>
-    private string Definitions(string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters = null)
+    private string Definitions(string text, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters = null, bool positional = false)
     {
         var modifier = SqlNesting.Recursive.Match(text);
         text = text[modifier.Length..];
@@ -469,14 +504,14 @@ internal sealed class SqlScope(
             }
             else
             {
-                tables[name] = Definition(header.Groups, definition, modifier.Success, new(tables, StringComparer.OrdinalIgnoreCase), depth + 1, parameters);
+                tables[name] = Definition(header.Groups, definition, modifier.Success, new(tables, StringComparer.OrdinalIgnoreCase), depth + 1, parameters, positional);
             }
 
             if (!text.StartsWith(','))
             {
                 if (deferred is not null)
                 {
-                    BindGroups(deferred, tables, depth + 1, parameters);
+                    BindGroups(deferred, tables, depth + 1, parameters, positional);
                 }
 
                 return text;
@@ -491,14 +526,15 @@ internal sealed class SqlScope(
     /// <param name="tables">Visible bindings.</param>
     /// <param name="depth">Definition depth.</param>
     /// <param name="parameters">Enclosing row parameters.</param>
-    private void BindGroups(List<SqlCte> definitions, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters)
+    /// <param name="positional">Whether explicit headings consume projections by position for an insertion.</param>
+    private void BindGroups(List<SqlCte> definitions, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters, bool positional)
     {
         foreach (var group in SqlCte.Groups(definitions))
         {
             if (group.Count == 1)
             {
                 var item = group[0];
-                tables[item.Name] = Definition(item.Header, item.Body, true, new(tables, StringComparer.OrdinalIgnoreCase), depth, parameters);
+                tables[item.Name] = Definition(item.Header, item.Body, true, new(tables, StringComparer.OrdinalIgnoreCase), depth, parameters, positional);
                 continue;
             }
 
@@ -583,9 +619,10 @@ internal sealed class SqlScope(
     /// <param name="tables">Inherited definitions.</param>
     /// <param name="depth">Nesting depth.</param>
     /// <param name="parameters">Enclosing row parameters.</param>
+    /// <param name="positional">Whether an explicit heading consumes this projection by position for an insertion.</param>
     /// <returns>Stream visible to subsequent definitions.</returns>
     /// <exception cref="FormatException">Keyed input without a recursive step.</exception>
-    private SqlResult Definition(GroupCollection header, string text, bool enabled, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters)
+    private SqlResult Definition(GroupCollection header, string text, bool enabled, Dictionary<string, SqlResult> tables, int depth, SqlCorrelation? parameters, bool positional)
     {
         using var plan = SqlExplain.Enter(SqlExplainScope.Definition);
         var name = header["name"].Value;
@@ -596,7 +633,7 @@ internal sealed class SqlScope(
             throw new FormatException("USING KEY requires a recursive definition.");
         }
 
-        var input = recursive ? Recursive(text, header, tables, depth, parameters) : Rename(Build(text, tables, depth, parameters), header[Labels].Value);
+        var input = recursive ? Recursive(text, header, tables, depth, parameters) : HeadedInput();
         var bounded = recursive && SqlRecursiveKey.Packs(input, keyed ? header["keys"].Value : null);
         if (recursive && SqlCteSafety.RequiresMaterialization(text, bindings))
         {
@@ -605,6 +642,12 @@ internal sealed class SqlScope(
         }
 
         return StreamDefinition(header["mode"], text, recursive, keyed) ? input : MaterializeRecursive(input, bounded, parameters);
+
+        SqlResult HeadedInput()
+        {
+            var labels = header[Labels].Value;
+            return Rename(Build(text, tables, depth, parameters, positional && labels.Length != 0), labels);
+        }
     }
 
     /// <summary>Materializes a definition using the selected storage path.</summary>
@@ -690,7 +733,8 @@ internal sealed class SqlScope(
             throw new FormatException("Column names must be unique and match the projection width.");
         }
 
-        return input with { Names = names, Rows = SqlSet.Remap(input.Rows, names, input.Names, cancellationToken) };
+        var origin = input.Origin is { RenamedDuplicates: true } metadata ? metadata with { RenamedDuplicates = false } : input.Origin;
+        return input with { Names = names, Rows = SqlSet.Remap(input.Rows, names, input.Names, cancellationToken), Origin = origin };
     }
 
     /// <summary>Resolves a leaf projection or a join over physical and local relations.</summary>
@@ -714,20 +758,7 @@ internal sealed class SqlScope(
         }
         else
         {
-            if (queries is null)
-            {
-                return Physical(statement);
-            }
-
-            var mark = SqlExplain.Mark();
-            relation = Resolve(name);
-            if (relation.Rows is SqlDeferred pending)
-            {
-                // The columns of such a view exist only after its source was read.
-                return pending.Then(found => SqlVirtualColumns.Select(found, statement, queries, cancellationToken));
-            }
-
-            relation = SqlSpatialScan.Narrow(relation, statement, bindings, mark, cancellationToken);
+            return queries is null ? Physical(statement) : SelectPhysical(statement, name, queries);
         }
 
         return SqlVirtualColumns.Select(relation, statement, queries, cancellationToken);
@@ -742,6 +773,30 @@ internal sealed class SqlScope(
             SqlExplain.Read(table);
             return local;
         }
+    }
+
+    /// <summary>Projects directly on stored rows when the positional bind has no dependent inputs.</summary>
+    /// <param name="statement">Parsed selection.</param>
+    /// <param name="name">Physical relation name.</param>
+    /// <param name="queries">Bound query scope.</param>
+    /// <returns>Projected physical input.</returns>
+    private SqlResult SelectPhysical(Match statement, string name, SqlSubqueries queries)
+    {
+        if (queries.Positional && !queries.HasOperands && projection.ProjectTable!(statement, queries) is { } direct)
+        {
+            return direct;
+        }
+
+        var mark = SqlExplain.Mark();
+        var relation = Physical(SqlGrammar.Parse($"SELECT * FROM {name}"));
+        if (relation.Rows is SqlDeferred pending)
+        {
+            // The columns of such a view exist only after its source was read.
+            return pending.Then(found => SqlVirtualColumns.Select(found, statement, queries, cancellationToken));
+        }
+
+        relation = SqlSpatialScan.Narrow(relation, statement, bindings, mark, cancellationToken);
+        return SqlVirtualColumns.Select(relation, statement, queries, cancellationToken);
     }
 
     /// <summary>Captures a physical leaf once during initial binding.</summary>

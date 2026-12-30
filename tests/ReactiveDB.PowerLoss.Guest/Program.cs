@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using ReactiveDB;
+using ReactiveDB.PowerLoss.Guest;
 
 // Guest workload for the R07 machine-interruption experiment. It runs inside a disposable virtual machine only.
 //   run <database> <commits> <checkpoint-every> <ack-device>: commits rows, checkpoints, backs up and restores, and reports each acknowledgement to the host.
@@ -20,6 +21,30 @@ const string BackupPrefix = "backup-";
 
 const string RestorePrefix = "restored-";
 
+if (args.Length == RunArguments && args[0] is "run-encrypted" or "run-before" or "run-during" or "run-after")
+{
+    await EncryptedWorkload.RunAsync(args[1], Parse(args[2]), Parse(args[3]), args[4], args[0], SendAsync, Payload).ConfigureAwait(false);
+    return 0;
+}
+
+if (args.Length == CheckArguments && args[0] == "check-encrypted")
+{
+    await Console.Out.WriteLineAsync(await EncryptedWorkload.CheckAsync(args[1], VerifyRowsAsync).ConfigureAwait(false)).ConfigureAwait(false);
+    return 0;
+}
+
+if (args.Length == RunArguments && args[0] == "run-paged")
+{
+    await PagedWorkload.RunAsync(args[1], Parse(args[2]), args[4], SendAsync).ConfigureAwait(false);
+    return 0;
+}
+
+if (args.Length == CheckArguments && args[0] == "check-paged")
+{
+    await Console.Out.WriteLineAsync(await PagedWorkload.CheckAsync(args[1]).ConfigureAwait(false)).ConfigureAwait(false);
+    return 0;
+}
+
 if (args.Length == RunArguments && args[0] == "run")
 {
     await RunAsync(args[1], Parse(args[2]), Parse(args[3]), args[4]).ConfigureAwait(false);
@@ -32,7 +57,7 @@ if (args.Length == CheckArguments && args[0] == "check")
     return 0;
 }
 
-await Console.Error.WriteLineAsync("Usage: run <database> <commits> <checkpoint-every> <ack-device> | check <database>").ConfigureAwait(false);
+await Console.Error.WriteLineAsync("Usage: run[-profile] <database> <commits> <checkpoint-every> <ack-device> | check[-profile] <database>").ConfigureAwait(false);
 
 return UsageError;
 
@@ -165,14 +190,14 @@ static async Task<string> IntegrityAsync(string path)
 }
 
 // Requires rows 1..n with exact contents at version n + 1.
-static async Task<(long Rows, string Prefix)> VerifyRowsAsync(DatabaseSnapshot snapshot)
+static async Task<(long Rows, string Prefix)> VerifyRowsAsync(DatabaseSnapshot snapshot, string marker = "")
 {
     long expected = 0;
     await foreach (var row in snapshot.QuerySql("SELECT id, payload FROM items ORDER BY id", CancellationToken.None).ConfigureAwait(false))
     {
         expected++;
         var id = Convert.ToInt64(row["id"], CultureInfo.InvariantCulture);
-        if (id != expected || !string.Equals(row["payload"] as string, Payload(id), StringComparison.Ordinal))
+        if (id != expected || !string.Equals(row["payload"] as string, marker + Payload(id), StringComparison.Ordinal))
         {
             return (expected, $"bad-row-{id}");
         }

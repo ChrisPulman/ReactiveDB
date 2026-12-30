@@ -1,6 +1,6 @@
 #!/bin/bash
 # R07 guest agent. Runs as root inside a disposable Fedora Cloud virtual machine started by ReactiveDB.PowerLoss.
-# The seed medium holds this script, config (MODE, FS, COMMITS, EVERY) and the Native AOT guest workload.
+# The seed medium holds this script, config (MODE, PROFILE, FS, COMMITS, EVERY) and the Native AOT guest workload.
 set -u
 seed=/run/r07-seed
 . "$seed/config"
@@ -14,7 +14,7 @@ if [ "$MODE" = run ]; then
   mount "$device" /mnt/r07 || { echo "FAIL mount" > "$ack"; exit 1; }
   mkdir -p /mnt/r07/db && sync
   echo "READY $(uname -r) $FS" > "$ack"
-  exec /usr/local/bin/r07-guest run /mnt/r07/db/app.rdb "$COMMITS" "$EVERY" "$ack"
+  exec /usr/local/bin/r07-guest "run$PROFILE" /mnt/r07/db/app.rdb "$COMMITS" "$EVERY" "$ack"
 fi
 
 exec 3<>/dev/virtio-ports/ctl
@@ -36,7 +36,7 @@ while read -r command serial fs <&3; do
   mounted=$?
   result="RESULT open=unmounted"
   if [ "$mounted" -eq 0 ]; then
-    result=$(timeout 120 /usr/local/bin/r07-guest check /mnt/r07/db/app.rdb 2>&1 | tail -n 1 | tr -d '\r')
+    result=$(timeout 120 /usr/local/bin/r07-guest "check$PROFILE" /mnt/r07/db/app.rdb 2>&1 | tail -n 1 | tr -d '\r')
     umount /mnt/r07
   fi
   if [ "$fs" = xfs ]; then

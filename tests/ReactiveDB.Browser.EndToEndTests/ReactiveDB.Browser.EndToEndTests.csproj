@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The browsers are not part of the package. docs/ExtendedPlatforms.md has the command that installs them. -->
+  <PropertyGroup><TargetFrameworks>net10.0</TargetFrameworks><OutputType>Exe</OutputType><IsPackable>false</IsPackable></PropertyGroup>
+  <ItemGroup><FrameworkReference Include="Microsoft.AspNetCore.App" /></ItemGroup>
+  <ItemGroup><ProjectReference Include="../../src/ReactiveDB/ReactiveDB.csproj" /><PackageReference Include="TUnit" /><PackageReference Include="Microsoft.Playwright" /></ItemGroup>
+</Project>

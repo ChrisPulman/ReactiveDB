@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using ReactiveDB;
 
@@ -16,120 +17,130 @@ public sealed class PlatformEngineTests
     /// <summary>Rejects 32-bit or emulated processes and verifies the requested native host.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task Host_MatchesNative64BitTarget()
-    {
-        await Assert.That(Environment.Is64BitOperatingSystem).IsTrue();
-        await Assert.That(Environment.Is64BitProcess).IsTrue();
-        await Assert.That(RuntimeInformation.ProcessArchitecture).IsEqualTo(RuntimeInformation.OSArchitecture);
-        await Assert.That(RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.Arm64).IsTrue();
-        await Assert.That(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()).IsTrue();
-        var expected = Environment.GetEnvironmentVariable("REACTIVEDB_EXPECT_ARCH");
-        if (expected is not null)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task Host_MatchesNative64BitTarget() => Qualification.RunAsync(static async deadline =>
         {
-            await Assert.That(RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()).IsEqualTo(expected);
-        }
+            deadline.Step("checking native architecture");
+            await Assert.That(Environment.Is64BitOperatingSystem).IsTrue();
+            await Assert.That(Environment.Is64BitProcess).IsTrue();
+            await Assert.That(RuntimeInformation.ProcessArchitecture).IsEqualTo(RuntimeInformation.OSArchitecture);
+            await Assert.That(RuntimeInformation.ProcessArchitecture is Architecture.X64 or Architecture.Arm64).IsTrue();
+            await Assert.That(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsLinux()).IsTrue();
+            var expected = Environment.GetEnvironmentVariable("REACTIVEDB_EXPECT_ARCH");
+            if (expected is not null)
+            {
+                await Assert.That(RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()).IsEqualTo(expected);
+            }
 
-        var expectedOs = Environment.GetEnvironmentVariable("REACTIVEDB_EXPECT_OS");
-        if (expectedOs is null)
-        {
-            return;
-        }
+            var expectedOs = Environment.GetEnvironmentVariable("REACTIVEDB_EXPECT_OS");
+            if (expectedOs is null)
+            {
+                return;
+            }
 
-        var actual = "linux";
-        if (OperatingSystem.IsWindows())
-        {
-            actual = "windows";
-        }
-        else if (OperatingSystem.IsMacOS())
-        {
-            actual = "macos";
-        }
+            var actual = "linux";
+            if (OperatingSystem.IsWindows())
+            {
+                actual = "windows";
+            }
+            else if (OperatingSystem.IsMacOS())
+            {
+                actual = "macos";
+            }
 
-        await Assert.That(actual).IsEqualTo(expectedOs);
-    }
+            await Assert.That(actual).IsEqualTo(expectedOs);
+        });
 
     /// <summary>Checks the registered hardware profile against independently observed host metadata.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task Host_MatchesHardwareProfile()
-    {
-        var profile = Environment.GetEnvironmentVariable("REACTIVEDB_EXPECT_PROFILE");
-        if (profile is null)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task Host_MatchesHardwareProfile() => Qualification.RunAsync(static async deadline =>
         {
-            return;
-        }
+            deadline.Step("checking hardware profile");
+            var profile = Environment.GetEnvironmentVariable("REACTIVEDB_EXPECT_PROFILE");
+            if (profile is null)
+            {
+                return;
+            }
 
-        if (profile is "windows10" or "windows11" or "windowsserver")
-        {
-            await VerifyWindowsAsync(profile);
-            return;
-        }
+            if (profile is "windows10" or "windows11" or "windowsserver")
+            {
+                deadline.Step("checking Windows installation type");
+                await VerifyWindowsAsync(profile);
+                return;
+            }
 
-        await Assert.That(OperatingSystem.IsLinux()).IsTrue();
-        var release = await File.ReadAllTextAsync("/etc/os-release");
-        var id = ReadDistributionId(release);
-        if (profile is "rhel" or "fedora")
-        {
-            await Assert.That(id).IsEqualTo(profile);
-        }
+            await Assert.That(OperatingSystem.IsLinux()).IsTrue();
+            deadline.Step("reading OS release");
+            var release = await File.ReadAllTextAsync("/etc/os-release", deadline.Token);
+            var id = ReadDistributionId(release);
+            if (profile is "rhel" or "fedora")
+            {
+                await Assert.That(id).IsEqualTo(profile);
+            }
 
-        if (profile == "raspberrypi")
-        {
-            await Assert.That(RuntimeInformation.ProcessArchitecture).IsEqualTo(Architecture.Arm64);
-            await Assert.That(id is "raspbian" or "debian").IsTrue();
-            var model = await File.ReadAllTextAsync("/proc/device-tree/model");
-            await Assert.That(model.StartsWith("Raspberry Pi", StringComparison.Ordinal)).IsTrue();
-        }
+            if (profile == "raspberrypi")
+            {
+                await Assert.That(RuntimeInformation.ProcessArchitecture).IsEqualTo(Architecture.Arm64);
+                await Assert.That(id is "raspbian" or "debian").IsTrue();
+                deadline.Step("reading hardware model");
+                var model = await File.ReadAllTextAsync("/proc/device-tree/model", deadline.Token);
+                await Assert.That(model.StartsWith("Raspberry Pi", StringComparison.Ordinal)).IsTrue();
+            }
 
-        await Assert.That(LinuxProfiles).Contains(profile);
-    }
+            await Assert.That(LinuxProfiles).Contains(profile);
+        });
 
     /// <summary>Publishes a reactive durable commit, recovers its journal, checkpoints, and reopens again.</summary>
     /// <returns>A task representing the asynchronous test.</returns>
     [Test]
-    public async Task DatabaseFile_CommitAndCheckpoint_RecoverReactiveRows()
-    {
-        const int second = 2;
-        var directory = Directory.CreateTempSubdirectory("reactivedb-platform-");
-        try
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Task DatabaseFile_CommitAndCheckpoint_RecoverReactiveRows() => Qualification.RunInDirectoryAsync("reactivedb-platform-", static async (deadline, directory) =>
         {
-            var path = Path.Combine(directory.FullName, "platform.dbrx");
+            const int second = 2;
+            var path = Path.Combine(directory, "platform.dbrx");
             var table = new TableDefinition<int, int>("readings", static value => value);
             var schema = new DatabaseSchema().Register(table, PlatformJsonContext.Default.Int32Array);
-            const int deadlineSeconds = 60;
-            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(deadlineSeconds));
+            deadline.Step("opening database");
             await using (var database = await DatabaseFile.OpenAsync(path, schema, deadline.Token))
             {
                 await using var watch = database.WatchAsync(deadline.Token).GetAsyncEnumerator();
+                deadline.Step("reading initial snapshot");
                 await Assert.That(await watch.MoveNextAsync()).IsTrue();
                 var version = watch.Current.Version;
+                deadline.Step("committing transaction");
                 _ = await database.WriteAsync(
                     async (transaction, token) =>
                     {
+                        deadline.Step("inserting rows");
                         _ = await transaction.Create(table).InsertAsync([1, second], token);
+                        deadline.Step("publishing transaction");
                     },
                     deadline.Token);
+                deadline.Step("reading committed snapshot");
                 await Assert.That(await watch.MoveNextAsync()).IsTrue();
                 await Assert.That(watch.Current.Version).IsEqualTo(version + 1);
                 await Assert.That(watch.Current.Open(table).Current.Rows.Count).IsEqualTo(second);
+                deadline.Step("disposing watch and database");
             }
 
+            deadline.Step("recovering journal");
             await using (var recovered = await DatabaseFile.OpenAsync(path, schema, deadline.Token))
             {
                 await Assert.That(recovered.Current.Open(table).Current.Rows[1]).IsEqualTo(1);
                 await Assert.That(recovered.Current.Open(table).Current.Rows[second]).IsEqualTo(second);
+                deadline.Step("checkpointing recovered journal");
                 await recovered.CheckpointFormat3Async(deadline.Token);
+                deadline.Step("disposing recovered database");
             }
 
+            deadline.Step("reopening checkpoint");
             await using var checkpoint = await DatabaseFile.OpenAsync(path, schema, deadline.Token);
             await Assert.That(checkpoint.Current.Open(table).Current.Rows.Count).IsEqualTo(second);
             await Assert.That(checkpoint.Current.Open(table).Current.Rows[second]).IsEqualTo(second);
-        }
-        finally
-        {
-            directory.Delete(recursive: true);
-        }
-    }
+            deadline.Step("disposing reopened database");
+        });
 
     /// <summary>Reads the exact distribution identifier without interpreting shell syntax.</summary>
     /// <param name="release">The operating system release file.</param>

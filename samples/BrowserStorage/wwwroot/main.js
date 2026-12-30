@@ -1,7 +1,18 @@
 import { dotnet } from './_framework/dotnet.js';
-try {
- const { runMain, getConfig } = await dotnet.withDiagnosticTracing(false).create();
- const exitCode = await runMain(getConfig().mainAssemblyName, []);
- if (exitCode !== 0) throw new Error(`Storage smoke exited with code ${exitCode}`);
- document.getElementById('status').textContent = 'BROWSER_STORAGE_PASS: IndexedDB reopen and .dbrx round trip completed.';
-} catch (error) { document.getElementById('status').textContent = String(error) + '\n' + error.stack; throw error; }
+const status = document.getElementById('status');
+async function show(action) {
+    try { status.textContent = await action(); } catch (error) { status.textContent = String(error); throw error; }
+}
+await show(async () => {
+    const { runMain, getAssemblyExports, getConfig } = await dotnet.withDiagnosticTracing(false).create();
+    const assembly = getConfig().mainAssemblyName;
+    const exitCode = await runMain(assembly, []);
+    if (exitCode !== 0) throw new Error(`Storage check exited with code ${exitCode}`);
+    const { StorageSample, LinkSample } = (await getAssemblyExports(assembly)).ReactiveDB.Browser;
+    globalThis.reactivedb = { StorageSample, LinkSample };
+    for (const button of document.querySelectorAll('button')) {
+        const input = document.getElementById(button.dataset.input);
+        button.onclick = () => show(() => StorageSample[button.dataset.method](...(input ? [input.type === 'number' ? input.valueAsNumber : input.value] : [])));
+    }
+    return await StorageSample.StartAsync();
+});

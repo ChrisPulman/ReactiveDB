@@ -157,7 +157,7 @@ public sealed class SqlQueryResourcesTests
     {
         var source = new FailingSource();
         using var scope = new SqlStatementLimits.Scope(new SqlStatementLimits { QueryMemoryBytes = Budget });
-        var rows = scope.Capture(source);
+        var rows = scope.Capture(source, CancellationToken.None);
 
         await Assert.That(() => rows.GetAsyncEnumerator()).Throws<IOException>();
 

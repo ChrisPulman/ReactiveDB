@@ -38,6 +38,7 @@ internal sealed class PooledCatalog(PooledSession session) : ISqlReturningExecut
                 State.MarkProtected();
             }
 
+            State.MemoryBudget = shared.RandomState.MemoryBudget;
             return new(shared.Version, (shared.HasTemporary ? Permanent(shared.Tables) : shared.Tables).SetItems(_temporary), shared.CommitId, State)
             {
                 Changed = shared.Changed,

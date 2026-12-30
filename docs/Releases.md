@@ -15,7 +15,7 @@ Choose **bump** and **channel**. The workflow increments the highest stable `vX.
 Set **sourceRef** to the full 40-character SHA of the reviewed source commit. The workflow ref (`main` below) selects the workflow and its release tools. This example rehearses a patch release candidate. Replace the example SHA with the full SHA you reviewed.
 
 ```sh
-echo '{"verifyOnly":true,"bump":"patch","channel":"rc","sourceRef":"b746f7484bd3576e24c72c5ce091a96ee3f2427d"}' |
+echo '{"verifyOnly":"true","bump":"patch","channel":"rc","sourceRef":"b746f7484bd3576e24c72c5ce091a96ee3f2427d"}' |
   gh workflow run BuildDeploy.yml --repo ChrisPulman/ReactiveDB --ref main --json
 ```
 

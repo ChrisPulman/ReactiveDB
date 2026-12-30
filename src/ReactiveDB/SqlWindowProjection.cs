@@ -75,7 +75,8 @@ internal sealed partial class SqlWindowProjection<T>
                 continue;
             }
 
-            var reader = new SqlExpression<T>(input, columns) { Outer = outer, OutputAlias = alias.Success ? name : null }.Bind();
+            var output = SqlSubqueries.WrittenAlias(queries, alias.Success ? name : null);
+            var reader = new SqlExpression<T>(input, columns) { Outer = outer, OutputAlias = output }.Bind();
             _readers[index] = reader;
             declarations[index] = SqlStaticType.Of(reader);
         }

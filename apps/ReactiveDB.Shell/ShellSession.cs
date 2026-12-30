@@ -176,7 +176,7 @@ internal sealed partial class ShellSession(TextWriter output, TextWriter diagnos
     /// <exception cref="FileNotFoundException">A read-only database does not exist.</exception>
     internal async Task OpenAsync(string path, bool readOnly, CancellationToken token)
     {
-        var memory = new Database();
+        var memory = new Database { FileTransferRoot = options.TransferFolder };
         DatabaseFile? replacement = null;
         if (path != MemoryPath)
         {
@@ -186,6 +186,7 @@ internal sealed partial class ShellSession(TextWriter output, TextWriter diagnos
             }
 
             replacement = await DatabaseFile.OpenAsync(path, new(), token).ConfigureAwait(false);
+            replacement.FileTransferRoot = options.TransferFolder;
         }
 
         var connection = readOnly || replacement is null ? new DatabaseConnection(memory) : new DatabaseConnection(replacement);

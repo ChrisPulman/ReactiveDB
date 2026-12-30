@@ -93,7 +93,11 @@ public sealed class SqlVariantOrderTests
         const byte lowerByte = 2;
         const byte higherByte = 3;
         await Assert.That(SqlVariantOrder.Compare(null, null)).IsEqualTo(0);
-        await Assert.That(SqlVariantOrder.Hash(null)).IsEqualTo(SqlVariantOrder.Hash(null));
+        HashCode nullHash = default;
+        nullHash.Add("VARIANT_NULL", StringComparer.Ordinal);
+        nullHash.Add<object?>(null);
+        await Assert.That(SqlVariantOrder.Domain(null)).IsEqualTo("VARIANT_NULL");
+        await Assert.That(SqlVariantOrder.Hash(null)).IsEqualTo(nullHash.ToHashCode());
         await Assert.That(SqlVariantOrder.Compare(1, 1F)).IsNotEqualTo(0);
         await Assert.That(SqlVariantOrder.Compare(1F, 1D)).IsEqualTo(0);
         await Assert.That(SqlVariantOrder.Hash(1F)).IsEqualTo(SqlVariantOrder.Hash(1D));
@@ -105,6 +109,19 @@ public sealed class SqlVariantOrderTests
         var right = new Blob([1, lowerByte]);
         await Assert.That(SqlVariantOrder.Compare(left, right)).IsEqualTo(0);
         await Assert.That(SqlVariantOrder.Hash(left)).IsEqualTo(SqlVariantOrder.Hash(right));
-        await Assert.That(SqlVariantOrder.Hash(BitString.Parse("101"))).IsEqualTo(SqlVariantOrder.Hash(BitString.Parse("101")));
+    }
+
+    /// <summary>Checks a non-byte-aligned BIT hash against the packed representation.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task PackedBitHash()
+    {
+        const int length = 3;
+        var bits = BitString.Parse("101");
+        HashCode bitHash = default;
+        bitHash.Add("BIT", StringComparer.Ordinal);
+        bitHash.Add(BitString.FromBytes([0b1010_0000], length));
+        await Assert.That(SqlVariantOrder.Domain(bits)).IsEqualTo("BIT");
+        await Assert.That(SqlVariantOrder.Hash(bits)).IsEqualTo(bitHash.ToHashCode());
     }
 }

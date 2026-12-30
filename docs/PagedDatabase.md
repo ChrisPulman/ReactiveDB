@@ -80,14 +80,68 @@ A SQL query over the table function reads only what it needs:
 
 ## Budgets
 
-There is no budget for the whole process. Each limit has its own scope:
+Without a shared budget, each limit has its own scope:
 
 | Setting | Scope |
 | --- | --- |
 | `cacheBytes` | One open `PagedDatabase`, shared by its snapshots, queries and subscriptions. Two open files have two caches. |
 | `query_memory_bytes` and the other [session settings](SessionSettings.md) | One running SQL statement. Each subscription evaluates its query as an own statement with an own budget. |
 
-To limit a process, add the cache budgets of all files and the statement budgets of all queries that can run at the same time. Pages that a reader still uses, pages that are being read, and the .NET runtime come on top.
+### One budget for statements, subscriptions and page caches
+
+A `MemoryBudget` limits them together. Create it once and give it to each database and column file that shares it. Without it, nothing changes.
+
+```csharp
+using ReactiveDB;
+using ReactiveDB.Paged;
+
+namespace Examples;
+
+public static class SharedMemory
+{
+    public static async Task RunAsync(CancellationToken cancellationToken)
+    {
+        // 64 MiB together, 16 MiB for one statement: up to four statements run at the same time.
+        var budget = new MemoryBudget(64 << 20, 16 << 20);
+        await using var file = await PagedDatabase.OpenAsync("shared-readings.dbrx", 2, 32 << 20, budget, cancellationToken);
+        var readings = file.Current.AsTable("app_readings", "id", "units");
+        var engine = new Database([], [new ApplicationTableExtension("sensors", "1.0.0", [readings])]) { MemoryBudget = budget };
+        await engine.ExecuteSqlAsync("LOAD sensors", cancellationToken);
+
+        await foreach (var row in engine.Current.QuerySql("SELECT id, units FROM app_readings() ORDER BY units DESC", cancellationToken))
+        {
+            Console.WriteLine($"{row["id"]} = {row["units"]}");
+        }
+
+        Console.WriteLine($"{budget.UsedBytes} of {budget.TotalBytes} bytes, peak {budget.PeakBytes}, waiting {budget.WaitingStatements}");
+    }
+}
+```
+
+`Database` and `DatabaseFile` have the property `MemoryBudget`. Sessions, pooled connections, subscriptions and attachments that a connection opens itself use the budget of their database. A change applies to statements that start later. A borrowed database keeps its own budget. After `USE` selects it, queries lease from that budget, also when the primary database has none.
+
+| Situation | Behavior |
+| --- | --- |
+| A statement starts | It leases `StatementBytes`, or `query_memory_bytes` when that is lower. It does this at its first step, before it does any work, and returns the lease when it ends, fails, is cancelled or its cursor is closed. |
+| A statement needs more than its lease | It spills to disk, or fails with the same `InvalidOperationException` as with `query_memory_bytes`. It never asks the budget for more. |
+| No lease is free | The page caches first give pages back. Then the statement waits. Requests are served in order, and a small request does not overtake a large one. The cancellation token of the query stops the wait. |
+| A caller reads an open result and starts another statement | Both share the lease of the open result, so the caller does not wait for itself. |
+| A page is read | It enters the cache when memory is free and no statement waits. Otherwise it replaces the oldest page of its cache. If its cache is empty, the reader receives the page and the cache does not keep it. |
+| Several caches fill the budget | A cache that loads a page takes one from the largest cache, until both have about the same size. `cacheBytes` remains the upper limit of each cache. |
+
+Every statement needs a lease, also a small one. `TotalBytes` divided by `StatementBytes` is therefore the number of statements that can run at the same time. A lease must be large enough for the operators of a query, see [Buffer limits](BufferLimits.md). Read results to the end or dispose their cursors, because an open result keeps its lease.
+
+The engine recognizes an open result of the same caller when the caller reads the rows directly. If your own `async` method or iterator hides the cursor, the caller can wait for a lease that its own open results hold. Close the outer result first, or pass a cancellation token with a deadline.
+
+Three more rules follow from this:
+
+- Await the first step of a result before you start the next statement. Until then, both statements request their own lease.
+- Statements that share a lease also share it when their databases have different budgets. The second budget is then not used.
+- Use one connection for one caller at a time. A command that waits for memory keeps its connection busy, so a second caller that reads an open result through the same connection can wait forever.
+
+`RestrictedSqlSession` applies neither the budget nor the session settings.
+
+The budget counts leases and cached pages. Pages that a reader still uses, pages that are being read, stored tables, results that the application keeps and the .NET runtime come on top.
 
 ## Reproduce a constrained-memory run
 
@@ -122,9 +176,9 @@ A local run on 29 December 2026 used rootless Podman on Fedora 45 under WSL 2 wi
 
 ## Recovery
 
-A new store is written and flushed under a temporary name, renamed, and its directory is flushed, as for other database files. If the directory flush fails, the open fails.
+A new store is written and flushed under a temporary name, renamed, and its directory is flushed, as for other database files. If the directory flush fails, the open fails. The name can already be visible at that point. Its survival after power loss is uncertain.
 
-`PagedProcessRecoveryTests` kills a writer process at random moments, opens the file again and checks every row. All acknowledged batches are present, and at most the one complete batch that was being committed follows them.
+`PagedProcessRecoveryTests.RecoverAfterExitDuringAppends` kills a writer process 12 times per run. After each kill it reads the remaining complete acknowledgements from the pipe, reopens the same file and checks every row. The row count must match the last acknowledgement or the end of the one complete batch that was in progress. The operating system stays up throughout this test.
 
 A commit writes and flushes its pages, then its slot, and then the other slot, which records the new version as confirmed. `AppendAsync` returns only after the last flush. This is one more flush than in earlier versions. It lets an open tell an interrupted write from damage:
 
@@ -150,10 +204,32 @@ A file of an earlier version whose first commit was interrupted or cancelled ope
 | `earlier-commits.dbrx` | Two commits of three rows | `cd1a57b99bfe3f4064d45e572132ca8424aa64e10a64215adcd648eac68c6227` |
 | `earlier-cancelled.dbrx` | A first commit of 1,022 rows that was cancelled | `ccac6d6fbb9560404cdf78f8980d73d8a8f83ab657f33272a3256eb3f55dc2e4` |
 
+### Machine interruption
+
+Follow the [power-loss experiment](power-loss-experiment.md#reproduce) with a fresh work directory and append `paged` after the subset count, for example `ext4 24 6 4242 random 3 paged`. Omit `paged` for the ordinary relational workload. The checkpoint interval applies only to that workload.
+
+The column workload acknowledges creation at version zero and then appends 2,048 rows per commit. The host records acknowledgements outside the guest. For each replayed disk state, a second guest mounts the disk, opens the file, scans every key and value and checks that the row count equals the version times 2,048. A missing file after creation was acknowledged, a version below the last acknowledgement, an incomplete batch or a failed filesystem check fails the experiment. A complete commit can reach storage before its acknowledgement reaches the host.
+
+On 29 December 2026, four QEMU power cuts and 1,516 replayed states passed for column files. The host was WSL 2 Fedora 45 (`RPF-Fedora45-Dev`, kernel `6.18.58.1-microsoft-standard-WSL2`) with QEMU 11.1.3 and KVM. The guest was Fedora Cloud 45, kernel `7.2.11-300.fc45.x86_64`, running the .NET 11.0.100 SDK's linux-x64 Native AOT build. The same executable ran the ordinary-file checks. Its SHA-256 was `755c7dbea6980a0ff438118bc4ad89b0c5f84da4278e922554e9589fbbda8991`.
+
+Each completed cell represents one VM cut. Counts are passing replay states out of all states checked. The mid-write cut used seed 4242 after 21 acknowledgements. The completion cut used seed 326 after 25 acknowledgements. Both include the initial creation acknowledgement.
+
+| Workload | Filesystem | Mid-write | After completion |
+| --- | --- | ---: | ---: |
+| Column | ext4 | 441/441 | 525/525 |
+| Column | XFS | 251/251 | 299/299 |
+| Ordinary | ext4 | Guest boot failed | 477/477 |
+| Ordinary | XFS | 215/215 | 261/261 |
+
+The last column-file states reopened at version 20 with 40,960 rows and version 24 with 49,152 rows, respectively. No completed run reported an NBD failure. The ordinary ext4 mid-write guest timed out waiting for its boot partition before the workload started. It produced no cut or recovery evidence.
+
+The experiment assumes the disk honours flushes. It samples unflushed writes using the empty and full sets and three seeded subsets for windows with multiple writes. It does not establish survival of torn sectors, dishonest device caches, physical power loss, or power loss on Windows or macOS.
+
 ## Layout and limits
 
-- The profile uses little-endian 16 KiB pages. Two checksummed `DBRXCOL1` slots store generation, column count, row count, data boundary and last key. See [recovery](#recovery) for the order of writes. Reopen after any publication failure. This experimental profile still needs independent power-loss verification.
+- One writer opens the file exclusively. The clustered primary key is the only index. There are no secondary indexes and no automatic conversions of relational files.
+- The profile uses little-endian 16 KiB pages. Two checksummed `DBRXCOL1` slots store generation, column count, row count, data boundary and last key. See [recovery](#recovery) for the order of writes. Reopen after any publication failure.
 - Each immutable data page contains a header with its position, row count and key bounds, contiguous column vectors and a SHA-256 corruption check. The ordered pages form a clustered primary index. Lookup binary-searches pages then the selected key vector. The file has no separate in-memory key directory. Opening a file does not validate every data page. A page is verified once, when it is read from the file and before any reader sees it. Damage to the file after that is found when the page is read again.
-- Set `cacheBytes` to at least 16,384. The shared least-recently-used cache retains whole data pages up to that budget. A disk read does not block readers of other pages. Readers of the same page share one read, and a cancelled reader does not stop it for the others. The budget excludes live reader references, metadata, staging a page, SQL execution, and caller-owned results. It is not a process memory cap. Inspect `ResidentBytes`, `Hits` and `Misses`.
+- Set `cacheBytes` to at least 16,384. The shared least-recently-used cache retains whole data pages up to that budget. A disk read does not block readers of other pages. Readers of the same page share one read, and a cancelled reader does not stop it for the others. The cache budget excludes live reader references, metadata, staging a page, SQL execution, and caller-owned results. It is not a process memory cap. Inspect `ResidentBytes`, `Hits` and `Misses`.
 - Manifest bounds, schema width and possible row capacity are checked before accepting a generation. Data-page checksums and key ordering are checked before exposing values. A file that is shorter than its newest manifest states fails reopen. Finish readers before disposal; disposal releases cached references and resets resident-byte accounting. Generation, row and page counters reject overflow.
 - The initial profile is append-only with 1–64 non-null Int64 columns on little-endian systems. Each commit starts a new page. Batch small writes to limit unused space. There is no automatic conversion, secondary index, update, delete, replicated transaction or general out-of-core SQL guarantee. Stream qualifying data to a separate file and check it before retiring an older store.

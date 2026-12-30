@@ -44,11 +44,12 @@ public sealed class PagedDatabase : IAsyncDisposable
     /// <param name="manifest">Latest commit.</param>
     /// <param name="cacheBytes">Page cache capacity.</param>
     /// <param name="publish">Commit slot writer and final durability barrier.</param>
-    internal PagedDatabase(FileStream file, PageManifest manifest, long cacheBytes, Action<PageManifest, FileStream> publish)
+    /// <param name="budget">Budget shared with statements and other caches, or null.</param>
+    internal PagedDatabase(FileStream file, PageManifest manifest, long cacheBytes, Action<PageManifest, FileStream> publish, MemoryBudget? budget = null)
     {
         _file = file;
         _publish = publish;
-        _cache = new(file, cacheBytes);
+        _cache = new(file, cacheBytes, budget);
         _current = new(_cache, manifest);
     }
 
@@ -71,18 +72,22 @@ public sealed class PagedDatabase : IAsyncDisposable
     /// <param name="token">Open cancellation.</param>
     /// <returns>The database owning the file lock.</returns>
     /// <exception cref="InvalidDataException">The existing file is empty, shortened or damaged, or has another schema width.</exception>
-    public static async Task<PagedDatabase> OpenAsync(string path, int columns, long cacheBytes, CancellationToken token)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(path);
-        _ = ColumnPage.Capacity(columns);
-        ArgumentOutOfRangeException.ThrowIfLessThan(cacheBytes, PageCache.PageSize);
-        token.ThrowIfCancellationRequested();
-        if (!Path.HasExtension(path))
-        {
-            path += DatabaseFile.FileExtension;
-        }
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static Task<PagedDatabase> OpenAsync(string path, int columns, long cacheBytes, CancellationToken token) =>
+        OpenFileAsync(path, columns, cacheBytes, null, token);
 
-        return await OpenAsync(PagedFile.Open(Path.GetFullPath(path), columns), columns, cacheBytes, token).ConfigureAwait(false);
+    /// <summary>Opens a column file like <see cref="OpenAsync(string, int, long, CancellationToken)"/>, with a page cache that shares a budget.</summary>
+    /// <param name="path">Local file path. Extensionless names receive .dbrx.</param>
+    /// <param name="columns">Number of signed 64-bit fields, from one to 64.</param>
+    /// <param name="cacheBytes">Largest size of this page cache. Minimum one 16 KiB page.</param>
+    /// <param name="budget">Budget shared with statements and other page caches. The cache gives pages back when a statement waits.</param>
+    /// <param name="token">Open cancellation.</param>
+    /// <returns>The database owning the file lock.</returns>
+    /// <exception cref="InvalidDataException">The existing file is empty, shortened or damaged, or has another schema width.</exception>
+    public static Task<PagedDatabase> OpenAsync(string path, int columns, long cacheBytes, MemoryBudget budget, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(budget);
+        return OpenFileAsync(path, columns, cacheBytes, budget, token);
     }
 
     /// <summary>Commits a stream of rows in ascending key order as one generation.</summary>
@@ -203,14 +208,15 @@ public sealed class PagedDatabase : IAsyncDisposable
     /// <param name="columns">Validated schema width.</param>
     /// <param name="cacheBytes">Validated cache budget.</param>
     /// <param name="token">Open cancellation.</param>
+    /// <param name="budget">Budget shared with statements and other caches, or null.</param>
     /// <returns>The database owning the stream.</returns>
-    internal static async Task<PagedDatabase> OpenAsync(FileStream file, int columns, long cacheBytes, CancellationToken token)
+    internal static async Task<PagedDatabase> OpenAsync(FileStream file, int columns, long cacheBytes, CancellationToken token, MemoryBudget? budget = null)
     {
         Exception failure;
         try
         {
             var header = await ManifestRecovery.OpenAsync(file, columns, token).ConfigureAwait(false);
-            return new(file, header, cacheBytes, static (slot, stream) => slot.Publish(stream));
+            return new(file, header, cacheBytes, static (slot, stream) => slot.Publish(stream), budget);
         }
         catch (Exception error)
         {
@@ -219,6 +225,27 @@ public sealed class PagedDatabase : IAsyncDisposable
 
         await file.DisposeAsync().ConfigureAwait(false);
         return await ValueTask.FromException<PagedDatabase>(failure).ConfigureAwait(false);
+    }
+
+    /// <summary>Validates the arguments and opens the file.</summary>
+    /// <param name="path">Local file path. Extensionless names receive .dbrx.</param>
+    /// <param name="columns">Schema width.</param>
+    /// <param name="cacheBytes">Cache budget.</param>
+    /// <param name="budget">Shared budget, or null.</param>
+    /// <param name="token">Open cancellation.</param>
+    /// <returns>The database owning the file lock.</returns>
+    private static async Task<PagedDatabase> OpenFileAsync(string path, int columns, long cacheBytes, MemoryBudget? budget, CancellationToken token)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        _ = ColumnPage.Capacity(columns);
+        ArgumentOutOfRangeException.ThrowIfLessThan(cacheBytes, PageCache.PageSize);
+        token.ThrowIfCancellationRequested();
+        if (!Path.HasExtension(path))
+        {
+            path += DatabaseFile.FileExtension;
+        }
+
+        return await OpenAsync(PagedFile.Open(Path.GetFullPath(path), columns), columns, cacheBytes, token, budget).ConfigureAwait(false);
     }
 
     /// <summary>Stages only whole pages beyond the visible generation, reusing any abandoned tail.</summary>

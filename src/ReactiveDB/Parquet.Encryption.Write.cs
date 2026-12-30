@@ -114,16 +114,15 @@ public static partial class Parquet
         /// <summary>Protects one column module.</summary>
         /// <param name="bytes">Plain module.</param>
         /// <param name="module">Module kind.</param>
-        /// <param name="group">Row group ordinal.</param>
-        /// <param name="column">Column ordinal.</param>
+        /// <param name="location">Row group, column and data page ordinals.</param>
         /// <returns>Length-prefixed ciphertext in the selected module mode.</returns>
         /// <exception cref="InvalidOperationException">The per-file encryption invocation budget is exhausted.</exception>
-        internal byte[] Protect(byte[] bytes, ParquetModule module, int group, int column)
+        internal byte[] Protect(byte[] bytes, ParquetModule module, (int Group, int Column, int Page) location)
         {
             ReserveEncryptionInvocation(ref _invocations);
             return _algorithm == ParquetEncryptionAlgorithm.AesGcmCtrV1 && module is ParquetModule.DataPage or ParquetModule.DictionaryPage
-                ? ParquetCrypto.EncryptCtr(bytes, _keys[column])
-                : ParquetCrypto.Encrypt(bytes, _keys[column], ParquetCrypto.ModuleAad(_fileAad, module, group, column));
+                ? ParquetCrypto.EncryptCtr(bytes, _keys[location.Column])
+                : ParquetCrypto.Encrypt(bytes, _keys[location.Column], ParquetCrypto.ModuleAad(_fileAad, module, location.Group, location.Column, location.Page));
         }
 
         /// <summary>Serializes the column credential discriminator.</summary>

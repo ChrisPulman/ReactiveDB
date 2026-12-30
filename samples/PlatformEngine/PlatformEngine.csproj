@@ -4,6 +4,7 @@
     <IsPackable>false</IsPackable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../tests/ReactiveDB.Tests/TestHangGuard.cs" Link="TestHangGuard.cs" />
     <ProjectReference Include="../../src/ReactiveDB/ReactiveDB.csproj" />
     <PackageReference Include="TUnit" />
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" />

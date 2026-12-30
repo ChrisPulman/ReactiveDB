@@ -137,6 +137,14 @@ public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecut
     /// <summary>Gets or sets the host registration for SQL remote object reads and publication.</summary>
     public ISqlRemoteFileAccess? RemoteFiles { get; set; }
 
+    /// <summary>Gets or sets the memory budget that this database shares with others, or null, the default, for separate statement limits.</summary>
+    /// <remarks>A change applies to statements that start later. See <see cref="ReactiveDB.MemoryBudget"/> for the order in which statements receive memory.</remarks>
+    public MemoryBudget? MemoryBudget
+    {
+        get => Current.RandomState.MemoryBudget;
+        set => Current.RandomState.MemoryBudget = value;
+    }
+
     /// <summary>Gets the current file grant for connection statements.</summary>
     internal SqlFileAccess? Files => Volatile.Read(ref _files);
 

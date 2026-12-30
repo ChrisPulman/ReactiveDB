@@ -93,19 +93,42 @@ public sealed class PagedQueryTests
         }
     }
 
+    /// <summary>A binary search of 30 pages reads at most five pages and reuses its entire path.</summary>
+    /// <param name="key">Key to find.</param>
+    /// <param name="pages">Exact number of distinct pages visited.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments(0, 5)]
+    [Arguments(15 * PageRows, 1)]
+    [Arguments(12_345, 5)]
+    [Arguments(RowCount - 1, 4)]
+    [Arguments(RowCount, 4)]
+    public async Task ColdAndWarmLookupReadExactPages(int key, int pages)
+    {
+        using var file = new StoreFile();
+        await FillAsync(file, RowCount);
+        await using var paged = await PagedDatabase.OpenAsync(file.Path, Columns, CacheBytes, CancellationToken.None);
+        var cold = await paged.Current.FindAsync(key, CancellationToken.None);
+        await Assert.That(cold?[0]).IsEqualTo(key == RowCount ? null : (long?)key);
+        await Assert.That((paged.Misses, paged.Hits)).IsEqualTo(((long)pages, 0L));
+        var warm = await paged.Current.FindAsync(key, CancellationToken.None);
+        await Assert.That(warm?[0]).IsEqualTo(cold?[0]);
+        await Assert.That((paged.Misses, paged.Hits)).IsEqualTo(((long)pages, (long)pages));
+    }
+
     /// <summary>A lookup, a range and a limited query read only the pages that they need.</summary>
     /// <param name="condition">Query after the table.</param>
     /// <param name="rows">Expected rows.</param>
-    /// <param name="mostPages">Largest number of pages to read.</param>
+    /// <param name="pages">Distinct pages read by the seek and scan.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments("WHERE id = 12345", 1, 6)]
-    [Arguments("WHERE id = 12345 AND value = -1", 0, 6)]
-    [Arguments("WHERE id = 99999", 0, 5)]
-    [Arguments("WHERE id >= 5000 AND id < 7000", 2000, 9)]
+    [Arguments("WHERE id = 12345", 1, 5)]
+    [Arguments("WHERE id = 12345 AND value = -1", 0, 5)]
+    [Arguments("WHERE id = 99999", 0, 4)]
+    [Arguments("WHERE id >= 5000 AND id < 7000", 2000, 8)]
     [Arguments("WHERE id < 100", 100, 1)]
     [Arguments("WHERE id <= 677", PageRows, 1)]
-    [Arguments("WHERE id > 19990", 9, 6)]
+    [Arguments("WHERE id > 19990", 9, 5)]
     [Arguments("WHERE id > 7 AND id < 7", 0, 0)]
     [Arguments("WHERE id < -9223372036854775808", 0, 0)]
     [Arguments("WHERE id > 9223372036854775807", 0, 0)]
@@ -113,8 +136,8 @@ public sealed class PagedQueryTests
     [Arguments("LIMIT 678", PageRows, 1)]
     [Arguments("LIMIT 679", PageRows + 1, 2)]
     [Arguments("LIMIT 0", 0, 0)]
-    [Arguments("WHERE id >= 5000 LIMIT 5", 5, 6)]
-    public async Task QueriesReadOnlyNeededPages(string condition, int rows, int mostPages)
+    [Arguments("WHERE id >= 5000 LIMIT 5", 5, 5)]
+    public async Task QueriesReadOnlyNeededPages(string condition, int rows, int pages)
     {
         using var file = new StoreFile();
         await FillAsync(file, RowCount);
@@ -126,8 +149,7 @@ public sealed class PagedQueryTests
         database = await CreateAsync(fresh.Current);
         await Assert.That(await RenderAsync(database, $"SELECT id, other FROM {Hinted}() {condition}")).IsEqualTo(expected);
         await Assert.That(expected.AsSpan().Count('\n')).IsEqualTo(rows);
-        await Assert.That(fresh.Misses).IsLessThanOrEqualTo((long)mostPages);
-        await Assert.That(fresh.Misses > 0).IsEqualTo(mostPages > 0);
+        await Assert.That(fresh.Misses).IsEqualTo((long)pages);
     }
 
     /// <summary>Only requested columns are copied from a page, and the limit counts rows after the key range.</summary>

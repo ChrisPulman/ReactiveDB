@@ -55,7 +55,9 @@ public sealed class SqlConformanceScopeTests
             }
 
             await Assert.That(required.Remove(fields[1])).IsTrue().Because(fields[1]);
-            await Assert.That(IsMapped(fields[2], fields[3], fields[4])).IsTrue().Because(fields[1]);
+            await VerifyWitnessesAsync(fields[2]);
+            await VerifyWitnessesAsync(fields[3]);
+            await Assert.That(fields[4] == "None" || fields[4].StartsWith("Open ", StringComparison.Ordinal)).IsTrue().Because(fields[1]);
         }
 
         await Assert.That(string.Join(", ", required)).IsEmpty();
@@ -96,15 +98,33 @@ public sealed class SqlConformanceScopeTests
             && id[..dash] is "SQLFRONT" or "DDL" or "DML" or "SELECT" or "AGGREGATE" or "OPS";
     }
 
-    /// <summary>Requires both test citations even when part of the criterion remains open.</summary>
-    /// <param name="success">Success evidence.</param>
-    /// <param name="failure">Error or boundary evidence.</param>
-    /// <param name="remaining">Qualification still needed.</param>
-    /// <returns>Whether both witnesses and a current status are present.</returns>
-    private static bool IsMapped(string success, string failure, string remaining) =>
-        success.StartsWith('`') && success.Contains("Tests.", StringComparison.Ordinal)
-        && failure.StartsWith('`') && failure.Contains("Tests.", StringComparison.Ordinal)
-        && (remaining == "None" || remaining.StartsWith("Open ", StringComparison.Ordinal));
+    /// <summary>Resolves every cited class and method to a TUnit test in this assembly.</summary>
+    /// <param name="cell">Success or boundary witnesses.</param>
+    /// <returns>Assertion completion.</returns>
+    private static async Task VerifyWitnessesAsync(string cell)
+    {
+        var found = false;
+        foreach (var citation in cell.Split(", "))
+        {
+            if (citation.StartsWith('['))
+            {
+                continue;
+            }
+
+            await Assert.That(citation.StartsWith('`')).IsTrue().Because(citation);
+            var end = citation.IndexOf('`', 1);
+            await Assert.That(end).IsGreaterThan(1).Because(citation);
+            var parts = citation[1..end].Split('.');
+            const int pair = 2;
+            await Assert.That(parts.Length).IsEqualTo(pair).Because(citation);
+            var type = typeof(SqlConformanceScopeTests).Assembly.GetType($"ReactiveDB.Tests.{parts[0]}");
+            var method = type?.GetMethod(parts[1]);
+            await Assert.That(method?.IsDefined(typeof(TestAttribute), false) is true).IsTrue().Because(citation);
+            found = true;
+        }
+
+        await Assert.That(found).IsTrue().Because(cell);
+    }
 
     /// <summary>Collects level-three specification headings and selects the SQL chapters.</summary>
     /// <param name="headings">Destination for all headings.</param>

@@ -97,13 +97,17 @@ public static class SqlExtensions
             var operands = new SqlDependent<SqlApplied<T>>();
             var rows = queries.Apply(source, statement, columns, operands, cancellationToken);
             var applied = new SqlPlan<SqlApplied<T>>(rows, statement, mapped, visible, queries, operands);
-            return new(applied.Names, applied.Core(cancellationToken), Origin(applied.CastTypes, applied.Structs, applied.Collations));
+            return new(applied.Names, applied.Core(cancellationToken), Origin(applied.CastTypes, applied.Structs, applied.Collations, applied.RenamedDuplicates));
         }
 
         var plan = new SqlPlan<T>(source, statement, columns, visible, queries, null, pointLookup ? null : layout);
-        return new(plan.Names, plan.Core(cancellationToken), Origin(plan.CastTypes, plan.Structs, plan.Collations));
+        return new(plan.Names, plan.Core(cancellationToken), Origin(plan.CastTypes, plan.Structs, plan.Collations, plan.RenamedDuplicates));
 
-        SqlOrigin Origin(string?[]? types, ISqlStruct?[]? structs, SqlCollation?[]? collations) => new(layout, statement, types, structs) { Collations = collations };
+        SqlOrigin Origin(string?[]? types, ISqlStruct?[]? structs, SqlCollation?[]? collations, bool renamed)
+        {
+            var origin = new SqlOrigin(layout, statement, types, structs) { Collations = collations };
+            return renamed ? origin with { RenamedDuplicates = true } : origin;
+        }
     }
 
     /// <summary>Parsed query state.</summary>
@@ -213,7 +217,7 @@ public static class SqlExtensions
             _mapping = new(columns, StringComparer.OrdinalIgnoreCase);
             ValidateColumns(_mapping);
             var selected = SqlGrammar.Projection(match, out var distinct);
-            _names = SqlProjection.Bind(match, selected, columns, _mapping, visible);
+            (_names, queries, RenamedDuplicates) = BindFields(match, selected, columns, visible, queries);
             var expansion = new SqlColumns(new(visible ?? columns.Keys, _mapping.Keys, visible is not null));
             (_source, _filter, _batchFiltered) = BindScan(source, match, queries, operands, expansion);
             var scanColumns = _mapping;
@@ -267,6 +271,9 @@ public static class SqlExtensions
 
         /// <summary>Gets projected column names, including aggregate aliases.</summary>
         internal string[] Names => _names;
+
+        /// <summary>Gets whether duplicate output labels were assigned distinct storage keys.</summary>
+        internal bool RenamedDuplicates { get; }
 
         /// <summary>Gets explicit casts retained independently of materialized rows.</summary>
         internal string?[]? CastTypes { get; }
@@ -358,6 +365,26 @@ public static class SqlExtensions
         /// <returns>Whether a supplied clause matches.</returns>
         private static bool MatchesClause(string qualify, string order, Predicate<string> test) =>
             (qualify.Length != 0 && test(qualify)) || (order.Length != 0 && test(order));
+
+        /// <summary>Binds visible fields and disambiguates repeated labels for positional consumers.</summary>
+        /// <param name="statement">Parsed selection.</param>
+        /// <param name="selected">Projection text.</param>
+        /// <param name="columns">Input columns.</param>
+        /// <param name="visible">Optional joined wildcard.</param>
+        /// <param name="queries">Query scope and output binding mode.</param>
+        /// <returns>Expanded expressions, their scope and whether any storage keys were replaced.</returns>
+        private (string[] Names, SqlSubqueries? Queries, bool Renamed) BindFields(
+            Match statement,
+            string selected,
+            IReadOnlyDictionary<string, Func<T, object?>> columns,
+            string[]? visible,
+            SqlSubqueries? queries)
+        {
+            var names = SqlProjection.Bind(statement, selected, columns, _mapping, visible);
+            return queries?.Positional == true && SqlProjection.Disambiguate(names, _mapping, statement.ValueSpan) is { } aliases
+                ? (names, queries.WithProjectionAliases(aliases), true)
+                : (names, queries, false);
+        }
 
         /// <summary>Determines whether the query needs a reduction.</summary>
         /// <param name="selected">Projection text.</param>
@@ -768,7 +795,7 @@ public static class SqlExtensions
         private (Dictionary<string, Func<T, object?>> Mapping, SqlOrder[] Keys, bool Cache) BindScalar(string order, SqlSubqueries? queries)
         {
             var expressions = queries?.HasSequences == true && order.Length != 0 ? (string[])_names.Clone() : null;
-            var aliases = SqlProjection.BindAliases(_names, _mapping, queries?.Outer);
+            var aliases = SqlProjection.BindAliases(_names, _mapping, queries?.Outer, queries);
             var keys = SqlOrder.Bind(order, _names, arithmetic: true);
             for (var index = 0; index < keys.Length; index++)
             {

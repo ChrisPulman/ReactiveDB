@@ -24,6 +24,9 @@ internal sealed class WriteLog : IDisposable
     /// <summary>Append-only written data.</summary>
     private readonly SafeFileHandle _data;
 
+    /// <summary>One-shot cut between logging a write and replying to the guest.</summary>
+    private Action? _cut;
+
     /// <summary>Next data offset.</summary>
     private long _length;
 
@@ -72,6 +75,13 @@ internal sealed class WriteLog : IDisposable
             RandomAccess.Write(_data, data, at);
             _length += data.Length;
             _entries.Add(new(LogKind.Write, offset, data.Length, at, fua));
+            if (_cut is { } cut)
+            {
+                _cut = null;
+                _events.Add(new(_entries.Count, "WRITE-CUT"));
+                cut();
+            }
+
             return at;
         }
     }
@@ -90,11 +100,13 @@ internal sealed class WriteLog : IDisposable
 
     /// <summary>Records a guest line at the current log position.</summary>
     /// <param name="line">Guest line.</param>
-    internal void Record(string line)
+    /// <param name="cut">Optional power cut on the next write, armed atomically with this event.</param>
+    internal void Record(string line, Action? cut = null)
     {
         lock (_gate)
         {
             _events.Add(new(_entries.Count, line));
+            _cut ??= cut;
         }
     }
 

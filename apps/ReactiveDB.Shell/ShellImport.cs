@@ -31,7 +31,7 @@ public static class ShellImport
         catch (Exception error)
         {
             _ = await connection.ExecuteSqlAsync("ROLLBACK", CancellationToken.None).ConfigureAwait(false);
-            await diagnostics.WriteLineAsync("Imported 0 rows; import rolled back.".AsMemory(), CancellationToken.None).ConfigureAwait(false);
+            await diagnostics.WriteLineAsync($"Imported 0 rows; import rolled back after reading {state.Records} records.".AsMemory(), CancellationToken.None).ConfigureAwait(false);
             failure = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error);
         }
 
@@ -55,8 +55,8 @@ public static class ShellImport
         /// <summary>Names supplied by the CSV header.</summary>
         private string[]? _columns;
 
-        /// <summary>Current source record number.</summary>
-        private long _record;
+        /// <summary>Gets the current source record number, including skipped and header records.</summary>
+        internal long Records { get; private set; }
 
         /// <summary>Gets the successful row count.</summary>
         internal long Inserted { get; private set; }
@@ -167,8 +167,8 @@ public static class ShellImport
         /// <returns>Staging completion.</returns>
         private Task ConsumeAsync(Field[] row, CancellationToken ct)
         {
-            _record++;
-            if (_record <= options.Skip)
+            Records++;
+            if (Records <= options.Skip)
             {
                 return Task.CompletedTask;
             }
@@ -248,7 +248,7 @@ public static class ShellImport
             var names = options.Format == "csv" ? _columns : Names(row, false);
             if (names is not null && names.Length != row.Length)
             {
-                throw new FormatException($"Import record {_record}: field count differs from header.");
+                throw new FormatException($"Import record {Records}: field count differs from header.");
             }
 
             var target = Identifier(options.Table);
@@ -292,7 +292,7 @@ public static class ShellImport
                 _ = await connection.ExecuteSqlAsync("ROLLBACK TO shell_import_row", ct).ConfigureAwait(false);
                 Rejected++;
                 var columns = names is null ? "by ordinal" : string.Join(",", names);
-                var message = $"Import record {_record}, columns {columns}: {error.Message}";
+                var message = $"Import record {Records}, columns {columns}: {error.Message}";
                 await diagnostics.WriteLineAsync(message.AsMemory(), ct).ConfigureAwait(false);
                 if (Rejected > options.RejectLimit)
                 {

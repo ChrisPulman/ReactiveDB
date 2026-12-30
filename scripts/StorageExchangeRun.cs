@@ -91,8 +91,11 @@ internal sealed class StorageExchangeRun(string repository, string root)
               </packageSourceMapping>
             </configuration>
             """);
-        _executables[Net10] = await PublishAsync(Net10, version);
-        _executables[Net11] = await PublishAsync(Net11, version);
+
+        // The projects are separate, so both are published at the same time.
+        var published = await Task.WhenAll(PublishAsync(Net10, version), PublishAsync(Net11, version));
+        _executables[Net10] = published[0];
+        _executables[Net11] = published[1];
         var installed = Path.Combine(Cache, "reactivedb", version.ToLowerInvariant(), Path.GetFileName(package).ToLowerInvariant());
         var localHash = await StorageExchangeFiles.HashFileAsync(package);
         var installedHash = await StorageExchangeFiles.HashFileAsync(installed);
