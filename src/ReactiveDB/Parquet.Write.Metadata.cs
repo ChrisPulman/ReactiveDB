@@ -49,11 +49,29 @@ public static partial class Parquet
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="ArgumentException">Schema, stream, metadata key or row is invalid.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The codec is unknown or the group size exceeds the supported range.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public static ValueTask<long> WriteFieldsAsync(
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
         IReadOnlyList<ParquetField> schema,
         Stream destination,
         ParquetWriteOptions options,
+        CancellationToken cancellationToken) => WriteFieldsAsync(rows, schema, destination, options, ParquetWriteLimits.Default, cancellationToken);
+
+    /// <summary>Writes declared fields within explicit size bounds.</summary>
+    /// <param name="rows">Input rows.</param>
+    /// <param name="schema">Ordered top-level fields.</param>
+    /// <param name="destination">Writable caller-owned stream.</param>
+    /// <param name="options">Page and metadata choices, snapshotted before consuming rows.</param>
+    /// <param name="limits">Size bounds.</param>
+    /// <param name="cancellationToken">Cancellation signal.</param>
+    /// <returns>The number of rows written.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">The codec is unknown or the group size exceeds the supported range.</exception>
+    internal static ValueTask<long> WriteFieldsAsync(
+        IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
+        IReadOnlyList<ParquetField> schema,
+        Stream destination,
+        ParquetWriteOptions options,
+        ParquetWriteLimits limits,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
@@ -71,7 +89,7 @@ public static partial class Parquet
         cancellationToken.ThrowIfCancellationRequested();
         var metadata = WriteMetadata(options.KeyValueMetadata);
         var encoding = (options.Compression, options.WritePageChecksums, options.DictionaryEncoding, metadata, options.BloomFilterBytes);
-        return WritePlannedAsync(rows, fields, destination, encoding, options.RowGroupSize, cancellationToken, options.Encryption);
+        return WritePlannedAsync(rows, fields, destination, encoding, (options.RowGroupSize, limits), cancellationToken, options.Encryption);
     }
 
     /// <summary>Validates and snapshots file entries into compact structures.</summary>

@@ -54,7 +54,7 @@ internal static class SqlGrammar
     /// <summary>Operators that can follow a projected scalar.</summary>
     internal static readonly FrozenSet<string> PredicateKeywords = new[]
     {
-        "IS", "NOT", "AND", "OR", "LIKE", "GLOB", "~~~", "ILIKE", "SIMILAR", "IN", "BETWEEN",
+        "IS", "NOT", "AND", "OR", "LIKE", "GLOB", "~~~", "~~", "!~~", "~~*", "!~~*", "~", "!~", "^@", "ILIKE", "SIMILAR", "IN", "BETWEEN",
     }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Maps comparison symbols to predicates on the sign of a comparison.</summary>
@@ -127,7 +127,7 @@ internal static class SqlGrammar
     /// <summary>Matches a single scalar token, leaving unary signs to the parser.</summary>
     internal static readonly Regex ScalarToken = new(
         """\A(?:"(?:[^"]|"")*"|[$@]\d+\$|\$[1-9]\d*\b|""" + SqlStringLiteral.Pattern
-        + """|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|\w+(?:\.\w+)*|::|<<|>>|->>|->|<->|<=>|&&|@>|<@|~~~|\*\*|//|\|\||<>|!=|>=|<=|\S)""",
+        + """|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?|\w+(?:\.\w+)*|::|<<|>>|->>|->|<->|<=>|&&|@>|<@|~~~|!~~\*|!~~|~~\*|~~|!~|\*\*|//|\|\||<>|!=|>=|<=|\S)""",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Recognizes boundaries following a parenthesized Boolean expression.</summary>

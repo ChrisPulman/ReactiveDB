@@ -28,7 +28,8 @@ internal static class SqlScalarExtrema
         }
 
         var greatest = name == "GREATEST";
-        var compare = SqlCollatedReader<T>.CompareLocale(SqlComparison.Compare, args.ToArray());
+        var policy = SqlCollatedReader<T>.Resolve([.. args]);
+        var compare = policy.Compare(SqlComparison.Compare);
         Func<T, object?> select = row => Select(args, row, greatest, compare);
         var type = SharedType(args);
         if (type is null && args.TrueForAll(static read => SqlIntegerMath.KnownInteger(SqlCast.ScalarDeclaration(read))))
@@ -37,7 +38,7 @@ internal static class SqlScalarExtrema
             return SqlProjectionReader<T>.Bind(promoted, SqlTypeInspection.Declaration(promoted));
         }
 
-        return SqlProjectionReader<T>.Bind(select, type ?? Combined(args));
+        return SqlCollatedReader<T>.Inherit(SqlProjectionReader<T>.Bind(select, type ?? Combined(args)), policy);
     }
 
     /// <summary>Shares the scalar fallback slot with integer math functions.</summary>

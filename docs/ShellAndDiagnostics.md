@@ -31,10 +31,36 @@ SELECT 2 AS second;
 
 Use `.import --csv --header --append data.csv items` to append by column name.
 For creation supply `--create --schema 'id INTEGER PRIMARY KEY, label VARCHAR'` instead of `--append`.
-Without a reject allowance a failure rolls back the import, including table creation. JSON arrays use
+Without a reject allowance a failure rolls back the import, including table creation. The message has the number of
+records read up to the failure, including the header and skipped records. JSON arrays use
 `--json` and are read as a whole. Use `--jsonlines` to read a sequence of objects one line at a time.
 Use `.backup FILE` for a committed snapshot. To examine a backup, open a memory session, run
 `.restore FILE`, then use `.backup` to save the restored state before exiting.
+`.backup` never replaces an existing file.
+
+The shell exports query results as CSV or JSON with `.mode` and `.once`.
+
+## File transfer
+
+`COPY`, `EXPORT DATABASE` and `IMPORT DATABASE` are refused by default. To allow them in one existing folder, start
+the shell with `-allow-files FOLDER`:
+
+```text
+ReactiveDB.Shell -no-init -allow-files transfer shop.dbrx "COPY items TO 'items.parquet'"
+ReactiveDB.Shell -no-init -allow-files transfer shop.dbrx "EXPORT DATABASE 'exported' (FORMAT parquet)"
+ReactiveDB.Shell -no-init -allow-files transfer copy.dbrx "IMPORT DATABASE 'exported'"
+```
+
+- SQL paths are relative to the folder, not to the working directory. The folder itself can be relative to the working
+  directory. The shell resolves it once at the start.
+- The [path rules of SQL transfer](sql-copy.md#paths) apply. A path that leaves the folder with `..` or an absolute path
+  is refused, and so is a path through a symbolic link or junction. Letter case must match in absolute paths, also on
+  Windows. A folder that is itself a link refuses every transfer.
+- The folder stays allowed after `.open` and `.restore`. SQL cannot change it. A `-readonly` session refuses all transfers.
+- The option can be used once. A missing folder or a file-system root such as `C:\` ends the shell with exit code 2.
+- The option limits only SQL statements. Dot commands such as `.once`, `.import` and `.backup` use any path that you type.
+
+The [shell drill](shell-drill.md) shows each step with its result.
 
 ## Diagnostic log
 

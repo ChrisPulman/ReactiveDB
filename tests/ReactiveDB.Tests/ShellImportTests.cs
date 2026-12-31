@@ -64,20 +64,22 @@ public sealed class ShellImportTests
 
     /// <summary>Default imports roll back every earlier row on constraint or framing failure.</summary>
     /// <param name="data">Invalid input after one valid record.</param>
+    /// <param name="records">Complete records read up to the failure, including the header.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    [Arguments("id,text\n1,good\n1,duplicate")]
-    [Arguments("id,text\n1,good\n2,\"unfinished\n3,apparently-valid")]
-    [Arguments("id,text\n1,good\n2,extra,column")]
-    [Arguments("id,text\n1,good\nbad,invalid")]
-    [Arguments("id,\n1,good")]
-    public async Task RollsBackDefaultImport(string data)
+    [Arguments("id,text\n1,good\n1,duplicate", 3)]
+    [Arguments("id,text\n1,good\n2,\"unfinished\n3,apparently-valid", 2)]
+    [Arguments("id,text\n1,good\n2,extra,column", 3)]
+    [Arguments("id,text\n1,good\nbad,invalid", 3)]
+    [Arguments("id,\n1,good", 1)]
+    public async Task RollsBackDefaultImport(string data, int records)
     {
         await using var fixture = new ImportFixture();
         _ = await fixture.Connection.ExecuteSqlAsync("CREATE TABLE t(id INTEGER PRIMARY KEY, text VARCHAR)", CancellationToken.None);
         await Assert.That(async () => await fixture.LoadAsync(data, CsvFormat, "--append")).Throws<Exception>();
         var rows = await fixture.Connection.QuerySql(AllRows, CancellationToken.None).ToArrayAsync();
         await Assert.That(rows.Length).IsEqualTo(0);
+        await Assert.That(fixture.Diagnostics.ToString()).IsEqualTo($"Imported 0 rows; import rolled back after reading {records} records.{Environment.NewLine}");
         await Assert.That(fixture.Connection.InTransaction).IsFalse();
     }
 

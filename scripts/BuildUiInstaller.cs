@@ -37,6 +37,8 @@ if (args is not [var runtime, var version, var archive, var output, .. var optio
     return usageError;
 }
 
+await Console.Out.WriteLineAsync($"[{TimeProvider.System.GetUtcNow():O}] Building {runtime} installer for {(options.Length == 0 ? version : UiInstaller.OlderVersion)}.");
+
 var files = UiArchive.Read(archive, runtime);
 
 if (options.Length != 0)

@@ -77,10 +77,16 @@ internal static class SqlByteSize
     /// <param name="radix">Ratio between adjacent units.</param>
     /// <param name="units">Unit names.</param>
     /// <returns>Truncated size with a unit suffix.</returns>
+    /// <exception cref="FormatException">The value is not a number or numeric text.</exception>
     private static string Format(object value, int radix, string[] units)
     {
         if (value is not (BigInteger or Int128 or UInt128 or ulong))
         {
+            if (Type.GetTypeCode(value.GetType()) is TypeCode.Object or TypeCode.DateTime)
+            {
+                throw new FormatException("A byte count requires a number.");
+            }
+
             return Format(Convert.ToInt64(value, CultureInfo.InvariantCulture), radix, units);
         }
 

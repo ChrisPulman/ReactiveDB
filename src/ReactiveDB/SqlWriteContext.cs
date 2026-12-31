@@ -13,7 +13,8 @@ internal readonly record struct SqlWriteContext(DatabaseTransaction Transaction,
     /// <summary>Binds an input query using this statement's definitions.</summary>
     /// <param name="sql">Input query.</param>
     /// <param name="token">Statement cancellation.</param>
+    /// <param name="positional">Whether this projection is consumed by position.</param>
     /// <returns>Captured input.</returns>
-    internal SqlResult BindSql(string sql, CancellationToken token) =>
-        Input?.Value ?? (Scope is null ? Transaction.BindSql(sql, token) : Scope.Input(sql));
+    internal SqlResult BindSql(string sql, CancellationToken token, bool positional = false) =>
+        Input?.Value ?? (Scope is null ? Transaction.BindSql(sql, token, positional) : Scope.Input(sql, positional: positional));
 }

@@ -37,7 +37,7 @@ internal sealed class SqlRecursiveKey
     internal SqlRecursiveKey(SqlResult seed, string specification)
     {
         var names = seed.Names;
-        var policies = seed.Origin!.Collations;
+        var policies = seed.Origin!.Policies;
         var positions = new Dictionary<string, int>(names.Length, StringComparer.OrdinalIgnoreCase);
         var columns = new Dictionary<string, Func<Row, object?>>(names.Length, StringComparer.OrdinalIgnoreCase);
         foreach (var name in names)
@@ -83,7 +83,7 @@ internal sealed class SqlRecursiveKey
         Names = names;
         var keyPolicies = Align(keys, positions, policies);
         Keys = new(_keyNames, keyPolicies);
-        Tuples = new(keyPolicies);
+        Tuples = new(SqlTextPolicy.Resolve(keyPolicies));
         Contents = new(names, policies);
     }
 
@@ -192,14 +192,14 @@ internal sealed class SqlRecursiveKey
     /// <param name="positions">Output ordinals.</param>
     /// <param name="policies">All output policies.</param>
     /// <returns>Comparison policies in key order.</returns>
-    private static SqlCollation?[]? Align(List<string> keys, Dictionary<string, int> positions, SqlCollation?[]? policies)
+    private static SqlTextPolicy[]? Align(List<string> keys, Dictionary<string, int> positions, SqlTextPolicy[]? policies)
     {
         if (policies is null)
         {
             return null;
         }
 
-        var result = new SqlCollation?[keys.Count];
+        var result = new SqlTextPolicy[keys.Count];
         for (var index = 0; index < keys.Count; index++)
         {
             result[index] = policies[positions[keys[index]]];

@@ -15,7 +15,7 @@ RESET memory_limit;
 
 ## Byte sizes
 
-`memory_limit` is an alias of `query_memory_bytes`. Both settings and `query_spill_bytes` accept a number of bytes or a quoted size. `KB`, `MB`, `GB` and `TB` are powers of 1000. `KiB`, `MiB`, `GiB` and `TiB` are powers of 1024. `current_setting` returns bytes as a `BIGINT`, so `'128MB'` reads as `128000000`. Negative and zero sizes are errors. The default of `memory_limit` is `9223372036854775807`. See [Buffer limits](BufferLimits.md) for the operators that use the budget.
+`memory_limit` is an alias of `query_memory_bytes`. Both settings and `query_spill_bytes` accept a number of bytes or a quoted size. `KB`, `MB`, `GB` and `TB` are powers of 1000. `KiB`, `MiB`, `GiB` and `TiB` are powers of 1024. `current_setting` returns bytes as a `BIGINT`, so `'128MB'` reads as `128000000`. Negative and zero sizes are errors. The default of `memory_limit` is `9223372036854775807`. See [Buffer limits](BufferLimits.md) for the operators that use the budget. A database can also [share one memory budget](PagedDatabase.md#one-budget-for-statements-subscriptions-and-page-caches) with other databases and page caches. The lower limit then applies, and `current_setting` still returns the session setting.
 
 ## Aggregate workers
 

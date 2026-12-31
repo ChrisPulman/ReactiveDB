@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 #if IOS
+using System.Globalization;
 using Foundation;
 using UIKit;
 
@@ -36,14 +37,19 @@ public sealed class SceneDelegate : UIWindowSceneDelegate
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(timeoutSeconds));
         try
         {
+            await Console.Out.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"PROCESS {Environment.ProcessId}"));
             var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ReactiveDB");
             status.Text = await EngineSmoke.RunAsync(directory, timeout.Token);
             await Console.Out.WriteLineAsync(status.Text.AsMemory(), timeout.Token);
+            if (NSProcessInfo.ProcessInfo.Arguments.Contains("--lifetime", StringComparer.Ordinal))
+            {
+                await EngineLifetime.RunAsync(directory, Console.Out.WriteLine, CancellationToken.None);
+            }
         }
         catch (Exception error)
         {
             status.Text = $"FAIL: {error}";
-            await Console.Out.WriteLineAsync(status.Text.AsMemory(), timeout.Token);
+            await Console.Out.WriteLineAsync(status.Text);
         }
     }
 }

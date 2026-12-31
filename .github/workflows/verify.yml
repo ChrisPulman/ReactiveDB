@@ -161,7 +161,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest, ubuntu-26.04-arm, windows-11-vs2026-arm, macos-26-intel]
         framework: [net10.0, net11.0]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 150
+    # The speed of the hosted Intel runners differs by more than half, and the slowest needs almost three hours.
+    timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 210 || 150 }}
     defaults:
       run:
         shell: bash
@@ -286,50 +287,20 @@ jobs:
       - name: Check package API compatibility tool fixture
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: dotnet run --file scripts/TestCheckApi.cs -- --maximum-parallel-tests 1
-      # One package comparison checks both framework contracts.
-      - name: Compare both framework APIs with the latest published release
+      # Require all 15 baselines (GitHub core, NuGet.org extensions); compare both framework contracts and report every incompatible package.
+      - name: Compare every shipping API with release 0.1.0-alpha.1
         if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest' && matrix.framework == 'net11.0'
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          download_metadata() {
-            local response
-            response=$(gh api "$@") || { sleep 3; response=$(gh api "$@") || return 1; }
-            printf '%s\n' "$response"
-          }
-          release=$(download_metadata --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" |
-            jq -r '[.[][] | select(.draft == false and .published_at != null)] | max_by(.published_at).tag_name')
-          if [[ ! "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$ ]]; then
-            echo "::error::Could not identify a published ReactiveDB package release"
-            exit 1
-          fi
-          version="${release#v}"
-          version="${version,,}"
-          work=$(mktemp -d "$RUNNER_TEMP/reactivedb-api.XXXXXXXX")
-          trap 'rm -rf -- "$work"' EXIT
-          status=$(curl --silent --show-error --retry 3 --write-out '%{http_code}' \
-            "https://api.nuget.org/v3-flatcontainer/reactivedb/$version/reactivedb.$version.nupkg" \
-            --output "$work/baseline.nupkg")
-          if [[ "$status" == 404 ]]; then
-            echo "NuGet has not indexed $version. Checking the signed asset from $release."
-            asset="ReactiveDB.$version.nupkg"
-            digest=$(download_metadata "repos/$GITHUB_REPOSITORY/releases/tags/$release" \
-              --jq ".assets[] | select(.name == \"$asset\") | .digest")
-            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || exit 1
-            curl --fail --silent --show-error --location --retry 3 \
-              "https://github.com/$GITHUB_REPOSITORY/releases/download/$release/$asset" \
-              --output "$work/baseline.nupkg"
-            echo "${digest#sha256:}  $work/baseline.nupkg" | sha256sum --check -
-            dotnet nuget verify "$work/baseline.nupkg" --all \
-              --certificate-fingerprint B306DD8211C841AE0E98FFF3AFEDDDD4B0930FAF6259CF1BD513F04496694590
-          elif [[ "$status" != 200 ]]; then
-            echo "::error::NuGet returned HTTP $status for $version"
-            exit 1
-          fi
-          echo "Comparing with released ReactiveDB $version"
-          dotnet pack src/ReactiveDB/ReactiveDB.csproj -c Release --no-build -warnaserror -o "$work/candidate"
-          dotnet tool restore || { sleep 3; dotnet tool restore; }
-          dotnet run --file scripts/CheckApi.cs -- "$work/baseline.nupkg" "$work"/candidate/ReactiveDB.*.nupkg
+          dotnet pack ReactiveDB.slnx -c Release --no-build -warnaserror -o "$RUNNER_TEMP/api-candidates"
+          dotnet run --file scripts/CheckApi.cs -- --released "$RUNNER_TEMP/api-candidates"
+      # This lane already has the package of both frameworks, so only the two small Native AOT programs are built.
+      - name: Exchange storage files between .NET 10 and .NET 11 Native AOT
+        if: github.event_name == 'pull_request' && matrix.os == 'ubuntu-latest' && matrix.framework == 'net11.0'
+        run: |
+          core=("$RUNNER_TEMP"/api-candidates/ReactiveDB.[0-9]*.nupkg)
+          test "${#core[@]}" -eq 1
+          version="${core[0]##*/ReactiveDB.}"
+          dotnet run --file scripts/CrossFrameworkStorage.cs -- "${core[0]}" "${version%.nupkg}"
       # The solution build compiles both targets. Pack its outputs once without rebuilding.
       - name: Pack all release libraries and portable symbols
         if: matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
@@ -376,7 +347,7 @@ jobs:
       - name: Compile documented C# examples against the local package
         run: dotnet run --file scripts/VerifyDocumentedExamples.cs -- ${{ matrix.framework }}
       # Single-framework drills can replace the library's multi-target restore assets.
-      - name: Rehearse rollback with the pinned released Native AOT packages
+      - name: Rehearse rollback with the pinned ReactiveDB 0.1.0-alpha.1 Native AOT reader
         if: inputs.releaseVersion == ''
         run: dotnet run --file scripts/ReleasedStorageRollback.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
       # R07: every lane (Linux, macOS and Windows on x64 and Arm64) has its own barrier calls, so each hard-kills a writer.
@@ -412,6 +383,3 @@ jobs:
       - name: Drill isolated Linux ENOSPC
         if: inputs.releaseVersion == '' && runner.os == 'Linux' && runner.environment == 'github-hosted'
         run: bash scripts/run-disk-full-drill.sh --hosted-runner "$TFM"
-      - name: Rehearse rollback with the pinned released Native AOT package
-        if: inputs.releaseVersion == ''
-        run: dotnet run --file scripts/ReleasedStorageRollback.cs -c Release -p:TargetFramework="$TFM" -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true

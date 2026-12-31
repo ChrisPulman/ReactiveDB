@@ -79,7 +79,7 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="keys">Secondary terms in comparison order.</param>
     /// <param name="steps">Instructions whose values are retained for comparisons.</param>
     /// <returns>Next free secondary ordinal.</returns>
-    private int AppendLowWord(int step, SqlOrder order, int written, ref SqlVectorizedSortKey[] keys, ref List<int>? steps)
+    private int AppendLowWord(int step, in SqlOrder order, int written, ref SqlVectorizedSortKey[] keys, ref List<int>? steps)
     {
         if (step < 0 || _steps![step].Fixed is not { Wide: true })
         {
@@ -99,7 +99,7 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="reader">Mapped expression reader.</param>
     /// <param name="names">Visible output labels.</param>
     /// <returns>Whether the key supports typed batch evaluation.</returns>
-    private bool BindPrimary<T>(SqlOrder order, Func<T, object?> reader, ReadOnlySpan<string> names)
+    private bool BindPrimary<T>(in SqlOrder order, Func<T, object?> reader, ReadOnlySpan<string> names)
     {
         if (Order(order, reader))
         {
@@ -118,7 +118,7 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="reader">Resolved expression.</param>
     /// <param name="names">Visible output labels.</param>
     /// <returns>Computed slot or minus one for scalar fallback.</returns>
-    private int BindComputedOrder<T>(SqlOrder order, Func<T, object?> reader, ReadOnlySpan<string> names) =>
+    private int BindComputedOrder<T>(in SqlOrder order, Func<T, object?> reader, ReadOnlySpan<string> names) =>
         order.Collation is null ? BindNumericKey(order.Name, reader, names) : -1;
 
     /// <summary>Resolves arithmetic and its optional fixed-point declaration for sorting or duplicate elimination.</summary>
@@ -160,7 +160,7 @@ internal sealed partial class SqlVectorizedPlan
     /// <param name="reader">Source selector.</param>
     /// <param name="key">Bound key.</param>
     /// <returns>Whether the column supports typed ordering.</returns>
-    private bool TrySortKey(SqlOrder order, object reader, out SqlVectorizedSortKey key)
+    private bool TrySortKey(in SqlOrder order, object reader, out SqlVectorizedSortKey key)
     {
         if (order.Collation is null && Storage(reader, false, true, out var offset) is { } kind)
         {

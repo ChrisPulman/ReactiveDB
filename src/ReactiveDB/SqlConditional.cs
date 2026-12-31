@@ -12,7 +12,24 @@ internal static class SqlConditional<T>
     /// <param name="branches">Private result expressions in selection order.</param>
     /// <param name="select">Lazy selector over the supplied expressions.</param>
     /// <returns>Reader with the combined result declaration.</returns>
+    /// <exception cref="FormatException">A branch is a struct with a collated field.</exception>
     internal static Func<T, object?> Bind(List<Func<T, object?>> branches, Func<T, object?> select)
+    {
+        var policy = SqlCollatedReader<T>.Resolve([.. branches]);
+        var reader = Select(branches, select);
+        if (policy.IsDefined && reader.Target is ISqlStruct)
+        {
+            throw new FormatException("A conditional struct cannot have a collated field. Apply COLLATE to the selected field instead.");
+        }
+
+        return SqlCollatedReader<T>.Inherit(reader, policy);
+    }
+
+    /// <summary>Resolves the result type of the alternatives.</summary>
+    /// <param name="branches">Private result expressions in selection order.</param>
+    /// <param name="select">Lazy selector over the supplied expressions.</param>
+    /// <returns>Reader with the combined result declaration.</returns>
+    private static Func<T, object?> Select(List<Func<T, object?>> branches, Func<T, object?> select)
     {
         var types = new string[branches.Count];
         var common = "NULL";

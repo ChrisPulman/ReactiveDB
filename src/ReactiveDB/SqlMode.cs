@@ -6,7 +6,8 @@ namespace ReactiveDB;
 
 /// <summary>Tracks frequencies and first appearances to resolve mode ties.</summary>
 /// <param name="order">Optional ordering of the input value for tied frequencies.</param>
-internal sealed class SqlMode(SqlOrder? order = null)
+/// <param name="policy">Optional collation that joins spellings into one value.</param>
+internal sealed class SqlMode(SqlOrder? order = null, SqlCollation? policy = null)
 {
     /// <summary>Numeric and nested list equality shared by all groups.</summary>
     private static readonly SqlJoinKeys Comparer = new([], false);
@@ -14,10 +15,13 @@ internal sealed class SqlMode(SqlOrder? order = null)
     /// <summary>One entry per distinct non-null SQL value.</summary>
     private readonly Dictionary<object, (long Count, int First)> _counts =
 #if NET11_0_OR_GREATER
-        [with(Comparer)];
+        [with((IEqualityComparer<object>?)policy ?? Comparer)];
 #else
-        new(Comparer);
+        new((IEqualityComparer<object>?)policy ?? Comparer);
 #endif
+
+    /// <summary>First spelling of each value, or null when equal values have one spelling.</summary>
+    private readonly HashSet<object>? _spellings = policy is null ? null : new HashSet<object>(policy);
 
     /// <summary>Current winning frequency.</summary>
     private long _maximum;
@@ -33,6 +37,11 @@ internal sealed class SqlMode(SqlOrder? order = null)
     /// <param name="budget">Counter shared by groups in a scan.</param>
     internal void Add(object value, SqlReductionBudget? budget = null)
     {
+        if (_spellings?.Add(value) == false && _spellings.TryGetValue(value, out var first))
+        {
+            value = first;
+        }
+
         ref var entry = ref SqlReductionBudget.Frequency(_counts, value, budget, out var exists);
         if (!exists)
         {

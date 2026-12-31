@@ -14,7 +14,9 @@ namespace ReactiveDB.PowerLoss;
 /// <param name="Every">Commits between checkpoints.</param>
 /// <param name="Seed">Seed for the power-cut point and crash subsets.</param>
 /// <param name="RandomCut">Whether to cut power after a seeded acknowledgement count instead of after completion.</param>
+/// <param name="DuringWrite">Cut before replying to the first write after the seeded ACK.</param>
 /// <param name="Subsets">Random in-flight subsets per flush window.</param>
+/// <param name="Profile">Workload name, or empty for ordinary files.</param>
 internal sealed record ExperimentOptions(
     string Qemu,
     string BaseImage,
@@ -25,4 +27,6 @@ internal sealed record ExperimentOptions(
     int Every,
     int Seed,
     bool RandomCut,
-    int Subsets);
+    bool DuringWrite,
+    int Subsets,
+    string Profile);

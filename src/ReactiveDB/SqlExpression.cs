@@ -73,6 +73,14 @@ internal sealed partial class SqlExpression<T>(
     /// <summary>Gets the numeric operator before type inspection and batch lowering.</summary>
     private string BoundOperator => _current == "/" && SqlStatementLimits.Active.IntegerDivision ? "//" : _current;
 
+    /// <summary>Binds scalar calls without a connection-owned random stream.</summary>
+    /// <param name="name">Normalized function name.</param>
+    /// <param name="args">Bound operands.</param>
+    /// <returns>Reusable scalar selector.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Func<T, object?> BindScalar(string name, List<Func<T, object?>> args) =>
+        SqlCollatedCall.Applies(args) ? SqlCollatedCall.Bind(name, args, BindPlain) : BindPlain(name, args);
+
     /// <summary>Checks whether an opening parenthesis encloses a complete Boolean group.</summary>
     /// <returns>True for a Boolean group, false for a scalar operand.</returns>
     internal bool IsGroup()
@@ -140,11 +148,11 @@ internal sealed partial class SqlExpression<T>(
     private static Func<T, object?> Function(string name, List<Func<T, object?>> args, Dictionary<string, Func<T, object?>> columns) =>
         SqlConnectionRandom.Bind(name, args, columns) ?? BindScalar(name, args);
 
-    /// <summary>Binds scalar calls without a connection-owned random stream.</summary>
+    /// <summary>Binds scalar calls after their collations have been checked.</summary>
     /// <param name="name">Normalized function name.</param>
     /// <param name="args">Bound operands.</param>
     /// <returns>Reusable scalar selector.</returns>
-    private static Func<T, object?> BindScalar(string name, List<Func<T, object?>> args)
+    private static Func<T, object?> BindPlain(string name, List<Func<T, object?>> args)
     {
         const int pair = 2;
         if (name == "IFNULL" && args.Count == pair)
@@ -240,7 +248,7 @@ internal sealed partial class SqlExpression<T>(
     /// <returns>Conditional reader.</returns>
     private static Func<T, object?> NullIf(Func<T, object?> value, Func<T, object?> excluded)
     {
-        var compare = SqlCollatedReader<T>.CompareLocale(SqlRealLiteral.Bind(value, excluded, SqlComparison.Compare), value, excluded);
+        var compare = SqlCollatedReader<T>.Compare(value, excluded, SqlComparison.Compare);
         return SqlConditional<T>.Bind([value], row =>
         {
             var first = value(row);
@@ -372,6 +380,23 @@ internal sealed partial class SqlExpression<T>(
         }
     }
 
+    /// <summary>Binds one or two bitwise complements.</summary>
+    /// <param name="symbol">Consumed operator.</param>
+    /// <returns>Bound operand.</returns>
+    private Func<T, object?> Complement(string symbol)
+    {
+        if (symbol == "~~")
+        {
+            // Two unary complements share the spelling of the LIKE operator.
+            _offset -= _current.Length + 1;
+            _current = "~";
+            return Primary();
+        }
+
+        var operand = Expression(SqlGrammar.Additive);
+        return SqlStaticType.Attach<T>(row => SqlBits.Complement(operand(row)), SqlOperatorType.Complement(SqlStaticType.Of(operand)));
+    }
+
     /// <summary>Resolves unary operators, grouping, functions and atomic operands.</summary>
     /// <returns>Bound operand.</returns>
     /// <exception cref="FormatException">Invalid operand or excessive nesting.</exception>
@@ -383,10 +408,9 @@ internal sealed partial class SqlExpression<T>(
         ValidateTryOperand();
         var symbol = _current;
         Advance();
-        if (symbol == "~")
+        if (symbol.StartsWith('~'))
         {
-            var operand = Expression(SqlGrammar.Additive);
-            return SqlStaticType.Attach<T>(row => SqlBits.Complement(operand(row)), SqlOperatorType.Complement(SqlStaticType.Of(operand)));
+            return Complement(symbol);
         }
 
         if (symbol is "+" or "-")
@@ -828,7 +852,7 @@ internal sealed partial class SqlExpression<T>(
         Require(reverse ? "IN" : ",");
         var second = Value();
         Require(")");
-        return SqlStaticType.Attach(Function(name, reverse ? [second, first] : [first, second], columns), "INTEGER");
+        return Function(name, reverse ? [second, first] : [first, second], columns);
     }
 
     /// <summary>Rejects volatile calls in tolerant scopes.</summary>
@@ -937,7 +961,7 @@ internal sealed partial class SqlExpression<T>(
         _remaining = parser._remaining;
         _offset = declaration + header.Length;
         Advance();
-        var input = Value();
+        var input = SqlCollatedCall.Reject("A list comprehension", Value());
         Func<SqlLambda, object?>? filter = null;
         if (Is("IF"))
         {
@@ -958,10 +982,11 @@ internal sealed partial class SqlExpression<T>(
     /// <param name="names">Local bindings.</param>
     /// <param name="reduce">Whether the first local is an accumulator.</param>
     /// <param name="element">Known source element declaration.</param>
+    /// <param name="policy">Collation of the source elements.</param>
     /// <returns>Parser positioned at the first token.</returns>
-    private SqlExpression<SqlLambda> LambdaScope(int start, string[] names, bool reduce, string? element = null)
+    private SqlExpression<SqlLambda> LambdaScope(int start, string[] names, bool reduce, string? element = null, SqlTextPolicy policy = default)
     {
-        var scope = SqlLambda.Scope(columns, names, reduce, element);
+        var scope = SqlLambda.Scope(columns, names, reduce, element, policy);
         SqlStatementBindings.Capture(columns)?.Map(scope);
         var parser = new SqlExpression<SqlLambda>(text, scope)
         {
@@ -1033,7 +1058,7 @@ internal sealed partial class SqlExpression<T>(
 
         var reduce = name.EndsWith("_REDUCE", StringComparison.Ordinal);
         var names = header.Groups["args"].Value.Split(',', StringSplitOptions.TrimEntries);
-        var parser = LambdaScope(start + header.Length, names, reduce, SqlCollectionDeclaration.Element(input));
+        var parser = LambdaScope(start + header.Length, names, reduce, SqlCollectionDeclaration.Element(input), SqlCollatedReader<T>.Of(input).Element());
         var body = parser.Value();
         Resume(parser);
         Func<T, object?>? seed = null;
@@ -1332,7 +1357,7 @@ internal sealed partial class SqlExpression<T>(
         }
 
         var candidate = Value();
-        var compare = SqlCollatedReader<T>.CompareLocale(SqlRealLiteral.Bind(input, candidate, SqlComparison.Compare), input, candidate);
+        var compare = SqlCollatedReader<T>.Compare(input, candidate, SqlComparison.Compare);
         return (row, value) => value is not null && candidate(row) is { } other && compare(value, other) == 0;
     }
 

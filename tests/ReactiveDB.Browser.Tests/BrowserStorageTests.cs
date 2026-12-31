@@ -181,7 +181,7 @@ public sealed class BrowserStorageTests
         await Assert.That(older.Database.Current.Version).IsEqualTo(version);
     }
 
-    /// <summary>Independent handles explicitly retain last-writer-wins publication semantics.</summary>
+    /// <summary>A store without revisions cannot detect older data and keeps the last save.</summary>
     /// <returns>Test completion.</returns>
     [Test]
     public async Task OlderIndependentHandleCanPublishItsCheckpoint()
@@ -198,6 +198,44 @@ public sealed class BrowserStorageTests
         await Assert.That(reopened.Database.Current.Version).IsEqualTo(oldVersion);
         await Assert.That(await reopened.Database.Current.QuerySql(SelectItems, default).CountAsync()).IsEqualTo(0);
         await Assert.That(await first.Database.Current.QuerySql(SelectItems, default).CountAsync()).IsEqualTo(1);
+    }
+
+    /// <summary>A handle with older data cannot replace newer data, and continues after a reload.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task OlderHandleOfVersionedStoreReloads()
+    {
+        var store = new VersionedStore();
+        using var first = await BrowserDatabase.OpenAsync(store, "test", new(), default);
+        await first.Database.ExecuteSqlAsync(CreateItems, default);
+        await first.SaveAsync(default);
+        using var older = await first.ReloadAsync(default);
+        await first.Database.ExecuteSqlAsync(InsertItem, default);
+        var newest = await first.SaveAsync(default);
+
+        // The refused handle keeps its own data, and a second attempt is refused too.
+        await older.Database.ExecuteSqlAsync("INSERT INTO items VALUES (2)", default);
+        await Assert.That(async () => await older.SaveAsync(default)).Throws<BrowserCheckpointConflictException>();
+        await Assert.That(async () => await older.SaveAsync(default)).Throws<BrowserCheckpointConflictException>();
+        await Assert.That(await older.Database.Current.QuerySql(SelectItems, default).CountAsync()).IsEqualTo(1);
+        using var reloaded = await older.ReloadAsync(default);
+        await Assert.That(reloaded.Database.Current.Version).IsEqualTo(newest);
+        await reloaded.Database.ExecuteSqlAsync("INSERT INTO items VALUES (2)", default);
+        await reloaded.SaveAsync(default);
+        using var reopened = await BrowserDatabase.OpenAsync(store, "test", new(), default);
+        await Assert.That(await reopened.Database.Current.QuerySql(SelectItems, default).CountAsync()).IsEqualTo(SaveCount);
+    }
+
+    /// <summary>The conflict exception has the usual constructors and tells what to do.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task ConflictExceptionDescribesTheReload()
+    {
+        const string message = "conflict";
+        var cause = new IOException();
+        await Assert.That(new BrowserCheckpointConflictException().Message).Contains("Reload the database");
+        await Assert.That(new BrowserCheckpointConflictException(message).Message).IsEqualTo(message);
+        await Assert.That(new BrowserCheckpointConflictException(message, cause).InnerException).IsSameReferenceAs(cause);
     }
 
     /// <summary>Validates arguments before consulting the backend.</summary>
@@ -246,6 +284,46 @@ public sealed class BrowserStorageTests
             }
 
             _image = checkpoint.ToArray();
+        }
+    }
+
+    /// <summary>In-memory double that compares revisions like the storage module.</summary>
+    [System.Diagnostics.DebuggerDisplay("Revision = {_revision}")]
+    private sealed class VersionedStore : IVersionedBrowserCheckpointStore
+    {
+        /// <summary>Last published image.</summary>
+        private byte[]? _image;
+
+        /// <summary>Number of publications.</summary>
+        private int _revision;
+
+        /// <summary>Gets the revision as text.</summary>
+        private string Revision => _image is null ? string.Empty : _revision.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <inheritdoc/>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public ValueTask<byte[]?> ReadAsync(string name, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        /// <inheritdoc/>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public ValueTask WriteAsync(string name, ReadOnlyMemory<byte> checkpoint, CancellationToken cancellationToken) => throw new NotSupportedException();
+
+        /// <inheritdoc/>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        public ValueTask<BrowserCheckpoint> ReadVersionedAsync(string name, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(new BrowserCheckpoint(_image, Revision));
+
+        /// <inheritdoc/>
+        public ValueTask<string> WriteVersionedAsync(string name, ReadOnlyMemory<byte> checkpoint, string expectedRevision, CancellationToken cancellationToken)
+        {
+            if (expectedRevision != Revision)
+            {
+                throw new BrowserCheckpointConflictException();
+            }
+
+            _image = checkpoint.ToArray();
+            _revision++;
+            return ValueTask.FromResult(Revision);
         }
     }
 

@@ -15,12 +15,28 @@ public sealed class TimeWithOffsetTests
         const long second = 1_000_000;
         const long beyondDay = 86_400_000_001;
         const int beyondOffset = 57_600;
-        foreach (var text in new[] { "00:00:00.000001+15:59:59", "23:59:59.999999-15:59:59", "24:00:00.000000+00:00:00", "24:00:00+00", "12:30:00+01", "12:30-01:30" })
+        const int maxOffset = beyondOffset - 1;
+        const long day = beyondDay - 1;
+        const int hour = 3_600;
+        const int halfHour = 1_800;
+        const long halfPastNoon = 45_000 * second;
+        (string Text, long Local, int Offset)[] cases =
+        [
+            ("00:00:00.000001+15:59:59", 1, maxOffset),
+            ("23:59:59.999999-15:59:59", day - 1, -maxOffset),
+            ("24:00:00.000000+00:00:00", day, 0),
+            ("24:00:00+00", day, 0),
+            ("12:30:00+01", halfPastNoon, hour),
+            ("12:30-01:30", halfPastNoon, -hour - halfHour),
+        ];
+        foreach (var (text, local, offset) in cases)
         {
+            var expected = new TimeWithOffset(local, offset);
             var value = TimeWithOffset.Parse(text);
-            await Assert.That(TimeWithOffset.Parse(value.ToString())).IsEqualTo(value);
-            await Assert.That(value.CompareTo(value)).IsEqualTo(0);
-            await Assert.That(value.GetHashCode()).IsEqualTo(value.GetHashCode());
+            await Assert.That(value).IsEqualTo(expected);
+            await Assert.That(TimeWithOffset.Parse(value.ToString())).IsEqualTo(expected);
+            await Assert.That(value.CompareTo(expected)).IsEqualTo(0);
+            await Assert.That(value.GetHashCode()).IsEqualTo(expected.GetHashCode());
         }
 
         await Assert.That(new TimeWithOffset(0, 1).CompareTo(new(0, 0))).IsLessThan(0);

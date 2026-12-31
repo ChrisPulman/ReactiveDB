@@ -8,10 +8,13 @@ namespace ReactiveDB;
 /// <param name="shared">Shared names for a multi-column join.</param>
 /// <param name="nullSafe">Whether two null values are equal.</param>
 /// <param name="policies">Optional comparison policy for each key in declaration order.</param>
-internal sealed class SqlJoinKeys(string[] shared, bool nullSafe, SqlCollation?[]? policies = null) : IEqualityComparer<object>
+internal sealed class SqlJoinKeys(string[] shared, bool nullSafe, SqlTextPolicy[]? policies = null) : IEqualityComparer<object>
 {
     /// <summary>Represents an indexable SQL null for null-safe equality.</summary>
     private static readonly object NullKey = new();
+
+    /// <summary>Policies of the current statement, resolved when the first key is read.</summary>
+    private SqlCollation?[]? _collations;
 
     /// <summary>Compares lists by content and numbers across compatible CLR types.</summary>
     /// <param name="left">First key.</param>
@@ -48,7 +51,7 @@ internal sealed class SqlJoinKeys(string[] shared, bool nullSafe, SqlCollation?[
     /// <returns>Unmodified key.</returns>
     /// <exception cref="FormatException">A collated key is neither text nor null.</exception>
     internal static object? Validate(object? value, SqlCollation? policy) =>
-        policy is not null && value is not (null or string) ? throw new FormatException("COLLATE requires text operands.") : value;
+        policy is not null && value is not (null or string) ? throw SqlTextPolicy.NotText(value) : value;
 
     /// <summary>Reads a scalar key or reuses a source row as a composite key.</summary>
     /// <param name="row">Source row.</param>
@@ -58,12 +61,12 @@ internal sealed class SqlJoinKeys(string[] shared, bool nullSafe, SqlCollation?[
     {
         if (shared.Length <= 1)
         {
-            return Scalar(Validate(SqlJoinLink.Read(row, column), policies?[0]))!;
+            return Scalar(Validate(SqlJoinLink.Read(row, column), Policy(0)))!;
         }
 
         for (var index = 0; index < shared.Length; index++)
         {
-            if (Validate(SqlJoinLink.Read(row, shared[index]), policies?[index]) is null)
+            if (Validate(SqlJoinLink.Read(row, shared[index]), Policy(index)) is null)
             {
                 return null!;
             }
@@ -82,13 +85,13 @@ internal sealed class SqlJoinKeys(string[] shared, bool nullSafe, SqlCollation?[
     {
         if (shared.Length <= 1)
         {
-            return Equal(x, y, policies?[0]);
+            return Equal(x, y, Policy(0));
         }
 
         for (var index = 0; index < shared.Length; index++)
         {
             var name = shared[index];
-            if (!Equal(SqlJoinLink.Read(x, name), SqlJoinLink.Read(y, name), policies?[index]))
+            if (!Equal(SqlJoinLink.Read(x, name), SqlJoinLink.Read(y, name), Policy(index)))
             {
                 return false;
             }
@@ -102,15 +105,21 @@ internal sealed class SqlJoinKeys(string[] shared, bool nullSafe, SqlCollation?[
     {
         if (shared.Length <= 1)
         {
-            return Hash(obj, policies?[0]);
+            return Hash(obj, Policy(0));
         }
 
         var hash = default(HashCode);
         for (var index = 0; index < shared.Length; index++)
         {
-            hash.Add(Hash(SqlJoinLink.Read(obj, shared[index]), policies?[index]));
+            hash.Add(Hash(SqlJoinLink.Read(obj, shared[index]), Policy(index)));
         }
 
         return hash.ToHashCode();
     }
+
+    /// <summary>Gets the policy of one key.</summary>
+    /// <param name="index">Key position.</param>
+    /// <returns>Collation, or null.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private SqlCollation? Policy(int index) => policies is null ? null : (_collations ??= Array.ConvertAll(policies, static policy => policy.Current))[index];
 }

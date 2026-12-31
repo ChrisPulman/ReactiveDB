@@ -48,9 +48,9 @@ A strength name cannot be combined with another modifier, and a modifier cannot 
 - Case is part of the third level, together with variants such as full-width and circled forms. `nocase` ignores all of them.
 - `noaccent` keeps third-level differences. Ligatures such as `æ` therefore stay different from `ae`; use `primary` to match them.
 - An unpaired surrogate counts as U+FFFD, as in binary comparison.
-- Equality, `IN`, `BETWEEN`, `DISTINCT`, grouping, joins, set operations, windows, sorting, `min`, `max`, `arg_min`, `arg_max`, `NULLIF`, simple `CASE`, `greatest` and `least` use the same weights.
-- `= ALL`, `<> ANY` and range comparisons with `ANY` or `ALL` need the locale collation on the subquery column, as in `v > ALL (SELECT x COLLATE sv FROM t)`. Only a collation on the left side fails with an error.
-- `mode`, histograms and pattern matching (`LIKE`, `GLOB`, `SIMILAR TO`) do not use the locale collation.
+- Equality, `IN`, `BETWEEN`, `DISTINCT`, grouping, joins, set operations, windows, sorting, `min`, `max`, `arg_min`, `arg_max`, `mode`, `list_contains`, `NULLIF`, simple `CASE`, `greatest` and `least` use the same weights.
+- `= ALL`, `<> ANY` and range comparisons with `ANY` or `ALL` need the collation on the subquery column, as in `v > ALL (SELECT x COLLATE sv FROM t)`. Only a collation on the left side fails with an error.
+- Histograms, pattern matching (`LIKE`, `GLOB`, `SIMILAR TO`) and text search (`contains`, `starts_with`, `ends_with`) reject a locale collation with an error. [Explicit text comparison policies](explicit-collate.md) lists every operation.
 
 `icu_sort_key(text, name)` returns a binary key whose byte order matches the collation. Keys of locale collations start with the byte `2`; keys of the other collations start with `1`. Keys are not portable across data versions.
 

@@ -11,8 +11,8 @@ namespace ReactiveDB;
 /// <param name="Name">Bound column or output alias.</param>
 /// <param name="Descending">Reverse non-null values.</param>
 /// <param name="NullsFirst">Place null values before non-null values.</param>
-/// <param name="Collation">Optional text comparison policy.</param>
-internal readonly record struct SqlOrder(string Name, bool Descending, bool NullsFirst, SqlCollation? Collation = null)
+/// <param name="Policy">Text comparison policy, which can belong to an enclosing query.</param>
+internal readonly record struct SqlOrder(string Name, bool Descending, bool NullsFirst, SqlTextPolicy Policy = default)
 {
     /// <summary>Markers that can require a scalar ordering reader.</summary>
     internal static readonly System.Buffers.SearchValues<char> ExpressionMarkers = System.Buffers.SearchValues.Create("(-+*/%<");
@@ -21,6 +21,9 @@ internal readonly record struct SqlOrder(string Name, bool Descending, bool Null
     private static readonly Regex Term = new(
         """\A(?<name>"(?:[^"]|"")*"|\w+(?:\.\w+|\s*\(.*\))?|(?<math>.+?(?:[-+*/%]|<=>).+?))(?:\s+COLLATE\s+(?<collation>\w+(?:\.\w+)*))?(?:\s+(?<direction>ASC|DESC))?(?:\s+NULLS\s+(?<placement>FIRST|LAST))?\z""",
         RegexOptions.IgnoreCase | RegexOptions.NonBacktracking | RegexOptions.CultureInvariant | RegexOptions.Singleline);
+
+    /// <summary>Gets the optional text comparison policy.</summary>
+    internal SqlCollation? Collation => Policy.Current;
 
     /// <summary>Resolves projection positions and expands ALL in output order.</summary>
     /// <param name="clause">Ordering clause body.</param>
@@ -54,7 +57,7 @@ internal readonly record struct SqlOrder(string Name, bool Descending, bool Null
                 return Array.ConvertAll(projection, column => new SqlOrder(column, descending, first));
             }
 
-            keys[index] = new(term.Groups["math"].Success ? name : ResolveName(name, projection), descending, first, collation.Success ? SqlCollation.Parse(collation.Value) : null);
+            keys[index] = new(term.Groups["math"].Success ? name : ResolveName(name, projection), descending, first, collation.Success ? new(SqlCollation.Parse(collation.Value)) : default);
         }
 
         return keys;
@@ -134,15 +137,14 @@ internal readonly record struct SqlOrder(string Name, bool Descending, bool Null
     /// <summary>Resolves an explicit sort policy against the selected expression's policy.</summary>
     /// <param name="policy">Policy of the bound sort expression.</param>
     /// <returns>The bound sort term.</returns>
-    internal SqlOrder WithCollation(SqlCollation? policy) =>
-        policy is null ? this : this with { Collation = SqlCollation.Resolve(Collation, policy) };
+    internal SqlOrder WithCollation(SqlTextPolicy policy) => policy.IsDefined ? this with { Policy = SqlTextPolicy.Combine(Policy, policy) } : this;
 
     /// <summary>Validates a key before passing it to a sort routine.</summary>
     /// <param name="value">Computed key.</param>
     /// <returns>Unchanged value.</returns>
     /// <exception cref="FormatException">A collated sort receives a non-text value.</exception>
     internal object? Validate(object? value) =>
-        Collation is not null && value is not (null or string) ? throw new FormatException("COLLATE requires text operands.") : value;
+        Collation is not null && value is not (null or string) ? throw SqlTextPolicy.NotText(value) : value;
 
     /// <summary>Applies direction and null placement independently.</summary>
     /// <param name="first">First key.</param>
@@ -202,6 +204,6 @@ internal readonly record struct SqlOrder(string Name, bool Descending, bool Null
             return SqlComparison.Compare(left, right);
         }
 
-        return left is string a && right is string b ? policy.Compare(a, b) : throw new FormatException("COLLATE requires text operands.");
+        return left is string a && right is string b ? policy.Compare(a, b) : throw SqlTextPolicy.NotText(left is string ? right : left);
     }
 }

@@ -266,7 +266,7 @@ DROP TABLE sales;
 ```
 
 - SQL-created tables already have column mappings. For a typed table created with `tx.Create`, use `WithColumn` for each readable column and `WithRowFactory` to construct rows for inserts and updates. Include the key and all fields you want to preserve. Register the same mapping when reopening a file.
-- An insert takes a finite query such as `VALUES`, `SELECT` or `WITH`. By default or with `BY POSITION`, supply values in column registration order. An explicit list maps positions to the listed names. `BY NAME` matches query labels to columns. Names are case-insensitive. Missing columns are passed as null. Check the CLR types in your factory, particularly for 64-bit series values and decimal arithmetic.
+- An insert takes a finite query such as `VALUES`, `SELECT` or `WITH`. By default or with `BY POSITION`, supply values in column registration order. An explicit list maps positions to the listed names. Positional inserts allow repeated source labels and expressions. The source must return one column for each target position, even when it returns no rows. `BY NAME` matches query labels to columns. Names are case-insensitive. Missing columns are passed as null. Check the CLR types in your factory, particularly for 64-bit series values and decimal arithmetic.
 - A plain insert rejects the batch on a duplicate key. `OR IGNORE` skips existing keys and later duplicates. `OR REPLACE` replaces complete rows. The result counts accepted input rows, including replacements. The engine buffers the input before writing.
 - Assignments in one update read the original row. Updates and deletes return the number of matching rows. For a single table, omitting `WHERE` affects every row. Truncation removes all rows and retains the table. Dropping removes the table and returns zero.
 - `ExecuteSqlSignal` is cold. Complete any subscription on a transaction before leaving its callback. A successful transaction-local signal reports staged changes.
@@ -908,6 +908,8 @@ The result is 1, 2, 3 and 4. The edge from 3 back to 1 cannot restart the cycle 
 `UNION ALL` preserves duplicates and skips the visited set. Include a stopping condition or use a streaming outer `LIMIT`. Sorting and aggregation can require all rows before the limit takes effect. Ordinary recursive definitions stream by default. Use `AS MATERIALIZED` to buffer a finite result for reuse.
 
 The two operands must have the same width. Columns match by position. Put the recursive reference in the final operand and place ordering and paging in the outer query.
+
+In a positional insertion, an explicit recursive heading supplies the names for every anchor and step position. Repeated expressions or expression aliases remain separate values, just as in a headed nonrecursive insertion source. For example, `WITH RECURSIVE t(x, y) AS (SELECT 1, 2 UNION ALL SELECT x + 1, x + 1 FROM t WHERE x < 3) INSERT INTO items SELECT x, y FROM t` inserts `(1, 2)`, `(2, 2)` and `(3, 3)`. The heading must contain unique names and match the source width. Standalone queries retain their existing duplicate projection name validation.
 
 When the seed or step contains a volatile operation, references share the generated rows within one execution under either materialization directive. An unkeyed scan buffers only the prefix produced so far. A later scan can replay that prefix and request more rows. Enumerating the query again starts a fresh execution.
 

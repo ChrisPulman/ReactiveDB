@@ -13,6 +13,9 @@ public sealed class TextPaddingTests
     public async Task Functions()
     {
         await GroupingAssertions.CheckAsync(
+            "SELECT translate('abcaba','ab','X'), replace('aaaa','aa','b'), lpad('ab',5,'xy')",
+            [["XcXX", "bb", "xyxab"]]);
+        await GroupingAssertions.CheckAsync(
             "SELECT lpad('😀',3,'ab'), rpad('😀',3,'ab'), lpad('😀a',1,'x'), rpad('abc',0,''), "
             + "repeat('😀',2), repeat('a',-1), repeat('',3), translate('😀abc','😀ab','xy'), "
             + "translate('aaa','aa','xy'), translate('abc','',''), lpad('abc',2,''), rpad('a',1,'')",

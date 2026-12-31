@@ -4,13 +4,10 @@
 
 namespace ReactiveDB.Tests;
 
-/// <summary>Checks zone metadata upgrades of released recovery payloads.</summary>
+/// <summary>Checks zone metadata upgrades of explicit legacy recovery payloads.</summary>
 public sealed class ZoneMetadataLegacyTests
 {
-    /// <summary>Checkpoint fixture written by a released package.</summary>
-    private const string Checkpoint = "alpha1.dbrx";
-
-    /// <summary>Legacy journal fixture at version three.</summary>
+    /// <summary>Legacy journal segment at version three.</summary>
     private const string LegacySegment = "00000000000000000003.wal";
 
     /// <summary>Journal segment produced by the next commit.</summary>
@@ -35,23 +32,29 @@ public sealed class ZoneMetadataLegacyTests
     private const int RowCount = 3;
 
     /// <summary>Replays the old files, writes new metadata, checkpoints, and reopens all data.</summary>
+    /// <param name="catalog">Whether the older payload supports catalog entries.</param>
     /// <returns>Test completion.</returns>
     [Test]
-    public async Task LegacyCheckpointAndJournalUpgrade()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task LegacyCheckpointAndJournalUpgrade(bool catalog)
     {
         var directory = Directory.CreateTempSubdirectory();
         var path = Path.Combine(directory.FullName, "upgrade.dbrx");
         var token = CancellationToken.None;
         try
         {
-            File.Copy(LegacyFixtureTests.Fixture(Checkpoint), path);
+            var checkpointTag = catalog ? "ReactiveDB/Checkpoint3" : "ReactiveDB/Checkpoint2";
+            var journalTag = catalog ? "ReactiveDB/WAL2" : "ReactiveDB/WAL1";
+            var previous = Guid.NewGuid();
+            var replay = Guid.NewGuid();
+            await WritePayloadAsync(path, $"""["{checkpointTag}",2,"{previous}",["items","id INTEGER PRIMARY KEY, name TEXT",1,[["1","checkpoint"]]]]""");
             var journal = Directory.CreateDirectory($"{path}.wal");
             var legacyPath = Path.Combine(journal.FullName, LegacySegment);
-            File.Copy(LegacyFixtureTests.Fixture(LegacySegment), legacyPath);
-            await Assert.That(await CatalogFormatGateTests.TagAsync(path)).IsEqualTo("ReactiveDB/Checkpoint2");
-            await Assert.That(await CatalogFormatGateTests.TagAsync(legacyPath)).IsEqualTo("ReactiveDB/WAL1");
+            await WritePayloadAsync(legacyPath, $"""["{journalTag}",3,"{previous}","{replay}",["items",null,2,[["2","journal"]],[]]]""");
+            await Assert.That(await CatalogFormatGateTests.TagAsync(path)).IsEqualTo(checkpointTag);
+            await Assert.That(await CatalogFormatGateTests.TagAsync(legacyPath)).IsEqualTo(journalTag);
 
-            Guid parent;
             Guid committed;
             await using (var database = await DatabaseFile.OpenAsync(path, new(), token))
             {
@@ -59,13 +62,13 @@ public sealed class ZoneMetadataLegacyTests
                 await Assert.That(initial.Length).IsEqualTo(ThirdIndex);
                 await Assert.That(initial[0][NameColumn]).IsEqualTo("checkpoint");
                 await Assert.That(initial[1][NameColumn]).IsEqualTo("journal");
-                parent = database.Current.CommitId;
+                await Assert.That(database.Current.CommitId).IsEqualTo(replay);
                 _ = await database.ExecuteSqlAsync("INSERT INTO items VALUES (3,'after')", token);
                 committed = database.Current.CommitId;
                 using var segment = await JournalFiles.ReadAsync(Path.Combine(journal.FullName, NewSegment), token);
                 var record = segment.RootElement;
                 await Assert.That(record[0].GetString()).IsEqualTo("ReactiveDB/WAL3");
-                await Assert.That(record[ThirdIndex].GetGuid()).IsEqualTo(parent);
+                await Assert.That(record[ThirdIndex].GetGuid()).IsEqualTo(replay);
                 await Assert.That(record[FourthIndex].GetGuid()).IsEqualTo(committed);
                 await Assert.That(record[JournalZoneIndex].GetString()).IsEqualTo(ZoneVersion);
             }
@@ -93,6 +96,16 @@ public sealed class ZoneMetadataLegacyTests
         {
             directory.Delete(recursive: true);
         }
+    }
+
+    /// <summary>Builds an older reader payload with its checksum.</summary>
+    /// <param name="path">Destination file.</param>
+    /// <param name="payload">Explicit legacy JSON.</param>
+    /// <returns>Write completion.</returns>
+    private static Task WritePayloadAsync(string path, string payload)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(payload);
+        return File.WriteAllBytesAsync(path, [.. System.Security.Cryptography.SHA256.HashData(bytes), .. bytes]);
     }
 
     /// <summary>Checks the checkpoint, legacy journal and new journal values.</summary>

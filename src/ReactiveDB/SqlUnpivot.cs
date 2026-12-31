@@ -96,9 +96,9 @@ internal sealed class SqlUnpivot
         {
             var position = retained.Length + 1 + i;
             var (common, policy) = Domain(i);
-            if (policy is not null)
+            if (policy.IsDefined)
             {
-                policies ??= new SqlCollation?[names.Length];
+                policies ??= new SqlTextPolicy[names.Length];
                 policies[position] = policy;
             }
 
@@ -112,24 +112,24 @@ internal sealed class SqlUnpivot
             structs[position] = schema;
         }
 
-        return new(names, Expand(retained, token), new(null, Match.Empty, types, structs) { Collations = policies });
+        return new(names, Expand(retained, token), new(null, Match.Empty, types, structs) { Policies = policies });
     }
 
     /// <summary>Copies declarations and comparison policies of unchanged input columns.</summary>
     /// <param name="retained">Visible columns outside the unpivot groups.</param>
     /// <param name="types">Result declarations.</param>
     /// <returns>Optional struct accessors and text policies in output order.</returns>
-    private (ISqlStruct?[]? Structs, SqlCollation?[]? Policies) Carry(string[] retained, string?[] types)
+    private (ISqlStruct?[]? Structs, SqlTextPolicy[]? Policies) Carry(string[] retained, string?[] types)
     {
         ISqlStruct?[]? structs = null;
-        SqlCollation?[]? policies = null;
+        SqlTextPolicy[]? policies = null;
         for (var index = 0; index < retained.Length; index++)
         {
             var reader = _columns[retained[index]];
             types[index] = SqlTypeInspection.Declaration(reader);
-            if (SqlCollatedReader<Row>.Policy(reader) is { } policy)
+            if (SqlCollatedReader<Row>.Of(reader) is { IsDefined: true } policy)
             {
-                policies ??= new SqlCollation?[types.Length];
+                policies ??= new SqlTextPolicy[types.Length];
                 policies[index] = policy;
             }
 
@@ -148,20 +148,15 @@ internal sealed class SqlUnpivot
     /// <summary>Reconciles every selector contributing to a single output value.</summary>
     /// <param name="index">Value position.</param>
     /// <returns>Common declaration and explicit text comparison policy.</returns>
-    private (string? Type, SqlCollation? Policy) Domain(int index)
+    private (string? Type, SqlTextPolicy Policy) Domain(int index)
     {
         var common = (string?)"NULL";
-        SqlCollation? policy = null;
+        SqlTextPolicy policy = default;
         foreach (var entry in _entries)
         {
             var selector = entry.Selectors[index];
             common = SqlSetType.Common(common, SqlTypeInspection.Declaration(selector));
-            if (SqlCollatedReader<Row>.Policy(selector) is not { } current)
-            {
-                continue;
-            }
-
-            policy = SqlCollation.Resolve(policy, current);
+            policy = SqlTextPolicy.Combine(policy, SqlCollatedReader<Row>.Of(selector));
         }
 
         return (common, policy);

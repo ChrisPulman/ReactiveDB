@@ -4,6 +4,7 @@
 
 using System.Diagnostics;
 using ReactiveDB.Paged;
+using ReactiveDB.Paged.Probe;
 
 const int defaultRows = 2_000_000;
 
@@ -21,22 +22,35 @@ var rows = args.Length == 0 ? defaultRows : int.Parse(args[0], System.Globalizat
 
 ArgumentOutOfRangeException.ThrowIfLessThan(rows, 1);
 
-var path = Path.Combine(Path.GetTempPath(), $"reactivedb-paged-probe-{Guid.NewGuid():N}.dbrx");
+var create = args is [_, "create", _];
+
+var verify = args is [_, "verify", _];
+
+var path = create || verify ? args[2] : Path.Combine(Path.GetTempPath(), $"reactivedb-paged-probe-{Guid.NewGuid():N}.dbrx");
 
 try
 {
-    await using (var database = await PagedDatabase.OpenAsync(path, columns, cacheBytes, CancellationToken.None))
+    if (!verify)
     {
+        if (File.Exists(path))
+        {
+            throw new IOException("The probe requires a new file.");
+        }
+
+        await using var database = await PagedDatabase.OpenAsync(path, columns, cacheBytes, CancellationToken.None);
         _ = await database.AppendAsync(Rows(rows), CancellationToken.None);
     }
 
+    var fileBytes = new FileInfo(path).Length;
+    const int commitSlots = 2;
+    var dataPages = (fileBytes / pageBytes) - commitSlots;
     var watch = Stopwatch.StartNew();
     await using var reopened = await PagedDatabase.OpenAsync(path, columns, cacheBytes, CancellationToken.None);
     await ReportAsync("reopen", watch, reopened);
     var expected = ((long)rows / modulus * (modulus - threshold)) + Math.Max(0, (rows % modulus) - threshold);
     watch.Restart();
     var actual = await reopened.Current.CountAtLeastAsync(1, threshold, CancellationToken.None);
-    if (actual != expected)
+    if (actual != expected || reopened.Misses != dataPages)
     {
         throw new InvalidDataException("Threshold count differs from the generated data.");
     }
@@ -54,14 +68,16 @@ try
         scanned++;
     }
 
-    if (scanned != rows)
+    if (scanned != rows || reopened.Misses + reopened.Hits != dataPages + dataPages)
     {
         throw new InvalidDataException("Scan omitted generated rows.");
     }
 
     await ReportAsync("row-scan", watch, reopened);
+    await Console.Out.WriteLineAsync($"scanned={scanned} atLeast90={actual}");
     await reopened.DisposeAsync();
     await CheckLookupsAsync(path, rows);
+    await new SqlProbe(path, rows, dataPages, cacheBytes, modulus).RunAsync();
     await Console.Out.WriteLineAsync($"rows={rows} fileBytes={new FileInfo(path).Length} vector={System.Numerics.Vector.IsHardwareAccelerated} "
         + $"heapLimit={GC.GetGCMemoryInfo().TotalAvailableMemoryBytes}");
     if (args.Length > 1 && args[1] == "constrained")
@@ -71,7 +87,10 @@ try
 }
 finally
 {
-    File.Delete(path);
+    if (!create && !verify)
+    {
+        File.Delete(path);
+    }
 }
 
 static async Task CheckLookupsAsync(string path, int rows)
@@ -121,8 +140,8 @@ static async Task CheckLookupsAsync(string path, int rows)
 
     watch.Stop();
     await Console.Out.WriteLineAsync($"warm-lookup keys={warmKeys} lookups={warmRounds * warmKeys} microsecondsEach={watch.Elapsed.TotalMicroseconds / (warmRounds * warmKeys):F2} "
-        + $"pagesLoaded={loaded} pagesReadWarm={warm.Misses - loaded}");
-    if (warm.Misses != loaded)
+        + $"pagesLoaded={loaded} pagesReadWarm={warm.Misses - loaded} residentBytes={warm.ResidentBytes}");
+    if (warm.Misses != loaded || warm.ResidentBytes > warmCacheBytes)
     {
         throw new InvalidDataException("A warm lookup read a page.");
     }

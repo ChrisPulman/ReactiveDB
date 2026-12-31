@@ -10,6 +10,9 @@ namespace ReactiveDB;
 /// <param name="type">Projected SQL type.</param>
 internal sealed class SqlProjectionReader<T>(Func<T, object?> read, string type)
 {
+    /// <summary>Gets the reader without its type.</summary>
+    internal Func<T, object?> Source => read;
+
     /// <summary>Gets the type exposed by projections and type inspection.</summary>
     private string Declaration { get; } = type;
 
@@ -29,6 +32,12 @@ internal sealed class SqlProjectionReader<T>(Func<T, object?> read, string type)
         SqlProjectionReader<T> scalar => scalar.Declaration,
         _ => null,
     };
+
+    /// <summary>Attaches a collation below the type.</summary>
+    /// <param name="policy">Collation of the values.</param>
+    /// <returns>Projection reader with its collation.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal Func<T, object?> Collate(SqlTextPolicy policy) => Bind(SqlCollatedReader<T>.Inherit(read, policy), Declaration);
 
     /// <summary>Evaluates the original scalar exactly once.</summary>
     /// <param name="row">Source row.</param>

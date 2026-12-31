@@ -29,16 +29,16 @@ public sealed class QueryRecursivePolicyTests
     {
         var first = SqlCollation.Binary;
         var second = SqlCollation.Parse("nocase");
-        SqlCollation?[] original = [first, null];
+        SqlTextPolicy[] original = [new(first), default];
         var rows = Array.Empty<IReadOnlyDictionary<string, object?>>().ToAsyncEnumerable();
-        var seed = new SqlResult(["a", "b"], rows, new SqlOrigin(null, Match.Empty) { Collations = original });
-        var step = new SqlResult(["a", "b"], rows, new SqlOrigin(null, Match.Empty) { Collations = [null, second] });
+        var seed = new SqlResult(["a", "b"], rows, new SqlOrigin(null, Match.Empty) { Policies = original });
+        var step = new SqlResult(["a", "b"], rows, new SqlOrigin(null, Match.Empty) { Policies = [default, new(second)] });
 
         seed = seed with { Origin = new SqlSetPlan(seed, step, seed.Names, false, CancellationToken.None).Origin };
         await Assert.That(seed.Origin!.Collations![0]).IsSameReferenceAs(first);
         await Assert.That(seed.Origin.Collations[1]).IsSameReferenceAs(second);
-        await Assert.That(original[0]).IsSameReferenceAs(first);
-        await Assert.That(original[1]).IsNull();
+        await Assert.That(original[0].Fixed).IsSameReferenceAs(first);
+        await Assert.That(original[1].Fixed).IsNull();
         var again = new SqlSetPlan(seed, step, seed.Names, false, CancellationToken.None);
         await Assert.That(SqlRecursiveResolution.Same(seed.Origin, again.Origin, seed.Names.Length)).IsTrue();
     }

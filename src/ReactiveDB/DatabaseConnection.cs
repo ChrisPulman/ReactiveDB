@@ -72,6 +72,9 @@ public sealed partial class DatabaseConnection : ISqlReturningExecutor, IAsyncDi
     /// <summary>Gets a copy of the attached catalog names, excluding the primary database.</summary>
     public IReadOnlyList<string> AttachedDatabases => [.. State.Bindings.Keys];
 
+    /// <summary>Gets the budget of the database that evaluates queries, or null. It can be an attached database that USE has selected.</summary>
+    internal MemoryBudget? SelectedBudget => (State.Selection?.Database ?? _primary).Executor.HostState.MemoryBudget;
+
     /// <summary>Gets the current immutable binding set.</summary>
     private CatalogState State => _state ?? throw new ObjectDisposedException(nameof(DatabaseConnection));
 
@@ -296,6 +299,11 @@ public sealed partial class DatabaseConnection : ISqlReturningExecutor, IAsyncDi
             var database = borrowed ?? LiveAttachment(path!, readOnly) ?? (path == ":memory:"
                 ? new SqlAttachedDatabase(new Database(), readOnly)
                 : new SqlAttachedDatabase(await SqlAttachmentFile.OpenAsync(_grant, path!, readOnly, token).ConfigureAwait(false), readOnly, true));
+            if (borrowed is null)
+            {
+                database.Executor.HostState.MemoryOwner = _primary.Executor.HostState;
+            }
+
             var updated = new Dictionary<string, SqlAttachedDatabase>(bindings, bindings.Comparer) { [alias] = database };
             ProtectTemporary(updated.Values);
             _state = new(updated, state.Selection);

@@ -204,7 +204,9 @@ public sealed class SqlExternalSortMergeTests
         await Assert.That(resources.MemoryReservedBytes).IsEqualTo(0L);
         await Assert.That(resources.SpillReservedBytes).IsEqualTo(0L);
         await Assert.That(resources.OwnedSpillFileCount).IsEqualTo(0);
-        await Assert.That(Directory.Exists(resources.SpillDirectory)).IsFalse();
-        await Assert.That(resources.CleanupFailures).IsEmpty();
+        await Assert.That(resources.CleanupFailures).IsEmpty()
+            .Because(string.Join(Environment.NewLine, resources.CleanupFailures));
+        await Assert.That(Directory.Exists(resources.SpillDirectory)).IsFalse()
+            .Because($"All runs must be removed before returning from the sort at {resources.SpillDirectory}.");
     }
 }

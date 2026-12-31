@@ -36,10 +36,10 @@ A file opens with every well-formed release. The library then uses its embedded 
 
 A journal entry has the new content of a changed row, but not the row that it replaced. That is not sufficient when the primary key is a generated
 column that depends on zone rules. The journal then lists the new and the replaced row among the removed rows. Earlier versions
-replay these entries correctly, so the format version did not change. Versions up to alpha.5 did not list them. If such a journal has another release
+replay these entries correctly, so the format version did not change. Versions through `0.0.1-alpha.5` did not list them. If such a journal has another release
 and changes such a table, the open is refused. Open the database with the version that wrote it, run a checkpoint, and open it again.
 
-Versions up to alpha.5 reject every file whose release differs from their own. A downgrade is therefore refused after the
+Versions through `0.0.1-alpha.5` reject every file whose release differs from their own. A downgrade is therefore refused after the
 first write with a newer release, and never gives different results.
 
 ### Fixtures of another release

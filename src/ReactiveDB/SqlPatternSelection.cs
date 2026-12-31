@@ -177,6 +177,6 @@ internal sealed class SqlPatternSelection
 
         return _similar is { } similar
             ? similar.MatchesWhole(value)
-            : SqlLike.Match(value, _pattern, _escape, _insensitive, token) == true;
+            : SqlLike.Match(value, _pattern, _escape, _insensitive, token: token) == true;
     }
 }

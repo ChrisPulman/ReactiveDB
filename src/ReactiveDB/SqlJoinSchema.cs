@@ -39,7 +39,7 @@ internal sealed class SqlJoinSchema
         string[] shared,
         SqlJoinSchema? previous,
         SqlLateral? lateral,
-        (SqlCollation?[]? Left, SqlCollation?[]? Right) policies = default)
+        (SqlTextPolicy[]? Left, SqlTextPolicy[]? Right) policies = default)
     {
         _chained = previous is not null;
         _left = SqlProjection.Source(statement, false);
@@ -190,38 +190,30 @@ internal sealed class SqlJoinSchema
     /// <returns>Hash and equality rules in key order.</returns>
     internal SqlJoinKeys Comparer(string[] shared, (string Left, string Right, bool NullSafe) names)
     {
-        SqlCollation?[]? policies = null;
-        if (shared.Length == 0)
+        if (shared.Length != 0)
         {
-            var left = SqlCollatedReader<SqlJoinPair>.Policy(Scope[_chained ? names.Left : $"{_left}.{names.Left}"]);
-            var right = SqlCollatedReader<SqlJoinPair>.Policy(Scope[$"{_right}.{names.Right}"]);
-            if (left is not null || right is not null)
-            {
-                policies = [SqlCollation.Resolve(left, right)];
-            }
-        }
-        else
-        {
-            policies = SharedPolicies(shared);
+            return new(shared, names.NullSafe, SharedPolicies(shared));
         }
 
-        return new(shared, names.NullSafe, policies);
+        var policy = SqlCollatedReader<SqlJoinPair>.Resolve(Scope[_chained ? names.Left : $"{_left}.{names.Left}"], Scope[$"{_right}.{names.Right}"]);
+        return new(shared, names.NullSafe, policy.IsDefined ? [policy] : null);
     }
 
     /// <summary>Gets the resolved policies in USING or NATURAL key order.</summary>
     /// <param name="shared">Shared column names.</param>
     /// <returns>Policies by key position or null when all keys use default equality.</returns>
-    internal SqlCollation?[]? SharedPolicies(string[] shared)
+    internal SqlTextPolicy[]? SharedPolicies(string[] shared)
     {
-        SqlCollation?[]? policies = null;
+        SqlTextPolicy[]? policies = null;
         for (var index = 0; index < shared.Length; index++)
         {
-            if (SqlCollatedReader<SqlJoinPair>.Policy(Scope[shared[index]]) is not { } policy)
+            var policy = SqlCollatedReader<SqlJoinPair>.Of(Scope[shared[index]]);
+            if (!policy.IsDefined)
             {
                 continue;
             }
 
-            policies ??= new SqlCollation?[shared.Length];
+            policies ??= new SqlTextPolicy[shared.Length];
             policies[index] = policy;
         }
 
@@ -233,11 +225,11 @@ internal sealed class SqlJoinSchema
     /// <param name="names">Source labels.</param>
     /// <param name="alias">Source qualifier.</param>
     /// <param name="policies">Source comparison policies.</param>
-    private static void ApplyPolicies(Dictionary<string, Func<SqlJoinPair, object?>> columns, string[] names, string alias, SqlCollation?[]? policies)
+    private static void ApplyPolicies(Dictionary<string, Func<SqlJoinPair, object?>> columns, string[] names, string alias, SqlTextPolicy[]? policies)
     {
         for (var index = 0; index < names.Length; index++)
         {
-            if (policies?[index] is not { } policy)
+            if (policies?[index] is not { IsDefined: true } policy)
             {
                 continue;
             }
@@ -293,7 +285,7 @@ internal sealed class SqlJoinSchema
             return;
         }
 
-        var declared = SqlCollatedReader<SqlJoinPair>.Attach(SqlDeclaredReader<SqlJoinPair>.Bind(reader, type), SqlCollatedReader<SqlJoinPair>.Policy(reader));
+        var declared = SqlCollatedReader<SqlJoinPair>.Attach(SqlDeclaredReader<SqlJoinPair>.Bind(reader, type), SqlCollatedReader<SqlJoinPair>.Of(reader));
         SetReader(name, declared);
     }
 
@@ -341,13 +333,13 @@ internal sealed class SqlJoinSchema
     /// <param name="names">Wildcard labels.</param>
     /// <param name="policies">Right comparison policies.</param>
     /// <exception cref="ArgumentException">A key is missing or ambiguous.</exception>
-    private void BindRight(string[] left, string[] right, string[] shared, Dictionary<string, Func<SqlJoinPair, object?>> columns, List<string> names, SqlCollation?[]? policies)
+    private void BindRight(string[] left, string[] right, string[] shared, Dictionary<string, Func<SqlJoinPair, object?>> columns, List<string> names, SqlTextPolicy[]? policies)
     {
         for (var index = 0; index < right.Length; index++)
         {
             var name = right[index];
             var qualified = $"{_right}.{name}";
-            var read = SqlCollatedReader<SqlJoinPair>.Attach(pair => pair.Right?[name], policies?[index]);
+            var read = SqlCollatedReader<SqlJoinPair>.Attach(pair => pair.Right?[name], SqlTextPolicy.At(policies, index));
             columns.Add(qualified, read);
             if (SharedContains(shared, name))
             {
@@ -373,9 +365,7 @@ internal sealed class SqlJoinSchema
                 throw new ArgumentException("USING requires a column present on both sides.", nameof(shared));
             }
 
-            var leftPolicy = SqlCollatedReader<SqlJoinPair>.Policy(leftRead);
-            var rightPolicy = SqlCollatedReader<SqlJoinPair>.Policy(rightRead);
-            var policy = leftPolicy is null && rightPolicy is null ? null : SqlCollation.Resolve(leftPolicy, rightPolicy);
+            var policy = SqlCollatedReader<SqlJoinPair>.Resolve(leftRead, rightRead);
             columns[key] = SqlCollatedReader<SqlJoinPair>.Attach(pair => SqlJoinLink.Read(pair.Left ?? pair.Right, key), policy);
         }
     }
@@ -391,7 +381,7 @@ internal sealed class SqlJoinSchema
         {
             foreach (var name in previous.Columns.Keys)
             {
-                columns.Add(name, SqlCollatedReader<SqlJoinPair>.Attach(pair => SqlJoinLink.Read(pair.Left, name), SqlCollatedReader<SqlJoinPair>.Policy(previous.Columns[name])));
+                columns.Add(name, SqlCollatedReader<SqlJoinPair>.Attach(pair => SqlJoinLink.Read(pair.Left, name), SqlCollatedReader<SqlJoinPair>.Of(previous.Columns[name])));
             }
 
             return columns;

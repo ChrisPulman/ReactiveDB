@@ -133,7 +133,7 @@ public sealed class SqlWindowSpillTests
     {
         var columns = new Dictionary<string, Func<long, object?>> { ["v"] = SqlDeclaredReader<long>.Bind(static value => value, "INTEGER") };
         var window = new SqlWindow<long>("ROWS CURRENT ROW", columns, null);
-        _ = window.Bind("total", "SUM", "v", null, columns);
+        _ = window.Bind("total", "SUM", "v", null, columns, out _);
         List<Dictionary<string, object?>> results = [new()];
         window.ApplySpilled([1L], results, [[]], true, default);
         await Assert.That(results[0]["total"]).IsEqualTo(1M);

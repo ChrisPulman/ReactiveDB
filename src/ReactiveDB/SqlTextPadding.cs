@@ -56,6 +56,16 @@ internal static class SqlTextPadding
         };
     }
 
+    /// <summary>Adds one formatted field to a result, unless the query is cancelled or the text becomes too long.</summary>
+    /// <param name="output">Completed part of the result.</param>
+    /// <param name="field">Next field.</param>
+    internal static void Append(StringBuilder output, string field)
+    {
+        SqlQueryScope.Check();
+        _ = ResultLength((long)output.Length + field.Length, MaximumTextLength);
+        _ = output.Append(field);
+    }
+
     /// <summary>Dispatches text operations.</summary>
     /// <param name="name">Operation.</param>
     /// <param name="input">Input.</param>

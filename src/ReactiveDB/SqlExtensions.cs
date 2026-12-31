@@ -91,19 +91,26 @@ public static class SqlExtensions
             var mapped = new Dictionary<string, Func<SqlApplied<T>, object?>>(StringComparer.OrdinalIgnoreCase);
             foreach (var (name, read) in columns)
             {
-                mapped.Add(name, SqlStaticType.Attach<SqlApplied<T>>(pair => read(pair.Row), SqlStaticType.Of(read)));
+                mapped.Add(name, Applied(read));
             }
 
             var operands = new SqlDependent<SqlApplied<T>>();
             var rows = queries.Apply(source, statement, columns, operands, cancellationToken);
             var applied = new SqlPlan<SqlApplied<T>>(rows, statement, mapped, visible, queries, operands);
-            return new(applied.Names, applied.Core(cancellationToken), Origin(applied.CastTypes, applied.Structs, applied.Collations));
+            return new(applied.Names, applied.Core(cancellationToken), Origin(applied.CastTypes, applied.Structs, applied.Policies, applied.RenamedDuplicates));
         }
 
         var plan = new SqlPlan<T>(source, statement, columns, visible, queries, null, pointLookup ? null : layout);
-        return new(plan.Names, plan.Core(cancellationToken), Origin(plan.CastTypes, plan.Structs, plan.Collations));
+        return new(plan.Names, plan.Core(cancellationToken), Origin(plan.CastTypes, plan.Structs, plan.Policies, plan.RenamedDuplicates));
 
-        SqlOrigin Origin(string?[]? types, ISqlStruct?[]? structs, SqlCollation?[]? collations) => new(layout, statement, types, structs) { Collations = collations };
+        SqlOrigin Origin(string?[]? types, ISqlStruct?[]? structs, SqlTextPolicy[]? policies, bool renamed)
+        {
+            var origin = new SqlOrigin(layout, statement, types, structs) { Policies = policies };
+            return renamed ? origin with { RenamedDuplicates = true } : origin;
+        }
+
+        static Func<SqlApplied<T>, object?> Applied(Func<T, object?> read) =>
+            SqlCollatedReader<SqlApplied<T>>.Attach(SqlStaticType.Attach<SqlApplied<T>>(pair => read(pair.Row), SqlStaticType.Of(read)), SqlCollatedReader<T>.Of(read));
     }
 
     /// <summary>Parsed query state.</summary>
@@ -130,6 +137,9 @@ public static class SqlExtensions
 
         /// <summary>Optional expansion or duplicate elimination stage.</summary>
         private readonly Func<CancellationToken, IAsyncEnumerable<Row>>? _pipeline;
+
+        /// <summary>Collations of expanded outputs, or null when no output is an expanded collated list.</summary>
+        private readonly SqlTextPolicy[]? _expanded;
 
         /// <summary>Optional grouped projection.</summary>
         private readonly SqlAggregate<T>? _aggregate;
@@ -213,7 +223,7 @@ public static class SqlExtensions
             _mapping = new(columns, StringComparer.OrdinalIgnoreCase);
             ValidateColumns(_mapping);
             var selected = SqlGrammar.Projection(match, out var distinct);
-            _names = SqlProjection.Bind(match, selected, columns, _mapping, visible);
+            (_names, queries, RenamedDuplicates) = BindFields(match, selected, columns, visible, queries);
             var expansion = new SqlColumns(new(visible ?? columns.Keys, _mapping.Keys, visible is not null));
             (_source, _filter, _batchFiltered) = BindScan(source, match, queries, operands, expansion);
             var scanColumns = _mapping;
@@ -221,7 +231,7 @@ public static class SqlExtensions
 
             if (Array.Exists(_names, name => !_mapping.ContainsKey(name) && SqlUnnestSyntax.Required(name)))
             {
-                (_pipeline, CastTypes) = ExpandLists(match, distinct);
+                (_pipeline, CastTypes, _expanded) = ExpandLists(match, distinct);
                 _order = [];
                 return;
             }
@@ -268,6 +278,9 @@ public static class SqlExtensions
         /// <summary>Gets projected column names, including aggregate aliases.</summary>
         internal string[] Names => _names;
 
+        /// <summary>Gets whether duplicate output labels were assigned distinct storage keys.</summary>
+        internal bool RenamedDuplicates { get; }
+
         /// <summary>Gets explicit casts retained independently of materialized rows.</summary>
         internal string?[]? CastTypes { get; }
 
@@ -275,7 +288,7 @@ public static class SqlExtensions
         internal ISqlStruct?[]? Structs { get; }
 
         /// <summary>Gets explicit output collations by result position, or null when none are collated.</summary>
-        internal SqlCollation?[]? Collations => Collate();
+        internal SqlTextPolicy[]? Policies => Collate();
 
         /// <summary>Gets the limit representable by an indexed result buffer.</summary>
         private int BoundedLimit => (int)Math.Min(_streamLimit, int.MaxValue);
@@ -359,6 +372,26 @@ public static class SqlExtensions
         private static bool MatchesClause(string qualify, string order, Predicate<string> test) =>
             (qualify.Length != 0 && test(qualify)) || (order.Length != 0 && test(order));
 
+        /// <summary>Binds visible fields and disambiguates repeated labels for positional consumers.</summary>
+        /// <param name="statement">Parsed selection.</param>
+        /// <param name="selected">Projection text.</param>
+        /// <param name="columns">Input columns.</param>
+        /// <param name="visible">Optional joined wildcard.</param>
+        /// <param name="queries">Query scope and output binding mode.</param>
+        /// <returns>Expanded expressions, their scope and whether any storage keys were replaced.</returns>
+        private (string[] Names, SqlSubqueries? Queries, bool Renamed) BindFields(
+            Match statement,
+            string selected,
+            IReadOnlyDictionary<string, Func<T, object?>> columns,
+            string[]? visible,
+            SqlSubqueries? queries)
+        {
+            var names = SqlProjection.Bind(statement, selected, columns, _mapping, visible);
+            return queries?.Positional == true && SqlProjection.Disambiguate(names, _mapping, statement.ValueSpan) is { } aliases
+                ? (names, queries.WithProjectionAliases(aliases), true)
+                : (names, queries, false);
+        }
+
         /// <summary>Determines whether the query needs a reduction.</summary>
         /// <param name="selected">Projection text.</param>
         /// <param name="group">Grouping clause.</param>
@@ -389,9 +422,9 @@ public static class SqlExtensions
         /// <summary>Applies distinctness, ordering and paging to the expanded output.</summary>
         /// <param name="match">Original statement.</param>
         /// <param name="distinct">Optional distinct keys.</param>
-        /// <returns>Executable list projection and its column types.</returns>
+        /// <returns>Executable list projection with its column types and collations.</returns>
         /// <exception cref="FormatException">Conflicting projection stages.</exception>
-        private (Func<CancellationToken, IAsyncEnumerable<Row>> Pipeline, string?[] Types) ExpandLists(Match match, string[]? distinct)
+        private (Func<CancellationToken, IAsyncEnumerable<Row>> Pipeline, string?[] Types, SqlTextPolicy[]? Policies) ExpandLists(Match match, string[]? distinct)
         {
             var groups = match.Groups;
             if (groups["group"].Success || groups[HavingGroup].Success || groups["qualify"].Success || groups["windows"].Success)
@@ -403,7 +436,7 @@ public static class SqlExtensions
             var fetch = groups["fetch"];
             if (SqlUnnestSyntax.Streaming(groups, distinct) && !fetch.Success)
             {
-                return (token => unnest.Read(_source, _filter, token), unnest.Declarations);
+                return (token => unnest.Read(_source, _filter, token), unnest.Declarations, unnest.Policies);
             }
 
             var query = SqlUnnestSyntax.Tail(groups, distinct);
@@ -413,12 +446,13 @@ public static class SqlExtensions
             }
 
             var fields = new Dictionary<string, Func<Row, object?>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var name in _names)
+            for (var index = 0; index < _names.Length; index++)
             {
-                fields.Add(name, row => row[name]);
+                var name = _names[index];
+                fields.Add(name, SqlCollatedReader<Row>.Inherit(row => row[name], SqlTextPolicy.At(unnest.Policies, index)));
             }
 
-            return (new SqlPlan<Row>(unnest.Read(_source, _filter, CancellationToken.None), query, fields, null, null, null).Core, unnest.Declarations);
+            return (new SqlPlan<Row>(unnest.Read(_source, _filter, CancellationToken.None), query, fields, null, null, null).Core, unnest.Declarations, unnest.Policies);
         }
 
         /// <summary>Binds ordinary grouping and records volatile projections for finite-budget replay.</summary>
@@ -501,7 +535,7 @@ public static class SqlExtensions
             for (var index = 0; index < _names.Length; index++)
             {
                 var name = _names[index];
-                columns.Add(name, SqlCollatedReader<Row>.Attach(row => row[name], policies?[index]));
+                columns.Add(name, SqlCollatedReader<Row>.Attach(row => row[name], SqlTextPolicy.At(policies, index)));
             }
 
             var output = new SqlDistinct<Row>(keys, columns, _order, static row => row, false);
@@ -510,17 +544,23 @@ public static class SqlExtensions
 
         /// <summary>Finds the explicit collation of each output so derived queries can inherit it.</summary>
         /// <returns>Policies by output position, or null when none are collated.</returns>
-        private SqlCollation?[]? Collate()
+        private SqlTextPolicy[]? Collate()
         {
-            SqlCollation?[]? policies = null;
+            if (_expanded is not null)
+            {
+                return _expanded;
+            }
+
+            SqlTextPolicy[]? policies = null;
             for (var index = 0; index < _names.Length; index++)
             {
-                if (Collation(_names[index]) is not { } policy)
+                var policy = Collation(_names[index]);
+                if (!policy.IsDefined)
                 {
                     continue;
                 }
 
-                policies ??= new SqlCollation?[_names.Length];
+                policies ??= new SqlTextPolicy[_names.Length];
                 policies[index] = policy;
             }
 
@@ -529,8 +569,8 @@ public static class SqlExtensions
 
         /// <summary>Finds the explicit collation of one output.</summary>
         /// <param name="name">Output name.</param>
-        /// <returns>The output's policy, or null when it is not collated.</returns>
-        private SqlCollation? Collation(string name)
+        /// <returns>The output's policy.</returns>
+        private SqlTextPolicy Collation(string name)
         {
             if (_groupedWindow is not null)
             {
@@ -542,9 +582,12 @@ public static class SqlExtensions
                 return _window.Collation(name);
             }
 
-            return _aggregate is not null
-                ? _aggregate.Collation(name)
-                : SqlCollatedReader<T>.Policy(_mapping.GetValueOrDefault(name));
+            if (_aggregate is not null)
+            {
+                return _aggregate.Collation(name);
+            }
+
+            return _mapping.TryGetValue(name, out var read) ? SqlCollatedReader<T>.Of(read) : default;
         }
 
         /// <summary>Yields materialized rows before pagination.</summary>
@@ -768,7 +811,7 @@ public static class SqlExtensions
         private (Dictionary<string, Func<T, object?>> Mapping, SqlOrder[] Keys, bool Cache) BindScalar(string order, SqlSubqueries? queries)
         {
             var expressions = queries?.HasSequences == true && order.Length != 0 ? (string[])_names.Clone() : null;
-            var aliases = SqlProjection.BindAliases(_names, _mapping, queries?.Outer);
+            var aliases = SqlProjection.BindAliases(_names, _mapping, queries?.Outer, queries);
             var keys = SqlOrder.Bind(order, _names, arithmetic: true);
             for (var index = 0; index < keys.Length; index++)
             {
@@ -778,7 +821,7 @@ public static class SqlExtensions
                     aliases.Add(key.Name, new SqlExpression<T>(key.Name, aliases) { Outer = queries?.Outer }.Bind());
                 }
 
-                keys[index] = key.WithCollation(aliases.TryGetValue(key.Name, out var read) ? SqlCollatedReader<T>.Policy(read) : null);
+                keys[index] = key.WithCollation(aliases.TryGetValue(key.Name, out var read) ? SqlCollatedReader<T>.Of(read) : default);
             }
 
             return (aliases, keys, CacheOrdered(expressions, keys));

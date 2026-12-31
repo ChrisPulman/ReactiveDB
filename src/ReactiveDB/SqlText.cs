@@ -39,6 +39,12 @@ internal static class SqlText
             throw new FormatException($"{name} requires two arguments.");
         }
 
+        if (SqlCollatedCall.Transform(name, SqlCollatedReader<T>.Resolve(args[0], args[1])) is { } transform)
+        {
+            var ordinal = operation;
+            operation = (text, part) => ordinal(transform(text), transform(part));
+        }
+
         return row => args[0](row) is { } text && args[1](row) is { } part
             ? SqlComparison.Box(operation(SqlMath.Text(text)!, SqlMath.Text(part)!))
             : null;
@@ -62,7 +68,7 @@ internal static class SqlText
     /// <param name="text">Text to search.</param>
     /// <param name="part">Text to find.</param>
     /// <returns>The one-based position, or zero when absent.</returns>
-    internal static int Position(string text, string part)
+    internal static long Position(string text, string part)
     {
         var index = text.IndexOf(part, StringComparison.Ordinal);
         if (index < 0)
@@ -70,7 +76,7 @@ internal static class SqlText
             return 0;
         }
 
-        var position = 1;
+        var position = 1L;
         foreach (var rune in text.AsSpan(0, index).EnumerateRunes())
         {
             position++;
@@ -108,7 +114,7 @@ internal static class SqlText
 
         return SqlDeclaredReader<T>.Bind(
             row => args[0](row) is { } text && args[1](row) is { } part ? Position(SqlMath.Text(text)!, SqlMath.Text(part)!) : null,
-            "INTEGER");
+            "BIGINT");
     }
 
     /// <summary>Binds literal, ordinal, non-overlapping replacement.</summary>

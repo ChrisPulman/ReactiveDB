@@ -421,7 +421,7 @@ A message at the bottom confirms the folder. Use names relative to it in your qu
 
 ## Open files from the file manager
 
-ReactiveDB opens `.dbrx` files with a double-click. When the application is already running, the file opens in its window.
+When ReactiveDB is the default handler for `.dbrx` files, double-click a file to open it. If the application is already running, it adds the file as a source in the existing window.
 
 You can also start the application with one or more paths:
 

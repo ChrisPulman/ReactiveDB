@@ -178,25 +178,26 @@ internal static class CheckpointCrashDrill
 
             using var timeout = new CancellationTokenSource(Deadline);
             await writer.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-            await WaitForLeaseAsync(directory, timeout.Token).ConfigureAwait(false);
+            await WaitForReleaseAsync(Path.Combine(directory, $"{DatabaseName}.lock"), timeout.Token).ConfigureAwait(false);
+            await WaitForReleaseAsync(Path.Combine(directory, DatabaseName), timeout.Token).ConfigureAwait(false);
             onStopped(true);
         }
     }
 
-    /// <summary>Waits for the exclusive sidecar handle to be released on Windows.</summary>
-    /// <param name="directory">Owned test directory.</param>
-    /// <param name="token">Bounds lease release.</param>
-    /// <returns>Completion once the sidecar can be opened.</returns>
-    private static async Task WaitForLeaseAsync(string directory, CancellationToken token)
+    /// <summary>Waits until no process holds a file of the killed writer. Windows can release the sidecar before the image.</summary>
+    /// <param name="path">The sidecar or the image.</param>
+    /// <param name="token">Bounds the wait.</param>
+    /// <returns>Completion once the file can be opened exclusively.</returns>
+    private static async Task WaitForReleaseAsync(string path, CancellationToken token)
     {
         const int windowsSharingViolation = unchecked((int)0x80070020);
-        const int leasePollMilliseconds = 20;
-        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(leasePollMilliseconds));
+        const int pollMilliseconds = 20;
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(pollMilliseconds));
         while (true)
         {
             try
             {
-                using var lease = File.OpenHandle(Path.Combine(directory, $"{DatabaseName}.lock"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                using var released = File.OpenHandle(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
                 return;
             }
             catch (IOException error) when (OperatingSystem.IsWindows() && error.HResult == windowsSharingViolation)

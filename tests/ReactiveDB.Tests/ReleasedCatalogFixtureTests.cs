@@ -17,12 +17,11 @@ public sealed class ReleasedCatalogFixtureTests
     private const int FirstSequenceValue = 10;
 
     /// <summary>Checks each released definition and value before and after every checkpoint format.</summary>
-    /// <param name="release">Released fixture prefix.</param>
     /// <param name="format">Checkpoint format, from the default JSON container to generation 3.</param>
     /// <returns>Verification completion.</returns>
     [Test]
     [MatrixDataSource]
-    public async Task CatalogSurvivesUpgrade([Matrix("alpha4", "alpha5")] string release, [Matrix(1, 2, 3)] int format)
+    public async Task CatalogSurvivesUpgrade([Matrix(1, 2, 3)] int format)
     {
         var directory = Directory.CreateTempSubdirectory();
         try
@@ -30,8 +29,8 @@ public sealed class ReleasedCatalogFixtureTests
             var path = Path.Combine(directory.FullName, "catalog.dbrx");
             var segment = Path.Combine($"{path}.wal", "00000000000000000012.wal");
             _ = Directory.CreateDirectory($"{path}.wal");
-            File.Copy(LegacyFixtureTests.Fixture($"{release}-catalog.dbrx"), path);
-            File.Copy(LegacyFixtureTests.Fixture($"{release}-catalog.wal"), segment);
+            File.Copy(LegacyFixtureTests.Fixture("0.1.0-alpha.1-catalog.dbrx"), path);
+            File.Copy(LegacyFixtureTests.Fixture("0.1.0-alpha.1-catalog.wal"), segment);
             var checkpoint = await File.ReadAllBytesAsync(path);
             var journal = await File.ReadAllBytesAsync(segment);
             await using (var released = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))

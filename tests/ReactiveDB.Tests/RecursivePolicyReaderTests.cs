@@ -23,7 +23,7 @@ public sealed class RecursivePolicyReaderTests
         const int readers = 2;
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var inputs = new List<IAsyncEnumerable<Row>>();
-        var origin = new SqlOrigin(null, Match.Empty) { Collations = [SqlCollation.Parse("nocase")] };
+        var origin = new SqlOrigin(null, Match.Empty) { Policies = [new(SqlCollation.Parse("nocase"))] };
         var seed = new SqlResult(["k"], Anchor(), origin);
         var result = keyed
             ? SqlKeyedRecursion.Bind(seed, "k", false, false, (rows, _) => Bind(rows), token)

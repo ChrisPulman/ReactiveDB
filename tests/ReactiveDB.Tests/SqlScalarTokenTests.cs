@@ -18,7 +18,9 @@ public sealed class SqlScalarTokenTests
             {
                 var text = $"{first}{second}";
                 var actual = SqlScalarToken.Read(text);
-                var expected = SqlGrammar.ScalarToken.Match(text).Value;
+
+                // The grammar cannot look ahead for an element slot, so the reader alone recognizes the prefix operator.
+                var expected = text == "^@" ? text : SqlGrammar.ScalarToken.Match(text).Value;
                 if (!string.Equals(actual, expected, StringComparison.Ordinal))
                 {
                     await Assert.That(actual).IsEqualTo(expected);
@@ -47,6 +49,7 @@ public sealed class SqlScalarTokenTests
     [Arguments("<=>")]
     [Arguments("~~~")]
     [Arguments("@2$")]
+    [Arguments("^@2$")]
     [Arguments("$10")]
     [Arguments("0")]
     [Arguments("x")]

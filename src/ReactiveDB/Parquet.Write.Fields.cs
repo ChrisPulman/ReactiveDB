@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Collections;
+using System.Text;
 
 namespace ReactiveDB;
 
@@ -57,7 +58,7 @@ public static partial class Parquet
     {
         WriteValidate(rows, destination, compression);
         var fields = ParquetField.Distinct(schema);
-        return await WritePlannedAsync(rows, fields, destination, (compression, writePageChecksums, dictionaryEncoding, null, 0), WriteValue1024, cancellationToken).ConfigureAwait(false);
+        return await WritePlannedAsync(rows, fields, destination, (compression, writePageChecksums, dictionaryEncoding, null, 0), WriteDefaultBounds, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Plans levels and physical leaves for one field.</summary>
@@ -312,6 +313,9 @@ public static partial class Parquet
         /// <summary>Gets the schema path.</summary>
         internal string[] Path => path;
 
+        /// <summary>Gets the column name in messages.</summary>
+        internal string Name => string.Join('.', path);
+
         /// <summary>Gets the maximum repetition level.</summary>
         internal int MaxRepetition => repetition;
 
@@ -330,6 +334,56 @@ public static partial class Parquet
         /// <summary>Gets the buffered nonnull physical values.</summary>
         internal List<object> Values { get; } = [];
 
+        /// <summary>Gets the PLAIN bytes of the buffered values. A Boolean counts as one byte.</summary>
+        internal long ValueBytes { get; private set; }
+
+        /// <summary>Gets the estimated encoded size, which is never below the real size of the levels and values.</summary>
+        internal long Size => ValueBytes + ((long)Definitions.Count * WriteEntryBytes);
+
+        /// <summary>Determines whether an entry has a value.</summary>
+        /// <param name="entry">Entry index.</param>
+        /// <returns>Whether the entry is not null.</returns>
+        internal bool IsPresent(int entry) => Definitions[entry] == (uint)definition;
+
+        /// <summary>Measures one physical value.</summary>
+        /// <param name="value">Nonnull value.</param>
+        /// <returns>PLAIN bytes, or at least the character count of a text that is too long for any page.</returns>
+        internal long Measure(object value) => value switch
+        {
+            string text => sizeof(int) + (long)(text.Length > ParquetCrypto.MaximumModuleBytes ? text.Length : Encoding.UTF8.GetByteCount(text)),
+            byte[] bytes => (Physical.Id == WriteValue6 ? sizeof(int) : 0) + (long)bytes.Length,
+            int or float => sizeof(int),
+            bool => 1,
+            _ => sizeof(long),
+        };
+
+        /// <summary>Removes the last buffered row.</summary>
+        /// <returns>Its entries in order.</returns>
+        internal List<(int Repetition, int Definition, object? Value)> TakeRow()
+        {
+            var start = Repetitions.LastIndexOf(0);
+            var value = Values.Count;
+            var row = new List<(int Repetition, int Definition, object? Value)>(Definitions.Count - start);
+            for (var entry = Definitions.Count - 1; entry >= start; entry--)
+            {
+                object? item = null;
+                if (IsPresent(entry))
+                {
+                    value--;
+                    item = Values[value];
+                    ValueBytes -= Measure(item);
+                }
+
+                row.Add(((int)Repetitions[entry], (int)Definitions[entry], item));
+            }
+
+            row.Reverse();
+            Repetitions.RemoveRange(start, row.Count);
+            Definitions.RemoveRange(start, row.Count);
+            Values.RemoveRange(value, Values.Count - value);
+            return row;
+        }
+
         /// <summary>Buffers one level pair and an optional value.</summary>
         /// <param name="level">Repetition level.</param>
         /// <param name="defined">Definition level.</param>
@@ -338,10 +392,13 @@ public static partial class Parquet
         {
             Repetitions.Add((uint)level);
             Definitions.Add((uint)defined);
-            if (value is not null)
+            if (value is null)
             {
-                Values.Add(value);
+                return;
             }
+
+            Values.Add(value);
+            ValueBytes += Measure(value);
         }
 
         /// <summary>Clears buffered entries after a row group is written.</summary>
@@ -350,6 +407,7 @@ public static partial class Parquet
             Repetitions.Clear();
             Definitions.Clear();
             Values.Clear();
+            ValueBytes = 0;
         }
     }
 

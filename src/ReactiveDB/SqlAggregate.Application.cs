@@ -79,7 +79,7 @@ internal sealed partial class SqlAggregate<T>
 
             if (expression.Contains(") WITHIN GROUP (ORDER BY ", StringComparison.Ordinal) && SqlGrammar.OrderedCall.Match(expression) is { Success: true } ordered)
             {
-                return BindOrderedSet(ordered, columns, predicate);
+                return BindOrderedSet(ordered, columns, predicate).Checked();
             }
 
             if (expression.StartsWith("APP_", StringComparison.OrdinalIgnoreCase))
@@ -88,7 +88,7 @@ internal sealed partial class SqlAggregate<T>
                 return BindApplication(expression, columns, predicate, Outer);
             }
 
-            return BindBuiltIn(expression, columns, predicate);
+            return BindBuiltIn(expression, columns, predicate).Checked();
         }
 
         /// <summary>Binds an ordinary built-in aggregate.</summary>

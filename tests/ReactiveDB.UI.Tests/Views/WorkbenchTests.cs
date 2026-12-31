@@ -64,7 +64,10 @@ public sealed class WorkbenchTests
     {
         var path = directory.File(FileName);
         await File.WriteAllTextAsync(path, Rows);
-        await view.Shell.Sources.OpenPathsAsync([directory.File("missing.dbrx"), path]);
+        var missing = directory.File("missing.dbrx");
+        await view.Shell.Sources.OpenPathsAsync([missing, path]);
+        await Assert.That(File.Exists(missing)).IsFalse();
+        await Assert.That(File.Exists($"{missing}.lock")).IsFalse();
         await Assert.That(view.Shell.Work.Latest.Value.IsError).IsTrue();
         await Assert.That(view.Shell.Work.Latest.Value.Text).StartsWith("missing.dbrx");
         await Assert.That(view.Shell.Sources.Items.Count).IsEqualTo(1);

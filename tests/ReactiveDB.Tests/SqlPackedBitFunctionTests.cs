@@ -73,9 +73,9 @@ public sealed class SqlPackedBitFunctionTests
             "SELECT UNBIN(BITSTRING('100000001', 9)) AS decoded, FROM_BINARY(SET_BIT(CAST('100000000' AS BIT), 8, 1)) AS alias_value, UNBIN(CAST('' AS BIT)) AS empty_value",
             CancellationToken.None).ToArrayAsync();
 
-        await Assert.That(Convert.ToHexString((byte[])rows[0]["decoded"]!)).IsEqualTo("0101");
-        await Assert.That(Convert.ToHexString((byte[])rows[0]["alias_value"]!)).IsEqualTo("0101");
-        await Assert.That((byte[])rows[0]["empty_value"]!).IsEmpty();
+        await Assert.That(Convert.ToHexString(((Blob)rows[0]["decoded"]!).Bytes)).IsEqualTo("0101");
+        await Assert.That(Convert.ToHexString(((Blob)rows[0]["alias_value"]!).Bytes)).IsEqualTo("0101");
+        await Assert.That(((Blob)rows[0]["empty_value"]!).Bytes.Length).IsEqualTo(0);
     }
 
     /// <summary>Propagates null through each packed bit function and argument position.</summary>

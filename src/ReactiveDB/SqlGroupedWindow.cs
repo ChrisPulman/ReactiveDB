@@ -48,7 +48,7 @@ internal sealed class SqlGroupedWindow<T>
         queries?.AddGroupOutputs(binder.Projections);
         var projected = binder.Projections.ToArray();
         _aggregate = new(projected, group, columns, string.Empty, match.Groups["having"].Value, SqlComparison.Values, queries);
-        var bindings = binder.Bindings(projected, _aggregate.Declarations());
+        var bindings = binder.Bindings(projected, _aggregate.Declarations(), _aggregate.Collation);
         queries?.Map(bindings);
         _window = new(names, bindings, qualify, order, definitions, queries, distinct);
     }
@@ -63,7 +63,7 @@ internal sealed class SqlGroupedWindow<T>
     /// <param name="name">Output label.</param>
     /// <returns>Explicit collation, when present.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal SqlCollation? Collation(string name) => _window.Collation(name);
+    internal SqlTextPolicy Collation(string name) => _window.Collation(name);
 
     /// <summary>Chooses the bounded path for the completed groups.</summary>
     /// <param name="volatileProjection">Whether the query contains volatile expressions.</param>
@@ -224,14 +224,15 @@ internal sealed class SqlGroupedWindow<T>
         /// <summary>Binds materialized outputs with their declared types.</summary>
         /// <param name="projected">Private output labels.</param>
         /// <param name="types">Declared output types.</param>
+        /// <param name="policy">Finds the collation of an output.</param>
         /// <returns>Scope for windows and scalar outputs.</returns>
-        internal Dictionary<string, Func<Dictionary<string, object?>, object?>> Bindings(string[] projected, string?[]? types)
+        internal Dictionary<string, Func<Dictionary<string, object?>, object?>> Bindings(string[] projected, string?[]? types, Func<string, SqlTextPolicy> policy)
         {
             var bindings = new Dictionary<string, Func<Dictionary<string, object?>, object?>>(StringComparer.OrdinalIgnoreCase);
             for (var index = 0; index < projected.Length; index++)
             {
                 var key = projected[index];
-                bindings.Add(key, SqlDeclaredReader<Dictionary<string, object?>>.Bind(row => row[key], types?[index]));
+                bindings.Add(key, SqlCollatedReader<Dictionary<string, object?>>.Attach(SqlDeclaredReader<Dictionary<string, object?>>.Bind(row => row[key], types?[index]), policy(key)));
             }
 
             foreach (var pair in _expressions)

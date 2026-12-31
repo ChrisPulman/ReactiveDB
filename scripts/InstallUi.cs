@@ -3,15 +3,28 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+#:property TargetFramework=net11.0-windows
+#:property TargetFrameworks=
+#:property EnableWindowsTargeting=true
+#:property UseWPF=true
+#:property PublishAot=false
+#:property AllowUnsafeBlocks=true
+#:project ../src/ReactiveDB/ReactiveDB.csproj
 #:include ../apps/ReactiveDB.UI/Platform/MacBundle.cs
 
 #:include DirectoryCleanup.cs
 #:include UiArchive.cs
+#:include UiAssociationEvidence.cs
+#:include UiAssociationFixture.cs
 #:include UiFile.cs
 #:include UiInstallation.cs
 #:include UiInstallationCheck.cs
 #:include UiInstaller.cs
 #:include UiRelease.cs
+#:include UiShellOpenEvidence.cs
+#:include UiWindowsAssociationProbe.cs
+
+global using System.IO;
 
 using ReactiveDB.Verification;
 

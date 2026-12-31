@@ -55,6 +55,12 @@ internal ref struct SqlConstants
     /// <summary>Whether top-level VALUES cells can retain bound map readers.</summary>
     private bool _projection;
 
+    /// <summary>Collations of explicitly collated VALUES columns by position.</summary>
+    private Dictionary<int, SqlTextPolicy>? _policies;
+
+    /// <summary>Position of the VALUES cell being read.</summary>
+    private int _field;
+
     /// <summary>Unconsumed input starting at the next token.</summary>
     private ReadOnlySpan<char> _rest;
 
@@ -136,7 +142,8 @@ internal ref struct SqlConstants
         for (var index = 0; index < rows[0].Length; index++)
         {
             var ordinal = index;
-            columns.Add($"col{index}", SqlDeclaredReader<object?[]>.Bind(row => row[ordinal], ScalarColumn(rows, ordinal)));
+            var read = SqlDeclaredReader<object?[]>.Bind(row => row[ordinal], ScalarColumn(rows, ordinal));
+            columns.Add($"col{index}", SqlCollatedReader<object?[]>.Inherit(read, parser._policies?.GetValueOrDefault(ordinal) ?? default));
         }
 
         var query = SqlGrammar.Parse($"SELECT * FROM constants {parser._rest}");
@@ -498,6 +505,7 @@ internal ref struct SqlConstants
             do
             {
                 var deferred = write ? SqlWriteValue.Read(ref _rest) : null;
+                _field = fields.Count;
                 fields.Add(deferred ?? ReadValue(0));
             }
             while (Take(','));
@@ -562,6 +570,7 @@ internal ref struct SqlConstants
 
         var parser = new SqlExpression<int>(start[..length].TrimEnd().ToString(), columns, predicate: true) { Outer = _outer };
         var read = parser.Bind();
+        AddPolicy(SqlCollatedReader<int>.Of(read), depth);
         _rest = start[length..].TrimStart();
         var declaration = SqlTypeInspection.Declaration(read);
         if (_outer is null && (!_projection || depth != 0 || declaration is null || !SqlSetMap.IsMap(declaration)))
@@ -571,6 +580,25 @@ internal ref struct SqlConstants
 
         _deferred = true;
         return read;
+    }
+
+    /// <summary>Gives a VALUES column the collation of its explicitly collated cells.</summary>
+    /// <param name="policy">Collation of the cell or of an element inside it.</param>
+    /// <param name="depth">Enclosing list depth.</param>
+    private void AddPolicy(SqlTextPolicy policy, int depth)
+    {
+        for (var level = 0; level < depth; level++)
+        {
+            policy = policy.List();
+        }
+
+        if (!policy.IsDefined)
+        {
+            return;
+        }
+
+        _policies ??= [];
+        _policies[_field] = SqlTextPolicy.Combine(_policies.GetValueOrDefault(_field), policy);
     }
 
     /// <summary>Reads a list or struct literal without a trailing expression.</summary>

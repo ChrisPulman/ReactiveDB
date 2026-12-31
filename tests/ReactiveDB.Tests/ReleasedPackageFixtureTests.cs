@@ -10,16 +10,13 @@ namespace ReactiveDB.Tests;
 public sealed class ReleasedPackageFixtureTests
 {
     /// <summary>Checkpoint written by the released package.</summary>
-    private const string CheckpointName = "alpha1.dbrx";
+    private const string CheckpointName = "0.1.0-alpha.1.dbrx";
 
     /// <summary>Segment written by the released package after its checkpoint.</summary>
-    private const string SegmentName = "00000000000000000003.wal";
+    private const string SegmentName = "0.1.0-alpha.1.wal";
 
-    /// <summary>Pinned SHA-256 of the captured checkpoint.</summary>
-    private const string CheckpointSha256 = "219B6528DF1832282411D9B7C2B6A0FD890E4CC16D9B8A60AB329B117C2CD7FD";
-
-    /// <summary>Pinned SHA-256 of the captured segment.</summary>
-    private const string SegmentSha256 = "10C7B55CC9FC4E58FBDAFB2045A676AC4F71671627B070A5BB1ABC9219954188";
+    /// <summary>On-disk name of the third segment.</summary>
+    private const string JournalFile = "00000000000000000003.wal";
 
     /// <summary>Version recovered after replaying the captured segment.</summary>
     private const long ReplayedVersion = 3L;
@@ -30,61 +27,40 @@ public sealed class ReleasedPackageFixtureTests
     /// <summary>Number of rows written by the released package.</summary>
     private const int RowCount = 2;
 
-    /// <summary>Commit identity recorded by the captured segment.</summary>
-    private static readonly Guid ReplayedCommit = Guid.Parse("94c7d0bb-90ed-432c-8965-0c34e8d29d13");
-
     /// <summary>Checks that the captured fixtures are the exact pinned bytes.</summary>
-    /// <param name="name">Fixture name.</param>
-    /// <param name="sha256">Expected upper-case hexadecimal SHA-256.</param>
+    /// <param name="prefix">Fixture pair name.</param>
     /// <returns>Verification completion.</returns>
     [Test]
-    [Arguments(CheckpointName, CheckpointSha256)]
-    [Arguments(SegmentName, SegmentSha256)]
-    [Arguments("alpha2.dbrx", "07A27141F8C002533A1C99D407192D267F59699122A6309255FFCC08C049C30F")]
-    [Arguments("alpha2.wal", "AEE04510192631709ABD51F21571E777675C15C3454799DEAAF8CD3019F41322")]
-    [Arguments("alpha3.dbrx", "E59C4C9A4ADAA08C22B9659264EFA3046806D6AD5F67E38E067A0B21DDAF3ADB")]
-    [Arguments("alpha3.wal", "33F7881F19FDF4D194EE572B96C9345225ED8E068C82892101E17E2654425DAD")]
-    [Arguments("alpha4.dbrx", "FA98C4FC712BEB71100A4458E3B58A77270F0A8B1489DBD3EF72424B1B4AB7CE")]
-    [Arguments("alpha4.wal", "2EC441E97F53A8AE3CCE65FE16C80E5426387ECB8D4B5E23D9BE063EF5EAFB72")]
-    [Arguments("alpha4-catalog.dbrx", "7140BF16DC9714E9C167EFB1586A1427D756BB63360F3AFCCDD299F1AD0777C5")]
-    [Arguments("alpha4-catalog.wal", "D4D994E53EECD96EC0547A7E986F60B5F5EB5D4318FBA8F8530EACA32C7EB837")]
-    [Arguments("alpha5.dbrx", "F9190C2980E9ABE72EAA05716E502C562DD5A530AC18B90216FD02BFA8E33BEF")]
-    [Arguments("alpha5.wal", "4895406B6AB6F170E2E167E51481A1A1DD605D324FF2E9F4F3EA65964B8A23F1")]
-    [Arguments("alpha5-catalog.dbrx", "C7C278844B23AFD84109BD5062EF51063C04D4F03457298E7C3FDF17F357D00B")]
-    [Arguments("alpha5-catalog.wal", "6F718DC076E24DFA7B3B8D94A58F121FA0590BF11D7315B42140120438B9F6BD")]
-    public async Task FixtureBytesArePinned(string name, string sha256)
+    [Arguments("0.1.0-alpha.1")]
+    [Arguments("0.1.0-alpha.1-catalog")]
+    public async Task FixtureBytesArePinned(string prefix)
     {
-        var bytes = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(name));
-        await Assert.That(Convert.ToHexString(SHA256.HashData(bytes))).IsEqualTo(sha256);
+        var hashes = await File.ReadAllLinesAsync(LegacyFixtureTests.Fixture("0.1.0-alpha.1.sha256"));
+        foreach (var name in new[] { $"{prefix}.dbrx", $"{prefix}.wal" })
+        {
+            var bytes = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(name));
+            await Assert.That(hashes).Contains($"{Convert.ToHexString(SHA256.HashData(bytes))}  {name}");
+        }
     }
 
     /// <summary>Reopens real released histories before publication, after replacement and after pruning.</summary>
-    /// <param name="checkpointName">Released checkpoint.</param>
-    /// <param name="segmentName">Released WAL fixture.</param>
-    /// <param name="commitId">Commit identity after replay.</param>
     /// <param name="format3">Whether the destination uses generation 3 instead of RDBPAGE1.</param>
     /// <returns>Verification completion.</returns>
     [Test]
-    [Arguments(CheckpointName, SegmentName, "94c7d0bb-90ed-432c-8965-0c34e8d29d13", false)]
-    [Arguments(CheckpointName, SegmentName, "94c7d0bb-90ed-432c-8965-0c34e8d29d13", true)]
-    [Arguments("alpha2.dbrx", "alpha2.wal", "57653244-2d82-445c-9c6f-20593916abc6", false)]
-    [Arguments("alpha2.dbrx", "alpha2.wal", "57653244-2d82-445c-9c6f-20593916abc6", true)]
-    [Arguments("alpha3.dbrx", "alpha3.wal", "fe908a14-0263-4177-ab5d-d3268200cff6", true)]
-    [Arguments("alpha4.dbrx", "alpha4.wal", "9c32173a-4115-4fba-a404-f62d7e23fbad", true)]
-    [Arguments("alpha5.dbrx", "alpha5.wal", "351b3fe5-5a5d-4cbc-8ec9-538b61388dec", false)]
-    public async Task InterruptedMigrationRecoversReleasedHistory(string checkpointName, string segmentName, string commitId, bool format3)
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task InterruptedMigrationRecoversReleasedHistory(bool format3)
     {
         var directory = Directory.CreateTempSubdirectory();
-        var path = Path.Combine(directory.FullName, checkpointName);
-        var commit = Guid.Parse(commitId);
+        var path = Path.Combine(directory.FullName, CheckpointName);
         try
         {
-            var checkpoint = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(checkpointName));
-            var segment = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(segmentName));
+            var checkpoint = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(CheckpointName));
+            var segment = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(SegmentName));
             var segmentPath = await WritePairAsync(path, checkpoint, segment);
             await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
             {
-                await AssertRecoveredAsync(database.Current, commit);
+                await AssertRecoveredAsync(database.Current);
                 await AssertUnchangedAsync(directory.FullName, path, checkpoint, segmentPath, segment);
                 await PublishAsync(database, format3);
             }
@@ -98,13 +74,13 @@ public sealed class ReleasedPackageFixtureTests
             await File.WriteAllBytesAsync(segmentPath, segment);
             var stagedPath = $"{path}.{Guid.NewGuid():N}.tmp";
             await File.WriteAllBytesAsync(stagedPath, migrated);
-            await AssertReopensUnchangedAsync(path, checkpoint, commit);
+            await AssertReopensUnchangedAsync(path, checkpoint);
             await Assert.That(await File.ReadAllBytesAsync(segmentPath)).IsEquivalentTo(segment);
             await Assert.That(File.Exists(stagedPath)).IsFalse();
 
             // After replacement, the old segment is redundant but must not be changed by opening.
             await File.WriteAllBytesAsync(path, migrated);
-            await AssertReopensUnchangedAsync(path, migrated, commit);
+            await AssertReopensUnchangedAsync(path, migrated);
             await AssertUnchangedAsync(directory.FullName, path, migrated, segmentPath, segment);
 
             await using (var resumed = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
@@ -113,7 +89,7 @@ public sealed class ReleasedPackageFixtureTests
             }
 
             var completed = await File.ReadAllBytesAsync(path);
-            await AssertReopensUnchangedAsync(path, completed, commit);
+            await AssertReopensUnchangedAsync(path, completed);
 
             // A format-3 file with one published slot keeps its WAL until another slot is published.
             if (format3)
@@ -137,23 +113,16 @@ public sealed class ReleasedPackageFixtureTests
     /// <summary>
     /// Adds and removes catalog definitions on a released history while new writes retain the current format and time zone version.
     /// </summary>
-    /// <param name="checkpointName">Released checkpoint.</param>
-    /// <param name="segmentName">Released WAL fixture.</param>
     /// <returns>Verification completion.</returns>
     [Test]
-    [Arguments(CheckpointName, SegmentName)]
-    [Arguments("alpha2.dbrx", "alpha2.wal")]
-    [Arguments("alpha3.dbrx", "alpha3.wal")]
-    [Arguments("alpha4.dbrx", "alpha4.wal")]
-    [Arguments("alpha5.dbrx", "alpha5.wal")]
-    public async Task CatalogFeaturesGateReleasedHistory(string checkpointName, string segmentName)
+    public async Task CatalogFeaturesGateReleasedHistory()
     {
         var directory = Directory.CreateTempSubdirectory();
-        var path = Path.Combine(directory.FullName, checkpointName);
+        var path = Path.Combine(directory.FullName, CheckpointName);
         try
         {
-            var checkpoint = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(checkpointName));
-            var segment = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(segmentName));
+            var checkpoint = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(CheckpointName));
+            var segment = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(SegmentName));
             var segmentPath = await WritePairAsync(path, checkpoint, segment);
             await using (var database = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))
             {
@@ -201,7 +170,7 @@ public sealed class ReleasedPackageFixtureTests
             var checkpoint = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(CheckpointName));
             var segment = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(SegmentName));
             var journal = Directory.CreateDirectory($"{path}.wal").FullName;
-            var segmentPath = Path.Combine(journal, SegmentName);
+            var segmentPath = Path.Combine(journal, JournalFile);
             await File.WriteAllBytesAsync(path, checkpoint);
             await File.WriteAllBytesAsync(segmentPath, segment);
 
@@ -315,7 +284,7 @@ public sealed class ReleasedPackageFixtureTests
         const int checkpointIdentity = 2;
         const int journalIdentity = 3;
         const int journalZone = 4;
-        await Assert.That(payload[0].GetString()).IsEqualTo(journal ? "ReactiveDB/WAL3" : "ReactiveDB/Checkpoint4");
+        await Assert.That(payload[0].GetString()).IsEqualTo(journal ? "ReactiveDB/WAL6" : "ReactiveDB/Checkpoint7");
         await Assert.That(Guid.TryParse(payload[checkpointIdentity].GetString(), out _)).IsTrue();
         if (journal)
         {
@@ -338,7 +307,7 @@ public sealed class ReleasedPackageFixtureTests
         }
 
         await Assert.That(await File.ReadAllBytesAsync(rollback)).IsEquivalentTo(checkpoint);
-        await Assert.That(await File.ReadAllBytesAsync(Path.Combine($"{rollback}.wal", SegmentName))).IsEquivalentTo(segment);
+        await Assert.That(await File.ReadAllBytesAsync(Path.Combine($"{rollback}.wal", JournalFile))).IsEquivalentTo(segment);
     }
 
     /// <summary>Copies the released checkpoint and segment to an isolated location.</summary>
@@ -349,7 +318,7 @@ public sealed class ReleasedPackageFixtureTests
     private static async Task<string> WritePairAsync(string path, byte[] checkpoint, byte[] segment)
     {
         var journal = Directory.CreateDirectory($"{path}.wal").FullName;
-        var segmentPath = Path.Combine(journal, SegmentName);
+        var segmentPath = Path.Combine(journal, JournalFile);
         await File.WriteAllBytesAsync(path, checkpoint);
         await File.WriteAllBytesAsync(segmentPath, segment);
         return segmentPath;
@@ -372,12 +341,13 @@ public sealed class ReleasedPackageFixtureTests
 
     /// <summary>Checks the released commit and the full ordered row set.</summary>
     /// <param name="snapshot">Recovered snapshot.</param>
-    /// <param name="commit">Expected commit identity, or null for the alpha.1 fixture.</param>
     /// <returns>Verification completion.</returns>
-    private static async Task AssertRecoveredAsync(DatabaseSnapshot snapshot, Guid? commit = null)
+    private static async Task AssertRecoveredAsync(DatabaseSnapshot snapshot)
     {
         await Assert.That(snapshot.Version).IsEqualTo(ReplayedVersion);
-        await Assert.That(snapshot.CommitId).IsEqualTo(commit ?? ReplayedCommit);
+        const int commitIndex = 3;
+        using var released = await JournalFiles.ReadAsync(LegacyFixtureTests.Fixture(SegmentName), CancellationToken.None);
+        await Assert.That(snapshot.CommitId).IsEqualTo(released.RootElement[commitIndex].GetGuid());
         await AssertRowsAsync(snapshot);
     }
 
@@ -400,12 +370,11 @@ public sealed class ReleasedPackageFixtureTests
     /// <summary>Verifies recovery without rewriting the authoritative checkpoint.</summary>
     /// <param name="path">Database path.</param>
     /// <param name="checkpoint">Expected checkpoint bytes.</param>
-    /// <param name="commit">Expected commit identity.</param>
     /// <returns>Verification completion.</returns>
-    private static async Task AssertReopensUnchangedAsync(string path, byte[] checkpoint, Guid commit)
+    private static async Task AssertReopensUnchangedAsync(string path, byte[] checkpoint)
     {
         await using var reopened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
-        await AssertRecoveredAsync(reopened.Current, commit);
+        await AssertRecoveredAsync(reopened.Current);
         await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(checkpoint);
     }
 

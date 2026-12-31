@@ -41,7 +41,7 @@ internal sealed class SqlLateral(SqlCorrelation correlation, SqlCorrelation? par
         IAsyncEnumerable<object> left,
         IAsyncEnumerable<Row> right,
         SqlJoinTest test,
-        (string Kind, string[] Shared, SqlCollation?[]? Policies) options,
+        (string Kind, string[] Shared, SqlTextPolicy[]? Policies) options,
         CancellationToken token)
     {
         Func<object, Row, Pair>? both = options.Kind == "ANTI" ? null : static (x, y) => new(x, y);
@@ -67,7 +67,7 @@ internal sealed class SqlLateral(SqlCorrelation correlation, SqlCorrelation? par
             for (var index = 0; index < options.Shared.Length; index++)
             {
                 var name = options.Shared[index];
-                var policy = options.Policies?[index];
+                var policy = options.Policies?[index].Current;
                 var value = SqlJoinKeys.Validate(SqlJoinLink.Read(row, name), policy);
                 if (value is null || !SqlJoinKeys.Equal(value, SqlJoinKeys.Validate(candidate[name], policy), policy))
                 {

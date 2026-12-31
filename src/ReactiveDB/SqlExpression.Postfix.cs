@@ -78,7 +78,13 @@ internal sealed partial class SqlExpression<T>
 
         var field = _current.StartsWith('"') ? LiteralField() : SqlStruct.Name(_current);
         Advance();
-        return row => SqlStruct.Extract(source(row), field);
+        if (source.Target is SqlStructReader<T> record)
+        {
+            return SqlCollatedReader<T>.Inherit(row => SqlStruct.Extract(source(row), field), record.FieldPolicy(field));
+        }
+
+        var input = SqlCollatedCall.Reject("Field access", source);
+        return row => SqlStruct.Extract(input(row), field);
     }
 
     /// <summary>Binds an explicit comparison policy to a raw text accessor.</summary>

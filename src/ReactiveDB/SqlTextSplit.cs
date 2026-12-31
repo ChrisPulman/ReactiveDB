@@ -40,20 +40,15 @@ internal static class SqlTextSplit
             return row => Extract(args[0](row), args[1](row), args[pair](row));
         }
 
-        return row => args[0](row) is { } value ? Array.AsReadOnly(Split(SqlMath.Text(value)!, args[1](row) is { } separator ? SqlMath.Text(separator) : null)) : null;
+        return row => args[0](row) is { } value && args[1](row) is { } separator ? Array.AsReadOnly(Split(SqlMath.Text(value)!, SqlMath.Text(separator)!)) : null;
     }
 
     /// <summary>Splits text into immutable output elements.</summary>
     /// <param name="text">Input.</param>
-    /// <param name="delimiter">Delimiter or null.</param>
+    /// <param name="delimiter">Delimiter.</param>
     /// <returns>Fields.</returns>
-    private static object?[] Split(string text, string? delimiter)
+    private static object?[] Split(string text, string delimiter)
     {
-        if (delimiter is null)
-        {
-            return [text];
-        }
-
         if (delimiter.Length != 0)
         {
             var span = text.AsSpan();

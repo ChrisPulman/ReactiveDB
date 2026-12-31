@@ -141,7 +141,7 @@ internal sealed class SqlDiagnosticLog
                 var rows = bind(context);
                 Publish(context, DebugLevel, QueryComponent, "bound");
                 Publish(context, DebugLevel, QueryComponent, "execute");
-                return scope.Capture(Fetch(rows, context, start, allocated, token));
+                return scope.Capture(Fetch(rows, context, start, allocated, token), token);
             }
             catch (Exception error)
             {

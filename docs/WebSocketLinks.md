@@ -176,6 +176,19 @@ public static class BrowserLink
 `HttpClient` reports a lost network as `HttpRequestException`, which would end the
 link too. Turn it into an `IOException` if the link should wait for the network.
 
+## Browser runs
+
+The link client runs in Chromium, Firefox and WebKit behind a local reverse proxy
+with TLS: query, command, live query, a denied command, and a new connection after
+the proxy has cut the old one and answered two upgrades with 503. The host refuses
+a page of another origin and a browser without its session cookie before the
+upgrade. The page sees only a failed connection in both cases. See
+[browser runs](ExtendedPlatforms.md#browser-runs) for versions, results and limits.
+
+The proxy must forward the `Origin` and `Cookie` headers and the upgrade. It should
+tell the host that the browser used TLS, for example with `X-Forwarded-Proto`, and
+the host must accept this header only from the proxy.
+
 ## End of a connection
 
 `DisposeAsync` gives the client two seconds total to wait for an in-progress

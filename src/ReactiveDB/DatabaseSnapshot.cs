@@ -134,7 +134,7 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
         sql = SqlNameBinder.Bind(sql, new(Definitions, permissions.Path, this, false));
         SqlSecuritySql.CheckQuery(sql, permissions);
         var result = CatalogQuery.Execute(sql, new(name => permissions.Resolve(name, Tables, Definitions), 0, Random: RandomState), token);
-        return budget.Capture(CaptureTypes(result.Rows));
+        return budget.Capture(CaptureTypes(result.Rows), token);
     }
 
     /// <summary>Captures a query over connection-local attachments.</summary>
@@ -152,11 +152,11 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
             using var budget = new SqlStatementLimits.Scope(RandomState.Limits);
             if (SqlSession.IsExecute(sql))
             {
-                return budget.Capture(Session.Execute(sql, token).QueryCore((statement, cancellation) => QueryAttached(statement, route, cancellation), token));
+                return budget.Capture(Session.Execute(sql, token).QueryCore((statement, cancellation) => QueryAttached(statement, route, cancellation), token), token);
             }
 
             var rows = SqlPointProjection.BindQualified(route, sql, token) ?? QuerySqlCore(sql, token, route);
-            return SqlPointProjection.WithDiagnostics(original, budget.Capture(SqlQueryScope.Apply(sql, rows, Extensions, token, route)));
+            return SqlPointProjection.WithDiagnostics(original, budget.Capture(SqlQueryScope.Apply(sql, rows, Extensions, token, route), token));
         }
         catch (Exception error)
         {
@@ -187,7 +187,7 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
             new(name => sources.TryGetValue(name, out var file) ? file : catalog(name), 0, Random: RandomState, Bindings: capture?.Bindings),
             token,
             SqlSequenceBindings.Bind(sql, Sequences, null, RandomState));
-        return new SqlDiagnosticRows(sql, budget.Capture(SqlQueryScope.Apply(sql, result.Rows, Extensions, token)));
+        return new SqlDiagnosticRows(sql, budget.Capture(SqlQueryScope.Apply(sql, result.Rows, Extensions, token), token));
     }
 
     /// <summary>Finds a table or view by its catalog key, its written name or its encoded name.</summary>
@@ -261,11 +261,12 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
         {
             sql = SqlComments.Prepare(sql, cancellationToken);
             using var budget = new SqlStatementLimits.Scope(RandomState.Limits);
-            return SqlPointProjection.WithDiagnostics(original, budget.Capture(SqlSession.IsExecute(sql) ? Session.Execute(sql, cancellationToken).Query(this, cancellationToken) : SqlQueryScope.Apply(
+            var rows = SqlSession.IsExecute(sql) ? Session.Execute(sql, cancellationToken).Query(this, cancellationToken) : SqlQueryScope.Apply(
                 sql,
                 QueryMetrics.Enabled ? QueryMetrics.Observe(QuerySqlCore(sql, cancellationToken, context: context), cancellationToken) : QuerySqlCore(sql, cancellationToken, context: context),
                 Extensions,
-                cancellationToken)));
+                cancellationToken);
+            return SqlPointProjection.WithDiagnostics(original, budget.Capture(rows, cancellationToken));
         }
         catch (Exception error)
         {

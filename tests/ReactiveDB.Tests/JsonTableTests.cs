@@ -138,4 +138,16 @@ public sealed class JsonTableTests
         await consumer.CancelAsync();
         await Assert.That(async () => await reader.MoveNextAsync()).Throws<OperationCanceledException>();
     }
+
+    /// <summary>Checks ordered member categories and the root, array and child nodes.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task MemberTypes()
+    {
+        const long nodes = 3;
+        await GroupingAssertions.CheckAsync(
+            """SELECT key,type FROM json_each('{"a":1,"b":true}')""",
+            [["a", "UBIGINT"], ["b", "BOOLEAN"]]);
+        await GroupingAssertions.CheckAsync("""SELECT count(*) FROM json_tree('{"a":[1]}')""", [[nodes]]);
+    }
 }

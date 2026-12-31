@@ -42,36 +42,26 @@ public sealed class LinkObservationTests
     [Arguments(true)]
     public async Task PublishesCommittedRows(bool file)
     {
-        var path = Path.Combine(Path.GetTempPath(), $"reactivedb-link-{Guid.NewGuid():N}.dbrx");
-        try
+        using var directory = file ? new TemporaryDirectory() : null;
+        await using var session = file
+            ? await SourceFactory.OpenDatabaseAsync(directory!.File("link.dbrx"), true, CancellationToken.None)
+            : SourceFactory.CreateMemory(1);
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(TimeoutSeconds));
+        _ = await session.ExecuteAsync("CREATE TABLE items(id INTEGER); INSERT INTO items VALUES (1)", limit.Token);
+        var operation = new SharedOperation(OperationName, "SELECT id FROM items ORDER BY id", false);
+        await using var updates = LinkObservation.WatchAsync(session, token => LinkRunner.ObserveAsync((NativeSession)session, operation, token), limit.Token).GetAsyncEnumerator(limit.Token);
+        await Assert.That(await updates.MoveNextAsync()).IsTrue();
+        await Assert.That(Encoding.UTF8.GetString(updates.Current.Rows.Span)).IsEqualTo("[{\"id\":1}]");
+        await Assert.That(updates.Current.Version).IsEqualTo(((NativeSession)session).Snapshot.Version);
+        _ = await session.ExecuteAsync("INSERT INTO items VALUES (2)", limit.Token);
+        do
         {
-            await using var session = file
-                ? await SourceFactory.OpenDatabaseAsync(path, true, CancellationToken.None)
-                : SourceFactory.CreateMemory(1);
-            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(TimeoutSeconds));
-            _ = await session.ExecuteAsync("CREATE TABLE items(id INTEGER); INSERT INTO items VALUES (1)", limit.Token);
-            var operation = new SharedOperation(OperationName, "SELECT id FROM items ORDER BY id", false);
-            await using var updates = LinkObservation.WatchAsync(session, token => LinkRunner.ObserveAsync((NativeSession)session, operation, token), limit.Token).GetAsyncEnumerator(limit.Token);
             await Assert.That(await updates.MoveNextAsync()).IsTrue();
-            await Assert.That(Encoding.UTF8.GetString(updates.Current.Rows.Span)).IsEqualTo("[{\"id\":1}]");
-            await Assert.That(updates.Current.Version).IsEqualTo(((NativeSession)session).Snapshot.Version);
-            _ = await session.ExecuteAsync("INSERT INTO items VALUES (2)", limit.Token);
-            do
-            {
-                await Assert.That(await updates.MoveNextAsync()).IsTrue();
-            }
-            while (!Encoding.UTF8.GetString(updates.Current.Rows.Span).Contains("2", StringComparison.Ordinal));
-            await Assert.That(Encoding.UTF8.GetString(updates.Current.Rows.Span)).IsEqualTo("[{\"id\":1},{\"id\":2}]");
-            await Assert.That(updates.Current.Version > 0).IsTrue();
-            await Assert.That(updates.Current.Version).IsEqualTo(((NativeSession)session).Snapshot.Version);
         }
-        finally
-        {
-            if (file && File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
+        while (!Encoding.UTF8.GetString(updates.Current.Rows.Span).Contains("2", StringComparison.Ordinal));
+        await Assert.That(Encoding.UTF8.GetString(updates.Current.Rows.Span)).IsEqualTo("[{\"id\":1},{\"id\":2}]");
+        await Assert.That(updates.Current.Version > 0).IsTrue();
+        await Assert.That(updates.Current.Version).IsEqualTo(((NativeSession)session).Snapshot.Version);
     }
 
     /// <summary>A database that changes during every evaluation publishes at once, and its rows and version come from the same snapshot.</summary>

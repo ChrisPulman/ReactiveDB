@@ -2,7 +2,7 @@
 
 This report covers tasks V8 and V7 in [NodeTasks.md](NodeTasks.md), including the joins that V3 left. The base revision is the AgentGrid snapshot `03f32f80`. Measurements were taken on 26 December 2026 on one shared Windows 11 x64 developer machine with .NET 10.0.16 and .NET 11.0.1.
 
-V1–V8 are implemented in [PR #809](https://github.com/ChrisPulman/ReactiveDB/pull/809) for [R18 #335](https://github.com/ChrisPulman/ReactiveDB/issues/335). The local qualification passed 26,717 library tests on each of `net10.0` and `net11.0`, with 100% line and branch coverage on both. All 22 performance cases passed after recheck. Earlier Windows build and packaged Native AOT checks passed on both targets. All 12 CI lanes are still running; F1 retains the cross-platform release gate.
+V1–V8 are implemented in [PR #809](https://github.com/ChrisPulman/ReactiveDB/pull/809) for [R18 #335](https://github.com/ChrisPulman/ReactiveDB/issues/335). The local qualification passed 26,717 library tests on each of `net10.0` and `net11.0`, with 100% line and branch coverage on both. All 22 performance cases passed after recheck. Earlier Windows build and packaged Native AOT checks passed on both targets. All 12 CI lanes and the performance comparison passed for `6da1fa54` in [run 52507338115](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52507338115). F1 retains the cross-platform release gate for the integrated revision.
 
 ## Behavior added
 
@@ -120,7 +120,7 @@ In earlier runs on `net10.0`, the DOUBLE `ORDER BY` query twice had one slow can
 
 ## Checks not run
 
-1. **Cross-platform CI.** All 12 lanes are running; Linux and macOS results are not yet final.
+1. **Cross-platform CI.** The shared memory budget is implemented and tested on Windows and Linux. Run the full CI and performance gates on the integrated revision.
 2. **Controlled hardware.** These measurements use a shared Windows developer machine.
 
 ## Accepted costs and execution limits

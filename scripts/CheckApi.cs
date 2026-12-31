@@ -3,119 +3,178 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+#:include ApiBaselines.cs
+#:include ApiPackage.cs
+#:include DirectoryCleanup.cs
+#:include ReleasedPackage.cs
+#:include ReleasePackages.cs
+
 using System.Diagnostics;
-using System.IO.Compression;
 using System.Runtime.CompilerServices;
-using System.Xml.Linq;
+using ReactiveDB.Verification;
 
 const int ArgumentCount = 2;
 
 const int InvalidInputExitCode = 2;
 
-if (args.Length != ArgumentCount || string.IsNullOrWhiteSpace(args[0]) || string.IsNullOrWhiteSpace(args[1]))
+var released = args is ["--released", _];
+
+var directories = args is ["--directories", _, _];
+
+if (!released && !directories && (args.Length != ArgumentCount || string.IsNullOrWhiteSpace(args[0]) || string.IsNullOrWhiteSpace(args[1])))
 {
-    await Console.Error.WriteLineAsync("Usage: dotnet run --file scripts/CheckApi.cs -- <baseline.nupkg> <candidate.nupkg>");
+    await Console.Error.WriteLineAsync(
+        """
+        Usage: dotnet run --file scripts/CheckApi.cs -- <baseline.nupkg> <candidate.nupkg>
+               dotnet run --file scripts/CheckApi.cs -- --released <candidate-directory>
+               dotnet run --file scripts/CheckApi.cs -- --directories <baseline-directory> <candidate-directory>
+        """);
     return InvalidInputExitCode;
 }
 
 try
 {
-    var baseline = Path.GetFullPath(args[0]);
-    var candidate = Path.GetFullPath(args[1]);
-    var baselineId = ValidatePackage(baseline);
-    var candidateId = ValidatePackage(candidate);
-    if (!string.Equals(baselineId, candidateId, StringComparison.OrdinalIgnoreCase))
+    if (directories)
     {
-        throw new InvalidDataException("Package IDs must match.");
+        return await CompareDirectoriesAsync(args[1], args[2]);
     }
 
-    var repository = GetRepository();
-    var manifest = Path.Combine(repository, ".config", "dotnet-tools.json");
-    var restored = await RunAsync(repository, "tool", "restore", "--tool-manifest", manifest);
-    return restored != 0 ? restored : await RunAsync(repository, "tool", "run", "apicompat", "--", "package", candidate, "--baseline-package", baseline);
+    if (!released)
+    {
+        ValidatePair(args[0], args[1]);
+        var restored = await RestoreAsync();
+        return restored != 0 ? restored : await CompareAsync(args[0], args[1]);
+    }
+
+    var downloads = Directory.CreateTempSubdirectory("reactivedb-api-baselines-");
+    try
+    {
+        await ApiBaselines.DownloadAsync(downloads.FullName);
+        return await CompareDirectoriesAsync(downloads.FullName, args[1]);
+    }
+    finally
+    {
+        await DirectoryCleanup.DeleteAsync(downloads);
+    }
 }
-catch (Exception exception) when (exception is IOException or InvalidDataException or ArgumentException or InvalidOperationException or System.Xml.XmlException or System.ComponentModel.Win32Exception)
+catch (Exception exception) when (exception is IOException or InvalidDataException or ArgumentException or InvalidOperationException
+    or HttpRequestException or System.Xml.XmlException or System.ComponentModel.Win32Exception)
 {
     await Console.Error.WriteLineAsync(exception.Message);
     return InvalidInputExitCode;
 }
 
-// Validate local inputs and require both supported framework contracts.
-static string ValidatePackage(string path)
+// Compare every shipping package and reject an incomplete baseline or candidate set.
+static async Task<int> CompareDirectoriesAsync(string baselines, string candidates)
 {
-    if (!File.Exists(path) || !string.Equals(Path.GetExtension(path), ".nupkg", StringComparison.OrdinalIgnoreCase))
+    var pairs = new List<(string Baseline, string Candidate)>();
+    var missing = new List<string>();
+    CollectPairs(baselines, candidates, pairs, missing);
+    foreach (var message in missing)
     {
-        throw new ArgumentException("Supply an existing local .nupkg file.");
+        await Console.Error.WriteLineAsync(message);
     }
 
-    using var package = ZipFile.OpenRead(path);
-    foreach (var framework in new[] { "net10.0", "net11.0" })
+    if (pairs.Count == 0)
     {
-        if (!HasAssembly(package, framework))
+        return InvalidInputExitCode;
+    }
+
+    var restored = await RestoreAsync();
+    if (restored != 0)
+    {
+        return restored;
+    }
+
+    var failures = await ComparePairsAsync(pairs);
+    await Console.Out.WriteLineAsync($"{pairs.Count} packages compared, {failures} incompatible, {missing.Count} missing required packages.");
+    if (missing.Count != 0)
+    {
+        return InvalidInputExitCode;
+    }
+
+    return failures == 0 ? 0 : 1;
+}
+
+// Collect valid pairs and report every absent shipping contract.
+static void CollectPairs(string baselines, string candidates, List<(string Baseline, string Candidate)> pairs, List<string> missing)
+{
+    foreach (var id in ReleasePackages.Ids)
+    {
+        var candidate = ApiPackage.Find(candidates, id);
+        var baseline = ApiPackage.Find(baselines, id);
+        if (candidate is null)
         {
-            throw new InvalidDataException($"Package {path} must contain an assembly for {framework}.");
+            missing.Add($"Candidate package {id} is missing.");
         }
-    }
 
-    return ReadIdentity(package);
-}
+        if (baseline is null)
+        {
+            missing.Add($"Required baseline package {id} is missing.");
+        }
 
-// Read the NuGet package identity without loading assemblies.
-static string ReadIdentity(ZipArchive package)
-{
-    using var specificationStream = GetSpecification(package).Open();
-    var document = XDocument.Load(specificationStream);
-    var xmlNamespace = document.Root?.Name.Namespace ?? XNamespace.None;
-    var id = document.Root?.Element(xmlNamespace + "metadata")?.Element(xmlNamespace + "id")?.Value;
-    if (string.IsNullOrWhiteSpace(id))
-    {
-        throw new InvalidDataException("Package ID is missing.");
-    }
-
-    return id;
-}
-
-// Require a single root package specification.
-static ZipArchiveEntry GetSpecification(ZipArchive package)
-{
-    ZipArchiveEntry? specification = null;
-    foreach (var entry in package.Entries)
-    {
-        if (entry.FullName.Contains('/') || !entry.FullName.EndsWith(".nuspec", StringComparison.OrdinalIgnoreCase))
+        if (baseline is null || candidate is null)
         {
             continue;
         }
 
-        if (specification is not null)
-        {
-            throw new InvalidDataException("Expected one root package specification.");
-        }
-
-        specification = entry;
+        ValidatePair(baseline, candidate);
+        pairs.Add((baseline, candidate));
     }
-
-    return specification ?? throw new InvalidDataException("Package specification is missing.");
 }
 
-// Avoid treating nested or unrelated framework assets as a contract.
-static bool HasAssembly(ZipArchive package, string framework)
+// The comparisons are independent. Each report is printed as one block.
+static async Task<int> ComparePairsAsync(List<(string Baseline, string Candidate)> pairs)
 {
-    foreach (var entry in package.Entries)
+    const int Parallelism = 4;
+    var failures = 0;
+    await Parallel.ForEachAsync(pairs, new ParallelOptions { MaxDegreeOfParallelism = Parallelism }, async (pair, token) =>
     {
-        if (entry.FullName.Split('/') is not ["lib" or "ref", var target, var assembly])
-        {
-            continue;
-        }
+        var (exitCode, report) = await CaptureAsync(pair.Baseline, pair.Candidate);
+        _ = Interlocked.Add(ref failures, exitCode == 0 ? 0 : 1);
+        var status = exitCode == 0 ? "COMPATIBLE" : "INCOMPATIBLE";
+        var heading = $"{status}: {Path.GetFileName(pair.Candidate)} with {Path.GetFileName(pair.Baseline)}";
+        await Console.Out.WriteLineAsync($"{heading}{Environment.NewLine}{report}".AsMemory(), token);
+    });
 
-        if (!string.Equals(target, framework, StringComparison.Ordinal) || !assembly.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
-        {
-            continue;
-        }
+    return failures;
+}
 
-        return true;
+// Require two valid packages with one identity.
+static void ValidatePair(string baseline, string candidate)
+{
+    if (!string.Equals(ApiPackage.Validate(Path.GetFullPath(baseline)), ApiPackage.Validate(Path.GetFullPath(candidate)), StringComparison.OrdinalIgnoreCase))
+    {
+        throw new InvalidDataException("Package IDs must match.");
     }
+}
 
-    return false;
+// Restore the pinned comparison tool.
+static Task<int> RestoreAsync() =>
+    RunAsync(GetRepository(), "tool", "restore", "--tool-manifest", Path.Combine(GetRepository(), ".config", "dotnet-tools.json"));
+
+// Compare both framework contracts of one package.
+static Task<int> CompareAsync(string baseline, string candidate) => RunAsync(GetRepository(), CompareArguments(baseline, candidate));
+
+// Form the arguments of one comparison.
+static string[] CompareArguments(string baseline, string candidate) =>
+    ["tool", "run", "apicompat", "--", "package", Path.GetFullPath(candidate), "--baseline-package", Path.GetFullPath(baseline)];
+
+// Compare one package and keep its diagnostics together.
+static async Task<(int ExitCode, string Report)> CaptureAsync(string baseline, string candidate)
+{
+    var start = new ProcessStartInfo("dotnet", CompareArguments(baseline, candidate))
+    {
+        WorkingDirectory = GetRepository(),
+        UseShellExecute = false,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+    };
+    using var process = Process.Start(start) ?? throw new InvalidOperationException("Unable to start dotnet.");
+    var output = process.StandardOutput.ReadToEndAsync();
+    var error = process.StandardError.ReadToEndAsync();
+    var status = await process.WaitForExitStatusAsync();
+    return (status.Signal is not null || status.Canceled ? 1 : status.ExitCode, $"{await output}{await error}".Trim());
 }
 
 // Locate the repository independently of the invocation directory.

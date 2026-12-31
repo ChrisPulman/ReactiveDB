@@ -2,6 +2,8 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -24,6 +26,9 @@ public sealed class OpenDatabaseTests
     /// <summary>Name of the test database.</summary>
     private const string Name = "shop.dbrx";
 
+    /// <summary>Choice that opens a database in a temporary private directory.</summary>
+    private const string OpenCopy = "Open a private copy";
+
     /// <summary>Content that no program reads.</summary>
     private const string Damaged = "damaged";
 
@@ -45,7 +50,7 @@ public sealed class OpenDatabaseTests
         var opening = view.Shell.Sources.OpenPathAsync(path);
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
-        await Assert.That(Interface.Find<ChoiceList>(view).Selected!.Title).IsEqualTo("Open a private copy");
+        await Assert.That(Interface.Find<ChoiceList>(view).Selected!.Title).IsEqualTo(OpenCopy);
         await Interface.SubmitAsync(view.Shell.Dialogs);
         _ = await opening;
         var copy = (NativeSession)view.Shell.Sources.Items[0];
@@ -140,9 +145,41 @@ public sealed class OpenDatabaseTests
         await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
         await Assert.That(HasText(view, "it is not allowed to write in")).IsTrue();
         await Assert.That(LayoutCheck.Problems(view)).IsEmpty();
-        await Interface.SubmitAsync(view.Shell.Dialogs, "Open a private copy");
+        await Interface.SubmitAsync(view.Shell.Dialogs, OpenCopy);
         _ = await opening;
         await Assert.That(await SessionReader.TextAsync(view.Shell.Sources.Items[0], Count)).IsEqualTo("4");
+    });
+
+    /// <summary>Startup opens a Unicode path from a folder that cannot accept a database lease.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public Task StartupOpensCopyFromReadOnlyFolder() => Interface.RunWithFilesAsync(static async (view, directory) =>
+    {
+        var folder = Directory.CreateDirectory(directory.File("Protected folder"));
+        var path = Path.Combine(folder.FullName, "Café stock.dbrx");
+        await DatabaseSamples.CreateAsync(path, Rows);
+        File.Delete($"{path}.lock");
+        var original = await File.ReadAllBytesAsync(path);
+        var restore = MakeFolderReadOnly(folder);
+        try
+        {
+            var opening = view.Shell.Sources.OpenPathsAsync([path]);
+            await Interface.UntilAsync(() => view.Shell.Dialogs.IsOpen);
+            await Assert.That(HasText(view, "it is not allowed to write in")).IsTrue();
+            await Interface.SubmitAsync(view.Shell.Dialogs, OpenCopy);
+            await opening;
+            await Assert.That(view.Shell.Sources.Items.Count).IsEqualTo(1);
+            var session = view.Shell.Sources.Items[0];
+            await Assert.That(session.IsReadOnly).IsTrue();
+            await Assert.That(await SessionReader.TextAsync(session, Count)).IsEqualTo("4");
+            await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(original);
+            await Assert.That(File.Exists($"{path}.lock")).IsFalse();
+        }
+        finally
+        {
+            restore();
+        }
     });
 
     /// <summary>A failure that was shown before is not repeated for a file that opens or is open already.</summary>
@@ -191,7 +228,7 @@ public sealed class OpenDatabaseTests
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public Task HandedOverFilesWaitForTheDialog() => Interface.RunWithFilesAsync(static async (view, directory) =>
     {
-        var (first, second) = (directory.File("first.dbrx"), directory.File("second.dbrx"));
+        var (first, second) = (directory.File("first.dbrx"), directory.File("Café stock.dbrx"));
         await DatabaseSamples.CreateAsync(first, Rows);
         await DatabaseSamples.CreateAsync(second, Rows);
         var question = view.Shell.Dialogs.ConfirmAsync("Discard the changes?", "They are not saved.", "Discard");
@@ -204,6 +241,9 @@ public sealed class OpenDatabaseTests
         Interface.Press(view, PhysicalKey.Escape);
         await Assert.That(await question).IsFalse();
         await opening;
+        await Assert.That(view.Shell.Sources.Items.Count).IsEqualTo(1 + 1);
+        await Assert.That(view.Shell.Sources.Items[1].Location).IsEqualTo(second);
+        await starts.OpenAsync([second]);
         await Assert.That(view.Shell.Sources.Items.Count).IsEqualTo(1 + 1);
     });
 
@@ -386,6 +426,42 @@ public sealed class OpenDatabaseTests
         await Assert.That(shell.Work.Latest.Value.Text).Contains("Saved a copy as");
         await Assert.That(shell.Sources.Items.Count).IsEqualTo(1);
     });
+
+    /// <summary>Prevents creating sidecar files while leaving the database readable.</summary>
+    /// <param name="folder">Folder owned by this test.</param>
+    /// <returns>Restores the permissions for cleanup.</returns>
+    private static Action MakeFolderReadOnly(DirectoryInfo folder)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            var original = folder.GetAccessControl();
+            var restricted = folder.GetAccessControl();
+            restricted.AddAccessRule(new(identity.User!, FileSystemRights.CreateFiles, AccessControlType.Deny));
+            folder.SetAccessControl(restricted);
+            return () =>
+            {
+                if (!OperatingSystem.IsWindows())
+                {
+                    return;
+                }
+
+                folder.SetAccessControl(original);
+            };
+        }
+
+        var mode = File.GetUnixFileMode(folder.FullName);
+        File.SetUnixFileMode(folder.FullName, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        return () =>
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                return;
+            }
+
+            File.SetUnixFileMode(folder.FullName, mode);
+        };
+    }
 
     /// <summary>Creates a database that does not open without a question.</summary>
     /// <param name="path">Full path.</param>

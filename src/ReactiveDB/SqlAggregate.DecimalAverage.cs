@@ -29,12 +29,12 @@ internal sealed partial class SqlAggregate<T>
 
             if (item.Terms is not null)
             {
-                var ordered = (SqlOrderedValues<T>)(Selected ??= new SqlOrderedValues<T>(item.Terms, mode));
+                var ordered = (SqlOrderedValues<T>)(Selected ??= new SqlOrderedValues<T>(item.Terms, mode, SqlCollatedReader<T>.Policy(item.Read)));
                 ordered.Add(row, value, item.CollectsOrder, operation == LastOperation, modeBudget);
             }
             else if (mode)
             {
-                ((SqlMode)(Selected ??= new SqlMode())).Add(value!, modeBudget);
+                ((SqlMode)(Selected ??= new SqlMode(policy: SqlCollatedReader<T>.Policy(item.Read)))).Add(value!, modeBudget);
             }
             else if (item.IsDispersion)
             {

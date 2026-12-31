@@ -140,9 +140,10 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         {
             sql = SqlComments.Prepare(sql, cancellationToken);
             using var budget = new SqlStatementLimits.Scope(Basis.RandomState.Limits);
-            return new SqlDiagnosticRows(original, budget.Capture(SqlSession.IsExecute(sql)
+            var rows = SqlSession.IsExecute(sql)
                 ? Basis.Session.Execute(sql, cancellationToken).Query(this, cancellationToken)
-                : SqlQueryScope.Apply(sql, BindSql(sql, cancellationToken).Rows, Basis.Extensions, cancellationToken)));
+                : SqlQueryScope.Apply(sql, BindSql(sql, cancellationToken).Rows, Basis.Extensions, cancellationToken);
+            return new SqlDiagnosticRows(original, budget.Capture(rows, cancellationToken));
         }
         catch (Exception error)
         {
@@ -241,9 +242,10 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     /// <summary>Captures a query schema even when the input is empty.</summary>
     /// <param name="sql">Source query.</param>
     /// <param name="token">Query cancellation.</param>
+    /// <param name="positional">Whether this projection is consumed by position.</param>
     /// <returns>Bound source.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal SqlResult BindSql(string sql, CancellationToken token)
+    internal SqlResult BindSql(string sql, CancellationToken token, bool positional = false)
     {
         using var types = SqlNamedType.Enter(_definitions);
         sql = SqlNameBinder.Bind(sql, NameScope());
@@ -254,7 +256,8 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
                 sql,
                 new(CaptureSource(capture), 0, Started, Basis.RandomState, capture?.Bindings),
                 token,
-                SqlSequenceBindings.Bind(sql, Sequences, this, Basis.RandomState));
+                SqlSequenceBindings.Bind(sql, Sequences, this, Basis.RandomState),
+                positional);
     }
 
     /// <summary>Creates a query binder for one mutation.</summary>
@@ -272,7 +275,8 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
             SqlSequenceBindings.Bind(sql, Sequences, this, Basis.RandomState),
             SqlClock.Bind(sql, Started),
             token,
-            bindings);
+            bindings,
+            (false, (statement, queries) => CatalogQuery.ProjectTable(statement, resolve, queries, token)));
     }
 
     /// <summary>Detaches staged tables so escaped handles cannot mutate committed data.</summary>

@@ -22,6 +22,21 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
     /// <summary>Gets the conditional source for a field that is itself a struct.</summary>
     internal ChoiceField? Conditional => read.Target as ChoiceField;
 
+    /// <summary>Gets the marker of a struct with a collated field, so the struct is not compared without it.</summary>
+    internal SqlTextPolicy Policy
+    {
+        get
+        {
+            SqlTextPolicy policy = default;
+            foreach (var reader in readers)
+            {
+                policy = SqlTextPolicy.Combine(policy, SqlCollatedReader<T>.Of(reader).Field());
+            }
+
+            return policy;
+        }
+    }
+
     /// <summary>Preserves field schemas across lazy conditional alternatives.</summary>
     /// <param name="alternatives">Possible branch readers.</param>
     /// <param name="select">Lazy branch selection.</param>
@@ -127,11 +142,18 @@ internal sealed class SqlStructReader<T>(List<string> names, List<Func<T, object
             var key = names[i];
             object? Field(Row row) =>
                 readColumn(row) is { } value ? ReadConditionalField(value, key) : null;
-            bound.Add(readers[i].Target is ISqlStruct nested ? nested.Rebind(Field) : SqlDeclaredReader<Row>.Bind(Field, SqlCastReader<T>.TypeOf(readers[i].Target)));
+            bound.Add(readers[i].Target is ISqlStruct nested
+                ? nested.Rebind(Field)
+                : SqlCollatedReader<Row>.Inherit(SqlDeclaredReader<Row>.Bind(Field, SqlCastReader<T>.TypeOf(readers[i].Target)), SqlCollatedReader<T>.Of(readers[i])));
         }
 
         return new SqlStructReader<Row>(names, bound, readColumn, namedType: namedType).Read;
     }
+
+    /// <summary>Finds the collation of one field.</summary>
+    /// <param name="field">Field label.</param>
+    /// <returns>Collation of the field, or none for an unknown field.</returns>
+    internal SqlTextPolicy FieldPolicy(string field) => Field(field) is { } reader ? SqlCollatedReader<T>.Of(reader) : default;
 
     /// <summary>Combines direct construction with set conversion when field order is preserved.</summary>
     /// <param name="target">Combined output fields.</param>

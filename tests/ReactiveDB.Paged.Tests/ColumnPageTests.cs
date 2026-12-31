@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Buffers.Binary;
+using System.Numerics;
 using System.Security.Cryptography;
 using TUnit.Assertions;
 using TUnit.Assertions.Extensions;
@@ -151,19 +152,39 @@ public class ColumnPageTests
         await Assert.That(RejectsArgument(() => ColumnPage.Encode(0, 1, oversized))).IsTrue();
     }
 
-    /// <summary>Checks SimdScanMatchesScalarAcrossSignedExtremesAndTails.</summary>
+    /// <summary>Checks inputs shorter than one vector and inputs of several vectors, with every possible remainder.</summary>
     /// <returns>The asynchronous test completion.</returns>
     [Test]
     public async Task SimdScanMatchesScalarAcrossSignedExtremesAndTails()
     {
         var values = CreateScanValues();
         values[0] = long.MinValue;
-        values[^1] = long.MaxValue;
-        foreach (var length in new[] { 0, 1, ThreeRows, PageNumberOffset, VectorTailLength, ShortScanLength, ScanLength })
+        var lengths = new List<int> { PageNumberOffset, VectorTailLength, ShortScanLength, ScanLength };
+        foreach (var vectors in new[] { 0, 1, SecondKey, ThreeRows, ScanLength / Vector<long>.Count })
         {
+            for (var remainder = 0; remainder < Vector<long>.Count; remainder++)
+            {
+                var length = (vectors * Vector<long>.Count) + remainder;
+                await Assert.That(length % Vector<long>.Count).IsEqualTo(remainder);
+                if (length <= ScanLength)
+                {
+                    lengths.Add(length);
+                }
+            }
+        }
+
+        foreach (var length in lengths)
+        {
+            // The last value of each length is an extreme, so a lost remainder changes the count.
+            var input = values.AsSpan(0, length).ToArray();
+            if (length > 1)
+            {
+                input[^1] = long.MaxValue;
+            }
+
             foreach (var threshold in new[] { long.MinValue, -ScanMagnitude, -1, 0, PositiveThreshold, ScanMagnitude, long.MaxValue })
             {
-                await Assert.That(ColumnPage.CountAtLeast(values.AsSpan(0, length), threshold)).IsEqualTo(ScalarCount(values, length, threshold));
+                await Assert.That(ColumnPage.CountAtLeast(input, threshold)).IsEqualTo(ScalarCount(input, length, threshold)).Because($"length {length}, threshold {threshold}");
             }
         }
     }

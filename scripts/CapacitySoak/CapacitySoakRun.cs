@@ -38,6 +38,15 @@ internal static class CapacitySoakRun
     /// <summary>Managed heap cap in MiB for the sustained profile.</summary>
     private const int LongHeapMib = 128;
 
+    /// <summary>Managed heap cap in MiB for the beta workload.</summary>
+    private const int BetaHeapMib = 256;
+
+    /// <summary>Total SQL statement budget for the beta workload.</summary>
+    private const int SharedBudgetMib = 32;
+
+    /// <summary>Maximum reservation by one SQL statement in the beta workload.</summary>
+    private const int StatementBudgetMib = 16;
+
     /// <summary>Concurrent write partitions.</summary>
     private const int WriterCount = 2;
 
@@ -62,22 +71,34 @@ internal static class CapacitySoakRun
     /// <summary>Minimum duration of the sustained measured workload.</summary>
     private static readonly TimeSpan LongDuration = TimeSpan.FromMinutes(2);
 
+    /// <summary>Minimum duration of the beta workload.</summary>
+    private static readonly TimeSpan BetaDuration = TimeSpan.FromHours(1);
+
     /// <summary>Seeds, exercises and reopens a temporary database.</summary>
-    /// <param name="sustained">Whether to use the long capped profile.</param>
+    /// <param name="profile">Short, long or beta workload.</param>
     /// <returns>Completion of qualification.</returns>
-    internal static async Task RunAsync(bool sustained)
+    internal static async Task RunAsync(string profile)
     {
+        var sustained = profile != "short";
+        var beta = profile == "beta";
+        var duration = profile switch
+        {
+            "beta" => BetaDuration,
+            "long" => LongDuration,
+            _ => TimeSpan.Zero,
+        };
         var rows = sustained ? LongRows : ShortRows;
         var split = rows / WriterCount;
         var heapLimit = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes;
-        Check(!sustained || heapLimit == LongHeapMib * Mib, "Long profile requires DOTNET_GCHeapHardLimit=8000000 (128 MiB).");
-        using var deadline = new CancellationTokenSource(Deadline);
+        Check(!sustained || heapLimit == (beta ? BetaHeapMib : LongHeapMib) * Mib, "Set DOTNET_GCHeapHardLimit to 8000000 for long or 10000000 for beta.");
+        using var deadline = new CancellationTokenSource(beta ? Deadline + BetaDuration : Deadline);
         using var process = Process.GetCurrentProcess();
         var token = deadline.Token;
         var root = Directory.CreateTempSubdirectory("reactivedb-capacity-soak-");
         var path = Path.Combine(root.FullName, "soak.dbrx");
         var schema = new DatabaseSchema();
-        await Console.Out.WriteLineAsync($"profile={(sustained ? "long" : "short")} os={RuntimeInformation.OSDescription} arch={RuntimeInformation.ProcessArchitecture}");
+        var budget = beta ? new MemoryBudget(SharedBudgetMib * Mib, StatementBudgetMib * Mib) : null;
+        await Console.Out.WriteLineAsync($"profile={profile} os={RuntimeInformation.OSDescription} arch={RuntimeInformation.ProcessArchitecture}");
         await Console.Out.WriteLineAsync(string.Create(
             CultureInfo.InvariantCulture,
             $"runtime={RuntimeInformation.FrameworkDescription} cpus={Environment.ProcessorCount} rows={rows} heapAllowance={heapLimit}"));
@@ -89,7 +110,8 @@ internal static class CapacitySoakRun
             int revision;
             await using (var file = await DatabaseFile.OpenAsync(path, schema, token))
             {
-                revision = await ExerciseAsync(file, process, path, rows, sustained, token);
+                file.MemoryBudget = budget;
+                revision = await ExerciseAsync(file, process, path, rows, duration, token);
                 finalVersion = file.Current.Version;
                 Check(Wal(path).Count == WriterCount, "Expected the final two commits to be recoverable from the WAL.");
             }
@@ -97,12 +119,14 @@ internal static class CapacitySoakRun
             var reopen = Stopwatch.GetTimestamp();
             await using var recovered = await DatabaseFile.OpenAsync(path, schema, token);
             var openMilliseconds = Stopwatch.GetElapsedTime(reopen).TotalMilliseconds;
+            recovered.MemoryBudget = budget;
             Check(recovered.Current.Version == finalVersion, "Reopen did not recover the final version.");
             await VerifyAllAsync(recovered.Current, rows, revision, token);
             await using var recoveredWatch = recovered.WatchAsync(token).GetAsyncEnumerator();
             Check(await recoveredWatch.MoveNextAsync() && recoveredWatch.Current.Version == finalVersion, "Reopened watch did not deliver the durable version.");
             await VerifyPointAsync(recoveredWatch.Current, split, revision, token);
             _ = await CheckpointAndSampleAsync(recovered, process, path, token);
+            await ReportBudgetAsync(budget);
             await Console.Out.WriteLineAsync(string.Create(
                 CultureInfo.InvariantCulture,
                 $"PASS version={finalVersion} pairedWrites={revision} openMilliseconds={openMilliseconds:F1} peakWorkingSet={process.PeakWorkingSet64}"));
@@ -113,15 +137,31 @@ internal static class CapacitySoakRun
         }
     }
 
+    /// <summary>Checks and reports the shared SQL statement reservations.</summary>
+    /// <param name="budget">Optional shared budget.</param>
+    /// <returns>Completion of the output write.</returns>
+    private static Task ReportBudgetAsync(MemoryBudget? budget)
+    {
+        if (budget is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        Check(budget.UsedBytes == 0 && budget.PeakBytes > 0 && budget.PeakBytes <= budget.TotalBytes, "The shared statement memory budget was not exercised or released.");
+        return Console.Out.WriteLineAsync(string.Create(
+            CultureInfo.InvariantCulture,
+            $"sharedBudgetBytes={budget.TotalBytes} statementLimitBytes={budget.StatementBytes} sharedPeakBytes={budget.PeakBytes} sharedRemainingBytes={budget.UsedBytes}"));
+    }
+
     /// <summary>Exercises the contended load and releases each retained reader in turn.</summary>
     /// <param name="file">Open database.</param>
     /// <param name="process">Process to measure.</param>
     /// <param name="path">Database path.</param>
     /// <param name="rows">Seed cardinality.</param>
-    /// <param name="sustained">Whether to require a minimum duration.</param>
+    /// <param name="duration">Minimum measured duration.</param>
     /// <param name="token">Cancels the workload.</param>
     /// <returns>The final committed revision.</returns>
-    private static async Task<int> ExerciseAsync(DatabaseFile file, Process process, string path, int rows, bool sustained, CancellationToken token)
+    private static async Task<int> ExerciseAsync(DatabaseFile file, Process process, string path, int rows, TimeSpan duration, CancellationToken token)
     {
         await SeedAsync(file, rows, token);
         await using var fastWatch = file.WatchAsync(token).GetAsyncEnumerator(token);
@@ -135,7 +175,7 @@ internal static class CapacitySoakRun
         await pins.StallAsync(file, token);
         ResourceSample baseline = default;
         WeakReference<DatabaseSnapshot>? previous = null;
-        for (var epoch = 1; epoch <= MinimumEpochs || (sustained && Stopwatch.GetElapsedTime(started) < LongDuration); epoch++)
+        for (var epoch = 1; epoch <= MinimumEpochs || Stopwatch.GetElapsedTime(started) < duration; epoch++)
         {
             revision = await RunEpochAsync(file, writers, pins, fastWatch, split, revision, token);
 
@@ -155,6 +195,7 @@ internal static class CapacitySoakRun
             if (epoch == WarmEpochs)
             {
                 baseline = sample;
+                await ReportBudgetAsync(file.MemoryBudget);
             }
             else if (epoch > WarmEpochs)
             {

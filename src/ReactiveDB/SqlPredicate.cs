@@ -208,7 +208,8 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
             {
                 var set = scalar.Operand(embedded);
                 Require(")");
-                return row => ((SqlMembership)set(row)!).Contains(left(row), SqlCollatedReader<T>.Policy(left)) ^ negate;
+                var policy = SqlCollatedReader<T>.Resolve(left, set);
+                return row => ((SqlMembership)set(row)!).Contains(left(row), policy.Current) ^ negate;
             }
 
             var list = new List<Func<T, object?>>();
@@ -239,25 +240,63 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
         if (Take("SIMILAR"))
         {
             Require("TO");
-            var pattern = scalar.Operand(embedded);
-            return row => SqlSimilar.Match(left(row), pattern(row)) ^ negate;
+            const string similar = "SIMILAR TO";
+            var input = SqlCollatedCall.Reject(similar, left);
+            var pattern = SqlCollatedCall.Reject(similar, scalar.Operand(embedded));
+            return row => SqlSimilar.Match(input(row), pattern(row)) ^ negate;
         }
 
         if (Take("GLOB") || Take("~~~"))
         {
-            var pattern = scalar.Operand(embedded);
-            return row => SqlLike.Glob(left(row), pattern(row)) ^ negate;
+            const string glob = "GLOB";
+            var input = SqlCollatedCall.Reject(glob, left);
+            var pattern = SqlCollatedCall.Reject(glob, scalar.Operand(embedded));
+            return row => SqlLike.Glob(input(row), pattern(row)) ^ negate;
         }
 
-        var insensitive = Take("ILIKE");
-        if (insensitive || Take("LIKE"))
+        return LikeComparison(left, negate) ?? OperatorComparison(left, negate);
+    }
+
+    /// <summary>Binds LIKE, ILIKE and their operator spellings.</summary>
+    /// <param name="left">Input operand.</param>
+    /// <param name="negate">Whether to negate the result.</param>
+    /// <returns>The bound comparison, or null for another operator.</returns>
+    private Func<T, bool?>? LikeComparison(Func<T, object?> left, bool negate)
+    {
+        var insensitive = Is("ILIKE") || Is("~~*") || Is("!~~*");
+        if (!insensitive && !Is("LIKE") && !Is("~~") && !Is("!~~"))
         {
-            var pattern = scalar.Operand(embedded);
-            var escape = Take("ESCAPE") ? scalar.Operand(embedded) : static _ => string.Empty;
-            return row => SqlLike.Match(left(row), pattern(row), escape(row), insensitive) ^ negate;
+            return null;
         }
 
-        return null;
+        negate ^= scalar.Current[0] == '!';
+        scalar.Advance();
+        var pattern = scalar.Operand(embedded);
+        var escape = Take("ESCAPE") ? SqlCollatedCall.Reject("An escape character", scalar.Operand(embedded)) : static _ => string.Empty;
+        var transform = SqlCollatedCall.Transform(insensitive ? "ILIKE" : "LIKE", SqlCollatedReader<T>.Resolve(left, pattern));
+        return row => SqlLike.Match(left(row), pattern(row), escape(row), insensitive, transform) ^ negate;
+    }
+
+    /// <summary>Binds the prefix and regular expression operators to their functions.</summary>
+    /// <param name="left">Input operand.</param>
+    /// <param name="negate">Whether to negate the result.</param>
+    /// <returns>The bound comparison, or null for another operator.</returns>
+    private Func<T, bool?>? OperatorComparison(Func<T, object?> left, bool negate)
+    {
+        var prefix = Is("^@");
+        if (!prefix && !Is("~") && !Is("!~"))
+        {
+            return null;
+        }
+
+        negate ^= scalar.Current[0] == '!';
+        scalar.Advance();
+        var pattern = scalar.Operand(embedded);
+        const string expression = "~";
+        var match = prefix
+            ? SqlExpression<T>.BindScalar("STARTS_WITH", [left, pattern])
+            : SqlExpression<T>.BindScalar("REGEXP_FULL_MATCH", [SqlCollatedCall.Reject(expression, left), SqlCollatedCall.Reject(expression, pattern)]);
+        return row => (bool?)match(row) ^ negate;
     }
 
     /// <summary>Parses an ordinary binary comparison.</summary>
@@ -288,7 +327,8 @@ internal sealed class SqlPredicate<T>(SqlExpression<T> scalar, Comparison<object
 
             var values = scalar.Operand(embedded);
             Require(")");
-            return row => ((SqlMembership)values(row)!).Test(left(row), operation, all, SqlCollatedReader<T>.Policy(left));
+            var policy = SqlCollatedReader<T>.Resolve(left, values);
+            return row => ((SqlMembership)values(row)!).Test(left(row), operation, all, policy.Current);
         }
 
         var right = scalar.Operand(embedded);

@@ -18,7 +18,7 @@ internal static partial class SqlTextMeasure
         "LENGTH" or "CHAR_LENGTH" or "CHARACTER_LENGTH" or "LEN" => static (text, _) => SqlText.Length(text),
         "STRLEN" => static (text, _) => SqlByteLength.Text(text),
         "BIT_LENGTH" => static (text, _) => SqlByteLength.Text(text) * BitsPerByte,
-        _ => IsPosition(name) ? static (text, part) => SqlText.Position(text, part) : null,
+        _ => IsPosition(name) ? SqlText.Position : null,
     };
 
     /// <summary>Recognizes the measurements requiring a second text operand.</summary>

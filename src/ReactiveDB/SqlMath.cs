@@ -44,17 +44,9 @@ internal static class SqlMath
     {
         var first = SqlTypeInspection.Declaration(left);
         var second = SqlTypeInspection.Declaration(right);
-        if (!IsScalarTextOperand(first) || !IsScalarTextOperand(second))
-        {
-            return reader;
-        }
-
-        var leftPolicy = SqlCollatedReader<T>.Policy(left);
-        var rightPolicy = SqlCollatedReader<T>.Policy(right);
-        var declared = SqlDeclaredReader<T>.Bind(reader, "VARCHAR");
-        return leftPolicy is null && rightPolicy is null
-            ? declared
-            : SqlCollatedReader<T>.Attach(declared, SqlCollation.Resolve(leftPolicy, rightPolicy));
+        return IsScalarTextOperand(first) && IsScalarTextOperand(second)
+            ? SqlCollatedReader<T>.Attach(SqlDeclaredReader<T>.Bind(reader, "VARCHAR"), SqlCollatedReader<T>.Resolve(left, right))
+            : reader;
     }
 
     /// <summary>Gets the declaration that matches the width chosen for integer arithmetic.</summary>

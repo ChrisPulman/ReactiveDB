@@ -16,10 +16,11 @@ internal static class CatalogQuery
     /// <param name="catalog">Table resolver, nesting depth and captured statement services.</param>
     /// <param name="cancellationToken">Cancels enumeration.</param>
     /// <param name="sequences">Optional transaction or snapshot counter bindings.</param>
+    /// <param name="positional">Whether this projection is consumed by position.</param>
     /// <returns>Projected rows.</returns>
     /// <exception cref="ArgumentException">The requested key is unavailable.</exception>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal static SqlResult Execute(string sql, in SqlCatalog catalog, CancellationToken cancellationToken, SqlSequenceBindings? sequences = null)
+    internal static SqlResult Execute(string sql, in SqlCatalog catalog, CancellationToken cancellationToken, SqlSequenceBindings? sequences = null, bool positional = false)
     {
         sql = SqlPragmaShowTables.Normalize(SqlComments.Normalize(sql).TrimEnd());
         var (resolve, depth, started, random, bindings) = catalog;
@@ -66,10 +67,34 @@ internal static class CatalogQuery
         var services = CatalogServices(bindings, registrations);
         var result = SqlVirtualColumns.Public(SqlExplain.Bind(sql, resolve, depth, sequences, instant, cancellationToken, bindings)
             ?? SqlDescribe.Bind(sql, resolve, cancellationToken, bindings)
-            ?? SqlScope.ExecuteNormalized(sql, statement => Bind(statement, new(resolve, depth, instant, random, services), cancellationToken), sequences, instant, bindings, cancellationToken));
+            ?? SqlScope.ExecuteNormalized(
+                sql,
+                statement => Bind(statement, new(resolve, depth, instant, random, services), cancellationToken),
+                sequences,
+                instant,
+                bindings,
+                cancellationToken,
+                (positional, PhysicalProjection(positional, resolve, cancellationToken))));
         return root
-            ? SqlStatementRows.Bind(result, () => Execute(sql, new(resolve, depth, (started ?? instant).Statement(sql), random, services), cancellationToken, sequences), cancellationToken)
+            ? SqlStatementRows.Bind(result, () => Execute(sql, new(resolve, depth, (started ?? instant).Statement(sql), random, services), cancellationToken, sequences, positional), cancellationToken)
             : result;
+    }
+
+    /// <summary>Retains the scan plan when a positional projection reads a directly stored table.</summary>
+    /// <param name="statement">Parsed selection.</param>
+    /// <param name="resolve">Captured catalog resolver.</param>
+    /// <param name="queries">Positional query bindings.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>A physical projection, or null for a source needing relational binding.</returns>
+    internal static SqlResult? ProjectTable(Match statement, Func<string, ISqlSource> resolve, SqlSubqueries queries, CancellationToken token)
+    {
+        if (resolve(statement.Groups["table"].Value) is not SqlTable table)
+        {
+            return null;
+        }
+
+        using var plan = SqlExplain.Enter(SqlExplainScope.Input);
+        return table.QueryProjection(statement, token, queries);
     }
 
     /// <summary>Joins two already bound inputs, including derived relations.</summary>
@@ -94,7 +119,7 @@ internal static class CatalogQuery
 
         left = SqlQuotedNames.Name(left, statement.Value, cancellationToken);
         right = SqlQuotedNames.Name(right, statement.Value, cancellationToken);
-        var (pairs, schema) = Stage(statement, left.Rows, (left.Names, left.Origin?.Collations, left.Origin), right, null, queries, cancellationToken);
+        var (pairs, schema) = Stage(statement, left.Rows, (left.Names, left.Origin?.Policies, left.Origin), right, null, queries, cancellationToken);
         return SqlJoinNullability.Bind(SqlExtensions.Bind(pairs, statement, schema.Columns, cancellationToken, schema.Visible, queries), statement, schema, left, right);
 
         static SqlResult Resume(SqlDeferred pending, SqlResult other, bool first, Match statement, CancellationToken token, SqlSubqueries? queries) =>
@@ -115,7 +140,7 @@ internal static class CatalogQuery
     internal static (IAsyncEnumerable<Pair> Rows, SqlJoinSchema Schema) Stage(
         Match statement,
         IAsyncEnumerable<object> left,
-        (string[] Labels, SqlCollation?[]? Policies, SqlOrigin? Origin) metadata,
+        (string[] Labels, SqlTextPolicy[]? Policies, SqlOrigin? Origin) metadata,
         SqlResult right,
         SqlJoinSchema? previous,
         SqlSubqueries? queries,
@@ -134,7 +159,7 @@ internal static class CatalogQuery
         var kind = statement.Groups["kind"].Value.ToUpperInvariant();
         var condition = statement.Groups["condition"].Value;
         var lateral = queries?.Lateral(statement);
-        var schema = new SqlJoinSchema(statement, labels, right.Names, shared, previous, lateral, (leftPolicies, right.Origin?.Collations));
+        var schema = new SqlJoinSchema(statement, labels, right.Names, shared, previous, lateral, (leftPolicies, right.Origin?.Policies));
         var rightTypes = SqlTableSource.OutputTypes(right.Names.Length, right.Origin);
         schema.Declare(labels, leftTypes, right.Names, rightTypes, shared, previous);
         SqlVirtualColumns.Join(right, statement, schema);
@@ -183,6 +208,19 @@ internal static class CatalogQuery
         var right = catalog.Resolve(statement.Groups["right"].Value);
         var allColumns = SqlGrammar.Parse("SELECT * FROM input");
         return BindJoin(statement, Operand(left, allColumns, catalog, cancellationToken), Operand(right, allColumns, catalog, cancellationToken), cancellationToken);
+    }
+
+    /// <summary>Supplies a direct table binder only for positional query scopes.</summary>
+    /// <param name="positional">Whether an insertion consumes the projection by position.</param>
+    /// <param name="resolve">Captured catalog resolver.</param>
+    /// <param name="token">Query cancellation.</param>
+    /// <returns>An optional physical projection binder.</returns>
+    private static Func<Match, SqlSubqueries, SqlResult?>? PhysicalProjection(bool positional, Func<string, ISqlSource> resolve, CancellationToken token)
+    {
+        return positional ? Bind(resolve, token) : null;
+
+        static Func<Match, SqlSubqueries, SqlResult?> Bind(Func<string, ISqlSource> source, CancellationToken cancellationToken) =>
+            (statement, queries) => ProjectTable(statement, source, queries, cancellationToken);
     }
 
     /// <summary>Retains registrations for views that introduce table calls absent from the outer projection.</summary>

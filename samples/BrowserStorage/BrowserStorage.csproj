@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.WebAssembly">
   <PropertyGroup><TargetFrameworks>net10.0</TargetFrameworks><OutputType>Exe</OutputType><RuntimeIdentifier>browser-wasm</RuntimeIdentifier><AllowUnsafeBlocks>true</AllowUnsafeBlocks><WasmMainJSPath>wwwroot/main.js</WasmMainJSPath></PropertyGroup>
   <ItemGroup><ProjectReference Include="../../src/ReactiveDB.Browser/ReactiveDB.Browser.csproj" /><Content Remove="wwwroot/reactivedb-storage.js" /><Content Include="../../src/ReactiveDB.Browser/reactivedb-storage.js" Link="wwwroot/reactivedb-storage.js" CopyToOutputDirectory="PreserveNewest" /><Content Update="wwwroot/**" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>
+  <!-- A checkpoint of an early release, which the sample imports. -->
+  <ItemGroup><EmbeddedResource Include="../../tests/ReactiveDB.Tests/Fixtures/LegacyR08/legacy.dbrx" LogicalName="legacy.dbrx" /></ItemGroup>
   <Target Name="CopyBrowserStorageModule" BeforeTargets="BeforeBuild"><Copy SourceFiles="../../src/ReactiveDB.Browser/reactivedb-storage.js" DestinationFiles="wwwroot/reactivedb-storage.js" /></Target>
 </Project>

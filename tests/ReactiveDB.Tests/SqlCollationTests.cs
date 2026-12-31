@@ -16,8 +16,20 @@ public sealed class SqlCollationTests
         foreach (var name in new[] { "binary", "C", "POSIX", "NOCASE", "noaccent", "nfc", "nocase.noaccent", "nfc.nocase" })
         {
             var policy = SqlCollation.Parse(name);
-            await Assert.That(policy.Equals("a", "a")).IsTrue();
-            await Assert.That(policy.GetHashCode("a")).IsEqualTo(policy.GetHashCode("a"));
+            var (source, canonical) = name switch
+            {
+                "NOCASE" => ("A", "a"),
+                "noaccent" => ("é", "e"),
+                "nfc" => ("e\u0301", "é"),
+                "nocase.noaccent" => ("É", "e"),
+                "nfc.nocase" => ("E\u0301", "é"),
+                _ => ("A", "A"),
+            };
+            HashCode expected = default;
+            expected.AddBytes(System.Text.Encoding.UTF8.GetBytes(canonical));
+            await Assert.That(policy.Equals(source, canonical)).IsTrue().Because(name);
+            await Assert.That(policy.Compare(source, canonical)).IsEqualTo(0).Because(name);
+            await Assert.That(policy.GetHashCode(source)).IsEqualTo(expected.ToHashCode()).Because(name);
             await Assert.That(policy.Compare(null, null)).IsEqualTo(0);
             await Assert.That(policy.Compare(null, "a")).IsLessThan(0);
             await Assert.That(policy.Compare("a", null)).IsGreaterThan(0);

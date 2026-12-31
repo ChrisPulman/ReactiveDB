@@ -194,6 +194,9 @@ public sealed class QuestionPageTests
         _ = await GuidePages.OpenSampleAsync(view);
         var page = await OpenAsync(view);
         page.Change(new([]) { Tables = [new(Orders, Orders, "main")], Filters = [new(FilterOperator.OneOf, ["sent", absent]) { Column = new(Orders, Status) }] });
+
+        // The page ignores the form until it has read the columns of the table.
+        _ = await GuidePages.ReadAsync(page.Answer);
         page.EditFilter(0);
         var list = Interface.Find<ListBox>(view.Shell.Dialogs, static list => list.IsEffectivelyVisible);
         await Interface.UntilAsync(() => list.ItemCount > Both);

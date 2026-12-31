@@ -15,7 +15,7 @@ public sealed class UiInstallerVersionTests
         string[] releases =
         [
             UiInstaller.OlderVersion, "0.0.1-alpha.1", "0.0.1-alpha.5", "0.0.1-alpha.6", "0.0.1-alpha.10", "0.0.1-alpha.99", "0.0.1-beta.1", "0.0.1-beta.99", "0.0.1-rc.1", "0.0.1-rc.99", "0.0.1",
-            "0.0.2-alpha.1", "0.0.2", "0.0.203-rc.99", "0.0.203", "0.1.0-alpha.1", "0.1.0", "0.255.203", "1.0.0-alpha.1", "1.0.0", "255.255.203",
+            "0.0.2-alpha.1", "0.0.2", "0.0.203-rc.99", "0.0.203", "0.1.0-alpha.1", "0.1.0-alpha.2", "0.1.0", "0.255.203", "1.0.0-alpha.1", "1.0.0", "255.255.203",
         ];
         var previous = new Version(0, 0, 0);
         foreach (var release in releases)
@@ -39,6 +39,8 @@ public sealed class UiInstallerVersionTests
     [Arguments("0.0.1-beta.1", "0.0.421")]
     [Arguments("0.0.1-rc.1", "0.0.521")]
     [Arguments("0.0.1", "0.0.620")]
+    [Arguments("0.1.0-alpha.1", "0.1.1")]
+    [Arguments("0.1.0-alpha.2", "0.1.2")]
     [Arguments("1.2.3", "1.2.1260")]
     public async Task MapsVersionsAsync(string release, string product) => await Assert.That(UiInstallerVersion.Map(release)).IsEqualTo(product);
 

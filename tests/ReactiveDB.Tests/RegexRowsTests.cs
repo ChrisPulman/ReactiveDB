@@ -16,7 +16,7 @@ public sealed class RegexRowsTests
         await GroupingAssertions.CheckAsync("SELECT regexp_split_to_table(',a,,',',') AS part", [[string.Empty], ["a"], [string.Empty], [string.Empty]]);
         await GroupingAssertions.CheckAsync("SELECT regexp_split_to_table('',',') AS part", [[string.Empty]]);
         await GroupingAssertions.CheckAsync("SELECT regexp_split_to_table(NULL,',') AS part", []);
-        await GroupingAssertions.CheckAsync("SELECT regexp_split_to_table('a',NULL) AS part", [["a"]]);
+        await GroupingAssertions.CheckAsync("SELECT regexp_split_to_table('a',NULL) AS part", []);
         await GroupingAssertions.CheckAsync("SELECT ReGeXp_SpLiT_To_TaBlE ('aXb','x','i') AS part", [["a"], ["b"]]);
     }
 

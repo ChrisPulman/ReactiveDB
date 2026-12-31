@@ -83,21 +83,36 @@ public sealed class ZoneReleaseRecoveryTests
         File.Delete(segment);
 
         // The process stopped before it published the first segment, at several lengths of the staged file.
-        var staged = $"{segment}.0123456789abcdef0123456789abcdef.tmp";
         foreach (var length in (int[])[0, 1, content.Length - 1, content.Length])
         {
-            await File.WriteAllBytesAsync(staged, content[..length]);
+            var truncated = $"{segment}.{Guid.NewGuid():N}.tmp";
+            await File.WriteAllBytesAsync(truncated, content[..length]);
             await Assert.That(await file.ReadAsync(Days)).IsEqualTo(expected);
-            await Assert.That(File.Exists(staged)).IsFalse();
+            await StagedFileAssertions.AssertDiscardedAsync(truncated);
             await Assert.That((await File.ReadAllBytesAsync(file.Path)).AsSpan().SequenceEqual(checkpoint)).IsTrue();
         }
+
+        // A handle that denies sharing prevents cleanup without changing the recovered state.
+        var staged = $"{segment}.{Guid.NewGuid():N}.tmp";
+        await File.WriteAllBytesAsync(staged, content);
+        await using (new FileStream(staged, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            await Assert.That(await file.ReadAsync(Days)).IsEqualTo(expected);
+            await Assert.That(File.Exists(staged)).IsTrue();
+            await Assert.That((await File.ReadAllBytesAsync(file.Path)).AsSpan().SequenceEqual(checkpoint)).IsTrue();
+        }
+
+        // The next open attempts cleanup after the denying handle closes.
+        await Assert.That(await file.ReadAsync(Days)).IsEqualTo(expected);
+        await StagedFileAssertions.AssertDiscardedAsync(staged);
+        await Assert.That((await File.ReadAllBytesAsync(file.Path)).AsSpan().SequenceEqual(checkpoint)).IsTrue();
 
         await File.WriteAllBytesAsync(segment, content);
         await Assert.That(await file.ReadAsync(Days)).IsEqualTo($"2025-06-30 new|{expected}");
 
         // The checkpoint of the embedded release was published, but the covered segments of both releases remain.
         var segments = new Dictionary<string, byte[]>();
-        foreach (var name in Directory.GetFiles($"{file.Path}.wal"))
+        foreach (var name in Directory.GetFiles($"{file.Path}.wal", "*.wal"))
         {
             segments.Add(name, await File.ReadAllBytesAsync(name));
         }

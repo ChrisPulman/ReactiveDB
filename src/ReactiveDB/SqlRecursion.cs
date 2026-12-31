@@ -55,7 +55,7 @@ internal static class SqlRecursion
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var (working, _, input, step, _) = claim();
-        var seen = all ? null : new HashSet<Row>(new SqlSet.RowComparer(seed.Names, seed.Origin!.Collations));
+        var seen = all ? null : new HashSet<Row>(new SqlSet.RowComparer(seed.Names, seed.Origin!.Policies));
         var next = new List<Row>();
         var budget = new SqlRecursionBudget();
         var iteration = 0L;

@@ -399,7 +399,7 @@ public sealed class SqlIntegerJoinTests
             {
                 case "build collation":
                 {
-                    origin = origin with { Collations = [SqlCollation.Binary] };
+                    origin = origin with { Policies = [new(SqlCollation.Binary)] };
                     break;
                 }
 
@@ -411,7 +411,7 @@ public sealed class SqlIntegerJoinTests
             }
 
             string?[] leftTypes = metadata switch { "chain" => [], "noninteger probe" => ["VARCHAR"], _ => [IntegerDeclaration] };
-            SqlCollation?[]? leftPolicies = metadata == "probe collation" ? [SqlCollation.Binary] : null;
+            SqlTextPolicy[]? leftPolicies = metadata == "probe collation" ? [new(SqlCollation.Binary)] : null;
             string?[] rightTypes = metadata == "untyped build" ? [null] : [IntegerDeclaration];
             var rightRows = Array.Empty<IReadOnlyDictionary<string, object?>>().ToAsyncEnumerable();
             var right = new SqlResult(["y"], rightRows, metadata == "untyped build" ? null : origin);

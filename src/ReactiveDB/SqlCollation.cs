@@ -58,8 +58,28 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
         Name = locale.Name;
     }
 
+    /// <summary>Initializes a new instance of the <see cref="SqlCollation"/> class.</summary>
+    /// <param name="element">Collation of the elements, or null for a struct whose fields have their own collations.</param>
+    /// <param name="name">Name used to compare policies.</param>
+    private SqlCollation(SqlCollation? element, string name)
+    {
+        _transform = string.Empty;
+        Element = element;
+        IsNested = true;
+        Name = name;
+    }
+
     /// <summary>Gets the binary UTF8 collation.</summary>
     internal static SqlCollation Binary { get; } = new(false, string.Empty);
+
+    /// <summary>Gets the marker of a struct with a collated field.</summary>
+    internal static SqlCollation Record { get; } = new(null, "struct field");
+
+    /// <summary>Gets a value indicating whether the collation belongs to the text inside a list or struct.</summary>
+    internal bool IsNested { get; }
+
+    /// <summary>Gets the collation of list elements, or null for a scalar or a struct.</summary>
+    internal SqlCollation? Element { get; }
 
     /// <summary>Gets a value indicating whether locale rules define this collation.</summary>
     internal bool IsLocale => _locale is not null;
@@ -172,7 +192,12 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
 
     /// <inheritdoc/>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    int IEqualityComparer<object?>.GetHashCode(object obj) => GetHashCode((string)obj);
+    int IEqualityComparer<object?>.GetHashCode(object obj) => GetHashCode(Text(obj)!);
+
+    /// <summary>Describes a list whose elements have a collation.</summary>
+    /// <param name="element">Element collation.</param>
+    /// <returns>List policy, or null when the elements compare by their original text.</returns>
+    internal static SqlCollation? Nested(SqlCollation element) => ReferenceEquals(element, Binary) ? null : new(element, $"{element.Name}[]");
 
     /// <summary>Binds a supported collation name or chain.</summary>
     /// <param name="name">Requested name.</param>
@@ -229,6 +254,18 @@ internal sealed class SqlCollation : IComparer<string>, IEqualityComparer<string
 
         return left ?? right ?? Binary;
     }
+
+    /// <summary>Checks a key that has a collation.</summary>
+    /// <param name="value">Grouping or set key.</param>
+    /// <returns>Text, or null for an SQL null.</returns>
+    /// <exception cref="FormatException">The key is not text.</exception>
+    internal static string? Text(object? value) => value is null ? null : value as string ?? throw SqlTextPolicy.NotText(value);
+
+    /// <summary>Gives the text whose characters decide equality.</summary>
+    /// <param name="value">Input text.</param>
+    /// <returns>Transformed text.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal string Transform(string value) => Key(value);
 
     /// <summary>Encodes a binary-comparable key whose byte order matches <see cref="Compare(string?, string?)"/>.</summary>
     /// <param name="value">Input text.</param>

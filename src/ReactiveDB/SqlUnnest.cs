@@ -44,6 +44,7 @@ internal sealed class SqlUnnest<T>
         }
 
         Declarations = new string?[names.Length];
+        var policies = new SqlTextPolicy[names.Length];
         var readers = SqlProjection.BindAliases(expressions, bindings);
         var output = new Dictionary<string, Func<(T Source, object?[] Cells), object?>>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < names.Length; i++)
@@ -51,13 +52,18 @@ internal sealed class SqlUnnest<T>
             var reader = readers[expressions[i]];
             output[names[i]] = reader;
             Declarations[i] = SqlStaticType.Of(reader);
+            policies[i] = SqlCollatedReader<(T Source, object?[] Cells)>.Of(reader);
         }
 
+        Policies = Array.Exists(policies, static policy => policy.IsDefined) ? policies : null;
         _projector = new(names, output);
     }
 
     /// <summary>Gets the output types known without reading rows.</summary>
     internal string?[] Declarations { get; }
+
+    /// <summary>Gets the collation of each output, or null when no output has one.</summary>
+    internal SqlTextPolicy[]? Policies { get; }
 
     /// <summary>Expands rows lazily with per-enumerator cursor storage.</summary>
     /// <param name="source">Input stream.</param>
@@ -126,7 +132,9 @@ internal sealed class SqlUnnest<T>
         var choice = read.Target as SqlStructReader<T>.ChoiceField ?? (read.Target as SqlStructReader<T>)?.Conditional;
         if (choice is null)
         {
-            return SqlStaticType.Attach<(T Source, object?[] Cells)>(row => read(row.Source), SqlStaticType.Of(read));
+            return SqlCollatedReader<(T Source, object?[] Cells)>.Inherit(
+                SqlStaticType.Attach<(T Source, object?[] Cells)>(row => read(row.Source), SqlStaticType.Of(read)),
+                SqlCollatedReader<T>.Of(read));
         }
 
         _choices ??= [];
@@ -193,7 +201,10 @@ internal sealed class SqlUnnest<T>
             var list = new SqlExpression<T>(args[0], columns).Bind();
             _inputs.Add((list, depth, dimension));
             var symbol = $"@{slot}$";
-            bindings.Add(symbol, SqlStaticType.Attach<(T Source, object?[] Cells)>(row => row.Cells[slot], depth == 0 ? "BIGINT" : SqlStaticType.Element(SqlStaticType.Of(list), depth)));
+            var policy = depth == 0 ? default : SqlCollatedReader<T>.Of(list).Expand(depth);
+            bindings.Add(symbol, SqlCollatedReader<(T Source, object?[] Cells)>.Inherit(
+                SqlStaticType.Attach<(T Source, object?[] Cells)>(row => row.Cells[slot], depth == 0 ? "BIGINT" : SqlStaticType.Element(SqlStaticType.Of(list), depth)),
+                policy));
             result ??= new();
             _ = result.Append(text, offset, token.Index - offset).Append(symbol);
             offset = end + 1;

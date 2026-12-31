@@ -41,14 +41,19 @@ public sealed class SqlClockTests
             static async (tx, token) =>
             {
                 _ = await tx.ExecuteSqlAsync("CREATE TABLE events (id INTEGER PRIMARY KEY, stamp TIMESTAMP)", token);
-                var row = await tx.QuerySql("VALUES (now())", token).SingleAsync(token);
+                var row = await tx.QuerySql("VALUES (now(), get_current_timestamp())", token).SingleAsync(token);
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
                 var instant = row["col0"];
                 var inserted = await tx.ExecuteReturningAsync("INSERT INTO events VALUES (1, current_timestamp) RETURNING stamp, now() AS t", token);
                 await Assert.That(inserted[0]["stamp"]).IsEqualTo(instant);
                 await Assert.That(inserted[0]["t"]).IsEqualTo(instant);
                 _ = await tx.ExecuteSqlAsync("UPDATE events SET stamp = transaction_timestamp() WHERE stamp = now()", token);
                 _ = await tx.ExecuteSqlAsync("INSERT INTO events VALUES (1, NULL) ON CONFLICT (id) DO UPDATE SET stamp = now()", token);
-                var result = await tx.QuerySql("SELECT stamp, now() AS t FROM events", token).SingleAsync(token);
+                var result = await tx.QuerySql("SELECT stamp, now() AS t, get_current_timestamp() AS clock, transaction_timestamp() AS origin FROM events", token).SingleAsync(token);
+                await Assert.That(System.Diagnostics.Stopwatch.GetElapsedTime(started)).IsGreaterThan(TimeSpan.Zero);
+                await Assert.That(row["col1"]).IsEqualTo(instant);
+                await Assert.That(result["clock"]).IsEqualTo(instant);
+                await Assert.That(result["origin"]).IsEqualTo(instant);
                 await Assert.That(result["stamp"]).IsEqualTo(instant);
                 await Assert.That(result["t"]).IsEqualTo(instant);
             },

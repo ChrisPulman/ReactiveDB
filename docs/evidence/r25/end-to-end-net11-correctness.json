@@ -1,0 +1,142 @@
+{
+  "runtime": ".NET 11.0.1",
+  "os": "Microsoft Windows 10.0.26320",
+  "architecture": "X64",
+  "processors": 16,
+  "seed": "0x5EED0337",
+  "durability": "DatabaseFile.OpenAsync default: write-through checksummed journal segment per commit, atomic rename publication",
+  "schema": [
+    "CREATE TABLE customers (id BIGINT PRIMARY KEY, region BIGINT, tier BIGINT)",
+    "CREATE TABLE orders (id BIGINT PRIMARY KEY, customer_id BIGINT, amount BIGINT, status BIGINT, note TEXT)"
+  ],
+  "datasets": [
+    {
+      "orders": 1024,
+      "customers": 128,
+      "probeKeys": 64,
+      "rangeLow": 256,
+      "rangeHigh": 319,
+      "workloads": [
+        {
+          "name": "PointReads",
+          "rows": 32,
+          "checksum": 537286568321564724
+        },
+        {
+          "name": "ConcurrentPointReads",
+          "rows": 128,
+          "checksum": 2149146273286258896
+        },
+        {
+          "name": "RangeRead",
+          "rows": 64,
+          "checksum": 935498984063461271
+        },
+        {
+          "name": "NonselectiveScan",
+          "rows": 1024,
+          "checksum": -858145862724300278
+        },
+        {
+          "name": "InnerJoin",
+          "rows": 990,
+          "checksum": -5562803573446503396
+        },
+        {
+          "name": "LeftJoin",
+          "rows": 1024,
+          "checksum": -8403404214692370233
+        },
+        {
+          "name": "StatusAggregate",
+          "rows": 4,
+          "checksum": -8652556911851122113
+        },
+        {
+          "name": "RegionJoinAggregate",
+          "rows": 16,
+          "checksum": 6946399184568758841
+        },
+        {
+          "name": "AppendUpdateDelete",
+          "rows": 256,
+          "checksum": 4393012067924368339
+        },
+        {
+          "name": "ScanAfterWriteCycle",
+          "rows": 1024,
+          "checksum": -858145862724300278
+        },
+        {
+          "name": "ReopenAndScan",
+          "rows": 1024,
+          "checksum": 7328527740642627417
+        }
+      ]
+    },
+    {
+      "orders": 16384,
+      "customers": 2048,
+      "probeKeys": 64,
+      "rangeLow": 4096,
+      "rangeHigh": 5119,
+      "workloads": [
+        {
+          "name": "PointReads",
+          "rows": 32,
+          "checksum": -9001144547830289012
+        },
+        {
+          "name": "ConcurrentPointReads",
+          "rows": 128,
+          "checksum": 888909956097947184
+        },
+        {
+          "name": "RangeRead",
+          "rows": 1024,
+          "checksum": -5026045365316098375
+        },
+        {
+          "name": "NonselectiveScan",
+          "rows": 16384,
+          "checksum": -9148854603625506758
+        },
+        {
+          "name": "InnerJoin",
+          "rows": 15840,
+          "checksum": 4245102779793251723
+        },
+        {
+          "name": "LeftJoin",
+          "rows": 16384,
+          "checksum": 6700219686008114980
+        },
+        {
+          "name": "StatusAggregate",
+          "rows": 4,
+          "checksum": 7069985616106561861
+        },
+        {
+          "name": "RegionJoinAggregate",
+          "rows": 16,
+          "checksum": -8852946991252486422
+        },
+        {
+          "name": "AppendUpdateDelete",
+          "rows": 256,
+          "checksum": 7962768636696249088
+        },
+        {
+          "name": "ScanAfterWriteCycle",
+          "rows": 16384,
+          "checksum": -9148854603625506758
+        },
+        {
+          "name": "ReopenAndScan",
+          "rows": 16384,
+          "checksum": -8937671243145038753
+        }
+      ]
+    }
+  ]
+}

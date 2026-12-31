@@ -9,6 +9,9 @@ namespace ReactiveDB;
 /// <summary>Matches whole SQL strings without compiling regular expressions or allocating substrings.</summary>
 internal static class SqlLike
 {
+    /// <summary>Escape character of a pattern whose literal parts were transformed.</summary>
+    private const char CollatedEscape = '!';
+
     /// <summary>Matches a whole string with case-sensitive wildcard syntax.</summary>
     /// <param name="input">Input value.</param>
     /// <param name="pattern">Wildcard pattern.</param>
@@ -37,7 +40,9 @@ internal static class SqlLike
 
         var insensitive = name is "ILIKE_ESCAPE" or notIlike;
         var negate = name is "NOT_LIKE_ESCAPE" or notIlike;
-        return row => SqlComparison.Box(Match(args[0](row), args[1](row), args[2](row), insensitive) ^ negate);
+        var transform = SqlCollatedCall.Transform(name, SqlCollatedReader<T>.Resolve(args[0], args[1]));
+        var escape = SqlCollatedCall.Reject("An escape character", args[2]);
+        return row => SqlComparison.Box(Match(args[0](row), args[1](row), escape(row), insensitive, transform) ^ negate);
     }
 
     /// <summary>Applies SQL null semantics and validates an optional single-character escape.</summary>
@@ -45,10 +50,11 @@ internal static class SqlLike
     /// <param name="pattern">Pattern containing percent and underscore wildcards.</param>
     /// <param name="escape">One literal escape character or the empty string.</param>
     /// <param name="insensitive">Use invariant Unicode case folding.</param>
+    /// <param name="transform">Collation transform of the input and the literal parts of the pattern, or null.</param>
     /// <param name="token">Execution cancellation.</param>
     /// <returns>Match result, or unknown when an operand is null.</returns>
     /// <exception cref="FormatException">Multiple escape characters.</exception>
-    internal static bool? Match(object? input, object? pattern, object? escape, bool insensitive, CancellationToken token = default)
+    internal static bool? Match(object? input, object? pattern, object? escape, bool insensitive, Func<string, string>? transform = null, CancellationToken token = default)
     {
         if (input is null || pattern is null || escape is null)
         {
@@ -68,7 +74,54 @@ internal static class SqlLike
             code = rune.Value;
         }
 
-        return Matches(SqlMath.Text(input)!, SqlMath.Text(pattern)!, code, insensitive, token);
+        var text = SqlMath.Text(input)!;
+        var expression = SqlMath.Text(pattern)!;
+        return transform is null
+            ? Matches(text, expression, code, insensitive, token)
+            : Matches(transform(text), Transform(expression, code, transform), CollatedEscape, insensitive, token);
+    }
+
+    /// <summary>Transforms the literal parts of a pattern and keeps its wildcards.</summary>
+    /// <param name="pattern">SQL pattern.</param>
+    /// <param name="escape">Escape code point or minus one.</param>
+    /// <param name="transform">Collation transform.</param>
+    /// <returns>Pattern whose escape character is <see cref="CollatedEscape"/>.</returns>
+    private static string Transform(string pattern, int escape, Func<string, string> transform)
+    {
+        var result = new StringBuilder();
+        var literal = new StringBuilder();
+        var position = 0;
+        while (position < pattern.Length)
+        {
+            var rune = Next(pattern, ref position, escape, out var wildcard);
+            if (wildcard)
+            {
+                Flush();
+                _ = result.Append(rune);
+            }
+            else
+            {
+                _ = literal.Append(rune);
+            }
+        }
+
+        Flush();
+        return result.ToString();
+
+        void Flush()
+        {
+            foreach (var character in transform(literal.ToString()))
+            {
+                if (character is '%' or '_' or CollatedEscape)
+                {
+                    _ = result.Append(CollatedEscape);
+                }
+
+                _ = result.Append(character);
+            }
+
+            _ = literal.Clear();
+        }
     }
 
     /// <summary>Expands only the most recent percent wildcard on mismatches.</summary>

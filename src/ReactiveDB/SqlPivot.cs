@@ -29,7 +29,7 @@ internal sealed class SqlPivot
     private readonly string?[] _groupTypes;
 
     /// <summary>Explicit group comparison policies, when present.</summary>
-    private readonly SqlCollation?[]? _policies;
+    private readonly SqlTextPolicy[]? _policies;
 
     /// <summary>Measure declarations in category order.</summary>
     private readonly string?[] _measureTypes;
@@ -80,12 +80,12 @@ internal sealed class SqlPivot
             }
 
             _groupTypes[i] = SqlTypeInspection.Declaration(read);
-            if (SqlCollatedReader<Row>.Policy(read) is not { } policy)
+            if (SqlCollatedReader<Row>.Of(read) is not { IsDefined: true } policy)
             {
                 continue;
             }
 
-            _policies ??= new SqlCollation?[_groups.Length];
+            _policies ??= new SqlTextPolicy[_groups.Length];
             _policies[i] = policy;
         }
     }
@@ -179,14 +179,14 @@ internal sealed class SqlPivot
             _measureTypes.CopyTo(types, i);
         }
 
-        SqlCollation?[]? policies = null;
+        SqlTextPolicy[]? policies = null;
         if (_policies is not null)
         {
-            policies = new SqlCollation?[types.Length];
+            policies = new SqlTextPolicy[types.Length];
             _policies.CopyTo(policies, 0);
         }
 
-        return new(layout.Names, rows, new(null, Match.Empty, types) { Collations = policies });
+        return new(layout.Names, rows, new(null, Match.Empty, types) { Policies = policies });
     }
 
     /// <summary>Executes a fixed-width pivot.</summary>
@@ -224,7 +224,7 @@ internal sealed class SqlPivot
         var limits = SqlStatementLimits.Active;
         var budget = SqlReductionBudget.Create(limits);
         var inputs = budget is null ? null : Array.ConvertAll(_empty, item => item.BuffersInputs ? new SqlReductionBudget(limits) : null);
-        var groups = new Dictionary<object?[], Cells>(_policies is null ? SqlKeyComparer.Instance : new SqlKeyComparer(_policies));
+        var groups = new Dictionary<object?[], Cells>(_policies is null ? SqlKeyComparer.Instance : new SqlKeyComparer(SqlTextPolicy.Resolve(_policies)));
         var group = new object?[_groups.Length];
         var key = new object?[_axes.Length];
         if (group.Length == 0)

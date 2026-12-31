@@ -1,0 +1,6 @@
+options: ExperimentOptions { Qemu = /usr/sbin/qemu-system-x86_64, BaseImage = base.qcow2, Guest = native/ReactiveDB.PowerLoss.Guest, Work = ordinary, FileSystem = ext4, Commits = 24, Every = 6, Seed = 4242, RandomCut = True, Subsets = 3, Profile =  }
+guest: READY 7.2.11-300.fc45.x86_64 e2fsprogs-1.47.4-2.fc45.x86_64 xfsprogs-7.1.1-1.fc45.x86_64
+power cut after 21 acknowledgements (cut point 20, last line '')
+requests: 358 (writes 185, flushes 173, trims 0, fua 0)
+acknowledgements: 21, checkpoints: 3, backups: 3, restores: 3
+crash states: 392, passed: 392, failed: 0, nbd failures: 0

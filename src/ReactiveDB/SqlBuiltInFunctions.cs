@@ -167,6 +167,6 @@ internal static class SqlBuiltInFunctions
     /// <param name="volatility">Result stability.</param>
     /// <returns>Catalog row.</returns>
     private static object?[] Row(int identity, string name, string kind, string result, string[] parameters, string[] types, ScalarVolatility volatility = ScalarVolatility.Immutable) =>
-        [SqlInformation.Catalog, 0, SqlInformation.Schema, name, null, kind, null, null, null, result,
+        [SqlInformation.Catalog, 0, SqlInformation.Schema, name, SqlFunctionAliases.Canonical(kind, name), kind, null, null, null, result,
             Array.AsReadOnly(parameters), Array.AsReadOnly(types), null, null, false, true, identity, null, SqlSignatureRegistry.Stability(volatility), null, false];
 }

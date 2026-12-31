@@ -1,1 +1,12 @@
-<!doctype html><html><head><meta charset="utf-8"><title>ReactiveDB browser storage smoke</title></head><body><pre id="status">Running IndexedDB .dbrx smoke…</pre><script type="module" src="./main.js"></script></body></html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>ReactiveDB browser storage check</title></head><body>
+<h1>ReactiveDB browser storage check</h1>
+<pre id="status">Checking the stored data…</pre>
+<p><label>Note <input id="note" value="first note"></label>
+<button data-method="AddAsync" data-input="note">Add</button>
+<button data-method="SaveAsync">Save</button>
+<button data-method="ReloadAsync">Reload stored notes</button>
+<button data-method="ListAsync">List</button></p>
+<p><label>Megabytes <input id="megabytes" type="number" value="8"></label>
+<button data-method="ExceedQuotaAsync" data-input="megabytes">Exceed the quota</button>
+<button data-method="CheckQuotaImageAsync">Check the image after the quota error</button></p>
+<script type="module" src="./main.js"></script></body></html>

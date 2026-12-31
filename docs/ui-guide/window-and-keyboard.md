@@ -107,7 +107,7 @@ The settings are in `ReactiveDB/settings.json` in your user profile: under `%APP
 
 ## Open `.dbrx` files with a double-click
 
-The application registers itself as the program for `.dbrx` files when it starts. This applies to your user account only. To turn it off, clear **Open .dbrx files with this application** in the settings.
+The application registers itself as a program for `.dbrx` files when it starts. This applies to your user account only. On Windows, the effective default handler can still be controlled by Windows **Default apps** settings, especially if you chose another program before. To turn off ReactiveDB's registration, clear **Open .dbrx files with this application** in the settings.
 
 - **Windows:** If you chose another program for these files before, Windows keeps it. Change it in the Windows settings under **Apps** > **Default apps**.
 - **macOS:** This works when the application runs as **ReactiveDB.app**. Move it to the **Applications** folder.

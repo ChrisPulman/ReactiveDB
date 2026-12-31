@@ -27,6 +27,9 @@ internal sealed record SqlStatementLimits
     /// <summary>Gets the retained query byte limit.</summary>
     internal long QueryMemoryBytes { get; init; } = long.MaxValue;
 
+    /// <summary>Gets the budget shared with other statements, or null.</summary>
+    internal MemoryBudget? SharedBudget { get; init; }
+
     /// <summary>Gets the temporary disk limit for an enumeration.</summary>
     internal long QuerySpillBytes { get; init; } = 1L << 30;
 
@@ -110,6 +113,21 @@ internal sealed record SqlStatementLimits
         QueryMemoryBytes == long.MaxValue || QueryAccount.Value is not null
             ? null
             : new(QueryMemoryBytes, QuerySpillBytes, QuerySpillDirectory, ProtectSpill);
+
+    /// <summary>Creates an account for an execution, with a lease when the statement shares a budget.</summary>
+    /// <param name="token">Stops waiting for the lease.</param>
+    /// <returns>Owned resources, or null like <see cref="CreateAccount"/>.</returns>
+    internal async ValueTask<SqlQueryResources?> CreateAccountAsync(CancellationToken token) =>
+        SharedBudget is null || QueryAccount.Value is not null ? CreateAccount() : await LeaseAccountAsync(token).ConfigureAwait(false);
+
+    /// <summary>Creates an account with a lease. A caller that already holds one shares it instead of waiting.</summary>
+    /// <param name="token">Stops waiting for the lease.</param>
+    /// <returns>Owned resources that return the lease on disposal.</returns>
+    internal async ValueTask<SqlQueryResources> LeaseAccountAsync(CancellationToken token)
+    {
+        var lease = MemoryFlow.Join() ?? await SharedBudget!.LeaseAsync(QueryMemoryBytes, token).ConfigureAwait(false);
+        return new(Math.Min(QueryMemoryBytes, lease.Bytes), QuerySpillBytes, QuerySpillDirectory, ProtectSpill, lease);
+    }
 
     /// <summary>Buffers one input, stopping before the first row beyond the configured limit.</summary>
     /// <typeparam name="T">Retained element type.</typeparam>
@@ -209,8 +227,9 @@ internal sealed record SqlStatementLimits
 
         /// <summary>Preserves the captured limit through deferred enumeration.</summary>
         /// <param name="rows">Bound query rows.</param>
+        /// <param name="token">Statement cancellation, which also stops waiting for shared memory.</param>
         /// <returns>Original stream for default connections, otherwise scoped rows.</returns>
-        internal IAsyncEnumerable<Row> Capture(IAsyncEnumerable<Row> rows) => _limit is null ? rows : new Stream(rows, _limit);
+        internal IAsyncEnumerable<Row> Capture(IAsyncEnumerable<Row> rows, CancellationToken token) => _limit is null ? rows : new Stream(rows, _limit, token);
     }
 
     /// <summary>Restores the caller's account when leaving an enumeration step.</summary>
@@ -249,11 +268,17 @@ internal sealed record SqlStatementLimits
     /// <summary>Re-enters the statement context for each enumeration operation.</summary>
     /// <param name="rows">Bound rows.</param>
     /// <param name="limit">Captured limits.</param>
-    private sealed class Stream(IAsyncEnumerable<Row> rows, SqlStatementLimits limit) : IAsyncEnumerable<Row>
+    /// <param name="token">Statement cancellation.</param>
+    private sealed class Stream(IAsyncEnumerable<Row> rows, SqlStatementLimits limit, CancellationToken token) : IAsyncEnumerable<Row>
     {
         /// <inheritdoc/>
         public IAsyncEnumerator<Row> GetAsyncEnumerator(CancellationToken cancellationToken = default)
         {
+            if (limit.SharedBudget is not null && QueryAccount.Value is null)
+            {
+                return new SqlLeasedCursor(rows, limit, token, cancellationToken);
+            }
+
             using var scope = new Scope(limit);
             var account = limit.CreateAccount();
             if (account is null)

@@ -135,6 +135,35 @@ jobs:
           name: platform-linux-x64-net11.0-stage
           path: artifacts/platform
 
+  # The published WebAssembly sample runs in real browsers, behind a local reverse proxy with TLS.
+  browser-engines:
+    if: github.event_name != 'workflow_dispatch' || inputs.runner_profile == 'none'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Build the browser tests
+        run: dotnet build tests/ReactiveDB.Browser.EndToEndTests -c Release -warnaserror
+      - name: Install the WASM workload for the sample published by the tests
+        run: dotnet workload install wasm-tools-net10
+      - name: Install the browsers of the pinned test library
+        run: pwsh tests/ReactiveDB.Browser.EndToEndTests/bin/Release/net10.0/playwright.ps1 install --with-deps --no-shell chromium firefox webkit
+      - name: Run storage and links in Chromium, Firefox and WebKit
+        run: dotnet run --no-build --project tests/ReactiveDB.Browser.EndToEndTests -c Release -f net10.0 -- --minimum-expected-tests 21 --output Detailed --report-trx --results-directory artifacts/browsers
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: platform-browsers
+          path: artifacts/browsers
+          if-no-files-found: error
+
   # The container has less memory, including its file cache, than the column file has bytes.
   paged-memory-limit:
     if: github.event_name != 'workflow_dispatch' || inputs.runner_profile == 'none'
@@ -151,12 +180,58 @@ jobs:
             11.0.x
       - name: Build the probe
         run: dotnet build tests/ReactiveDB.Paged.Probe -c Release -f net11.0 -warnaserror
-      - name: Check paged storage above the memory limit
+      - name: Check paged storage and SQL above the memory limit
+        shell: bash
         run: |
+          set -eo pipefail
+          log="$RUNNER_TEMP/paged-memory.log"
           docker run --rm --memory=128m --memory-swap=128m \
+            -e DOTNET_GCHeapHardLimit=0x6000000 \
             -v "$PWD/tests/ReactiveDB.Paged.Probe/bin/Release/net11.0:/probe:ro" \
             mcr.microsoft.com/dotnet/runtime:11.0 \
-            sh -ec 'stat -f -c "Temporary file system: %T" /tmp; echo "memory.max: $(cat /sys/fs/cgroup/memory.max)"; dotnet /probe/ReactiveDB.Paged.Probe.dll 16000000 constrained'
+            sh -ec 'stat -f -c "Temporary file system: %T" /tmp; echo "memory.max: $(cat /sys/fs/cgroup/memory.max)"; dotnet /probe/ReactiveDB.Paged.Probe.dll 16000000 constrained' | tee "$log"
+          grep -q '^sql=key first=15999999 last=15999999 rows=1 ' "$log"
+          grep -q '^sql=range first=8000000 last=8000004 rows=5 ' "$log"
+          grep -q '^sql=aggregate groups=100 total=16000000 .*spillBytes=[1-9]' "$log"
+          grep -Fxq 'sql-checks=passed' "$log"
+
+  # One undisturbed hour of durable writes on a computer that runs nothing else.
+  capacity-hour:
+    if: github.event_name == 'workflow_dispatch' && inputs.runner_profile == 'none'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            10.0.x
+            11.0.x
+      - name: Publish the soak with Native AOT
+        run: dotnet publish scripts/CapacitySoak -c Release -f net11.0 --use-current-runtime -warnaserror -o artifacts/capacity
+      - name: Write for one hour, then reopen and compare every row
+        env:
+          DOTNET_GCHeapHardLimit: '10000000'
+          DOTNET_EnableDiagnostics: '0'
+        run: |
+          set -o pipefail
+          mkdir -p artifacts/results
+          artifacts/capacity/CapacitySoak beta | tee artifacts/results/capacity.txt
+          grep -q '^PASS' artifacts/results/capacity.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: platform-capacity-${{ matrix.os }}
+          path: artifacts/results
 
   desktop-full:
     if: github.event_name == 'workflow_dispatch' && inputs.runner_profile == 'none'
@@ -286,3 +361,116 @@ jobs:
         with:
           name: platform-${{ inputs.runner_profile }}-${{ inputs.architecture }}-${{ matrix.framework }}
           path: artifacts/platform
+
+  linux-distribution-recovery:
+    if: github.event_name != 'workflow_dispatch' || inputs.runner_profile == 'none'
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["debian", "ubi", "fedora", "ubuntu", "alpine"]' || '["debian", "alpine"]') }}
+        target:
+          - runner: ubuntu-24.04
+            arch: x64
+            docker_arch: amd64
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            docker_arch: arm64
+    runs-on: ${{ matrix.target.runner }}
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      DISTRO: ${{ matrix.distro }}
+      REACTIVEDB_EXPECT_OS: linux
+      REACTIVEDB_EXPECT_ARCH: ${{ matrix.target.arch }}
+      DOCKER_ARCH: ${{ matrix.target.docker_arch }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - name: Publish both self-contained checks
+        run: |
+          dotnet --info
+          rid="linux-$REACTIVEDB_EXPECT_ARCH"
+          if [ "$DISTRO" = alpine ]; then rid="linux-musl-$REACTIVEDB_EXPECT_ARCH"; fi
+          dotnet publish samples/PlatformEngine -c Release -f net11.0 -r "$rid" --self-contained true -p:TargetFrameworks=net11.0 -warnaserror -o artifacts/payload/engine
+          dotnet publish scripts/AbruptWriterRecovery.cs -c Release -r "$rid" --self-contained true -p:TargetFramework=net11.0 -p:PublishAot=false -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true -o artifacts/payload/recovery
+      - name: Prepare native distribution image
+        run: |
+          case "$DISTRO" in
+            debian) base=debian:12.12-slim@sha256:d5d3f9c23164ea16f31852f95bd5959aad1c5e854332fe00f7b3a20fcc9f635c
+                    deps='apt-get update && apt-get install -y --no-install-recommends libicu72 libssl3 libgssapi-krb5-2 libstdc++6 zlib1g' ;;
+            ubi)    base=registry.access.redhat.com/ubi9/ubi:9.8@sha256:87f66688da4e206d5a1877088626c542288a5ccd97898cf363b588d57817e6be
+                    deps='dnf install -y libicu openssl-libs krb5-libs libstdc++ zlib' ;;
+            fedora) base=fedora:45@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
+                    deps='dnf install -y libicu openssl-libs krb5-libs libstdc++ zlib-ng-compat' ;;
+            ubuntu) base=ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+                    deps='apt-get update && apt-get install -y --no-install-recommends libicu74 libssl3t64 libgssapi-krb5-2 libstdc++6 zlib1g' ;;
+            alpine) base=alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659
+                    deps='apk add --no-cache icu-libs icu-data-full libssl3 krb5-libs libgcc libstdc++ zlib' ;;
+            *) exit 1 ;;
+          esac
+          case "$DOCKER_ARCH:$(uname -m)" in amd64:x86_64|arm64:aarch64) ;; *) exit 1 ;; esac
+          docker build --build-arg "BASE=$base" --build-arg "DEPS=$deps" -t reactivedb-platform - <<'DOCKERFILE'
+          ARG BASE
+          FROM ${BASE}
+          ARG DEPS
+          RUN sh -ec "$DEPS"
+          DOCKERFILE
+          test "$(docker image inspect --format '{{.Architecture}}' reactivedb-platform)" = "$DOCKER_ARCH"
+      - name: Check reactive durability and abrupt writer recovery inside the image
+        run: |
+          mkdir -p artifacts/platform
+          # This user has no home folder in the image, and the test platform writes to one.
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -v "$PWD/artifacts/payload:/payload:ro" -v "$PWD/artifacts/platform:/results" \
+            -e REACTIVEDB_EXPECT_OS -e REACTIVEDB_EXPECT_ARCH \
+            --entrypoint /bin/sh reactivedb-platform -ec '
+              cat /etc/os-release
+              uname -m
+              ldd /payload/engine/PlatformEngine
+              /payload/engine/PlatformEngine --minimum-expected-tests 4 --report-trx --results-directory /results
+              /payload/recovery/AbruptWriterRecovery
+            ' 2>&1 | tee artifacts/platform/container.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: platform-${{ matrix.distro }}-${{ matrix.target.arch }}-net11-recovery
+          path: artifacts/platform
+
+  ios-simulator-recovery:
+    if: github.event_name != 'workflow_dispatch' || inputs.runner_profile == 'none'
+    runs-on: xcode-27
+    timeout-minutes: 100
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      REACTIVEDB_IOS_SIMULATOR_RUNTIME: com.apple.CoreSimulator.SimRuntime.iOS-27-2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v6.1.0
+        with:
+          dotnet-version: 11.0.101
+      - name: Check selected Xcode and simulator runtime
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          runtimes="$(xcrun simctl list runtimes available)"
+          printf '%s\n' "$runtimes"
+          grep -Fq "$REACTIVEDB_IOS_SIMULATOR_RUNTIME" <<< "$runtimes"
+      - name: Install pinned iOS workload
+        run: dotnet workload install ios --version 11.0.101.1
+      - name: Build iOS simulator app
+        run: dotnet build samples/MobileEngine -c Release -f net11.0-ios -r iossimulator-arm64 -p:MobileEngineTargetFrameworks=net11.0-ios -warnaserror
+      - name: Verify iPhone simulator process-kill recovery
+        timeout-minutes: 35
+        run: dotnet run --file scripts/IosSimulatorRecovery.cs -c Release -p:TargetFramework=net11.0 -p:TreatWarningsAsErrors=true -- iPhone samples/MobileEngine/bin/Release/net11.0-ios/iossimulator-arm64/MobileEngine.app
+      - name: Verify iPad simulator process-kill recovery
+        timeout-minutes: 35
+        run: dotnet run --file scripts/IosSimulatorRecovery.cs -c Release -p:TargetFramework=net11.0 -p:TreatWarningsAsErrors=true -- iPad samples/MobileEngine/bin/Release/net11.0-ios/iossimulator-arm64/MobileEngine.app

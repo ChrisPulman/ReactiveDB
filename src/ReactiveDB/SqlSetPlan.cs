@@ -26,15 +26,15 @@ internal sealed class SqlSetPlan
         ISqlStruct?[]? structs = null;
         Func<object, object?>?[]? a = null;
         Func<object, object?>?[]? b = null;
-        SqlCollation?[]? collations = null;
+        SqlTextPolicy[]? policies = null;
         for (var index = 0; index < names.Length; index++)
         {
             var leftPolicy = Policy(left, names[index], index, byName);
             var rightPolicy = Policy(right, names[index], index, byName);
-            if (leftPolicy is not null || rightPolicy is not null)
+            if (leftPolicy.IsDefined || rightPolicy.IsDefined)
             {
-                collations ??= new SqlCollation?[names.Length];
-                collations[index] = SqlCollation.Resolve(leftPolicy, rightPolicy);
+                policies ??= new SqlTextPolicy[names.Length];
+                policies[index] = Combine(leftPolicy, rightPolicy);
             }
 
             var x = byName ? Lookup(left.Names, first, names[index]) : first[index];
@@ -59,7 +59,7 @@ internal sealed class SqlSetPlan
             Assign(ref b, index, names.Length, y, common, record);
         }
 
-        Origin = new(null, Match.Empty, types, structs) { Collations = collations };
+        Origin = new(null, Match.Empty, types, structs) { Policies = policies };
         First = Align(left, names, byName, a, token);
         Second = Align(right, names, byName, b, token);
     }
@@ -81,17 +81,30 @@ internal sealed class SqlSetPlan
     internal static object? ConvertCell(object? value, Func<object, object?>? convert) =>
         value is not null && convert is not null ? convert(value) ?? throw new OverflowException("Set value exceeds the common SQL type.") : value;
 
+    /// <summary>Combines the collations of two aligned columns.</summary>
+    /// <param name="left">Collation of the first operand.</param>
+    /// <param name="right">Collation of the second operand.</param>
+    /// <returns>Common collation.</returns>
+    /// <exception cref="FormatException">The collations differ or belong to a struct field.</exception>
+    private static SqlTextPolicy Combine(SqlTextPolicy left, SqlTextPolicy right)
+    {
+        var policy = SqlTextPolicy.Combine(left, right);
+        return ReferenceEquals(policy.Fixed, SqlCollation.Record)
+            ? throw new FormatException("A set operation cannot combine structs with a collated field. Apply COLLATE to the selected field instead.")
+            : policy;
+    }
+
     /// <summary>Finds explicit input policy by the same alignment used for values.</summary>
     /// <param name="input">Input projection.</param>
     /// <param name="name">Output label.</param>
     /// <param name="index">Output ordinal.</param>
     /// <param name="byName">Whether labels determine alignment.</param>
-    /// <returns>The explicit policy, or null for an unannotated or missing column.</returns>
-    private static SqlCollation? Policy(SqlResult input, string name, int index, bool byName)
+    /// <returns>The explicit policy, which is undefined for an unannotated or missing column.</returns>
+    private static SqlTextPolicy Policy(SqlResult input, string name, int index, bool byName)
     {
-        if (input.Origin?.Collations is not { } policies)
+        if (input.Origin?.Policies is not { } policies)
         {
-            return null;
+            return default;
         }
 
         if (!byName)
@@ -107,7 +120,7 @@ internal sealed class SqlSetPlan
             }
         }
 
-        return null;
+        return default;
     }
 
     /// <summary>Reserves conversion storage only for changed input types.</summary>

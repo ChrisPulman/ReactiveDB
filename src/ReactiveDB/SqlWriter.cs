@@ -197,7 +197,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
         var input = groups["input"].Value;
         return options.Defaults is not null && SqlConstants.Insert(input, context, token) is { } values
             ? values
-            : context.BindSql(input, token);
+            : context.BindSql(input, token, positional: !groups["mode"].ValueSpan.Equals("NAME", StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>Supplies a single row of declared defaults.</summary>
@@ -278,7 +278,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
 
     /// <summary>Maps input positions to columns, reusing storage for internal SQL constructors.</summary>
     /// <param name="row">Projected input.</param>
-    /// <param name="source">Source labels.</param>
+    /// <param name="source">Internal lookup keys in source projection order.</param>
     /// <param name="targets">Target names.</param>
     /// <param name="buffer">Reusable storage when the constructor cannot retain its input.</param>
     /// <returns>Column values for row construction.</returns>

@@ -48,14 +48,16 @@ internal sealed class SqlQueryResources : IDisposable
     /// <param name="spillBudgetBytes">Maximum concurrently reserved spill storage.</param>
     /// <param name="spillRoot">Optional configured parent for the query directory.</param>
     /// <param name="protectSpill">Whether spill files must be encrypted.</param>
+    /// <param name="lease">Part of a shared budget that this account leaves on disposal, or null.</param>
     /// <exception cref="ArgumentOutOfRangeException">A budget is negative.</exception>
-    internal SqlQueryResources(long memoryBudgetBytes, long spillBudgetBytes, string? spillRoot = null, bool protectSpill = false)
+    internal SqlQueryResources(long memoryBudgetBytes, long spillBudgetBytes, string? spillRoot = null, bool protectSpill = false, MemoryLease? lease = null)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(memoryBudgetBytes);
         ArgumentOutOfRangeException.ThrowIfNegative(spillBudgetBytes);
         _memoryBudgetBytes = memoryBudgetBytes;
         _spillBudgetBytes = spillBudgetBytes;
         ProtectSpill = protectSpill;
+        Lease = lease;
         SpillDirectory = Path.Combine(spillRoot ?? Path.GetTempPath(), $"reactivedb-query-{Guid.NewGuid():N}");
     }
 
@@ -64,6 +66,22 @@ internal sealed class SqlQueryResources : IDisposable
 
     /// <summary>Gets a value indicating whether spill files must be encrypted.</summary>
     internal bool ProtectSpill { get; }
+
+    /// <summary>Gets the part of the shared budget that covers all reservations, or null.</summary>
+    internal MemoryLease? Lease { get; private set; }
+
+    /// <summary>Gets the bytes that can still be reserved, also by other statements with the same lease.</summary>
+    internal long AvailableMemoryBytes
+    {
+        get
+        {
+            lock (_gate)
+            {
+                var available = _memoryBudgetBytes - _memoryReservedBytes;
+                return Lease is null ? available : Math.Min(available, Lease.AvailableBytes);
+            }
+        }
+    }
 
     /// <summary>Gets the total retained byte budget.</summary>
     internal long MemoryBudgetBytes => _memoryBudgetBytes;
@@ -162,6 +180,11 @@ internal sealed class SqlQueryResources : IDisposable
                 return;
             }
 
+            // The shared budget gets its bytes back even when a file cannot be closed.
+            var lease = Lease;
+            Lease = null;
+            lease?.Leave(_memoryReservedBytes);
+            _memoryReservedBytes = 0;
             foreach (var stream in _spillFiles.Values)
             {
                 stream.Dispose();
@@ -169,7 +192,6 @@ internal sealed class SqlQueryResources : IDisposable
 
             _spillFiles.Clear();
             DeleteSpillDirectory();
-            _memoryReservedBytes = 0;
             _spillReservedBytes = 0;
             _disposed = true;
         }
@@ -186,7 +208,7 @@ internal sealed class SqlQueryResources : IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (bytes > _memoryBudgetBytes - _memoryReservedBytes)
+            if (bytes > _memoryBudgetBytes - _memoryReservedBytes || Lease?.TryReserve(bytes) == false)
             {
                 return false;
             }
@@ -217,6 +239,7 @@ internal sealed class SqlQueryResources : IDisposable
             }
 
             _memoryReservedBytes -= bytes;
+            Lease?.Release(bytes);
         }
     }
 

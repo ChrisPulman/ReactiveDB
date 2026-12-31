@@ -19,6 +19,9 @@ internal sealed class SqlNamePattern
     /// <summary>Maximum node evaluations across all search positions.</summary>
     private const int MaximumOperations = 100_000;
 
+    /// <summary>Mask that selects the node evaluations that check for cancellation.</summary>
+    private const int CancellationMask = 1023;
+
     /// <summary>Maximum nested capture depth.</summary>
     private const int MaximumDepth = 64;
 
@@ -157,6 +160,8 @@ internal sealed class SqlNamePattern
             throw InvalidPattern();
         }
 
+        // Callers search a text repeatedly, and each search can be shorter than the periodic check.
+        SqlQueryScope.Check();
         var root = _root;
         if (root is null)
         {
@@ -204,6 +209,11 @@ internal sealed class SqlNamePattern
         if (remaining < 0)
         {
             throw InvalidPattern();
+        }
+
+        if ((remaining & CancellationMask) == 0)
+        {
+            SqlQueryScope.Check();
         }
     }
 

@@ -25,6 +25,14 @@ internal sealed partial class SqlWindowProjection<T>
     /// <summary>Non-window accessors.</summary>
     private readonly Func<T, object?>?[] _readers;
 
+    /// <summary>Collations of window results and composed outputs by label.</summary>
+    private readonly Dictionary<string, SqlTextPolicy> _policies =
+#if NET11_0_OR_GREATER
+        [with(StringComparer.OrdinalIgnoreCase)];
+#else
+        new(StringComparer.OrdinalIgnoreCase);
+#endif
+
     /// <summary>Distinct orderings.</summary>
     private readonly Dictionary<string, SqlWindow<T>> _windows = [];
 
@@ -75,15 +83,17 @@ internal sealed partial class SqlWindowProjection<T>
                 continue;
             }
 
-            var reader = new SqlExpression<T>(input, columns) { Outer = outer, OutputAlias = alias.Success ? name : null }.Bind();
+            var output = SqlSubqueries.WrittenAlias(queries, alias.Success ? name : null);
+            var reader = new SqlExpression<T>(input, columns) { Outer = outer, OutputAlias = output }.Bind();
             _readers[index] = reader;
             declarations[index] = SqlStaticType.Of(reader);
         }
 
         var bindings = SourceBindings(columns);
-        foreach (var output in outputs)
+        for (var position = 0; position < names.Length; position++)
         {
-            bindings[output.Key] = row => output.Value(row.Result);
+            var output = outputs[names[position]];
+            bindings[names[position]] = SqlCollatedReader<(T Source, Dictionary<string, object?> Result)>.Inherit(row => output(row.Result), Policy(position));
         }
 
         queries?.Map(bindings);
@@ -108,20 +118,11 @@ internal sealed partial class SqlWindowProjection<T>
     internal string?[]? Declarations { get; }
 
     /// <summary>Finds the explicit collation of a projected scalar.</summary>
-    /// <param name="name">Output label.</param>
+    /// <param name="name">Label of an output of this projection.</param>
     /// <returns>Explicit collation, if any.</returns>
-    internal SqlCollation? Collation(string name)
-    {
-        for (var position = 0; position < _names.Length; position++)
-        {
-            if (StringComparer.OrdinalIgnoreCase.Equals(_names[position], name))
-            {
-                return SqlCollatedReader<T>.Policy(_readers[position]);
-            }
-        }
-
-        return null;
-    }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal SqlTextPolicy Collation(string name) =>
+        Policy(Array.FindIndex(_names, candidate => candidate.Equals(name, StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>Materializes filtered rows once for all orderings.</summary>
     /// <param name="source">Asynchronous source.</param>
@@ -229,9 +230,10 @@ internal sealed partial class SqlWindowProjection<T>
         {
             Func<(T Source, Dictionary<string, object?> Result), object?> read = row => pair.Value(row.Source);
             var type = SqlCastReader<T>.TypeOf(pair.Value.Target);
-            bindings.Add(pair.Key, type is null
+            var typed = type is null
                 ? SqlStaticType.Attach(read, SqlStaticType.Of(pair.Value))
-                : SqlDeclaredReader<(T Source, Dictionary<string, object?> Result)>.Bind(read, type));
+                : SqlDeclaredReader<(T Source, Dictionary<string, object?> Result)>.Bind(read, type);
+            bindings.Add(pair.Key, SqlCollatedReader<(T Source, Dictionary<string, object?> Result)>.Inherit(typed, SqlCollatedReader<T>.Of(pair.Value)));
         }
 
         return bindings;
@@ -266,8 +268,9 @@ internal sealed partial class SqlWindowProjection<T>
         for (var i = 0; i < terms.Length; i++)
         {
             var term = terms[i];
-            var name = outputs.ContainsKey(term.Name) ? term.Name : BindClauseWindows(term.Name, bindings, columns, outer, definitions);
-            terms[i] = term.WithCollation(Collation(term.Name)) with { Name = name };
+            var projected = outputs.ContainsKey(term.Name);
+            var name = projected ? term.Name : BindClauseWindows(term.Name, bindings, columns, outer, definitions);
+            terms[i] = (projected ? term.WithCollation(Collation(term.Name)) : term) with { Name = name };
         }
 
         if (!Array.Exists(terms, term => !outputs.ContainsKey(term.Name)))
@@ -304,7 +307,7 @@ internal sealed partial class SqlWindowProjection<T>
             var hidden = HiddenName(input, bindings, _hidden);
             _clauseHidden.Add(hidden);
             var declaration = BindOperand(input[start..(start + length)], hidden, columns, outer, definitions);
-            bindings.Add(hidden, SqlDeclaredReader<(T Source, Dictionary<string, object?> Result)>.Bind(row => row.Result[hidden], declaration));
+            bindings.Add(hidden, Hidden(hidden, declaration));
             input = string.Concat(input.AsSpan(0, start), hidden, input.AsSpan(start + length));
         }
 
@@ -362,12 +365,13 @@ internal sealed partial class SqlWindowProjection<T>
             var hidden = HiddenName(input, bindings, _hidden);
             _hidden.Add(hidden);
             var type = BindOperand(input[start..(start + length)], hidden, columns, outer, definitions);
-            bindings.Add(hidden, SqlDeclaredReader<(T Source, Dictionary<string, object?> Result)>.Bind(row => row.Result[hidden], type));
+            bindings.Add(hidden, Hidden(hidden, type));
             input = string.Concat(input.AsSpan(0, start), hidden, input.AsSpan(start + length));
         }
 
         var read = new SqlExpression<(T Source, Dictionary<string, object?> Result)>(input, bindings) { Outer = outer, OutputAlias = outputAlias }.Bind();
         _expressions.Add(name, read);
+        _policies[name] = SqlCollatedReader<(T Source, Dictionary<string, object?> Result)>.Of(read);
         declaration = SqlStaticType.Of(read);
         return true;
     }
@@ -386,8 +390,25 @@ internal sealed partial class SqlWindowProjection<T>
         ref var bound = ref CollectionsMarshal.GetValueRefOrAddDefault(_windows, specification, out _);
         bound ??= new(specification, columns, outer);
         var condition = call.Groups["predicate"];
-        return bound.Bind(name, call.Groups["function"].Value, call.Groups["args"].Value.Trim(), condition.Success ? condition.Value : null, columns);
+        var declaration = bound.Bind(name, call.Groups["function"].Value, call.Groups["args"].Value.Trim(), condition.Success ? condition.Value : null, columns, out var policy);
+        _policies[name] = policy;
+        return declaration;
     }
+
+    /// <summary>Finds the collation of a window, composed or ordinary output.</summary>
+    /// <param name="position">Output position.</param>
+    /// <returns>Collation of the output.</returns>
+    private SqlTextPolicy Policy(int position) => _readers[position] is { } read ? SqlCollatedReader<T>.Of(read) : _policies.GetValueOrDefault(_names[position]);
+
+    /// <summary>Binds a private window result with its type and collation.</summary>
+    /// <param name="name">Private label.</param>
+    /// <param name="type">Result declaration, when known.</param>
+    /// <returns>Result reader.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private Func<(T Source, Dictionary<string, object?> Result), object?> Hidden(string name, string? type) =>
+        SqlCollatedReader<(T Source, Dictionary<string, object?> Result)>.Inherit(
+            SqlDeclaredReader<(T Source, Dictionary<string, object?> Result)>.Bind(row => row.Result[name], type),
+            _policies[name]);
 
     /// <summary>Evaluates scalar outputs after window evaluation.</summary>
     /// <param name="rows">Source rows.</param>

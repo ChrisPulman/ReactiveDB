@@ -57,25 +57,19 @@ internal static class SqlRegexSplit
     /// <param name="input">Text input.</param>
     /// <param name="pattern">Delimiter pattern.</param>
     /// <param name="flags">Matching options.</param>
-    /// <returns>Fields or null for null input or flags.</returns>
+    /// <returns>Fields, or null for a null argument.</returns>
     /// <exception cref="FormatException">Unsupported option.</exception>
     private static object?[]? Split(SqlRegex cache, object? input, object? pattern, object? flags)
     {
-        if (input is null || flags is null)
+        if (input is null || pattern is null || flags is null)
         {
             return null;
-        }
-
-        var text = SqlMath.Text(input)!;
-        if (pattern is null)
-        {
-            return [text];
         }
 
         var (ignoreCase, literal) = Options(SqlMath.Text(flags)!);
         var expression = SqlMath.Text(pattern)!;
         var matcher = cache.Resolve(literal ? SqlRegexEscape.Escape(expression) : expression, ignoreCase);
-        return Fields(text, matcher);
+        return Fields(SqlMath.Text(input)!, matcher);
     }
 
     /// <summary>Finds delimiters and collects the fields.</summary>

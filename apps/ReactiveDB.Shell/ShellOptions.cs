@@ -19,6 +19,9 @@ internal sealed class ShellOptions
     /// <summary>Gets the optional diagnostic bundle destination.</summary>
     internal string? Diagnostics { get; private set; }
 
+    /// <summary>Gets the only folder that SQL file transfer may use, or null when transfer is refused.</summary>
+    internal string? TransferFolder { get; private set; }
+
     /// <summary>Gets whether initialization is disabled.</summary>
     internal bool NoInit { get; private set; }
 
@@ -196,11 +199,37 @@ internal sealed class ShellOptions
                 break;
             }
 
+            case "-allow-files":
+            {
+                AllowFiles(Value(args, ref index));
+                break;
+            }
+
             default:
             {
                 ParsePosition(arg, ref positional);
                 break;
             }
+        }
+    }
+
+    /// <summary>Allows SQL file transfer inside one existing folder. The full path is fixed now, so later changes of the working directory have no effect.</summary>
+    /// <param name="folder">Folder name.</param>
+    /// <exception cref="ArgumentException">The folder is missing, is a file-system root or was already set.</exception>
+    private void AllowFiles(string folder)
+    {
+        if (TransferFolder is not null)
+        {
+            throw new ArgumentException("Only one -allow-files folder can be set.");
+        }
+
+        try
+        {
+            TransferFolder = new Database { FileTransferRoot = folder }.FileTransferRoot;
+        }
+        catch (DirectoryNotFoundException error)
+        {
+            throw new ArgumentException(error.Message, error);
         }
     }
 

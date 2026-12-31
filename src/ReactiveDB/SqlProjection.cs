@@ -9,6 +9,12 @@ namespace ReactiveDB;
 /// <summary>Separates source-qualified accessors from visible output names.</summary>
 internal static class SqlProjection
 {
+    /// <summary>Expression capture in an explicit alias.</summary>
+    private const string Input = "input";
+
+    /// <summary>Label capture in an explicit alias.</summary>
+    private const string Output = "output";
+
     /// <summary>Resolves the correlation name of a source.</summary>
     /// <param name="statement">Selection.</param>
     /// <param name="right">Use the joined source.</param>
@@ -57,15 +63,20 @@ internal static class SqlProjection
     /// <param name="names">Expressions replaced with output labels.</param>
     /// <param name="mapping">Original input bindings.</param>
     /// <param name="outer">Optional lateral binding scope.</param>
+    /// <param name="queries">Original aliases for rewritten positional projections.</param>
     /// <returns>Accessors for projections and ordering.</returns>
-    internal static Dictionary<string, Func<T, object?>> BindAliases<T>(string[] names, Dictionary<string, Func<T, object?>> mapping, SqlCorrelation? outer = null)
+    internal static Dictionary<string, Func<T, object?>> BindAliases<T>(
+        string[] names,
+        Dictionary<string, Func<T, object?>> mapping,
+        SqlCorrelation? outer = null,
+        SqlSubqueries? queries = null)
     {
         Dictionary<string, Func<T, object?>>? aliases = null;
         for (var index = 0; index < names.Length; index++)
         {
             var alias = SqlGrammar.ColumnAlias.Match(names[index]);
-            var input = alias.Success ? alias.Groups["input"].Value : names[index];
-            var output = SqlIdentifier.Decode(alias.Success ? alias.Groups["output"].Value : input);
+            var input = alias.Success ? alias.Groups[Input].Value : names[index];
+            var output = SqlIdentifier.Decode(alias.Success ? alias.Groups[Output].Value : input);
             if (!alias.Success && mapping.ContainsKey(input))
             {
                 continue;
@@ -74,11 +85,47 @@ internal static class SqlProjection
             aliases ??= new(mapping, StringComparer.OrdinalIgnoreCase);
             aliases[output] = mapping.TryGetValue(SqlIdentifier.Decode(input), out var read)
                 ? read
-                : new SqlExpression<T>(input, mapping) { Outer = outer, OutputAlias = alias.Success ? output : null }.Bind();
+                : new SqlExpression<T>(input, mapping) { Outer = outer, OutputAlias = SqlSubqueries.WrittenAlias(queries, alias.Success ? output : null) }.Bind();
             names[index] = output;
         }
 
         return aliases ?? mapping;
+    }
+
+    /// <summary>Assigns distinct storage keys to repeated output labels before binding their selectors.</summary>
+    /// <typeparam name="T">Input row type.</typeparam>
+    /// <param name="expressions">Expanded projection expressions in source order.</param>
+    /// <param name="columns">Available input names.</param>
+    /// <param name="statement">Query text containing user-written names.</param>
+    /// <returns>Original output aliases by the storage keys assigned to repeated labels.</returns>
+    internal static Dictionary<string, string?>? Disambiguate<T>(string[] expressions, Dictionary<string, Func<T, object?>> columns, ReadOnlySpan<char> statement)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string?>? written = null;
+        for (var index = 0; index < expressions.Length; index++)
+        {
+            var expression = expressions[index];
+            var alias = SqlGrammar.ColumnAlias.Match(expression);
+            var label = SqlIdentifier.Decode(alias.Success ? alias.Groups[Output].Value : expression);
+            if (seen.Add(SqlQuotedNames.Decode(label)))
+            {
+                continue;
+            }
+
+            var key = $"__rdb_insert_{index}";
+            var suffix = 0;
+            while (columns.ContainsKey(key) || statement.Contains(key, StringComparison.OrdinalIgnoreCase))
+            {
+                suffix++;
+                key = $"__rdb_insert_{index}_{suffix}";
+            }
+
+            var input = alias.Success ? alias.Groups[Input].Value : expression;
+            expressions[index] = $"{input} AS {key}";
+            (written ??= []).Add(key, alias.Success ? label : null);
+        }
+
+        return written;
     }
 
     /// <summary>Translates qualified order terms to their labels after grouping or windowing.</summary>
@@ -96,7 +143,7 @@ internal static class SqlProjection
         foreach (var expression in expressions)
         {
             var alias = SqlGrammar.ColumnAlias.Match(expression);
-            var input = alias.Groups["input"].Value;
+            var input = alias.Groups[Input].Value;
             if (!input.Contains('.'))
             {
                 continue;
@@ -107,7 +154,7 @@ internal static class SqlProjection
                 var term = terms[index];
                 if (term.StartsWith(input, StringComparison.OrdinalIgnoreCase) && (term.Length == input.Length || char.IsWhiteSpace(term[input.Length])))
                 {
-                    terms[index] = string.Concat(alias.Groups["output"].ValueSpan, term.AsSpan(input.Length));
+                    terms[index] = string.Concat(alias.Groups[Output].ValueSpan, term.AsSpan(input.Length));
                 }
             }
         }

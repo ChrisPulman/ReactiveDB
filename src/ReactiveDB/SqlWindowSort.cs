@@ -49,7 +49,7 @@ internal sealed class SqlWindowSort<T>(SqlOrder[] order, Dictionary<string, Func
     }
 
     /// <summary>Binds hidden keys without replacing visible aliases.</summary>
-    /// <param name="terms">Order.</param>
+    /// <param name="terms">Order, which receives the collation of each key.</param>
     /// <param name="scope">Source scope.</param>
     /// <param name="parent">Outer scope.</param>
     /// <returns>Input readers.</returns>
@@ -61,7 +61,9 @@ internal sealed class SqlWindowSort<T>(SqlOrder[] order, Dictionary<string, Func
         var readers = new Func<(T Source, Dictionary<string, object?> Result), object?>[terms.Length];
         for (var i = 0; i < terms.Length; i++)
         {
-            readers[i] = Read(terms[i].Name, scope, parent);
+            var read = Read(terms[i].Name, scope, parent);
+            terms[i] = terms[i].WithCollation(SqlCollatedReader<(T Source, Dictionary<string, object?> Result)>.Of(read));
+            readers[i] = read;
         }
 
         return readers;

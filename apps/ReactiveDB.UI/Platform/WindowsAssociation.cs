@@ -28,6 +28,9 @@ internal sealed class WindowsAssociation(IWindowsShell shell, string? executable
     /// <summary>The Open With registration.</summary>
     private const string OpenWithKey = $@"{ExtensionKey}\OpenWithProgids";
 
+    /// <summary>The Open With entries that Explorer copies after it opens a database.</summary>
+    private const string ExplorerOpenWithKey = $@"Software\Microsoft\Windows\CurrentVersion\Explorer\FileExts\{Extension}\OpenWithProgids";
+
     /// <summary>The document type registration.</summary>
     private const string ProgramKey = $@"{Classes}\{ProgramId}";
 
@@ -133,6 +136,7 @@ internal sealed class WindowsAssociation(IWindowsShell shell, string? executable
         shell.DeleteValue(OpenWithKey, ProgramId);
         shell.DeleteIfEmpty(OpenWithKey);
         shell.DeleteIfEmpty(ExtensionKey);
+        shell.DeleteValue(ExplorerOpenWithKey, ProgramId);
         shell.DeleteTree(ProgramKey);
         shell.DeleteValue(ApplicationsKey, ApplicationName);
         shell.DeleteTree(CapabilitiesKey);

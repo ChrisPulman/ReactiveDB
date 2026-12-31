@@ -68,7 +68,7 @@ public sealed partial class DatabaseTransaction
     internal ValueTask<long> ExecuteCoreAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken cancellationToken)
     {
         var limits = Basis.RandomState.Limits;
-        return limits is { QueryMemoryBytes: < long.MaxValue }
+        return limits is { QueryMemoryBytes: < long.MaxValue } or { SharedBudget: not null }
             ? ExecuteBudgetedAsync(limits, sql, output, cancellationToken)
             : ExecuteStatementCoreAsync(limits, sql, output, cancellationToken);
     }
@@ -103,7 +103,7 @@ public sealed partial class DatabaseTransaction
         List<IReadOnlyDictionary<string, object?>>? output,
         CancellationToken token)
     {
-        using var account = limits.CreateAccount();
+        using var account = await limits.CreateAccountAsync(token).ConfigureAwait(false);
         using var registration = new SqlStatementLimits.AccountScope(account);
         return await ExecuteStatementCoreAsync(limits, sql, output, token).ConfigureAwait(false);
     }

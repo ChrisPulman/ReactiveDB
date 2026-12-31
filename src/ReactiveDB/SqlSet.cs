@@ -24,45 +24,30 @@ internal static class SqlSet
     {
         var byName = operation.EndsWith("NAME", StringComparison.OrdinalIgnoreCase);
         var all = operation.Contains("ALL", StringComparison.OrdinalIgnoreCase);
-        var names = left.Names;
-        if (byName)
-        {
-            var known = ValidateNames(left.Names);
-            ValidateRightNames(right.Names);
-
-            var merged = new List<string>(names);
-            foreach (var name in right.Names)
-            {
-                if (known.Add(name))
-                {
-                    merged.Add(name);
-                }
-            }
-
-            names = merged.ToArray();
-        }
-        else if (names.Length != right.Names.Length)
+        if (!byName && left.Names.Length != right.Names.Length)
         {
             throw new FormatException("Set operands must project the same number of columns.");
         }
 
+        var names = byName ? NamedColumns(left, right) : left.Names;
         var plan = new SqlSetPlan(left, right, names, byName, cancellationToken);
+        var origin = left.Origin?.RenamedDuplicates == true ? plan.Origin with { RenamedDuplicates = true } : plan.Origin;
         var first = plan.First;
         var second = plan.Second;
         var kind = SqlIntegerSet.Resolve(operation, all);
         if (kind == IntegerSetOperation.UnionAll)
         {
             SqlExplain.Field(ExecutionField, "streaming concatenation");
-            return new(names, first.Concat(second), plan.Origin);
+            return new(names, first.Concat(second), origin);
         }
 
         if (SqlStatementLimits.Active.QueryMemoryBytes < long.MaxValue)
         {
             SqlExplain.Field(ExecutionField, "budgeted spill");
-            return new(names, SqlBudgetedSet.Run(plan, names, kind, cancellationToken), plan.Origin);
+            return new(names, SqlBudgetedSet.Run(plan, names, kind, cancellationToken), origin);
         }
 
-        return new(names, UnlimitedSet(plan, names, kind, cancellationToken), plan.Origin);
+        return new(names, UnlimitedSet(plan, names, kind, cancellationToken), origin);
     }
 
     /// <summary>Renames or pads one input stream.</summary>
@@ -107,7 +92,7 @@ internal static class SqlSet
     /// <returns>Rows in encounter order.</returns>
     private static IAsyncEnumerable<Row> UnlimitedSet(SqlSetPlan plan, string[] names, IntegerSetOperation kind, CancellationToken token)
     {
-        var comparer = new RowComparer(names, plan.Origin.Collations);
+        var comparer = new RowComparer(names, plan.Origin.Policies);
         if (!SqlVectorization.Enabled || !SqlIntegerSet.Supports(names, plan.Origin.CastTypes))
         {
             SqlExplain.Field(ExecutionField, "row");
@@ -182,6 +167,32 @@ internal static class SqlSet
         }
     }
 
+    /// <summary>Validates and merges column names from a pair of name-aligned operands.</summary>
+    /// <param name="left">First operand.</param>
+    /// <param name="right">Second operand.</param>
+    /// <returns>First operand labels followed by new labels from the second operand.</returns>
+    /// <exception cref="FormatException">An operand has repeated labels.</exception>
+    private static string[] NamedColumns(SqlResult left, SqlResult right)
+    {
+        if (left.Origin?.RenamedDuplicates == true || right.Origin?.RenamedDuplicates == true)
+        {
+            throw new FormatException("Duplicate projection column.");
+        }
+
+        var known = ValidateNames(left.Names);
+        ValidateRightNames(right.Names);
+        var merged = new List<string>(left.Names);
+        foreach (var name in right.Names)
+        {
+            if (known.Add(name))
+            {
+                merged.Add(name);
+            }
+        }
+
+        return merged.ToArray();
+    }
+
     /// <summary>Validates multiple right labels without allocating for singleton projections.</summary>
     /// <param name="names">Right operand labels.</param>
     private static void ValidateRightNames(string[] names)
@@ -212,9 +223,12 @@ internal static class SqlSet
 
     /// <summary>Compares projected values, treating two nulls as equal for set operations.</summary>
     /// <param name="names">Shared row layout.</param>
-    /// <param name="collations">Optional policy per aligned position.</param>
-    internal sealed class RowComparer(string[] names, SqlCollation?[]? collations = null) : IEqualityComparer<Row>
+    /// <param name="policies">Optional policy per aligned position.</param>
+    internal sealed class RowComparer(string[] names, SqlTextPolicy[]? policies = null) : IEqualityComparer<Row>
     {
+        /// <summary>Collations of the current statement, resolved when the first row is compared.</summary>
+        private SqlCollation?[]? _collations;
+
         /// <inheritdoc/>
         public bool Equals(Row? x, Row? y)
         {
@@ -222,7 +236,7 @@ internal static class SqlSet
             {
                 var left = x![names[index]];
                 var right = y![names[index]];
-                var equal = collations?[index] is { } policy && left is string a && right is string b
+                var equal = Collation(index) is { } policy && left is string a && right is string b
                     ? policy.Equals(a, b)
                     : SqlJoinKeys.Equal(left, right);
                 if (!equal)
@@ -241,10 +255,16 @@ internal static class SqlSet
             for (var index = 0; index < names.Length; index++)
             {
                 var value = obj[names[index]];
-                hash.Add(collations?[index] is { } policy && value is string text ? policy.GetHashCode(text) : SqlJoinKeys.Hash(value));
+                hash.Add(Collation(index) is { } policy && SqlCollation.Text(value) is { } text ? policy.GetHashCode(text) : SqlJoinKeys.Hash(value));
             }
 
             return hash.ToHashCode();
         }
+
+        /// <summary>Gets the collation of one column.</summary>
+        /// <param name="index">Column position.</param>
+        /// <returns>Collation, or null.</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+        private SqlCollation? Collation(int index) => policies is null ? null : (_collations ??= Array.ConvertAll(policies, static policy => policy.Current))[index];
     }
 }

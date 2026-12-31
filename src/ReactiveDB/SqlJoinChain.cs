@@ -95,7 +95,7 @@ internal static class SqlJoinChain
                 return Resume(pendingRight, statement.Groups[nameof(right)].Value, sql, joins, bind, queries, token);
             }
 
-            var (pairs, schema) = CatalogQuery.Stage(statement, rows, (labels, previous is null ? source.Origin?.Collations : null, source.Origin), right, previous, queries, token);
+            var (pairs, schema) = CatalogQuery.Stage(statement, rows, (labels, previous is null ? source.Origin?.Policies : null, source.Origin), right, previous, queries, token);
             if (last)
             {
                 return SqlExtensions.Bind(pairs, statement, schema.Columns, token, schema.Visible, queries);

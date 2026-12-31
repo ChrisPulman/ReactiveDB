@@ -63,7 +63,7 @@ public sealed class SetCollationTests
         await GroupingAssertions.CheckAsync(
             "SELECT v COLLATE nocase AS v, n FROM (VALUES ('A',1),('a',1),('B',1),(NULL,1),(NULL,1)) t(v,n) UNION SELECT 'a', 2",
             [["A", 1], ["B", 1], [null, 1], ["a", two]]);
-        var comparer = new SqlSet.RowComparer(["v"], [SqlCollation.Parse("nocase")]);
+        var comparer = new SqlSet.RowComparer(["v"], [new(SqlCollation.Parse("nocase"))]);
         var first = new Dictionary<string, object?> { ["v"] = "a" };
         var second = new Dictionary<string, object?> { ["v"] = "b" };
         await Assert.That(comparer.Equals(first, second)).IsFalse();
@@ -86,7 +86,7 @@ public sealed class SetCollationTests
         await Assert.That(combined.Origin!.Collations).IsNull();
         await Assert.That(await combined.Rows.CountAsync()).IsEqualTo(1);
         var policy = SqlCollation.Parse("nocase");
-        var origin = new SqlOrigin(null, System.Text.RegularExpressions.Match.Empty) { Collations = [policy] };
+        var origin = new SqlOrigin(null, System.Text.RegularExpressions.Match.Empty) { Policies = [new(policy)] };
         var annotated = new SqlResult(["v"], rows, origin);
         var retained = SqlSet.Combine(plain, annotated, "UNION ALL", CancellationToken.None);
         await Assert.That(retained.Origin!.Collations![0]).IsSameReferenceAs(policy);

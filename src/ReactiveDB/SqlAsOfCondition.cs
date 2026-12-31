@@ -11,7 +11,7 @@ namespace ReactiveDB;
 internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer<Pair>
 {
     /// <summary>Equality partitions evaluated without allocating composite keys.</summary>
-    private readonly List<(Func<Pair, object?> Read, bool Safe, SqlCollation? Policy)> _partitions = [];
+    private readonly List<(Func<Pair, object?> Read, bool Safe, SqlTextPolicy Policy)> _partitions = [];
 
     /// <summary>Order expression for a single input.</summary>
     private Func<Pair, object?>? _order;
@@ -30,7 +30,7 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
     {
         foreach (var (read, _, policy) in _partitions)
         {
-            if (!SqlJoinKeys.Equal(read(x), read(y), policy))
+            if (!SqlJoinKeys.Equal(read(x), read(y), policy.Current))
             {
                 return false;
             }
@@ -45,7 +45,7 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
         HashCode hash = default;
         foreach (var (read, _, policy) in _partitions)
         {
-            hash.Add(SqlJoinKeys.Hash(read(obj), policy));
+            hash.Add(SqlJoinKeys.Hash(read(obj), policy.Current));
         }
 
         return hash.ToHashCode();
@@ -69,7 +69,7 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
                 }
                 else
                 {
-                    _partitions.Add((schema.Scope[name], false, SqlCollatedReader<Pair>.Policy(schema.Scope[name])));
+                    _partitions.Add((schema.Scope[name], false, SqlCollatedReader<Pair>.Of(schema.Scope[name])));
                 }
             }
 
@@ -93,7 +93,7 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
     {
         foreach (var (read, safe, policy) in _partitions)
         {
-            if (SqlJoinKeys.Validate(read(row), policy) is null && !safe)
+            if (SqlJoinKeys.Validate(read(row), policy.Current) is null && !safe)
             {
                 return (row, null);
             }
@@ -242,10 +242,7 @@ internal sealed class SqlAsOfCondition(SqlJoinSchema schema) : IEqualityComparer
         object? Read(Pair pair) => pair.Left is null ? right(pair) : left(pair);
         if (symbol is "=" or "IS")
         {
-            var firstPolicy = SqlCollatedReader<Pair>.Policy(first);
-            var secondPolicy = SqlCollatedReader<Pair>.Policy(second);
-            var policy = firstPolicy is null && secondPolicy is null ? null : SqlCollation.Resolve(firstPolicy, secondPolicy);
-            _partitions.Add((Read, symbol == "IS", policy));
+            _partitions.Add((Read, symbol == "IS", SqlCollatedReader<Pair>.Resolve(first, second)));
             return;
         }
 

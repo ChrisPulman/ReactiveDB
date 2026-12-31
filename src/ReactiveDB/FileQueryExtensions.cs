@@ -116,7 +116,7 @@ public static class FileQueryExtensions
             throw new UnauthorizedAccessException("File queries require a file transfer root.");
         }
 
-        return Execute(snapshot, sql, files, options, remote, token);
+        return MemoryFlowRows.Wrap(Execute(snapshot, sql, files, options, remote, token), snapshot.RandomState.MemoryBudget);
     }
 
     /// <summary>Discovers the statement's file sources without registering them in the catalog.</summary>
