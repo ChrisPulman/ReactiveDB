@@ -177,25 +177,27 @@ public sealed class SpatialIndexSqlTests
         await Assert.That(await PlanAsync(database.Current, $"SELECT id FROM a WHERE ST_Within(shape, {Area}) USING SAMPLE 5 ROWS")).IsEqualTo(SequentialScan);
     }
 
-    /// <summary>A stored kind that the predicate rejects gives the same error with the index.</summary>
+    /// <summary>Mixed kinds keep the same results across a conservative scan fallback and rebuild.</summary>
     /// <param name="value">Stored geometry that is outside the constant area.</param>
     /// <returns>Test completion.</returns>
     [Test]
     [Arguments("LINESTRING (900 900, 901 901)")]
     [Arguments("POLYGON ((900 900, 901 900, 901 901, 900 900))")]
-    public async Task UnsupportedKindsKeepTheError(string value)
+    public async Task MixedKindsKeepTheResults(string value)
     {
-        const string rejected = $"SELECT id FROM a WHERE ST_Within(shape, {Area})";
+        const string query = $"SELECT id FROM a WHERE ST_Within(shape, {Area}) ORDER BY id";
         var database = await CreateAsync(Point);
-        await Assert.That(await PlanAsync(database.Current, rejected)).IsEqualTo(SpatialScan);
+        var expected = await ReadAsync(database.Current, query);
+        await Assert.That(await PlanAsync(database.Current, query)).IsEqualTo(SpatialScan);
         _ = await database.ExecuteSqlAsync($"INSERT INTO a VALUES (9001, ST_GeomFromText('{value}'))", CancellationToken.None);
-        await Assert.That(await PlanAsync(database.Current, rejected)).IsEqualTo(SequentialScan);
-        _ = await Assert.That(async () => await ReadAsync(database.Current, rejected)).Throws<FormatException>();
+        await Assert.That(await PlanAsync(database.Current, query)).IsEqualTo(SequentialScan);
+        await Assert.That(await ReadAsync(database.Current, query)).IsEqualTo(expected);
         _ = await database.ExecuteSqlAsync("REINDEX a_shape", CancellationToken.None);
-        await Assert.That(await PlanAsync(database.Current, rejected)).IsEqualTo(SequentialScan);
+        await Assert.That(await PlanAsync(database.Current, query)).IsEqualTo(SequentialScan);
+        await Assert.That(await ReadAsync(database.Current, query)).IsEqualTo(expected);
         _ = await database.ExecuteSqlAsync("DELETE FROM a WHERE id = 9001", CancellationToken.None);
         _ = await database.ExecuteSqlAsync("REINDEX a_shape", CancellationToken.None);
-        await Assert.That(await PlanAsync(database.Current, rejected)).IsEqualTo(SpatialScan);
+        await Assert.That(await PlanAsync(database.Current, query)).IsEqualTo(SpatialScan);
     }
 
     /// <summary>Every write keeps the index equal to the sequential scan, and older snapshots stay unchanged.</summary>
