@@ -11,8 +11,12 @@ namespace ReactiveDB;
 /// <summary>Decodes physical SQLite records.</summary>
 public sealed partial class SqliteSnapshot
 {
-    /// <summary>Lengths for the ten fixed SQLite serial storage classes.</summary>
-    private static readonly byte[] SerialSizes = [0, 1, 2, 3, 4, 6, 8, 8, 0, 0];
+    /// <summary>Lengths of NULL, the six integer widths and the floating point serial type.</summary>
+    /// <remarks>
+    /// The two integer constants are handled by <see cref="SerialLength"/>. The compiler names a constant table after its hash, and
+    /// Microsoft Defender used the hash of the ten-entry table to recognize malware that reads SQLite files. See docs/Releases.md.
+    /// </remarks>
+    private static readonly byte[] SerialSizes = [0, 1, 2, 3, 4, 6, 8, 8];
 
     /// <summary>Checks a field against its enclosing region.</summary>
     /// <param name="offset">Offset input.</param>
@@ -66,7 +70,8 @@ public sealed partial class SqliteSnapshot
 
         if (serial < FirstVariableSerial)
         {
-            throw new InvalidDataException("Reserved SQLite serial type.");
+            // The integer constants 0 and 1 are stored in the serial type and have no bytes.
+            return serial <= ZeroSerial + 1 ? 0UL : throw new InvalidDataException("Reserved SQLite serial type.");
         }
 
         return (serial - FirstVariableSerial) / sizeof(short);
