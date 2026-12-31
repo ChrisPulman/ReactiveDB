@@ -64,7 +64,7 @@ The `TimeZone` [session setting](SessionSettings.md#time-zone) selects the zone 
 
 `stats(expression)` returns `STRUCT(type, min, max, has_null, has_no_null)`. Bounds and null flags are known only for literals; for other expressions they are NULL (unknown).
 
-`sleep_ms(ms)` waits between 0 and 60,000 milliseconds and returns NULL. It stops with `OperationCanceledException` when the query's cancellation token fires. Outside a query (for example `CREATE TABLE AS`), the wait cannot be cancelled.
+`sleep_ms(ms)` waits between 0 and 60,000 milliseconds and returns NULL. It stops with `OperationCanceledException` when the cancellation token for a query or row mutation fires. `CREATE TABLE AS` does not provide cancellation inside the wait.
 
 `get_block_size('reactivedb')` returns 4096 for a paged checkpoint, 16384 for a format-3 checkpoint, and NULL for in-memory databases, legacy checkpoints and files without a checkpoint. Other catalog names are rejected. It can be used only in queries.
 

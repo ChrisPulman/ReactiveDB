@@ -190,8 +190,7 @@ public sealed partial class DatabaseTransaction
 
             var name = command.Groups[SqlCommand.TableGroup].Value;
             AuthorizeMutation(command, name);
-            var destination = Writable(name);
-            return await destination.ExecuteAsync(command, new(this, scope), output, token).ConfigureAwait(false);
+            return await ExecuteMutationAsync(command, name, scope, output, token).ConfigureAwait(false);
         }
         finally
         {

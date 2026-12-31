@@ -100,7 +100,14 @@ On Windows x64 with SDK 11.0.101, the Release solution built with zero warnings 
 | `ReactiveDB.Browser` lines and branches | 41/41 and 4/4 | 39/39 and 4/4 |
 | `ReactiveDB.Sync` lines and branches | 202/202 and 83/83 | 202/202 and 85/85 |
 
-`ReactiveDB.Browser` changed after these runs. Its [current coverage](BrowserStorage.md#browser-check) is also complete.
+These are the figures of the M9 review. For the merged revision `ff7e091d`, [run 52921859343](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52921859343) passed 29,557 aggregate tests in every lane with exact coverage:
+
+| Project | `net10.0` lines and branches | `net11.0` lines and branches |
+| --- | --- | --- |
+| `ReactiveDB` | 67,543 and 52,899 | 67,306 and 53,097 |
+| `ReactiveDB.Paged` | 591 and 330 | 578 and 336 |
+| `ReactiveDB.Browser` | 82 and 10 | 77 and 10 |
+| `ReactiveDB.Sync` | 458 and 205 | 461 and 209 |
 
 ### Pull request scope
 
@@ -108,9 +115,9 @@ The following paths are relative to the repository root. Each directory row name
 
 | Path | Files |
 | --- | --- |
-| `src/ReactiveDB.Paged/` | `ColumnPage.cs`, `PageCache.cs`, `PageManifest.cs`, `PagedDatabase.cs`, `PagedSnapshot.cs`, `ReactiveDB.Paged.csproj` |
+| `src/ReactiveDB.Paged/` | `ColumnPage.cs`, `KeyRange.cs`, `ManifestRecovery.cs`, `PageCache.cs`, `PageLoad.cs`, `PageManifest.cs`, `PageReader.cs`, `PagedDatabase.cs`, `PagedFile.cs`, `PagedSnapshot.cs`, `ReactiveDB.Paged.csproj` |
 | `src/ReactiveDB.Browser/` | `BrowserCheckpoint.cs`, `BrowserCheckpointConflictException.cs`, `BrowserDatabase.cs`, `IBrowserCheckpointStore.cs`, `IndexedDbCheckpointStore.cs`, `IVersionedBrowserCheckpointStore.cs`, `ReactiveDB.Browser.csproj`, `reactivedb-storage.js` |
-| `src/ReactiveDB.Sync/` | `ReactiveDB.Sync.csproj`, `SyncChange.cs`, `SyncJson.cs`, `SyncJsonProperty.cs`, `SyncReplica.cs`, `SyncStore.cs` |
+| `src/ReactiveDB.Sync/` | `ReactiveDB.Sync.csproj`, `SyncChange.cs`, `SyncClock.cs`, `SyncHistory.cs`, `SyncJson.cs`, `SyncJsonProperty.cs`, `SyncLinkServer.cs`, `SyncOrigin.cs`, `SyncPages.cs`, `SyncReplica.cs`, `SyncStore.Pages.cs`, `SyncStore.cs` |
 | `src/ReactiveDB/` | `Database.Checkpoint.cs`, `DatabaseLinkClient.WebSocket.cs`, `DatabaseLinkServer.WebSocket.cs`, `DatabaseLinkWebSocketStream.cs` |
 | `tests/ReactiveDB.Paged.Tests/` | `ColumnPageTests.cs`, `PageCacheTests.cs`, `PagedDatabaseTests.cs`, `ReactiveDB.Paged.Tests.csproj` |
 | `tests/ReactiveDB.Paged.Probe/` | `Program.cs`, `ReactiveDB.Paged.Probe.csproj` |

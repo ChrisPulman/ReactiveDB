@@ -81,6 +81,27 @@ internal sealed class SqlRejectStore(int maximumRejects, long maximumCharacters)
         }
     }
 
+    /// <summary>Removes one query while preserving other queries and the retention counters.</summary>
+    /// <param name="queryId">Query whose COPY attempt is being replayed.</param>
+    internal void Discard(long queryId)
+    {
+        lock (_gate)
+        {
+            var count = _rejects.Count;
+            for (var index = 0; index < count; index++)
+            {
+                if (_rejects.Peek().Scan.QueryId == queryId)
+                {
+                    RemoveOldest();
+                }
+                else
+                {
+                    _rejects.Enqueue(_rejects.Dequeue());
+                }
+            }
+        }
+    }
+
     /// <summary>Materializes masked diagnostic positions from the same bounded queue as the SQL tables.</summary>
     /// <returns>Independent diagnostic snapshot.</returns>
     internal FileDiagnostic[] Diagnostics()

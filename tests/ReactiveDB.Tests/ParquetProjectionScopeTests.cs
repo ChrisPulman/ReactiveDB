@@ -7,6 +7,9 @@ namespace ReactiveDB.Tests;
 /// <summary>Checks that column selection keeps columns which a query reads without naming them.</summary>
 public sealed class ParquetProjectionScopeTests
 {
+    /// <summary>Source clause of the matching table queries.</summary>
+    private const string TableSource = "FROM t";
+
     /// <summary>Queries with implicit column reads agree with the same query on a table.</summary>
     /// <param name="query">Query with the source name t.</param>
     /// <param name="nested">Whether a struct column selects the nested planner.</param>
@@ -30,12 +33,33 @@ public sealed class ParquetProjectionScopeTests
         var expected = await root.Database.Current.QuerySql(query, CancellationToken.None).ToArrayAsync();
         await Assert.That(expected.Length).IsGreaterThan(0);
 
-        var file = query.Replace("FROM t", "FROM read_parquet('t.parquet')", StringComparison.Ordinal);
+        var file = query.Replace(TableSource, "FROM read_parquet('t.parquet')", StringComparison.Ordinal);
         await AssertRowsAsync(await root.Database.QueryFilesSqlAsync(file, CancellationToken.None).ToArrayAsync(), expected);
 
         await using var stream = File.OpenRead(root.Combine("t.parquet"));
-        var bound = query.Replace("FROM t", "FROM read_parquet('input')", StringComparison.Ordinal);
+        var bound = query.Replace(TableSource, "FROM read_parquet('input')", StringComparison.Ordinal);
         await AssertRowsAsync(await Parquet.QueryParquetAsync(stream, bound, CancellationToken.None).ToArrayAsync(), expected);
+    }
+
+    /// <summary>Queries over a Parquet stream treat null-safe equality as an expression.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task NullSafeEqualityIsNotParsedAsAStreamSource()
+    {
+        using var root = new TransferRoot();
+        _ = await root.ExecuteAsync("CREATE TABLE t(id INTEGER, value INTEGER)");
+        _ = await root.ExecuteAsync("INSERT INTO t VALUES (1, NULL), (2, 3)");
+        _ = await root.ExecuteAsync("COPY t TO 't.parquet' (FORMAT parquet)");
+
+        const string query = "SELECT id FROM t WHERE value IS NOT DISTINCT FROM NULL ORDER BY id";
+        var expected = await root.Database.Current.QuerySql(query, CancellationToken.None).ToArrayAsync();
+        await using var stream = File.OpenRead(root.Combine("t.parquet"));
+        var actual = await stream.QueryParquetAsync(
+            query.Replace(TableSource, "FROM read_parquet('input')", StringComparison.Ordinal),
+            CancellationToken.None).ToArrayAsync();
+
+        await Assert.That(actual.Length).IsEqualTo(expected.Length);
+        await Assert.That(actual[0]["id"]).IsEqualTo(expected[0]["id"]);
     }
 
     /// <summary>Compares the scalar columns of every row.</summary>

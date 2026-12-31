@@ -22,6 +22,9 @@ internal sealed class DatabaseWriteRetry
     /// <summary>Metadata for the current publication attempt.</summary>
     private DatabaseWriteAttempt _attempt;
 
+    /// <summary>Diagnostics from the attempt whose callback may be replayed.</summary>
+    private List<SqlRejectQuery>? _copyRejects;
+
     /// <summary>Initializes a new instance of the <see cref="DatabaseWriteRetry"/> class.</summary>
     /// <param name="database">Owning database handle.</param>
     /// <param name="write">Replayable work.</param>
@@ -98,9 +101,19 @@ internal sealed class DatabaseWriteRetry
     /// <param name="transaction">Fresh transaction.</param>
     /// <param name="cancellationToken">Shared deadline and caller token.</param>
     /// <returns>Staging completion.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    internal ValueTask WriteAsync(DatabaseTransaction transaction, CancellationToken cancellationToken) =>
-        _write(transaction, _attempt, cancellationToken);
+    internal async ValueTask WriteAsync(DatabaseTransaction transaction, CancellationToken cancellationToken)
+    {
+        if (_copyRejects is not null)
+        {
+            foreach (var query in _copyRejects)
+            {
+                query.Discard();
+            }
+        }
+
+        await _write(transaction, _attempt, cancellationToken).ConfigureAwait(false);
+        _copyRejects = transaction.CopyRejects;
+    }
 
     /// <summary>Marks a stale publication without allocating an exception on a recoverable conflict.</summary>
     /// <param name="latestVersion">Committed version observed at publication.</param>

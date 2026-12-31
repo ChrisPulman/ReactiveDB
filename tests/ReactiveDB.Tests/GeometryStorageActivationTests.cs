@@ -50,6 +50,8 @@ public sealed class GeometryStorageActivationTests
         _ = await transaction.ExecuteSqlAsync(CreateShapes, CancellationToken.None);
         var count = await transaction.ExecuteSqlAsync("INSERT INTO shapes VALUES (1, 'POINT (1 2)')", CancellationToken.None);
         await Assert.That(count).IsEqualTo(1L);
+        const string update = "UPDATE shapes SET id = id WHERE ST_Intersects(shape, shape)";
+        await Assert.That(async () => await transaction.ExecuteSqlAsync(update, CancellationToken.None)).Throws<FormatException>();
 
         var database = new Database();
         _ = await database.ExecuteSqlAsync(CreateShapes, CancellationToken.None);

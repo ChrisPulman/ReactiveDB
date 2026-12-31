@@ -265,6 +265,7 @@ public sealed class TemporalUtilityConformanceTests
         var db = new Database();
         await Assert.That(async () => await db.ExecuteSqlAsync("CREATE TABLE b AS SELECT get_block_size('reactivedb') AS b", CancellationToken.None)).Throws<FormatException>();
         _ = await db.ExecuteSqlAsync("CREATE TABLE s AS SELECT sleep_ms(0) AS s", CancellationToken.None);
+        await Assert.That(async () => await db.ExecuteSqlAsync("UPDATE s SET s = get_block_size('reactivedb')", CancellationToken.None)).Throws<FormatException>();
         var first = await db.Current.QuerySql("SELECT sleep_ms(0) AS s FROM range(3)", CancellationToken.None).FirstAsync();
         await Assert.That(first["s"]).IsNull();
         var bare = new DatabaseSnapshot(0, System.Collections.Immutable.ImmutableDictionary<string, ITableState>.Empty);

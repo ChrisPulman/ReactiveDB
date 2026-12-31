@@ -121,7 +121,7 @@ internal static class SqlStreamScope
                 queryContext = true;
             }
 
-            if (!queryContext || !SourceKeyword(token))
+            if (!queryContext || !SourceKeyword(tokens, index))
             {
                 continue;
             }
@@ -137,10 +137,13 @@ internal static class SqlStreamScope
     }
 
     /// <summary>Recognizes source clause keywords.</summary>
-    /// <param name="token">SQL token.</param>
+    /// <param name="tokens">SQL tokens.</param>
+    /// <param name="index">Current position.</param>
     /// <returns>Whether a source follows.</returns>
-    private static bool SourceKeyword(string token) =>
-        token.Equals("FROM", StringComparison.OrdinalIgnoreCase) || token.Equals("JOIN", StringComparison.OrdinalIgnoreCase);
+    private static bool SourceKeyword(MatchCollection tokens, int index) =>
+        tokens[index].Value.Equals("JOIN", StringComparison.OrdinalIgnoreCase)
+        || (tokens[index].Value.Equals("FROM", StringComparison.OrdinalIgnoreCase)
+            && (index == 0 || !tokens[index - 1].Value.Equals("DISTINCT", StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>Recognizes a recursive scope modifier.</summary>
     /// <param name="tokens">SQL tokens.</param>

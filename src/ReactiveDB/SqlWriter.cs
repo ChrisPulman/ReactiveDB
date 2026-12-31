@@ -49,7 +49,7 @@ internal sealed partial class SqlWriter<TKey, TRow>(
         }
 
         var name = SqlProjection.Source(command, false);
-        var bindings = Bindings(name);
+        var bindings = Bindings(name, command.Value, context.Transaction);
         SqlClock.MapWrite(command.Value, context.Transaction.Started, bindings);
 
         if (groups["merge"].Success)
@@ -104,8 +104,10 @@ internal sealed partial class SqlWriter<TKey, TRow>(
 
     /// <summary>Binds each column by its plain and its qualified name.</summary>
     /// <param name="name">Target name.</param>
+    /// <param name="sql">Mutation text used to select extension bindings.</param>
+    /// <param name="transaction">Owning transaction.</param>
     /// <returns>New bindings, with room for one more of the connection.</returns>
-    private Dictionary<string, Func<TRow, object?>> Bindings(string name)
+    private Dictionary<string, Func<TRow, object?>> Bindings(string name, string sql, DatabaseTransaction transaction)
     {
         const int names = 2;
         var bindings = new Dictionary<string, Func<TRow, object?>>((columns.Count * names) + 1, StringComparer.OrdinalIgnoreCase);
@@ -113,6 +115,11 @@ internal sealed partial class SqlWriter<TKey, TRow>(
         {
             bindings.Add(column, read);
             bindings.Add($"{name}.{column}", read);
+        }
+
+        if (SqlPermissionContext.Current is null)
+        {
+            transaction.Basis.Extensions?.Capture()?.For(sql)?.Map(bindings);
         }
 
         return bindings;

@@ -49,6 +49,12 @@ JSON input skips conversion errors only after framing
 and validating a complete value. Broken quotes, malformed JSON, decompression
 failures and constraint violations still abort the atomic insertion.
 
+When a `WriteWithRetryAsync` callback replays a `COPY FROM` after a write
+conflict, the previous attempt's retained COPY rejects are removed before
+the next callback starts. Rejects from other queries remain available.
+An attempt that ends with an error, cancellation or an exhausted conflict
+keeps its diagnostics available to the caller.
+
 The six-argument `CsvOptions` constructor sets global forced quoting and
 the line ending. `Csv.WriteAsync` accepts a stream and encoding for string
 fields. `Csv.WriteValuesAsync` accepts SQL scalar rows and optional date

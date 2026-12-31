@@ -491,6 +491,15 @@ in the replay sample per reader. Both accept zero. These limits exclude
 collection overhead, fixed parser buffers and the separately bounded dialect
 sample. They default to the maximum values of int and long respectively.
 
+CSV has no default column-count limit. A separator-only record can therefore
+allocate field arrays, generated names and inference state while contributing
+zero field-text payload. The whole-file byte limit applies to `read_text` and
+`read_blob`. Set `MaxRecordCharacters` to a host-selected bound when accepting
+untrusted CSV. The parser checks that bound before retaining each next
+character, including a delimiter. An optional column-count or decoded-memory
+budget covering collection and schema overhead would provide a more direct
+bound for very wide input and is recommended as future work.
+
 JSON readers accept `maximum_depth` from 1 to 256 (default 64) during parsing,
 sampling and raw validation, and `maximum_object_size` in UTF-8 bytes per
 value (default 1 MiB). For object-valued columns, `map_inference_threshold`

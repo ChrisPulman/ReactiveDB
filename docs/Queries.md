@@ -269,6 +269,7 @@ DROP TABLE sales;
 - An insert takes a finite query such as `VALUES`, `SELECT` or `WITH`. By default or with `BY POSITION`, supply values in column registration order. An explicit list maps positions to the listed names. Positional inserts allow repeated source labels and expressions. The source must return one column for each target position, even when it returns no rows. `BY NAME` matches query labels to columns. Names are case-insensitive. Missing columns are passed as null. Check the CLR types in your factory, particularly for 64-bit series values and decimal arithmetic.
 - A plain insert rejects the batch on a duplicate key. `OR IGNORE` skips existing keys and later duplicates. `OR REPLACE` replaces complete rows. The result counts accepted input rows, including replacements. The engine buffers the input before writing.
 - Assignments in one update read the original row. Updates and deletes return the number of matching rows. For a single table, omitting `WHERE` affects every row. Truncation removes all rows and retains the table. Dropping removes the table and returns zero.
+- Statement cancellation reaches exact spatial evaluation, regular-expression matching (including `SIMILAR TO`), string formatting and `sleep_ms` during `UPDATE`, `DELETE`, `MERGE` and `INSERT ... SELECT`.
 - `ExecuteSqlSignal` is cold. Complete any subscription on a transaction before leaving its callback. A successful transaction-local signal reports staged changes.
 
 ### Named queries in writes
