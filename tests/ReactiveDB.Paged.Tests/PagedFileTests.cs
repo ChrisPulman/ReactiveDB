@@ -94,6 +94,26 @@ public sealed class PagedFileTests
         await Assert.That(File.Exists(staged)).IsFalse();
     }
 
+    /// <summary>An empty store is not opened before its directory entry is durable, also when its creation failed at that point.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task ReopenConfirmsDirectoryOfEmptyStore()
+    {
+        using var file = new StoreFile();
+        var directory = Path.GetDirectoryName(file.Path);
+        await Assert.That(() => PagedFile.Open(file.Path, Columns, new(new BarrierCalls(file.Path, directory)))).Throws<IOException>();
+        await Assert.That(() => PagedFile.Open(file.Path, Columns, new(new BarrierCalls(file.Path, directory)))).Throws<IOException>();
+
+        var calls = new BarrierCalls(file.Path, null);
+        await PagedFile.Open(file.Path, Columns, new(calls)).DisposeAsync();
+        await Assert.That(calls.Flushed).IsEquivalentTo((string[])[$"{directory} True"]);
+
+        await file.CommitAsync(1);
+        calls.Flushed.Clear();
+        await PagedFile.Open(file.Path, Columns, new(calls)).DisposeAsync();
+        await Assert.That(calls.Flushed).IsEmpty();
+    }
+
     /// <summary>Records flushes instead of executing them.</summary>
     /// <param name="published">Final store name.</param>
     /// <param name="failing">Path whose flush fails, or null.</param>

@@ -118,9 +118,9 @@ Time from `Cancel` to the end of the enumeration at a 1 MiB budget. Each query w
 
 In earlier runs on `net10.0`, the DOUBLE `ORDER BY` query twice had one slow cancellation, of 298 ms and 495 ms. The external sort did not change in this task, and the cause is unknown.
 
-## Checks not run
+## Qualification limits
 
-1. **Cross-platform CI.** The shared memory budget is implemented and tested on Windows and Linux. Run the full CI and performance gates on the integrated revision.
+1. **Integrated platform qualification.** The shared memory budget has Windows and Linux coverage. All three hosted performance comparisons passed for `44bd038ab` in [run 52865043114](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52865043114). The full Verify workflow was still in progress when those jobs were checked.
 2. **Controlled hardware.** These measurements use a shared Windows developer machine.
 
 ## Accepted costs and execution limits
@@ -136,9 +136,9 @@ In earlier runs on `net10.0`, the DOUBLE `ORDER BY` query twice had one slow can
 
 The [chapter 16 mapping](../vectorized-execution.md#differential-evidence) names existing tests for OPTIMIZER-01 through OPTIMIZER-17. Passing tests establish the behavior they exercise; coverage totals do not establish every clause of an acceptance criterion.
 
-- OPTIMIZER-09: `SqlParallelAggregateTests` checks `(0, NULL)` for empty tables and empty filter results on the parallel path, with the plan label and the merged worker states as proof. The path needs `SET aggregate_workers`. The literal query of the specification reads a derived table, which stays on the row engine in every setting.
+- OPTIMIZER-09: `SqlParallelAggregateTests` checks `(0, NULL)` for empty tables and empty filter results on the parallel path, with the plan label and the merged worker states as proof. The path needs `SET aggregate_workers`. The literal query of the specification reads a derived table, which stays on the row engine. `OptimizerConformanceTests.EmptyAggregateState` checks its result with one and with four workers.
 - OPTIMIZER-10: `SqlExplainJsonTests` validates `EXPLAIN (FORMAT JSON)` and `EXPLAIN (ANALYZE, FORMAT JSON)` against the [version 1 schema](../schemas/explain-v1.schema.json). The document reports one elapsed time for the statement and no time for each operator.
 - OPTIMIZER-14: `OptimizerEquivalenceCorpusTests` runs every [listed optimization](../query-optimization.md#optimizations-in-the-corpus) with fixed seeds, and a tested failure message contains the seed, the SQL and both structured plans. Generated predicates cover indexes and statistics. The other optimizations use fixed query shapes with seeded data and constants.
 - OPTIMIZER-16: the specification now requires the vector path for supported computed and DOUBLE keys and lists the shapes that fall back. This is the behavior that `SqlVectorizedEquivalenceTests` checks.
 
-Review these four criteria for #335 and F1. [Engine qualification](EngineQualification.md) records the results for PR #809.
+For #335, OPTIMIZER-09 is met: the specified query returns `(0, NULL)` with one and with four workers, and the direct-table test proves the merged parallel state. OPTIMIZER-10 meets the executable criterion through runtime row counts and versioned JSON validation. Per-operator timing remains part of the wider profiling target. OPTIMIZER-14 covers the inventoried optimizations with the generation limits above. OPTIMIZER-16 has grouped reduction, fallback and cancellation tests and packaged smoke coverage. F1 still requires qualification of the integrated release revision. [Engine qualification](EngineQualification.md) records the results for PR #809.

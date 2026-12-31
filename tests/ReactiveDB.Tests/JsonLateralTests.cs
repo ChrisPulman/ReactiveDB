@@ -122,6 +122,7 @@ public sealed class JsonLateralTests
             CancellationToken.None);
         var rows = await query.ToArrayAsync();
         const string innerRoot = "inner_root";
+        const string innerJson = "inner_json";
         const string innerId = "inner_id";
         const int rowCount = 4;
         await Assert.That(rows.Length).IsEqualTo(rowCount);
@@ -130,17 +131,28 @@ public sealed class JsonLateralTests
         for (var index = SecondRow; index < rowCount; index++)
         {
             await Assert.That(rows[index][ValueColumn]).IsNull();
+            await Assert.That(rows[index][innerJson]).IsNull();
             await Assert.That(rows[index][innerRoot]).IsNull();
             await Assert.That(rows[index][innerId]).IsNull();
         }
 
-        await Assert.That(rows[0]["inner_json"]).IsEqualTo("""{"a":[10,11],"b":[20]}""");
+        await Assert.That(rows[0][innerJson]).IsEqualTo("""{"a":[10,11],"b":[20]}""");
         await Assert.That(rows[0]["outer_root"]).IsEqualTo("$.a");
         const long firstRowId = 100L;
         await Assert.That(rows[0]["outer_id"]).IsEqualTo(firstRowId);
 
         var all = await db.Current.QuerySql($"SELECT * {join} WHERE e.id=1", CancellationToken.None).SingleAsync();
         await Assert.That(all.Keys).IsEquivalentTo(AllColumns);
+        await Assert.That(all["rowid"]).IsEqualTo(firstRowId);
+        await Assert.That(all["json"]).IsEqualTo(rows[0][innerJson]);
+        await Assert.That(all["root"]).IsEqualTo("$.a");
+        var rejected = await db.Current.QuerySql($"SELECT * {join} WHERE e.id=3", CancellationToken.None).SingleAsync();
+        await Assert.That(rejected.Keys).IsEquivalentTo(AllColumns);
+        const long rejectedRowId = 300L;
+        await Assert.That(rejected["rowid"]).IsEqualTo(rejectedRowId);
+        await Assert.That(rejected["json"]).IsEqualTo("""{"a":[11]}""");
+        await Assert.That(rejected["root"]).IsEqualTo("$.a");
+        await Assert.That(rejected[ValueColumn]).IsNull();
         var qualified = await db.Current.QuerySql($"SELECT j.* {join} WHERE e.id=1", CancellationToken.None).SingleAsync();
         await Assert.That(qualified.Keys).IsEquivalentTo(JsonColumns);
         await Assert.That(async () => await db.Current.QuerySql(

@@ -17,8 +17,14 @@ public sealed class ReconnectingDatabaseLink : IAsyncDisposable
     /// <summary>Seconds after which a connection counts as stable, so that its loss starts a new series of attempts.</summary>
     private const int StableConnectionSeconds = 10;
 
+    /// <summary>Seconds after which an unanswered connection attempt is canceled and repeated.</summary>
+    private const int AttemptLimitSeconds = 30;
+
     /// <summary>Creates fresh physical clients.</summary>
     private readonly Func<CancellationToken, Task<DatabaseLinkClient>> _connect;
+
+    /// <summary>Longest duration of one connection attempt.</summary>
+    private readonly TimeSpan _attemptLimit;
 
     /// <summary>Cancels connection management and active operations.</summary>
     private readonly CancellationTokenSource _lifetime = new();
@@ -45,11 +51,20 @@ public sealed class ReconnectingDatabaseLink : IAsyncDisposable
     private bool _disposed;
 
     /// <summary>Initializes a new instance of the <see cref="ReconnectingDatabaseLink"/> class.</summary>
-    /// <param name="connect">Creates a fresh authenticated reactive client for each connection attempt.</param>
+    /// <param name="connect">Creates a fresh authenticated reactive client for each connection attempt. Its token is canceled after 30 seconds without a client, and the attempt is repeated.</param>
     public ReconnectingDatabaseLink(Func<CancellationToken, Task<DatabaseLinkClient>> connect)
+        : this(connect, TimeSpan.FromSeconds(AttemptLimitSeconds))
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="ReconnectingDatabaseLink"/> class.</summary>
+    /// <param name="connect">Creates a fresh authenticated reactive client for each connection attempt.</param>
+    /// <param name="attemptLimit">Longest duration of one connection attempt.</param>
+    internal ReconnectingDatabaseLink(Func<CancellationToken, Task<DatabaseLinkClient>> connect, TimeSpan attemptLimit)
     {
         ArgumentNullException.ThrowIfNull(connect);
         _connect = connect;
+        _attemptLimit = attemptLimit;
         _lifetimeToken = _lifetime.Token;
         ConnectionState = WatchStateAsync().ToSignal();
         _runner = RunAsync();
@@ -248,10 +263,13 @@ public sealed class ReconnectingDatabaseLink : IAsyncDisposable
         {
             Connection? connection = null;
             var connected = 0L;
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(_lifetimeToken);
             try
             {
                 SetState(attempt == 0 ? DatabaseLinkConnectionState.Connecting : DatabaseLinkConnectionState.Reconnecting);
-                var client = await _connect(_lifetimeToken).ConfigureAwait(false);
+                limit.CancelAfter(_attemptLimit);
+                var client = await _connect(limit.Token).ConfigureAwait(false);
+                limit.CancelAfter(Timeout.InfiniteTimeSpan);
                 connection = new(client);
                 connected = Stopwatch.GetTimestamp();
                 _lifetimeToken.ThrowIfCancellationRequested();

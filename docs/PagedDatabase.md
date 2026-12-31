@@ -64,6 +64,8 @@ must be strictly greater than the last committed key. A rejected or cancelled
 batch publishes no partial result. An empty batch leaves the version unchanged.
 The SQL table function pins its selected snapshot. A later append cannot change
 an in-flight query. To use a newer generation, bind its own table function.
+An append therefore does not notify a SQL subscription over the pinned table.
+To react to appends, watch the column file and query each new generation.
 
 The adapter streams bounded batches. Use `FindAsync` directly for a key seek and `CountAtLeastAsync` for a vectorized threshold count. General SQL evaluation may retain additional data, particularly for joins, sorts and grouped aggregates.
 

@@ -1,10 +1,10 @@
 # Parquet stream reader
 
-`Parquet.ReadAsync(Stream, CancellationToken)` enumerates flat required and optional columns in row group order. The stream must support reading and seeking; argument validation happens when the method is called. Reading starts at the file header, changes the stream position, and leaves the caller's stream open.
+`Parquet.ReadAsync(Stream, CancellationToken)` enumerates rows in row-group order, including required and optional fields, nested structs, lists and maps. The stream must support reading and seeking. Argument validation happens when the method is called. Reading starts at the file header, changes the stream position and leaves the caller's stream open.
 
-Supported physical values are Boolean, INT32, INT64, FLOAT, DOUBLE, BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY. Binary values remain byte arrays. UTF8/string annotations produce strict UTF8 strings; signed 32-bit and 64-bit integer annotations retain their physical CLR values. Unsupported logical types, nested columns and references to external column files raise `FormatException`.
+Supported physical types include BOOLEAN, INT32, INT64, INT96, FLOAT, DOUBLE, BYTE_ARRAY and FIXED_LEN_BYTE_ARRAY. Unannotated binary values remain byte arrays. String annotations produce strict UTF-8 strings. See the [value mapping inventory](ColumnarFormatInventory.md#section-contracts) for integer, decimal, temporal, UUID and nested mappings. Recognized future logical tags may fall back to their physical values. External column-file references are rejected.
 
-The reader delegates page decoding to the portable page decoder, including uncompressed and Snappy column chunks. It validates footer and chunk boundaries before allocating their buffers. See [limits](#limits) for the fixed bounds. One row group's decoded columns are retained while its rows are enumerated.
+The managed page decoder supports uncompressed, Snappy, Gzip, Brotli, Zstandard, LZ4_RAW and legacy framed LZ4 chunks. It validates footer and chunk boundaries before allocating their buffers. See [limits](#limits) for the fixed bounds. One row group's decoded columns are retained while its rows are enumerated.
 
 Cancellation is checked during file IO, group decoding and row enumeration. Early disposal stops enumeration without closing the stream. The stream must remain available and must not be accessed concurrently while reading.
 

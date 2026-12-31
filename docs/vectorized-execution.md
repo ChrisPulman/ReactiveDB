@@ -1,6 +1,6 @@
 # Vectorized execution (R18)
 
-This page records SQL binder eligibility, physical batch operators, row fallbacks, and the tests for R18 ([#335](https://github.com/ChrisPulman/ReactiveDB/issues/335)). V1 covers OPTIMIZER-07, 15, 16 and 17 in [TechnicalSpecification.md](../TechnicalSpecification.md). Chapter 16 acceptance IDs are mapped below. V1–V8 are implemented in [PR #809](https://github.com/ChrisPulman/ReactiveDB/pull/809). The local qualification passed 26,717 library tests on each target with 100% line and branch coverage, and all 22 performance cases passed after recheck. All 12 CI lanes are still running; cross-platform release qualification remains with F1.
+This page records SQL binder eligibility, physical batch operators, row fallbacks, and the tests for R18 ([#335](https://github.com/ChrisPulman/ReactiveDB/issues/335)). V1 covers OPTIMIZER-07, 15, 16 and 17 in [TechnicalSpecification.md](../TechnicalSpecification.md). Chapter 16 acceptance IDs are mapped below. V1–V8 are implemented in [PR #809](https://github.com/ChrisPulman/ReactiveDB/pull/809). The local qualification passed 26,717 library tests on each target with 100% line and branch coverage, and all 22 performance cases passed after recheck. All 12 CI lanes and the performance comparison passed for `6da1fa54` in [run 52507338115](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52507338115). F1 tracks cross-platform qualification of the integrated release revision.
 
 ## Status in one paragraph
 

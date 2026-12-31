@@ -16,6 +16,46 @@ public sealed class ParquetNestedProjectionTests
     /// <summary>Root integer field.</summary>
     private const string Outside = "outside";
 
+    /// <summary>Evaluates a SQL expression on struct fields inside a repeated Parquet column.</summary>
+    /// <param name="function">The stream SQL reader alias.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments("read_parquet")]
+    [Arguments("parquet_scan")]
+    public async Task ProjectsFieldsThroughRepeatedElements(string function)
+    {
+        const string id = "id";
+        const string items = "items";
+        const string resultColumn = "projected";
+        const int emptyListId = 2;
+        const int nullListId = 3;
+        const int expected = 7;
+        const int populatedListLength = 2;
+        ParquetField[] fields =
+        [
+            ParquetField.Scalar(id, typeof(int)),
+            ParquetField.List(items, ParquetField.Struct("element", [ParquetField.Scalar("n", typeof(int))])),
+        ];
+        IReadOnlyDictionary<string, object?>[] rows =
+        [
+            new Dictionary<string, object?> { [id] = 1, [items] = new object?[] { null, new Dictionary<string, object?> { ["n"] = expected } } },
+            new Dictionary<string, object?> { [id] = emptyListId, [items] = Array.Empty<object?>() },
+            new Dictionary<string, object?> { [id] = nullListId, [items] = null },
+        ];
+        await using var stream = new MemoryStream();
+        _ = await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, stream, default);
+        var query = $"SELECT list_transform({items}, lambda item: struct_extract(item, 'n')) AS {resultColumn} FROM {function}('input') ORDER BY {id}";
+        var projected = await Parquet.QueryParquetAsync(stream, query, default).ToListAsync();
+
+        await Assert.That(projected.Count).IsEqualTo(rows.Length);
+        var populated = (IReadOnlyList<object?>)projected[0][resultColumn]!;
+        await Assert.That(populated.Count).IsEqualTo(populatedListLength);
+        await Assert.That(populated[0]).IsNull();
+        await Assert.That(populated[1]).IsEqualTo(expected);
+        await Assert.That(((IReadOnlyList<object?>)projected[1][resultColumn]!).Count).IsEqualTo(0);
+        await Assert.That(projected[2][resultColumn]).IsNull();
+    }
+
     /// <summary>Literal dotted root columns retain precedence over nested traversal.</summary>
     /// <returns>Verification completion.</returns>
     [Test]

@@ -192,8 +192,13 @@ public sealed class OptimizerConformanceTests
     public async Task EmptyAggregateState()
     {
         var token = CancellationToken.None;
-        var rows = await new Database().Current.QuerySql("SELECT COUNT(*) AS c,SUM(x) AS s FROM (SELECT 1 AS x WHERE FALSE) t", token).ToArrayAsync(token);
-        await Assert.That(Render(rows)).IsEqualTo("0,NULL");
+        var database = new Database();
+        foreach (var workers in (string[])["1", "4"])
+        {
+            _ = await database.ExecuteSqlAsync($"SET aggregate_workers = {workers}", token);
+            var rows = await database.Current.QuerySql("SELECT COUNT(*) AS c,SUM(x) AS s FROM (SELECT 1 AS x WHERE FALSE) t", token).ToArrayAsync(token);
+            await Assert.That(Render(rows)).IsEqualTo("0,NULL");
+        }
     }
 
     /// <summary>OPTIMIZER-10: EXPLAIN ANALYZE measures one execution; EXPLAIN records no runtime rows.</summary>
