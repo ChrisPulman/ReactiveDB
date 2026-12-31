@@ -135,6 +135,30 @@ public sealed class GeometryPredicatesTests
         }
     }
 
+    /// <summary>A predicate that is already running stops when its query is cancelled.</summary>
+    /// <param name="function">Predicate name in the statement.</param>
+    /// <returns>Test completion.</returns>
+    [Test]
+    [Arguments("ST_Contains")]
+    [Arguments("ST_Intersects")]
+    [Arguments("ST_Within")]
+    public async Task CancellationStopsEvaluation(string function)
+    {
+        using var source = new CancellationTokenSource();
+        var rows = SqlQueryScope.Apply($"SELECT {function}(a, b) FROM t", CancelledRows(source), null, source.Token);
+        await Assert.That(async () => await rows.ToArrayAsync()).Throws<OperationCanceledException>();
+    }
+
+    /// <summary>Cancels the query after its scan starts, and then evaluates a predicate.</summary>
+    /// <param name="source">Query cancellation.</param>
+    /// <returns>One row, when the evaluation ignores the cancellation.</returns>
+    private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> CancelledRows(CancellationTokenSource source)
+    {
+        await source.CancelAsync();
+        var square = Rectangle(0, 0, 1, 1);
+        yield return new Dictionary<string, object?> { ["result"] = GeometryPredicates.Evaluate(square, square, true) };
+    }
+
     /// <summary>Constructs an integer rectangle for the independent interval reference.</summary>
     /// <param name="x">The left ordinate.</param>
     /// <param name="y">The bottom ordinate.</param>

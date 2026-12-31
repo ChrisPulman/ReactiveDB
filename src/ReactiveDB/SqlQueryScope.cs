@@ -16,7 +16,7 @@ internal sealed record SqlQueryScope(string? Storage, CancellationToken Token, S
 {
     /// <summary>Case-insensitive substrings identifying queries that need an ambient scope.</summary>
     private static readonly SearchValues<string> Candidates = SearchValues.Create(
-        ["sleep_ms", "get_block_size", "app_", "regex", "similar", "format", "printf"],
+        ["sleep_ms", "get_block_size", "app_", "regex", "similar", "format", "printf", "st_contains", "st_intersects", "st_within"],
         StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Scope of the query whose rows are being produced on this asynchronous flow.</summary>

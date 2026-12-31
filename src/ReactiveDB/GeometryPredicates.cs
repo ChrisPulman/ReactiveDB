@@ -48,6 +48,7 @@ internal static class GeometryPredicates
         var interior = false;
         foreach (var sample in Samples(segments, vertices))
         {
+            SqlQueryScope.Check();
             var rightLocation = right.Locate(sample);
             if (rightLocation == 0)
             {
@@ -95,6 +96,7 @@ internal static class GeometryPredicates
     {
         for (var first = 0; first < segments.Count; first++)
         {
+            SqlQueryScope.Check();
             var a = segments[first];
             var direction = a.End.Subtract(a.Start);
             for (var second = first + 1; second < segments.Count; second++)
@@ -131,6 +133,7 @@ internal static class GeometryPredicates
 
         foreach (var segment in segments)
         {
+            SqlQueryScope.Check();
             Position? previous = null;
             foreach (var vertex in vertices)
             {
@@ -194,6 +197,7 @@ internal static class GeometryPredicates
     /// <returns>The ordered crossing ordinates.</returns>
     private static SortedSet<Number> Crossings(List<Segment> segments, in Number x)
     {
+        SqlQueryScope.Check();
         SortedSet<Number> crossings = [];
         foreach (var segment in segments)
         {

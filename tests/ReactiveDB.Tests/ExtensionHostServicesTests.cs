@@ -114,6 +114,32 @@ public sealed class ExtensionHostServicesTests
         await Assert.That(error.Message).DoesNotContain(ExtensionFixture.Secret);
     }
 
+    /// <summary>Addresses that keep dot segments cannot leave the granted path, directly or as a redirect.</summary>
+    /// <param name="address">Address without path canonicalization.</param>
+    /// <param name="granted">Whether the policy grants it.</param>
+    /// <returns>Completion.</returns>
+    [Test]
+    [Arguments("https://api.example.com/v1/items", true)]
+    [Arguments("https://api.example.com/v1/../admin", false)]
+    [Arguments("https://api.example.com/v1/%2e%2e/admin", false)]
+    [Arguments("https://api.example.com/v1/..\\admin", false)]
+    [Arguments("https://api.example.com/other/../v1/items", false)]
+    public async Task RawAddressesCannotLeaveThePrefix(string address, bool granted)
+    {
+        var access = new ExtensionEndpointAccess(Name, Endpoints());
+        var uri = new Uri(address, new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true });
+        if (granted)
+        {
+            await Assert.That(access.Authorize(uri)).IsSameReferenceAs(uri);
+            await Assert.That(access.AuthorizeRedirect(new(Api), uri, true)).IsEqualTo(uri);
+            return;
+        }
+
+        var error = await Assert.That(() => access.Authorize(uri)).Throws<ExtensionException>();
+        await Assert.That(error!.Code).IsEqualTo(ExtensionErrorCode.EndpointDenied);
+        await Assert.That(() => access.AuthorizeRedirect(new(Api), uri, false)).Throws<ExtensionException>();
+    }
+
     /// <summary>Every redirect is checked again, and credentials stay on their origin.</summary>
     /// <returns>Completion.</returns>
     [Test]

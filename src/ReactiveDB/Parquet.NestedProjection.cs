@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Collections.Frozen;
 using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
@@ -27,6 +28,9 @@ public static partial class Parquet
     private static readonly Regex ProjectionDependencyTokens = new(
         @"'(?:''|[^'])*'|[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*",
         RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    /// <summary>Words of queries whose text does not name every column that they read.</summary>
+    private static readonly FrozenSet<string> UnnamedColumnWords = FrozenSet.ToFrozenSet(["JOIN", "UNION", "WITH", "COLUMNS"], StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Exposes ordinary struct fields to SQL binding without materializing rows.</summary>
     /// <param name="schema">Complete preorder schema.</param>
@@ -212,19 +216,29 @@ public static partial class Parquet
             }
         }
 
-        var tokens = ProjectionDependencyTokens.Matches(sql);
+        return NamesEveryColumn(ProjectionDependencyTokens.Matches(sql));
+    }
+
+    /// <summary>Requires one explicit select list, because subqueries, implicit stars and COLUMNS read columns without naming them.</summary>
+    /// <param name="tokens">Literals and identifier paths of the query.</param>
+    /// <returns>Whether the identifiers include every column that the query reads.</returns>
+    private static bool NamesEveryColumn(MatchCollection tokens)
+    {
+        var selections = 0;
+        var sources = 0;
         for (var index = 0; index < tokens.Count; index++)
         {
             var token = tokens[index].Value;
-            if (token.Equals("JOIN", StringComparison.OrdinalIgnoreCase)
-                || token.Equals("UNION", StringComparison.OrdinalIgnoreCase)
-                || token.Equals("WITH", StringComparison.OrdinalIgnoreCase))
+            if (UnnamedColumnWords.Contains(token))
             {
                 return false;
             }
+
+            selections += token.Equals("SELECT", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            sources += token.Equals("FROM", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         }
 
-        return true;
+        return selections == 1 && sources == 1;
     }
 
     /// <summary>Identifies a match embedded in a quoted SQL literal.</summary>

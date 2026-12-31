@@ -48,7 +48,9 @@ internal sealed record ExtensionEndpointPattern(Uri Origin, bool Subdomains, str
         var host = Subdomains
             ? address.IdnHost.EndsWith($".{Origin.IdnHost}", StringComparison.OrdinalIgnoreCase)
             : address.IdnHost.Equals(Origin.IdnHost, StringComparison.OrdinalIgnoreCase);
-        return host && MatchesPath(address.AbsolutePath);
+
+        // An address created without path canonicalization keeps dot segments that a server resolves after this check.
+        return host && MatchesPath(address.AbsolutePath) && MatchesPath(new Uri(address.AbsoluteUri).AbsolutePath);
     }
 
     /// <summary>Checks the path prefix at a segment boundary.</summary>
