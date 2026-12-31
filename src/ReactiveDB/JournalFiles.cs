@@ -26,10 +26,17 @@ internal static class JournalFiles
     /// <param name="schema">Registered codecs.</param>
     /// <param name="snapshot">Last checkpoint state.</param>
     /// <param name="protection">Keys of an encrypted database, or null.</param>
+    /// <param name="pending">Receives every replayed segment, or null.</param>
     /// <param name="cancellationToken">Cancels recovery.</param>
     /// <returns>The final committed catalog.</returns>
     /// <exception cref="InvalidDataException">The journal has a gap or its checkpoint is missing.</exception>
-    internal static async ValueTask<DatabaseSnapshot> RecoverAsync(string path, DatabaseSchema schema, DatabaseSnapshot snapshot, DatabaseProtection? protection, CancellationToken cancellationToken)
+    internal static async ValueTask<DatabaseSnapshot> RecoverAsync(
+        string path,
+        DatabaseSchema schema,
+        DatabaseSnapshot snapshot,
+        DatabaseProtection? protection,
+        PendingSegments? pending,
+        CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         foreach (var (version, file) in await JournalRecoveryWork.DiscoverAsync(path, cancellationToken).ConfigureAwait(false))
@@ -49,6 +56,7 @@ internal static class JournalFiles
                 ? await ReadAsync(file, cancellationToken).ConfigureAwait(false)
                 : await protection.ReadSegmentAsync(file, version, cancellationToken).ConfigureAwait(false);
             snapshot = schema.Replay(document.RootElement, snapshot, cancellationToken);
+            pending?.Add(version, new FileInfo(file).Length);
         }
 
         cancellationToken.ThrowIfCancellationRequested();

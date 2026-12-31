@@ -138,11 +138,12 @@ public sealed partial class DatabaseFile
                 }
             }
 
-            var recovered = await JournalFiles.RecoverAsync(fullPath, schema, snapshot, protection, cancellationToken).ConfigureAwait(false);
+            var pending = new PendingSegments();
+            var recovered = await JournalFiles.RecoverAsync(fullPath, schema, snapshot, protection, pending, cancellationToken).ConfigureAwait(false);
             var restored = await SqlRelations.RestoreAsync(recovered, cancellationToken, onRelationBatch).ConfigureAwait(false);
             LeftoverFiles.Remove(fullPath, recovered.Version != 0, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            return new(fullPath, lease, schema, restored, storage with { Protection = protection }, identity.Value);
+            return new(fullPath, lease, schema, restored, storage with { Protection = protection, Pending = pending }, identity.Value);
         }
         catch
         {
@@ -275,6 +276,7 @@ public sealed partial class DatabaseFile
             _ = await protection.StageAsync(temporary, new(ProtectedRole.Checkpoint, image, null, layout, keys), _writeBlock, token).ConfigureAwait(false);
             ReplaceCheckpoint(temporary, $"checkpoint version {snapshot.Version}", protection, keys, token);
             protection.Advance(layout);
+            _pending.Cover(snapshot.Version);
             await PruneCheckpointAsync(segments, snapshot.Version).ConfigureAwait(false);
             snapshot.RandomState.ActiveLog?.Completed(new(), StorageComponent, "checkpoint");
         }

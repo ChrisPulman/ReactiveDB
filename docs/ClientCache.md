@@ -240,6 +240,24 @@ Cancellation before commit publication leaves that transaction unpublished. Canc
 
 Share one open `DatabaseFile` among callers. It holds exclusive ownership through a sibling `.lock` file until disposal, including while checkpointing. A competing open can fail while that handle is live. The lock file can remain after the lease is released. Keep the `.dbrx` file and matching `.wal` directory together. For a single-file copy, stop writes, checkpoint, close, then copy. See [snapshot backups](snapshot-backup.md) for the supported backup API. Checkpoint periodically according to journal growth and acceptable reopen cost. The catalog remains in memory, and legacy checkpoint serialization buffers a complete checkpoint. Account for both live page arrays and transient serialization allocations in the desktop memory budget.
 
+### Choose when to checkpoint
+
+`DatabaseFile.PendingJournal` reports how many commits no checkpoint contains yet, and the size of their segments. The next open replays them. The value is kept in memory, so an application can check it after every commit. ReactiveDB never starts a checkpoint by itself, so no commit has an unexpected delay.
+
+```csharp
+using ReactiveDB;
+
+await using var file = await DatabaseFile.OpenAsync("search-cache.dbrx", new DatabaseSchema(), CancellationToken.None);
+
+// Call this after a refresh or before closing.
+if (file.PendingJournal is { Segments: >= 8 } or { Bytes: >= 4 * 1024 * 1024 })
+{
+    await file.CheckpointAsync(CancellationToken.None);
+}
+```
+
+Choose the limits for the application. Many small segments make the next open slower, and a checkpoint in the default layout writes the whole database. The value has the same meaning for `CheckpointPagedAsync`, `CheckpointFormat3Async` and encrypted files, and is zero after a checkpoint without later commits. Format 3 keeps older segments for recovery. They are not pending, but `reactivedb_database_size()` includes them in `wal_size`.
+
 ## What reaches disk
 
 The first commit creates the checkpoint. Later ordinary commits write one immutable segment each. For a registered typed table, `TableJournal` encodes the final upserts for touched keys and the original rows for deletions. Avoid deleting a whole root for a one-page change. With a shrinking index, remove stale ordinals in the same transaction as the new count.
@@ -286,6 +304,25 @@ Reproduce from the repository root with the Visual Studio Installer directory on
 dotnet publish scripts/ClientCache.cs -c Release -r win-x64 -o artifacts/cache
 ./artifacts/cache/ClientCache.exe
 ```
+
+### One row or one row per page
+
+The `layouts` mode of `scripts/ClientCache.cs` stores the same 64 pages with the same generated codec, either in one row or in one row per page with a header. It alternates the two for 201 pairs per case. Each commit after the checkpoint replaces one page. On 31 December 2026 the Native AOT build gave these medians on Windows x64 with .NET 11.0.0 and 16 logical processors:
+
+| Pages | Commits after the checkpoint | One row | Page rows | Median paired difference (95% confidence interval) |
+| --- | ---: | ---: | ---: | ---: |
+| Raw | 0 | 35.74 ms | 35.47 ms | -0.52 ms (-1.66 to 0.47) |
+| Raw | 1 | 69.43 ms | 36.70 ms | -31.37 ms (-33.26 to -30.12) |
+| Raw | 8 | 299.99 ms | 41.68 ms | -257.19 ms (-262.25 to -251.22) |
+| Brotli | 0 | 6.78 ms | 7.01 ms | 0.17 ms (0.00 to 0.28) |
+| Brotli | 1 | 11.92 ms | 7.01 ms | -4.80 ms (-5.17 to -4.65) |
+| Brotli | 8 | 63.66 ms | 12.84 ms | -50.46 ms (-51.74 to -49.40) |
+
+- **Page rows do not make an open 3 ms slower.** Without a journal, the difference is at most 0.3 ms for Brotli pages, and none was found for raw pages.
+- **Row decoding** explains 0.06 ms (0.03 to 0.10) of the Brotli difference. The rest is too small to divide between index building and other work.
+- **Journal replay** decides the result. One row writes and replays all pages for every commit, and page rows only the changed page.
+
+These results apply to this machine and data. They do not include an application's own converter. Run `artifacts/cache/ClientCache.exe layouts` to repeat them, which takes about three minutes.
 
 ### Why warm opens vary
 

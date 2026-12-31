@@ -22,4 +22,7 @@ internal readonly record struct DatabaseFileStorage(
 
     /// <summary>Gets the application extensions, or null for the built-in extensions only.</summary>
     internal ApplicationExtensionManifest? Extensions { get; init; }
+
+    /// <summary>Gets the recovered journal segments that no checkpoint contains.</summary>
+    internal PendingSegments? Pending { get; init; }
 }

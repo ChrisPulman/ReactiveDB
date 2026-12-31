@@ -56,6 +56,9 @@ public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecut
     /// <summary>Keys of an encrypted database, or null.</summary>
     private readonly DatabaseProtection? _protection;
 
+    /// <summary>Journal segments that no checkpoint contains.</summary>
+    private readonly PendingSegments _pending;
+
     /// <summary>Whether the journal directory and its entry in the database directory have reached stable storage.</summary>
     private bool _journalDurable;
 
@@ -107,6 +110,7 @@ public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecut
         _barrier = storage.Barrier;
         _writeBlock = storage.WriteBlock;
         _protection = storage.Protection;
+        _pending = storage.Pending!;
         if (_protection is not null)
         {
             _current.RandomState.MarkEncrypted();
@@ -120,6 +124,13 @@ public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecut
 
     /// <summary>Gets a consistent catalog at the last successful commit.</summary>
     public DatabaseSnapshot Current => Volatile.Read(ref _current);
+
+    /// <summary>Gets the commits that no checkpoint contains yet. The next open replays them.</summary>
+    /// <remarks>
+    /// The value is kept in memory, so reading it does not access the disk. It has the same meaning for every checkpoint layout.
+    /// It excludes the older segments that a format 3 checkpoint keeps for recovery. ReactiveDB never starts a checkpoint by itself.
+    /// </remarks>
+    public DatabaseJournalStatus PendingJournal => _pending.Status;
 
     /// <summary>Gets or sets the only directory that SQL COPY, EXPORT DATABASE and IMPORT DATABASE may read or write.</summary>
     /// <exception cref="ArgumentException">The directory is a file-system root.</exception>
@@ -565,6 +576,7 @@ public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecut
             {
                 var keys = await StageAsync(temporary, after, before.Version == 0 ? null : transaction, CheckpointLayout.Legacy, cancellationToken).ConfigureAwait(false);
                 SyncCommit(temporary, destination, before.Version);
+                var bytes = new FileInfo(temporary).Length;
 
                 lock (_gate)
                 {
@@ -588,6 +600,10 @@ public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecut
                     if (before.Version == 0)
                     {
                         _protection?.Advance(CheckpointLayout.Legacy);
+                    }
+                    else
+                    {
+                        _pending.Add(after.Version, bytes);
                     }
 
                     Volatile.Write(ref _current, after);
@@ -715,6 +731,7 @@ public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecut
 
                 pruneThrough = await PublishCheckpointAsync(temporary, snapshot, layout, payload, cancellationToken).ConfigureAwait(false);
                 _compactedVersion = snapshot.Version;
+                _pending.Cover(snapshot.Version);
             }
             finally
             {
