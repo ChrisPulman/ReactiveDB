@@ -66,6 +66,9 @@ internal sealed class BoundScalarFunction
     /// <summary>Gets volatility metadata; this binding never caches results.</summary>
     internal ScalarVolatility Volatility { get; }
 
+    /// <summary>Gets the owning extension for error reports, or null for a function bundle.</summary>
+    internal string? Owner { get; private init; }
+
     /// <summary>Creates a binding for a callback receiving a read-only argument span.</summary>
     /// <param name="argumentTypes">Exact non-null CLR argument types.</param>
     /// <param name="returnType">Exact non-null CLR return type.</param>
@@ -128,10 +131,10 @@ internal sealed class BoundScalarFunction
         {
             result = _implementation(arguments, cancellationToken);
         }
-        catch (Exception)
+        catch (Exception error)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            throw new InvalidOperationException("Scalar function execution failed.");
+            throw Owner is { } owner ? ExtensionException.Sanitize(error, owner, ExtensionPhase.Execution) : new InvalidOperationException("Scalar function execution failed.");
         }
 
         cancellationToken.ThrowIfCancellationRequested();
@@ -142,6 +145,11 @@ internal sealed class BoundScalarFunction
 
         return result;
     }
+
+    /// <summary>Copies the binding with the identity of its extension.</summary>
+    /// <param name="owner">Extension identity.</param>
+    /// <returns>Owned binding.</returns>
+    internal BoundScalarFunction WithOwner(string owner) => new((Type[])[.. ArgumentTypes], ReturnType, _implementation, NullHandling, Volatility) { Owner = owner };
 
     /// <summary>Adapts a legacy array callback with a fresh mutable copy.</summary>
     /// <param name="implementation">Legacy callback.</param>

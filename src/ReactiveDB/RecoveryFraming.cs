@@ -67,6 +67,12 @@ internal static class RecoveryFraming
     /// <summary>Journal carrying roles, memberships and privileges.</summary>
     internal const string SecurityJournal = "ReactiveDB/WAL9";
 
+    /// <summary>Checkpoint carrying objects of extensions.</summary>
+    internal const string ExtensionCheckpoint = "ReactiveDB/Checkpoint11";
+
+    /// <summary>Journal carrying objects of extensions.</summary>
+    internal const string ExtensionJournal = "ReactiveDB/WAL10";
+
     /// <summary>Prefix of versioned checkpoint tags.</summary>
     private const string CheckpointPrefix = "ReactiveDB/Checkpoint";
 
@@ -74,10 +80,10 @@ internal static class RecoveryFraming
     private const string JournalPrefix = "ReactiveDB/WAL";
 
     /// <summary>Newest readable checkpoint payload version. <c>ReactiveDB/1</c> is version 1.</summary>
-    private const int NewestCheckpoint = 10;
+    private const int NewestCheckpoint = 11;
 
     /// <summary>Newest readable journal payload version.</summary>
-    private const int NewestJournal = 9;
+    private const int NewestJournal = 10;
 
     /// <summary>Checks the header and each unique entry.</summary>
     /// <param name="root">Persisted root.</param>
@@ -95,6 +101,7 @@ internal static class RecoveryFraming
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var sequences = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var types = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var objects = new HashSet<string>(StringComparer.Ordinal);
         var security = false;
         var index = 0;
         foreach (var entry in root.EnumerateArray())
@@ -115,6 +122,12 @@ internal static class RecoveryFraming
             else if (SqlDefinitions.IsEntry(entry))
             {
                 Require(catalog);
+                if (entry[0].ValueEquals(ExtensionObjectStore.Entry))
+                {
+                    ExtensionObject(root[0], entry, journal, objects);
+                    continue;
+                }
+
                 ValidateTypeVersion(root[0], entry[0], journal);
                 security = ValidateSecurity(root[0], entry, journal, security);
                 if (entry[0].ValueEquals(SqlDefinitions.TypeEntry))
@@ -142,6 +155,18 @@ internal static class RecoveryFraming
         return Zoned(root[0], journal) && !root[journal ? checkpoint + 1 : checkpoint].ValueEquals(SqlZoneRules.Version);
     }
 
+    /// <summary>Checks an object of an extension.</summary>
+    /// <param name="tag">Payload format.</param>
+    /// <param name="entry">Object entry.</param>
+    /// <param name="journal">Whether the payload is a journal.</param>
+    /// <param name="objects">Keys found so far.</param>
+    private static void ExtensionObject(JsonElement tag, JsonElement entry, bool journal, HashSet<string> objects)
+    {
+        Require(tag.ValueEquals(journal ? ExtensionJournal : ExtensionCheckpoint));
+        Require(ExtensionObjectStore.IsValid(entry, journal));
+        Require(objects.Add(entry[1].GetString()!));
+    }
+
     /// <summary>Checks a security record or an ordinary definition.</summary>
     /// <param name="tag">Payload format.</param>
     /// <param name="entry">Definition entry.</param>
@@ -157,7 +182,7 @@ internal static class RecoveryFraming
             return seen;
         }
 
-        Require(tag.ValueEquals(journal ? SecurityJournal : SecurityCheckpoint));
+        Require(CarriesSecurity(tag, journal));
         Require(!seen);
         Require(entry.GetArrayLength() == securityWidth);
         Require(entry[1].ValueEquals("security"));
@@ -216,7 +241,14 @@ internal static class RecoveryFraming
         || tag.ValueEquals(journal ? ObjectJournal : ObjectCheckpoint)
         || tag.ValueEquals(journal ? NameJournal : NameCheckpoint)
         || tag.ValueEquals(journal ? IndexJournal : IndexCheckpoint)
-        || tag.ValueEquals(journal ? SecurityJournal : SecurityCheckpoint);
+        || CarriesSecurity(tag, journal);
+
+    /// <summary>Recognizes payloads that can carry roles and privileges.</summary>
+    /// <param name="tag">Format name.</param>
+    /// <param name="journal">Whether the payload is a journal.</param>
+    /// <returns>Whether the version supports the security catalog.</returns>
+    private static bool CarriesSecurity(JsonElement tag, bool journal) =>
+        tag.ValueEquals(journal ? SecurityJournal : SecurityCheckpoint) || tag.ValueEquals(journal ? ExtensionJournal : ExtensionCheckpoint);
 
     /// <summary>Checks commit identifiers shared by all identity-bearing envelopes.</summary>
     /// <param name="root">Recovery payload.</param>

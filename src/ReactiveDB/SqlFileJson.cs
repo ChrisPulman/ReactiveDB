@@ -14,23 +14,26 @@ internal static class SqlFileJson
     /// <summary>Maximum number of records used for schema discovery.</summary>
     private const int SampleSize = 128;
 
-    /// <summary>Maximum bytes retained for one JSON object.</summary>
-    private const int MaximumObjectBytes = 1024 * 1024;
+    /// <summary>Default settings for stream readers.</summary>
+    private static readonly SqlFileOptions Defaults = new([], null, false, false, false, false, ',');
 
     /// <summary>Discovers the schema of a chosen number of records without retaining them.</summary>
     /// <param name="stream">Caller-owned readable input.</param>
     /// <param name="sampleSize">Positive number of records, or minus one for the entire input.</param>
     /// <param name="newlineDelimited">Whether each line must contain a single object.</param>
+    /// <param name="settings">Bound reader settings.</param>
     /// <param name="token">Discovery cancellation.</param>
     /// <returns>The frozen schema with its conversions and without rows.</returns>
-    internal static async ValueTask<SqlFileData> DiscoverAsync(Stream stream, int sampleSize, bool newlineDelimited, CancellationToken token)
+    internal static async ValueTask<SqlFileData> DiscoverAsync(Stream stream, int sampleSize, bool newlineDelimited, SqlFileOptions settings, CancellationToken token)
     {
         var columns = new Dictionary<string, JsonAutoColumn>(StringComparer.OrdinalIgnoreCase);
         long count = 0;
-        await using var cursor = new JsonObjectStream(MaximumObjectBytes, newlineDelimited).Read(stream, token).GetAsyncEnumerator(token);
+        var scanner = new JsonObjectStream(settings.MaximumObjectSize, newlineDelimited, settings.MaximumDepth);
+        await using var cursor = scanner.Read(stream, token).GetAsyncEnumerator(token);
         while (count != sampleSize && await cursor.MoveNextAsync().ConfigureAwait(false))
         {
-            Observe(JsonRecord.Parse(cursor.Current), columns);
+            var row = JsonRecord.ParseBounded(cursor.Current, settings.MaximumDepth);
+            Observe(row, columns, settings.MapInferenceThreshold, settings.FieldAppearanceThreshold);
             count++;
         }
 
@@ -41,12 +44,14 @@ internal static class SqlFileJson
     /// <param name="stream">Caller-owned readable input at its start.</param>
     /// <param name="columns">Frozen conversions in column order.</param>
     /// <param name="newlineDelimited">Whether each line must contain a single object.</param>
+    /// <param name="settings">Bound reader settings.</param>
     /// <param name="token">Enumeration cancellation.</param>
     /// <returns>Materialized rows.</returns>
-    internal static IAsyncEnumerable<object?[]> Replay(Stream stream, Dictionary<string, JsonAutoColumn> columns, bool newlineDelimited, CancellationToken token)
+    internal static IAsyncEnumerable<object?[]> Replay(Stream stream, Dictionary<string, JsonAutoColumn> columns, bool newlineDelimited, SqlFileOptions settings, CancellationToken token)
     {
-        var cursor = new JsonObjectStream(MaximumObjectBytes, newlineDelimited).Read(stream, token).GetAsyncEnumerator(token);
-        return Rows([], [.. columns.Values], columns, cursor, token);
+        var scanner = new JsonObjectStream(settings.MaximumObjectSize, newlineDelimited, settings.MaximumDepth);
+        var cursor = scanner.Read(stream, token).GetAsyncEnumerator(token);
+        return Rows([], [.. columns.Values], columns, cursor, settings.MaximumDepth, token);
     }
 
     /// <summary>Reads array or successive object records without owning the input stream.</summary>
@@ -54,20 +59,31 @@ internal static class SqlFileJson
     /// <param name="token">Discovery and enumeration cancellation.</param>
     /// <param name="schemaOnly">Whether to close the discovery cursor without replaying records.</param>
     /// <param name="newlineDelimited">Whether each line must contain a single object.</param>
+    /// <param name="settings">Optional JSON reader settings.</param>
     /// <returns>The frozen schema and a single-pass row stream.</returns>
-    internal static async ValueTask<SqlFileData> ReadAsync(Stream stream, CancellationToken token, bool schemaOnly = false, bool newlineDelimited = false)
+    /// <exception cref="IOException">The replay sample exceeds the host limit.</exception>
+    internal static async ValueTask<SqlFileData> ReadAsync(Stream stream, CancellationToken token, bool schemaOnly = false, bool newlineDelimited = false, SqlFileOptions? settings = null)
     {
-        var cursor = new JsonObjectStream(MaximumObjectBytes, newlineDelimited).Read(stream, token).GetAsyncEnumerator(token);
+        settings ??= Defaults;
+        var scanner = new JsonObjectStream(settings.MaximumObjectSize, newlineDelimited, settings.MaximumDepth);
+        var cursor = scanner.Read(stream, token).GetAsyncEnumerator(token);
         var transferred = false;
         try
         {
             var sample = new List<IReadOnlyDictionary<string, object?>>();
+            var retainedCharacters = 0L;
             var columns = new Dictionary<string, JsonAutoColumn>(StringComparer.OrdinalIgnoreCase);
             while (sample.Count < SampleSize && await cursor.MoveNextAsync().ConfigureAwait(false))
             {
-                var row = JsonRecord.Parse(cursor.Current);
+                if (cursor.Current.Length > settings.MaxBufferedCharacters - retainedCharacters)
+                {
+                    throw new IOException("JSON schema replay character budget exceeded.");
+                }
+
+                retainedCharacters += cursor.Current.Length;
+                var row = JsonRecord.ParseBounded(cursor.Current, settings.MaximumDepth);
                 sample.Add(row);
-                Observe(row, columns);
+                Observe(row, columns, settings.MapInferenceThreshold, settings.FieldAppearanceThreshold);
             }
 
             string[] names = [.. columns.Keys];
@@ -78,7 +94,7 @@ internal static class SqlFileJson
             }
 
             transferred = true;
-            return new(names, types, Rows(sample, [.. columns.Values], columns, cursor, token));
+            return new(names, types, Rows(sample, [.. columns.Values], columns, cursor, settings.MaximumDepth, token));
         }
         finally
         {
@@ -92,12 +108,14 @@ internal static class SqlFileJson
     /// <summary>Merges the fields of a sampled record into their columns.</summary>
     /// <param name="row">Sampled record.</param>
     /// <param name="columns">Columns in order of appearance.</param>
-    private static void Observe(IReadOnlyDictionary<string, object?> row, Dictionary<string, JsonAutoColumn> columns)
+    /// <param name="mapThreshold">Nested map threshold.</param>
+    /// <param name="appearanceThreshold">Average appearance threshold.</param>
+    private static void Observe(IReadOnlyDictionary<string, object?> row, Dictionary<string, JsonAutoColumn> columns, int mapThreshold, double appearanceThreshold)
     {
         foreach (var pair in row)
         {
             ref var column = ref CollectionsMarshal.GetValueRefOrAddDefault(columns, pair.Key, out _);
-            column ??= new(pair.Key);
+            column ??= new(pair.Key, mapThreshold, appearanceThreshold);
             column.Observe(pair.Value);
         }
     }
@@ -123,6 +141,7 @@ internal static class SqlFileJson
     /// <param name="columns">Column conversions.</param>
     /// <param name="schema">Frozen column names.</param>
     /// <param name="cursor">Remaining JSON objects.</param>
+    /// <param name="maximumDepth">Parser depth bound.</param>
     /// <param name="token">Enumeration cancellation.</param>
     /// <returns>Materialized rows.</returns>
     /// <exception cref="JsonException">A row contains a field outside the sampled schema.</exception>
@@ -131,6 +150,7 @@ internal static class SqlFileJson
         JsonAutoColumn[] columns,
         Dictionary<string, JsonAutoColumn> schema,
         IAsyncEnumerator<string> cursor,
+        int maximumDepth,
         [EnumeratorCancellation] CancellationToken token)
     {
         try
@@ -144,7 +164,7 @@ internal static class SqlFileJson
             while (await cursor.MoveNextAsync().ConfigureAwait(false))
             {
                 token.ThrowIfCancellationRequested();
-                var row = JsonRecord.Parse(cursor.Current);
+                var row = JsonRecord.ParseBounded(cursor.Current, maximumDepth);
                 foreach (var name in row.Keys)
                 {
                     if (!schema.ContainsKey(name))

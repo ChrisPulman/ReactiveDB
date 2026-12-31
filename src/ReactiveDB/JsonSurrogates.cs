@@ -47,10 +47,11 @@ internal static class JsonSurrogates
     /// <summary>Checks the names and strings of a complete value.</summary>
     /// <param name="value">One JSON value in UTF-8.</param>
     /// <param name="position">Position of the value in the input.</param>
+    /// <param name="maximumDepth">Safety bound for the token reader.</param>
     /// <exception cref="JsonException">The value is malformed or has a surrogate escape without its other half.</exception>
-    internal static void Validate(ReadOnlySpan<byte> value, long position)
+    internal static void Validate(ReadOnlySpan<byte> value, long position, int maximumDepth = JsonReadLimits.DefaultDepth)
     {
-        var (start, index) = Find(value);
+        var (start, index) = Find(value, maximumDepth);
         if (index >= 0)
         {
             throw new JsonException(string.Create(CultureInfo.InvariantCulture, $"{Message} (byte offset {position + start + index})."));
@@ -59,11 +60,12 @@ internal static class JsonSurrogates
 
     /// <summary>Finds the first surrogate without its other half in a value.</summary>
     /// <param name="value">One JSON value in UTF-8.</param>
+    /// <param name="maximumDepth">Safety bound for the token reader.</param>
     /// <returns>Position of the string and of the escape in it, or minus one for the escape.</returns>
     /// <exception cref="JsonException">The value is malformed.</exception>
-    private static (int Start, int Index) Find(ReadOnlySpan<byte> value)
+    private static (int Start, int Index) Find(ReadOnlySpan<byte> value, int maximumDepth = JsonReadLimits.DefaultDepth)
     {
-        var reader = new Utf8JsonReader(value, true, default);
+        var reader = new Utf8JsonReader(value, new JsonReaderOptions { MaxDepth = maximumDepth });
         while (reader.Read())
         {
             if (reader.TokenType is not (JsonTokenType.String or JsonTokenType.PropertyName) || !reader.ValueIsEscaped)

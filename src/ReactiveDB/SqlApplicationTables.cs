@@ -25,18 +25,20 @@ internal static class SqlApplicationTables
     /// <param name="sql">Normalized statement.</param>
     /// <param name="resolve">Catalog resolver.</param>
     /// <param name="bindings">Activated services.</param>
+    /// <param name="token">Binding cancellation.</param>
     /// <returns>Bound statement, resolver and remaining scalar services.</returns>
     internal static (string Sql, Func<string, ISqlSource> Resolve, SqlStatementBindings? Bindings) Bind(
         string sql,
         Func<string, ISqlSource> resolve,
-        SqlStatementBindings? bindings)
+        SqlStatementBindings? bindings,
+        CancellationToken token = default)
     {
         if (bindings is not { Tables.IsEmpty: false })
         {
             return (sql, resolve, bindings);
         }
 
-        (sql, resolve) = Prepare(sql, resolve, bindings.Tables);
+        (sql, resolve) = Prepare(sql, resolve, bindings.Tables, token);
         return (sql, resolve, bindings.HasScalars || bindings.CallsTable(sql) ? bindings : null);
     }
 
@@ -44,11 +46,13 @@ internal static class SqlApplicationTables
     /// <param name="sql">Statement text.</param>
     /// <param name="resolve">Captured source resolver.</param>
     /// <param name="functions">Registered application functions.</param>
+    /// <param name="token">Binding cancellation.</param>
     /// <returns>Rewritten SQL and a resolver for its private bindings.</returns>
     private static (string Sql, Func<string, ISqlSource> Resolve) Prepare(
         string sql,
         Func<string, ISqlSource> resolve,
-        ImmutableDictionary<string, ApplicationTableFunction> functions)
+        ImmutableDictionary<string, ApplicationTableFunction> functions,
+        CancellationToken token)
     {
         if (!sql.Contains("app_", StringComparison.OrdinalIgnoreCase))
         {
@@ -84,7 +88,7 @@ internal static class SqlApplicationTables
             sources ??= SqlSession.CreateRegistry<ISqlSource>();
             output ??= new();
             var key = NextKey(sql, sources);
-            sources.Add(key, new SqlApplicationTableSource(function, arguments));
+            sources.Add(key, new SqlApplicationTableSource(function.Bind(arguments, token), arguments));
             _ = output.Append(sql, consumed, name.Index - consumed).Append(key);
             consumed = close + 1 + AppendAlias(output, sql[(close + 1)..], name.Value, ref aliases);
         }

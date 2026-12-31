@@ -30,6 +30,28 @@ public sealed class SqlHttpIntegrationTests
     /// <summary>Probe and range request count.</summary>
     private const int Two = 2;
 
+    /// <summary>File-return results do not expose signed remote locations.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task ReturnsRedactedRemoteFile()
+    {
+        using var root = new TransferRoot();
+        using var access = new HttpSqlFileAccess(
+            static (_, _) => true,
+            Limit,
+            static _ => new Uri(Marker),
+            static async (request, token) =>
+            {
+                await request.Content!.CopyToAsync(Stream.Null, token);
+                return new(HttpStatusCode.Created) { Headers = { ETag = new("\"v1\"") } };
+            });
+        root.Database.RemoteFiles = access;
+        var rows = await root.Database.ExecuteReturningAsync($"COPY (SELECT 7 AS id) TO '{Data}' (RETURN_FILES true)", CancellationToken.None);
+        await Assert.That(rows.Count).IsEqualTo(1);
+        await Assert.That(rows[0]["filename"]).IsEqualTo("remote");
+        await Assert.That(rows[0]["count"]).IsEqualTo(1L);
+    }
+
     /// <summary>Reads a protected object without exposing its location as file metadata.</summary>
     /// <returns>Verification completion.</returns>
     [Test]

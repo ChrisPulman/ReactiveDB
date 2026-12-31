@@ -27,4 +27,11 @@ internal sealed record ExtensionCatalogRow(
     ImmutableArray<string> Capabilities,
     string MinimumEngineVersion,
     string MaximumEngineVersion,
-    ExtensionCatalogFailure FailureCode);
+    ExtensionCatalogFailure FailureCode)
+{
+    /// <summary>Gets a value indicating whether the extension provides an experimental feature.</summary>
+    internal bool Experimental { get; init; }
+
+    /// <summary>Gets the newest object version that the extension reads, or zero.</summary>
+    internal int StorageVersion { get; init; }
+}

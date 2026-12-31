@@ -35,6 +35,7 @@ public static partial class ArrowIpc
     private static bool SameRunPayload(object? left, object? right) => left switch
     {
         byte[] value => right is byte[] other && value.AsSpan().SequenceEqual(other),
+        ArrowUnionValue value => right is ArrowUnionValue other && value.TypeId == other.TypeId && SameRun(value.Value, other.Value),
         object?[] value => right is object?[] other && SameRunItems(value, other),
         Dictionary<string, object?> value => right is Dictionary<string, object?> other && SameRunFields(value, other),
         KeyValuePair<object, object?>[] value => right is KeyValuePair<object, object?>[] other && SameRunEntries(value, other),

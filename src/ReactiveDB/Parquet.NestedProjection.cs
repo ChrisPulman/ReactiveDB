@@ -6,13 +6,27 @@ using System.Text.RegularExpressions;
 
 namespace ReactiveDB;
 
-/// <summary>Prunes physical siblings for direct nested field projections.</summary>
+/// <summary>Prunes physical siblings for nested fields and supported SQL expressions.</summary>
 public static partial class Parquet
 {
+    /// <summary>Bound source name in a stream query.</summary>
+    private const string ProjectionInput = "input";
+
     /// <summary>Recognizes a direct field selection without other column dependencies.</summary>
     private static readonly Regex NestedProjectionQuery = new(
         @"\ASELECT\s+([A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*)(?:\s+AS\s+[A-Za-z_][A-Za-z_0-9]*)?\s+FROM\s+input\s*\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    /// <summary>Recognizes a field-only transform with one lambda parameter.</summary>
+    private static readonly Regex NestedListProjection = new(
+        @"\b(?:list_transform|array_transform|list_apply|array_apply)\s*\(\s*([A-Za-z_][A-Za-z_0-9]*)\s*,\s*lambda\s+([A-Za-z_][A-Za-z_0-9]*)\s*:"
+        + @"\s*struct_extract\s*\(\s*([A-Za-z_][A-Za-z_0-9]*)\s*,\s*'([A-Za-z_][A-Za-z_0-9]*)'\s*\)\s*\)",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+
+    /// <summary>Skips string literals and retains complete unquoted identifier paths.</summary>
+    private static readonly Regex ProjectionDependencyTokens = new(
+        @"'(?:''|[^'])*'|[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*",
+        RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
 
     /// <summary>Exposes ordinary struct fields to SQL binding without materializing rows.</summary>
     /// <param name="schema">Complete preorder schema.</param>
@@ -56,14 +70,22 @@ public static partial class Parquet
     /// <returns>A reduced plan, or null when conservative fallback is required.</returns>
     internal static NestedProjection? PlanNestedProjection(List<ParquetSchemaRow> schema, ParquetNestedPlan plan, string sql)
     {
+        foreach (var field in schema)
+        {
+            if (!SimpleProjectionName(field.Name))
+            {
+                return null;
+            }
+        }
+
         var match = NestedProjectionQuery.Match(sql);
         if (!match.Success)
         {
-            return null;
+            return PlanExpressionProjection(schema, plan, sql);
         }
 
         var path = match.Groups[1].Value.Split('.');
-        if (path.Length > 1 && NestedProjectionQualified(schema, path))
+        if (path.Length > 1 && path[0].Equals(ProjectionInput, StringComparison.OrdinalIgnoreCase))
         {
             return null;
         }
@@ -89,33 +111,227 @@ public static partial class Parquet
         return selected < 0 ? null : CreateNestedProjection(schema, plan, projected, selected);
     }
 
+    /// <summary>Collects conservative dependencies from expressions and residual clauses.</summary>
+    /// <param name="schema">Validated schema.</param>
+    /// <param name="plan">Original physical leaves.</param>
+    /// <param name="sql">Bound SQL.</param>
+    /// <returns>A reduced tree, or null for syntax requiring complete binding.</returns>
+    private static NestedProjection? PlanExpressionProjection(List<ParquetSchemaRow> schema, ParquetNestedPlan plan, string sql)
+    {
+        if (!SupportsExpressionProjection(sql) || FindNestedProjectionField(schema, [ProjectionInput], 1) >= 0)
+        {
+            return null;
+        }
+
+        var include = new bool[schema.Count];
+        var rewritten = NestedListProjection.Replace(sql, match => ProjectionLiteral(sql, match.Index) ? match.Value : SelectListProjection(schema, include, match));
+        return CollectExpressionDependencies(schema, include, rewritten) ? MaterializeExpressionProjection(schema, plan, include) : null;
+    }
+
+    /// <summary>Marks one supported transform and hides its complete-list dependency.</summary>
+    /// <param name="schema">Validated schema.</param>
+    /// <param name="include">Retained nodes.</param>
+    /// <param name="match">Matched list transform.</param>
+    /// <returns>A constant placeholder, or the unchanged expression.</returns>
+    private static string SelectListProjection(List<ParquetSchemaRow> schema, bool[] include, Match match)
+    {
+        var collection = FindNestedProjectionField(schema, [match.Groups[1].Value], 1);
+        if (!match.Groups[2].Value.Equals(match.Groups[3].Value, StringComparison.OrdinalIgnoreCase)
+            || collection < 0 || ParquetCollectionShape.Resolve(schema, collection) is not { ElementIndex: { } element }
+            || !NestedProjectionStruct(schema[element]))
+        {
+            return match.Value;
+        }
+
+        var path = new List<string>(schema[element].Path) { match.Groups[4].Value };
+        var selected = FindNestedProjectionField(schema, path.ToArray(), path.Count);
+        if (selected < 0)
+        {
+            return match.Value;
+        }
+
+        IncludeProjectionSubtree(schema, include, selected);
+        return "NULL";
+    }
+
+    /// <summary>Collects all ordinary field paths, retaining unknown syntax conservatively.</summary>
+    /// <param name="schema">Validated schema.</param>
+    /// <param name="include">Retained nodes.</param>
+    /// <param name="sql">SQL with selected transforms removed.</param>
+    /// <returns>Whether every path can be interpreted safely.</returns>
+    private static bool CollectExpressionDependencies(List<ParquetSchemaRow> schema, bool[] include, string sql)
+    {
+        var tokens = ProjectionDependencyTokens.Matches(sql);
+        for (var index = 0; index < tokens.Count; index++)
+        {
+            var token = tokens[index];
+            if (token.Value[0] == '\'')
+            {
+                continue;
+            }
+
+            var path = token.Value.Split('.');
+            if (path[0].Equals(ProjectionInput, StringComparison.OrdinalIgnoreCase) && path.Length > 1)
+            {
+                path = path[1..];
+            }
+
+            var root = FindNestedProjectionField(schema, path, 1);
+            if (root < 0)
+            {
+                if (path.Length > 1)
+                {
+                    return false;
+                }
+
+                continue;
+            }
+
+            var selected = ResolveExpressionPath(schema, path);
+            if (selected < 0)
+            {
+                return false;
+            }
+
+            IncludeProjectionSubtree(schema, include, selected);
+        }
+
+        return true;
+    }
+
+    /// <summary>Restricts lexical dependency collection to unambiguous ASCII queries.</summary>
+    /// <param name="sql">Bound SQL.</param>
+    /// <returns>Whether dependency collection can safely proceed.</returns>
+    private static bool SupportsExpressionProjection(string sql)
+    {
+        foreach (var character in sql)
+        {
+            if (character > '\u007F' || character is '"' or '*')
+            {
+                return false;
+            }
+        }
+
+        var tokens = ProjectionDependencyTokens.Matches(sql);
+        for (var index = 0; index < tokens.Count; index++)
+        {
+            var token = tokens[index].Value;
+            if (token.Equals("JOIN", StringComparison.OrdinalIgnoreCase)
+                || token.Equals("UNION", StringComparison.OrdinalIgnoreCase)
+                || token.Equals("WITH", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Identifies a match embedded in a quoted SQL literal.</summary>
+    /// <param name="sql">Bound SQL.</param>
+    /// <param name="offset">Candidate transform offset.</param>
+    /// <returns>Whether the candidate lies inside a literal token.</returns>
+    private static bool ProjectionLiteral(string sql, int offset)
+    {
+        var literal = false;
+        for (var index = 0; index < offset; index++)
+        {
+            if (sql[index] == '\'')
+            {
+                literal = !literal;
+            }
+        }
+
+        return literal;
+    }
+
+    /// <summary>Rejects traversal through semantic collection wrappers.</summary>
+    /// <param name="schema">Validated schema.</param>
+    /// <param name="path">SQL field path.</param>
+    /// <returns>Selected field or minus one.</returns>
+    private static int ResolveExpressionPath(List<ParquetSchemaRow> schema, string[] path)
+    {
+        for (var depth = 1; depth < path.Length; depth++)
+        {
+            var ancestor = FindNestedProjectionField(schema, path, depth);
+            if (ancestor < 0 || !NestedProjectionStruct(schema[ancestor]))
+            {
+                return -1;
+            }
+        }
+
+        return FindNestedProjectionField(schema, path, path.Length);
+    }
+
+    /// <summary>Retains ancestors and original annotations in a reduced reconstruction tree.</summary>
+    /// <param name="schema">Original schema.</param>
+    /// <param name="plan">Original leaves.</param>
+    /// <param name="include">Retained nodes.</param>
+    /// <returns>Reduced tree or null for an empty dependency set.</returns>
+    private static NestedProjection? MaterializeExpressionProjection(List<ParquetSchemaRow> schema, ParquetNestedPlan plan, bool[] include)
+    {
+        var counts = new int[schema.Count];
+        for (var index = schema.Count - 1; index > 0; index--)
+        {
+            if (!include[index])
+            {
+                continue;
+            }
+
+            var parent = index - 1;
+            while (schema[parent].Depth >= schema[index].Depth)
+            {
+                parent--;
+            }
+
+            include[parent] = true;
+            counts[parent]++;
+        }
+
+        if (!include[0])
+        {
+            return null;
+        }
+
+        var projected = new List<ParquetSchemaRow>();
+        for (var index = 0; index < schema.Count; index++)
+        {
+            if (include[index])
+            {
+                projected.Add(schema[index] with { ChildCount = counts[index] });
+            }
+        }
+
+        var leaves = new List<ParquetNestedLeaf>();
+        foreach (var leaf in plan.Leaves)
+        {
+            if (include[leaf.SchemaIndex])
+            {
+                leaves.Add(leaf);
+            }
+        }
+
+        return new(projected, leaves);
+    }
+
+    /// <summary>Marks the whole value selected by one dependency.</summary>
+    /// <param name="schema">Preorder schema.</param>
+    /// <param name="include">Retained nodes.</param>
+    /// <param name="selected">Selected subtree root.</param>
+    private static void IncludeProjectionSubtree(List<ParquetSchemaRow> schema, bool[] include, int selected)
+    {
+        include[selected] = true;
+        for (var index = selected + 1; index < schema.Count && schema[index].Depth > schema[selected].Depth; index++)
+        {
+            include[index] = true;
+        }
+    }
+
     /// <summary>Requires an ordinary nonrepeated struct before traversing fields.</summary>
     /// <param name="field">Schema row.</param>
     /// <returns>Whether individual fields have ordinary struct semantics.</returns>
     private static bool NestedProjectionStruct(ParquetSchemaRow field) =>
         !field.PhysicalType.HasValue && field.Repetition != ReadValue2 && !field.LogicalType.HasValue && !field.ConvertedType.HasValue;
-
-    /// <summary>Detects source qualification and literal dotted root names.</summary>
-    /// <param name="schema">Complete schema.</param>
-    /// <param name="path">Requested path.</param>
-    /// <returns>Whether SQL can prefer a root binding over nested field traversal.</returns>
-    private static bool NestedProjectionQualified(List<ParquetSchemaRow> schema, string[] path)
-    {
-        if (path[0].Equals("input", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        foreach (var field in schema)
-        {
-            if (field.Depth == 1 && field.Name.Contains('.', StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
 
     /// <summary>Resolves one unambiguous path prefix.</summary>
     /// <param name="schema">Validated schema.</param>

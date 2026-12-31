@@ -11,7 +11,7 @@ namespace ReactiveDB;
 internal static class DatabaseExtensionFactory
 {
     /// <summary>Current statically compiled engine and extension contract.</summary>
-    private const string Contract = "1.0.0";
+    private const string Contract = ApplicationExtension.Contract;
 
     /// <summary>Immutable registration metadata shared without sharing activation state.</summary>
     private static readonly StaticExtensionRegistry<object, SqlStatementBindings> Registry = new(
@@ -73,13 +73,41 @@ internal static class DatabaseExtensionFactory
             ([], [], ["icu"]),
             static _ => new(false, ImmutableDictionary.Create<string, BoundScalarFunction>(StringComparer.OrdinalIgnoreCase)))]);
 
+    /// <summary>Adds application descriptors to the built-in catalog.</summary>
+    /// <param name="descriptors">Application registrations.</param>
+    /// <returns>A validated registry.</returns>
+    internal static StaticExtensionRegistry<object, SqlStatementBindings> CreateRegistry(IEnumerable<StaticExtensionDescriptor<object, SqlStatementBindings>> descriptors) =>
+        new([.. Registry.CreatePlan(Contract), .. descriptors]);
+
     /// <summary>Creates one lifecycle without activating its services.</summary>
     /// <returns>A fresh database extension scope.</returns>
-    internal static DatabaseExtensions Create() => new(new(
-        Registry,
-        Contract,
-        static (entry, _) => ValueTask.FromResult(entry.Factory(entry)),
-        static _ => ValueTask.CompletedTask));
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static DatabaseExtensions Create() => Create(Registry, null, null, null);
+
+    /// <summary>Combines a manifest with the reserved built-in catalog.</summary>
+    /// <param name="manifest">Application registrations and host policy.</param>
+    /// <param name="catalog">Reads the latest committed catalog of the database.</param>
+    /// <returns>An independent lifecycle under the host policy.</returns>
+    internal static DatabaseExtensions Create(ApplicationExtensionManifest manifest, Func<DatabaseSnapshot> catalog)
+    {
+        var restricted = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (manifest.Policy is { AllowExperimental: false })
+        {
+            foreach (var descriptor in manifest.Descriptors)
+            {
+                if (descriptor.Application is { ExperimentalCapability: { } capability })
+                {
+                    restricted.AddRange(descriptor.Exports.Select(export => KeyValuePair.Create(export, capability)));
+                }
+            }
+        }
+
+        return Create(
+            CreateRegistry(manifest.Descriptors),
+            manifest.Policy,
+            catalog,
+            restricted.Count == 0 ? null : SqlStatementBindings.ForRestricted(restricted.ToImmutable()));
+    }
 
     /// <summary>Combines application bundles with the reserved built-in catalog.</summary>
     /// <param name="extensions">Application-selected bundles.</param>
@@ -123,6 +151,19 @@ internal static class DatabaseExtensionFactory
             descriptors.Add(aggregate.Descriptor);
         }
 
-        return new(new(new(descriptors), Contract, static (entry, _) => ValueTask.FromResult(entry.Factory(entry)), static _ => ValueTask.CompletedTask));
+        return Create(new(descriptors), null, null, null);
     }
+
+    /// <summary>Creates a lifecycle whose activations run under a host policy.</summary>
+    /// <param name="registry">Validated registrations.</param>
+    /// <param name="policy">Host policy, or null for a host that sets none.</param>
+    /// <param name="catalog">Reads the latest committed catalog.</param>
+    /// <param name="baseline">Bindings that apply before any activation.</param>
+    /// <returns>An independent lifecycle.</returns>
+    private static DatabaseExtensions Create(
+        StaticExtensionRegistry<object, SqlStatementBindings> registry,
+        ExtensionHostPolicy? policy,
+        Func<DatabaseSnapshot>? catalog,
+        SqlStatementBindings? baseline) =>
+        new(new(registry, Contract, new ExtensionActivation(policy ?? ExtensionHostPolicy.CreateDefault(), catalog).ActivateAsync, ExtensionActivation.ReleaseAsync), baseline);
 }

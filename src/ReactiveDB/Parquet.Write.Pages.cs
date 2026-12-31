@@ -69,13 +69,14 @@ public static partial class Parquet
         return count;
     }
 
-    /// <summary>Selects the entries of the next page. A page ends at a row boundary unless one row is too long for that.</summary>
+    /// <summary>Selects the next page, preserving every row boundary for version 2.</summary>
     /// <param name="leaf">Buffered leaf.</param>
     /// <param name="previous">Previous page, or the default value for the first page.</param>
     /// <param name="dictionary">Whether the page stores dictionary indices.</param>
     /// <param name="limits">Page bounds.</param>
-    /// <returns>At least one entry. Only a page with one entry can exceed the split size.</returns>
-    private static WritePage WriteNextPage(WriteLeaf leaf, WritePage previous, bool dictionary, ParquetWriteLimits limits)
+    /// <param name="rowBoundary">Whether every page must begin at a row boundary.</param>
+    /// <returns>At least one entry. A version 2 row or a single value can exceed the split target.</returns>
+    private static WritePage WriteNextPage(WriteLeaf leaf, WritePage previous, bool dictionary, ParquetWriteLimits limits, bool rowBoundary)
     {
         var total = leaf.Definitions.Count;
         var estimate = dictionary ? (long)total * (WriteEntryBytes + sizeof(uint)) : leaf.Size;
@@ -93,7 +94,7 @@ public static partial class Parquet
             var present = leaf.IsPresent(end);
             var cost = present ? WriteValueCost(leaf, value, dictionary) : 0;
             size += cost + WriteEntryBytes;
-            if (end > previous.End && size > (leaf.Repetitions[end] == 0 ? limits.PageTarget : limits.PageSplit))
+            if (end > previous.End && WritePageBoundary(leaf.Repetitions[end], size, rowBoundary, limits))
             {
                 break;
             }
@@ -105,6 +106,16 @@ public static partial class Parquet
 
         return new(previous.End, end, previous.ValueEnd, value, bytes);
     }
+
+    /// <summary>Determines whether the next entry begins another page.</summary>
+    /// <param name="repetition">Repetition level of the next entry.</param>
+    /// <param name="size">Estimated bytes including the next entry.</param>
+    /// <param name="rowBoundary">Whether repeated rows must remain complete.</param>
+    /// <param name="limits">Soft page targets.</param>
+    /// <returns>Whether to finish the current page before the entry.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static bool WritePageBoundary(uint repetition, long size, bool rowBoundary, ParquetWriteLimits limits) =>
+        repetition == 0 ? size > limits.PageTarget : !rowBoundary && size > limits.PageSplit;
 
     /// <summary>Estimates the page bytes of one nonnull value.</summary>
     /// <param name="leaf">Buffered leaf.</param>
@@ -118,9 +129,10 @@ public static partial class Parquet
     /// <param name="page">Selected entries.</param>
     /// <param name="dictionary">Dictionary of the column chunk, or null for plain values.</param>
     /// <param name="limit">Largest page.</param>
+    /// <param name="rowBoundary">Whether a row must fit entirely in the page.</param>
     /// <returns>Uncompressed page body.</returns>
     /// <exception cref="ArgumentException">One value needs a larger page than the reader accepts.</exception>
-    private static byte[] WriteBody(WriteLeaf leaf, WritePage page, WriteDictionaryPage? dictionary, int limit)
+    private static byte[] WriteBody(WriteLeaf leaf, WritePage page, WriteDictionaryPage? dictionary, int limit, bool rowBoundary)
     {
         var repetitions = WriteLevels(leaf.Repetitions, leaf.MaxRepetition, page);
         var definitions = WriteLevels(leaf.Definitions, leaf.MaxDefinition, page);
@@ -129,7 +141,7 @@ public static partial class Parquet
         var size = repetitions.Length + definitions.Length + (dictionary is null ? plain : indices.Length + 1);
         if (size > limit)
         {
-            throw WritePageTooLarge(leaf, size, limit);
+            throw WritePageTooLarge(leaf, size, limit, rowBoundary);
         }
 
         var body = new byte[size];
@@ -254,9 +266,13 @@ public static partial class Parquet
     /// <param name="leaf">Column.</param>
     /// <param name="size">Required bytes.</param>
     /// <param name="limit">Largest page.</param>
+    /// <param name="rowBoundary">Whether the error concerns an entire version 2 row.</param>
     /// <returns>The exception.</returns>
-    private static ArgumentException WritePageTooLarge(WriteLeaf leaf, long size, int limit) =>
-        new($"Column '{leaf.Name}' has a value that needs a Parquet page of {size} bytes. The limit is {limit} bytes for a stored or decompressed page.", "row");
+    private static ArgumentException WritePageTooLarge(WriteLeaf leaf, long size, int limit, bool rowBoundary) =>
+        new(
+            $"Column '{leaf.Name}' has a {(rowBoundary ? "version 2 row" : "value")} that needs a Parquet page of {size} bytes. "
+            + $"The limit is {limit} bytes for a stored or decompressed page.",
+            "row");
 
     /// <summary>Creates the error for a row that no column chunk can hold.</summary>
     /// <param name="leaf">Column.</param>

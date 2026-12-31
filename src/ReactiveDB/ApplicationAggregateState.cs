@@ -69,9 +69,9 @@ internal sealed class ApplicationAggregateState(ApplicationAggregateFunction fun
         {
             function.Accumulate(_current, arguments, token);
         }
-        catch (Exception)
+        catch (Exception error)
         {
-            throw Failure("accumulate");
+            throw Failure(error, "accumulate");
         }
 
         token.ThrowIfCancellationRequested();
@@ -91,9 +91,9 @@ internal sealed class ApplicationAggregateState(ApplicationAggregateFunction fun
         {
             result = function.Finish(_prefix!, token);
         }
-        catch (Exception)
+        catch (Exception error)
         {
-            throw Failure("finish");
+            throw Failure(error, "finish");
         }
 
         token.ThrowIfCancellationRequested();
@@ -114,9 +114,9 @@ internal sealed class ApplicationAggregateState(ApplicationAggregateFunction fun
         {
             return function.Factory() ?? throw new InvalidOperationException();
         }
-        catch (Exception)
+        catch (Exception error)
         {
-            throw Failure("factory");
+            throw Failure(error, "factory");
         }
     }
 
@@ -134,9 +134,9 @@ internal sealed class ApplicationAggregateState(ApplicationAggregateFunction fun
             {
                 function.Merge(_prefix, _current!, token);
             }
-            catch (Exception)
+            catch (Exception error)
             {
-                throw Failure("merge");
+                throw Failure(error, "merge");
             }
 
             Release(ref _current);
@@ -156,18 +156,22 @@ internal sealed class ApplicationAggregateState(ApplicationAggregateFunction fun
         {
             state?.Dispose();
         }
-        catch (Exception)
+        catch (Exception error)
         {
-            throw Failure("dispose");
+            throw Failure(error, "dispose");
         }
     }
 
     /// <summary>Removes application payloads while preserving cancellation.</summary>
+    /// <param name="error">Callback failure.</param>
     /// <param name="phase">Failed operation.</param>
     /// <returns>Sanitized error.</returns>
-    private InvalidOperationException Failure(string phase)
+    /// <exception cref="ExtensionException">A described extension owns the aggregate.</exception>
+    private InvalidOperationException Failure(Exception error, string phase)
     {
         token.ThrowIfCancellationRequested();
-        return new($"Application aggregate {function.Name} failed during {phase}.");
+        return function.Owner is { } owner
+            ? throw ExtensionException.Sanitize(error, owner, ExtensionPhase.Execution)
+            : new InvalidOperationException($"Application aggregate {function.Name} failed during {phase}.");
     }
 }

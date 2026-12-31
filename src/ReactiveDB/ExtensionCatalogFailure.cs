@@ -13,4 +13,6 @@ internal enum ExtensionCatalogFailure
     PolicyDenied = 1,
     /// <summary>Activation failed without exposing exception details.</summary>
     ActivationFailed = 2,
+    /// <summary>The memory or concurrency limit of the host was exhausted.</summary>
+    ResourceLimit = 3,
 }

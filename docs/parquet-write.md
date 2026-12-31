@@ -30,6 +30,12 @@ Wire metadata follows the Apache Parquet format thrift schema: https://github.co
 
 Select page compression through a compression overload or `ParquetWriteOptions`. Available codecs are Uncompressed, Snappy, Gzip, Brotli, Zstandard and Lz4Raw. Page and column metadata record distinct compressed and uncompressed sizes.
 
+`ParquetWriteOptions.PageSize` selects the estimated byte target from 1 through 33,554,432; its default is 8,388,608. This is a target rather than a hard limit: pages normally end at row boundaries and oversized rows or values retain the limits above. `PageVersion` accepts 1 (the stable default) or 2. Version 2 pages always begin at a row boundary and never split a repeated row. A complete row can exceed the soft target; a row exceeding the hard page limit fails explicitly with `ArgumentException`. Version 2 pages store repetition and definition sections uncompressed and apply the selected codec only to values. Checksums cover the complete stored body for either version.
+
+`CompressionLevel` is an optional integer: Gzip accepts 0–9, Brotli 0–11 and Zstandard 1–22. Null preserves the existing codec default. Uncompressed, Snappy and Lz4Raw reject an explicit level. Invalid page targets, versions or codec and level combinations fail before row enumeration or the first output byte.
+
+`COPY ... TO ... (FORMAT parquet, COMPRESSION gzip, COMPRESSION_LEVEL 9, PAGE_SIZE 1048576, PAGE_VERSION 2)` exposes the same controls. The three added options require Parquet and are validated before destination publication.
+
 ## Typed and nested schemas
 
 Parquet.WriteFieldsAsync takes an ordered list of ParquetField descriptions instead of a type dictionary. It supports every option of WriteAsync, and the same rows, compression, checksum and dictionary options. Fields are OPTIONAL unless AsRequired is called; a null in a required field or map key raises ArgumentException.

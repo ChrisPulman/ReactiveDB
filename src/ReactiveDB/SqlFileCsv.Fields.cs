@@ -22,6 +22,10 @@ internal static partial class SqlFileCsv
             var type = types[index]!;
             var layout = Layout(type, options);
             var column = declared?[index] ?? options.Types?.GetValueOrDefault(names[index]);
+            if (type == DateType && layout is null)
+            {
+                column ??= new($"value {type}", [], []);
+            }
 
             // Only a layout can infer a type that the default conversions do not know.
             fields[index] = new(type, layout is null ? column : column ?? new($"value {type}", [], []), layout, forced[index]);

@@ -44,6 +44,30 @@ public static partial class Parquet
         return true;
     }
 
+    /// <summary>Applies an explicit future annotation policy before binding or reading data pages.</summary>
+    /// <param name="field">Enumeration-owned schema field.</param>
+    /// <param name="logical">Logical annotation identifier.</param>
+    /// <param name="path">Path to the field.</param>
+    /// <param name="raw">Explicit raw or strict mode, or null for compatibility.</param>
+    /// <returns>Whether the SQL declaration should use the raw physical type.</returns>
+    /// <exception cref="FormatException">The future annotation cannot be used in the selected mode.</exception>
+    private static bool ApplyFutureLogicalPolicy(Dictionary<int, object> field, int? logical, string[] path, bool? raw)
+    {
+        if (!raw.HasValue || logical is not > ReadLastKnownLogical)
+        {
+            return false;
+        }
+
+        if (!raw.Value || !field.ContainsKey(1))
+        {
+            throw new FormatException($"Unsupported Parquet logical type {logical} at '{string.Join('.', path)}'.");
+        }
+
+        // Keep the logical identifier so statistics cannot assume unannotated ordering.
+        _ = field.Remove(ReadValue6);
+        return true;
+    }
+
     /// <summary>Routes future annotations and existing scalar logical conversions.</summary>
     /// <param name="field">The schema field.</param>
     /// <param name="physical">The physical type.</param>

@@ -53,6 +53,12 @@ public static partial class Parquet
         return async group =>
         {
             var excluded = filter is not null && await ExcludeGroupAsync(source, footerStart, group, filter, columns, token).ConfigureAwait(false);
+            if (!excluded && filter is not null && options?.EnablePageIndexPruning != false)
+            {
+                await PlanPageExclusionsAsync(source, footerStart, group, schema, filter, token).ConfigureAwait(false);
+                ObserveSkippedPages(options, index, group);
+            }
+
             observer?.Invoke(index, excluded);
             index++;
             token.ThrowIfCancellationRequested();

@@ -70,12 +70,29 @@ public sealed partial class DatabaseTransaction
     private static string CopyQuery(GroupCollection groups, string[]? columns) =>
         groups["query"].Success ? groups["query"].Value : $"SELECT {(columns is null ? "*" : string.Join(", ", columns))} FROM {groups[TableGroup].Value}";
 
+    /// <summary>Adds published file names and row counts to a returning statement.</summary>
+    /// <param name="output">Optional result buffer.</param>
+    /// <param name="published">Files successfully published by this statement.</param>
+    private static void AddPublished(List<IReadOnlyDictionary<string, object?>>? output, List<(string Path, long Count)>? published)
+    {
+        if (output is null || published is null)
+        {
+            return;
+        }
+
+        foreach (var (path, count) in published)
+        {
+            output.Add(new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase) { ["filename"] = path, ["count"] = count });
+        }
+    }
+
     /// <summary>Dispatches a transfer statement after checking the host grant.</summary>
     /// <param name="sql">Normalized statement.</param>
+    /// <param name="output">Optional returned file rows.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Rows transferred.</returns>
     /// <exception cref="NotSupportedException">The host has not granted a file root, or the path is remote or uses an unsupported wildcard.</exception>
-    private async ValueTask<long> TransferAsync(string sql, CancellationToken token)
+    private async ValueTask<long> TransferAsync(string sql, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken token)
     {
         using var typeScope = SqlNamedType.Enter(_definitions);
         if (Files is null && RemoteFiles is null)
@@ -91,12 +108,12 @@ public sealed partial class DatabaseTransaction
             var locations = SqlTransfer.PathsOf(groups);
             if (Array.Exists(locations, SqlFileAccess.IsRemote))
             {
-                return await TransferRemoteAsync(groups, columns, locations, remote, token).ConfigureAwait(false);
+                return await TransferRemoteAsync(groups, columns, locations, remote, output, token).ConfigureAwait(false);
             }
         }
 
         var files = Files ?? throw SqlInterchangeRejection.Statement(sql);
-        return await TransferLocalAsync(groups, columns, files, token).ConfigureAwait(false);
+        return await TransferLocalAsync(groups, columns, files, output, token).ConfigureAwait(false);
     }
 
     /// <summary>Checks capabilities for COPY, the only transfer available to restricted sessions.</summary>
@@ -149,9 +166,10 @@ public sealed partial class DatabaseTransaction
     /// <param name="groups">Parsed SQL fields.</param>
     /// <param name="columns">Optional projection or target columns.</param>
     /// <param name="files">Local file grant.</param>
+    /// <param name="output">Optional returned file rows.</param>
     /// <param name="token">Transfer cancellation.</param>
     /// <returns>Rows transferred.</returns>
-    private async ValueTask<long> TransferLocalAsync(GroupCollection groups, string[]? columns, SqlFileAccess files, CancellationToken token)
+    private async ValueTask<long> TransferLocalAsync(GroupCollection groups, string[]? columns, SqlFileAccess files, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken token)
     {
         if (groups[DirectionGroup].ValueSpan.Equals("FROM", StringComparison.OrdinalIgnoreCase))
         {
@@ -181,9 +199,20 @@ public sealed partial class DatabaseTransaction
         var options = SqlTransferOptions.Parse(SqlQuotedNames.Restore(groups[OptionsGroup].Value), text, SqlTransferOptions.CopyTo);
         options.BindEncryption(Basis.Session, false);
         var source = Written(BindSql(CopyQuery(groups, columns), token), token);
-        return options.Append || options.PartitionBy.Length != 0
-            ? await SqlTransferFiles.WriteDirectoryAsync(source, files, path, options, token).ConfigureAwait(false)
-            : await SqlTransferFiles.WriteAsync(source, path, options, token).ConfigureAwait(false);
+        List<(string Path, long Count)>? published = options.ReturnFiles && output is not null ? [] : null;
+        long count;
+        if (options.Append || options.PartitionBy.Length != 0)
+        {
+            count = await SqlTransferFiles.WriteDirectoryAsync(source, files, path, options, token, returned: published).ConfigureAwait(false);
+        }
+        else
+        {
+            count = await SqlTransferFiles.WriteAsync(source, path, options, token).ConfigureAwait(false);
+            published?.Add((path, count));
+        }
+
+        AddPublished(output, published);
+        return count;
     }
 
     /// <summary>Runs a transfer involving one explicitly granted remote object.</summary>
@@ -191,6 +220,7 @@ public sealed partial class DatabaseTransaction
     /// <param name="columns">Optional projection or target columns.</param>
     /// <param name="locations">SQL locations.</param>
     /// <param name="remote">Host registration.</param>
+    /// <param name="output">Optional returned file rows.</param>
     /// <param name="token">Transfer cancellation.</param>
     /// <returns>Rows transferred.</returns>
     /// <exception cref="NotSupportedException">The requested operation has no remote publication contract.</exception>
@@ -200,6 +230,7 @@ public sealed partial class DatabaseTransaction
         string[]? columns,
         string[] locations,
         ISqlRemoteFileAccess remote,
+        List<IReadOnlyDictionary<string, object?>>? output,
         CancellationToken token)
     {
         if (locations.Length != 1)
@@ -226,7 +257,13 @@ public sealed partial class DatabaseTransaction
 
         var files = Files ?? throw new UnauthorizedAccessException("Remote COPY TO requires a local file transfer root for staging.");
         var source = Written(BindSql(CopyQuery(groups, columns), token), token);
-        return await SqlTransferFiles.WriteRemoteAsync(source, files, remote, location, options, Basis.RandomState.ProtectTemporary, token).ConfigureAwait(false);
+        var count = await SqlTransferFiles.WriteRemoteAsync(source, files, remote, location, options, Basis.RandomState.ProtectTemporary, token).ConfigureAwait(false);
+        if (options.ReturnFiles && output is not null)
+        {
+            AddPublished(output, [("remote", count)]);
+        }
+
+        return count;
     }
 
     /// <summary>Loads all sources through the INSERT path so defaults, constraints and statement atomicity apply.</summary>
@@ -245,11 +282,43 @@ public sealed partial class DatabaseTransaction
         var targets = columns ?? TransferColumns(table);
         var command = SqlCommand.Parse($"INSERT INTO {name} ({string.Join(", ", targets)}) SELECT * FROM copy_input", false);
         var written = SqlQuotedNames.Decode(targets);
+        options.Rejects = options.StoreRejects ? Basis.Session.Rejects.BeginQuery() : null;
         var rows = remote is null
             ? SqlTransferFiles.ReadAsync(Files!, paths, written, table.Layout.Columns, options, token)
             : SqlTransferFiles.ReadRemoteAsync(remote, paths[0], written, table.Layout.Columns, options, token);
         var input = new SqlWriteInput(new(targets, ReferenceEquals(written, targets) ? rows : SqlSet.Remap(rows, targets, written, token)), options, paths.Length > 1);
-        return await Writable(name).ExecuteAsync(command, new(this, null, input), null, token).ConfigureAwait(false);
+        return await InsertCopyAsync(name, command, input, options, token).ConfigureAwait(false);
+    }
+
+    /// <summary>Preserves insert failures and annotates the current source record.</summary>
+    /// <param name="name">Destination table.</param>
+    /// <param name="command">Bound insert.</param>
+    /// <param name="input">Streaming source.</param>
+    /// <param name="options">Statement context.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Number inserted.</returns>
+    private async ValueTask<long> InsertCopyAsync(string name, Match command, SqlWriteInput input, SqlTransferOptions options, CancellationToken token)
+    {
+        try
+        {
+            return await Writable(name).ExecuteAsync(command, new(this, null, input), null, token).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException error) when (error.Data.Contains(nameof(SqlDiagnostic.Constraint)))
+        {
+            // A uniqueness check can run after the input cursor is exhausted.
+            var diagnostic = options.CurrentInput is { } current
+                ? new FileDiagnostic("COPY_CONSTRAINT", current.File, current.Record, current.Line, string.Empty)
+                : new FileDiagnostic("COPY_CONSTRAINT", string.Empty, 0, null, string.Empty);
+            diagnostic.Attach(error);
+            throw;
+        }
+        catch (Exception error) when (options.CurrentInput is { } position && SqlFileCsv.RecoverableConversion(error))
+        {
+            var json = options.Format == SqlTransferFormat.Json;
+            var code = json ? "JSON_CONVERSION" : "CSV_CONVERSION";
+            new FileDiagnostic(code, position.File, position.Record, position.Line, json ? "$" : string.Empty).Attach(error);
+            throw;
+        }
     }
 
     /// <summary>Writes a schema script, one data file per table and a completion manifest, then publishes the directory.</summary>

@@ -31,6 +31,9 @@ public sealed partial class FileQueryOptions
     /// </remarks>
     public Action<string, CsvReject>? CsvRejected { get; init; }
 
+    /// <summary>Gets or initializes the observer of masked diagnostics for skipped records within the reporting limit.</summary>
+    public Action<FileDiagnostic>? Rejected { get; init; }
+
     /// <summary>Gets or initializes pruning controls for local Parquet files.</summary>
     /// <remarks>The row-group index restarts at zero for each file. Schema discovery never invokes the observer.</remarks>
     public ParquetScanOptions? ParquetScan { get; init; }

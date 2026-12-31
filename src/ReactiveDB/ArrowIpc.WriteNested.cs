@@ -30,6 +30,12 @@ public static partial class ArrowIpc
         node++;
         nodes[ordinal * PairWords] = values.Length;
         var layout = field.Nested!;
+        if (layout.Kind == UnionType)
+        {
+            WriteUnion(values, layout, body, buffers, nodes, ref node, dictionaries);
+            return;
+        }
+
         if (layout.Kind == RunEndType)
         {
             WriteRuns(values, layout, body, buffers, nodes, ref node, dictionaries);
@@ -129,7 +135,7 @@ public static partial class ArrowIpc
                 var column = new object?[values.Length];
                 for (var row = 0; row < values.Length; row++)
                 {
-                    if (values[row] is Dictionary<string, object?> record)
+                    if (values[row] is IReadOnlyDictionary<string, object?> record)
                     {
                         _ = record.TryGetValue(child.Name, out column[row]);
                     }

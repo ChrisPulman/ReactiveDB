@@ -69,7 +69,7 @@ or `delimiter` chooses a single-character separator. `quote` selects a
 single-character quote. [`escape`](CsvEscape.md) defaults to the quote. Set it
 to a distinct character to prefix embedded quotes and escapes in quoted fields.
 The `nullstr` option selects the null marker. A quoted marker
-remains text. `skip` skips that many logical records before the header, once
+remains text unless `allow_quoted_nulls=true`. `skip` skips that many logical records before the header, once
 per file, including records containing quoted newlines. These options apply
 only to CSV.
 To declare names and types explicitly, use a map of quoted SQL strings:
@@ -300,6 +300,12 @@ WHERE year = 2026 AND amount > 100;
 
 ## Partition skipping
 
+CSV and JSON sources can also skip files using the exposed filename, including
+an alias such as `filename='origin'`. The same rules apply to the built-in
+`filename` of `read_text` and `read_blob`. Paths use root-relative spelling
+and forward slashes. A filter such as `WHERE origin='log/b.csv'` can be
+combined with Hive predicates.
+
 A file is not opened when its partition values prove that no row can pass the
 `WHERE` clause. In the example above, a file below `year=2025` stays closed.
 This applies to all table readers and needs no option.
@@ -308,7 +314,7 @@ The proof uses the comparison rules of the query, with `AND`, `OR`, `NOT` and
 nulls. These conditions can decide a file when they only read partition columns
 and constants: comparisons, `IN`, `BETWEEN`, `IS NULL`, `IS DISTINCT FROM`,
 `LIKE`, `ILIKE`, `GLOB`, arithmetic and `CAST` to a scalar type. All other
-conditions, such as function calls, subqueries, `CASE` and filename tests, count
+conditions, such as function calls, subqueries and `CASE`, count
 as unknown. A file with an unknown result is always read.
 
 | Statement | Files are skipped |
@@ -459,10 +465,51 @@ a different bound.
 `read_json_objects` and `read_ndjson_objects` stream complete JSON values in
 a single declared `JSON` column named `json`, retaining their raw JSON text
 without schema sampling.
-The latter reads newline-delimited values. Each value or line is limited to
-1 MiB. These sources support the existing filename and Hive partition options.
+The latter reads newline-delimited values. The default limit per value or line is
+1 MiB. Use `maximum_object_size` to set the byte limit. These sources support the existing filename and Hive partition options.
 
 Use a host-controlled root and parent directories. Keep the directory tree stable during queries. Path checks reject links at or below the root but cannot prevent concurrent filesystem changes between validation and opening a file. Use `all_varchar=true` to preserve CSV spellings such as leading zeros across files. JSON keys are case-insensitive and the last duplicate key in a record wins.
+
+## Text discovery and limits
+
+`await stream.SniffCsvAsync("'data.csv', header=true", token)` samples a
+caller-owned UTF-8 stream from its current position. The stream stays open
+and advances. The result includes delimiter, quote, escape, header, ordered
+columns and a `ReaderInvocation` suitable for a subsequent rooted query.
+Empty input with no declared columns yields an empty schema. Detection uses
+the same tie order as the rooted CSV reader.
+
+`auto_type_candidates=['BIGINT','DATE']` restricts CSV inference. Selection
+order is BOOLEAN, BIGINT, DOUBLE, DATE, TIME, TIMESTAMP and VARCHAR, regardless
+of list order. VARCHAR remains the fallback for unmatched or all-null values.
+Use explicit decimal declarations for exact fractional values.
+
+`FileQueryOptions.MaxRecordCharacters` counts decoded UTF-16 units in each
+CSV record including syntax and the first terminator character.
+`MaxBufferedCharacters` limits decoded CSV field text or JSON source text
+in the replay sample per reader. Both accept zero. These limits exclude
+collection overhead, fixed parser buffers and the separately bounded dialect
+sample. They default to the maximum values of int and long respectively.
+
+JSON readers accept `maximum_depth` from 1 to 256 (default 64) during parsing,
+sampling and raw validation, and `maximum_object_size` in UTF-8 bytes per
+value (default 1 MiB). For object-valued columns, `map_inference_threshold`
+selects MAP(VARCHAR, JSON) above the specified distinct field count.
+`-1` disables this criterion. A `field_appearance_threshold` from 0 to 1
+selects a map when average field presence across sampled objects falls below
+that fraction. Both criteria are disabled by default. Child values stay JSON.
+
+For a reported input error, inspect `exception.Data[nameof(FileDiagnostic)]`.
+The diagnostic gives a stable code, portable file identity, logical record,
+field or JSON path and available line and byte positions. Its excerpt is always
+`[redacted]`. `FileQueryOptions.Rejected` receives the same shape for skipped
+CSV rows within the reporting limit. Existing CSV callbacks remain available.
+Use `database.Current.GetFileDiagnostics()` to read the session's retained
+CSV and COPY rejects in the same order as `reactivedb_rejects()`. The SQL
+tables retain the schema and dialect context separately. An insertion
+constraint failure has code `COPY_CONSTRAINT`. A check performed after the
+cursor closes has no current record, so the file and location are empty,
+the record number is zero and the physical line is null.
 
 ## Whole-file measurements
 

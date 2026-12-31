@@ -14,4 +14,8 @@ public sealed class DatabaseFileOptions
     /// database is rejected. An existing file never changes between the two forms on open.
     /// </remarks>
     public IDatabaseKeyProvider? KeyProvider { get; init; }
+
+    /// <summary>Gets the extensions and the host policy, or null for the built-in extensions only.</summary>
+    /// <remarks>A file opens without the extensions that own its objects. Only access to those objects fails. SQL LOAD activates an extension.</remarks>
+    public ApplicationExtensionManifest? Extensions { get; init; }
 }

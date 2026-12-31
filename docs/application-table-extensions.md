@@ -56,6 +56,68 @@ Declared arguments and columns support exact `int`, `long`, `double`,
 errors raise `ArgumentException`, and invalid SQL arity, literal or argument
 type raises `FormatException`.
 
+## Schemas that depend on arguments
+
+Pass an `ApplicationTableBinder` instead of columns and a reader when the
+arguments determine the columns. The binder validates the arguments and
+returns the schema, an estimate and the reader of that call:
+
+```csharp
+using System.Runtime.CompilerServices;
+using ReactiveDB;
+
+var wide = new ApplicationTableFunction("app_wide", [typeof(int)], (arguments, token) =>
+{
+    var count = arguments[0] as int? ?? 0;
+    if (count < 1)
+    {
+        throw new FormatException("app_wide needs a positive column count.");
+    }
+
+    var columns = Enumerable.Range(0, count).Select(i => new ApplicationTableColumn($"c{i}", typeof(int)));
+    return new ApplicationTableBinding(columns, ReadWideAsync) { EstimatedRows = 1 };
+});
+var database = new Database([], [new ApplicationTableExtension("shapes", "1.0.0", [wide])]);
+await database.ExecuteSqlAsync("LOAD shapes", CancellationToken.None);
+
+await foreach (var row in database.Current.QuerySql("SELECT c1 FROM app_wide(3)", CancellationToken.None))
+{
+    Console.WriteLine(row["c1"]);
+}
+// Prints 1.
+
+static async IAsyncEnumerable<IReadOnlyList<object?[]>> ReadWideAsync(
+    ApplicationTableScan scan,
+    [EnumeratorCancellation] CancellationToken cancellationToken)
+{
+    cancellationToken.ThrowIfCancellationRequested();
+    await Task.Yield();
+    var count = scan.Arguments[0] as int? ?? 0;
+    yield return [Enumerable.Range(0, count).Select(i => (object?)i).ToArray()];
+}
+```
+
+The schema stays the same for the statement. The binder can run more than once,
+so it must not have side effects. The message of a `FormatException` reaches the
+SQL caller. Messages of all other exceptions are removed. The arguments must be
+literals: a call that takes its arguments from another table in a lateral join
+is refused, because its columns would change from row to row.
+
+## Partitions
+
+`ApplicationTablePartitions.CreateReader` reads partitions in parallel. Derive
+the shared state from `ApplicationTablePartitionedScan` and the local state of
+one partition from `ApplicationTablePartition`. `ReadAsync` returns the next
+batch, or null at the end. An empty batch does not end a partition.
+
+The engine never makes two calls to the same partition at the same time. It
+disposes every opened partition and then the shared state after completion, an
+early stop, a failure or a cancellation. The row order depends on the partitions
+and not on timing. At most `maximumParallelism` partitions are open. If the
+estimate fits in one batch, the scan opens one partition at a time.
+
+The estimate does not change the join order. The engine joins in the written order.
+
 ## Reader and scan hints
 
 Each invocation receives an `ApplicationTableScan` and a cancellation token.
@@ -72,8 +134,9 @@ applies the complete query predicate itself.
 Hints are advisory and only supplied where supported. Complex queries can
 disable pushdown. In particular, a limit hint is not supplied with filters,
 ordering, joins, aggregates or offsets. Set `EnablePushdown = false` on the
-function to disable hints. `EstimatedRows` is optional nonnegative planning
-metadata, not a row limit.
+function to disable hints. `EstimatedRows` is an optional nonnegative
+estimate, not a row limit. A reader finds it in `ApplicationTableScan.EstimatedRows`,
+and `EXPLAIN` reports it as `scan_estimated_rows` with the source `declared`.
 
 Every returned row must have the full declared schema width, even when only
 some columns were requested. Unrequested slots may be null. Non-null values

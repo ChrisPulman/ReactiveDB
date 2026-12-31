@@ -42,7 +42,7 @@ public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecut
     private readonly Func<string, ReadOnlyMemory<byte>, CancellationToken, ValueTask> _writePages;
 
     /// <summary>Owns static services for this open file handle.</summary>
-    private readonly DatabaseExtensions _extensions = DatabaseExtensionFactory.Create();
+    private readonly DatabaseExtensions _extensions;
 
     /// <summary>Generation 3 superblock database identity selected at open, or assigned for this instance.</summary>
     private readonly Guid _identity;
@@ -90,6 +90,7 @@ public sealed partial class DatabaseFile : IAsyncDisposable, ISqlReturningExecut
         Guid identity)
     {
         _path = path;
+        _extensions = storage.Extensions is { } manifest ? DatabaseExtensionFactory.Create(manifest, () => Current) : DatabaseExtensionFactory.Create();
         _extensions.Store(path);
         _lease = lease;
         _schema = schema;

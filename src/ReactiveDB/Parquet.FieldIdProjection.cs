@@ -167,11 +167,11 @@ public static partial class Parquet
         }
 
         var (raw, schema, plan) = prepared.Layout;
-        if (plan is null)
+        if (schema.Count == 0)
         {
             _ = CountFileMetadataLeaves(prepared.Footer.Metadata);
             var schemaIndex = 0;
-            ReadSchemaRows(raw, ref schemaIndex, [], schema, token);
+            ReadSchemaRows(raw, ref schemaIndex, [], schema, null, token);
         }
 
         var include = new bool[schema.Count];

@@ -365,7 +365,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     private Func<string, ISqlSource> CaptureSource(ExtensionStatementCapture? capture) =>
         SqlPermissionContext.Current is { } permissions
             ? name => permissions.Resolve(name, _originals.SetItems(_writes), _definitions)
-            : name => name.Equals("information_schema.extensions", StringComparison.OrdinalIgnoreCase) ? capture?.Catalog ?? new SqlExtensionCatalog([]) : ResolveSource(name);
+            : name => SqlExtensionObjects.Resolve(name, capture, _definitions) ?? ResolveSource(name);
 
     /// <summary>Resolves a staged table or built-in metadata relation.</summary>
     /// <param name="name">SQL input identifier.</param>
@@ -501,7 +501,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         var normalized = SqlComments.Normalize(sql);
         if (SqlTransfer.Owns(normalized))
         {
-            return TransferAsync(normalized, cancellationToken);
+            return TransferAsync(normalized, output, cancellationToken);
         }
 
         if (output is null && SqlCreateTable.TryRead(normalized, out var creation))

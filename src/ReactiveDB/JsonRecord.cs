@@ -13,9 +13,17 @@ internal static class JsonRecord
     /// <param name="text">JSON record.</param>
     /// <returns>Typed fields.</returns>
     /// <exception cref="JsonException">A record is not an object.</exception>
-    internal static Dictionary<string, object?> Parse(string text)
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal static Dictionary<string, object?> Parse(string text) => ParseBounded(text, JsonReadLimits.DefaultDepth);
+
+    /// <summary>Projects a record within an explicit parser depth bound.</summary>
+    /// <param name="text">JSON record.</param>
+    /// <param name="maximumDepth">Parser nesting bound.</param>
+    /// <returns>Typed fields.</returns>
+    /// <exception cref="JsonException">A record is invalid or not an object.</exception>
+    internal static Dictionary<string, object?> ParseBounded(string text, int maximumDepth)
     {
-        using var document = JsonDocument.Parse(text);
+        using var document = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = maximumDepth });
         if (document.RootElement.ValueKind != JsonValueKind.Object)
         {
             throw new JsonException("Expected object at input:$.");

@@ -31,9 +31,7 @@ internal static class SqlFileParquet
         IReadOnlyList<ParquetSchemaRow> schema;
         try
         {
-            schema = encryption is null
-                ? await Parquet.ReadSchemaAsync(stream, token).ConfigureAwait(false)
-                : await Parquet.ReadSchemaAsync(stream, encryption, token).ConfigureAwait(false);
+            schema = await Parquet.ReadSchemaCoreAsync(stream, encryption, options?.ReadUnknownLogicalTypesAsPhysical, token).ConfigureAwait(false);
         }
         finally
         {
@@ -61,6 +59,13 @@ internal static class SqlFileParquet
             types.Add(Parquet.FileDeclaration(schema, index));
         }
 
+        if (options?.FileRowNumber is { } fileRowNumber)
+        {
+            Parquet.ValidateFileRowNumberName(fileRowNumber, seen.Contains(fileRowNumber));
+            names.Add(fileRowNumber);
+            types.Add("BIGINT");
+        }
+
         var columns = names.ToArray();
         return new(columns, types.ToArray(), Rows(stream, columns, sql, options, encryption, token));
     }
@@ -81,15 +86,13 @@ internal static class SqlFileParquet
         ParquetEncryptionReadOptions? encryption,
         [EnumeratorCancellation] CancellationToken token)
     {
-        var rows = encryption is null
-            ? await Parquet.ReadFileRowsAsync(stream, sql, options, token).ConfigureAwait(false)
-            : Parquet.ReadEncryptedAsync(stream, encryption, token);
+        var rows = await Parquet.ReadFileRowsAsync(stream, sql, options, encryption, token).ConfigureAwait(false);
         await foreach (var row in rows.WithCancellation(token).ConfigureAwait(false))
         {
             var values = new object?[names.Length];
             for (var index = 0; index < names.Length; index++)
             {
-                values[index] = row[names[index]];
+                values[index] = row.GetValueOrDefault(names[index]);
             }
 
             yield return values;

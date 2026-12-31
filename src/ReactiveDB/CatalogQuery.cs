@@ -26,7 +26,7 @@ internal static class CatalogQuery
         var (resolve, depth, started, random, bindings) = catalog;
         (sql, resolve) = SqlInformation.PrepareNative(sql, resolve);
         var registrations = bindings;
-        (sql, resolve, bindings) = SqlApplicationTables.Bind(sql, resolve, bindings);
+        (sql, resolve, bindings) = SqlApplicationTables.Bind(sql, resolve, bindings, cancellationToken);
 
         var instant = started ?? new SqlTransactionContext();
         var root = instant.Query is null;

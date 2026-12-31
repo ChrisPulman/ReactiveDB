@@ -32,6 +32,7 @@ internal sealed class ArrowChildLayout : IEquatable<ArrowChildLayout>
         var buffers = kind switch
         {
             ArrowIpc.RunEndType => 0,
+            ArrowIpc.UnionType => size == 0 ? ValidityBufferCount : ListBufferCount,
             StructKind or FixedSizeListKind => ValidityBufferCount,
             _ => ListBufferCount,
         };
@@ -59,6 +60,9 @@ internal sealed class ArrowChildLayout : IEquatable<ArrowChildLayout>
     /// <summary>Gets whether the map producer declares sorted keys.</summary>
     internal bool KeysSorted { get; init; }
 
+    /// <summary>Gets the schema type codes for union children.</summary>
+    internal int[] UnionTypeIds { get; init; } = [];
+
     /// <summary>Gets the Arrow type tag.</summary>
     internal byte Kind { get; }
 
@@ -82,7 +86,8 @@ internal sealed class ArrowChildLayout : IEquatable<ArrowChildLayout>
 
     /// <inheritdoc/>
     public bool Equals(ArrowChildLayout? other) =>
-        other is not null && Kind == other.Kind && KeysSorted == other.KeysSorted && Size == other.Size && Children.AsSpan().SequenceEqual(other.Children);
+        other is not null && Kind == other.Kind && KeysSorted == other.KeysSorted && Size == other.Size
+        && UnionTypeIds.AsSpan().SequenceEqual(other.UnionTypeIds) && Children.AsSpan().SequenceEqual(other.Children);
 
     /// <inheritdoc/>
     public override bool Equals(object? obj) => obj is ArrowChildLayout other && Equals(other);
@@ -94,6 +99,11 @@ internal sealed class ArrowChildLayout : IEquatable<ArrowChildLayout>
         hash.Add(Kind);
         hash.Add(Size);
         hash.Add(KeysSorted);
+        foreach (var typeId in UnionTypeIds)
+        {
+            hash.Add(typeId);
+        }
+
         foreach (var child in Children)
         {
             hash.Add(child);

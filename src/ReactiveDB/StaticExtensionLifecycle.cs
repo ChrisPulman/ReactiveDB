@@ -152,7 +152,7 @@ internal sealed class StaticExtensionLifecycle<TEntry, TService> : IAsyncDisposa
 
             if (!load)
             {
-                Volatile.Write(ref _snapshot, new(Loaded, Installed.Add(name)));
+                Volatile.Write(ref _snapshot, CaptureSnapshot() with { Installed = Installed.Add(name) });
                 return;
             }
 
@@ -172,6 +172,16 @@ internal sealed class StaticExtensionLifecycle<TEntry, TService> : IAsyncDisposa
             lease.Completion.SetResult();
         }
     }
+
+    /// <summary>Reduces a failed activation to a code without its message.</summary>
+    /// <param name="exception">Activation failure.</param>
+    /// <returns>Catalog code.</returns>
+    private static ExtensionCatalogFailure Classify(Exception exception) => exception switch
+    {
+        ExtensionException { IsDenied: true } => ExtensionCatalogFailure.PolicyDenied,
+        ExtensionException { Code: ExtensionErrorCode.ResourceLimit } => ExtensionCatalogFailure.ResourceLimit,
+        _ => ExtensionCatalogFailure.ActivationFailed,
+    };
 
     /// <summary>Queues an operation without owning disposable synchronization resources.</summary>
     /// <returns>Predecessor completion and the current release signal.</returns>
@@ -197,6 +207,7 @@ internal sealed class StaticExtensionLifecycle<TEntry, TService> : IAsyncDisposa
         var staged = Loaded.ToBuilder();
         var created = new List<TService>();
         ExceptionDispatchInfo? failure = null;
+        var current = string.Empty;
         try
         {
             foreach (var entry in _plan)
@@ -207,6 +218,7 @@ internal sealed class StaticExtensionLifecycle<TEntry, TService> : IAsyncDisposa
                     continue;
                 }
 
+                current = id;
                 if (_dependencies(entry).Any(dependency => !staged.ContainsKey(dependency)))
                 {
                     throw new InvalidOperationException("Dependencies must precede their dependent in the catalog plan.");
@@ -219,11 +231,16 @@ internal sealed class StaticExtensionLifecycle<TEntry, TService> : IAsyncDisposa
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            Volatile.Write(ref _snapshot, new(staged.ToImmutable(), Installed.Union(required)));
+            Volatile.Write(ref _snapshot, new(staged.ToImmutable(), Installed.Union(required)) { Failures = CaptureSnapshot().Failures.RemoveRange(required) });
         }
         catch (Exception exception)
         {
             failure = ExceptionDispatchInfo.Capture(exception);
+            if (exception is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                var snapshot = CaptureSnapshot();
+                Volatile.Write(ref _snapshot, snapshot with { Failures = snapshot.Failures.SetItem(current, Classify(exception)) });
+            }
         }
 
         if (failure is not null)
@@ -262,5 +279,10 @@ internal sealed class StaticExtensionLifecycle<TEntry, TService> : IAsyncDisposa
     /// <summary>One atomic database extension state.</summary>
     /// <param name="Loaded">Published services.</param>
     /// <param name="Installed">Successfully installed identifiers.</param>
-    internal sealed record LifecycleSnapshot(ImmutableDictionary<string, TService> Loaded, ImmutableHashSet<string> Installed);
+    internal sealed record LifecycleSnapshot(ImmutableDictionary<string, TService> Loaded, ImmutableHashSet<string> Installed)
+    {
+        /// <summary>Gets the outcome of the last failed activation by identifier. A successful activation removes it.</summary>
+        internal ImmutableDictionary<string, ExtensionCatalogFailure> Failures { get; init; } =
+            ImmutableDictionary.Create<string, ExtensionCatalogFailure>(StringComparer.Ordinal);
+    }
 }

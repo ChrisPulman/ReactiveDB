@@ -12,10 +12,11 @@ namespace ReactiveDB;
 internal sealed class SqlTransferOptions
 {
     /// <summary>Options accepted by COPY TO.</summary>
-    internal const string CopyTo = "FORMAT HEADER DELIMITER QUOTE ESCAPE NULL ARRAY COMPRESSION OVERWRITE APPEND PARTITION_BY ENCRYPTION_CONFIG";
+    internal const string CopyTo = "FORMAT HEADER DELIMITER QUOTE ESCAPE NULL ARRAY COMPRESSION COMPRESSION_LEVEL PAGE_SIZE PAGE_VERSION "
+        + "OVERWRITE APPEND PARTITION_BY ENCRYPTION_CONFIG FORCE_QUOTE NEWLINE DATEFORMAT TIMESTAMPFORMAT ENCODING RETURN_FILES";
 
     /// <summary>Options accepted by COPY FROM.</summary>
-    internal const string CopyFrom = "FORMAT HEADER DELIMITER QUOTE ESCAPE NULL ENCRYPTION_CONFIG";
+    internal const string CopyFrom = "FORMAT HEADER DELIMITER QUOTE ESCAPE NULL ENCRYPTION_CONFIG IGNORE_ERRORS STORE_REJECTS REJECTS_LIMIT";
 
     /// <summary>Options accepted by EXPORT DATABASE.</summary>
     internal const string Export = "FORMAT";
@@ -71,6 +72,24 @@ internal sealed class SqlTransferOptions
     /// <summary>Gets the maximum bytes of one JSON record.</summary>
     internal int MaxJsonRecordBytes { get; private init; } = DefaultRecordBytes;
 
+    /// <summary>Gets whether recoverable CSV records are omitted.</summary>
+    internal bool IgnoreErrors { get; private init; }
+
+    /// <summary>Gets whether omitted records are retained in the session reject tables.</summary>
+    internal bool StoreRejects { get; private init; }
+
+    /// <summary>Gets the maximum rejected records, with zero indicating no limit.</summary>
+    internal long RejectsLimit { get; private init; }
+
+    /// <summary>Gets or sets the session reject recorder for this statement.</summary>
+    internal SqlRejectQuery? Rejects { get; set; }
+
+    /// <summary>Gets or sets rejected records across input files.</summary>
+    internal long Rejected { get; set; }
+
+    /// <summary>Gets or sets the source position currently offered to the atomic insert.</summary>
+    internal (string File, long Record, long Line)? CurrentInput { get; set; }
+
     /// <summary>Gets the data format.</summary>
     internal SqlTransferFormat Format { get; private init; }
 
@@ -80,11 +99,23 @@ internal sealed class SqlTransferOptions
     /// <summary>Gets the CSV dialect.</summary>
     internal CsvOptions Csv { get; private init; } = CsvOptions.Default;
 
+    /// <summary>Gets the optional CSV date format.</summary>
+    internal string? DateFormat { get; private init; }
+
+    /// <summary>Gets the optional CSV timestamp format.</summary>
+    internal string? TimestampFormat { get; private init; }
+
+    /// <summary>Gets the CSV output encoding.</summary>
+    internal System.Text.Encoding Encoding { get; private init; } = new System.Text.UTF8Encoding(false, true);
+
     /// <summary>Gets a value indicating whether JSON output is one array instead of JSON Lines.</summary>
     internal bool Array { get; private init; }
 
     /// <summary>Gets the Parquet page codec.</summary>
     internal ParquetCompression Compression { get; private init; }
+
+    /// <summary>Gets the validated Parquet writer page settings.</summary>
+    internal ParquetWriteOptions ParquetPages { get; private init; } = new();
 
     /// <summary>Gets the opaque host profile name.</summary>
     internal string? EncryptionConfig { get; private init; }
@@ -100,6 +131,9 @@ internal sealed class SqlTransferOptions
 
     /// <summary>Gets a value indicating whether new files are added to a directory.</summary>
     internal bool Append { get; private init; }
+
+    /// <summary>Gets whether COPY reports each published file.</summary>
+    internal bool ReturnFiles { get; private init; }
 
     /// <summary>Gets the ordered partition column names.</summary>
     internal string[] PartitionBy { get; private init; } = [];
@@ -207,6 +241,7 @@ internal sealed class SqlTransferOptions
     /// <exception cref="FormatException">The selected options conflict.</exception>
     private static SqlTransferOptions Create(Dictionary<string, string> values, SqlTransferFormat format)
     {
+        var pages = ParquetPageOptions(values, format);
         var encryption = EncryptionProfile(values, format);
         var append = values.Remove("APPEND", out var appendText) && Boolean(appendText);
         var overwrite = values.Remove("OVERWRITE", out var overwriteText) && Boolean(overwriteText);
@@ -215,20 +250,80 @@ internal sealed class SqlTransferOptions
             throw new FormatException("APPEND and OVERWRITE cannot both be true.");
         }
 
+        var (ignore, store) = Recovery(values, format);
+
         return new()
         {
             Format = format,
+            IgnoreErrors = ignore,
+            StoreRejects = store,
+            RejectsLimit = RejectLimit(values, format),
+            ParquetPages = pages,
             EncryptionConfig = encryption,
             Header = Flag(values, "HEADER", SqlTransferFormat.Csv, format, true),
             Csv = CreateCsv(values, format),
+            DateFormat = CsvLayout(values, "DATEFORMAT", format),
+            TimestampFormat = CsvLayout(values, "TIMESTAMPFORMAT", format),
+            Encoding = CsvEncoding(values, format),
             Array = Flag(values, "ARRAY", SqlTransferFormat.Json, format, false),
             TextCompression = format == SqlTransferFormat.Parquet ? null : SqlTextCompression.Parse(values.GetValueOrDefault(CompressionKey)),
             MaxDecodedBytes = DecodedLimit(values),
             Compression = values.Remove(CompressionKey, out var codec) && format == SqlTransferFormat.Parquet ? ParseCodec(codec, format) : ParquetCompression.Uncompressed,
             Overwrite = overwrite,
             Append = append,
+            ReturnFiles = values.Remove("RETURN_FILES", out var returnFiles) && Boolean(returnFiles),
             PartitionBy = values.Remove(PartitionKey, out var partition) ? Partitions(partition) : [],
         };
+    }
+
+    /// <summary>Validates Parquet-only page controls before a destination is opened.</summary>
+    /// <param name="values">Parsed settings.</param>
+    /// <param name="format">Selected format.</param>
+    /// <returns>Validated page options.</returns>
+    /// <exception cref="FormatException">A page control is invalid.</exception>
+    private static ParquetWriteOptions ParquetPageOptions(Dictionary<string, string> values, SqlTransferFormat format)
+    {
+        var size = ParquetPageNumber(values, "PAGE_SIZE", format);
+        var version = ParquetPageNumber(values, "PAGE_VERSION", format);
+        var level = ParquetPageNumber(values, "COMPRESSION_LEVEL", format);
+        var options = new ParquetWriteOptions
+        {
+            PageSize = size ?? ParquetWriteLimits.Default.PageTarget,
+            PageVersion = version ?? 1,
+            CompressionLevel = level,
+            Compression = format == SqlTransferFormat.Parquet && values.TryGetValue(CompressionKey, out var codec) ? ParseCodec(codec, format) : ParquetCompression.Uncompressed,
+        };
+        try
+        {
+            Parquet.WriteValidatePageOptions(options);
+        }
+        catch (ArgumentOutOfRangeException exception)
+        {
+            throw new FormatException("Invalid Parquet PAGE_SIZE, PAGE_VERSION or COMPRESSION_LEVEL.", exception);
+        }
+
+        return options;
+    }
+
+    /// <summary>Reads an optional integer Parquet output control.</summary>
+    /// <param name="values">Parsed options.</param>
+    /// <param name="name">Option name.</param>
+    /// <param name="format">Selected format.</param>
+    /// <returns>Selected integer, or null.</returns>
+    /// <exception cref="FormatException">The option has the wrong format or value.</exception>
+    private static int? ParquetPageNumber(Dictionary<string, string> values, string name, SqlTransferFormat format)
+    {
+        if (!values.Remove(name, out var text))
+        {
+            return null;
+        }
+
+        if (format != SqlTransferFormat.Parquet || !int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number))
+        {
+            throw new FormatException($"{name} requires an integer and FORMAT PARQUET.");
+        }
+
+        return number;
     }
 
     /// <summary>Restricts named host encryption profiles to the Parquet format.</summary>
@@ -289,13 +384,62 @@ internal sealed class SqlTransferOptions
     /// <param name="values">Remaining options.</param>
     /// <param name="format">Selected data format.</param>
     /// <returns>Validated CSV dialect.</returns>
+    /// <exception cref="FormatException">Output settings are invalid.</exception>
     private static CsvOptions CreateCsv(Dictionary<string, string> values, SqlTransferFormat format)
     {
         var delimiter = Character(values, "DELIMITER", format, ',');
         var quote = Character(values, "QUOTE", format, '"');
         var escape = Character(values, "ESCAPE", format, quote);
-        return CsvOptions.FromSql(delimiter, quote, NullMarker(values, format), escape);
+        var dialect = CsvOptions.FromSql(delimiter, quote, NullMarker(values, format), escape);
+        var force = Flag(values, "FORCE_QUOTE", SqlTransferFormat.Csv, format, false);
+        var newline = CsvText(values, "NEWLINE", format) ?? "\n";
+        try
+        {
+            return new(delimiter, quote, dialect.NullString, escape, force, newline);
+        }
+        catch (ArgumentException error)
+        {
+            throw new FormatException("Invalid CSV output options.", error);
+        }
     }
+
+    /// <summary>Reads an optional CSV output setting.</summary>
+    /// <param name="values">Parsed options.</param>
+    /// <param name="name">Option name.</param>
+    /// <param name="format">Transfer format.</param>
+    /// <returns>The explicit value or null.</returns>
+    private static string? CsvText(Dictionary<string, string> values, string name, SqlTransferFormat format) =>
+        values.Remove(name, out var text) ? Require(name, SqlTransferFormat.Csv, format, text) : null;
+
+    /// <summary>Validates a SQL temporal layout before reading query rows.</summary>
+    /// <param name="values">Parsed options.</param>
+    /// <param name="name">Option name.</param>
+    /// <param name="format">Transfer format.</param>
+    /// <returns>The validated layout or null.</returns>
+    private static string? CsvLayout(Dictionary<string, string> values, string name, SqlTransferFormat format)
+    {
+        var text = CsvText(values, name, format);
+        if (text is not null)
+        {
+            _ = new SqlDateLayout(text);
+        }
+
+        return text;
+    }
+
+    /// <summary>Resolves a portable strict CSV output encoding without platform code pages.</summary>
+    /// <param name="values">Parsed options.</param>
+    /// <param name="format">Transfer format.</param>
+    /// <returns>Output encoding.</returns>
+    /// <exception cref="FormatException">The encoding is unsupported.</exception>
+    private static System.Text.Encoding CsvEncoding(Dictionary<string, string> values, SqlTransferFormat format) =>
+        CsvText(values, "ENCODING", format)?.ToUpperInvariant() switch
+        {
+            null or "UTF-8" or "UTF8" => new System.Text.UTF8Encoding(false, true),
+            "UTF-16" or "UTF-16LE" => new System.Text.UnicodeEncoding(false, true, true),
+            "UTF-16BE" => new System.Text.UnicodeEncoding(true, true, true),
+            _ => throw new FormatException("Unsupported CSV ENCODING. Supported encodings: utf-8, utf-16, utf-16le, utf-16be."),
+        };
 
     /// <summary>Reads option names and values, rejecting unknown and repeated names.</summary>
     /// <param name="text">Option list.</param>
@@ -483,6 +627,50 @@ internal sealed class SqlTransferOptions
         }
 
         return limit;
+    }
+
+    /// <summary>Retains a bounded reject report by default when skipping is enabled.</summary>
+    /// <param name="values">Input options.</param>
+    /// <param name="format">Input format.</param>
+    /// <returns>Recovery and storage flags.</returns>
+    /// <exception cref="FormatException">Storage requires recovery.</exception>
+    private static (bool Ignore, bool Store) Recovery(Dictionary<string, string> values, SqlTransferFormat format)
+    {
+        var ignore = RecoveryFlag(values, "IGNORE_ERRORS", format);
+        var store = values.ContainsKey("STORE_REJECTS") ? RecoveryFlag(values, "STORE_REJECTS", format) : ignore;
+        if (store && !ignore)
+        {
+            throw new FormatException("STORE_REJECTS requires IGNORE_ERRORS.");
+        }
+
+        return (ignore, store);
+    }
+
+    /// <summary>Reads a CSV or JSON recovery flag.</summary>
+    /// <param name="values">Parsed settings.</param>
+    /// <param name="name">Option name.</param>
+    /// <param name="format">Input format.</param>
+    /// <returns>Enabled state.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static bool RecoveryFlag(Dictionary<string, string> values, string name, SqlTransferFormat format) =>
+        Flag(values, name, format == SqlTransferFormat.Json ? SqlTransferFormat.Json : SqlTransferFormat.Csv, format, false);
+
+    /// <summary>Parses the maximum number of retained rejected records.</summary>
+    /// <param name="values">Parsed settings.</param>
+    /// <param name="format">Input format.</param>
+    /// <returns>Nonnegative limit.</returns>
+    /// <exception cref="FormatException">The limit is invalid or unsupported.</exception>
+    private static long RejectLimit(Dictionary<string, string> values, SqlTransferFormat format)
+    {
+        if (!values.Remove("REJECTS_LIMIT", out var text))
+        {
+            return 0;
+        }
+
+        text = Require("REJECTS_LIMIT", format == SqlTransferFormat.Json ? SqlTransferFormat.Json : SqlTransferFormat.Csv, format, text);
+        return long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var limit) && limit >= 0
+            ? limit
+            : throw new FormatException("REJECTS_LIMIT requires a nonnegative integer.");
     }
 
     /// <summary>Parses a Boolean option value.</summary>

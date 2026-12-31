@@ -23,23 +23,44 @@ public sealed class ApplicationTableFunction
         ArgumentNullException.ThrowIfNull(argumentTypes);
         ArgumentNullException.ThrowIfNull(columns);
         ArgumentNullException.ThrowIfNull(reader);
-        ValidateName(name);
-        const int prefixLength = 4;
-        if (!name.StartsWith("app_", StringComparison.OrdinalIgnoreCase) || name.Length == prefixLength)
-        {
-            throw new ArgumentException("Application table function names require the app_ prefix.", nameof(name));
-        }
-
-        var arguments = (Type[])argumentTypes.Clone();
-        foreach (var type in arguments)
-        {
-            ValidateType(type);
-        }
-
+        ArgumentTypes = ValidateSignature(name, argumentTypes);
         Name = name;
-        ArgumentTypes = Array.AsReadOnly(arguments);
         Columns = SnapshotColumns(columns);
         Reader = reader;
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="ApplicationTableFunction"/> class whose columns depend on its arguments.</summary>
+    /// <param name="name">Simple ASCII function identifier beginning with app_.</param>
+    /// <param name="argumentTypes">Exact primitive argument types in SQL call order.</param>
+    /// <param name="binder">Validates the literal arguments of a call and returns its schema, estimate and reader.</param>
+    /// <exception cref="ArgumentException">A name or type is invalid.</exception>
+    /// <exception cref="ArgumentNullException">A required argument is null.</exception>
+    public ApplicationTableFunction(string name, Type[] argumentTypes, ApplicationTableBinder binder)
+    {
+        ArgumentNullException.ThrowIfNull(argumentTypes);
+        ArgumentNullException.ThrowIfNull(binder);
+        ArgumentTypes = ValidateSignature(name, argumentTypes);
+        Name = name;
+        Columns = [];
+        Reader = static (_, _) => throw new InvalidOperationException("A dynamic application table must be bound before it is read.");
+        Binder = binder;
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="ApplicationTableFunction"/> class from a validated registration.</summary>
+    /// <param name="source">Validated registration.</param>
+    /// <param name="columns">Validated schema.</param>
+    /// <param name="reader">Batch reader.</param>
+    /// <param name="binder">Binder of a dynamic function, or null.</param>
+    private ApplicationTableFunction(ApplicationTableFunction source, IReadOnlyList<ApplicationTableColumn> columns, ApplicationTableReader reader, ApplicationTableBinder? binder)
+    {
+        Name = source.Name;
+        ArgumentTypes = source.ArgumentTypes;
+        Columns = columns;
+        Reader = reader;
+        Binder = binder;
+        Owner = source.Owner;
+        EnablePushdown = source.EnablePushdown;
+        EstimatedRows = source.EstimatedRows;
     }
 
     /// <summary>Gets the maximum number of rows permitted in a reader batch.</summary>
@@ -51,8 +72,11 @@ public sealed class ApplicationTableFunction
     /// <summary>Gets the immutable declared argument types.</summary>
     public IReadOnlyList<Type> ArgumentTypes { get; }
 
-    /// <summary>Gets the immutable ordered result schema.</summary>
+    /// <summary>Gets the immutable ordered result schema. It is empty when the schema depends on the arguments.</summary>
     public IReadOnlyList<ApplicationTableColumn> Columns { get; }
+
+    /// <summary>Gets a value indicating whether each call determines its own schema.</summary>
+    public bool HasDynamicSchema => Binder is not null;
 
     /// <summary>Gets or initializes whether advisory scan hints are enabled.</summary>
     public bool EnablePushdown { get; init; } = true;
@@ -76,11 +100,17 @@ public sealed class ApplicationTableFunction
     /// <summary>Gets the statically rooted batch reader.</summary>
     internal ApplicationTableReader Reader { get; }
 
+    /// <summary>Gets the binder of a dynamic function.</summary>
+    private ApplicationTableBinder? Binder { get; }
+
+    /// <summary>Gets the owning extension for error reports, or null for a function bundle.</summary>
+    private string? Owner { get; init; }
+
     /// <summary>Copies and validates an ordered result schema.</summary>
     /// <param name="columns">Caller-owned schema.</param>
     /// <returns>An immutable schema snapshot.</returns>
     /// <exception cref="ArgumentException">The schema is empty or invalid.</exception>
-    private static System.Collections.ObjectModel.ReadOnlyCollection<ApplicationTableColumn> SnapshotColumns(IEnumerable<ApplicationTableColumn> columns)
+    internal static System.Collections.ObjectModel.ReadOnlyCollection<ApplicationTableColumn> SnapshotColumns(IEnumerable<ApplicationTableColumn> columns)
     {
         var result = new List<ApplicationTableColumn>();
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -103,6 +133,73 @@ public sealed class ApplicationTableFunction
         }
 
         return result.AsReadOnly();
+    }
+
+    /// <summary>Determines the schema of one call.</summary>
+    /// <param name="arguments">Validated literal arguments.</param>
+    /// <param name="token">Binding cancellation.</param>
+    /// <returns>This function, or a copy with the schema and reader of the call.</returns>
+    /// <exception cref="FormatException">The binder rejected the arguments.</exception>
+    /// <exception cref="ExtensionException">The binder failed.</exception>
+    internal ApplicationTableFunction Bind(object?[] arguments, CancellationToken token)
+    {
+        if (Binder is not { } binder)
+        {
+            return this;
+        }
+
+        token.ThrowIfCancellationRequested();
+        ApplicationTableBinding? binding;
+        try
+        {
+            binding = binder(Array.AsReadOnly((object?[])arguments.Clone()), token);
+        }
+        catch (Exception error) when (error is not FormatException)
+        {
+            token.ThrowIfCancellationRequested();
+            throw ExtensionException.Sanitize(error, Owner, ExtensionPhase.Binding);
+        }
+
+        token.ThrowIfCancellationRequested();
+        return binding is null
+            ? throw new ExtensionException(ExtensionErrorCode.ExecutionFailed, Owner, ExtensionPhase.Binding, $"The table function '{Name}' returned no binding.")
+            : new(this, binding.Columns, binding.Reader, null) { EnablePushdown = EnablePushdown && binding.EnablePushdown, EstimatedRows = binding.EstimatedRows ?? EstimatedRows };
+    }
+
+    /// <summary>Copies the registration so that its scans count against the host policy and report the extension on failure.</summary>
+    /// <param name="context">Active extension.</param>
+    /// <returns>Owned registration.</returns>
+    internal ApplicationTableFunction WithOwner(ExtensionActivationContext context)
+    {
+        ApplicationTableBinder? binder = Binder is { } bind
+            ? (arguments, token) => bind(arguments, token) is { } binding
+                ? new(binding.Columns, ExtensionTableGuard.Create(binding.Reader, context)) { EnablePushdown = binding.EnablePushdown, EstimatedRows = binding.EstimatedRows }
+                : null!
+            : null;
+        return new(this, Columns, ExtensionTableGuard.Create(Reader, context), binder) { Owner = context.ExtensionName };
+    }
+
+    /// <summary>Checks a function name and copies its argument types.</summary>
+    /// <param name="name">SQL function name.</param>
+    /// <param name="argumentTypes">Declared types.</param>
+    /// <returns>Immutable argument types.</returns>
+    /// <exception cref="ArgumentException">The name or a type is invalid.</exception>
+    private static System.Collections.ObjectModel.ReadOnlyCollection<Type> ValidateSignature(string name, Type[] argumentTypes)
+    {
+        ValidateName(name);
+        const int prefixLength = 4;
+        if (!name.StartsWith("app_", StringComparison.OrdinalIgnoreCase) || name.Length == prefixLength)
+        {
+            throw new ArgumentException("Application table function names require the app_ prefix.", nameof(name));
+        }
+
+        var arguments = (Type[])argumentTypes.Clone();
+        foreach (var type in arguments)
+        {
+            ValidateType(type);
+        }
+
+        return Array.AsReadOnly(arguments);
     }
 
     /// <summary>Validates a simple portable SQL identifier.</summary>

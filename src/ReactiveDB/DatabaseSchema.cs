@@ -214,6 +214,11 @@ public sealed class DatabaseSchema
     /// <returns>Checkpoint format tag.</returns>
     private static string CheckpointFormat(DatabaseSnapshot snapshot)
     {
+        if (!snapshot.Definitions.ExtensionObjects.IsEmpty)
+        {
+            return RecoveryFraming.ExtensionCheckpoint;
+        }
+
         if (!snapshot.Definitions.Security.IsEmpty)
         {
             return RecoveryFraming.SecurityCheckpoint;
@@ -248,6 +253,11 @@ public sealed class DatabaseSchema
     /// <returns>Journal format tag.</returns>
     private static string JournalFormat(DatabaseSnapshot before, DatabaseSnapshot after)
     {
+        if (!before.Definitions.ExtensionObjects.IsEmpty || !after.Definitions.ExtensionObjects.IsEmpty)
+        {
+            return RecoveryFraming.ExtensionJournal;
+        }
+
         if (!before.Definitions.Security.IsEmpty || !after.Definitions.Security.IsEmpty)
         {
             return RecoveryFraming.SecurityJournal;

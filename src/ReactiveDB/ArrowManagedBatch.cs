@@ -4,7 +4,7 @@
 
 namespace ReactiveDB;
 
-/// <summary>A managed, immutable row window over a decoded Arrow record batch.</summary>
+/// <summary>A managed row window over owned or explicitly borrowed Arrow column storage.</summary>
 [System.Diagnostics.DebuggerDisplay("Length = {Length}, Columns = {ColumnCount}")]
 public sealed class ArrowManagedBatch
 {
@@ -16,12 +16,14 @@ public sealed class ArrowManagedBatch
     /// <param name="columns">Decoded column storage.</param>
     /// <param name="offset">First visible row.</param>
     /// <param name="length">Visible row count.</param>
-    internal ArrowManagedBatch(ArrowIpcField[] fields, object?[][] columns, int offset, int length)
+    /// <param name="borrowed">Whether the caller owns the column storage.</param>
+    internal ArrowManagedBatch(ArrowIpcField[] fields, object?[][] columns, int offset, int length, bool borrowed = false)
     {
         Fields = fields;
         Columns = columns;
         _offset = offset;
         Length = length;
+        IsBorrowed = borrowed;
     }
 
     /// <summary>Gets the number of rows in this window.</summary>
@@ -30,11 +32,33 @@ public sealed class ArrowManagedBatch
     /// <summary>Gets the number of fields.</summary>
     public int ColumnCount => Fields.Length;
 
+    /// <summary>Gets whether caller-owned arrays must remain unchanged for this window's lifetime.</summary>
+    public bool IsBorrowed { get; }
+
     /// <summary>Gets the shared stream schema.</summary>
     internal ArrowIpcField[] Fields { get; }
 
     /// <summary>Gets the decoded columns for row enumeration.</summary>
     internal object?[][] Columns { get; }
+
+    /// <summary>Copies the visible rows and all mutable descendants into independently owned storage.</summary>
+    /// <returns>An owned batch which remains valid after the caller reuses borrowed storage.</returns>
+    public ArrowManagedBatch ToOwned()
+    {
+        var columns = new object?[ColumnCount][];
+        for (var column = 0; column < ColumnCount; column++)
+        {
+            var values = new object?[Length];
+            for (var row = 0; row < Length; row++)
+            {
+                values[row] = CopyValue(row, column);
+            }
+
+            columns[column] = values;
+        }
+
+        return new(Fields, columns, 0, Length);
+    }
 
     /// <summary>Returns a field name.</summary>
     /// <param name="column">The field index.</param>
@@ -72,8 +96,7 @@ public sealed class ArrowManagedBatch
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(row, Length);
         ArgumentOutOfRangeException.ThrowIfNegative(column);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(column, ColumnCount);
-        var value = Columns[column][_offset + row];
-        return ArrowIpc.CopyNested(value);
+        return CopyValue(row, column);
     }
 
     /// <summary>Creates a zero-copy row window, retaining the decoded storage.</summary>
@@ -86,7 +109,7 @@ public sealed class ArrowManagedBatch
         ArgumentOutOfRangeException.ThrowIfGreaterThan(start, Length);
         ArgumentOutOfRangeException.ThrowIfNegative(length);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(length, Length - start);
-        return new(Fields, Columns, _offset + start, length);
+        return new(Fields, Columns, _offset + start, length, IsBorrowed);
     }
 
     /// <summary>Returns a read-only view of one logical column for synchronous encoding.</summary>
@@ -96,4 +119,15 @@ public sealed class ArrowManagedBatch
     /// <returns>Borrowed values within the selected window.</returns>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal ReadOnlySpan<object?> Window(int column, int start, int length) => Columns[column].AsSpan(_offset + start, length);
+
+    /// <summary>Copies only declared fields when traversing caller-owned containers.</summary>
+    /// <param name="row">The window-relative row index.</param>
+    /// <param name="column">The field index.</param>
+    /// <returns>The independent value.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private object? CopyValue(int row, int column)
+    {
+        var value = Columns[column][_offset + row];
+        return IsBorrowed ? ArrowIpc.SnapshotBorrowedValue(value, Fields[column]) : ArrowIpc.CopyNested(value);
+    }
 }

@@ -35,12 +35,39 @@ COPY items FROM ['a.csv', 'sub/part-?.csv'];
 
 COPY returns the number of rows transferred. The format comes from `FORMAT csv|json|parquet` or, if absent, from the extension (`.csv`, `.json`, `.jsonl`, `.ndjson`, `.parquet`). Options are checked before any data is read or written.
 
+Use `ExecuteReturningAsync` with `COPY items TO 'items.csv' (RETURN_FILES true)`
+to obtain one row per published file. Each row contains `filename` (absolute
+local path or the label `remote`) and `count` (data rows). An append reports
+only the current batch. `ExecuteSqlAsync` continues to return the total count.
+
+`COPY items FROM 'items.csv' (IGNORE_ERRORS, STORE_REJECTS, REJECTS_LIMIT 10)`
+skips recoverable width and conversion failures and records up to ten rejects
+in `reactivedb_rejects()`. Query `reactivedb_reject_scans()` for scan
+context and counters. The same retained rows are available with masked
+excerpts and physical line positions via `database.Current.GetFileDiagnostics()`.
+JSON input skips conversion errors only after framing
+and validating a complete value. Broken quotes, malformed JSON, decompression
+failures and constraint violations still abort the atomic insertion.
+
+The six-argument `CsvOptions` constructor sets global forced quoting and
+the line ending. `Csv.WriteAsync` accepts a stream and encoding for string
+fields. `Csv.WriteValuesAsync` accepts SQL scalar rows and optional date
+and timestamp layouts. Both leave the caller's stream open.
+
 Only `COPY FROM` accepts a list of paths or leaf-name glob patterns. List entries are expanded in order, including repeated paths. Each glob matches nonrecursively, with ordinal case-sensitive matching and ordinal sorting. A glob with no matches in an existing directory raises `FileNotFoundException`. Invalid syntax raises `FormatException`. Without `FORMAT`, the first expanded path determines the format and mixed inferred formats raise `FormatException`. An explicit `FORMAT` applies to every file. `COPY TO` and database transfer paths do not accept lists or globs. [File queries](SqlFileQueries.md) support recursive globs and lists.
 
 | Option | Applies to | Default |
 | --- | --- | --- |
 | `FORMAT` | all | from the extension |
 | `HEADER` | CSV | `true` |
+| `FORCE_QUOTE` | CSV output, all non-null fields including header | `false` |
+| `NEWLINE` | CSV output, literal LF, CR or CRLF | LF |
+| `DATEFORMAT`, `TIMESTAMPFORMAT` | CSV output, SQL layouts such as `%d/%m/%Y` | Canonical SQL text |
+| `ENCODING` | CSV output, UTF-8 or UTF-16LE/BE (`UTF-16` selects LE) | UTF-8 without BOM |
+| `RETURN_FILES` | COPY TO | `false` |
+| `IGNORE_ERRORS` | CSV and JSON input | `false` |
+| `STORE_REJECTS` | CSV and JSON input | Follows `IGNORE_ERRORS`. Set to false to skip without retention. |
+| `REJECTS_LIMIT` | CSV and JSON input | 0, subject to session bounds |
 | [`ESCAPE`](CsvEscape.md) | CSV | Same as the configured quote |
 | `NULL` | CSV | Unquoted empty field |
 | `DELIMITER` (`DELIM`, `SEP`), `QUOTE` | CSV | `,` and `"` |
@@ -73,7 +100,7 @@ By default an existing directory fails. **Partitioned `OVERWRITE true` replaces 
 
 - `COPY TO` reads one consistent snapshot. Through `Database.ExecuteSqlAsync` it commits no new version.
 - Single-file output is staged beside the destination and published by rename only after it is complete. An existing file fails with `IOException` unless `OVERWRITE true` is set.
-- CSV writes each value as its `CAST(... AS VARCHAR)` text. By default, an unquoted empty field is SQL null and `""` is empty text. Use the same marker on export and import, for example `COPY items TO 'items.csv' (NULL 'NA')` and `COPY items FROM 'items.csv' (NULL 'NA')`. A quoted `"NA"` stays literal text. Markers cannot contain delimiters, quotes or line breaks.
+- Unless a temporal layout is supplied, CSV writes each value as its `CAST(... AS VARCHAR)` text. By default, an unquoted empty field is SQL null and `""` is empty text. Use the same marker on export and import, for example `COPY items TO 'items.csv' (NULL 'NA')` and `COPY items FROM 'items.csv' (NULL 'NA')`. A quoted `"NA"` stays literal text. Markers cannot contain delimiters, quotes or line breaks.
 - JSON writes booleans, strings, integers, exact decimals and finite floating-point values natively. Wide integer and decimal values retain their digits as JSON numbers. NaN, infinity, dates, timestamps, UUIDs and BLOBs are written as their `CAST(... AS VARCHAR)` text. SQL null is JSON `null`.
 - Parquet keeps the declared SQL type of each column, including empty and all-null columns. BOOLEAN, 8- to 64-bit integers, REAL, DOUBLE, DECIMAL, VARCHAR, BLOB, UUID, DATE, TIME, TIMESTAMP, `TIMESTAMP_MS`, `TIMESTAMP_NS`, TIMESTAMP WITH TIME ZONE, lists, structs and maps are supported at any nesting level. `TIMESTAMP_S` is stored in milliseconds, JSON as VARCHAR and a fixed array as a list. Unpartitioned output streams when every column has a declared type.
 - Parquet files must stay within the [fixed Parquet limits](parquet-reader.md#limits). `COPY TO` and `EXPORT DATABASE` [divide wide columns](parquet-write.md#page-and-group-sizes) to stay within them. A single value of about 64 MiB or more fails before the file is published, and the error names the column. Use CSV or JSON for such values.
@@ -88,8 +115,8 @@ By default an existing directory fails. **Partitioned `OVERWRITE true` replaces 
 - CSV conversion failures identify the record and target column without printing the field value. A single input counts its header as record one.
 - JSON and Parquet fields map to target columns by name. A missing field is SQL null. Nested JSON is converted according to the declared target type. For a VARCHAR target, JSON object or array text remains text.
 - JSON input may be JSON Lines, concatenated objects or one array. Each record is limited to 16 MiB. `IMPORT DATABASE` accepts records of up to 1,000,000,000 bytes, so it can read every row that an export wrote.
-- CSV, JSON and Parquet rows are streamed across input files without concatenating them into a list. The CSV header option applies separately to each file. When more than one file is read, CSV conversion diagnostics count data rows across all files from one, excluding headers. Width errors count records within the current file. The insert writer buffers converted rows until all inputs succeed.
-- All input files form one atomic `INSERT` statement. A conversion, width or constraint error, or cancellation, inserts no rows from the statement, even inside a caller's transaction.
+- CSV, JSON and Parquet rows are streamed across input files without concatenating them into a list. The CSV header option applies separately to each file. When more than one file is read, CSV conversion diagnostics count data rows across all files from one, excluding headers. Width errors and the structured positions in `FileDiagnostic` count records within the current file. The insert writer buffers converted rows until all inputs succeed.
+- All input files form one atomic `INSERT` statement. By default, a conversion or width error aborts the statement. With `IGNORE_ERRORS`, accepted rows still share a single insertion. Constraint failures and cancellation roll back every row in either mode, even inside a caller's transaction.
 
 ## EXPORT DATABASE and IMPORT DATABASE
 

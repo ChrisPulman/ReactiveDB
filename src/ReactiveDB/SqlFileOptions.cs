@@ -79,6 +79,21 @@ internal sealed partial record SqlFileOptions(string[] Paths, string? Filename, 
     /// <summary>Gets the optional decoded text size limit.</summary>
     internal long? MaxDecodedBytes { get; init; }
 
+    /// <summary>Gets whether JSON settings were explicitly requested.</summary>
+    internal bool HasJsonOptions { get; init; }
+
+    /// <summary>Gets the JSON parser depth bound, limited to 256 levels for safety.</summary>
+    internal int MaximumDepth { get; init; } = JsonReadLimits.DefaultDepth;
+
+    /// <summary>Gets the maximum UTF-8 bytes retained for each JSON value.</summary>
+    internal int MaximumObjectSize { get; init; } = JsonReadLimits.DefaultObjectBytes;
+
+    /// <summary>Gets the distinct nested field threshold for map inference; defaults preserve JSON values.</summary>
+    internal int MapInferenceThreshold { get; init; } = int.MaxValue;
+
+    /// <summary>Gets the minimum average nested field appearance before map inference.</summary>
+    internal double FieldAppearanceThreshold { get; init; }
+
     /// <summary>Gets the schema captured before reopening a forward-only CSV stream.</summary>
     internal string?[]? DecodedTypes { get; init; }
 
@@ -153,8 +168,30 @@ internal sealed partial record SqlFileOptions(string[] Paths, string? Filename, 
         "HIVE_PARTITIONING" => options with { HivePartitioning = Boolean(value) },
         "HIVE_TYPES" => options with { HiveTypes = ReadPartitionTypes(value) },
         "UNION_BY_NAME" => options with { UnionByName = Boolean(value) },
+        _ => ApplyJson(options, key, value),
+    };
+
+    /// <summary>Binds structural JSON options before trying the CSV option families.</summary>
+    /// <param name="options">Previously parsed settings.</param>
+    /// <param name="key">Normalized option name.</param>
+    /// <param name="value">Option literal.</param>
+    /// <returns>Updated settings.</returns>
+    private static SqlFileOptions ApplyJson(SqlFileOptions options, string key, string value) => key switch
+    {
+        "MAXIMUM_DEPTH" => options with { HasJsonOptions = true, MaximumDepth = (int)Integer(value, 1, JsonReadLimits.MaximumDepth) },
+        "MAXIMUM_OBJECT_SIZE" => options with { HasJsonOptions = true, MaximumObjectSize = (int)Integer(value, 1, int.MaxValue) },
+        "MAP_INFERENCE_THRESHOLD" => options with { HasJsonOptions = true, MapInferenceThreshold = value == "-1" ? int.MaxValue : (int)Integer(value, 0, int.MaxValue) },
+        "FIELD_APPEARANCE_THRESHOLD" => options with { HasJsonOptions = true, FieldAppearanceThreshold = Appearance(value) },
         _ => ApplyCsv(options, key, value),
     };
+
+    /// <summary>Reads a finite fraction controlling sparse object inference.</summary>
+    /// <param name="value">Invariant numeric fraction.</param>
+    /// <returns>A fraction between zero and one.</returns>
+    /// <exception cref="FormatException">The fraction is invalid.</exception>
+    private static double Appearance(string value) => double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var result) && double.IsFinite(result) && result is >= 0 and <= 1
+        ? result
+        : throw new FormatException("field_appearance_threshold must be between zero and one.");
 
     /// <summary>Applies an option specific to delimited text.</summary>
     /// <param name="options">Previously parsed settings.</param>

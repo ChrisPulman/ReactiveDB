@@ -172,6 +172,20 @@ internal sealed class ArrowFlatWriter
     {
         switch (value)
         {
+            case int[] numbers:
+            {
+                Pad(OffsetSize, 0);
+                var start = _bytes.Count;
+                Pad(1, 0, checked(OffsetSize * (numbers.Length + 1)));
+                Set(start, numbers.Length);
+                for (var index = 0; index < numbers.Length; index++)
+                {
+                    Set(start + (OffsetSize * (index + 1)), numbers[index]);
+                }
+
+                return start;
+            }
+
             case string text:
             {
                 var bytes = Encoding.UTF8.GetBytes(text);

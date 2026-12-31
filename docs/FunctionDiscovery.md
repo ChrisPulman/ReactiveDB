@@ -31,4 +31,6 @@ ORDER BY function_name;
 
 The built-in entries include signatures across numeric and bit operations, text, temporal functions, lists, vectors, maps, JSON, aggregates and series. Aliases with their own rows name the canonical function in `alias_of`: `strpos` reports `instr` and `mean` reports `avg`. The column is null for canonical names and macros. Built-ins are marked `internal = true` and have negative `function_oid` values. These IDs identify catalog entries and should not be treated as durable application identifiers across versions or catalog changes. Macro entries have their own catalog identities and schema attribution.
 
+Functions of a loaded [application extension](application-extensions.md) are listed with the type `scalar`, `table` or `aggregate`. A table function has the return type `TABLE`.
+
 The catalog is a discovery aid, not an exhaustive list of everything the SQL engine can execute. Missing entries do not establish that a function is unsupported. A listed signature does not replace the function's type, value, context or extension requirements. Descriptive fields such as `description`, `comment`, `examples`, `stability` and `categories` may be null. See [Native SQL catalog](NativeCatalog.md) for related catalog functions and snapshot considerations.

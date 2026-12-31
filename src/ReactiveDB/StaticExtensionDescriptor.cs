@@ -80,6 +80,9 @@ internal sealed class StaticExtensionDescriptor<TContext, TService>
     /// <summary>Gets capability metadata.</summary>
     internal ImmutableArray<string> Capabilities { get; }
 
+    /// <summary>Gets the application description, or null for a built-in or function bundle.</summary>
+    internal ApplicationExtension? Application { get; init; }
+
     /// <summary>Gets the statically rooted factory.</summary>
     internal Func<TContext, TService> Factory { get; }
 

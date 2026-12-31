@@ -60,6 +60,7 @@ Build schemas from these descriptors:
 - `ArrowNestedType.Map(key, value)` describes an ordered sequence of key-value entries. See [Arrow maps](ArrowMaps.md).
 - `ArrowNestedType.RunEndEncoded(value, runEndBitWidth)` describes [run-end encoded values](ArrowRuns.md). Run ends are signed 16-, 32- or 64-bit integers; consecutive equal values, including nulls, are coalesced into runs.
 - `ArrowNestedType.Struct(fields)` describes named fields using an ordered `IReadOnlyDictionary<string, ArrowNestedType>`.
+- `ArrowNestedType.SparseUnion(fields)` and `ArrowNestedType.DenseUnion(fields)` describe tagged alternatives. See [Arrow unions](ArrowUnions.md).
 
 Represent list and list-view values with `object?[]`, struct values with `Dictionary<string, object?>`, and map values with `KeyValuePair<object, object?>[]`. Map entry order and duplicate keys are preserved. Keys must be non-null and values may be null. Nested values can contain other nested values. Scalar values must match their declared CLR type. Schema nesting is limited to 32 levels and 65,536 nodes. Nested dictionary encoding is not supported.
 

@@ -35,6 +35,9 @@ internal sealed record SqlDefinitions(ImmutableHashSet<string> Schemas, Immutabl
     /// <summary>Gets the persistent role, membership and privilege catalog.</summary>
     internal SqlSecurityCatalog Security { get; init; } = SqlSecurityCatalog.Empty;
 
+    /// <summary>Gets the objects of extensions by extension and object name.</summary>
+    internal ImmutableSortedDictionary<string, ExtensionObject> ExtensionObjects { get; init; } = ExtensionObjectStore.Empty;
+
     /// <summary>Gets database-local macros that shadow persisted definitions and never enter a journal or checkpoint.</summary>
     internal ImmutableDictionary<string, SqlMacro> TemporaryMacros { get; init; } = ImmutableDictionary.Create<string, SqlMacro>(StringComparer.OrdinalIgnoreCase);
 
@@ -42,7 +45,7 @@ internal sealed record SqlDefinitions(ImmutableHashSet<string> Schemas, Immutabl
     internal bool HasTemporary { get; init; }
 
     /// <summary>Gets a value indicating whether the catalog has no user schema or macro, so it can be stored in the oldest payload versions.</summary>
-    internal bool IsEmpty => Schemas.IsEmpty && Macros.IsEmpty && Types.IsEmpty && Security.IsEmpty;
+    internal bool IsEmpty => Schemas.IsEmpty && Macros.IsEmpty && Types.IsEmpty && Security.IsEmpty && ExtensionObjects.IsEmpty;
 
     /// <summary>Writes schema and macro changes as reserved catalog entries.</summary>
     /// <param name="writer">Checkpoint or journal writer.</param>
@@ -80,6 +83,7 @@ internal sealed record SqlDefinitions(ImmutableHashSet<string> Schemas, Immutabl
         }
 
         WriteMacros(writer, before, after);
+        ExtensionObjectStore.Write(writer, before.ExtensionObjects, after.ExtensionObjects);
         if (ReferenceEquals(before.Security, after.Security) || (before.Security.IsEmpty && after.Security.IsEmpty))
         {
             return;
@@ -109,6 +113,11 @@ internal sealed record SqlDefinitions(ImmutableHashSet<string> Schemas, Immutabl
     internal SqlDefinitions Read(JsonElement entry)
     {
         var kind = entry[0].GetString();
+        if (kind == ExtensionObjectStore.Entry)
+        {
+            return this with { ExtensionObjects = ExtensionObjectStore.Read(ExtensionObjects, entry) };
+        }
+
         var name = RecoveryContent.Text(entry[1]);
         const int removal = 2;
         var removed = entry.GetArrayLength() == removal;

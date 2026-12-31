@@ -17,6 +17,18 @@ public sealed class ParquetWriteOptions
     /// <summary>Gets the page codec, defaulting to uncompressed.</summary>
     public ParquetCompression Compression { get; init; }
 
+    /// <summary>Gets the estimated page byte target, from 1 through 33,554,432. Defaults to 8,388,608.</summary>
+    /// <remarks>Pages normally end at row boundaries; a large row or value can exceed this target within the reader's limits.</remarks>
+    public int PageSize { get; init; } = 8_388_608;
+
+    /// <summary>Gets the data page version, either 1 (the default) or 2.</summary>
+    /// <remarks>Version 2 never splits rows. A row exceeding the hard page limit raises <see cref="ArgumentException"/>.</remarks>
+    public int PageVersion { get; init; } = 1;
+
+    /// <summary>Gets an optional codec level: Gzip 0–9, Brotli 0–11 or Zstandard 1–22.</summary>
+    /// <remarks>Null preserves the codec's existing default. Other codecs reject an explicit level.</remarks>
+    public int? CompressionLevel { get; init; }
+
     /// <summary>Gets a value indicating whether stored page bodies carry CRC32 checksums.</summary>
     public bool WritePageChecksums { get; init; }
 

@@ -27,4 +27,10 @@ internal sealed class ExtensionStatementCapture
 
     /// <summary>Gets the sanitized relation captured at the same boundary.</summary>
     internal SqlExtensionCatalog Catalog => _catalog.Value;
+
+    /// <summary>Checks whether a captured extension reads a stored object.</summary>
+    /// <param name="stored">Stored object.</param>
+    /// <returns>Whether the object is available.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal bool Reads(ExtensionObject stored) => Catalog.Reads(stored);
 }

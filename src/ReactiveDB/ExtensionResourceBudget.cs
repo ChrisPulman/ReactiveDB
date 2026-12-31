@@ -48,45 +48,55 @@ internal sealed class ExtensionResourceBudget
     /// <summary>Reserves both dimensions atomically or leaves both unchanged.</summary>
     /// <param name="memoryBytes">Nonnegative bytes to reserve.</param>
     /// <returns>An idempotent release lease.</returns>
-    /// <exception cref="InvalidOperationException">The resource budget is exhausted.</exception>
-    internal IDisposable Reserve(long memoryBytes)
+    /// <exception cref="ExtensionException">The resource budget is exhausted.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal IDisposable Reserve(long memoryBytes) => Reserve(memoryBytes, 1);
+
+    /// <summary>Reserves memory and zero or more work slots atomically or leaves both unchanged.</summary>
+    /// <param name="memoryBytes">Nonnegative bytes to reserve.</param>
+    /// <param name="slots">Concurrent operations to reserve.</param>
+    /// <returns>An idempotent release lease.</returns>
+    /// <exception cref="ExtensionException">The resource budget is exhausted.</exception>
+    internal IDisposable Reserve(long memoryBytes, int slots)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(memoryBytes);
         lock (_gate)
         {
-            if (memoryBytes > _memoryLimit - _memory || _concurrency >= _concurrencyLimit)
+            if (memoryBytes > _memoryLimit - _memory || slots > _concurrencyLimit - _concurrency)
             {
-                throw new InvalidOperationException("ExtensionResourceLimit");
+                throw new ExtensionException(ExtensionErrorCode.ResourceLimit, null, ExtensionPhase.Activation, "The memory or concurrency limit of the host policy is exhausted.");
             }
 
-            var lease = new Lease(this, memoryBytes);
+            var lease = new Lease(this, memoryBytes, slots);
             _memory += memoryBytes;
-            _concurrency++;
+            _concurrency += slots;
             return lease;
         }
     }
 
     /// <summary>Releases the reservation exactly once through its lease.</summary>
     /// <param name="memoryBytes">Reserved bytes.</param>
-    private void Release(long memoryBytes)
+    /// <param name="slots">Reserved operations.</param>
+    private void Release(long memoryBytes, int slots)
     {
         lock (_gate)
         {
             _memory -= memoryBytes;
-            _concurrency--;
+            _concurrency -= slots;
         }
     }
 
     /// <summary>Owns one atomic reservation.</summary>
     /// <param name="owner">Owning account.</param>
     /// <param name="memoryBytes">Reserved bytes.</param>
-    private sealed class Lease(ExtensionResourceBudget owner, long memoryBytes) : IDisposable
+    /// <param name="slots">Reserved operations.</param>
+    private sealed class Lease(ExtensionResourceBudget owner, long memoryBytes, int slots) : IDisposable
     {
         /// <summary>Account cleared atomically on release.</summary>
         private ExtensionResourceBudget? _owner = owner;
 
         /// <summary>Releases once even when disposal races.</summary>
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-        public void Dispose() => Interlocked.Exchange(ref _owner, null)?.Release(memoryBytes);
+        public void Dispose() => Interlocked.Exchange(ref _owner, null)?.Release(memoryBytes, slots);
     }
 }

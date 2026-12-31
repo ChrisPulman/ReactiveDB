@@ -65,6 +65,11 @@ public static partial class ArrowIpc
                 return ReadRuns(runs, rows, nullCount);
             }
 
+            if (field.Nested is { Kind: UnionType } union)
+            {
+                return ReadUnion(union, rows, nullCount);
+            }
+
             var validity = ReadValidity(ReadNextBuffer(), rows, nullCount, field.Name);
             if (field.Nested is { } layout)
             {
@@ -93,6 +98,34 @@ public static partial class ArrowIpc
                 ArrowIpcField.BinaryWidth => ReadVariable(validity, data, ReadNextBuffer(), rows, field.Name, field.LargeOffsets, false),
                 _ => ReadFixedValues(validity, data, rows, field),
             };
+        }
+
+        /// <summary>Reads union tags and checked child selections.</summary>
+        /// <param name="layout">Union schema.</param>
+        /// <param name="rows">Logical row count.</param>
+        /// <param name="nullCount">Parent null count, which must be zero.</param>
+        /// <returns>Owned tagged child values.</returns>
+        /// <exception cref="FormatException">A type code, offset, or child length is invalid.</exception>
+        private object?[] ReadUnion(ArrowChildLayout layout, int rows, long nullCount)
+        {
+            var tags = ReadNextBuffer();
+            var offsets = layout.Size == 1 ? ReadNextBuffer() : ReadOnlyMemory<byte>.Empty;
+            ValidateUnionBuffers(layout.Size, rows, nullCount, tags.Length, offsets.Length);
+
+            var children = new object?[layout.Children.Length][];
+            for (var index = 0; index < children.Length; index++)
+            {
+                var count = ReadChildLength();
+                if (layout.Size == 0 && count != rows)
+                {
+                    throw new FormatException("Arrow sparse union child length differs from its parent.");
+                }
+
+                budget.ConsumeRecords(count, 1, true);
+                children[index] = Read(layout.Children[index], count);
+            }
+
+            return SelectUnionValues(layout, rows, tags, offsets, children, ref _runBytes);
         }
 
         /// <summary>Validates physical runs before reading their compact values.</summary>

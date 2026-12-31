@@ -5,7 +5,7 @@
 namespace ReactiveDB.Tests;
 
 /// <summary>Verifies physical sibling pruning and residual query behavior.</summary>
-public sealed class ParquetNestedProjectionTests
+public sealed partial class ParquetNestedProjectionTests
 {
     /// <summary>Nested struct field.</summary>
     private const string Inner = "inner";
@@ -15,6 +15,38 @@ public sealed class ParquetNestedProjectionTests
 
     /// <summary>Root integer field.</summary>
     private const string Outside = "outside";
+
+    /// <summary>Flat dependency collection retains physical names without binding logical types.</summary>
+    /// <param name="query">Bound SQL.</param>
+    /// <param name="expected">Selected physical ordinals, or null for complete input.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments("SELECT a + b AS result FROM input WHERE c > 1 ORDER BY a", "0,1,2")]
+    [Arguments("SELECT input.b FROM input WHERE a > 1", "0,1")]
+    [Arguments("SELECT 'a' AS label, b FROM input", "1")]
+    [Arguments("SELECT p.a, b FROM input p", null)]
+    [Arguments("SELECT * FROM input", null)]
+    [Arguments("SELECT 1 FROM input", null)]
+    [Arguments("SELECT \"a\" FROM input", null)]
+    [Arguments("SELECT a, \u00E9 FROM input", null)]
+    [Arguments("SELECT a FROM input JOIN input p ON a = p.b", null)]
+    public async Task PlansFlatDependencies(string query, string? expected)
+    {
+        var selected = Parquet.PlanFlatProjection(["a", "b", "c", "unselected"], query);
+        await Assert.That(selected is null ? null : string.Join(',', selected)).IsEqualTo(expected);
+    }
+
+    /// <summary>Physical names outside token syntax retain the binder's precedence rules.</summary>
+    /// <param name="name">Unsupported physical name.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments("input.a")]
+    [Arguments("a$b")]
+    [Arguments("\u00E9")]
+    [Arguments("1a")]
+    [Arguments("")]
+    public async Task RetainsUnsupportedFlatNames(string name) =>
+        await Assert.That(Parquet.PlanFlatProjection([name, "a"], "SELECT input.a FROM input")).IsNull();
 
     /// <summary>Evaluates a SQL expression on struct fields inside a repeated Parquet column.</summary>
     /// <param name="function">The stream SQL reader alias.</param>
@@ -34,7 +66,7 @@ public sealed class ParquetNestedProjectionTests
         ParquetField[] fields =
         [
             ParquetField.Scalar(id, typeof(int)),
-            ParquetField.List(items, ParquetField.Struct("element", [ParquetField.Scalar("n", typeof(int))])),
+            ParquetField.List(items, ParquetField.Struct("element", [ParquetField.Scalar("n", typeof(int)), ParquetField.Scalar(Sibling, typeof(string))])),
         ];
         IReadOnlyDictionary<string, object?>[] rows =
         [
@@ -42,8 +74,10 @@ public sealed class ParquetNestedProjectionTests
             new Dictionary<string, object?> { [id] = emptyListId, [items] = Array.Empty<object?>() },
             new Dictionary<string, object?> { [id] = nullListId, [items] = null },
         ];
-        await using var stream = new MemoryStream();
+        await using var stream = new TrackingStream();
         _ = await Parquet.WriteFieldsAsync(rows.ToAsyncEnumerable(), fields, stream, default);
+        var metadata = await Parquet.ReadColumnMetadataAsync(stream, default);
+        stream.Reads.Clear();
         var query = $"SELECT list_transform({items}, lambda item: struct_extract(item, 'n')) AS {resultColumn} FROM {function}('input') ORDER BY {id}";
         var projected = await Parquet.QueryParquetAsync(stream, query, default).ToListAsync();
 
@@ -54,6 +88,13 @@ public sealed class ParquetNestedProjectionTests
         await Assert.That(populated[1]).IsEqualTo(expected);
         await Assert.That(((IReadOnlyList<object?>)projected[1][resultColumn]!).Count).IsEqualTo(0);
         await Assert.That(projected[2][resultColumn]).IsNull();
+        foreach (var column in metadata)
+        {
+            var start = column.DictionaryPageOffset ?? column.DataPageOffset;
+            var end = start + column.CompressedSize;
+            await Assert.That(stream.Reads.Exists(read => read.Start < end && read.End > start))
+                .IsEqualTo(column.Path[^1] != Sibling);
+        }
     }
 
     /// <summary>Literal dotted root columns retain precedence over nested traversal.</summary>
@@ -81,10 +122,12 @@ public sealed class ParquetNestedProjectionTests
     {
         await using var stream = await FixtureAsync(true);
         var projected = await Parquet.QueryParquetAsync(stream, "SELECT g.inner.x FROM parquet_scan('input')", default).ToListAsync();
-        var complete = await Parquet.QueryParquetAsync(stream, "SELECT (g.inner.x) FROM parquet_scan('input')", default).ToListAsync();
+        var complete = await Parquet.ReadAsync(stream, default).ToListAsync();
         for (var index = 0; index < projected.Count; index++)
         {
-            await Assert.That(projected[index].Values).IsEquivalentTo(complete[index].Values);
+            var group = complete[index]["g"] as IReadOnlyDictionary<string, object?>;
+            var inner = group?[Inner] as IReadOnlyDictionary<string, object?>;
+            await Assert.That(projected[index]["g.inner.x"]).IsEqualTo(inner?["x"]);
         }
 
         await Assert.That(projected.Count).IsEqualTo(complete.Count);
@@ -160,16 +203,18 @@ public sealed class ParquetNestedProjectionTests
         await Assert.That(stream.CanRead).IsTrue();
     }
 
-    /// <summary>Dependencies in predicates and expressions retain the complete reader.</summary>
+    /// <summary>Predicates, expressions and multiple selections retain exactly their dependencies.</summary>
     /// <param name="query">SQL projection and predicate.</param>
+    /// <param name="retained">Required physical leaf paths.</param>
     /// <returns>Verification completion.</returns>
     [Test]
-    [Arguments("SELECT g.inner.x FROM read_parquet('input') WHERE outside = 1")]
-    [Arguments("SELECT (g.inner.x) FROM read_parquet('input')")]
-    [Arguments("SELECT g.inner.x, outside FROM read_parquet('input')")]
-    [Arguments("SELECT * FROM read_parquet('input')")]
-    [Arguments("SELECT input.outside FROM read_parquet('input')")]
-    public async Task FallsBackForOtherDependencies(string query)
+    [Arguments("SELECT g.inner.x FROM read_parquet('input') WHERE outside = 1", "g.inner.x,outside")]
+    [Arguments("SELECT (g.inner.x) FROM read_parquet('input')", "g.inner.x")]
+    [Arguments("SELECT g.inner.x, outside FROM read_parquet('input')", "g.inner.x,outside")]
+    [Arguments("SELECT * FROM read_parquet('input')", "g.inner.x,g.inner.y,g.sibling,outside,tags.list.element")]
+    [Arguments("SELECT input.outside FROM read_parquet('input')", "g.inner.x,g.inner.y,g.sibling,outside,tags.list.element")]
+    [Arguments("SELECT g.inner.x + outside AS result FROM read_parquet('input') WHERE g.inner.y = 'payload' ORDER BY result", "g.inner.x,g.inner.y,outside")]
+    public async Task ReadsExpressionDependencies(string query, string retained)
     {
         await using var stream = await FixtureAsync();
         var metadata = await Parquet.ReadColumnMetadataAsync(stream, default);
@@ -178,7 +223,10 @@ public sealed class ParquetNestedProjectionTests
         await Assert.That(rows.Count).IsGreaterThan(0);
         foreach (var column in metadata)
         {
-            await Assert.That(stream.Reads.Exists(read => read.Start == (column.DictionaryPageOffset ?? column.DataPageOffset))).IsTrue();
+            var start = column.DictionaryPageOffset ?? column.DataPageOffset;
+            var end = start + column.CompressedSize;
+            await Assert.That(stream.Reads.Exists(read => read.Start < end && read.End > start))
+                .IsEqualTo(retained.Split(',').Contains(string.Join('.', column.Path), StringComparer.Ordinal));
         }
     }
 
