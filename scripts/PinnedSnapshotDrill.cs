@@ -6,6 +6,8 @@
 #:project ../src/ReactiveDB/ReactiveDB.csproj
 #:include DirectoryCleanup.cs
 
+using System.ComponentModel;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
@@ -152,7 +154,7 @@ try
         summary["versionsSkippedByStalledWatch"] = resumed - watchedVersion - 1;
         Check(resumed == finalVersion, "The resumed watch did not yield the latest committed version.");
 
-        var (pinCollected, watchCollected) = await holder.ReleaseAsync();
+        var (pinCollected, watchCollected) = await holder.ReleaseAsync(failures);
         Check(pinCollected, "The pinned snapshot remained reachable after release.");
         Check(watchCollected, "The stalled watch snapshot remained reachable after enumerator disposal.");
         var released = Drill.CollectedManagedBytes();
@@ -380,12 +382,14 @@ namespace PinnedDrill
         /// <param name="snapshot">Snapshot to read.</param>
         /// <param name="prefix">Expected payload prefix.</param>
         /// <param name="cancellationToken">Cancellation token.</param>
+        /// <param name="holder">Receives a weak diagnostic handle when reading the stalled watch.</param>
         /// <returns>Observed counts.</returns>
         /// <exception cref="InvalidOperationException">The aggregate returned no row.</exception>
-        internal static async Task<Counts> CountAsync(DatabaseSnapshot snapshot, string prefix, CancellationToken cancellationToken)
+        internal static async Task<Counts> CountAsync(DatabaseSnapshot snapshot, string prefix, CancellationToken cancellationToken, Holder? holder = null)
         {
             var sql = $"SELECT COUNT(*) AS n, SUM(CASE WHEN payload LIKE '{prefix}%' THEN 1 ELSE 0 END) AS original, SUM(id) AS total FROM pinned";
             var rows = snapshot.QuerySql(sql, cancellationToken).GetAsyncEnumerator(cancellationToken);
+            holder?.TrackWatchedQuery(rows);
             await using (rows.ConfigureAwait(false))
             {
                 if (!await rows.MoveNextAsync().ConfigureAwait(false))
@@ -496,9 +500,18 @@ namespace PinnedDrill
             long JournalSegmentsAfterRetryCheckpoint,
             WeakReference<DatabaseSnapshot> Winner);
 
-        /// <summary>Owns every strong reference to the pinned resources so release is observable.</summary>
+        /// <summary>Owns the drill's explicit pins and observes their reachability after release.</summary>
         internal sealed class Holder
         {
+            /// <summary>Upper bound on the return of frames that held a released snapshot.</summary>
+            private static readonly TimeSpan ReleaseBound = TimeSpan.FromSeconds(5);
+
+            /// <summary>Upper bound on optional heap dump collection.</summary>
+            private static readonly TimeSpan DumpBound = TimeSpan.FromSeconds(30);
+
+            /// <summary>Upper bound on waiting for a stopped collector to exit.</summary>
+            private static readonly TimeSpan DumpShutdownBound = TimeSpan.FromSeconds(5);
+
             /// <summary>Snapshot retained from before the rewrite sequence.</summary>
             private DatabaseSnapshot? _pinned;
 
@@ -510,6 +523,18 @@ namespace PinnedDrill
 
             /// <summary>Weak handle to the stalled watch's first item.</summary>
             private WeakReference<DatabaseSnapshot>? _watchHandle;
+
+            /// <summary>Weak diagnostic handle to the disposed watch iterator.</summary>
+            private WeakReference<IAsyncEnumerator<DatabaseSnapshot>>? _watchIterator;
+
+            /// <summary>Weak diagnostic handle to the stalled snapshot's disposed query iterator.</summary>
+            private WeakReference<IAsyncEnumerator<IReadOnlyDictionary<string, object?>>>? _watchedQueryIterator;
+
+            /// <summary>Weak diagnostic handle to the task returned by the stalled snapshot's read.</summary>
+            private WeakReference<Task<Counts>>? _watchedQueryTask;
+
+            /// <summary>Version first yielded by the watch, for finding the snapshot in a dump.</summary>
+            private long _watchedVersion;
 
             /// <summary>Retains the current snapshot.</summary>
             /// <param name="file">Open database.</param>
@@ -530,13 +555,15 @@ namespace PinnedDrill
             internal async Task<long> StallWatchAsync(DatabaseFile file)
             {
                 _watch = file.WatchAsync(CancellationToken.None).GetAsyncEnumerator();
+                _watchIterator = new(_watch);
                 if (!await _watch.MoveNextAsync())
                 {
                     throw new InvalidOperationException("The watch ended before yielding.");
                 }
 
                 _watchHandle = new(_watch.Current);
-                return _watch.Current.Version;
+                _watchedVersion = _watch.Current.Version;
+                return _watchedVersion;
             }
 
             /// <summary>Reads the pinned snapshot.</summary>
@@ -550,8 +577,17 @@ namespace PinnedDrill
             /// <param name="cancellationToken">Cancellation token.</param>
             /// <returns>Observed counts.</returns>
             [MethodImpl(MethodImplOptions.NoInlining)]
-            internal Task<Counts> ReadWatchedAsync(CancellationToken cancellationToken) =>
-                CountAsync(_watch!.Current, Prefix(0), cancellationToken);
+            internal Task<Counts> ReadWatchedAsync(CancellationToken cancellationToken)
+            {
+                var task = CountAsync(_watch!.Current, Prefix(0), cancellationToken, this);
+                _watchedQueryTask = new(task);
+                return task;
+            }
+
+            /// <summary>Tracks the watched query iterator without prolonging its lifetime.</summary>
+            /// <param name="iterator">Query iterator owned by the count operation.</param>
+            internal void TrackWatchedQuery(IAsyncEnumerator<IReadOnlyDictionary<string, object?>> iterator) =>
+                _watchedQueryIterator = new(iterator);
 
             /// <summary>Resumes the stalled watch once.</summary>
             /// <returns>Version yielded after resumption.</returns>
@@ -568,15 +604,111 @@ namespace PinnedDrill
             }
 
             /// <summary>Drops the pin and disposes the watch, then checks reachability.</summary>
+            /// <param name="failures">Receives diagnostics if the stalled snapshot survives.</param>
             /// <returns>Whether the pinned and first watched snapshots were collected.</returns>
             [MethodImpl(MethodImplOptions.NoInlining)]
-            internal async Task<(bool Pinned, bool Watched)> ReleaseAsync()
+            internal async Task<(bool Pinned, bool Watched)> ReleaseAsync(List<string> failures)
             {
+                // A read that completed asynchronously resumes its caller on the reader's own stack. Leave it before measuring.
+                await Task.Yield();
                 await _watch!.DisposeAsync();
                 _watch = null;
                 _pinned = null;
-                _ = CollectedManagedBytes();
-                return (!_pinnedHandle!.TryGetTarget(out _), !_watchHandle!.TryGetTarget(out _));
+                var started = Stopwatch.GetTimestamp();
+                bool pinned;
+                bool watched;
+                do
+                {
+                    // The previous thread can still be returning from the reader's frames. A real leak survives the whole wait.
+                    _ = CollectedManagedBytes();
+                    pinned = !IsAlive(_pinnedHandle!);
+                    watched = !IsAlive(_watchHandle!);
+                }
+                while (!(pinned && watched) && Stopwatch.GetElapsedTime(started) < ReleaseBound);
+
+                if (!watched)
+                {
+                    ReportWatchRetention(failures);
+                    CaptureRetentionDump(failures);
+                }
+
+                return (pinned, watched);
+            }
+
+            /// <summary>Checks a weak handle without leaving its target in the caller's frame during a dump.</summary>
+            /// <typeparam name="T">Type of the weak target.</typeparam>
+            /// <param name="handle">Weak diagnostic handle.</param>
+            /// <returns>Whether the target survived the release collection.</returns>
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            private static bool IsAlive<T>(WeakReference<T> handle)
+                where T : class => handle.TryGetTarget(out _);
+
+            /// <summary>Optionally captures a heap dump on the failing frame for SOS dumpobj and gcroot.</summary>
+            /// <param name="failures">Receives the dump collection outcome.</param>
+            /// <remarks>Set REACTIVEDB_PINNED_SNAPSHOT_DUMP to an output file path and put dotnet-dump on PATH to capture it.</remarks>
+            private static void CaptureRetentionDump(List<string> failures)
+            {
+                var path = Environment.GetEnvironmentVariable("REACTIVEDB_PINNED_SNAPSHOT_DUMP");
+                if (string.IsNullOrWhiteSpace(path))
+                {
+                    return;
+                }
+
+                if (File.Exists(path))
+                {
+                    failures.Add($"The snapshot GC root dump path already exists: '{path}'.");
+                    return;
+                }
+
+                var start = new ProcessStartInfo("dotnet-dump")
+                {
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    RedirectStandardOutput = true,
+                    ArgumentList = { "collect", "--process-id", Environment.ProcessId.ToString(CultureInfo.InvariantCulture), "--type", "Heap", "--output", path },
+                };
+                try
+                {
+                    using var collector = Process.Start(start);
+                    if (collector is null)
+                    {
+                        failures.Add("The snapshot GC root dump collector did not start.");
+                        return;
+                    }
+
+                    collector.BeginOutputReadLine();
+                    if (!collector.WaitForExit(DumpBound))
+                    {
+                        collector.Kill(entireProcessTree: true);
+                        _ = collector.WaitForExit(DumpShutdownBound);
+                        failures.Add("The snapshot GC root dump collector timed out.");
+                    }
+                    else
+                    {
+                        failures.Add(File.Exists(path)
+                            ? $"Snapshot GC root dump file '{path}'. Match the version with dumpheap -type ReactiveDB.DatabaseSnapshot and dumpobj, then run gcroot on its address."
+                            : "The snapshot GC root dump collector did not produce a file.");
+                    }
+                }
+                catch (Exception exception) when (exception is Win32Exception or InvalidOperationException)
+                {
+                    failures.Add($"The snapshot GC root dump collector failed: {exception.Message}");
+                }
+            }
+
+            /// <summary>Reports which candidate owners survived the same collection as the stalled snapshot.</summary>
+            /// <param name="failures">Receives the snapshot identity and liveness of candidate owners.</param>
+            private void ReportWatchRetention(List<string> failures)
+            {
+                var runtime = System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription;
+                var architecture = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture;
+                var identity = string.Create(CultureInfo.InvariantCulture, $"Snapshot version {_watchedVersion} survived release in process {Environment.ProcessId}");
+                failures.Add(string.Create(CultureInfo.InvariantCulture, $"{identity} on {runtime} ({architecture}, {Environment.ProcessorCount} processors)."));
+                var watchIteratorAlive = IsAlive(_watchIterator!);
+                var queryIteratorAlive = IsAlive(_watchedQueryIterator!);
+                var queryTaskAlive = IsAlive(_watchedQueryTask!);
+                var query = $"watched query iterator={queryIteratorAlive}, watched query task={queryTaskAlive}";
+                failures.Add($"Candidate liveness after disposal: DatabaseFile.WatchAsync iterator={watchIteratorAlive}, {query}.");
             }
         }
 

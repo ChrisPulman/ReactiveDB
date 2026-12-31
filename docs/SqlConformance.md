@@ -202,7 +202,7 @@ Each row names success and error or boundary tests. The last column identifies o
 | OPS-09 | `SqlOperationCriteriaTests.ImportPreservesQuotedFields`, `ShellImportTests.PreservesQuotedRecords` | `ShellImportTests.RollsBackDefaultImport`, `ShellImportTests.RejectLimitRollsBackCreation`, `SqlCopyTests.FailedLoadsAreAtomic` | None |
 | OPS-10 | `ShellApplicationTests.OnceOutput`, `ShellCommandTests.OutputDestinations` | `ShellCommandTests.OutputFailureRecovery` | None |
 | OPS-11 | `SqlOperationCriteriaTests.RestoreUsesCapturedRows`, `SnapshotBackupTests.RecoversCapturedCommit` | `SqlOperationCriteriaTests.RestoreUsesCapturedRows`, `MalformedInputRegressionTests.RetainedCheckpointsAreInvalidData` | None |
-| OPS-12 | `SqlDiagnosticLogTests.BoundedAndCancellable`, `SqlDiagnosticLogTests.ReopenAsync`, `SqlDiagnosticEventTests.Correlates`, `SqlDiagnosticEventTests.ShutdownOnce`, `ShellDiagnosticsTests.CommandWritesPrivateBundle`, [`OperationalDrills.cs`](../scripts/OperationalDrills.cs) | `SqlDiagnosticEventTests.ClassifiesFailures`, `SqlDiagnosticEventTests.RetryDeadline`, `ShellDiagnosticsTests.OptionKeepsExistingFile` | Open Linux full-volume drill and combined Linux and macOS runs |
+| OPS-12 | `SqlDiagnosticLogTests.BoundedAndCancellable`, `SqlDiagnosticLogTests.ReopenAsync`, `SqlDiagnosticEventTests.Correlates`, `SqlDiagnosticEventTests.ShutdownOnce`, `ShellDiagnosticsTests.CommandWritesPrivateBundle`, [`OperationalDrills.cs`](../scripts/OperationalDrills.cs) | `SqlDiagnosticEventTests.ClassifiesFailures`, `SqlDiagnosticEventTests.RetryDeadline`, `ShellDiagnosticsTests.OptionKeepsExistingFile` | None |
 
 ## Session and projection coverage
 
@@ -214,7 +214,7 @@ Each row names success and error or boundary tests. The last column identifies o
 
 ## Qualification and approved limits
 
-The S1–S13 SQL implementation work is present in PR #809. Engine-wide test totals and platform qualification are pending final run evidence; see [engine qualification](readiness-audit/EngineQualification.md). See [chapter 23](TypeFunctionConformanceInventory.md#additional-contracts-in-chapter-23) for EXTRA-01 through EXTRA-06.
+The S1–S13 SQL implementation work is present in PR #809. All 12 lanes passed the operational drills, including ENOSPC on the four Linux lanes, in [run 52921859343](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52921859343). The [F1 checklist](readiness-audit/F1-beta-checklist.md) tracks final candidate qualification. See [chapter 23](TypeFunctionConformanceInventory.md#additional-contracts-in-chapter-23) for EXTRA-01 through EXTRA-06.
 
 - SQLFRONT-05, 10, 15 and 16 have separator, ambiguity, original-source span and parser-budget evidence. `SqlConnectionScriptTests`, `SqlConnectionTransactionTests` and `SqlConnectionCancellationTests` cover full-script preflight, state across calls, rollback, cancellation, disposal and recovery.
 - DDL-08, 10, 12a, 12b and 13 have generated-column, dependency, macro-scope and named-type evidence, including rejection and recovery. `SqlViewJoinDeclarationTests.EmptyJoin`, `RecoveredJoin` and `IncompatibleSharedKeys` cover metadata-only join declarations and invalid shared keys.

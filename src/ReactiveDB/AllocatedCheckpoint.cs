@@ -2,6 +2,7 @@
 // Chris Pulman and contributors licenses this file to you under the MIT license.
 // See the LICENSE file in the project root for full license information.
 
+using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -43,7 +44,7 @@ internal sealed class AllocatedCheckpoint
     private readonly Dictionary<string, Queue<Record>> _records = [];
 
     /// <summary>Allocation state for each declared page starting at page two.</summary>
-    private byte[] _map = [];
+    private ReadOnlyMemory<byte> _map;
 
     /// <summary>Reconstructed checkpoint image until ownership is transferred to recovery.</summary>
     private ReadOnlyMemory<byte> _payload;
@@ -111,7 +112,7 @@ internal sealed class AllocatedCheckpoint
         Action? publishing = null)
     {
         var generation = publication.Generation;
-        var allocator = new Allocation(previous?._map ?? []);
+        var allocator = new Allocation((previous?._map ?? default).Span);
         var writer = new PageWriter(stream, generation, write);
         if (previous is not null)
         {
@@ -274,7 +275,7 @@ internal sealed class AllocatedCheckpoint
     /// <summary>Indexes a verified fragment without keeping its bytes.</summary>
     /// <param name="record">Physical record location.</param>
     /// <param name="bytes">Verified fragment bytes.</param>
-    private void IndexRecord(Record record, byte[] bytes)
+    private void IndexRecord(Record record, ReadOnlyMemory<byte> bytes)
     {
         var key = Digest(bytes);
         ref var matches = ref CollectionsMarshal.GetValueRefOrAddDefault(_records, key, out _);
@@ -287,10 +288,12 @@ internal sealed class AllocatedCheckpoint
     /// <exception cref="InvalidDataException">The allocation states contradict the predecessor.</exception>
     private void CheckPredecessor(AllocatedCheckpoint prior)
     {
-        for (var index = 0; index < _map.Length; index++)
+        var current = _map.Span;
+        var previous = prior._map.Span;
+        for (var index = 0; index < current.Length; index++)
         {
-            var wasLive = index < prior._map.Length && prior._map[index] == Live;
-            if ((_map[index] == Retired && !wasLive) || (_map[index] == Free && wasLive))
+            var wasLive = index < previous.Length && previous[index] == Live;
+            if ((current[index] == Retired && !wasLive) || (current[index] == Free && wasLive))
             {
                 throw new InvalidDataException($"RDBRX003 allocation state contradicts the predecessor at page {(ulong)index + FirstDataPage}.");
             }
@@ -322,9 +325,9 @@ internal sealed class AllocatedCheckpoint
         var size = 0;
         for (var offset = 0; offset < entries.Length; offset += EntrySize)
         {
-            var id = Read(entries, offset);
-            var incarnation = Read(entries, offset + sizeof(ulong));
-            var length = Read(entries, offset + RecordLengthOffset);
+            var id = BinaryPrimitives.ReadUInt64LittleEndian(entries.Span[offset..]);
+            var incarnation = BinaryPrimitives.ReadUInt64LittleEndian(entries.Span[(offset + sizeof(ulong))..]);
+            var length = BinaryPrimitives.ReadUInt64LittleEndian(entries.Span[(offset + RecordLengthOffset)..]);
             if (!ValidRecord(incarnation, reader.Generation, length, size))
             {
                 throw Corrupt(id, reader.Generation, "invalid catalog reference or fragment length");
@@ -338,7 +341,7 @@ internal sealed class AllocatedCheckpoint
 
             if (mode == ReadMode.Image)
             {
-                output.Write(record.Bytes);
+                output.Write(record.Bytes.Span);
             }
             else if (mode == ReadMode.Index)
             {
@@ -348,7 +351,7 @@ internal sealed class AllocatedCheckpoint
             size += (int)length;
         }
 
-        reader.CheckAllocation(_map);
+        reader.CheckAllocation(_map.Span);
         _payload = output.GetBuffer().AsMemory(0, (int)output.Length);
 
         // The returned memory owns the buffer now; the stream need not retain it until async disposal.
@@ -367,7 +370,7 @@ internal sealed class AllocatedCheckpoint
 
         /// <summary>Initializes a new instance of the <see cref="Allocation"/> class.</summary>
         /// <param name="previous">Verified active allocation state.</param>
-        internal Allocation(byte[] previous)
+        internal Allocation(ReadOnlySpan<byte> previous)
         {
             for (var index = 0; index < previous.Length; index++)
             {
@@ -511,7 +514,7 @@ internal sealed class AllocatedCheckpoint
         /// <param name="limit">Maximum total decoded bytes.</param>
         /// <param name="token">Cancels traversal.</param>
         /// <returns>Decoded bytes and visited identifiers in order.</returns>
-        internal async ValueTask<(byte[] Bytes, ulong[] Pages)> ChainAsync(ushort kind, ulong id, ulong incarnation, int limit, CancellationToken token)
+        internal async ValueTask<(ReadOnlyMemory<byte> Bytes, ulong[] Pages)> ChainAsync(ushort kind, ulong id, ulong incarnation, int limit, CancellationToken token)
         {
             await using var output = new MemoryStream();
             var pages = new List<ulong>();
@@ -542,12 +545,12 @@ internal sealed class AllocatedCheckpoint
             }
             while (id != NullReference);
 
-            return (output.ToArray(), pages.ToArray());
+            return (output.GetBuffer().AsMemory(0, (int)output.Length), pages.ToArray());
         }
 
         /// <summary>Verifies that allocated pages and reachable pages are exactly the same set.</summary>
         /// <param name="map">Decoded allocation states.</param>
-        internal void CheckAllocation(byte[] map)
+        internal void CheckAllocation(ReadOnlySpan<byte> map)
         {
             for (var index = 0; index < map.Length; index++)
             {

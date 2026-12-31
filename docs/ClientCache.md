@@ -89,6 +89,147 @@ Capture `var snapshot = file.Current` once for a one-shot read, then open both t
 
 Cancel the token to interrupt pending waits. Dispose manually acquired enumerators. `await foreach` handles disposal on exit. Closing the file completes pending watches. Stop and await application work before disposing the shared file handle. Holding old snapshots retains their rows and arrays, so release snapshots after each refresh instead of accumulating a history.
 
+## Opening and reading by key
+
+For a mutable file-search cache, keep one `DatabaseFile` open and read the
+registered typed table by key. Capture the snapshot once, then use
+`Rows.TryGetValue` and consume the page as read-only bytes. This lookup
+shares the snapshot's existing array. The snapshot keeps the recovered
+pages in memory for its lifetime.
+
+```csharp
+using ReactiveDB;
+using System.Text.Json.Serialization;
+
+var pages = new TableDefinition<(string Root, int Number), CachePage>(
+    "cache_pages", static row => (row.Root, row.Number));
+var schema = new DatabaseSchema()
+    .Register(pages, CacheJson.Default.CachePageArray)
+    .Register(new TableDefinition<string, CacheHeader>(
+        "cache_headers", static row => row.Root), CacheJson.Default.CacheHeaderArray);
+await using var file = await DatabaseFile.OpenAsync("search-cache.dbrx", schema, CancellationToken.None);
+var snapshot = file.Current;
+var rows = snapshot.Open(pages).Current.Rows;
+if (rows.TryGetValue(("root-1", 1), out var page))
+{
+    ReadOnlySpan<byte> packed = page.Bytes;
+    Console.WriteLine(packed.Length);
+}
+
+internal sealed record CachePage(string Root, int Number, byte[] Bytes);
+internal sealed record CacheHeader(string Root, long Generation, int PageCount);
+
+[JsonSerializable(typeof(CachePage[]))]
+[JsonSerializable(typeof(CacheHeader[]))]
+internal sealed partial class CacheJson : JsonSerializerContext;
+```
+
+The `keyed` mode of `scripts/ClientCache.cs` packs 131,072 deterministic
+filenames into 64 pages of 2,048 names. It stores the same UTF-8 data raw or
+compressed with Brotli. The typed legacy checkpoints are 11,799,275 and
+2,473,831 bytes, respectively. These are synthetic inputs and the client uses
+its own codec.
+
+The Windows 11 build 26320 run used an Intel Core i7-1260P, 32 GiB of RAM,
+.NET SDK 11.0.101 and .NET 11.0.1 win-x64 Native AOT with workstation GC.
+Each pair is median / nearest-rank p95 from 21 samples after three warmups.
+Managed allocation is measured process-wide in bytes. The OS cache stays
+warm. The single read starts on an opened snapshot, and the 64-read batch
+follows it. The batch therefore reuses any Paged cache entries loaded by the
+first lookup. Setup and byte verification are outside the read timings.
+`Retained` is a separate collected-heap delta per operation in order
+**open / one / all**, with the store open. Pool activity can make small
+deltas negative.
+
+| Data and layout | File B | Open allocated B | Open ms | One allocated B | One ms | All allocated B | All ms | Retained B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Raw typed | 11,799,275 | 20,694,512 / 20,719,200 | 36.253 / 44.569 | 0 / 0 | 0.004 / 0.007 | 0 / 0 | 0.030 / 0.034 | 8,862,184 / 184 / −72 |
+| Raw format 3 | 22,511,616 | 58,225,208 / 58,250,520 | 117.510 / 128.597 | 0 / 0 | 0.004 / 0.005 | 0 / 0 | 0.031 / 0.039 | 8,862,184 / 184 / −72 |
+| Raw SQL | 9,373,128 | 46,004,976 / 46,016,720 | 86.980 / 102.826 | 44,808 / 44,808 | 0.300 / 0.364 | 2,840,064 / 2,840,064 | 8.311 / 21.369 | 8,873,208 / 464 / 3,960 |
+| Raw Paged | 9,175,040 | 36,080 / 36,232 | 0.795 / 0.989 | 459,488 / 459,488 | 1.979 / 2.391 | 19,022,144 / 19,023,024 | 76.048 / 82.467 | −14,880 / 293,296 / 757,888 |
+| Compressed typed | 2,473,831 | 4,375,200 / 4,375,696 | 8.346 / 9.627 | 0 / 0 | 0.004 / 0.005 | 0 / 0 | 0.021 / 0.024 | 2,980,056 / 1,816 / −72 |
+| Compressed format 3 | 3,637,248 | 13,259,464 / 13,259,464 | 21.782 / 26.004 | 0 / 0 | 0.004 / 0.005 | 0 / 0 | 0.022 / 0.024 | 1,867,880 / 184 / −72 |
+| Compressed SQL | 6,787,994 | 24,954,568 / 24,954,792 | 133.972 / 136.505 | 44,808 / 44,808 | 0.314 / 0.375 | 2,840,064 / 2,840,064 | 7.341 / 8.239 | 1,878,832 / 464 / −72 |
+| Compressed Paged | 1,966,080 | 36,104 / 36,256 | 0.759 / 0.966 | 187,392 / 187,392 | 0.772 / 1.217 | 3,889,344 / 3,889,344 | 14.155 / 19.731 | −14,880 / 144,800 / 906,072 |
+
+SQL uses a prebound equality query for each primary key. `Blob.Bytes` gives
+a span over the owned payload. Query execution and result rows still
+allocate. Format 3 reconstructs the catalog during open and exposes the
+same typed lookup as a legacy checkpoint. Paged has the smallest open
+allocation and supports keyed reads via `PagedSnapshot.FindAsync`. Each
+lookup returns a separate `long[]` for a chunk. The trial uses a 1 MiB page
+cache and reassembles chunks into preallocated caller buffers. The format
+requires increasing keys and append-only generations. Applications that
+update by key must manage generation selection and retention. For an
+append-only cache opened to read a few pages, Paged had the lowest combined
+open and lookup allocation in this trial.
+
+| Client work for all 64 pages | Allocated B | Retained B | ms |
+| --- | ---: | ---: | ---: |
+| Decompress Brotli to UTF-8 buffers | 8,849,432 / 8,849,432 | 8,849,360 | 43.634 / 51.623 |
+| Decode raw UTF-8 names | 21,757,976 / 21,760,104 | 21,752,408 | 48.490 / 83.538 |
+| Decode UTF-8 names after decompression | 21,757,976 / 21,760,128 | 21,752,408 | 43.244 / 87.751 |
+
+The stage probe measures the legacy typed checkpoint with each input
+already available before its stage begins. File input includes I/O
+plumbing. Hash and DOM parse invoke the recovery routines. The generated
+row-array codec and the Base64-only probe read the same DOM. The index
+probe builds the immutable page index from already decoded rows.
+
+| Legacy stage, median allocated B | Raw | Compressed |
+| --- | ---: | ---: |
+| Allocate file buffer and read | 11,799,760 | 2,474,312 |
+| Hash payload slice | 352 | 280 |
+| Parse JSON on the warmed path | 144 | 144 |
+| Decode full typed row array | 8,861,288 | 1,867,392 |
+| Base64 alone, included in the row codec | 8,848,896 | 1,855,000 |
+| Row codec remainder, including row array, objects and strings | 12,392 | 12,392 |
+| Build typed page index | 4,704 | 4,704 |
+
+Independent stage medians need not sum to the open median. Open also
+performs lease acquisition, catalog/header recovery and journal discovery.
+The file buffer supplies the parser through document disposal. Hash and
+parse take slices of that one buffer. Base64 materializes the owned binary
+values that the snapshot keeps. The earlier pool experiment below measured
+a 16,777,240-byte increase on a large parser-buffer miss. The keyed run's
+warmed parser stayed near its reuse floor. A client that needs only one
+page can postpone decompression and UTF-8 decoding until it has the key.
+The SQL text path allocates a buffer sized to the escaped text and resizes
+it after decoding escapes. The resize copies the decoded bytes. Copying a
+mutable application buffer when creating an immutable `Blob` provides
+ownership, and reading `Blob.Bytes` shares that owned storage.
+
+Format 3 recovery now uses the owned backing buffer of each verified page
+chain, sliced to its actual length. This removes the `MemoryStream.ToArray`
+copy for that chain. It still copies each physical page out of the reusable
+read buffer and assembles a contiguous image for JSON parsing. The chain
+buffers are ordinary managed arrays. The validated slice stays alive through
+its consumers.
+
+The before-and-after runs read the same fixture bytes on each runtime.
+Both versions allocated 0 B at the median and p95 for one and all 64 typed
+lookups. The few-microsecond read timings include the harness.
+
+| Format 3 runtime and data | File B | Open allocated B before → after | Open ms before → after | One ms before → after | All ms before → after | Median open B saved |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| .NET 10 raw | 22,511,616 | 70,381,376 / 87,432,336 → 58,548,112 / 75,602,776 | 133.424 / 147.525 → 137.475 / 163.113 | 0.005 / 0.006 → 0.005 / 0.006 | 0.031 / 0.036 → 0.031 / 0.034 | 11,833,264 |
+| .NET 10 compressed | 3,620,864 | 17,661,800 / 18,775,728 → 15,183,264 / 15,183,776 | 24.390 / 33.275 → 24.608 / 28.061 | 0.004 / 0.005 → 0.005 / 0.005 | 0.023 / 0.030 → 0.024 / 0.030 | 2,478,536 |
+| .NET 11 raw | 22,511,616 | 70,087,432 / 70,114,400 → 58,233,560 / 75,274,144 | 124.871 / 141.079 → 123.040 / 151.031 | 0.004 / 0.005 → 0.005 / 0.009 | 0.030 / 0.034 → 0.030 / 0.034 | 11,853,872 |
+| .NET 11 compressed | 3,637,248 | 15,740,384 / 15,740,648 → 13,259,464 / 13,259,728 | 22.127 / 29.815 → 22.093 / 27.241 | 0.004 / 0.005 → 0.004 / 0.006 | 0.023 / 0.027 → 0.022 / 0.024 | 2,480,920 |
+
+Raw open timing varied across repeats. In reverse order the .NET 10 raw
+median was 134.683 → 131.957 ms, and a third pair gave
+128.085 → 133.502 ms with p95 falling from 158.442 to 143.386 ms.
+The .NET 11 reverse-order raw median was 129.641 → 123.653 ms with p95
+falling from 140.923 to 136.536 ms. The allocation reduction repeated on
+both runtimes. The raw p95 results changed direction across pairs.
+
+After publishing the Native AOT executable as shown below, run it by itself
+with the `keyed` argument. To repeat a comparison on the same checkpoint
+bytes, pass a new fixture directory to `keyed`, then pass that directory to
+`keyed-format3` in each executable. The directory option preserves the
+fixtures for subsequent runs.
+
 ## Durability, recovery and checkpoints
 
 A successful file-backed `WriteAsync` return is a durable acknowledgement under the [persistence durability contract](durability.md). The database writes a complete checksummed commit, flushes it, publishes it and confirms its directory entry before advancing the visible snapshot. A header and its page changes recover together. `OpenAsync` validates the checkpoint and replays its matching journal in order. Handle corruption as an error. Keep the schema, key selectors and serialization settings consistent across opens.

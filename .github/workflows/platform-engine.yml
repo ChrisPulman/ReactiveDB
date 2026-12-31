@@ -443,6 +443,51 @@ jobs:
           name: platform-${{ matrix.distro }}-${{ matrix.target.arch }}-net11-recovery
           path: artifacts/platform
 
+  linux-userspace-recovery:
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.runner_profile == 'none')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: raspberry-pi-os-lite
+            runner: ubuntu-24.04-arm
+            rid: linux-arm64
+          - system: openwrt
+            runner: ubuntu-24.04
+            rid: linux-musl-x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - name: Record revision and publish self-contained checks
+        run: |
+          mkdir -p artifacts/platform
+          exec > >(tee artifacts/platform/publish.log) 2>&1
+          git rev-parse HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          dotnet --info
+          dotnet publish samples/PlatformEngine -c Release -f net11.0 -r "$RID" --self-contained true -p:TargetFrameworks=net11.0 -warnaserror -o artifacts/payload/engine
+          dotnet publish scripts/AbruptWriterRecovery.cs -c Release -r "$RID" --self-contained true -p:TargetFramework=net11.0 -p:PublishAot=false -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true -o artifacts/payload/recovery
+      - name: Verify and import userspace, run engine and kill writers
+        run: |
+          dotnet run --file scripts/HostedLinuxUserspace.cs -c Release -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true -- "$RID" 2>&1 | tee artifacts/platform/userspace.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: always()
+        with:
+          name: platform-${{ matrix.system }}-${{ matrix.rid }}-net11-recovery
+          path: artifacts/platform
+          if-no-files-found: error
+
   ios-simulator-recovery:
     if: github.event_name != 'workflow_dispatch' || inputs.runner_profile == 'none'
     runs-on: xcode-27

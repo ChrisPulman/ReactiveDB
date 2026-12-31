@@ -67,6 +67,7 @@ internal sealed record UiInstallation(string Older, string Installer)
     internal static async Task RunAsync(string phase, string action, string installer, int expected = 0)
     {
         const int shown = 200;
+        await WaitForOthersAsync();
         var log = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
         try
         {
@@ -311,6 +312,43 @@ internal sealed record UiInstallation(string Older, string Installer)
         process.Kill();
         using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(cleanupSeconds));
         await process.WaitForExitAsync(cleanup.Token);
+    }
+
+    /// <summary>
+    /// Waits until only the application uses the installed files. Windows Installer closes every program that uses them. On a hosted runner, the agent of GitHub
+    /// sometimes reads a program for some seconds after its start, and GitHub takes the computer away when that agent ends.
+    /// </summary>
+    /// <returns>A task that completes when no other program uses the files.</returns>
+    private static async Task WaitForOthersAsync()
+    {
+        // The agent opens the file twice, so one look could be between both.
+        const int looks = 2;
+        if (!Directory.Exists(Folder))
+        {
+            return;
+        }
+
+        await PhaseAsync("Wait until no other program uses the installed files", static async token =>
+        {
+            var reported = string.Empty;
+            for (var free = 0; free < looks;)
+            {
+                var own = UiWindowsAssociationProbe.ProcessIds();
+                var users = UiFileUsers.Read(Directory.GetFiles(Folder, "*", SearchOption.AllDirectories));
+                var others = string.Join(", ", Array.FindAll(users, user => !own.Contains(user.Id)));
+                free = others.Length == 0 ? free + 1 : 0;
+                if (others.Length != 0 && others != reported)
+                {
+                    await LogAsync($"The installed files are also in use by {others}");
+                    reported = others;
+                }
+
+                if (free < looks)
+                {
+                    await Task.Delay(Step, token);
+                }
+            }
+        });
     }
 
     /// <summary>Hashes a file like the updater.</summary>
