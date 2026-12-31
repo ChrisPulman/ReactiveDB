@@ -23,6 +23,7 @@ internal sealed partial class SqlWriter<TKey, TRow>
         var condition = plan.Shared ? SqlMergeClause.Shared(plan.Condition, target, relation.Alias) : plan.Condition;
         var predicate = Filter(condition, combined);
         var incoming = new Dictionary<string, Func<TRow, object?>>(StringComparer.OrdinalIgnoreCase);
+        SqlStatementBindings.Capture(bindings)?.Map(incoming);
         foreach (var name in relation.Input.Names)
         {
             var qualified = $"{relation.Alias}.{name}";

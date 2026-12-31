@@ -35,6 +35,10 @@ polygon enclosing a hole even when its entire boundary lies in the other polygon
 The implementation favors exactness over the asymptotic efficiency of a sweep
 line: segment intersections are enumerated pairwise.
 
+After `LOAD spatial`, predicates can be used in `UPDATE` and `DELETE` filters,
+`MERGE` conditions and `INSERT ... SELECT` queries. Exact evaluation observes
+the statement's cancellation token.
+
 SQL null operands return null. Nongeometry operands and calls with an argument
 count other than two raise `FormatException`. Nonfinite XY coordinates are
 rejected. The WKT/WKB/GeoJSON constructors validate geometry structure separately

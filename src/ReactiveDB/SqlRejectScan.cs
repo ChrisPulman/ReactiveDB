@@ -14,6 +14,9 @@ namespace ReactiveDB;
 /// <param name="types">Column types.</param>
 internal sealed class SqlRejectScan(SqlRejectStore store, long queryId, long scanId, string file, SqlFileOptions options, string[] names, string?[] types)
 {
+    /// <summary>Gets the query that owns this scan.</summary>
+    internal long QueryId => queryId;
+
     /// <summary>Gets the identifier of this pass.</summary>
     internal long ScanId => scanId;
 

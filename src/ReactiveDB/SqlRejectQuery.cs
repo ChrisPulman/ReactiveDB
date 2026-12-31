@@ -9,6 +9,10 @@ namespace ReactiveDB;
 /// <param name="queryId">Identifier of the query.</param>
 internal sealed class SqlRejectQuery(SqlRejectStore store, long queryId)
 {
+    /// <summary>Removes this query's retained diagnostics before a COPY attempt is replayed.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal void Discard() => store.Discard(queryId);
+
     /// <summary>Starts an execution pass over one file.</summary>
     /// <param name="file">Root-relative file name.</param>
     /// <param name="options">Reader settings after detection.</param>

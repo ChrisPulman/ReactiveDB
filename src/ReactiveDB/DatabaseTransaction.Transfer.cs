@@ -33,6 +33,9 @@ public sealed partial class DatabaseTransaction
     /// <summary>Gets the search path that a connection selected before the transaction, or null for the one of the session.</summary>
     internal string[]? SelectedPath { get; init; }
 
+    /// <summary>Gets the COPY diagnostics owned by this attempt.</summary>
+    internal List<SqlRejectQuery>? CopyRejects { get; private set; }
+
     /// <summary>Gets the schemas that resolve an unqualified name.</summary>
     private string[] SearchPath => _transfer ? MainPath : SelectedPath ?? Basis.SearchPath;
 
@@ -283,6 +286,11 @@ public sealed partial class DatabaseTransaction
         var command = SqlCommand.Parse($"INSERT INTO {name} ({string.Join(", ", targets)}) SELECT * FROM copy_input", false);
         var written = SqlQuotedNames.Decode(targets);
         options.Rejects = options.StoreRejects ? Basis.Session.Rejects.BeginQuery() : null;
+        if (options.Rejects is { } rejects)
+        {
+            (CopyRejects ??= []).Add(rejects);
+        }
+
         var rows = remote is null
             ? SqlTransferFiles.ReadAsync(Files!, paths, written, table.Layout.Columns, options, token)
             : SqlTransferFiles.ReadRemoteAsync(remote, paths[0], written, table.Layout.Columns, options, token);

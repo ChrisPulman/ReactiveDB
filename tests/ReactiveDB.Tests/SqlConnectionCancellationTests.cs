@@ -112,6 +112,83 @@ public sealed class SqlConnectionCancellationTests
         await Assert.That(await SqlCriterionRows.ReadAsync(db.Current, "SELECT count(*) FROM t")).IsEqualTo("0");
     }
 
+    /// <summary>Cancellation reaches the running scalar before control returns to the mutation loop.</summary>
+    /// <param name="statement">Mutation that reads the test column inside a built-in scalar.</param>
+    /// <param name="evaluator">Evaluator expected to observe cancellation.</param>
+    /// <returns>The test task.</returns>
+    [Test]
+    [Arguments("UPDATE t SET id = id WHERE ST_Contains(p, p)", nameof(GeometryPredicates))]
+    [Arguments("DELETE FROM t WHERE ST_Intersects(p, p)", nameof(GeometryPredicates))]
+    [Arguments("MERGE INTO t USING (VALUES (1)) s(id) ON t.id = s.id WHEN MATCHED AND ST_Within(t.p, t.p) THEN DELETE", nameof(GeometryPredicates))]
+    [Arguments("UPDATE t SET id = id WHERE regexp_matches(p, 'a+')", nameof(SqlNamePattern))]
+    [Arguments("DELETE FROM t WHERE p SIMILAR TO 'a+'", nameof(SqlNamePattern))]
+    [Arguments("MERGE INTO t USING (VALUES (1)) s(id) ON t.id = s.id WHEN MATCHED AND format('{}', t.p) = 'a' THEN DELETE", nameof(SqlTextPadding))]
+    public async Task MutationCancelsRunningScalar(string statement, string evaluator)
+    {
+        const string id = "id";
+        const int patternWorkLength = 1_024;
+        using var stop = new CancellationTokenSource();
+        var value = evaluator switch
+        {
+            nameof(GeometryPredicates) => (object)WktGeometry.Parse("POLYGON ((0 0,1 0,1 1,0 1,0 0))", CancellationToken.None),
+            nameof(SqlNamePattern) => new string('a', patternWorkLength),
+            _ => "a",
+        };
+        var table = new TableDefinition<long, long>("t", static row => row)
+            .WithKeyColumn(id, static row => row)
+            .WithRowFactory(static fields => (long)fields[id]!)
+            .WithColumn("p", _ =>
+            {
+                stop.Cancel();
+                return value;
+            });
+        var db = new Database();
+        _ = await db.ExecuteSqlAsync("LOAD spatial", CancellationToken.None);
+        _ = await db.WriteAsync(async (transaction, token) => await transaction.Create(table).InsertAsync([1L], token), CancellationToken.None);
+
+        var error = await Assert.That(async () => await db.ExecuteSqlAsync(statement, stop.Token)).Throws<OperationCanceledException>();
+        await Assert.That(error!.StackTrace!).Contains(evaluator);
+        await Assert.That(stop.IsCancellationRequested).IsTrue();
+        await Assert.That(db.Current.Open(table).Current.Rows[1]).IsEqualTo(1L);
+    }
+
+    /// <summary>Cancels inside an insert input expression after the source scan has delivered a row.</summary>
+    /// <param name="statement">Insert with a direct or CTE source.</param>
+    /// <param name="spatial">Whether to exercise the spatial predicate or sleep evaluator.</param>
+    /// <returns>The test task.</returns>
+    [Test]
+    [Arguments("INSERT INTO t SELECT i FROM range(1) r(i) WHERE app_probe(i)", true)]
+    [Arguments("WITH input AS (SELECT i FROM range(1) r(i) WHERE app_probe(i)) INSERT INTO t SELECT i FROM input", false)]
+    public async Task InsertSourceCancelsRunningScalar(string statement, bool spatial)
+    {
+        using var stop = new CancellationTokenSource();
+        var shape = WktGeometry.Parse("POLYGON ((0 0,1 0,1 1,0 1,0 0))", CancellationToken.None);
+        var evaluate = spatial
+            ? SqlSpatialPredicates.Bind<long>("ST_Contains", [_ => shape, _ => shape])!
+            : SqlUtilityFunctions.Bind<long>("SLEEP_MS", [static _ => 0L])!;
+        var entered = false;
+        var finished = false;
+        var probe = ApplicationScalarFunction.Create<long, bool>(
+            "app_probe",
+            id =>
+            {
+                entered = true;
+                stop.Cancel();
+                _ = evaluate(id);
+                finished = true;
+                return true;
+            },
+            ScalarVolatility.Volatile);
+        var db = new Database([new ApplicationScalarExtension(nameof(probe), ExtensionVersion, [probe])]);
+        _ = await db.ExecuteSqlAsync("LOAD probe", CancellationToken.None);
+        _ = await db.ExecuteSqlAsync("CREATE TABLE t (id BIGINT)", CancellationToken.None);
+
+        await Assert.That(async () => await db.ExecuteSqlAsync(statement, stop.Token)).Throws<OperationCanceledException>();
+        await Assert.That(entered).IsTrue();
+        await Assert.That(finished).IsFalse();
+        await Assert.That(await SqlCriterionRows.ReadAsync(db.Current, "SELECT count(*) FROM t")).IsEqualTo("0");
+    }
+
     /// <summary>Disposal cancels the owned script and waits for transaction cleanup.</summary>
     /// <returns>The test task.</returns>
     [Test]

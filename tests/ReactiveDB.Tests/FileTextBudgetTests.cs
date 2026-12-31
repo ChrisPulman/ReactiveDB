@@ -105,6 +105,42 @@ public sealed class FileTextBudgetTests
         await Assert.That(rows[1]["a"]).IsEqualTo(string.Empty);
     }
 
+    /// <summary>A configured record bound stops separator-only input before the unfinished row is materialized.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task RejectsWideUnfinishedRecordAtCharacterBoundary()
+    {
+        const int limit = 32;
+        var parser = new Csv.Parser(new CsvOptions(',', '"') { MaxRecordCharacters = limit });
+        for (var index = 0; index < limit; index++)
+        {
+            await Assert.That(parser.Push(',')).IsNull();
+        }
+
+        await Assert.That(parser.Completed).IsEqualTo(0L);
+        await Assert.That(() => parser.Push(',')).Throws<IOException>();
+        await Assert.That(parser.Completed).IsEqualTo(0L);
+    }
+
+    /// <summary>Many empty fields remain accepted because the replay budget counts text payload.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task AcceptsWideEmptyRecordWithZeroReplayPayloadBudget()
+    {
+        const int separators = 256;
+        using var root = new TransferRoot();
+        await File.WriteAllTextAsync(root.Combine(Input), new string(',', separators));
+        var options = new FileQueryOptions(0) { MaxBufferedCharacters = 0 };
+        const string sql = "SELECT * FROM read_csv('rows.csv', header=false, auto_detect=false)";
+        var rows = await root.Database.QueryFilesSqlAsync(sql, options, CancellationToken.None).ToArrayAsync();
+        await Assert.That(rows.Length).IsEqualTo(1);
+        await Assert.That(rows[0].Count).IsEqualTo(separators + 1);
+        foreach (var value in rows[0].Values)
+        {
+            await Assert.That(value).IsNull();
+        }
+    }
+
     /// <summary>JSON sample payloads share the host replay bound.</summary>
     /// <param name="limit">Retained source text bound.</param>
     /// <param name="fails">Whether the combined two records exceed the bound.</param>

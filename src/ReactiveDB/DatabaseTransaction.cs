@@ -201,7 +201,7 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
         }
 
         AuthorizeMutation(command, name);
-        return Writable(name).ExecuteAsync(command, new(this, null), output, cancellationToken);
+        return ExecuteMutationAsync(command, name, null, output, cancellationToken);
     }
 
     /// <summary>Records the end of this transaction in the log of its database handle.</summary>
@@ -308,6 +308,26 @@ public sealed partial class DatabaseTransaction : ISqlReturningExecutor, ISqlCat
     /// <inheritdoc/>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     bool ISqlCatalogKeys.Contains(string key) => Contains(key);
+
+    /// <summary>Supplies statement cancellation to scalar functions inside a row mutation.</summary>
+    /// <param name="command">Parsed mutation.</param>
+    /// <param name="name">Target name.</param>
+    /// <param name="scope">Optional statement-local definitions.</param>
+    /// <param name="output">Projected rows.</param>
+    /// <param name="token">Statement cancellation.</param>
+    /// <returns>Affected rows.</returns>
+    private async ValueTask<long> ExecuteMutationAsync(Match command, string name, SqlScope? scope, List<IReadOnlyDictionary<string, object?>>? output, CancellationToken token)
+    {
+        var previous = SqlQueryScope.EnterMutation(token);
+        try
+        {
+            return await Writable(name).ExecuteAsync(command, new(this, scope), output, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            SqlQueryScope.Restore(previous);
+        }
+    }
 
     /// <summary>Keeps the named types of the catalog visible until the statement completes.</summary>
     /// <param name="sql">Statement text.</param>

@@ -164,7 +164,7 @@ internal static class SqlUtilityFunctions
             throw new FormatException(InvalidBlockCatalog);
         }
 
-        var scope = SqlQueryScope.Active ?? throw new FormatException("GET_BLOCK_SIZE is available only in a query.");
+        var scope = SqlQueryScope.Active is { Mutation: false } query ? query : throw new FormatException("GET_BLOCK_SIZE is available only in a query.");
         string? storage;
         if (scope.Route is { } route)
         {
