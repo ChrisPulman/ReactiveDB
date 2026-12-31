@@ -10,7 +10,7 @@ on:
         description: Registered native hardware qualification runner
         type: choice
         default: none
-        options: [none, windows10, windows11, windowsserver, rhel, fedora, raspberrypi, embedded]
+        options: [none, windows11, windowsserver, rhel, fedora, raspberrypi, embedded]
       architecture:
         description: Native 64-bit architecture of the registered runner
         type: choice

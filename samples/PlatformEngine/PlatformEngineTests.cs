@@ -64,7 +64,7 @@ public sealed class PlatformEngineTests
                 return;
             }
 
-            if (profile is "windows10" or "windows11" or "windowsserver")
+            if (profile is "windows11" or "windowsserver")
             {
                 deadline.Step("checking Windows installation type");
                 await VerifyWindowsAsync(profile);
@@ -181,6 +181,6 @@ public sealed class PlatformEngineTests
         await Assert.That(role).IsEqualTo("Client");
         const int firstWindows11Build = 22_000;
         var windows11 = Environment.OSVersion.Version.Build >= firstWindows11Build;
-        await Assert.That(windows11).IsEqualTo(profile == "windows11");
+        await Assert.That(windows11).IsTrue();
     }
 }
