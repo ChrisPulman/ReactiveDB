@@ -17,6 +17,9 @@ namespace ReactiveDB;
 [System.Diagnostics.DebuggerDisplay("{Code} at {Line},{Column}")]
 public sealed record SqlDiagnostic(SqlDiagnosticCategory Category, string Code, string Message, int Start, int Length, int Line, int Column, int StatementOrdinal, string? Hint = null)
 {
+    /// <summary>Code of extension failures.</summary>
+    private const string ExtensionFailure = "SQL_EXTENSION";
+
     /// <summary>Retrieves SQL details while preserving the original exception contract.</summary>
     /// <param name="exception">Caught exception.</param>
     /// <returns>Attached diagnostic, or null for an unrelated exception.</returns>
@@ -124,6 +127,9 @@ public sealed record SqlDiagnostic(SqlDiagnosticCategory Category, string Code, 
         InvalidCastException or OverflowException => (SqlDiagnosticCategory.Conversion, "SQL_CONVERSION", "Value cannot be converted."),
         ArgumentException => (SqlDiagnosticCategory.Binding, "SQL_BIND", "Invalid SQL binding."),
         ExtensionCodecUnavailableException => (SqlDiagnosticCategory.Execution, "SQL_CODEC", error.Message),
+        ExtensionException { Code: ExtensionErrorCode.ResourceLimit } => (SqlDiagnosticCategory.ResourceLimit, ExtensionFailure, error.Message),
+        ExtensionException { Code: not ExtensionErrorCode.Unspecified, Phase: ExtensionPhase.Binding } => (SqlDiagnosticCategory.Binding, ExtensionFailure, error.Message),
+        ExtensionException { Code: not ExtensionErrorCode.Unspecified } => (SqlDiagnosticCategory.Execution, ExtensionFailure, error.Message),
         InvalidOperationException when error.Data.Contains(nameof(Constraint)) => (SqlDiagnosticCategory.Constraint, "SQL_CONSTRAINT", "Integrity constraint violated."),
         FormatException when error.Data.Contains(nameof(SqlDiagnosticCategory.ResourceLimit)) =>
             (SqlDiagnosticCategory.ResourceLimit, "SQL_LIMIT_TERMS", "Expression has too many terms."),

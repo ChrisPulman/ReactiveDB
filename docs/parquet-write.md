@@ -1,8 +1,8 @@
 # Parquet output
 
-Parquet.WriteAsync writes a PAR1 file to a writable stream without requiring seeking. Supply an ordered dictionary mapping column names to bool, int, long, float, double, string or byte[]. Every column is OPTIONAL; missing keys and null values produce null cells. Strings carry the UTF8 converted type annotation. Values must match the declared CLR type exactly.
+`Parquet.WriteAsync` writes to a writable stream without requiring seeking. Supply an ordered dictionary mapping column names to Boolean, signed or unsigned 8–64-bit integers, `float`, `double`, `string`, `byte[]`, `DateOnly` or `Guid`. The type-dictionary overloads declare optional fields. Missing keys and null values produce null cells. Strings carry the UTF8 converted type annotation. Values must match the declared CLR type exactly.
 
-The writer emits uncompressed v1 PLAIN data pages with hybrid definition levels in groups of at most 1024 rows. The return value is the number of rows. Empty sources still produce a schema and footer. Cancellation or an error leaves partial output in the caller-owned stream. `ExportAsync`, `COPY TO` and `EXPORT DATABASE` publish a file only after it is complete. The writer retains row-group metadata until the footer is written.
+By default the writer emits uncompressed v1 PLAIN data pages with hybrid definition levels and a target of 1,024 rows per group. The return value is the number of rows. Empty sources still produce a schema and footer. Cancellation or an error leaves partial output in the caller-owned stream. `ExportAsync`, `COPY TO` and `EXPORT DATABASE` publish a file only after it is complete. The writer retains row-group metadata until the footer is written.
 
 ## Page and group sizes
 
@@ -28,7 +28,13 @@ The writer reports data that cannot fit:
 
 Wire metadata follows the Apache Parquet format thrift schema: https://github.com/apache/parquet-format/blob/master/src/main/thrift/parquet.thrift .
 
-Select page compression with the overload accepting ParquetCompression.Uncompressed, Gzip, or Snappy before the cancellation token. Existing signatures retain uncompressed output. Snappy writes portable raw blocks with repeated-byte copies; gzip uses optimal compression. Page and column metadata record distinct compressed and uncompressed sizes.
+Select page compression through a compression overload or `ParquetWriteOptions`. Available codecs are Uncompressed, Snappy, Gzip, Brotli, Zstandard and Lz4Raw. Page and column metadata record distinct compressed and uncompressed sizes.
+
+`ParquetWriteOptions.PageSize` selects the estimated byte target from 1 through 33,554,432; its default is 8,388,608. This is a target rather than a hard limit: pages normally end at row boundaries and oversized rows or values retain the limits above. `PageVersion` accepts 1 (the stable default) or 2. Version 2 pages always begin at a row boundary and never split a repeated row. A complete row can exceed the soft target; a row exceeding the hard page limit fails explicitly with `ArgumentException`. Version 2 pages store repetition and definition sections uncompressed and apply the selected codec only to values. Checksums cover the complete stored body for either version.
+
+`CompressionLevel` is an optional integer: Gzip accepts 0–9, Brotli 0–11 and Zstandard 1–22. Null preserves the existing codec default. Uncompressed, Snappy and Lz4Raw reject an explicit level. Invalid page targets, versions or codec and level combinations fail before row enumeration or the first output byte.
+
+`COPY ... TO ... (FORMAT parquet, COMPRESSION gzip, COMPRESSION_LEVEL 9, PAGE_SIZE 1048576, PAGE_VERSION 2)` exposes the same controls. The three added options require Parquet and are validated before destination publication.
 
 ## Typed and nested schemas
 

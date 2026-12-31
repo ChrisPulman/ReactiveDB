@@ -58,6 +58,7 @@ public static partial class ArrowIpc
                 {
                     FixedSizeListType => new SortedDictionary<int, object> { [FixedListSizeSlot] = nested.Size },
                     MapType => new SortedDictionary<int, object> { [MapKeysSortedSlot] = nested.KeysSorted },
+                    UnionType => new SortedDictionary<int, object> { [0] = (short)nested.Size, [1] = nested.UnionTypeIds },
                     _ => new SortedDictionary<int, object>(),
                 },
                 [FieldChildrenField] = children,

@@ -7,7 +7,7 @@ using System.Buffers.Binary;
 namespace ReactiveDB.Tests;
 
 /// <summary>Independent group pruning fixtures.</summary>
-public sealed class ParquetPruningTests
+public sealed partial class ParquetPruningTests
 {
     /// <summary>Signed integer width.</summary>
     private const int Wire32 = 32;
@@ -555,7 +555,7 @@ public sealed class ParquetPruningTests
 
             case int number:
                 {
-                    Varint(stream, (ulong)((number << 1) ^ (number >> Wire31)));
+                    Varint(stream, (uint)((number << 1) ^ (number >> Wire31)));
                     break;
                 }
 

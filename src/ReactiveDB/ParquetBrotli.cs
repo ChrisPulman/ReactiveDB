@@ -12,13 +12,22 @@ internal static class ParquetBrotli
 {
     /// <summary>Compresses a page into a Brotli stream.</summary>
     /// <param name="data">Page bytes.</param>
+    /// <param name="level">Optional codec quality.</param>
     /// <returns>Compressed bytes.</returns>
-    internal static byte[] Compress(byte[] data)
+    internal static byte[] Compress(byte[] data, int? level = null)
     {
         ArgumentNullException.ThrowIfNull(data);
         if (data.Length == 0)
         {
             return Convert.FromHexString("06");
+        }
+
+        if (level is { } quality)
+        {
+            const int window = 22;
+            var encoded = new byte[BrotliEncoder.GetMaxCompressedLength(data.Length)];
+            _ = BrotliEncoder.TryCompress(data, encoded, out var written, quality, window);
+            return encoded.AsSpan(0, written).ToArray();
         }
 
         using var output = new MemoryStream();

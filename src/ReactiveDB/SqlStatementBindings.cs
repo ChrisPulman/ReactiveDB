@@ -60,6 +60,7 @@ internal sealed partial class SqlStatementBindings
         new(current?._spatial ?? false, current?._functions ?? ImmutableDictionary<string, BoundScalarFunction>.Empty)
         {
             Search = (resolve, token),
+            Restricted = current?.Restricted ?? NoRestrictions,
             Aggregates = current?.Aggregates ?? ImmutableDictionary.Create<string, ApplicationAggregateFunction>(StringComparer.OrdinalIgnoreCase),
         };
 
@@ -198,12 +199,21 @@ internal sealed partial class SqlStatementBindings
     /// <summary>Keeps the services for a statement that may call them. Every other statement reads its tables directly, through their indexes.</summary>
     /// <param name="sql">Statement text after macros were expanded.</param>
     /// <returns>These services, or null when the statement calls none of them.</returns>
-    internal SqlStatementBindings? For(string sql) =>
-        Search is not null
+    /// <exception cref="ExtensionException">The statement calls a function of an experimental feature that the host disabled.</exception>
+    internal SqlStatementBindings? For(string sql)
+    {
+        var application = HasApplication && sql.Contains(ApplicationPrefix, StringComparison.OrdinalIgnoreCase);
+        if (application)
+        {
+            RequireEnabled(sql);
+        }
+
+        return Search is not null
+        || application
         || (_spatial && sql.Contains(SpatialPrefix, StringComparison.OrdinalIgnoreCase))
-        || ((!_functions.IsEmpty || !Tables.IsEmpty || !Aggregates.IsEmpty) && sql.Contains(ApplicationPrefix, StringComparison.OrdinalIgnoreCase))
             ? this
             : null;
+    }
 
     /// <summary>Registers the captured capability in a private scalar binding scope.</summary>
     /// <typeparam name="T">Input row type.</typeparam>

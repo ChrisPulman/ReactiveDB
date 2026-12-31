@@ -7,6 +7,7 @@
 #:include ApiPackage.cs
 #:include DirectoryCleanup.cs
 #:include ReleasedPackage.cs
+#:include DownloadRetryHandler.cs
 #:include ReleasePackages.cs
 
 using System.Diagnostics;

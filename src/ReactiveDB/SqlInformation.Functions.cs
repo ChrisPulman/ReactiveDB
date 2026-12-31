@@ -18,6 +18,27 @@ internal sealed partial class SqlInformation
     private static string? AccessibleDefinition(SqlMacroSignature signature) =>
         SqlPermissionContext.Current is null ? signature.Body : null;
 
+    /// <summary>Describes one loaded application function.</summary>
+    /// <param name="name">Function name.</param>
+    /// <param name="kind">Function family.</param>
+    /// <param name="argumentTypes">Declared argument types.</param>
+    /// <param name="returnType">SQL result type.</param>
+    /// <param name="volatility">Declared stability.</param>
+    /// <returns>Function metadata record.</returns>
+    private static object?[] ApplicationRow(string name, string kind, IReadOnlyList<Type> argumentTypes, string returnType, ScalarVolatility volatility)
+    {
+        var types = new string[argumentTypes.Count];
+        var parameters = new string[types.Length];
+        for (var i = 0; i < types.Length; i++)
+        {
+            types[i] = SqlApplicationScalar.Declaration(argumentTypes[i]);
+            parameters[i] = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"arg{i + 1}");
+        }
+
+        return [Catalog, 0, Schema, name, null, kind, null, null, null, returnType, Array.AsReadOnly(parameters), Array.AsReadOnly(types),
+            null, null, volatility == ScalarVolatility.Volatile, false, null, null, SqlSignatureRegistry.Stability(volatility), null, false];
+    }
+
     /// <summary>Enumerates built-ins and every captured macro overload.</summary>
     /// <param name="bindings">Captured application functions.</param>
     /// <param name="token">Enumeration cancellation.</param>
@@ -44,24 +65,27 @@ internal sealed partial class SqlInformation
             yield return row;
         }
 
-        if (bindings is not null)
+        if (bindings is null)
         {
-            foreach (var function in bindings.Aggregates.Values)
-            {
-                token.ThrowIfCancellationRequested();
-                var types = new string[function.ArgumentTypes.Count];
-                var parameters = new string[types.Length];
-                for (var i = 0; i < types.Length; i++)
-                {
-                    types[i] = SqlApplicationScalar.Declaration(function.ArgumentTypes[i]);
-                    parameters[i] = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"arg{i + 1}");
-                }
+            yield break;
+        }
 
-                yield return [Catalog, 0, Schema, function.Name, null, "aggregate", null, null, null,
-                    SqlApplicationScalar.Declaration(function.ReturnType), Array.AsReadOnly(parameters), Array.AsReadOnly(types),
-                    null, null, function.Volatility == ScalarVolatility.Volatile, false, null, null,
-                    SqlSignatureRegistry.Stability(function.Volatility), null, false];
-            }
+        foreach (var (name, function) in bindings.Scalars)
+        {
+            token.ThrowIfCancellationRequested();
+            yield return ApplicationRow(name, "scalar", function.ArgumentTypes, SqlApplicationScalar.Declaration(function.ReturnType), function.Volatility);
+        }
+
+        foreach (var function in bindings.Tables.Values)
+        {
+            token.ThrowIfCancellationRequested();
+            yield return ApplicationRow(function.Name, "table", function.ArgumentTypes, "TABLE", ScalarVolatility.Volatile);
+        }
+
+        foreach (var function in bindings.Aggregates.Values)
+        {
+            token.ThrowIfCancellationRequested();
+            yield return ApplicationRow(function.Name, "aggregate", function.ArgumentTypes, SqlApplicationScalar.Declaration(function.ReturnType), function.Volatility);
         }
     }
 

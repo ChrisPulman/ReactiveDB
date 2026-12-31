@@ -51,6 +51,9 @@ public sealed class ApplicationAggregateFunction
     /// <summary>Gets the declared stability of the reduction.</summary>
     public ScalarVolatility Volatility { get; }
 
+    /// <summary>Gets the owning extension for error reports, or null for a function bundle.</summary>
+    internal string? Owner { get; private init; }
+
     /// <summary>Gets the independent state allocator.</summary>
     internal Func<IDisposable> Factory { get; }
 
@@ -105,4 +108,10 @@ public sealed class ApplicationAggregateFunction
             (left, right, token) => merge((TState)left, (TState)right, token),
             (state, token) => finish((TState)state, token));
     }
+
+    /// <summary>Copies the registration with the identity of its extension.</summary>
+    /// <param name="owner">Extension identity.</param>
+    /// <returns>Owned registration.</returns>
+    internal ApplicationAggregateFunction WithOwner(string owner) =>
+        new(Name, ((Type[])[.. ArgumentTypes], ReturnType), (NullHandling, Volatility), Factory, Accumulate, Merge, Finish) { Owner = owner };
 }

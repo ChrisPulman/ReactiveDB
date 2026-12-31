@@ -58,7 +58,7 @@ public static partial class ArrowIpc
         {
             var end = (int)ReadRunEnd(span[(run * width)..], width);
             var value = values[run];
-            if (value is byte[] or object?[] or KeyValuePair<object, object?>[] or Dictionary<string, object?>)
+            if (value is byte[] or object?[] or KeyValuePair<object, object?>[] or Dictionary<string, object?> or ArrowUnionValue)
             {
                 expanded[start] = value;
                 for (var row = start + 1; row < end; row++)

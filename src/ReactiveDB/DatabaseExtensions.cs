@@ -13,6 +13,9 @@ internal sealed class DatabaseExtensions
     /// <summary>Serializes replacement of the statement capture cache.</summary>
     private readonly Lock _captureLock = new();
 
+    /// <summary>Bindings that apply before any activation, or null.</summary>
+    private readonly SqlStatementBindings? _baseline;
+
     /// <summary>Last observed immutable lifecycle state.</summary>
     private object? _state;
 
@@ -21,10 +24,12 @@ internal sealed class DatabaseExtensions
 
     /// <summary>Initializes a new instance of the <see cref="DatabaseExtensions"/> class.</summary>
     /// <param name="dispatcher">Database-owned static command dispatcher.</param>
-    internal DatabaseExtensions(StaticExtensionCommandDispatcher<object, SqlStatementBindings> dispatcher)
+    /// <param name="baseline">Bindings that apply before any activation.</param>
+    internal DatabaseExtensions(StaticExtensionCommandDispatcher<object, SqlStatementBindings> dispatcher, SqlStatementBindings? baseline = null)
     {
         ArgumentNullException.ThrowIfNull(dispatcher);
         Dispatcher = dispatcher;
+        _baseline = baseline;
     }
 
     /// <summary>Gets the database file path, or null for an in-memory database.</summary>
@@ -52,7 +57,7 @@ internal sealed class DatabaseExtensions
         {
             if (!ReferenceEquals(state, _state))
             {
-                _capture = new(SqlStatementBindings.Combine(state.Loaded.Values), () => Dispatcher.CaptureCatalog(state));
+                _capture = new(SqlStatementBindings.Combine(_baseline is null ? state.Loaded.Values : [_baseline, .. state.Loaded.Values]), () => Dispatcher.CaptureCatalog(state));
                 _state = state;
             }
 

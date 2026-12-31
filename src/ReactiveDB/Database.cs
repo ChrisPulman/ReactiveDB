@@ -42,6 +42,11 @@ public sealed partial class Database : ISqlReturningExecutor
     public Database(IEnumerable<ApplicationScalarExtension> extensions, IEnumerable<ApplicationTableExtension> tables, IEnumerable<ApplicationAggregateExtension> aggregates) =>
         _current = new(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase)) { Extensions = DatabaseExtensionFactory.Create(extensions, tables, aggregates) };
 
+    /// <summary>Initializes a new instance of the <see cref="Database"/> class with a manifest.</summary>
+    /// <param name="manifest">Application registrations and host policy.</param>
+    private Database(ApplicationExtensionManifest manifest) =>
+        _current = new(0, ImmutableDictionary.Create<string, ITableState>(StringComparer.OrdinalIgnoreCase)) { Extensions = DatabaseExtensionFactory.Create(manifest, () => Current) };
+
     /// <summary>Gets a consistent catalog for repeatable reads.</summary>
     public DatabaseSnapshot Current => Volatile.Read(ref _current);
 
@@ -72,6 +77,22 @@ public sealed partial class Database : ISqlReturningExecutor
 
     /// <summary>Gets the current file grant for connection statements.</summary>
     internal SqlFileAccess? Files => Volatile.Read(ref _files);
+
+    /// <summary>Creates an in-memory database with the extensions of a manifest.</summary>
+    /// <param name="manifest">Registered extensions and the host policy. SQL LOAD activates an extension.</param>
+    /// <returns>An empty database. Call <see cref="ReleaseExtensionsAsync"/> when it is no longer used.</returns>
+    /// <exception cref="InvalidOperationException">An identity or export is repeated, a dependency is missing or cyclic, or an engine contract is not supported.</exception>
+    public static Database Create(ApplicationExtensionManifest manifest)
+    {
+        ArgumentNullException.ThrowIfNull(manifest);
+        return new(manifest);
+    }
+
+    /// <summary>Deactivates all extensions and disposes their resources. Later INSTALL and LOAD statements fail.</summary>
+    /// <returns>Completion of the release.</returns>
+    /// <exception cref="AggregateException">The resource of an extension failed to dispose.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public ValueTask ReleaseExtensionsAsync() => Current.Extensions!.Dispatcher.DisposeAsync();
 
     /// <summary>Opens a SQL-only session after the host authenticates a principal.</summary>
     /// <param name="principal">Authenticated identity corresponding to a catalog role or the local owner.</param>

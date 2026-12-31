@@ -26,7 +26,7 @@ internal static class CatalogQuery
         var (resolve, depth, started, random, bindings) = catalog;
         (sql, resolve) = SqlInformation.PrepareNative(sql, resolve);
         var registrations = bindings;
-        (sql, resolve, bindings) = SqlApplicationTables.Bind(sql, resolve, bindings);
+        (sql, resolve, bindings) = SqlApplicationTables.Bind(sql, resolve, bindings, cancellationToken);
 
         var instant = started ?? new SqlTransactionContext();
         var root = instant.Query is null;
@@ -187,7 +187,7 @@ internal static class CatalogQuery
         var test = Predicate(statement, condition, schema, queries);
         var keys = JoinKeys(schema, shared, condition);
         var batch = SqlIntegerJoin.TryBind(left, right, (labels, leftTypes, leftPolicies), rightTypes, keys, (kind, shared), token);
-        return (batch ?? GeneralJoin(left, right, schema, (keys, kind, shared, test), token), schema);
+        return (batch ?? GeneralJoin(left, right, schema, (keys, kind, shared, test), condition, token), schema);
     }
 
     /// <summary>Binds one query operand against the captured catalog.</summary>
@@ -247,6 +247,7 @@ internal static class CatalogQuery
     /// <param name="right">Build input.</param>
     /// <param name="schema">Bound join schema.</param>
     /// <param name="binding">Join keys, kind, shared names and residual predicate.</param>
+    /// <param name="condition">Validated SQL condition.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Matching and preserved rows.</returns>
     private static IAsyncEnumerable<Pair> GeneralJoin(
@@ -254,9 +255,16 @@ internal static class CatalogQuery
         SqlResult right,
         SqlJoinSchema schema,
         ((string Left, string Right, bool NullSafe)? Keys, string Kind, string[] Shared, SqlJoinTest Test) binding,
+        string condition,
         CancellationToken token)
     {
         var (keys, kind, shared, test) = binding;
+        var spatial = SqlSpatialJoin.TryBind(left, right.Rows, schema, condition, test, kind, token);
+        if (spatial is not null)
+        {
+            return spatial;
+        }
+
         var columns = SqlPackedJoin.Enabled ? SqlPackedJoin.Columns(right) : null;
         if (keys is not { } names)
         {

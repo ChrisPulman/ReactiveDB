@@ -16,6 +16,13 @@ internal sealed class SqlApplicationTableSource(ApplicationTableFunction functio
     public SqlResult Query(Match statement, SqlCatalog catalog, CancellationToken cancellationToken)
     {
         var scan = SqlApplicationPushdown.Plan(statement, function, arguments);
+        SqlExplain.Field("scan", "application table");
+        if (function.EstimatedRows is { } estimate)
+        {
+            SqlExplain.Field("scan_estimated_rows", estimate.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            SqlExplain.Field("scan_estimate_source", "declared");
+        }
+
         var selectors = new Dictionary<string, Func<object?[], object?>>(StringComparer.OrdinalIgnoreCase);
         var aliases = readArguments is not null && statement.Groups["column"].Success ? SqlGrammar.Split(statement.Groups["column"].Value) : [];
         if (aliases.Length != 0 && aliases.Length != function.Columns.Count)

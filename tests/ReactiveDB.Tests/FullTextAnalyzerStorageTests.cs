@@ -15,6 +15,21 @@ public sealed class FullTextAnalyzerStorageTests
     /// <summary>Legacy properties common to both definition versions.</summary>
     private const string Properties = "\"key\":\"id\",\"fields\":[\"body\"],\"version\":1,\"lower\":true,\"strip\":false";
 
+    /// <summary>Valid document key encoded as JSON.</summary>
+    private const string KeyJson = "\"id\"";
+
+    /// <summary>Valid indexed fields encoded as JSON.</summary>
+    private const string FieldsJson = "[\"body\"]";
+
+    /// <summary>Valid tokenizer version encoded as JSON.</summary>
+    private const string VersionJson = "1";
+
+    /// <summary>Valid normalization option encoded as JSON.</summary>
+    private const string OptionJson = "true";
+
+    /// <summary>JSON null for properties that require a value.</summary>
+    private const string NullJson = "null";
+
     /// <summary>Round trips each combination and keeps default definitions in the legacy format.</summary>
     /// <param name="porter">Whether stemming is enabled.</param>
     /// <param name="stops">Whether stopwords are configured.</param>
@@ -80,16 +95,45 @@ public sealed class FullTextAnalyzerStorageTests
     /// <param name="json">Malformed stored definition.</param>
     /// <returns>Verification completion.</returns>
     [Test]
-    [Arguments("null")]
+    [Arguments(NullJson)]
     [Arguments("{}")]
     [Arguments("""{"$fts":3}""")]
+    [Arguments("""{"$fts":4}""")]
     [Arguments("""{"$fts":"1"}""")]
     [Arguments("""{"$fts":1.5}""")]
     [Arguments("""{"$fts":1,"porter":false}""")]
     [Arguments("""{"$fts":1,"stopwords":[]}""")]
+    [Arguments("""{"$fts":2,"stemmer":"swedish"}""")]
     public async Task RejectInvalidEnvelope(string json)
     {
         using var document = JsonDocument.Parse(json);
+        var layout = new SqlLayout(Declaration);
+        await Assert.That(() => SqlFtsStorage.Read(document.RootElement, layout)).Throws<InvalidDataException>();
+    }
+
+    /// <summary>Rejects invalid values in the shared index definition properties.</summary>
+    /// <param name="key">Encoded document key.</param>
+    /// <param name="fields">Encoded field list.</param>
+    /// <param name="version">Encoded tokenizer version.</param>
+    /// <param name="lower">Encoded case normalization setting.</param>
+    /// <param name="strip">Encoded accent normalization setting.</param>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    [Arguments("false", FieldsJson, VersionJson, OptionJson, OptionJson)]
+    [Arguments("\"unknown\"", FieldsJson, VersionJson, OptionJson, OptionJson)]
+    [Arguments(KeyJson, "false", VersionJson, OptionJson, OptionJson)]
+    [Arguments(KeyJson, "[false]", VersionJson, OptionJson, OptionJson)]
+    [Arguments(KeyJson, "[\"unknown\"]", VersionJson, OptionJson, OptionJson)]
+    [Arguments(KeyJson, "[\"body\",\"BODY\"]", VersionJson, OptionJson, OptionJson)]
+    [Arguments(KeyJson, "[]", VersionJson, OptionJson, OptionJson)]
+    [Arguments(KeyJson, FieldsJson, NullJson, OptionJson, OptionJson)]
+    [Arguments(KeyJson, FieldsJson, "1.5", OptionJson, OptionJson)]
+    [Arguments(KeyJson, FieldsJson, "2", OptionJson, OptionJson)]
+    [Arguments(KeyJson, FieldsJson, VersionJson, NullJson, OptionJson)]
+    [Arguments(KeyJson, FieldsJson, VersionJson, OptionJson, NullJson)]
+    public async Task RejectInvalidRequiredProperties(string key, string fields, string version, string lower, string strip)
+    {
+        using var document = JsonDocument.Parse($$"""{"$fts":1,"key":{{key}},"fields":{{fields}},"version":{{version}},"lower":{{lower}},"strip":{{strip}}}""");
         var layout = new SqlLayout(Declaration);
         await Assert.That(() => SqlFtsStorage.Read(document.RootElement, layout)).Throws<InvalidDataException>();
     }

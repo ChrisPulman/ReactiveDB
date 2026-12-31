@@ -52,7 +52,7 @@ internal static class ExtensionCatalogExtensions
                     descriptor.Capabilities,
                     descriptor.MinimumEngineVersion.Text,
                     descriptor.MaximumEngineVersion.Text,
-                    failure));
+                    failure) { Experimental = descriptor.Application is { ExperimentalCapability: not null }, StorageVersion = descriptor.Application?.StorageVersion ?? 0 });
             }
 
             return result.ToImmutable();

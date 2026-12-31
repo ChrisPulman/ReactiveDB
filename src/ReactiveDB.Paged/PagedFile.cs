@@ -18,12 +18,19 @@ internal static class PagedFile
     /// <summary>Opens an existing store, or publishes a new one under its name first.</summary>
     /// <param name="path">Absolute store path.</param>
     /// <param name="columns">Validated schema width.</param>
+    /// <param name="barrier">Forces the file and its directory entry to stable storage.</param>
     /// <returns>Exclusive file.</returns>
-    internal static FileStream Open(string path, int columns)
+    /// <exception cref="IOException">The store could not be opened, published or made durable.</exception>
+    internal static FileStream Open(string path, int columns, StorageBarrier barrier)
     {
         if (!File.Exists(path))
         {
-            Create(path, $"{path}.{Guid.NewGuid():N}{Staged}", columns, StorageBarrier.Platform);
+            Create(path, $"{path}.{Guid.NewGuid():N}{Staged}", columns, barrier);
+        }
+        else if (new FileInfo(path).Length <= PageManifest.First * PageCache.PageSize)
+        {
+            // The process that created this empty store can have stopped before its directory entry was durable.
+            barrier.SyncDirectory(Path.GetDirectoryName(path)!);
         }
 
         var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.Asynchronous | FileOptions.RandomAccess);

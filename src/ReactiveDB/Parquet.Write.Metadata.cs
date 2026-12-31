@@ -75,6 +75,7 @@ public static partial class Parquet
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
+        WriteValidatePageOptions(options);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.RowGroupSize);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(options.RowGroupSize, ReadMaximumGroupRows);
         ArgumentOutOfRangeException.ThrowIfNegative(options.BloomFilterBytes);
@@ -89,7 +90,46 @@ public static partial class Parquet
         cancellationToken.ThrowIfCancellationRequested();
         var metadata = WriteMetadata(options.KeyValueMetadata);
         var encoding = (options.Compression, options.WritePageChecksums, options.DictionaryEncoding, metadata, options.BloomFilterBytes);
-        return WritePlannedAsync(rows, fields, destination, encoding, (options.RowGroupSize, limits), cancellationToken, options.Encryption);
+        if (options.PageSize != ParquetWriteLimits.Default.PageTarget)
+        {
+            limits = limits with { PageTarget = options.PageSize, PageSplit = Math.Max(options.PageSize, limits.PageSplit) };
+        }
+
+        return WritePlannedAsync(rows, fields, destination, encoding, (options.RowGroupSize, limits), cancellationToken, (options.Encryption, options.PageVersion, options.CompressionLevel));
+    }
+
+    /// <summary>Validates public page settings before output or row enumeration.</summary>
+    /// <param name="options">Requested settings.</param>
+    /// <exception cref="ArgumentOutOfRangeException">A target, version or codec level is invalid.</exception>
+    internal static void WriteValidatePageOptions(ParquetWriteOptions options)
+    {
+        const int maximumTarget = 33_554_432;
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.PageSize);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(options.PageSize, maximumTarget);
+        if (options.PageVersion is not (1 or WriteValue2))
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Page version must be 1 or 2.");
+        }
+
+        if (options.CompressionLevel is not { } level)
+        {
+            return;
+        }
+
+        const int gzipMaximum = 9;
+        const int brotliMaximum = 11;
+        const int zstandardMaximum = 22;
+        var valid = options.Compression switch
+        {
+            ParquetCompression.Gzip => level is >= 0 and <= gzipMaximum,
+            ParquetCompression.Brotli => level is >= 0 and <= brotliMaximum,
+            ParquetCompression.Zstandard => level is >= 1 and <= zstandardMaximum,
+            _ => false,
+        };
+        if (!valid)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Compression level is invalid for the selected codec.");
+        }
     }
 
     /// <summary>Validates and snapshots file entries into compact structures.</summary>

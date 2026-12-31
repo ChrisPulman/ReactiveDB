@@ -74,6 +74,16 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     /// <summary>Gets the asynchronous notification for a later commit.</summary>
     internal TaskCompletionSource Changed { get; init; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    /// <summary>Reads an object of an active extension.</summary>
+    /// <param name="extensionName">Owning extension.</param>
+    /// <param name="objectName">Object name.</param>
+    /// <returns>The object at this version, or null.</returns>
+    /// <exception cref="ExtensionException">The extension is missing, not active, stores no objects or is older than the object.</exception>
+    /// <remarks>The relation <c>information_schema.extension_objects</c> lists all objects, also when their extension is missing.</remarks>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    public ExtensionObject? ReadExtensionObject(string extensionName, string objectName) =>
+        ExtensionObjectStore.Find(Definitions, extensionName, objectName, ExtensionObjectStore.Require(Extensions, extensionName));
+
     /// <summary>Resolves the source table in this snapshot.</summary>
     /// <param name="sql">SQL SELECT statement.</param>
     /// <param name="cancellationToken">Enumeration cancellation.</param>
@@ -288,7 +298,5 @@ public sealed class DatabaseSnapshot : ISqlCatalogKeys
     /// <param name="route">Captured connection catalog bindings.</param>
     /// <returns>Queryable source.</returns>
     private Func<string, ISqlSource> CaptureSource(ExtensionStatementCapture? capture, SqlAttachmentRoute? route = null) =>
-        name => name.Equals("information_schema.extensions", StringComparison.OrdinalIgnoreCase)
-            ? capture?.Catalog ?? new SqlExtensionCatalog([])
-            : ResolveSource(name, route);
+        name => SqlExtensionObjects.Resolve(name, capture, Definitions) ?? ResolveSource(name, route);
 }

@@ -19,4 +19,7 @@ internal readonly record struct DatabaseFileStorage(
 {
     /// <summary>Gets the writers and barrier for the current operating system.</summary>
     internal static DatabaseFileStorage Platform { get; } = new(DatabaseFile.WriteFileAsync, CheckpointPages.WriteAsync, StorageBarrier.Platform);
+
+    /// <summary>Gets the application extensions, or null for the built-in extensions only.</summary>
+    internal ApplicationExtensionManifest? Extensions { get; init; }
 }

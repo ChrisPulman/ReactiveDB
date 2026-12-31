@@ -22,6 +22,9 @@ internal sealed class FullTextTokenizer
     /// <summary>Whether to stem normalized lowercase English words.</summary>
     private readonly bool _porter;
 
+    /// <summary>Optional pinned language algorithm.</summary>
+    private readonly string? _language;
+
     /// <summary>Normalized excluded terms.</summary>
     private readonly HashSet<string> _stopwords = [];
 
@@ -31,15 +34,17 @@ internal sealed class FullTextTokenizer
     /// <param name="removeDiacritics">Remove decomposed combining marks.</param>
     /// <param name="stopwords">Terms to omit.</param>
     /// <param name="porter">Apply the Porter algorithm after normalization.</param>
+    /// <param name="language">Optional Swedish or Norwegian algorithm.</param>
     /// <exception cref="ArgumentNullException">Stopwords or an entry is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">Version is unsupported.</exception>
-    internal FullTextTokenizer(int version, bool lowercase, bool removeDiacritics, IEnumerable<string> stopwords, bool porter = false)
+    internal FullTextTokenizer(int version, bool lowercase, bool removeDiacritics, IEnumerable<string> stopwords, bool porter = false, string? language = null)
     {
         ArgumentNullException.ThrowIfNull(stopwords);
         ArgumentOutOfRangeException.ThrowIfNotEqual(version, CurrentVersion);
 
         _lowercase = lowercase;
         _porter = porter;
+        _language = language;
         _removeDiacritics = removeDiacritics;
         foreach (var word in stopwords)
         {
@@ -118,6 +123,11 @@ internal sealed class FullTextTokenizer
     private string Normalize(string text)
     {
         var normalized = System.Text.Ascii.IsValid(text) ? NormalizeAscii(text) : NormalizeUnicode(text);
+        if (_language is { } language)
+        {
+            return FullTextScandinavian.Stem(normalized, language);
+        }
+
         return _porter ? FullTextPorter.Stem(normalized) : normalized;
     }
 

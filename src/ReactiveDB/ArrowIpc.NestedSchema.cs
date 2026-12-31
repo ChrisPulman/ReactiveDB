@@ -16,6 +16,9 @@ public static partial class ArrowIpc
     /// <summary>Arrow Struct union tag.</summary>
     internal const byte StructType = 13;
 
+    /// <summary>Arrow Union type tag.</summary>
+    internal const byte UnionType = 14;
+
     /// <summary>Arrow FixedSizeList union tag.</summary>
     internal const byte FixedSizeListType = 16;
 
@@ -55,7 +58,7 @@ public static partial class ArrowIpc
     /// <summary>Identifies supported nested type tags.</summary>
     /// <param name="kind">The Arrow type union tag.</param>
     /// <returns>Whether the type is a supported container.</returns>
-    private static bool IsNestedType(byte kind) => kind is ListType or StructType or FixedSizeListType or LargeListType or MapType or ListViewType or LargeListViewType or RunEndType;
+    private static bool IsNestedType(byte kind) => kind is ListType or StructType or UnionType or FixedSizeListType or LargeListType or MapType or ListViewType or LargeListViewType or RunEndType;
 
     /// <summary>Reads a nested descriptor and its recursively bounded children.</summary>
     /// <param name="field">The field metadata.</param>
@@ -65,7 +68,7 @@ public static partial class ArrowIpc
     /// <param name="remainingFields">Remaining schema field budget.</param>
     /// <returns>The nested field descriptor.</returns>
     /// <exception cref="FormatException">The type, child count, size or nesting is invalid.</exception>
-    /// <exception cref="NotSupportedException">A duplicate struct name is present.</exception>
+    /// <exception cref="NotSupportedException">A duplicate struct name or an empty union is present.</exception>
     private static ArrowIpcField ReadNestedField(ArrowFlatTable field, string name, byte kind, int depth, ref int remainingFields)
     {
         if (depth >= MaximumNesting)
@@ -74,7 +77,12 @@ public static partial class ArrowIpc
         }
 
         var type = field.ReadTable(FieldTypeField) ?? throw new FormatException($"Missing nested Arrow type for '{name}'.");
-        var size = kind == FixedSizeListType ? type.ReadInt32(FixedSizeListSizeField) : 0;
+        var size = kind switch
+        {
+            UnionType => type.ReadInt16(0),
+            FixedSizeListType => type.ReadInt32(FixedSizeListSizeField),
+            _ => 0,
+        };
         if (size < 0)
         {
             throw new FormatException($"Invalid Arrow fixed-size list size for '{name}'.");
@@ -91,6 +99,11 @@ public static partial class ArrowIpc
         var children = ReadNestedChildren(field, start, count, kind, depth, ref remainingFields);
         ValidateMapChildren(name, kind, children);
         var layout = new ArrowChildLayout(kind, size, children) { KeysSorted = kind == MapType && type.ReadBool(MapKeysSortedField) };
+        if (kind == UnionType)
+        {
+            layout = new(kind, size, children) { UnionTypeIds = ReadUnionTypeIds(type, count, size) };
+        }
+
         return new(name, field.ReadBool(FieldNullableField), 0, false, false) { Nested = layout };
     }
 
@@ -98,9 +111,11 @@ public static partial class ArrowIpc
     /// <param name="kind">The nested type tag.</param>
     /// <param name="count">The child count.</param>
     /// <returns>Whether the child count is valid.</returns>
+    /// <exception cref="NotSupportedException">An empty union has no supported alternative.</exception>
     private static bool HasValidNestedChildCount(byte kind, int count) => kind switch
     {
         StructType => true,
+        UnionType => count == 0 ? throw new NotSupportedException("Arrow type Union without alternatives is not supported.") : count <= UnionTypeIdCount,
         RunEndType => count == RunEndChildCount,
         _ => count == 1,
     };

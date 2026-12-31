@@ -10,9 +10,6 @@ internal static class ApiBaselines
     /// <summary>The released contract used by the compatibility gate.</summary>
     internal const string Version = ReleasedPackage.Version;
 
-    /// <summary>Shared client for the NuGet package service.</summary>
-    private static readonly HttpClient Client = new();
-
     /// <summary>Downloads every shipping package from the pinned release.</summary>
     /// <param name="directory">New, empty directory for the downloaded packages.</param>
     /// <param name="client">Optional transport for deterministic download fixtures.</param>
@@ -36,7 +33,7 @@ internal static class ApiBaselines
 
             var lower = id.ToLowerInvariant();
             var address = new Uri($"https://api.nuget.org/v3-flatcontainer/{lower}/{Version}/{lower}.{Version}.nupkg");
-            using var response = await (client ?? Client).GetAsync(address, HttpCompletionOption.ResponseHeadersRead);
+            using var response = await (client ?? ReleasedPackage.Client).GetAsync(address, HttpCompletionOption.ResponseHeadersRead);
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
             {
                 // Leave the file absent so the comparison reports every missing ID alongside the other results.

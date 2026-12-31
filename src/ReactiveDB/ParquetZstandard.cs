@@ -40,10 +40,14 @@ internal static class ParquetZstandard
     internal sealed class Encoder : IDisposable
     {
         /// <summary>Private compressor state.</summary>
-        private readonly ZstdSharp.Compressor _compressor = new();
+        private readonly ZstdSharp.Compressor _compressor;
 
         /// <summary>Current pooled output buffer.</summary>
         private byte[]? _scratch;
+
+        /// <summary>Initializes a new instance of the <see cref="Encoder"/> class.</summary>
+        /// <param name="level">Optional validated codec level.</param>
+        internal Encoder(int? level = null) => _compressor = level is { } selected ? new(selected) : new();
 
         /// <summary>Clears and releases compression resources.</summary>
         public void Dispose()

@@ -1,6 +1,6 @@
 # Public API contracts
 
-R13 covers **250 named exports per target** across the 15 shipping libraries.
+R13 covers **275 named exports per target** across the 15 shipping libraries.
 The [inventory](#exported-type-inventory) identifies each type by assembly and CLR
 name, including generic arity and nested types. It groups overloads, combines
 property accessors and includes public and protected declarations, operators,
@@ -222,6 +222,24 @@ operation validates it. A non-nullable annotation alone provides no runtime guar
   `ApplicationTableScan` are advisory. Only the engine builds a scan or an
   `ApplicationTableFilter`. Readers inspect the ordinal, operator and typed
   non-null value. They cannot replace a hint in place.
+- `ApplicationExtension` and its `ApplicationExtensionActivator` add a lifecycle
+  to the same definitions. The `ApplicationExtensionManifest` is immutable:
+  `Register` and `WithPolicy` return a new manifest. `ExtensionHostPolicy`
+  grants file roots, endpoints and secrets by name. Without a policy the scoped
+  services of `ExtensionActivationContext` refuse every request. The policy
+  limits the services, not the code of the extension. Failures use
+  `ExtensionException` with an `ExtensionErrorCode` and `ExtensionPhase`, and
+  never repeat the message of a callback. Release resources with
+  `Database.ReleaseExtensionsAsync`. See [extensions](application-extensions.md).
+- `ApplicationTableBinder` returns an `ApplicationTableBinding` with the columns
+  of one call. `ApplicationTablePartitions.CreateReader` runs an
+  `ApplicationTablePartitionedScan`. Each `ApplicationTablePartition` is used by
+  one worker at a time and disposed once. Derived types release their state
+  even after an early stop.
+- `ExtensionObject` holds a versioned payload that the database file keeps for an
+  extension. Its owner interprets the bytes. `ExtensionSketch<TState>` merges
+  only states with an equal `ExtensionSketchDescriptor`. See
+  [objects](extension-objects.md) and [sketches](extension-sketches.md).
 - `ExtensionCodec` supplies the common schema identity. Derive from
   `ExtensionCodec<T>` to implement parse, format, encode, decode and optional
   ordering. Register via `DatabaseSchema.RegisterCodec`. Preserve decoding of
@@ -317,15 +335,24 @@ The XML review found places where a summary alone is insufficient.
 | ReactiveDB | ``ReactiveDB.AnalyticsExtensions`` | AggregateBy, ApproxCountDistinctAsync, ApproxQuantileAsync, ApproxTopKAsync, ReservoirQuantileAsync, RowNumberBy, ScanBy |
 | ReactiveDB | ``ReactiveDB.ApplicationAggregateExtension`` | .ctor |
 | ReactiveDB | ``ReactiveDB.ApplicationAggregateFunction`` | ArgumentTypes, Create, Name, NullHandling, ReturnType, Volatility |
+| ReactiveDB | ``ReactiveDB.ApplicationExtensionActivator`` | .ctor, BeginInvoke, EndInvoke, Invoke |
+| ReactiveDB | ``ReactiveDB.ApplicationExtensionManifest`` | .ctor, Policy, Register, ResolveActivationOrder, WithPolicy |
+| ReactiveDB | ``ReactiveDB.ApplicationExtensionServices`` | .ctor, Aggregates, Resource, Scalars, Tables |
+| ReactiveDB | ``ReactiveDB.ApplicationExtension`` | .ctor, ActivationMemoryBytes, Capabilities, ConfigurationKeys, Dependencies, EngineContractVersion, ExperimentalCapability, Exports, MaximumEngineVersion, MinimumEngineVersion, Name, RequiredCapabilities, SecretNames, StorageVersion, Version |
 | ReactiveDB | ``ReactiveDB.ApplicationScalarCallback`` | .ctor, BeginInvoke, EndInvoke, Invoke |
 | ReactiveDB | ``ReactiveDB.ApplicationScalarExtension`` | .ctor |
 | ReactiveDB | ``ReactiveDB.ApplicationScalarFunction`` | ArgumentTypes, Create, Name, NullHandling, ReturnType, Volatility |
+| ReactiveDB | ``ReactiveDB.ApplicationTableBinder`` | .ctor, BeginInvoke, EndInvoke, Invoke |
+| ReactiveDB | ``ReactiveDB.ApplicationTableBinding`` | .ctor, Columns, EnablePushdown, EstimatedRows |
 | ReactiveDB | ``ReactiveDB.ApplicationTableColumn`` | .ctor, Deconstruct, Equals, GetHashCode, Name, ToString, Type, op_Equality, op_Inequality |
 | ReactiveDB | ``ReactiveDB.ApplicationTableExtension`` | .ctor |
 | ReactiveDB | ``ReactiveDB.ApplicationTableFilter`` | Column, Operator, Value |
-| ReactiveDB | ``ReactiveDB.ApplicationTableFunction`` | .ctor, ArgumentTypes, Columns, EnablePushdown, EstimatedRows, MaximumBatchSize, Name |
+| ReactiveDB | ``ReactiveDB.ApplicationTableFunction`` | .ctor, ArgumentTypes, Columns, EnablePushdown, EstimatedRows, HasDynamicSchema, MaximumBatchSize, Name |
+| ReactiveDB | ``ReactiveDB.ApplicationTablePartition`` | .ctor, DisposeAsync, ReadAsync |
+| ReactiveDB | ``ReactiveDB.ApplicationTablePartitionedScan`` | .ctor, DisposeAsync, OpenPartitionAsync, PartitionCount |
+| ReactiveDB | ``ReactiveDB.ApplicationTablePartitions`` | CreateReader |
 | ReactiveDB | ``ReactiveDB.ApplicationTableReader`` | .ctor, BeginInvoke, EndInvoke, Invoke |
-| ReactiveDB | ``ReactiveDB.ApplicationTableScan`` | Arguments, Filters, Limit, Projection |
+| ReactiveDB | ``ReactiveDB.ApplicationTableScan`` | Arguments, EstimatedRows, Filters, Limit, Projection |
 | ReactiveDB | ``ReactiveDB.ArrowDayTimeInterval`` | .ctor, Days, Deconstruct, Equals, GetHashCode, Milliseconds, ToString, op_Equality, op_Inequality |
 | ReactiveDB | ``ReactiveDB.ArrowDecimalType`` | .ctor, BitWidth, Equals, GetHashCode, Precision, Scale, ToString, op_Equality, op_Inequality |
 | ReactiveDB | ``ReactiveDB.ArrowDecimalValue`` | .ctor, Coefficient, Deconstruct, Equals, FromDecimal, GetHashCode, Scale, ToString, op_Equality, op_Inequality |
@@ -333,11 +360,12 @@ The XML review found places where a summary alone is insufficient.
 | ReactiveDB | ``ReactiveDB.ArrowExportBatch`` | Dispose, Memory, Retain, RowCount |
 | ReactiveDB | ``ReactiveDB.ArrowIngestionExtensions`` | InsertArrowFileAsync, InsertArrowStreamAsync |
 | ReactiveDB | ``ReactiveDB.ArrowIpcCompression`` | Lz4, None, Zstandard |
-| ReactiveDB | ``ReactiveDB.ArrowIpc`` | ExportBatchesAsync, ReadBatchesAsync, ReadFileAsync, ReadFileBatchesAsync, ReadStreamAsync, WriteDictionaryFileAsync, WriteDictionaryStreamAsync, WriteFileAsync, WriteLz4FileAsync, WriteLz4StreamAsync, WriteNestedFileAsync, WriteNestedStreamAsync, WriteStreamAsync, WriteZstdFileAsync, WriteZstdStreamAsync |
-| ReactiveDB | ``ReactiveDB.ArrowManagedBatch`` | ColumnCount, GetDecimalType, GetName, GetValue, Length, Slice |
+| ReactiveDB | ``ReactiveDB.ArrowIpc`` | BorrowBatch, ExportBatchesAsync, ReadBatchesAsync, ReadFileAsync, ReadFileBatchesAsync, ReadStreamAsync, WriteDictionaryFileAsync, WriteDictionaryStreamAsync, WriteFileAsync, WriteLz4FileAsync, WriteLz4StreamAsync, WriteNestedFileAsync, WriteNestedStreamAsync, WriteStreamAsync, WriteZstdFileAsync, WriteZstdStreamAsync |
+| ReactiveDB | ``ReactiveDB.ArrowManagedBatch`` | ColumnCount, GetDecimalType, GetName, GetValue, IsBorrowed, Length, Slice, ToOwned |
 | ReactiveDB | ``ReactiveDB.ArrowMonthDayNanosecondInterval`` | .ctor, Days, Deconstruct, Equals, GetHashCode, Months, Nanoseconds, ToString, op_Equality, op_Inequality |
-| ReactiveDB | ``ReactiveDB.ArrowNestedType`` | BinaryView, Decimal, Dictionary, FixedSizeList, LargeList, LargeListView, List, ListView, Map, RunEndEncoded, Scalar, Struct, Utf8View |
+| ReactiveDB | ``ReactiveDB.ArrowNestedType`` | BinaryView, Decimal, DenseUnion, Dictionary, FixedSizeList, LargeList, LargeListView, List, ListView, Map, RunEndEncoded, Scalar, SparseUnion, Struct, Utf8View |
 | ReactiveDB | ``ReactiveDB.ArrowReadLimits`` | .ctor, MaxBytes, MaxCells, MaxDecodedBytes, MaxRows |
+| ReactiveDB | ``ReactiveDB.ArrowUnionValue`` | .ctor, Deconstruct, Equals, GetHashCode, ToString, TypeId, Value, op_Equality, op_Inequality |
 | ReactiveDB | ``ReactiveDB.ArrowYearMonthInterval`` | .ctor, Deconstruct, Equals, GetHashCode, Months, ToString, op_Equality, op_Inequality |
 | ReactiveDB | ``ReactiveDB.AsOfMatch`` | After, AtOrAfter, AtOrBefore, Before |
 | ReactiveDB | ``ReactiveDB.BatchedBetweenExtensions`` | WhereBetween |
@@ -347,17 +375,19 @@ The XML review found places where a summary alone is insufficient.
 | ReactiveDB | ``ReactiveDB.BoundSqlParameters`` | ExecuteAsync, Query |
 | ReactiveDB | ``ReactiveDB.CompressedQueryExtensions`` | QueryCsvAutoAsync, QueryJsonAutoAsync |
 | ReactiveDB | ``ReactiveDB.CsvDictionaries`` | ReadAsync, WriteAsync |
-| ReactiveDB | ``ReactiveDB.CsvOptions`` | .ctor, Default, Delimiter, Escape, NullString, Quote |
+| ReactiveDB | ``ReactiveDB.CsvOptions`` | .ctor, Default, Delimiter, Escape, ForceQuote, NewLine, NullString, Quote |
 | ReactiveDB | ``ReactiveDB.CsvQueryExtensions`` | QueryCsvAsync, QueryCsvAutoAsync, QueryCsvWithRejectsAsync |
 | ReactiveDB | ``ReactiveDB.CsvRejectReason`` | Conversion, TooFewFields, TooManyFields |
 | ReactiveDB | ``ReactiveDB.CsvReject`` | .ctor, Deconstruct, Equals, FieldNumber, GetHashCode, Reason, RecordNumber, ToString, op_Equality, op_Inequality |
-| ReactiveDB | ``ReactiveDB.Csv`` | ReadAsync, WriteAsync |
+| ReactiveDB | ``ReactiveDB.Csv`` | ReadAsync, WriteAsync, WriteValuesAsync |
+| ReactiveDB | ``ReactiveDB.CsvSniffExtensions`` | SniffCsvAsync |
+| ReactiveDB | ``ReactiveDB.CsvSniffResult`` | .ctor, Columns, Deconstruct, Delimiter, Equals, Escape, GetHashCode, Header, Quote, ReaderInvocation, ToString, op_Equality, op_Inequality |
 | ReactiveDB | ``ReactiveDB.DatabaseBackup`` | WriteAsync, WriteToStreamAsync |
 | ReactiveDB | ``ReactiveDB.DatabaseCheckpointPages`` | ReadAsync |
 | ReactiveDB | ``ReactiveDB.DatabaseConnectionPool`` | .ctor, DisposeAsync, RentAsync |
 | ReactiveDB | ``ReactiveDB.DatabaseConnection`` | .ctor, AttachAsync, AttachedDatabases, DetachAsync, DisposeAsync, ExecuteReturningAsync, ExecuteScriptAsync, ExecuteSqlAsync, InTransaction, QuerySql, RegisterLiveDatabaseAsync |
 | ReactiveDB | ``ReactiveDB.DatabaseEncryptionStatus`` | .ctor, Deconstruct, EnvelopeRevision, Equals, Generation, GetHashCode, KeyId, RotationPending, ToString, op_Equality, op_Inequality |
-| ReactiveDB | ``ReactiveDB.DatabaseFileOptions`` | .ctor, KeyProvider |
+| ReactiveDB | ``ReactiveDB.DatabaseFileOptions`` | .ctor, Extensions, KeyProvider |
 | ReactiveDB | ``ReactiveDB.DatabaseFile`` | CheckpointAsync, CheckpointFormat3Async, CheckpointPagedAsync, Current, DisposeAsync, EncryptionStatus, ExecuteReturningAsync, ExecuteSqlAsync, FileExtension, FileTransferRoot, MemoryBudget, OpenAsync, OpenSqlSession, RemoteFiles, RotateDataKeyAsync, RotateWrappingKeyAsync, WatchAsync, WriteAsync, WriteWithRetryAsync |
 | ReactiveDB | ``ReactiveDB.DatabaseIntegrity`` | CheckAsync |
 | ReactiveDB | ``ReactiveDB.DatabaseKeyException`` | .ctor |
@@ -370,22 +400,35 @@ The XML review found places where a summary alone is insufficient.
 | ReactiveDB | ``ReactiveDB.DatabaseLinkUpdate`` | .ctor, Rows, Version |
 | ReactiveDB | ``ReactiveDB.DatabaseRestore`` | RestoreAsync |
 | ReactiveDB | ``ReactiveDB.DatabaseSchema`` | .ctor, Register, RegisterCodec |
-| ReactiveDB | ``ReactiveDB.DatabaseSnapshot`` | Names, Open, QuerySql, SequenceNames, SetLogDirectory, Version |
+| ReactiveDB | ``ReactiveDB.DatabaseSnapshot`` | Names, Open, QuerySql, ReadExtensionObject, SequenceNames, SetLogDirectory, Version |
 | ReactiveDB | ``ReactiveDB.DatabaseSqlSession`` | ExecuteReturningAsync, ExecuteSqlAsync, LocalOwner, Principal, QuerySql, WatchQueryAsync |
-| ReactiveDB | ``ReactiveDB.DatabaseTransaction`` | Basis, Create, CurrentValue, Drop, ExecuteReturningAsync, ExecuteSqlAsync, NextValue, Open, QuerySql |
+| ReactiveDB | ``ReactiveDB.DatabaseTransaction`` | Basis, Create, CurrentValue, Drop, DropExtensionObject, ExecuteReturningAsync, ExecuteSqlAsync, NextValue, Open, QuerySql, ReadExtensionObject, WriteExtensionObject |
 | ReactiveDB | ``ReactiveDB.DatabaseWriteAttempt`` | .ctor, AttemptId, BaseVersion, DatabaseId, Deconstruct, Equals, GetHashCode, Number, ToString, op_Equality, op_Inequality |
 | ReactiveDB | ``ReactiveDB.DatabaseWriteConflictException`` | .ctor, Attempt, LatestVersion |
 | ReactiveDB | ``ReactiveDB.DatabaseWriteRetryOptions`` | .ctor, Delay, MaximumAttempts, Timeout |
-| ReactiveDB | ``ReactiveDB.Database`` | .ctor, Current, ExecuteReturningAsync, ExecuteSqlAsync, FileTransferRoot, FromCheckpointAsync, MemoryBudget, OpenSqlSession, RemoteFiles, WatchAsync, WriteAsync, WriteWithRetryAsync |
+| ReactiveDB | ``ReactiveDB.Database`` | .ctor, Create, Current, ExecuteReturningAsync, ExecuteSqlAsync, FileTransferRoot, FromCheckpointAsync, MemoryBudget, OpenSqlSession, ReleaseExtensionsAsync, RemoteFiles, WatchAsync, WriteAsync, WriteWithRetryAsync |
 | ReactiveDB | ``ReactiveDB.ExactDecimal`` | .ctor, Coefficient, Equals, FromDecimal, GetHashCode, MaximumPrecision, Parse, Precision, Scale, ToDecimal, ToString, TryParse, op_Equality, op_Explicit, op_Inequality |
+| ReactiveDB | ``ReactiveDB.ExtensionActivationContext`` | BeginWork, Catalog, Configuration, Endpoints, ExtensionName, Files, ReadObject, ReserveMemory, Secrets |
 | ReactiveDB | ``ReactiveDB.ExtensionCodecUnavailableException`` | .ctor, CodecName, RegisteredVersion, StoredVersion |
 | ReactiveDB | ``ReactiveDB.ExtensionCodec`1`` | .ctor, CreateValue, Decode, Encode, Format, Ordering, Parse |
 | ReactiveDB | ``ReactiveDB.ExtensionCodec`` | Name, Version |
+| ReactiveDB | ``ReactiveDB.ExtensionEndpointAccess`` | Authorize, AuthorizeRedirect |
+| ReactiveDB | ``ReactiveDB.ExtensionErrorCode`` | ActivationFailed, CapabilityDenied, EndpointDenied, ExecutionFailed, ExperimentalDisabled, ExportMismatch, NotBundled, NotLoaded, PathDenied, ResourceLimit, SecretDenied, SketchIncompatible, StorageVersionUnsupported, Unspecified |
+| ReactiveDB | ``ReactiveDB.ExtensionException`` | .ctor, Code, DiagnosticCode, ExtensionName, Phase |
+| ReactiveDB | ``ReactiveDB.ExtensionFileAccess`` | OpenRead, OpenWrite, Resolve |
+| ReactiveDB | ``ReactiveDB.ExtensionHostPolicy`` | .ctor, AllowExperimental, AllowFileWrites, EndpointPatterns, FileRoots, Secrets |
+| ReactiveDB | ``ReactiveDB.ExtensionObject`` | ExtensionName, MaximumPayloadBytes, ObjectName, Payload, Version |
+| ReactiveDB | ``ReactiveDB.ExtensionPhase`` | Activation, Binding, Execution, Storage |
+| ReactiveDB | ``ReactiveDB.ExtensionSecretAccess`` | GetAsync |
+| ReactiveDB | ``ReactiveDB.ExtensionSecretResolver`` | .ctor, BeginInvoke, EndInvoke, Invoke |
+| ReactiveDB | ``ReactiveDB.ExtensionSketchDescriptor`` | .ctor, Confidence, ErrorBound, HashSeed, Name, Version |
+| ReactiveDB | ``ReactiveDB.ExtensionSketch`1`` | .ctor, Combine, Decode, Descriptor, Encode, Merge, Read, Write |
 | ReactiveDB | ``ReactiveDB.ExtensionValue`` | CodecName, Equals, GetHashCode, ToString, Value, Version |
 | ReactiveDB | ``ReactiveDB.ExternalResourceHandle`` | Generation, OperationId, Owner, Type |
 | ReactiveDB | ``ReactiveDB.ExternalResourceRegistry`` | .ctor, CreateExternalResource, DeregisterExternalResource, DestroyExternalResource, GetPendingCleanup, RegisterExternalResource, RegisterExternalResourceType |
-| ReactiveDB | ``ReactiveDB.FileQueryExtensions`` | QueryFilesSqlAsync |
-| ReactiveDB | ``ReactiveDB.FileQueryOptions`` | .ctor, CsvRejected, MaxWholeFileBytes, ParquetScan, Readers, RemoteFiles |
+| ReactiveDB | ``ReactiveDB.FileDiagnostic`` | .ctor, ByteOffset, Code, Deconstruct, Equals, Excerpt, File, GetHashCode, Location, PhysicalLine, RecordNumber, ToString, op_Equality, op_Inequality |
+| ReactiveDB | ``ReactiveDB.FileQueryExtensions`` | GetFileDiagnostics, QueryFilesSqlAsync |
+| ReactiveDB | ``ReactiveDB.FileQueryOptions`` | .ctor, CsvRejected, MaxBufferedCharacters, MaxRecordCharacters, MaxWholeFileBytes, ParquetScan, Readers, Rejected, RemoteFiles |
 | ReactiveDB | ``ReactiveDB.GroupingExtensions`` | AggregateBySets |
 | ReactiveDB | ``ReactiveDB.IDatabaseKeyProvider`` | CopyKeyAsync, CurrentKeyId |
 | ReactiveDB | ``ReactiveDB.ISqlExecutor`` | ExecuteSqlAsync |
@@ -439,12 +482,12 @@ The XML review found places where a summary alone is insufficient.
 | ReactiveDB | ``ReactiveDB.ParquetKeyResolver`` | .ctor, BeginInvoke, EndInvoke, Invoke |
 | ReactiveDB | ``ReactiveDB.ParquetKeyValueMetadataQueryExtensions`` | QueryKeyValueMetadataAsync |
 | ReactiveDB | ``ReactiveDB.ParquetQueryExtensions`` | QueryParquetAsync |
-| ReactiveDB | ``ReactiveDB.ParquetReadLimits`` | .ctor, MaxDecodedBytes, MaxFileBytes, MaxRows, MaxValues |
-| ReactiveDB | ``ReactiveDB.ParquetScanOptions`` | .ctor, EnableBloomFilterPruning, EnableRowGroupPruning, RowGroupVisited |
+| ReactiveDB | ``ReactiveDB.ParquetReadLimits`` | .ctor, MaxDecodedBytes, MaxFileBytes, MaxRows, MaxValues, ReadUnknownLogicalTypesAsPhysical |
+| ReactiveDB | ``ReactiveDB.ParquetScanOptions`` | .ctor, EnableBloomFilterPruning, EnablePageIndexPruning, EnableRowGroupPruning, FileRowNumber, PagesSkipped, ReadUnknownLogicalTypesAsPhysical, RowGroupVisited |
 | ReactiveDB | ``ReactiveDB.ParquetSchemaQueryExtensions`` | QuerySchemaAsync |
 | ReactiveDB | ``ReactiveDB.ParquetSchemaRow`` | .ctor, ChildCount, ConvertedType, Deconstruct, Depth, Equals, FieldId, GetHashCode, LogicalType, Name, Path, PhysicalType, Precision, Repetition, Scale, ToString, TypeLength, op_Equality, op_Inequality |
 | ReactiveDB | ``ReactiveDB.ParquetTimeUnit`` | Microseconds, Milliseconds, Nanoseconds |
-| ReactiveDB | ``ReactiveDB.ParquetWriteOptions`` | .ctor, BloomFilterBytes, Compression, DictionaryEncoding, Encryption, KeyValueMetadata, RowGroupSize, WritePageChecksums |
+| ReactiveDB | ``ReactiveDB.ParquetWriteOptions`` | .ctor, BloomFilterBytes, Compression, CompressionLevel, DictionaryEncoding, Encryption, KeyValueMetadata, PageSize, PageVersion, RowGroupSize, WritePageChecksums |
 | ReactiveDB | ``ReactiveDB.Parquet`` | ExportAsync, ProbeBloomFiltersAsync, QueryKeyValueMetadataAsync, QueryParquetAsync, QuerySchemaAsync, ReadAsync, ReadBloomFiltersAsync, ReadByFieldIdAsync, ReadColumnMetadataAsync, ReadEncryptedAsync, ReadFileMetadataAsync, ReadKeyValueMetadataAsync, ReadSchemaAsync, WriteAsync, WriteFieldsAsync |
 | ReactiveDB | ``ReactiveDB.PivotExtensions`` | Pivot |
 | ReactiveDB | ``ReactiveDB.PooledDatabaseConnection`` | AttachedDatabases, DisposeAsync, ExecuteReturningAsync, ExecuteSqlAsync, InTransaction, Principal, QuerySql, RegisterLiveDatabaseAsync, RegisterParquetEncryption, WatchQueryAsync |
@@ -502,8 +545,8 @@ The XML review found places where a summary alone is insufficient.
 | ReactiveDB.Avro | ``ReactiveDB.AvroFile`` | CreateSqlReader, ReadAsync, ReadBlockAsync, ReadBlockLogicalAsync, ReadColumnsAsync, ReadColumnsLogicalAsync, ReadIndexAsync, ReadLogicalAsync, ReadRangeAsync, ReadRangeColumnsAsync, ReadRangeColumnsLogicalAsync, ReadRangeLogicalAsync, ReadResolvedAsync, ReadResolvedLogicalAsync, WriteAsync, WriteLogicalAsync |
 | ReactiveDB.Avro | ``ReactiveDB.AvroNanoseconds`` | .ctor, Deconstruct, Equals, GetHashCode, ToString, Value, op_Equality, op_Inequality |
 | ReactiveDB.Avro | ``ReactiveDB.AvroUnion`` | .ctor, BranchIndex, Deconstruct, Equals, GetHashCode, ToString, Value, op_Equality, op_Inequality |
-| ReactiveDB.Browser | ``ReactiveDB.Browser.BrowserCheckpoint`` | .ctor, Image, Revision |
 | ReactiveDB.Browser | ``ReactiveDB.Browser.BrowserCheckpointConflictException`` | .ctor |
+| ReactiveDB.Browser | ``ReactiveDB.Browser.BrowserCheckpoint`` | .ctor, Image, Revision |
 | ReactiveDB.Browser | ``ReactiveDB.Browser.BrowserDatabase`` | Database, Dispose, ExportAsync, OpenAsync, ReloadAsync, SaveAsync |
 | ReactiveDB.Browser | ``ReactiveDB.Browser.IBrowserCheckpointStore`` | ReadAsync, WriteAsync |
 | ReactiveDB.Browser | ``ReactiveDB.Browser.IVersionedBrowserCheckpointStore`` | ReadVersionedAsync, WriteVersionedAsync |

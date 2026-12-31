@@ -63,7 +63,7 @@ internal static partial class SqlFileCsv
     /// <returns>CSV syntax.</returns>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static CsvOptions Dialect(SqlFileOptions options) =>
-        CsvOptions.FromSql(options.Delimiter, options.Quote, options.NullString, options.Escape ?? options.Quote, options.Comment);
+        CsvOptions.FromSql(options.Delimiter, options.Quote, options.NullString, options.Escape ?? options.Quote, options.Comment, options.AllowQuotedNulls, options.MaxRecordCharacters);
 
     /// <summary>Checks whether schema inference needs a second pass over the granted file.</summary>
     /// <param name="options">Reader settings.</param>
@@ -78,6 +78,12 @@ internal static partial class SqlFileCsv
     /// <param name="rejects">Optional recorder for the reject tables.</param>
     private sealed class Scan(SqlFileOptions options, Action<string, CsvReject>? observer, string? path, SqlRejectQuery? rejects)
     {
+        /// <summary>Physical end lines retained alongside the bounded replay prefix.</summary>
+        private readonly List<long> _lines = [];
+
+        /// <summary>Tracks positions across arbitrary reader boundaries.</summary>
+        private readonly Csv.Parser _parser = new(Dialect(options)) { File = path ?? string.Empty };
+
         /// <summary>Opens a parser and transfers ownership only to a live row stream.</summary>
         /// <param name="reader">Decoded text, owned by this scan.</param>
         /// <param name="schemaOnly">Whether to stop after discovery.</param>
@@ -87,7 +93,7 @@ internal static partial class SqlFileCsv
         internal async ValueTask<SqlFileData> OpenAsync(TextReader reader, bool schemaOnly, string?[]? known, CancellationToken token)
         {
             var declared = Declare(out var names, out var types);
-            var cursor = Csv.ReadAsync(reader, Dialect(options), token).GetAsyncEnumerator(token);
+            var cursor = Csv.ParseAsync(reader, Dialect(options), token, _parser).GetAsyncEnumerator(token);
             var transferred = false;
             try
             {
@@ -100,13 +106,15 @@ internal static partial class SqlFileCsv
                 names = names.Length == 0 ? Names(first, options.Header) : names;
                 if (options.Header)
                 {
-                    CheckWidth(first, names.Length);
+                    CheckWidth(first, names.Length, _parser);
                 }
 
                 List<string?[]> prefix = [];
                 if (!options.Header)
                 {
+                    _ = RetainCharacters(first, 0, options.MaxBufferedCharacters);
                     prefix.Add(first);
+                    _lines.Add(_parser.LastLine);
                 }
 
                 if (declared is null)
@@ -215,9 +223,20 @@ internal static partial class SqlFileCsv
                 return TextTypes(names);
             }
 
-            var sample = new TypeSample(options, Forced(names, options));
-            return Override(names, await InferStreamAsync(cursor, first, sample, options, prefix, token).ConfigureAwait(false));
+            var sample = new TypeSample(options, Forced(names, options), _parser);
+            return Override(names, await InferStreamAsync(cursor, first, sample, options, prefix, (_parser, _lines), token).ConfigureAwait(false));
         }
+
+        /// <summary>Looks up the physical line for a replayed or live record.</summary>
+        /// <param name="index">One-based data index.</param>
+        /// <returns>Physical line.</returns>
+        private long Line(long index) => index <= _lines.Count ? _lines[(int)index - 1] : _parser.LastLine;
+
+        /// <summary>Reports a skipped row without retaining field contents.</summary>
+        /// <param name="reject">Rejected field.</param>
+        /// <param name="line">Physical line.</param>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private void Report(CsvReject reject, long line) => options.Rejected?.Invoke(FileDiagnostic.CsvError(_parser.File, reject, line));
 
         /// <summary>Projects buffered records before continuing the live parser.</summary>
         /// <param name="reader">Text reader.</param>
@@ -248,7 +267,8 @@ internal static partial class SqlFileCsv
                         var source = index < prefix.Count ? prefix[(int)index] : cursor.Current;
                         index++;
                         record++;
-                        var values = Project(source, fields, options, out var reject, record);
+                        var line = Line(index);
+                        var values = Project(source, fields, options, out var reject, record, _parser.File, line);
                         if (values is not null)
                         {
                             yield return values;
@@ -256,13 +276,14 @@ internal static partial class SqlFileCsv
                         }
 
                         var isReported = options.RejectsLimit == 0 || reports < options.RejectsLimit;
-                        stored?.Add(reject!.Value, isReported);
+                        stored?.Add(reject!.Value, isReported, line);
                         if (!isReported)
                         {
                             continue;
                         }
 
                         observer?.Invoke(path!, reject!.Value);
+                        Report(reject!.Value, line);
                         reports++;
                         token.ThrowIfCancellationRequested();
                     }

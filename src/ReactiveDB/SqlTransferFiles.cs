@@ -51,7 +51,8 @@ internal static partial class SqlTransferFiles
 
             await using var file = SqlFileAccess.Open(files.ResolveLocal(path));
             await using var decoder = SqlTextCompression.Decode(file, path, SqlTextCompression.Resolve(path, options), options.MaxDecodedBytes);
-            await using var source = ReadStream(decoder ?? file, targets, options, json, token);
+            var relative = Path.GetRelativePath(files.Root, path).Replace(Path.DirectorySeparatorChar, '/');
+            await using var source = ReadStream(decoder ?? file, targets, columns, relative, options, json, token);
 
             while (await source.MoveNextAsync().ConfigureAwait(false))
             {
@@ -81,7 +82,7 @@ internal static partial class SqlTransferFiles
         var path = SqlRemoteLocation.FormatHint(location);
         await using var decoder = SqlTextCompression.Decode(file, path, SqlTextCompression.Resolve(path, options), options.MaxDecodedBytes);
         var json = options.Format == SqlTransferFormat.Json ? new SqlCopyJsonInput(targets, columns) : null;
-        await using var source = ReadStream(decoder ?? file, targets, options, json, token);
+        await using var source = ReadStream(decoder ?? file, targets, columns, "remote", options, json, token);
         while (await source.MoveNextAsync().ConfigureAwait(false))
         {
             yield return source.Current;
@@ -158,6 +159,20 @@ internal static partial class SqlTransferFiles
         return count;
     }
 
+    /// <summary>Formats one scalar for both managed and SQL CSV output.</summary>
+    /// <param name="value">SQL value.</param>
+    /// <param name="column">Column name for errors.</param>
+    /// <param name="dateFormat">Optional date layout.</param>
+    /// <param name="timestampFormat">Optional timestamp layout.</param>
+    /// <returns>Formatted field or null.</returns>
+    internal static string? CsvField(object? value, string column, string? dateFormat, string? timestampFormat) => value switch
+    {
+        null => null,
+        DateOnly date when dateFormat is not null => SqlDateFormat.Format(date, dateFormat),
+        not DateOnly when timestampFormat is not null && SqlExtendedTemporal.IsCalendar(value) => SqlDateFormat.Format(value, timestampFormat),
+        _ => Canonical(value, column),
+    };
+
     /// <summary>Gets the result and any declared Parquet field layout before opening the destination.</summary>
     /// <param name="source">Bound result.</param>
     /// <param name="options">Format settings.</param>
@@ -210,7 +225,14 @@ internal static partial class SqlTransferFiles
                     source.Rows,
                     fields,
                     stream,
-                    new ParquetWriteOptions { Compression = options.Compression, Encryption = options.WriteEncryption },
+                    new ParquetWriteOptions
+                    {
+                        Compression = options.Compression,
+                        Encryption = options.WriteEncryption,
+                        PageSize = options.ParquetPages.PageSize,
+                        PageVersion = options.ParquetPages.PageVersion,
+                        CompressionLevel = options.ParquetPages.CompressionLevel,
+                    },
                     token).ConfigureAwait(false),
             };
         }
@@ -228,15 +250,17 @@ internal static partial class SqlTransferFiles
     /// <summary>Chooses the managed record decoder for the prepared stream.</summary>
     /// <param name="stream">Local or remote input.</param>
     /// <param name="targets">Destination names in input order.</param>
+    /// <param name="columns">Declared destination columns.</param>
+    /// <param name="path">Source identity.</param>
     /// <param name="options">Format settings.</param>
     /// <param name="json">JSON schema projection, when applicable.</param>
     /// <param name="token">Read cancellation.</param>
     /// <returns>The record cursor.</returns>
-    private static IAsyncEnumerator<Row> ReadStream(Stream stream, string[] targets, SqlTransferOptions options, SqlCopyJsonInput? json, CancellationToken token) =>
+    private static IAsyncEnumerator<Row> ReadStream(Stream stream, string[] targets, SqlColumn[] columns, string path, SqlTransferOptions options, SqlCopyJsonInput? json, CancellationToken token) =>
         options.Format switch
         {
-            SqlTransferFormat.Csv => ReadCsvAsync(stream, targets, options, token),
-            SqlTransferFormat.Json => ReadRecordsAsync(new JsonObjectStream(options.MaxJsonRecordBytes, false).Read(stream, token), json!.Read, token),
+            SqlTransferFormat.Csv => ReadCsvAsync(stream, targets, columns, path, options, token),
+            SqlTransferFormat.Json => ReadJsonAsync(stream, new(targets, columns, path, options), json!, options, token),
             _ => ReadRecordsAsync(
                 options.ReadEncryption is { } encryption ? Parquet.ReadEncryptedAsync(stream, encryption, token) : Parquet.ReadAsync(stream, token),
                 record => Project(record, targets),
@@ -246,37 +270,63 @@ internal static partial class SqlTransferFiles
     /// <summary>Reads CSV records, skipping an optional header.</summary>
     /// <param name="stream">Source bytes.</param>
     /// <param name="targets">Target columns in field order.</param>
+    /// <param name="columns">Declared destination columns.</param>
+    /// <param name="path">Source identity.</param>
     /// <param name="options">Dialect and header policy.</param>
     /// <param name="token">Read cancellation.</param>
     /// <returns>CSV rows with unquoted null markers decoded.</returns>
     /// <exception cref="FormatException">A record has the wrong width.</exception>
-    private static async IAsyncEnumerator<Row> ReadCsvAsync(Stream stream, string[] targets, SqlTransferOptions options, CancellationToken token)
+    private static async IAsyncEnumerator<Row> ReadCsvAsync(Stream stream, string[] targets, SqlColumn[] columns, string path, SqlTransferOptions options, CancellationToken token)
     {
         using var reader = new Utf8TextReader(stream, true);
         var number = 0L;
-        await using var cursor = Csv.ReadAsync(reader, options.Csv, token).GetAsyncEnumerator(token);
+        var input = new SqlCopyRejectInput(targets, columns, path, options);
+        var parser = new Csv.Parser(options.Csv) { File = path };
+        await using var cursor = Csv.ParseAsync(reader, options.Csv, token, parser).GetAsyncEnumerator(token);
         while (await cursor.MoveNextAsync().ConfigureAwait(false))
         {
-            var record = cursor.Current;
             number++;
             if (number == 1 && options.Header)
             {
                 continue;
             }
 
-            if (record.Length != targets.Length)
-            {
-                throw new FormatException($"CSV record {number} has {record.Length} fields; COPY expects {targets.Length}.");
-            }
-
-            var row = new Dictionary<string, object?>(targets.Length, StringComparer.OrdinalIgnoreCase);
-            for (var index = 0; index < targets.Length; index++)
-            {
-                row[targets[index]] = record[index];
-            }
-
+            var row = input.Csv(cursor.Current, number, parser.LastLine);
             token.ThrowIfCancellationRequested();
+            if (row is null)
+            {
+                continue;
+            }
+
+            options.CurrentInput = (path, number, parser.LastLine);
             yield return row;
+            options.CurrentInput = null;
+        }
+    }
+
+    /// <summary>Projects independently parsed JSON records and rejects recoverable conversions.</summary>
+    /// <param name="stream">Source bytes.</param>
+    /// <param name="input">Conversion and diagnostic state.</param>
+    /// <param name="json">JSON projection.</param>
+    /// <param name="options">Read settings.</param>
+    /// <param name="token">Cancellation.</param>
+    /// <returns>Accepted records.</returns>
+    private static async IAsyncEnumerator<Row> ReadJsonAsync(Stream stream, SqlCopyRejectInput input, SqlCopyJsonInput json, SqlTransferOptions options, CancellationToken token)
+    {
+        var number = 0L;
+        var scanner = new JsonObjectStream(options.MaxJsonRecordBytes, false) { File = input.File };
+        await foreach (var record in scanner.Read(stream, token).ConfigureAwait(false))
+        {
+            number++;
+            var row = input.Json(record, json, number, scanner.LastLine);
+            if (row is null)
+            {
+                continue;
+            }
+
+            options.CurrentInput = (input.File, number, scanner.LastLine);
+            yield return row;
+            options.CurrentInput = null;
         }
     }
 
@@ -322,7 +372,7 @@ internal static partial class SqlTransferFiles
     /// <returns>Number of data rows.</returns>
     private static async ValueTask<long> WriteCsvAsync(SqlResult source, Stream stream, SqlTransferOptions options, CancellationToken token)
     {
-        await using var writer = new StreamWriter(stream, Utf8, BufferSize, leaveOpen: true);
+        await using var writer = new StreamWriter(stream, options.Encoding, BufferSize, leaveOpen: true);
         var count = await Csv.WriteAsync(Records(), writer, options.Csv, token).ConfigureAwait(false);
         await writer.FlushAsync(token).ConfigureAwait(false);
         return options.Header ? count - 1 : count;
@@ -339,7 +389,7 @@ internal static partial class SqlTransferFiles
                 var fields = new string?[source.Names.Length];
                 for (var index = 0; index < fields.Length; index++)
                 {
-                    fields[index] = row[source.Names[index]] is { } value ? Canonical(value, source.Names[index]) : null;
+                    fields[index] = CsvField(row[source.Names[index]], source.Names[index], options.DateFormat, options.TimestampFormat);
                 }
 
                 yield return fields;

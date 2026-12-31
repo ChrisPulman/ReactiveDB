@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 
 namespace ReactiveDB;
 
@@ -48,6 +49,9 @@ internal sealed class SqlFileScan(
     private bool InvalidCompression =>
         (options.Compression is not null || options.MaxDecodedBytes.HasValue) && function is "glob" or ReadParquet or ParquetScan;
 
+    /// <summary>Gets whether a JSON setting was supplied for another format.</summary>
+    private bool InvalidJsonOptions => options.HasJsonOptions && !_isLineDelimited && !function.StartsWith("read_json", StringComparison.Ordinal);
+
     /// <summary>Gets a value indicating whether an option that only CSV readers know was supplied to another reader.</summary>
     private bool InvalidCsvOptions => options.HasCsvOptions && function is not ("read_csv" or "read_csv_auto");
 
@@ -74,7 +78,8 @@ internal sealed class SqlFileScan(
             return await BindManagedAsync(token).ConfigureAwait(false);
         }
 
-        ValidateOptions();
+        ValidateReaderOptions();
+        ValidateMetadataOptions();
         var paths = await ResolvePathsAsync(token).ConfigureAwait(false);
         if (function == "glob")
         {
@@ -142,10 +147,15 @@ internal sealed class SqlFileScan(
         return new(table.Names, table.Types, table.Rows);
     }
 
-    /// <summary>Rejects settings incompatible with the selected reader.</summary>
-    /// <exception cref="FormatException">An option does not apply.</exception>
-    private void ValidateOptions()
+    /// <summary>Validates data format options.</summary>
+    /// <exception cref="FormatException">A setting requires a different reader.</exception>
+    private void ValidateReaderOptions()
     {
+        if (InvalidJsonOptions)
+        {
+            throw new FormatException("JSON reader options require a JSON source.");
+        }
+
         if (InvalidCompression)
         {
             throw new FormatException("Text compression requires a CSV or JSON reader.");
@@ -155,7 +165,12 @@ internal sealed class SqlFileScan(
         {
             throw new FormatException("CSV reader options require a CSV source.");
         }
+    }
 
+    /// <summary>Validates virtual column options.</summary>
+    /// <exception cref="FormatException">A setting needs partition discovery or a table reader.</exception>
+    private void ValidateMetadataOptions()
+    {
         if (options.HiveTypes is not null && !options.HivePartitioning)
         {
             throw new FormatException("Partition types require hive_partitioning=true.");
@@ -174,9 +189,16 @@ internal sealed class SqlFileScan(
     /// <returns>One row for each selected file.</returns>
     private async IAsyncEnumerable<object?[]> WholeRows(string[] paths, bool text, [EnumeratorCancellation] CancellationToken token)
     {
-        foreach (var path in paths)
+        var skipped = SkipFiles(paths, null, "filename");
+        for (var index = 0; index < paths.Length; index++)
         {
             token.ThrowIfCancellationRequested();
+            if (skipped[index])
+            {
+                continue;
+            }
+
+            var path = paths[index];
             object?[] row;
             await using (var stream = Open(path))
             {
@@ -216,7 +238,7 @@ internal sealed class SqlFileScan(
     private async ValueTask<SqlFileData> BindTablesAsync(string[] paths, CancellationToken token)
     {
         var fields = options.HivePartitioning ? ReadPartitions(paths, token) : null;
-        var skipped = fields is null || partitions is null ? new bool[paths.Length] : partitions.Skip(fields, options.HiveTypes);
+        var skipped = SkipFiles(paths, fields, function is ReadParquet or ParquetScan ? null : options.Filename);
         var (inputs, sql) = await DiscoverAsync(paths, skipped, token).ConfigureAwait(false);
         CheckColumnNames(inputs);
         for (var index = 0; index < paths.Length; index++)
@@ -286,6 +308,43 @@ internal sealed class SqlFileScan(
         return (inputs, sql);
     }
 
+    /// <summary>Tests the virtual values before opening a file.</summary>
+    /// <param name="paths">Authorized paths.</param>
+    /// <param name="fields">Hive values.</param>
+    /// <param name="filename">Virtual path column.</param>
+    /// <returns>Files unable to contribute rows.</returns>
+    /// <exception cref="FormatException">A partition shadows the filename.</exception>
+    private bool[] SkipFiles(string[] paths, Dictionary<string, object?>[]? fields, string? filename)
+    {
+        if (partitions is null)
+        {
+            return new bool[paths.Length];
+        }
+
+        if (filename is null)
+        {
+            return partitions.Skip(fields!, options.HiveTypes);
+        }
+
+        var metadata = fields ?? new Dictionary<string, object?>[paths.Length];
+        for (var index = 0; index < paths.Length; index++)
+        {
+            var values = metadata[index] ??= [];
+            if (!values.TryAdd(filename, Relative(paths[index])))
+            {
+                throw new FormatException("File metadata column name collides with another column.");
+            }
+        }
+
+        var skipped = partitions.Skip(metadata, options.HiveTypes);
+        foreach (var values in metadata)
+        {
+            _ = values.Remove(filename);
+        }
+
+        return skipped;
+    }
+
     /// <summary>Reads and checks the partition values of every path without opening a file.</summary>
     /// <param name="paths">Resolved input paths.</param>
     /// <param name="token">Query cancellation.</param>
@@ -352,7 +411,15 @@ internal sealed class SqlFileScan(
 
         await using var stream = Open(path);
         await using var decoder = OpenDecoder(stream, path);
-        return await DecodeAsync(decoder ?? stream, true, path, token).ConfigureAwait(false);
+        try
+        {
+            return await DecodeAsync(decoder ?? stream, true, path, token).ConfigureAwait(false);
+        }
+        catch (JsonException exception)
+        {
+            DescribeJson(exception, path, 0);
+            throw;
+        }
     }
 
     /// <summary>Formats a root-relative portable file name.</summary>
@@ -398,17 +465,35 @@ internal sealed class SqlFileScan(
     {
         "read_csv" or "read_csv_auto" => SqlFileCsv.ReadAsync(
             stream,
-            known is null ? options : options with { DecodedTypes = known },
+            options with
+            {
+                DecodedTypes = known,
+                Rejected = limits.Rejected,
+                MaxRecordCharacters = limits.MaxRecordCharacters,
+                MaxBufferedCharacters = limits.MaxBufferedCharacters,
+            },
             token,
             schemaOnly,
             schemaOnly ? null : limits.CsvRejected,
-            schemaOnly ? null : Relative(path),
+            Relative(path),
             schemaOnly ? null : Rejects),
         ReadParquet or ParquetScan => SqlFileParquet.ReadAsync(stream, token, sql, limits.ParquetScan, Encryption),
-        "read_json_objects" or "read_ndjson_objects" => ValueTask.FromResult(SqlFileObjects.Read(stream, _isLineDelimited, token)),
-        _ when schemaOnly && options.HasSampleSize => SqlFileJson.DiscoverAsync(stream, options.SampleSize, _isLineDelimited, token),
-        _ => SqlFileJson.ReadAsync(stream, token, schemaOnly, _isLineDelimited),
+        "read_json_objects" or "read_ndjson_objects" => ValueTask.FromResult(SqlFileObjects.Read(stream, _isLineDelimited, token, options.MaximumDepth, options.MaximumObjectSize)),
+        _ when schemaOnly && options.HasSampleSize => SqlFileJson.DiscoverAsync(stream, options.SampleSize, _isLineDelimited, options, token),
+        _ => SqlFileJson.ReadAsync(stream, token, schemaOnly, _isLineDelimited, options with { MaxBufferedCharacters = limits.MaxBufferedCharacters }),
     };
+
+    /// <summary>Completes the JSON diagnostic with the granted name and execution position.</summary>
+    /// <param name="exception">Original parse or conversion error.</param>
+    /// <param name="path">Authorized path.</param>
+    /// <param name="record">Current execution record.</param>
+    private void DescribeJson(JsonException exception, string path, long record)
+    {
+        var context = exception.Data[nameof(FileDiagnostic)] as FileDiagnostic ?? new("JSON_STRUCTURE", string.Empty, record, null, "$");
+        var number = context.RecordNumber == 0 ? record : context.RecordNumber;
+        var line = context.PhysicalLine ?? (_isLineDelimited && number > 0 ? number : (long?)null);
+        (context with { File = Relative(path), RecordNumber = number, PhysicalLine = line }).Attach(exception);
+    }
 
     /// <summary>Validates the discovered layout before yielding any records from a reopened file.</summary>
     /// <param name="path">Canonical file path.</param>
@@ -422,7 +507,7 @@ internal sealed class SqlFileScan(
         await using var stream = Open(path);
         await using var decoder = OpenDecoder(stream, path);
         var data = schema.JsonColumns is { } columns
-            ? schema with { Rows = SqlFileJson.Replay(decoder ?? stream, columns, _isLineDelimited, token) }
+            ? schema with { Rows = SqlFileJson.Replay(decoder ?? stream, columns, _isLineDelimited, options, token) }
             : await DecodeAsync(decoder ?? stream, false, path, token, decoder is null ? null : schema.Types, sql).ConfigureAwait(false);
         await using var rows = data.Rows.GetAsyncEnumerator(token);
         if (!SameLayout(schema, data))
@@ -430,9 +515,27 @@ internal sealed class SqlFileScan(
             throw new InvalidDataException("The input schema changed after discovery.");
         }
 
-        while (await rows.MoveNextAsync().ConfigureAwait(false))
+        long record = 1;
+        while (true)
         {
+            bool available;
+            try
+            {
+                available = await rows.MoveNextAsync().ConfigureAwait(false);
+            }
+            catch (JsonException exception)
+            {
+                DescribeJson(exception, path, record);
+                throw;
+            }
+
+            if (!available)
+            {
+                yield break;
+            }
+
             yield return rows.Current;
+            record++;
         }
     }
 }

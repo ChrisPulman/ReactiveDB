@@ -190,11 +190,10 @@ public static partial class Parquet
         ParquetScanOptions? options,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var context = await PrepareReadAsync(source, limits, cancellationToken).ConfigureAwait(false);
+        var context = await PrepareReadAsync(source, limits, cancellationToken, rawFutureLogical: options?.ReadUnknownLogicalTypesAsPhysical).ConfigureAwait(false);
         var (schema, schemaRows, plan) = context.Layout;
         var exclude = GroupFilter(source, context, sql, options, cancellationToken);
         var projection = plan is null ? null : PlanNestedProjection(schemaRows, plan, sql);
-        var rows = ReadRowsAsync(source, cancellationToken, exclude, projection, context);
         var columns = new Dictionary<string, Func<IReadOnlyDictionary<string, object?>, object?>>(StringComparer.OrdinalIgnoreCase);
         for (var index = 1; index < schema.Count; index++)
         {
@@ -208,9 +207,27 @@ public static partial class Parquet
             columns.Add(name, plan is null ? read : BindNestedParquetField(schemaRows, index, read));
         }
 
+        var fileRowNumber = options?.FileRowNumber;
+        var flatColumns = plan is null ? PlanFlatProjection([.. columns.Keys], sql) : null;
+        AddFileRowNumberSelector(columns, fileRowNumber);
+        var rows = ReadRowsAsync(source, cancellationToken, (exclude, fileRowNumber, flatColumns), projection, context);
         await foreach (var row in rows.QuerySql(sql, columns, cancellationToken).ConfigureAwait(false))
         {
             yield return row;
         }
+    }
+
+    /// <summary>Binds the optional virtual file row number alongside the physical scan columns.</summary>
+    /// <param name="columns">SQL column selectors.</param>
+    /// <param name="name">Requested virtual column name.</param>
+    private static void AddFileRowNumberSelector(Dictionary<string, Func<IReadOnlyDictionary<string, object?>, object?>> columns, string? name)
+    {
+        if (name is null)
+        {
+            return;
+        }
+
+        ValidateFileRowNumberName(name, columns.ContainsKey(name));
+        columns.Add(name, row => row[name]);
     }
 }

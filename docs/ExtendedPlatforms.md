@@ -10,16 +10,16 @@ The [extended platform workflow](../.github/workflows/platform-engine.yml) suppl
 | Windows 11 | x64, arm64 | **native run** | PlatformEngine passed on x64 Windows 11 build 26320. The strict hosted matrix passed on Windows 11 25H2 Arm64. | 10, 11 |
 | Windows Server | x64 | **native run** | Strict hosted matrix passed on Windows Server 2025 x64. | 10, 11 |
 | macOS | x64, arm64 | **native run** | Hosted aggregate CI passed on both architectures. | 10, 11 |
-| Ubuntu | x64, arm64 | **native run** | Hosted aggregate CI passed on both architectures. New Ubuntu container recovery lanes are pending CI. | 10, 11 |
+| Ubuntu | x64, arm64 | **native run** | Hosted aggregate CI passed on both architectures. Ubuntu container recovery passed on both in [run 52865045142](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52865045142). | 10, 11 |
 | Debian | x64, arm64 | **container** | Debian 12 container recovery passed on both architectures in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). | 11 |
 | Native RHEL | x64, arm64 | **not verified** | Native hardware run pending. | 11 |
-| UBI 9.8 | x64, arm64 | **not verified** | RHEL-compatible container recovery lanes are pending CI. | 11 |
+| UBI 9.8 | x64, arm64 | **container** | RHEL-compatible container recovery passed on both architectures in [run 52865045142](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52865045142). | 11 |
 | Native Fedora | x64, arm64 | **not verified** | Earlier WSL2 evidence applies to the capacity profile in that guest. | 11 |
-| Fedora 45 container | x64, arm64 | **not verified** | Container recovery lanes are pending CI. | 11 |
+| Fedora 45 container | x64, arm64 | **container** | Container recovery passed on both architectures in [run 52865045142](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52865045142). | 11 |
 | Raspberry Pi OS | arm64 | **not verified** | No Raspberry Pi board run. | 10, 11 |
 | Alpine/musl | x64 | **container** | SDK-container checks passed. Alpine 3.23.3 recovery passed in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). | 10, 11 |
 | Alpine/musl | arm64 | **container** | Alpine 3.23.3 recovery passed in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). | 11 |
-| Docker | x64 | **container** | Standard and Alpine SDK-container checks passed on x64. New distro recovery lanes are pending CI. | 10, 11 |
+| Docker | x64 | **container** | Standard and Alpine SDK-container checks passed on x64. The recovery lanes of all five distributions passed in [run 52865045142](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52865045142). | 10, 11 |
 | 64-bit embedded Linux | x64, arm64 | **not verified** | No embedded board run. | 10, 11 |
 | Android emulator | x64 | **emulator or simulator** | Pixel 7 Android 16/API 36 emulator passed push, checkpoint, reopen and process recovery. | 11 |
 | Physical Android | arm64 | **not verified** | No physical-device run. | 11 |

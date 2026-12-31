@@ -65,6 +65,11 @@ public static partial class ArrowIpc
             return binary.AsSpan().ToArray();
         }
 
+        if (value is ArrowUnionValue union)
+        {
+            return union with { Value = CopyNested(union.Value, ref remaining, dictionaries) };
+        }
+
         if (value is KeyValuePair<object, object?>[] entries)
         {
             ChargeCopy((long)entries.Length * PairWords * IntPtr.Size, ref remaining);
@@ -90,10 +95,11 @@ public static partial class ArrowIpc
             return copy;
         }
 
-        if (value is Dictionary<string, object?> fields)
+        if (value is IReadOnlyDictionary<string, object?> fields)
         {
             ChargeCopy((long)fields.Count * PairWords * IntPtr.Size, ref remaining);
-            var copy = new Dictionary<string, object?>(fields.Count, fields.Comparer);
+            var comparer = fields is Dictionary<string, object?> dictionary ? dictionary.Comparer : StringComparer.Ordinal;
+            var copy = new Dictionary<string, object?>(fields.Count, comparer);
             foreach (var (name, fieldValue) in fields)
             {
                 copy.Add(name, CopyNested(fieldValue, ref remaining, dictionaries));
@@ -131,6 +137,7 @@ public static partial class ArrowIpc
         return nested.Kind switch
         {
             RunEndType => SnapshotValue(value, type, nested.Children[RunValueColumn]),
+            UnionType => SnapshotUnion(value, nested),
             StructType => SnapshotStruct(value, nested),
             MapType => SnapshotMap(value, nested),
             _ => SnapshotList(value, nested),

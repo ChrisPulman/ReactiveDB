@@ -83,6 +83,7 @@ internal static partial class ParquetPages
     /// <returns>The decoded result.</returns>
     /// <exception cref="FormatException">Invalid page data.</exception>
     /// <exception cref="InvalidDataException">A configured scan limit was exceeded.</exception>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     internal static object?[] DecodeBounded(
         byte[] data,
         string type,
@@ -90,6 +91,27 @@ internal static partial class ParquetPages
         bool optional,
         int codec,
         (int Count, ParquetReadBudget Budget, ParquetEncryptedPages? Encryption) bounds,
+        CancellationToken token) =>
+        DecodeBounded(data, type, width, optional, codec, (bounds.Count, bounds.Budget, bounds.Encryption, null), token);
+
+    /// <summary>Decodes indexed flat pages while retaining original physical positions.</summary>
+    /// <param name="data">Sparse chunk data.</param>
+    /// <param name="type">Physical storage.</param>
+    /// <param name="width">Fixed storage width.</param>
+    /// <param name="optional">Whether null levels are present.</param>
+    /// <param name="codec">Compression codec.</param>
+    /// <param name="bounds">Expected values, budget, encryption and verified skipped pages.</param>
+    /// <param name="token">Cancellation token.</param>
+    /// <returns>Values in original physical row order.</returns>
+    /// <exception cref="FormatException">An encoded page is invalid.</exception>
+    /// <exception cref="InvalidDataException">A configured scan limit was exceeded.</exception>
+    internal static object?[] DecodeBounded(
+        byte[] data,
+        string type,
+        int width,
+        bool optional,
+        int codec,
+        (int Count, ParquetReadBudget Budget, ParquetEncryptedPages? Encryption, IReadOnlyList<ParquetPageSkip>? Skipped) bounds,
         CancellationToken token)
     {
         try
@@ -119,12 +141,12 @@ internal static partial class ParquetPages
         int width,
         bool optional,
         int codec,
-        (int Count, ParquetReadBudget Budget, ParquetEncryptedPages? Encryption) bounds,
+        (int Count, ParquetReadBudget Budget, ParquetEncryptedPages? Encryption, IReadOnlyList<ParquetPageSkip>? Skipped) bounds,
         CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(data);
         ArgumentNullException.ThrowIfNull(type);
-        var (count, budget, encryption) = bounds;
+        var (count, budget, encryption, skipped) = bounds;
         if (count is < 0 or > MaximumValues || !IsSupportedCodec(codec))
         {
             throw new FormatException("Invalid column parameters.");
@@ -133,9 +155,15 @@ internal static partial class ParquetPages
         var result = new List<object?>();
         object[]? dictionary = null;
         var offset = 0;
+        var skipIndex = 0;
         for (var pageNumber = 0; offset < data.Length; pageNumber++)
         {
             token.ThrowIfCancellationRequested();
+            if (SkipIndexedPage(skipped, ref skipIndex, ref offset, result))
+            {
+                continue;
+            }
+
             var (header, body, rawSize) = ReadPageBody(data, ref offset, pageNumber, budget, encryption);
             var kind = Number(header, 1);
 
@@ -158,6 +186,30 @@ internal static partial class ParquetPages
         }
 
         return result.ToArray();
+    }
+
+    /// <summary>Advances over one verified excluded page without decoding its body.</summary>
+    /// <param name="skipped">Verified excluded pages.</param>
+    /// <param name="index">Next skipped page.</param>
+    /// <param name="offset">Original chunk cursor.</param>
+    /// <param name="result">Original row slots.</param>
+    /// <returns>Whether the cursor advanced.</returns>
+    private static bool SkipIndexedPage(IReadOnlyList<ParquetPageSkip>? skipped, ref int index, ref int offset, List<object?> result)
+    {
+        if (skipped is null || index >= skipped.Count || skipped[index].Offset != offset)
+        {
+            return false;
+        }
+
+        var skip = skipped[index];
+        index++;
+        for (var row = 0; row < skip.Rows; row++)
+        {
+            result.Add(null);
+        }
+
+        offset += skip.Length;
+        return true;
     }
 
     /// <summary>Number physical page data.</summary>

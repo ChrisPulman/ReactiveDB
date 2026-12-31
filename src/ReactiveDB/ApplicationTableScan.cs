@@ -13,12 +13,14 @@ public sealed class ApplicationTableScan
     /// <param name="projection">Engine-owned requested column ordinals.</param>
     /// <param name="filters">Engine-owned advisory filters.</param>
     /// <param name="limit">Advisory maximum row count, if available.</param>
-    internal ApplicationTableScan(object?[] arguments, int[] projection, ApplicationTableFilter[] filters, int? limit)
+    /// <param name="estimatedRows">Estimate of the binding, if available.</param>
+    internal ApplicationTableScan(object?[] arguments, int[] projection, ApplicationTableFilter[] filters, int? limit, long? estimatedRows = null)
     {
         Arguments = Array.AsReadOnly(arguments);
         Projection = Array.AsReadOnly(projection);
         Filters = Array.AsReadOnly(filters);
         Limit = limit;
+        EstimatedRows = estimatedRows;
     }
 
     /// <summary>Gets the SQL argument values, including nulls.</summary>
@@ -32,4 +34,7 @@ public sealed class ApplicationTableScan
 
     /// <summary>Gets an advisory row limit, if safe to push down.</summary>
     public int? Limit { get; }
+
+    /// <summary>Gets the declared estimate of the unfiltered row count, or null when it is unknown.</summary>
+    public long? EstimatedRows { get; }
 }

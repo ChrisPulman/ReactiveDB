@@ -52,7 +52,7 @@ An epoch interval includes durable commit pairs, observation and query checks, a
 
 ### Candidate soak status
 
-The one-hour capacity gate is open. The first 256 MiB attempt was stopped during other builds. Another attempt started after the machine became quiet, then overlapped two external ReactiveDB TUnit runs. It was stopped after 186 epochs and 836.94 seconds. Neither attempt reached the final close, WAL reopen or recovered-watch checks. The [per-epoch samples](evidence/r25/interrupted-capacity.csv) contain both trials, including intervals affected by the other processes. The executable SHA-256 was `966815026E70A132000BDDE086FF4D8F0D203D8C33318E88C4B8229EC4C08B8B`.
+The [hosted one-hour runs](#one-hour-hosted-runs) closed the capacity gate. The two earlier local attempts did not finish. The first 256 MiB attempt was stopped during other builds. Another attempt started after the machine became quiet, then overlapped two external ReactiveDB TUnit runs. It was stopped after 186 epochs and 836.94 seconds. Neither attempt reached the final close, WAL reopen or recovered-watch checks. The [per-epoch samples](evidence/r25/interrupted-capacity.csv) contain both trials, including intervals affected by the other processes. The executable SHA-256 was `966815026E70A132000BDDE086FF4D8F0D203D8C33318E88C4B8229EC4C08B8B`.
 
 | Measurement | Second run through the last quiet-host observation, 156 epochs / 572.52 s |
 | --- | ---: |
@@ -67,7 +67,26 @@ The one-hour capacity gate is open. The first 256 MiB attempt was stopped during
 | Peak pre-checkpoint WAL and total file length at that boundary | 16,002,880 bytes WAL, 19,255,104 bytes combined |
 | WAL after each checkpoint | 0 bytes |
 
-The 156 epochs verified all 32,769 live rows on each ordered scan, compared the pinned read and active watch on each pair, and released 2,496 canceled watch waits. Across both interrupted trials the published checkpoint stayed flat and every completed checkpoint emptied the WAL. The longest observed cycle under outside work was 61.56 seconds in the first run and 39.29 seconds in the second. The short quiet-host interval and the independent benchmark results characterize this computer. A beta throughput floor and latency ceiling require the completed isolated hour and its restart checks.
+The 156 epochs verified all 32,769 live rows on each ordered scan, compared the pinned read and active watch on each pair, and released 2,496 canceled watch waits. Across both interrupted trials the published checkpoint stayed flat and every completed checkpoint emptied the WAL. The longest observed cycle under outside work was 61.56 seconds in the first run and 39.29 seconds in the second. The short quiet-host interval and the independent benchmark results characterize this computer. They do not set a throughput floor or a latency ceiling.
+
+### One-hour hosted runs
+
+The `capacity-hour` job ran the `beta` profile on GitHub-hosted x64 runners for commit `44bd038ab` in [run 52865045142](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52865045142). Both runs reached the final close, WAL reopen, row comparison and recovered-watch checks and printed `PASS`.
+
+| Measurement | Ubuntu 26.04 | Windows 10.0.26100 |
+| --- | ---: | ---: |
+| Duration | 3,603.79 s | 3,609.59 s |
+| Epochs | 2,556 | 899 |
+| Committed write pairs | 10,226 | 3,598 |
+| Final version | 20,518 | 7,262 |
+| Composite epoch p95 / maximum | 1.47 / 1.72 s | 4.11 / 35.44 s |
+| Reopen with WAL replay | 81.1 ms | 125.6 ms |
+| Peak working set | 252,731,392 bytes | 238,342,144 bytes |
+| Published checkpoint | 3,252,224 bytes | 3,252,224 bytes |
+| WAL after each checkpoint | 0 bytes | 0 bytes |
+| Peak shared SQL reservations | 33,554,432 bytes | 33,554,432 bytes |
+
+Hosted runners are shared virtual machines. The timings describe these two runs and are not service levels.
 
 ### End-to-end Release benchmarks
 

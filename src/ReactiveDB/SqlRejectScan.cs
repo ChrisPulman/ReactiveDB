@@ -26,11 +26,33 @@ internal sealed class SqlRejectScan(SqlRejectStore store, long queryId, long sca
     /// <summary>Gets or sets the number of rejected records. The store guards it.</summary>
     internal long Rejected { get; set; }
 
+    /// <summary>Gets or sets whether this scan converts JSON rows.</summary>
+    internal bool IsJson { get; set; }
+
+    /// <summary>Maps a reason to its stable code.</summary>
+    /// <param name="reason">Reject reason.</param>
+    /// <returns>Culture-independent code.</returns>
+    internal static string Code(CsvRejectReason reason) => reason switch
+    {
+        CsvRejectReason.TooFewFields => "CSV_TOO_FEW_FIELDS",
+        CsvRejectReason.TooManyFields => "CSV_TOO_MANY_FIELDS",
+        _ => "CSV_CONVERSION",
+    };
+
     /// <summary>Counts a rejected record and stores it when the limit of the reader allows it.</summary>
     /// <param name="reject">Position and reason.</param>
     /// <param name="retain">Whether to store the reject.</param>
+    /// <param name="line">Physical end line.</param>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
-    internal void Add(CsvReject reject, bool retain) => store.Add(this, reject, retain);
+    internal void Add(CsvReject reject, bool retain, long? line = null) => store.Add(this, reject, retain, line);
+
+    /// <summary>Returns position data without retaining source text.</summary>
+    /// <param name="reject">Rejected record.</param>
+    /// <param name="line">Physical end line.</param>
+    /// <returns>Shared diagnostic.</returns>
+    internal FileDiagnostic Diagnostic(CsvReject reject, long? line) => IsJson
+        ? new("JSON_CONVERSION", file, reject.RecordNumber, line, $"$.{names[reject.FieldNumber - 1]}")
+        : FileDiagnostic.CsvError(file, reject, line);
 
     /// <summary>Formats one stored reject as a catalog row.</summary>
     /// <param name="reject">Position and reason.</param>
@@ -43,7 +65,7 @@ internal sealed class SqlRejectScan(SqlRejectStore store, long queryId, long sca
         return
         [
             queryId, scanId, file, reject.RecordNumber, reject.FieldNumber, isKnown ? names[index] : null, isKnown ? types[index] : null,
-            Code(reject.Reason), reject.Reason.ToString(),
+            IsJson ? "JSON_CONVERSION" : Code(reject.Reason), reject.Reason.ToString(),
         ];
     }
 
@@ -71,14 +93,4 @@ internal sealed class SqlRejectScan(SqlRejectStore store, long queryId, long sca
 
         return total;
     }
-
-    /// <summary>Maps a reason to its stable code.</summary>
-    /// <param name="reason">Reject reason.</param>
-    /// <returns>Culture-independent code.</returns>
-    private static string Code(CsvRejectReason reason) => reason switch
-    {
-        CsvRejectReason.TooFewFields => "CSV_TOO_FEW_FIELDS",
-        CsvRejectReason.TooManyFields => "CSV_TOO_MANY_FIELDS",
-        _ => "CSV_CONVERSION",
-    };
 }

@@ -271,6 +271,17 @@ internal sealed class ArrowFlatBuilder
                     break;
                 }
 
+            case int[] numbers:
+                {
+                    Write(BitConverter.GetBytes(numbers.Length));
+                    foreach (var number in numbers)
+                    {
+                        Write(BitConverter.GetBytes(number));
+                    }
+
+                    break;
+                }
+
             case long[] pairs:
                 {
                     Write(BitConverter.GetBytes(pairs.Length / EntrySize));

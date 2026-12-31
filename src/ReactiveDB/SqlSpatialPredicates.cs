@@ -4,7 +4,7 @@
 
 namespace ReactiveDB;
 
-/// <summary>Binds planar surface and point predicates.</summary>
+/// <summary>Binds exact planar geometry predicates.</summary>
 internal static class SqlSpatialPredicates
 {
     /// <summary>The normalized intersection function name.</summary>
@@ -56,50 +56,11 @@ internal static class SqlSpatialPredicates
             throw new FormatException($"{name} requires geometry operands.");
         }
 
-        var intersects = name == IntersectsName;
-        if (IsPointIntersection(intersects, first, second))
-        {
-            return IntersectsPoints(first, second);
-        }
-
-        if (name == "ST_WITHIN" || (intersects && first.Kind == GeometryKind.Point))
+        if (name == "ST_WITHIN")
         {
             (first, second) = (second, first);
         }
 
-        Validate(name, first, second);
-        return intersects
-            ? GeometryPointPredicates.Intersects(first, second)
-            : GeometryPointPredicates.Contains(first, second);
-    }
-
-    /// <summary>Identifies a point intersection operation.</summary>
-    /// <param name="intersects">Whether intersection is requested.</param>
-    /// <param name="first">The first geometry.</param>
-    /// <param name="second">The second geometry.</param>
-    /// <returns>Whether both operands are points for intersection.</returns>
-    private static bool IsPointIntersection(bool intersects, ManagedGeometry first, ManagedGeometry second) =>
-        intersects && first.Kind == GeometryKind.Point && second.Kind == GeometryKind.Point;
-
-    /// <summary>Compares nonempty points in the XY plane.</summary>
-    /// <param name="first">The first point.</param>
-    /// <param name="second">The second point.</param>
-    /// <returns>Whether the points share an XY position.</returns>
-    private static bool IntersectsPoints(ManagedGeometry first, ManagedGeometry second) =>
-        !first.IsEmpty && !second.IsEmpty
-        && first.Coordinates[0].X.CompareTo(second.Coordinates[0].X) == 0
-        && first.Coordinates[0].Y.CompareTo(second.Coordinates[0].Y) == 0;
-
-    /// <summary>Validates the supported surface and point combination.</summary>
-    /// <param name="name">The function name.</param>
-    /// <param name="first">The surface.</param>
-    /// <param name="second">The point.</param>
-    /// <exception cref="FormatException">The geometry kinds are unsupported.</exception>
-    private static void Validate(string name, ManagedGeometry first, ManagedGeometry second)
-    {
-        if (first.Kind is not (GeometryKind.Polygon or GeometryKind.MultiPolygon) || second.Kind != GeometryKind.Point)
-        {
-            throw new FormatException($"{name} supports a polygon or multipolygon surface and a point; received {first.Kind} and {second.Kind}.");
-        }
+        return GeometryPredicates.Evaluate(first, second, name != IntersectsName);
     }
 }

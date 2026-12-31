@@ -37,4 +37,7 @@ public sealed class ParquetReadLimits
 
     /// <summary>Gets the maximum total uncompressed page payload bytes, including level data and dictionary pages but excluding headers.</summary>
     public long MaxDecodedBytes { get; }
+
+    /// <summary>Gets or initializes how future logical types are read. True returns raw physical values, false rejects the annotation, and null uses legacy behavior.</summary>
+    public bool? ReadUnknownLogicalTypesAsPhysical { get; init; }
 }

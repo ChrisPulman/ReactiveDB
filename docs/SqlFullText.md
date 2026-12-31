@@ -79,7 +79,7 @@ ORDER BY score DESC, id;
 Both documents match because the analyzer reduces `cats` to `cat` and
 `running` and `runs` to `run`. Exact scores depend on the indexed documents.
 
-`stemmer` accepts only the quoted values `'porter'` and `'none'`, matched
+`stemmer` accepts the quoted values `'porter'`, `'none'`, `'swedish'` and `'norwegian'`, matched
 without case sensitivity. Porter uses the original 1980 algorithm with
 the `ABLI` to `ABLE` rule and without a `LOGI` rule. It operates only on
 normalized tokens longer than two characters containing lowercase ASCII
@@ -131,11 +131,19 @@ a phrase can span column boundaries.
 Definitions using the default stemming and stopword settings retain the
 existing six-property `"$fts": 1` storage representation. Definitions with
 the new analyzer settings use `"$fts": 2`, adding a Boolean `porter` setting
-and a `stopwords` string array. The separate tokenizer `version` remains `1`.
+and a `stopwords` string array. Language stemmers use `"$fts": 3`, preserving the format 2 properties and adding `stemmer` (the canonical language name) and `stemmerVersion` (`1`). The separate tokenizer `version` remains `1`.
 Recovery validates stored settings and rejects unsupported or malformed
 definitions. Older builds that understand only `"$fts": 1` cannot reopen
 definitions stored with `"$fts": 2`. Keep compatible backups when a database
 must also be opened by an older build.
+
+### Scandinavian analyzers
+
+`stemmer='swedish'` and `stemmer='norwegian'` select independent managed implementations of the published Snowball 2.0 Swedish and Norwegian algorithms. No package, dictionary, native library or runtime code generation is used. The algorithms apply the R1 region (at least three initial characters), longest suffix removal, consonant-pair reduction and final suffix rules. Algorithm revision 1 is pinned to Snowball 2.0; later Snowball changes do not change existing behavior implicitly. Only lowercase letters in the selected language alphabet are eligible; other tokens remain unchanged. Normalization precedes stemming, so use `strip_accents=0` to retain Swedish ä/å/ö and Norwegian å. The default accent folding remains available and is applied consistently to documents, queries and stopwords.
+
+The specification does not prescribe a language catalog. These two explicit selections extend the existing English Porter analyzer. Other language names fail at index creation. See the published [Swedish 2.0 rules](https://github.com/snowballstem/snowball/blob/v2.0.0/algorithms/swedish.sbl), [Norwegian 2.0 rules](https://github.com/snowballstem/snowball/blob/v2.0.0/algorithms/norwegian.sbl) and [Snowball BSD license](https://snowballstem.org/license.html). The code is independently implemented from those algorithm descriptions, using only the published suffix rules.
+
+On checkpoint recovery, indexes are rebuilt from base rows with their persisted analyzer identity; postings from another implementation are never reused. A positive algorithm revision mismatch for a recognized language rebuilds using the installed revision and persists the current revision at the next checkpoint. Malformed revisions and unknown language identities fail with an invalid stored full-text definition diagnostic. Journal replay recreates the named analyzer and applies subsequent mutations with the same rules.
 
 ## Search expressions
 

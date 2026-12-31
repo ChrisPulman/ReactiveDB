@@ -53,10 +53,10 @@ public sealed class SqlSpatialPredicatesTests
         await Assert.That(Evaluate(ContainsName, point, null)).IsNull();
         await Assert.That(() => Evaluate(ContainsName, "text", point)).Throws<FormatException>();
         await Assert.That(() => Evaluate(ContainsName, point, "text")).Throws<FormatException>();
-        await Assert.That(() => Evaluate(ContainsName, point, point)).Throws<FormatException>();
-        await Assert.That(() => Evaluate(ContainsName, polygon, polygon)).Throws<FormatException>();
-        await Assert.That(() => Evaluate(IntersectsName, polygon, polygon)).Throws<FormatException>();
-        await Assert.That(() => Evaluate("ST_WITHIN", polygon, point)).Throws<FormatException>();
+        await Assert.That(Evaluate(ContainsName, point, point)).IsTrue();
+        await Assert.That(Evaluate(ContainsName, polygon, polygon)).IsFalse();
+        await Assert.That(Evaluate(IntersectsName, polygon, polygon)).IsFalse();
+        await Assert.That(Evaluate("ST_WITHIN", polygon, point)).IsFalse();
         await Assert.That(Evaluate(ContainsName, polygon, point)).IsFalse();
         await Assert.That(Evaluate(IntersectsName, polygon, point)).IsFalse();
         await Assert.That(Evaluate(IntersectsName, point, point)).IsTrue();

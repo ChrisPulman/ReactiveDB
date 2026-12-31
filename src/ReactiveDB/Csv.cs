@@ -9,7 +9,7 @@ using System.Text;
 namespace ReactiveDB;
 
     /// <summary>Streams comma-delimited rows. Unquoted empty fields represent null and quoted empty fields represent empty text.</summary>
-public static class Csv
+public static partial class Csv
 {
     /// <summary>Requested input buffer size in characters.</summary>
     private const int BufferSize = 4096;
@@ -79,11 +79,12 @@ public static class Csv
     /// <param name="reader">CSV input.</param>
     /// <param name="options">Delimiter and quote configuration.</param>
     /// <param name="cancellationToken">Cancels reads and parsing.</param>
+    /// <param name="position">Optional parser for tracking SQL record positions.</param>
     /// <returns>Records in input order.</returns>
-    private static async IAsyncEnumerable<string?[]> ParseAsync(TextReader reader, CsvOptions options, [EnumeratorCancellation] CancellationToken cancellationToken)
+    internal static async IAsyncEnumerable<string?[]> ParseAsync(TextReader reader, CsvOptions options, [EnumeratorCancellation] CancellationToken cancellationToken, Parser? position = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var parser = new Parser(options);
+        var parser = position ?? new Parser(options);
         var buffer = ArrayPool<char>.Shared.Rent(BufferSize);
         try
         {
@@ -163,7 +164,7 @@ public static class Csv
             }
         }
 
-        _ = buffer.Append('\n');
+        _ = buffer.Append(options.NewLine);
     }
 
     /// <summary>Quotes text containing delimiters and distinguishes empty strings from nulls.</summary>
@@ -173,7 +174,7 @@ public static class Csv
     /// <param name="cancellationToken">Cancellation request.</param>
     private static void AppendField(string value, StringBuilder buffer, CsvOptions options, CancellationToken cancellationToken)
     {
-        if (!value.Equals(options.NullString, StringComparison.Ordinal) && !NeedsQuotes(value, options, cancellationToken))
+        if (!options.ForceQuote && !value.Equals(options.NullString, StringComparison.Ordinal) && !NeedsQuotes(value, options, cancellationToken))
         {
             for (var offset = 0; offset < value.Length; offset += BufferSize)
             {
@@ -246,6 +247,24 @@ public static class Csv
         /// <summary>One-based record number for malformed input diagnostics.</summary>
         private long _record = 1;
 
+        /// <summary>Characters consumed since the preceding logical record boundary.</summary>
+        private long _recordCharacters;
+
+        /// <summary>Physical line of the next character.</summary>
+        private long _line = 1;
+
+        /// <summary>Whether a carriage return already advanced the line.</summary>
+        private bool _previousReturn;
+
+        /// <summary>Gets the number of completed logical records.</summary>
+        internal long Completed => _record - 1;
+
+        /// <summary>Gets the line of the last character consumed.</summary>
+        internal long LastLine { get; private set; } = 1;
+
+        /// <summary>Gets or initializes the safe file identity.</summary>
+        internal string File { get; init; } = string.Empty;
+
         /// <summary>Gets the number of completed fields that were quoted.</summary>
         internal int QuotedFields { get; private set; }
 
@@ -254,6 +273,7 @@ public static class Csv
         /// <returns>A complete record or null.</returns>
         internal string?[]? Push(char character)
         {
+            TrackLine(character);
             if (_afterReturn)
             {
                 _afterReturn = false;
@@ -262,6 +282,8 @@ public static class Csv
                     return null;
                 }
             }
+
+            CountCharacter();
 
             if (_quoted)
             {
@@ -312,8 +334,37 @@ public static class Csv
         /// <param name="reason">Description of the malformed text.</param>
         /// <param name="error">Decoding error, or null for invalid quoting.</param>
         /// <returns>A format exception with one-based record and field numbers.</returns>
-        internal FormatException Malformed(string reason, Exception? error = null) =>
-            new($"{reason} at CSV record {_record}, field {_fields.Count + 1}.", error);
+        internal FormatException Malformed(string reason, Exception? error = null)
+        {
+            var failure = new FormatException($"{reason} at CSV record {_record}, field {_fields.Count + 1}.", error);
+            var field = (_fields.Count + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+            new FileDiagnostic(error is null ? "CSV_STRUCTURE" : "CSV_ENCODING", File, _record, _line, field).Attach(failure);
+            return failure;
+        }
+
+        /// <summary>Checks a record's decoded size before retaining its next character.</summary>
+        /// <exception cref="IOException">The record exceeds its configured bound.</exception>
+        private void CountCharacter()
+        {
+            _recordCharacters++;
+            if (_recordCharacters > options.MaxRecordCharacters)
+            {
+                throw new IOException("CSV record character budget exceeded.");
+            }
+        }
+
+        /// <summary>Counts CRLF once even across buffers and inside quotes.</summary>
+        /// <param name="character">Next character.</param>
+        private void TrackLine(char character)
+        {
+            LastLine = _line;
+            if (character == '\r' || (character == '\n' && !_previousReturn))
+            {
+                _line++;
+            }
+
+            _previousReturn = character == '\r';
+        }
 
         /// <summary>Handles separators, escaped quotes and plain text.</summary>
         /// <param name="character">Next character.</param>
@@ -399,7 +450,9 @@ public static class Csv
         {
             _commented = false;
             _afterReturn = terminator == '\r';
-            return Finish();
+            var row = Finish();
+            _recordCharacters = 0;
+            return row;
         }
 
         /// <summary>Finalizes a field.</summary>
@@ -407,7 +460,7 @@ public static class Csv
         {
             var text = _text.ToString();
             QuotedFields += _closed ? 1 : 0;
-            _fields.Add(!_closed && text.Equals(options.NullString, StringComparison.Ordinal) ? null : text);
+            _fields.Add((!_closed || options.AllowQuotedNulls) && text.Equals(options.NullString, StringComparison.Ordinal) ? null : text);
             _ = _text.Clear();
             _closed = false;
         }
@@ -420,6 +473,7 @@ public static class Csv
             var row = _fields.ToArray();
             _fields.Clear();
             _record++;
+            _recordCharacters = 0;
             return row;
         }
     }

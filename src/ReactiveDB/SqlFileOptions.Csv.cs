@@ -7,6 +7,9 @@ namespace ReactiveDB;
 /// <summary>Column overrides, comments, date layouts and dialect detection for CSV readers.</summary>
 internal sealed partial record SqlFileOptions
 {
+    /// <summary>Gets the execution observer for masked input diagnostics.</summary>
+    internal Action<FileDiagnostic>? Rejected { get; init; }
+
     /// <summary>Gets the declared types of selected columns, if supplied.</summary>
     internal Dictionary<string, SqlColumn>? Types { get; init; }
 
@@ -27,6 +30,12 @@ internal sealed partial record SqlFileOptions
 
     /// <summary>Gets a value indicating whether settings that the query does not name are detected from a sample.</summary>
     internal bool AutoDetect { get; init; }
+
+    /// <summary>Gets the permitted inference types in deterministic selection order.</summary>
+    internal string[]? AutoTypeCandidates { get; init; }
+
+    /// <summary>Gets whether quoted null spellings are interpreted as null.</summary>
+    internal bool AllowQuotedNulls { get; init; }
 
     /// <summary>Gets a value indicating whether the query names the header setting.</summary>
     internal bool HasHeader { get; init; }
@@ -68,6 +77,8 @@ internal sealed partial record SqlFileOptions
         "TYPES" => options with { Types = ReadPartitionTypes(value), HasCsvOptions = true },
         "NAMES" => options with { Names = ReadNames(value), HasCsvOptions = true },
         "FORCE_NOT_NULL" => options with { ForceNotNull = ReadNames(value), HasCsvOptions = true },
+        "AUTO_TYPE_CANDIDATES" => options with { AutoTypeCandidates = ReadCandidates(value), HasCsvOptions = true },
+        "ALLOW_QUOTED_NULLS" => options with { AllowQuotedNulls = Boolean(value), HasCsvOptions = true },
         _ => ApplyDetection(options, key, value),
     };
 
@@ -109,5 +120,21 @@ internal sealed partial record SqlFileOptions
         }
 
         return names;
+    }
+
+    /// <summary>Validates supported inference types and applies the published narrowness order.</summary>
+    /// <param name="value">SQL list of type names.</param>
+    /// <returns>Ordered candidate names.</returns>
+    /// <exception cref="FormatException">A candidate is unsupported or the list is empty.</exception>
+    private static string[] ReadCandidates(string value)
+    {
+        var names = Array.ConvertAll(ReadNames(value), static name => name.ToUpperInvariant());
+        string[] order = ["BOOLEAN", "BIGINT", "DOUBLE", "DATE", "TIME", "TIMESTAMP", "VARCHAR"];
+        if (names.Length == 0 || Array.Exists(names, name => !order.Contains(name, StringComparer.Ordinal)))
+        {
+            throw new FormatException("CSV inference candidates must be BOOLEAN, BIGINT, DOUBLE, DATE, TIME, TIMESTAMP or VARCHAR.");
+        }
+
+        return Array.FindAll(order, name => names.Contains(name, StringComparer.Ordinal));
     }
 }

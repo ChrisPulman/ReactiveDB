@@ -39,7 +39,7 @@ internal static class SqlApplicationPushdown
 
         if (!function.EnablePushdown || Complex(statement))
         {
-            return new(arguments, all, [], null);
+            return new(arguments, all, [], null, function.EstimatedRows);
         }
 
         var filter = statement.Groups["filter"].Value;
@@ -47,7 +47,7 @@ internal static class SqlApplicationPushdown
         var used = new bool[function.Columns.Count];
         if (!SelectColumns(statement, function.Columns, used) || !FilterColumns(filter, statement, function.Columns, used))
         {
-            return new(arguments, all, filters, null);
+            return new(arguments, all, filters, null, function.EstimatedRows);
         }
 
         var projection = new List<int>();
@@ -61,7 +61,7 @@ internal static class SqlApplicationPushdown
 
         var limitText = statement.Groups["limit"].Value;
         int? limit = filter.Length == 0 && int.TryParse(limitText, NumberStyles.None, CultureInfo.InvariantCulture, out var count) ? count : null;
-        return new(arguments, [.. projection], filters, limit);
+        return new(arguments, [.. projection], filters, limit, function.EstimatedRows);
     }
 
     /// <summary>Includes fields used by a simple select list.</summary>

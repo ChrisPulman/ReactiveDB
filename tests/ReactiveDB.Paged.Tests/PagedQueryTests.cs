@@ -176,6 +176,34 @@ public sealed class PagedQueryTests
         }
     }
 
+    /// <summary>A bound generation stays fixed after an append. SQL over the next watched generation finds the new rows.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task WatchedGenerationMakesAppendedRowsVisible()
+    {
+        using var file = new StoreFile();
+        using var deadline = new CancellationTokenSource(TestHangGuard.Duration);
+        await using var paged = await PagedDatabase.OpenAsync(file.Path, Columns, CacheBytes, deadline.Token);
+        await using var watch = paged.WatchAsync(deadline.Token).GetAsyncEnumerator(deadline.Token);
+        _ = await watch.MoveNextAsync();
+        var before = await CreateAsync(watch.Current);
+        _ = await paged.AppendAsync(OneRowAsync(), deadline.Token);
+        _ = await watch.MoveNextAsync();
+        var after = await CreateAsync(watch.Current);
+
+        await Assert.That(await CountAsync(before)).IsEqualTo(0L);
+        await Assert.That(await CountAsync(after)).IsEqualTo(1L);
+
+        static async Task<object?> CountAsync(Database database) =>
+            (await database.Current.QuerySql($"SELECT count(*) AS total FROM {Hinted}()", CancellationToken.None).SingleAsync())["total"];
+
+        static async IAsyncEnumerable<long[]> OneRowAsync()
+        {
+            await Task.Yield();
+            yield return new long[Columns];
+        }
+    }
+
     /// <summary>A page is verified when it is loaded, and not again when it is resident.</summary>
     /// <returns>Test completion.</returns>
     [Test]

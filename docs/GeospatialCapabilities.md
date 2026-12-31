@@ -35,25 +35,21 @@ behavior, not a claim of interoperability with every external implementation.
 | Construction and inspection | Implemented subset | `ST_Point` constructs finite XY points. `ST_X`, `ST_Y`, `ST_GeometryType` and `ST_IsEmpty` inspect geometries. Coordinate access requires a point and returns NULL for an empty point. | [Scalar implementation](../src/ReactiveDB/SqlSpatial.cs), [SQL integration tests](../tests/ReactiveDB.Tests/SqlSpatialIntegrationTests.cs) |
 | Planar measurements and bounds | Implemented subset | `ST_Area`, `ST_Perimeter` and `ST_Length` use Cartesian XY coordinate units. `ST_XMin`, `ST_XMax`, `ST_YMin`, `ST_YMax`, `ST_Envelope` and `ST_Centroid` operate on managed shapes. Empty and degenerate behavior is described in the linked operation documentation. | [Measurements](spatial-measurements.md), [bounds](spatial-bounds.md), [centroid](spatial-centroid.md), [measurement tests](../tests/ReactiveDB.Tests/SqlSpatialMeasurementsTests.cs) |
 | Coordinate and vertex operations | Implemented subset | `ST_FlipCoordinates`, `ST_Reverse`, `ST_PointN`, `ST_StartPoint`, `ST_EndPoint`, `ST_NPoints` and `ST_NumPoints` are available. Vertex selection applies to lines and preserves extra ordinates. Counts include ring closure positions. | [Vertex operations](spatial-vertices.md), [flip and reverse](spatial-flip.md), [vertex tests](../tests/ReactiveDB.Tests/SqlSpatialVerticesTests.cs) |
-| Planar predicates | Partial | `ST_Contains` and `ST_Within` support polygon or multipolygon against a point. `ST_Intersects` supports those pairs in either order and point against point. Contains and Within exclude shell and hole boundaries, while Intersects includes them. Other shape pairs are rejected. | [Point predicates](spatial-point-predicates.md), [predicate tests](../tests/ReactiveDB.Tests/SqlSpatialPredicatesTests.cs) |
-| Coordinate transformation | Partial | `ST_Transform` supports the geographic and web-mercator pair `EPSG:4326` and `EPSG:3857`, including the optional axis-order argument. Geometry structure and extra ordinates are retained. Other coordinate systems and invalid coordinates are rejected. The geometry value does not carry SRID metadata. | [Transformation contract](spatial-transform.md), [transform tests](../tests/ReactiveDB.Tests/SqlSpatialTransformTests.cs) |
+| Planar predicates | Implemented with limits | `ST_Contains`, `ST_Within` and `ST_Intersects` cover all managed geometry kinds, including nested collections and polygon holes. Contains and Within require interior overlap. Intersects includes shared boundaries. | [Planar predicates](spatial-point-predicates.md), [predicate tests](../tests/ReactiveDB.Tests/GeometryPredicatesTests.cs) |
+| Coordinate transformation | Implemented with limits | `ST_Transform` supports WGS 84 geographic, Web Mercator, World Mercator and both families of UTM zones. Geometry structure and extra ordinates are preserved. The geometry value carries no SRID. | [Transformation contract](spatial-transform.md), [projection tests](../tests/ReactiveDB.Tests/Wgs84ProjectionTests.cs) |
 | Ellipsoidal distance | Partial | `ST_Distance_Spheroid` and `ST_DWithin_Spheroid` accept points with longitude X and latitude Y in degrees and return distance or proximity in metres. The declared ellipsoids are WGS84 and GRS80. SQL NULL propagates and empty-point behavior is operation-specific. | [Spheroid functions](sql-spheroid.md), [geodesic tests](../tests/ReactiveDB.Tests/EllipsoidGeodesicTests.cs) |
-| Spatial joins and indexes | Partial | An internal join component uses envelope candidates followed by a supplied exact predicate. It is not a SQL spatial join operator or transactional SQL spatial index. Indexed and sequential equivalence is exercised at component level. | [Join implementation](../src/ReactiveDB/SpatialJoin.cs), [join tests](../tests/ReactiveDB.Tests/SpatialJoinTests.cs), [interchange inventory](InterchangeInventory.md) |
+| Spatial joins and indexes | Implemented with limits | SQL joins with a direct spatial predicate on opposite input columns use a statement-local envelope index followed by exact predicate evaluation. SQL RTREE index declarations persist and rebuild during recovery. | [SQL spatial joins](spatial-joins.md), [join tests](../tests/ReactiveDB.Tests/SqlSpatialJoinTests.cs), [interchange inventory](InterchangeInventory.md) |
 
 The SQL functions above accept SQL NULL according to their documented operation
-contracts. Unsupported operand kinds, invalid coordinates and malformed input
-are rejected rather than repaired silently. Structural validation does not
-establish general polygon topology validity. The point-predicate helper does
-not validate self-intersections or overlapping polygon components.
+contracts. Coordinate and structural validation are independent of topological
+validity. The planar predicate contract defines how structurally valid input
+with invalid topology is interpreted.
 
 ## Remaining qualification
 
-The spatial target remains partial. General geometry-pair predicates and
-topological equality, broader coordinate reference systems and datum grids,
-SQL spatial indexes and indexed spatial joins, and format-specific driver
-discovery remain open. WKB does not carry SRID metadata in this implementation.
-The public envelope index is an in-memory candidate index and is not maintained
-with database transactions.
+Topological equality, grid-dependent datum transformations and dedicated
+geospatial file drivers remain open. The WKB codec carries no SRID. Indexed
+SQL joins build their own envelope snapshot for the right input.
 
 The [packaged spatial smoke checks](../samples/Smoke/SpatialChecks.cs) exercise
 the bundled SQL surface. The linked tests cover their named cases. They do not

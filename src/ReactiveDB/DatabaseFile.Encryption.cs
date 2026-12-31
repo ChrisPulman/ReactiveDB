@@ -20,10 +20,11 @@ public sealed partial class DatabaseFile
     /// <returns>A database owning an exclusive sidecar lock until disposal.</returns>
     /// <exception cref="DatabaseKeyException">The file is encrypted and no provider was supplied, the reverse, or the key is missing or incorrect.</exception>
     /// <exception cref="InvalidDataException">The file is damaged, modified or has an unsupported version.</exception>
+    /// <exception cref="InvalidOperationException">The extension manifest is invalid.</exception>
     public static ValueTask<DatabaseFile> OpenAsync(string path, DatabaseSchema schema, DatabaseFileOptions options, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
-        return OpenCoreAsync(path, schema, DatabaseFileStorage.Platform, options.KeyProvider, cancellationToken);
+        return OpenCoreAsync(path, schema, DatabaseFileStorage.Platform with { Extensions = options.Extensions }, options.KeyProvider, cancellationToken);
     }
 
     /// <summary>Wraps the data key with the provider's current key and atomically replaces the envelope.</summary>

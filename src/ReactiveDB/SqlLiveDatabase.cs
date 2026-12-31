@@ -26,7 +26,7 @@ public sealed class SqlLiveDatabase
                 throw new ArgumentException("Live attachment readers cannot require SQL arguments.", nameof(tables));
             }
 
-            copy.Add(table.Key, table.Value);
+            copy.Add(table.Key, table.Value.Bind([], CancellationToken.None));
         }
 
         Tables = copy;

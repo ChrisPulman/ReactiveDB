@@ -117,7 +117,7 @@ internal sealed class NativeDependents(CatalogQuery query, CatalogScope scope, C
     /// <returns>Completion of the search.</returns>
     private async ValueTask AddMacrosAsync(string name)
     {
-        const string sql = "SELECT schema_name, function_name, function_type, parameters, parameter_types, macro_definition FROM reactivedb_functions() WHERE internal = false";
+        const string sql = $"SELECT schema_name, function_name, function_type, parameters, parameter_types, macro_definition {NativeCatalog.UserFunctions}";
         await foreach (var row in query(sql, null, cancellationToken).ConfigureAwait(false))
         {
             var text = NativeReader.Clean(CatalogRow.Text(row, "macro_definition"));

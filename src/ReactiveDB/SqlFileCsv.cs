@@ -222,12 +222,13 @@ internal static partial class SqlFileCsv
     /// <summary>Rejects rows that differ in width from the first record.</summary>
     /// <param name="row">Parsed fields.</param>
     /// <param name="width">Expected field count.</param>
+    /// <param name="parser">Header position.</param>
     /// <exception cref="FormatException">The record width differs.</exception>
-    private static void CheckWidth(string?[] row, int width)
+    private static void CheckWidth(string?[] row, int width, Csv.Parser parser)
     {
         if (row.Length != width)
         {
-            throw new FormatException("CSV width differs from the bound schema.");
+            throw WidthFailure(row.Length, width, parser.File, parser.Completed, parser.LastLine);
         }
     }
 

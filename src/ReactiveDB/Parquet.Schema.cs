@@ -14,7 +14,7 @@ public static partial class Parquet
     /// <exception cref="ArgumentException">The source cannot be read or sought.</exception>
     [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
     public static Task<IReadOnlyList<ParquetSchemaRow>> ReadSchemaAsync(Stream source, CancellationToken cancellationToken) =>
-        ReadSchemaCoreAsync(source, null, cancellationToken);
+        ReadSchemaCoreAsync(source, null, null, cancellationToken);
 
     /// <summary>Reads schema rows after authenticating the Parquet footer with a host-provided key.</summary>
     /// <param name="source">The readable seekable file.</param>
@@ -27,18 +27,20 @@ public static partial class Parquet
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(encryption);
-        return ReadSchemaCoreAsync(source, encryption, cancellationToken);
+        return ReadSchemaCoreAsync(source, encryption, null, cancellationToken);
     }
 
     /// <summary>Reads the schema from a validated footer.</summary>
     /// <param name="source">The readable seekable file.</param>
     /// <param name="encryption">Optional host-provided encryption credentials.</param>
+    /// <param name="rawFutureLogical">Optional policy for future logical types on data scans.</param>
     /// <param name="cancellationToken">Cancels reading.</param>
     /// <returns>The schema rows.</returns>
     /// <exception cref="ArgumentException">The source cannot be read or sought.</exception>
-    private static async Task<IReadOnlyList<ParquetSchemaRow>> ReadSchemaCoreAsync(
+    internal static async Task<IReadOnlyList<ParquetSchemaRow>> ReadSchemaCoreAsync(
         Stream source,
         ParquetEncryptionReadOptions? encryption,
+        bool? rawFutureLogical,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -51,7 +53,7 @@ public static partial class Parquet
         _ = CountFileMetadataLeaves(metadata);
         var rows = new List<ParquetSchemaRow>();
         var index = 0;
-        ReadSchemaRows(ReadList(metadata, ReadValue2), ref index, [], rows, cancellationToken);
+        ReadSchemaRows(ReadList(metadata, ReadValue2), ref index, [], rows, rawFutureLogical, cancellationToken);
         return rows.AsReadOnly();
     }
 
@@ -60,9 +62,10 @@ public static partial class Parquet
     /// <param name="index">The position.</param>
     /// <param name="path">The parent path.</param>
     /// <param name="rows">The results.</param>
+    /// <param name="rawFutureLogical">Optional policy for future logical types on data scans.</param>
     /// <param name="cancellationToken">Cancellation.</param>
     /// <exception cref="FormatException">The logical union is malformed.</exception>
-    private static void ReadSchemaRows(List<object> schema, ref int index, string[] path, List<ParquetSchemaRow> rows, CancellationToken cancellationToken)
+    private static void ReadSchemaRows(List<object> schema, ref int index, string[] path, List<ParquetSchemaRow> rows, bool? rawFutureLogical, CancellationToken cancellationToken)
     {
         const int logicalField = 10;
         const int fieldIdField = 9;
@@ -89,6 +92,7 @@ public static partial class Parquet
             }
         }
 
+        var raw = ApplyFutureLogicalPolicy(element, logical, currentPath, rawFutureLogical);
         var (precision, scale) = SchemaDecimalParameters(element, logical);
         rows.Add(new(
             name,
@@ -106,11 +110,11 @@ public static partial class Parquet
         {
             VectorLength = logical == SchemaFiniteVector ? ReadNumber(ReadStruct(ReadStruct(element[ReadLogicalTypeField])[SchemaFiniteVector]), 1) : null,
             QueryChildCount = SchemaOptionalNumber(element, ReadValue5),
-            QueryLogicalType = SchemaLogicalLabel(element),
+            QueryLogicalType = raw ? null : SchemaLogicalLabel(element),
         });
         for (long child = 0; child < children; child++)
         {
-            ReadSchemaRows(schema, ref index, currentPath, rows, cancellationToken);
+            ReadSchemaRows(schema, ref index, currentPath, rows, rawFutureLogical, cancellationToken);
         }
     }
 

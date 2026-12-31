@@ -49,6 +49,18 @@ public sealed class ArrowNestedType
     /// <returns>The UTF-8 view descriptor.</returns>
     public static ArrowNestedType Utf8View() => new(ArrowIpc.NestedLeaf(typeof(string)) with { IsView = true });
 
+    /// <summary>Creates a sparse union with child type codes assigned in enumeration order from zero.</summary>
+    /// <param name="fields">Named alternatives in type-code order.</param>
+    /// <returns>The union descriptor.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ArrowNestedType SparseUnion(IReadOnlyDictionary<string, ArrowNestedType> fields) => CreateUnion(fields, 0);
+
+    /// <summary>Creates a dense union with child type codes assigned in enumeration order from zero.</summary>
+    /// <param name="fields">Named alternatives in type-code order.</param>
+    /// <returns>The union descriptor.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ArrowNestedType DenseUnion(IReadOnlyDictionary<string, ArrowNestedType> fields) => CreateUnion(fields, 1);
+
     /// <summary>Creates a dictionary encoding for scalar or nested values.</summary>
     /// <param name="value">The dictionary value type, which may itself contain dictionary fields.</param>
     /// <param name="id">The dictionary identifier, shared only by compatible value types.</param>
@@ -208,6 +220,30 @@ public sealed class ArrowNestedType
         }
 
         return Create(ArrowIpc.StructType, 0, children);
+    }
+
+    /// <summary>Builds a bounded union descriptor.</summary>
+    /// <param name="fields">Named alternatives.</param>
+    /// <param name="mode">Sparse zero or dense one.</param>
+    /// <returns>The descriptor.</returns>
+    /// <exception cref="ArgumentException">The alternative count is invalid.</exception>
+    private static ArrowNestedType CreateUnion(IReadOnlyDictionary<string, ArrowNestedType> fields, int mode)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        if (fields.Count is <= 0 or > ArrowIpc.UnionTypeIdCount)
+        {
+            throw new ArgumentException("A union requires between one and 128 alternatives.", nameof(fields));
+        }
+
+        var children = Struct(fields).Field.Nested!.Children;
+        var ids = new int[children.Length];
+        for (var index = 0; index < ids.Length; index++)
+        {
+            ids[index] = index;
+        }
+
+        var result = Create(ArrowIpc.UnionType, mode, children);
+        return new(result.Field with { Nested = new(ArrowIpc.UnionType, mode, children) { UnionTypeIds = ids } });
     }
 
     /// <summary>Creates a list descriptor after validating the element.</summary>

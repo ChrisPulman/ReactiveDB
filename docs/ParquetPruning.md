@@ -92,6 +92,39 @@ findings for that column. A group is read whenever the combined evidence
 cannot rule it out. Cancellation and other I/O errors propagate to the caller.
 Unsupported query forms fall back to reading data and evaluating SQL.
 
+Flat signed integer predicates can also use a validated pair of column and offset
+indexes. Eligible scans skip proven-disjoint page payloads in indexed filter
+columns and evaluate the SQL predicate on retained rows. Projected columns
+without a usable page selection still read their full chunks. Missing or
+structurally invalid indexes leave the affected column on the full-read path.
+Set `EnablePageIndexPruning` to `false` to disable this step independently.
+`PagesSkipped` reports the zero-based row group and the number of data pages
+excluded by indexes. Index reads are capped at 4 MiB per index. A page header
+that cannot be validated from a 256-byte prefix leaves its chunk on the
+full-read path. The decoder can skip payload reads while keeping the original
+chunk buffer size.
+
+Set `ParquetScanOptions.FileRowNumber` to the name of a virtual `BIGINT` column.
+Its values are zero-based offsets in the physical file and restart at zero for
+each file, including repeated paths. Skipped groups, skipped pages, and SQL
+filters leave gaps. The name must be distinct from physical and other virtual
+columns, ignoring case. The option applies to stream and host-granted file queries.
+
+Set `ReadUnknownLogicalTypesAsPhysical` to `false` to reject a future logical
+annotation at schema binding, with the field path in the error. Set it to `true`
+to use physical values, including binary storage as bytes even if legacy
+metadata describes it as text. Leave it unset for compatibility with existing
+readers. The option is available on `ParquetReadLimits` for managed reads and
+on `ParquetScanOptions` for SQL. A stream SQL scan option takes precedence
+when both options specify a policy.
+
+Stream SQL queries can project flat columns and nested leaves used in supported
+select expressions, predicates, and ordering. Host-granted file queries can project
+columns in the supported single-source pruning query forms. Collection transforms of the form
+`list_transform(items, lambda item: struct_extract(item, 'field'))` can read the
+selected list element field without reading its siblings. Whole collections
+retain their full shape, and ambiguous expressions use the full layout.
+
 ## Metadata trust and limits
 
 Pruning assumes that usable statistics and filters correctly describe their

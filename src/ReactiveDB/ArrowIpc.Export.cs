@@ -87,7 +87,7 @@ public static partial class ArrowIpc
             var field = fields[index] with { DictionaryId = null };
             if (field.Nested is { } nested)
             {
-                field = field with { Nested = new(nested.Kind, nested.Size, PlainExportFields(nested.Children)) { KeysSorted = nested.KeysSorted } };
+                field = field with { Nested = new(nested.Kind, nested.Size, PlainExportFields(nested.Children)) { KeysSorted = nested.KeysSorted, UnionTypeIds = nested.UnionTypeIds } };
             }
 
             result[index] = field;
@@ -118,6 +118,7 @@ public static partial class ArrowIpc
     {
         { Nested: { Kind: RunEndType } runs } => ExportType(runs.Children[RunValueColumn]),
         { Nested.Kind: MapType } => typeof(KeyValuePair<object, object?>[]),
+        { Nested.Kind: UnionType } => typeof(ArrowUnionValue),
         { Nested.Kind: StructType } => typeof(Dictionary<string, object?>),
         { Nested: not null } => typeof(object[]),
         { IsNullType: true } => typeof(DBNull),

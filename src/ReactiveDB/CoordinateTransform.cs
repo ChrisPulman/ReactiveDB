@@ -5,7 +5,7 @@
 namespace ReactiveDB;
 
 /// <summary>Transforms finite coordinate pairs with explicitly selected axis order.</summary>
-internal static class CoordinateTransform
+internal static partial class CoordinateTransform
 {
     /// <summary>Geographic EPSG code.</summary>
     private const int Geographic = 4326;
@@ -22,7 +22,7 @@ internal static class CoordinateTransform
     /// <summary>Degrees in a half turn.</summary>
     private const double HalfTurn = 180;
 
-    /// <summary>Transforms EPSG 4326 degrees or EPSG 3857 metres without clamping.</summary>
+    /// <summary>Transforms supported WGS 84 coordinates without clamping.</summary>
     /// <param name="first">First ordinate.</param>
     /// <param name="second">Second ordinate.</param>
     /// <param name="source">Source EPSG code.</param>
@@ -41,6 +41,21 @@ internal static class CoordinateTransform
         }
 
         var (east, north) = sourceNorthFirst ? (second, first) : (first, second);
+        var pair = UsesExtendedProjection(source) || UsesExtendedProjection(target)
+            ? TransformWgs84(east, north, source, target)
+            : TransformLegacy(east, north, source, target);
+        return targetNorthFirst ? (pair.North, pair.East) : pair;
+    }
+
+    /// <summary>Applies the original geographic and Web Mercator conversion.</summary>
+    /// <param name="east">Easting or longitude.</param>
+    /// <param name="north">Northing or latitude.</param>
+    /// <param name="source">Source EPSG identifier.</param>
+    /// <param name="target">Target EPSG identifier.</param>
+    /// <returns>Converted easting and northing.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Converted latitude is outside the domain.</exception>
+    private static (double East, double North) TransformLegacy(double east, double north, int source, int target)
+    {
         ValidateDomain(east, north, source);
 
         if (source != target)
@@ -56,12 +71,12 @@ internal static class CoordinateTransform
                 north = Math.Atan(Math.Sinh(north / Radius)) * HalfTurn / Math.PI;
                 if (Math.Abs(north) >= Pole)
                 {
-                    throw new ArgumentOutOfRangeException(nameof(second), "Northing cannot be represented as a latitude strictly between the poles.");
+                    throw new ArgumentOutOfRangeException(nameof(north), "Northing cannot be represented as a latitude strictly between the poles.");
                 }
             }
         }
 
-        return targetNorthFirst ? (north, east) : (east, north);
+        return (east, north);
     }
 
     /// <summary>Validates the source coordinate domain.</summary>
@@ -89,9 +104,9 @@ internal static class CoordinateTransform
     /// <exception cref="ArgumentOutOfRangeException">The identifier is unsupported.</exception>
     private static void ValidateCode(int code)
     {
-        if (code is not (Geographic or Mercator))
+        if (!IsSupported(code))
         {
-            throw new ArgumentOutOfRangeException(nameof(code), "Only EPSG 4326 and 3857 are supported.");
+            throw new ArgumentOutOfRangeException(nameof(code), $"Unsupported coordinate reference system EPSG:{code}.");
         }
     }
 }

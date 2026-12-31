@@ -220,7 +220,7 @@ public static partial class Parquet
     /// <param name="options">Page codec, checksum and dictionary choices.</param>
     /// <param name="bounds">Maximum buffered rows per group and size bounds.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
-    /// <param name="encryption">Optional encryption credentials.</param>
+    /// <param name="settings">Optional encryption credentials, data page version and codec level.</param>
     /// <returns>Written row count.</returns>
     private static async ValueTask<long> WritePlannedAsync(
         IAsyncEnumerable<IReadOnlyDictionary<string, object?>> rows,
@@ -229,7 +229,7 @@ public static partial class Parquet
         (ParquetCompression Compression, bool Checksums, bool Dictionary, List<byte[]>? Metadata, int BloomBytes) options,
         (int Rows, ParquetWriteLimits Limits) bounds,
         CancellationToken cancellationToken,
-        ParquetEncryptionWriteOptions? encryption = null)
+        (ParquetEncryptionWriteOptions? Encryption, int Version, int? Level) settings = default)
     {
         var leaves = new List<WriteLeaf>();
         var nodes = new WriteNode[fields.Length];
@@ -240,9 +240,9 @@ public static partial class Parquet
         }
 
         WriteSchemaLimits(nodes, leaves);
-        using var compressor = options.Compression == ParquetCompression.Zstandard ? new ParquetZstandard.Encoder() : null;
-        using var crypto = encryption is null ? null : new WriteEncryption(encryption, leaves);
-        var writer = new WriteOutput(nodes, [.. leaves], destination, options, (compressor, crypto), bounds, cancellationToken);
+        using var compressor = options.Compression == ParquetCompression.Zstandard ? new ParquetZstandard.Encoder(settings.Level) : null;
+        using var crypto = settings.Encryption is null ? null : new WriteEncryption(settings.Encryption, leaves);
+        var writer = new WriteOutput(nodes, [.. leaves], destination, options, (compressor, crypto), (bounds.Rows, bounds.Limits, settings.Version, settings.Level), cancellationToken);
         return await writer.Run(rows).ConfigureAwait(false);
     }
 
@@ -352,13 +352,13 @@ public static partial class Parquet
     /// <param name="runtime">Optional compressor and encryption state.</param>
     /// <param name="bounds">Maximum buffered rows per group and size bounds.</param>
     /// <param name="cancellationToken">Cancellation signal.</param>
-    private sealed class WriteOutput(
+    private sealed partial class WriteOutput(
         WriteNode[] nodes,
         WriteLeaf[] leaves,
         Stream destination,
         (ParquetCompression Compression, bool Checksums, bool Dictionary, List<byte[]>? Metadata, int BloomBytes) options,
         (ParquetZstandard.Encoder? Compressor, WriteEncryption? Crypto) runtime,
-        (int Rows, ParquetWriteLimits Limits) bounds,
+        (int Rows, ParquetWriteLimits Limits, int Version, int? Level) bounds,
         CancellationToken cancellationToken)
     {
         /// <summary>Accumulated row group metadata.</summary>
@@ -442,9 +442,9 @@ public static partial class Parquet
         private byte[] Compress(byte[] body) => options.Compression switch
         {
             ParquetCompression.Zstandard => runtime.Compressor!.Compress(body),
-            ParquetCompression.Brotli => ParquetBrotli.Compress(body),
+            ParquetCompression.Brotli => ParquetBrotli.Compress(body, bounds.Level),
             ParquetCompression.Lz4Raw => ParquetLz4.Compress(body),
-            ParquetCompression.Gzip => ParquetGzip.Compress(body),
+            ParquetCompression.Gzip => ParquetGzip.Compress(body, bounds.Level),
             ParquetCompression.Snappy => ParquetSnappyEncoder.Compress(body),
             _ => body,
         };
@@ -546,16 +546,24 @@ public static partial class Parquet
             var page = default(WritePage);
             for (var ordinal = 0; page.End < leaf.Definitions.Count; ordinal++)
             {
-                page = WriteNextPage(leaf, page, dictionary is not null, limits);
-                var body = WriteBody(leaf, page, dictionary, limits.Page);
-                var compressed = Compress(body);
+                page = WriteNextPage(leaf, page, dictionary is not null, limits, bounds.Version == WriteValue2);
+                var body = WriteBody(leaf, page, dictionary, limits.Page, bounds.Version == WriteValue2);
+                var levels = bounds.Version == WriteValue2 ? WriteVersion2Body(leaf, page, body) : default;
+                if (bounds.Version == WriteValue2)
+                {
+                    body = levels.Body;
+                }
+
+                var compressed = bounds.Version == WriteValue2 ? CompressVersion2(body, levels.Repetition + levels.Definition) : Compress(body);
                 if (compressed.Length > limits.Page)
                 {
-                    throw WritePageTooLarge(leaf, compressed.Length, limits.Page);
+                    throw WritePageTooLarge(leaf, compressed.Length, limits.Page, bounds.Version == WriteValue2);
                 }
 
                 var encoded = Protect(compressed, ParquetModule.DataPage, column, ordinal);
-                var header = DataPageHeader(body.Length, encoded, page.End - page.Entry, dictionary is not null, (column, ordinal));
+                var header = bounds.Version == WriteValue2
+                    ? DataPageHeaderVersion2(body.Length, encoded, page.End - page.Entry, dictionary is not null, levels, (column, ordinal))
+                    : DataPageHeader(body.Length, encoded, page.End - page.Entry, dictionary is not null, (column, ordinal));
                 size = (size.Stored + header.Length + encoded.Length, size.Raw + header.Length + body.Length);
                 if (size.Stored > limits.Chunk)
                 {

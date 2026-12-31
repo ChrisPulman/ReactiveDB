@@ -186,24 +186,26 @@ public static partial class Parquet
     /// <param name="limits">Optional decode limits.</param>
     /// <param name="token">Read cancellation.</param>
     /// <param name="encryption">Optional host-provided encryption credentials.</param>
+    /// <param name="rawFutureLogical">Optional scan policy for future logical types.</param>
     /// <returns>Prepared metadata and row plan.</returns>
     private static async ValueTask<PreparedRead> PrepareReadAsync(
         Stream source,
         ParquetReadLimits? limits,
         CancellationToken token,
-        ParquetEncryptionReadOptions? encryption = null)
+        ParquetEncryptionReadOptions? encryption = null,
+        bool? rawFutureLogical = null)
     {
         token.ThrowIfCancellationRequested();
         var budget = new ParquetReadBudget(limits);
         budget.CheckFile(source.Length);
         var footer = await ReadFooterAsync(source, token, encryption).ConfigureAwait(false);
-        return new(footer, ReadRowPlan(footer.Metadata, token), budget);
+        return new(footer, ReadRowPlan(footer.Metadata, rawFutureLogical ?? limits?.ReadUnknownLogicalTypesAsPhysical, token), budget);
     }
 
     /// <summary>Enumerates validated row groups in file order.</summary>
     /// <param name="source">The readable, seekable stream, which remains open.</param>
     /// <param name="cancellationToken">The token used to cancel reading and enumeration.</param>
-    /// <param name="exclude">Optional conservative group exclusion predicate.</param>
+    /// <param name="scan">Optional scan pruning, virtual column name and flat projection.</param>
     /// <param name="projection">Optional nested field projection.</param>
     /// <param name="prepared">Optional scan prepared by SQL binding.</param>
     /// <param name="identifiers">Optional identifier projection aliases.</param>
@@ -213,7 +215,7 @@ public static partial class Parquet
     private static async IAsyncEnumerable<IReadOnlyDictionary<string, object?>> ReadRowsAsync(
         Stream source,
         [EnumeratorCancellation] CancellationToken cancellationToken,
-        Func<Dictionary<int, object>, ValueTask<bool>>? exclude = null,
+        (Func<Dictionary<int, object>, ValueTask<bool>>? Exclude, string? FileRowNumber, int[]? FlatColumns) scan = default,
         NestedProjection? projection = null,
         PreparedRead? prepared = null,
         Dictionary<string, int>? identifiers = null,
@@ -223,6 +225,7 @@ public static partial class Parquet
         var budget = context.Budget;
         var (metadata, footerStart) = context.Footer;
         var (schema, schemaRows, plan) = context.Layout;
+        var (exclude, fileRowNumber, sqlColumns) = scan;
         await AuthenticateReadModulesAsync(source, metadata, footerStart, cancellationToken).ConfigureAwait(false);
 
         (projection, var flatProjection, var bindings) = PrepareIdentifierProjection(context, identifiers, projection, cancellationToken);
@@ -234,6 +237,7 @@ public static partial class Parquet
             var group = ReadStruct(groupValue);
             var (rows, chunks) = ReadGroupDimensions(group, plan, schema.Count - 1);
 
+            var firstRow = total;
             total = checked(total + rows);
             if (exclude is not null && await exclude(group).ConfigureAwait(false))
             {
@@ -241,29 +245,76 @@ public static partial class Parquet
             }
 
             budget.ConsumeRows(rows);
-            if (plan is not null && projection is not { Leaves.Count: 0 })
+            if (ReadNestedRows(plan, projection))
             {
+                var rowNumber = firstRow;
                 foreach (var nestedRow in await ReadNestedGroupAsync(source, schema, schemaRows, plan, chunks, (rows, footerStart, projection, budget), cancellationToken).ConfigureAwait(false))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    yield return ProjectIdentifierRow(nestedRow, bindings, cancellationToken);
+                    var projected = ProjectIdentifierRow(nestedRow, bindings, cancellationToken);
+                    yield return AddNestedFileRowNumber(projected, fileRowNumber, rowNumber);
+                    rowNumber++;
                 }
 
                 continue;
             }
 
-            var (names, columns) = await ReadFlatColumnsAsync(source, schema, chunks, rows, (footerStart, budget), flatProjection, cancellationToken).ConfigureAwait(false);
+            var (names, columns) = await ReadFlatColumnsAsync(source, schema, chunks, rows, (footerStart, budget), flatProjection ?? sqlColumns, cancellationToken).ConfigureAwait(false);
             (names, columns) = BindFlatColumns(names, columns, bindings);
-            for (var row = 0; row < rows; row++)
+            foreach (var row in ReadFlatGroupRows(group, (names, columns), (firstRow, rows, fileRowNumber), cancellationToken))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                yield return ReadRow(names, columns, row);
+                yield return row;
             }
         }
 
         if (total != ReadNumber(metadata, ReadValue3))
         {
             throw new FormatException("File row count mismatch.");
+        }
+    }
+
+    /// <summary>Checks whether the scan needs to assemble nested values.</summary>
+    /// <param name="plan">Physical layout.</param>
+    /// <param name="projection">Selected leaves, when restricted.</param>
+    /// <returns>Whether any nested leaves require decoding.</returns>
+    private static bool ReadNestedRows([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] ParquetNestedPlan? plan, NestedProjection? projection) =>
+        plan is not null && projection is not { Leaves.Count: 0 };
+
+    /// <summary>Appends an optional virtual column to a nested row.</summary>
+    /// <param name="row">Decoded row.</param>
+    /// <param name="name">Virtual column name.</param>
+    /// <param name="position">Physical position in the file.</param>
+    /// <returns>The output row.</returns>
+    private static IReadOnlyDictionary<string, object?> AddNestedFileRowNumber(IReadOnlyDictionary<string, object?> row, string? name, long position) =>
+        name is null ? row : new Dictionary<string, object?>(row, StringComparer.Ordinal) { [name] = position };
+
+    /// <summary>Emits retained rows at their original positions in a flat row group.</summary>
+    /// <param name="group">Row group metadata and optional page pruning result.</param>
+    /// <param name="decoded">Names and decoded columns.</param>
+    /// <param name="range">File position, group length and optional virtual column name.</param>
+    /// <param name="token">Read cancellation.</param>
+    /// <returns>The retained rows in file order.</returns>
+    private static IEnumerable<IReadOnlyDictionary<string, object?>> ReadFlatGroupRows(
+        Dictionary<int, object> group,
+        (string[] Names, object?[][] Columns) decoded,
+        (long First, long Count, string? NumberName) range,
+        CancellationToken token)
+    {
+        for (var index = 0; index < range.Count; index++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (PageExcluded(group, index))
+            {
+                continue;
+            }
+
+            var row = ReadRow(decoded.Names, decoded.Columns, index);
+            if (range.NumberName is { } numberName)
+            {
+                row.Add(numberName, range.First + index);
+            }
+
+            yield return row;
         }
     }
 
@@ -335,10 +386,14 @@ public static partial class Parquet
 
     /// <summary>Plans flat or nested rows from bounded schema metadata.</summary>
     /// <param name="metadata">File metadata.</param>
+    /// <param name="rawFutureLogical">Optional future logical type policy.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Physical elements, schema rows and optional nested plan.</returns>
     /// <exception cref="FormatException">Schema dimensions are invalid.</exception>
-    private static (List<object> Schema, List<ParquetSchemaRow> Rows, ParquetNestedPlan? Plan) ReadRowPlan(Dictionary<int, object> metadata, CancellationToken cancellationToken)
+    private static (List<object> Schema, List<ParquetSchemaRow> Rows, ParquetNestedPlan? Plan) ReadRowPlan(
+        Dictionary<int, object> metadata,
+        bool? rawFutureLogical,
+        CancellationToken cancellationToken)
     {
         var schema = ReadList(metadata, ReadValue2);
         if (schema.Count is < ReadValue2 or > ReadMaximumSchemaElements)
@@ -346,6 +401,23 @@ public static partial class Parquet
             throw new FormatException("Invalid schema dimensions.");
         }
 
+        var flat = IsFlatReadSchema(schema);
+        var schemaRows = new List<ParquetSchemaRow>();
+        if (!flat || rawFutureLogical.HasValue)
+        {
+            _ = CountFileMetadataLeaves(metadata);
+            var schemaIndex = 0;
+            ReadSchemaRows(schema, ref schemaIndex, [], schemaRows, rawFutureLogical, cancellationToken);
+        }
+
+        return (schema, schemaRows, flat ? null : ParquetNestedPlan.Create(schemaRows, cancellationToken));
+    }
+
+    /// <summary>Determines whether each field directly represents one physical value per row.</summary>
+    /// <param name="schema">Physical schema elements in preorder.</param>
+    /// <returns>Whether the schema has only scalar fields.</returns>
+    private static bool IsFlatReadSchema(List<object> schema)
+    {
         var flat = ReadNumber(ReadStruct(schema[0]), ReadValue5) == schema.Count - 1;
         for (var index = 1; index < schema.Count && flat; index++)
         {
@@ -360,17 +432,7 @@ public static partial class Parquet
             flat = repetition != ReadValue2;
         }
 
-        var schemaRows = new List<ParquetSchemaRow>();
-        ParquetNestedPlan? plan = null;
-        if (!flat)
-        {
-            _ = CountFileMetadataLeaves(metadata);
-            var schemaIndex = 0;
-            ReadSchemaRows(schema, ref schemaIndex, [], schemaRows, cancellationToken);
-            plan = ParquetNestedPlan.Create(schemaRows, cancellationToken);
-        }
-
-        return (schema, schemaRows, plan);
+        return flat;
     }
 
     /// <summary>Loads and assembles a nested row group.</summary>
@@ -571,8 +633,17 @@ public static partial class Parquet
 
         budget.ConsumeValues(rows);
         var data = new byte[(int)size];
-        source.Position = start;
-        await source.ReadExactlyAsync(data, cancellationToken).ConfigureAwait(false);
+        var skipped = chunk.GetValueOrDefault(PageSelectionKey) as List<ParquetPageSkip>;
+        var readOffset = 0;
+        foreach (var page in skipped ?? [])
+        {
+            source.Position = start + readOffset;
+            await source.ReadExactlyAsync(data.AsMemory(readOffset, page.Offset - readOffset), cancellationToken).ConfigureAwait(false);
+            readOffset = page.Offset + page.Length;
+        }
+
+        source.Position = start + readOffset;
+        await source.ReadExactlyAsync(data.AsMemory(readOffset), cancellationToken).ConfigureAwait(false);
         var type = ReadPhysicalType(physical);
 
         var width = field.ContainsKey(ReadValue2) ? checked((int)ReadNumber(field, ReadValue2)) : 0;
@@ -582,7 +653,7 @@ public static partial class Parquet
             width,
             repetition == 1,
             checked((int)ReadNumber(detail, ReadValue4)),
-            ((int)rows, budget, CreateEncryptedPageReader(chunk)),
+            ((int)rows, budget, CreateEncryptedPageReader(chunk), skipped),
             cancellationToken);
         ReadUuidOrConvert(field, physical, width, values);
         return (name, values);

@@ -38,6 +38,21 @@ public sealed class CsvOptions
     /// <exception cref="ArgumentNullException">The marker is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">A syntax character is invalid.</exception>
     public CsvOptions(char delimiter, char quote, string nullString, char escape)
+        : this(delimiter, quote, nullString, escape, false, "\n")
+    {
+    }
+
+    /// <summary>Initializes a new instance of the <see cref="CsvOptions"/> class with output quoting and record termination.</summary>
+    /// <param name="delimiter">Field separator.</param>
+    /// <param name="quote">Quoting character.</param>
+    /// <param name="nullString">Unquoted null spelling.</param>
+    /// <param name="escape">Quoted-field escape.</param>
+    /// <param name="forceQuote">Whether all non-null values are quoted.</param>
+    /// <param name="newLine">LF, CR or CRLF record terminator.</param>
+    /// <exception cref="ArgumentException">A marker or record terminator is invalid.</exception>
+    /// <exception cref="ArgumentNullException">A marker or record terminator is null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A syntax character is invalid.</exception>
+    public CsvOptions(char delimiter, char quote, string nullString, char escape, bool forceQuote, string newLine)
     {
         ArgumentNullException.ThrowIfNull(nullString);
         if ((char.IsControl(delimiter) && delimiter != '\t') || char.IsSurrogate(delimiter))
@@ -60,6 +75,14 @@ public sealed class CsvOptions
             throw new ArgumentException("A null marker cannot contain CSV syntax characters.", nameof(nullString));
         }
 
+        ArgumentNullException.ThrowIfNull(newLine);
+        if (newLine is not ("\n" or "\r" or "\r\n"))
+        {
+            throw new ArgumentException("A record terminator must be LF, CR or CRLF.", nameof(newLine));
+        }
+
+        ForceQuote = forceQuote;
+        NewLine = newLine;
         NullString = nullString;
         Delimiter = delimiter;
         Quote = quote;
@@ -68,6 +91,12 @@ public sealed class CsvOptions
 
     /// <summary>Gets the standard comma and double quote dialect.</summary>
     public static CsvOptions Default { get; } = new(',', '"');
+
+    /// <summary>Gets whether every non-null output field is quoted.</summary>
+    public bool ForceQuote { get; }
+
+    /// <summary>Gets the output record terminator.</summary>
+    public string NewLine { get; }
 
     /// <summary>Gets the unquoted text representing null.</summary>
     public string NullString { get; }
@@ -84,15 +113,23 @@ public sealed class CsvOptions
     /// <summary>Gets the character that starts a comment outside quoted fields, or null when comments are data.</summary>
     internal char? Comment { get; private init; }
 
+    /// <summary>Gets the host maximum decoded characters in a record.</summary>
+    internal int MaxRecordCharacters { get; init; } = int.MaxValue;
+
+    /// <summary>Gets whether quoted null spellings also represent null.</summary>
+    internal bool AllowQuotedNulls { get; init; }
+
     /// <summary>Validates SQL syntax using the same dialect rules as the managed API.</summary>
     /// <param name="delimiter">Field separator.</param>
     /// <param name="quote">Quoting character.</param>
     /// <param name="nullString">Unquoted null marker.</param>
     /// <param name="escape">Escape inside quoted fields.</param>
     /// <param name="comment">Optional character that starts a comment.</param>
+    /// <param name="allowQuotedNulls">Whether quoted null spellings represent null.</param>
+    /// <param name="maxRecordCharacters">Maximum decoded record size.</param>
     /// <returns>Validated SQL options.</returns>
     /// <exception cref="FormatException">Conflicting dialect options.</exception>
-    internal static CsvOptions FromSql(char delimiter, char quote, string nullString, char escape, char? comment = null)
+    internal static CsvOptions FromSql(char delimiter, char quote, string nullString, char escape, char? comment = null, bool allowQuotedNulls = false, int maxRecordCharacters = int.MaxValue)
     {
         if (comment is { } mark && (Invalid(mark, delimiter) || mark == quote || mark == escape || nullString.Contains(mark)))
         {
@@ -101,7 +138,7 @@ public sealed class CsvOptions
 
         try
         {
-            return new(delimiter, quote, nullString, escape) { Comment = comment };
+            return new(delimiter, quote, nullString, escape) { Comment = comment, AllowQuotedNulls = allowQuotedNulls, MaxRecordCharacters = maxRecordCharacters };
         }
         catch (ArgumentException error)
         {

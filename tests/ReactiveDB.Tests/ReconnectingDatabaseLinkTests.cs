@@ -266,6 +266,37 @@ public sealed class ReconnectingDatabaseLinkTests
         await Assert.That(failures.Count).IsEqualTo(0);
     }
 
+    /// <summary>Checks that a peer which accepts the connection but never answers does not stop the reconnection.</summary>
+    /// <returns>Verification completion.</returns>
+    [Test]
+    public async Task RepeatsAttemptWithSilentPeer()
+    {
+        const int limitMilliseconds = 200;
+        using var deadline = Deadline();
+        await using var silent = new ControlledLinkStream();
+        await using var stream = new ControlledLinkStream();
+        var client = await stream.OpenAsync(deadline.Token);
+        var attempts = 0;
+        CancellationToken accepted = default;
+        await using var link = new ReconnectingDatabaseLink(
+            async token =>
+            {
+                accepted = token;
+                attempts++;
+                return attempts == 1 ? await DatabaseLinkClient.OpenReactiveAsync(silent, token) : client;
+            },
+            TimeSpan.FromMilliseconds(limitMilliseconds));
+        var command = link.ExecuteAsync("read", deadline.Token);
+        var request = await DatabaseLinkWire.ReadAsync(stream.PeerInput, true, deadline.Token);
+
+        // The limit ends with the attempt, so it does not reach the connection.
+        await Task.Delay(limitMilliseconds + limitMilliseconds, deadline.Token);
+        await Assert.That(accepted.IsCancellationRequested).IsFalse();
+        await DatabaseLinkWire.WriteAsync(stream.PeerOutput, DatabaseLinkKind.Result, request.Id, 0, "ok"u8.ToArray(), deadline.Token);
+        await Assert.That((await command).Length).IsEqualTo("ok".Length);
+        await Assert.That(attempts).IsEqualTo(ExpectedConnectionAttempts);
+    }
+
     /// <summary>Checks that calls on a connection which was closed underneath them end as a lost connection.</summary>
     /// <returns>Verification completion.</returns>
     [Test]

@@ -45,8 +45,9 @@ internal static class ParquetGzip
 
     /// <summary>Compresses one page into a gzip member.</summary>
     /// <param name="data">Page bytes.</param>
+    /// <param name="level">Optional codec level.</param>
     /// <returns>Gzip data.</returns>
-    internal static byte[] Compress(byte[] data)
+    internal static byte[] Compress(byte[] data, int? level = null)
     {
         ArgumentNullException.ThrowIfNull(data);
         if (data.Length == 0)
@@ -55,7 +56,9 @@ internal static class ParquetGzip
         }
 
         using var output = new MemoryStream();
-        using (var gzip = new GZipStream(output, CompressionLevel.Optimal, true))
+        using (var gzip = level is { } selected
+            ? new GZipStream(output, new ZLibCompressionOptions { CompressionLevel = selected }, true)
+            : new GZipStream(output, CompressionLevel.Optimal, true))
         {
             gzip.Write(data);
         }

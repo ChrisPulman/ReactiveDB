@@ -14,10 +14,10 @@ internal static class FunctionReader
     /// <summary>Category of listed functions without a better one.</summary>
     private const string Others = "Other functions";
 
-    /// <summary>Query for ReactiveDB.</summary>
+    /// <summary>Query for ReactiveDB. Functions of loaded extensions serve the application and are not proposed.</summary>
     private const string Native = """
         SELECT function_name, function_type, return_type, parameters, parameter_types, varargs, macro_definition
-        FROM reactivedb_functions() ORDER BY function_name, function_oid
+        FROM reactivedb_functions() WHERE internal OR function_type IN ('macro', 'table_macro') ORDER BY function_name, function_oid
         """;
 
     /// <summary>Query for PostgreSQL. Functions of the server's own machinery cannot be called.</summary>

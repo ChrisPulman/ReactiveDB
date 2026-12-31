@@ -20,6 +20,7 @@ internal static partial class SqlTransferFiles
     /// <param name="options">Transfer settings.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <param name="move">Optional publication rename implementation.</param>
+    /// <param name="returned">Receives published file paths and their row counts, if requested.</param>
     /// <returns>Rows exported.</returns>
     internal static async ValueTask<long> WriteDirectoryAsync(
         SqlResult source,
@@ -27,7 +28,8 @@ internal static partial class SqlTransferFiles
         string path,
         SqlTransferOptions options,
         CancellationToken token,
-        Action<string, string, CancellationToken>? move = null)
+        Action<string, string, CancellationToken>? move = null,
+        List<(string Path, long Count)>? returned = null)
     {
         var destination = files.ResolveLocal(Path.TrimEndingDirectorySeparator(path));
         var exists = ValidateDirectory(destination, options);
@@ -43,9 +45,15 @@ internal static partial class SqlTransferFiles
         Exception? failure = null;
         try
         {
+            List<(string Path, long Count)>? stagedFiles = returned is null ? null : [];
             var count = options.PartitionBy.Length == 0
                 ? await WriteAsync(source, Path.Combine(staging, name), options, token).ConfigureAwait(false)
-                : await WriteGroupsAsync(source, staging, name, options, token).ConfigureAwait(false);
+                : await WriteGroupsAsync(source, staging, name, options, stagedFiles, token).ConfigureAwait(false);
+            if (options.PartitionBy.Length == 0)
+            {
+                stagedFiles?.Add((name, count));
+            }
+
             var target = exists && options.Append ? Path.Combine(destination, $"batch-{batch}") : destination;
             _ = files.ResolveLocal(target);
             var replace = exists && options.Overwrite;
@@ -55,6 +63,7 @@ internal static partial class SqlTransferFiles
             }
 
             PublishDirectory(staging, target, replace, token, move);
+            AddReturnedFiles(stagedFiles, target, returned);
             return count;
         }
         catch (Exception error)
@@ -105,6 +114,23 @@ internal static partial class SqlTransferFiles
         }
 
         Directory.Delete(backup, true);
+    }
+
+    /// <summary>Maps staged names to published paths after successful publication.</summary>
+    /// <param name="staged">Staging-relative file names and counts.</param>
+    /// <param name="target">Published directory.</param>
+    /// <param name="returned">Destination for file results.</param>
+    private static void AddReturnedFiles(List<(string Path, long Count)>? staged, string target, List<(string Path, long Count)>? returned)
+    {
+        if (staged is null || returned is null)
+        {
+            return;
+        }
+
+        foreach (var (relative, rows) in staged)
+        {
+            returned.Add((Path.Combine(target, relative), rows));
+        }
     }
 
     /// <summary>Checks the destination before reading data.</summary>
@@ -172,10 +198,11 @@ internal static partial class SqlTransferFiles
     /// <param name="staging">Private staging directory.</param>
     /// <param name="name">Data file name.</param>
     /// <param name="options">Transfer settings.</param>
+    /// <param name="returned">Receives staging-relative file names and counts when requested.</param>
     /// <param name="token">Statement cancellation.</param>
     /// <returns>Total rows written.</returns>
     /// <exception cref="FormatException">The requested projection is invalid.</exception>
-    private static async ValueTask<long> WriteGroupsAsync(SqlResult source, string staging, string name, SqlTransferOptions options, CancellationToken token)
+    private static async ValueTask<long> WriteGroupsAsync(SqlResult source, string staging, string name, SqlTransferOptions options, List<(string Path, long Count)>? returned, CancellationToken token)
     {
         var keys = Array.ConvertAll(options.PartitionBy, key =>
             Array.Find(source.Names, column => column.Equals(key, StringComparison.OrdinalIgnoreCase))
@@ -226,7 +253,9 @@ internal static partial class SqlTransferFiles
             token.ThrowIfCancellationRequested();
             _ = Directory.CreateDirectory(directory);
             var partition = new SqlResult(columns, rows.ToAsyncEnumerable(), origin);
-            _ = await WriteAsync(partition, Path.Combine(directory, name), options, token).ConfigureAwait(false);
+            var path = Path.Combine(directory, name);
+            var written = await WriteAsync(partition, path, options, token).ConfigureAwait(false);
+            returned?.Add((Path.GetRelativePath(staging, path), written));
         }
 
         return count;

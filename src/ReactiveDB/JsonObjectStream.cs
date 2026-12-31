@@ -12,7 +12,8 @@ namespace ReactiveDB;
 /// <summary>Bounds each streamed JSON value independently of the input length.</summary>
 /// <param name="limit">Maximum buffered bytes.</param>
 /// <param name="newlineDelimited">Whether lines frame records.</param>
-internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
+/// <param name="maximumDepth">Parser nesting bound, including raw values.</param>
+internal sealed class JsonObjectStream(int limit, bool newlineDelimited, int maximumDepth = 64)
 {
     /// <summary>Bounded input read buffer size.</summary>
     private const int BufferSize = 4096;
@@ -34,6 +35,12 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
 
     /// <summary>Buffered value bytes.</summary>
     private readonly List<byte> _bytes = [];
+
+    /// <summary>One-based logical record.</summary>
+    private long _record = 1;
+
+    /// <summary>One-based physical line.</summary>
+    private long _line = 1;
 
     /// <summary>Position of the current byte in the input.</summary>
     private long _position;
@@ -59,6 +66,12 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
     /// <summary>Whether the next string byte is escaped.</summary>
     private bool _escaped;
 
+    /// <summary>Gets the physical end line of the latest value.</summary>
+    internal long LastLine { get; private set; }
+
+    /// <summary>Gets or initializes a safe identity for COPY diagnostics.</summary>
+    internal string File { get; init; } = string.Empty;
+
     /// <summary>Reads values while preserving ownership of the stream.</summary>
     /// <param name="stream">Input stream.</param>
     /// <param name="cancellationToken">Cancellation.</param>
@@ -76,28 +89,40 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
             for (var index = start; index < count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var value = Accept(input[index]);
+                var value = ReadValue(input[index]);
                 _position++;
-                if (value is not null)
+                LastLine = _line;
+                if (input[index] == '\n')
                 {
-                    yield return value;
+                    _line++;
                 }
+
+                if (value is null)
+                {
+                    continue;
+                }
+
+                _record++;
+                yield return value;
             }
 
             start = 0;
             count = await stream.ReadAsync(input, cancellationToken).ConfigureAwait(false);
         }
 
-        FlushReturn();
-        var final = Parse();
+        var final = ReadValue(null);
         if (final is not null)
         {
+            LastLine = _line;
+            _record++;
             yield return final;
         }
 
         if (_framing is BeforeValue or AfterValue or AfterComma)
         {
-            throw new JsonException("Unterminated JSON array.");
+            var failure = new JsonException("Unterminated JSON array.");
+            Describe(failure);
+            throw failure;
         }
     }
 
@@ -173,6 +198,34 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
         Append((byte)'\r');
         _start = Math.Min(_start, _position - 1);
     }
+
+    /// <summary>Captures framing and decoding errors before the scanner advances.</summary>
+    /// <param name="value">Input byte or end of stream.</param>
+    /// <returns>A complete value when available.</returns>
+    private string? ReadValue(byte? value)
+    {
+        try
+        {
+            if (value.HasValue)
+            {
+                return Accept(value.Value);
+            }
+
+            FlushReturn();
+            return Parse();
+        }
+        catch (JsonException exception)
+        {
+            Describe(exception);
+            throw;
+        }
+    }
+
+    /// <summary>Records the scanner position without retaining the document.</summary>
+    /// <param name="exception">Original failure.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private void Describe(JsonException exception) =>
+        new FileDiagnostic("JSON_STRUCTURE", File, _record, _line, exception.Path ?? "$", _position).Attach(exception);
 
     /// <summary>Appends a byte within the record limit.</summary>
     /// <param name="value">Next byte.</param>
@@ -349,7 +402,7 @@ internal sealed class JsonObjectStream(int limit, bool newlineDelimited)
         }
 
         var value = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(_bytes);
-        JsonSurrogates.Validate(value, _start);
+        JsonSurrogates.Validate(value, _start, maximumDepth);
         var text = Decode(value);
         _bytes.Clear();
         if (_framing is BeforeValue or AfterComma)

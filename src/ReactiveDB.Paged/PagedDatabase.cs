@@ -245,7 +245,7 @@ public sealed class PagedDatabase : IAsyncDisposable
             path += DatabaseFile.FileExtension;
         }
 
-        return await OpenAsync(PagedFile.Open(Path.GetFullPath(path), columns), columns, cacheBytes, token, budget).ConfigureAwait(false);
+        return await OpenAsync(PagedFile.Open(Path.GetFullPath(path), columns, StorageBarrier.Platform), columns, cacheBytes, token, budget).ConfigureAwait(false);
     }
 
     /// <summary>Stages only whole pages beyond the visible generation, reusing any abandoned tail.</summary>

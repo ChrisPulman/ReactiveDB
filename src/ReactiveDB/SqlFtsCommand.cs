@@ -114,9 +114,9 @@ internal sealed record SqlFtsCommand(string Table, SqlFtsDefinition? Definition,
     {
         var lowerEnabled = !options.TryGetValue("lower", out var lower) || ReadBoolean(lower);
         var stripEnabled = !options.TryGetValue("strip_accents", out var strip) || ReadBoolean(strip);
-        var porter = options.TryGetValue("stemmer", out var stemmer) && ReadStemmer(stemmer);
+        var selected = options.TryGetValue("stemmer", out var stemmer) ? ReadStemmer(stemmer) : "none";
         var stopwords = options.TryGetValue(InlineWords, out var words) ? ReadStopwords(words) : null;
-        return new(key, fields.ToArray(), FullTextTokenizer.CurrentVersion, lowerEnabled, stripEnabled, porter, stopwords);
+        return new(key, fields.ToArray(), FullTextTokenizer.CurrentVersion, lowerEnabled, stripEnabled, selected == "porter", stopwords, selected is "swedish" or "norwegian" ? selected : null);
     }
 
     /// <summary>Reads one field or option argument.</summary>
@@ -195,12 +195,11 @@ internal sealed record SqlFtsCommand(string Table, SqlFtsDefinition? Definition,
 
     /// <summary>Reads a quoted stemmer selection.</summary>
     /// <param name="text">Quoted option value.</param>
-    /// <returns>Whether Porter stemming is enabled.</returns>
+    /// <returns>The canonical analyzer selection.</returns>
     /// <exception cref="FormatException">The selection or quoting is invalid.</exception>
-    private static bool ReadStemmer(string text) => ReadQuoted(text).ToLowerInvariant() switch
+    private static string ReadStemmer(string text) => ReadQuoted(text).ToLowerInvariant() switch
     {
-        "porter" => true,
-        "none" => false,
+        "porter" or "none" or "swedish" or "norwegian" => ReadQuoted(text).ToLowerInvariant(),
         _ => throw new FormatException("Invalid full-text stemmer option."),
     };
 

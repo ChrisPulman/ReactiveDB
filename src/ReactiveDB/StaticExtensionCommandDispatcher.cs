@@ -55,8 +55,14 @@ internal sealed class StaticExtensionCommandDispatcher<TContext, TService> : IAs
     internal ImmutableArray<ExtensionCatalogRow> CaptureCatalog(StaticExtensionLifecycle<StaticExtensionDescriptor<TContext, TService>, TService>.LifecycleSnapshot snapshot)
     {
         ArgumentNullException.ThrowIfNull(snapshot);
-        return _plan.CaptureCatalog(snapshot.Installed, snapshot.Loaded.Keys, ImmutableDictionary<string, ExtensionCatalogFailure>.Empty);
+        return _plan.CaptureCatalog(snapshot.Installed, snapshot.Loaded.Keys, snapshot.Failures);
     }
+
+    /// <summary>Finds a registered extension.</summary>
+    /// <param name="id">Stable identifier.</param>
+    /// <returns>Descriptor, or null when the build does not contain it.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    internal StaticExtensionDescriptor<TContext, TService>? Find(string id) => _plan.FirstOrDefault(entry => entry.Id == id);
 
     /// <summary>Captures an existing immutable lifecycle publication without allocation.</summary>
     /// <returns>One coherent service and installation snapshot.</returns>

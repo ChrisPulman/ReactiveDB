@@ -70,6 +70,14 @@ public static class FileQueryExtensions
     /// <param name="database">Source snapshot.</param>
     extension(DatabaseSnapshot database)
     {
+        /// <summary>Copies the session's retained file rejects in arrival order, with masked excerpts.</summary>
+        /// <returns>Independent positions for the records in reactivedb_rejects().</returns>
+        public IReadOnlyList<FileDiagnostic> GetFileDiagnostics()
+        {
+            ArgumentNullException.ThrowIfNull(database);
+            return database.Session.Rejects.Diagnostics();
+        }
+
         /// <summary>Queries local files with a captured catalog snapshot and default limits.</summary>
         /// <param name="sql">SQL containing a file reader or glob table function.</param>
         /// <param name="root">Existing trusted local directory granted by the application.</param>
@@ -136,6 +144,11 @@ public static class FileQueryExtensions
         ISqlRemoteFileAccess? remote,
         [EnumeratorCancellation] CancellationToken token)
     {
+        static SqlPartitionFilter? Filter(string function, SqlFileOptions settings, DatabaseSnapshot source, string query, string alias) =>
+            settings.HivePartitioning || function is "read_text" or "read_blob" || (settings.Filename is not null && function is not ("read_parquet" or "parquet_scan"))
+                ? SqlPartitionFilter.Create(source.BindNames(query), alias)
+                : null;
+
         token.ThrowIfCancellationRequested();
         var reserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var key in snapshot.Tables.Keys)
@@ -156,7 +169,7 @@ public static class FileQueryExtensions
             var predicate = calls.Count == 1 && call.Function is "read_parquet" or "parquet_scan"
                 ? SqlFilePredicate.Normalize(statement, name)
                 : string.Empty;
-            var partitions = call.Options.HivePartitioning ? SqlPartitionFilter.Create(snapshot.BindNames(statement), name) : null;
+            var partitions = Filter(call.Function, call.Options, snapshot, statement, name);
             var stored = call.Options.StoreRejects ? rejects ??= snapshot.Session.Rejects.BeginQuery() : null;
             var scan = new SqlFileScan(files, call.Function, call.Options, options, predicate, partitions, remote)
             {

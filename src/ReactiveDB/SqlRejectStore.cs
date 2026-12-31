@@ -20,7 +20,7 @@ internal sealed class SqlRejectStore(int maximumRejects, long maximumCharacters)
     private readonly Lock _gate = new();
 
     /// <summary>Stored rejects in arrival order.</summary>
-    private readonly Queue<(SqlRejectScan Scan, CsvReject Reject)> _rejects = new();
+    private readonly Queue<(SqlRejectScan Scan, CsvReject Reject, long? Line)> _rejects = new();
 
     /// <summary>Characters in the descriptions of files with stored rejects.</summary>
     private long _characters;
@@ -45,7 +45,8 @@ internal sealed class SqlRejectStore(int maximumRejects, long maximumCharacters)
     /// <param name="scan">Source of the record.</param>
     /// <param name="reject">Position and reason.</param>
     /// <param name="retain">Whether to store the reject.</param>
-    internal void Add(SqlRejectScan scan, CsvReject reject, bool retain)
+    /// <param name="line">Physical end line when known.</param>
+    internal void Add(SqlRejectScan scan, CsvReject reject, bool retain, long? line = null)
     {
         lock (_gate)
         {
@@ -64,7 +65,7 @@ internal sealed class SqlRejectStore(int maximumRejects, long maximumCharacters)
 
             _characters += scan.Stored == 0 ? scan.Characters : 0;
             scan.Stored++;
-            _rejects.Enqueue((scan, reject));
+            _rejects.Enqueue((scan, reject, line));
         }
     }
 
@@ -80,6 +81,24 @@ internal sealed class SqlRejectStore(int maximumRejects, long maximumCharacters)
         }
     }
 
+    /// <summary>Materializes masked diagnostic positions from the same bounded queue as the SQL tables.</summary>
+    /// <returns>Independent diagnostic snapshot.</returns>
+    internal FileDiagnostic[] Diagnostics()
+    {
+        lock (_gate)
+        {
+            var result = new FileDiagnostic[_rejects.Count];
+            var index = 0;
+            foreach (var (scan, reject, line) in _rejects)
+            {
+                result[index] = scan.Diagnostic(reject, line);
+                index++;
+            }
+
+            return result;
+        }
+    }
+
     /// <summary>Copies the stored rejects in arrival order.</summary>
     /// <param name="token">Query cancellation.</param>
     /// <returns>Independent rows.</returns>
@@ -89,7 +108,7 @@ internal sealed class SqlRejectStore(int maximumRejects, long maximumCharacters)
         {
             var rows = new object?[_rejects.Count][];
             var index = 0;
-            foreach (var (scan, reject) in _rejects)
+            foreach (var (scan, reject, _) in _rejects)
             {
                 token.ThrowIfCancellationRequested();
                 rows[index] = scan.Describe(reject);
@@ -108,7 +127,7 @@ internal sealed class SqlRejectStore(int maximumRejects, long maximumCharacters)
         lock (_gate)
         {
             var scans = new SortedDictionary<long, SqlRejectScan>();
-            foreach (var (scan, _) in _rejects)
+            foreach (var (scan, _, _) in _rejects)
             {
                 token.ThrowIfCancellationRequested();
                 scans[scan.ScanId] = scan;

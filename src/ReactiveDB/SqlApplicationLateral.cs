@@ -24,6 +24,11 @@ internal static class SqlApplicationLateral
             throw new FormatException("Application table expressions require a lateral scope and do not accept ordinality.");
         }
 
+        if (function.HasDynamicSchema)
+        {
+            throw new FormatException($"Application table {function.Name} determines its columns from its arguments, so it requires literal arguments.");
+        }
+
         var terms = SqlGrammar.Split(statement.Groups["args"].Value);
         if (terms.Length != function.ArgumentTypes.Count)
         {

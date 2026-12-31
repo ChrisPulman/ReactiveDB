@@ -45,14 +45,27 @@ internal static class SqlFtsStorage
     /// <summary>Number of properties in an analyzer definition.</summary>
     private const int AnalyzerPropertyCount = 8;
 
+    /// <summary>Language-aware storage format.</summary>
+    private const int LanguageFormatVersion = 3;
+
+    /// <summary>Language-aware property count.</summary>
+    private const int LanguagePropertyCount = 10;
+
+    /// <summary>Language identity property.</summary>
+    private const string StemmerProperty = "stemmer";
+
+    /// <summary>Language revision property.</summary>
+    private const string StemmerVersionProperty = "stemmerVersion";
+
     /// <summary>Writes a complete definition.</summary>
     /// <param name="writer">Destination index array.</param>
     /// <param name="definition">Definition to persist.</param>
     internal static void Write(Utf8JsonWriter writer, SqlFtsDefinition definition)
     {
-        var extended = definition.Porter || definition.Stopwords is { Length: > 0 };
+        var extended = definition.Language is not null || definition.Porter || definition.Stopwords is { Length: > 0 };
         writer.WriteStartObject();
-        writer.WriteNumber(Tag, extended ? AnalyzerFormatVersion : FormatVersion);
+        var format = extended ? AnalyzerFormatVersion : FormatVersion;
+        writer.WriteNumber(Tag, definition.Language is not null ? LanguageFormatVersion : format);
         writer.WriteString(KeyProperty, definition.Key);
         writer.WriteStartArray(FieldsProperty);
         foreach (var field in definition.Fields)
@@ -77,6 +90,12 @@ internal static class SqlFtsStorage
             }
 
             writer.WriteEndArray();
+        }
+
+        if (definition.Language is { } language)
+        {
+            writer.WriteString(StemmerProperty, language);
+            writer.WriteNumber(StemmerVersionProperty, FullTextScandinavian.CurrentVersion);
         }
 
         writer.WriteEndObject();
@@ -107,7 +126,8 @@ internal static class SqlFtsStorage
             item.GetProperty(LowerProperty).GetBoolean(),
             item.GetProperty(StripProperty).GetBoolean(),
             extended && item.GetProperty(PorterProperty).GetBoolean(),
-            extended ? ReadStopwords(item) : null);
+            extended ? ReadStopwords(item) : null,
+            ReadLanguage(item));
     }
 
     /// <summary>Checks the exact set of stored properties.</summary>
@@ -116,27 +136,20 @@ internal static class SqlFtsStorage
     /// <exception cref="InvalidDataException">Properties are missing, repeated or unknown.</exception>
     private static bool ValidateProperties(JsonElement item)
     {
-        if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty(Tag, out var tag))
-        {
-            throw Invalid();
-        }
-
-        var extended = NumberEquals(tag, AnalyzerFormatVersion);
-        if (!extended && !NumberEquals(tag, FormatVersion))
-        {
-            throw Invalid();
-        }
-
+        var format = ReadFormat(item);
+        var language = format == LanguageFormatVersion;
+        var extended = format >= AnalyzerFormatVersion;
         var properties = new HashSet<string>(StringComparer.Ordinal);
         foreach (var property in item.EnumerateObject())
         {
-            if (!IsStoredProperty(property.Name, extended) || !properties.Add(property.Name))
+            if (!IsStoredProperty(property.Name, extended, language) || !properties.Add(property.Name))
             {
                 throw Invalid();
             }
         }
 
-        if (properties.Count != (extended ? AnalyzerPropertyCount : PropertyCount))
+        var count = extended ? AnalyzerPropertyCount : PropertyCount;
+        if (properties.Count != (language ? LanguagePropertyCount : count))
         {
             throw Invalid();
         }
@@ -144,14 +157,33 @@ internal static class SqlFtsStorage
         return extended;
     }
 
+    /// <summary>Reads one of the recognized complete definition formats.</summary>
+    /// <param name="item">Stored definition.</param>
+    /// <returns>The format number.</returns>
+    /// <exception cref="InvalidDataException">The format is absent or unsupported.</exception>
+    private static int ReadFormat(JsonElement item)
+    {
+        if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty(Tag, out var tag)
+            || tag.ValueKind != JsonValueKind.Number || !tag.TryGetInt32(out var format)
+            || format is not (FormatVersion or AnalyzerFormatVersion or LanguageFormatVersion))
+        {
+            throw Invalid();
+        }
+
+        return format;
+    }
+
     /// <summary>Recognizes properties allowed by the selected storage format.</summary>
     /// <param name="name">Stored property name.</param>
     /// <param name="extended">Whether analyzer settings are present.</param>
+    /// <param name="language">Whether language settings are present.</param>
     /// <returns>Whether the property is allowed.</returns>
-    private static bool IsStoredProperty(string name, bool extended) =>
-        name is PorterProperty or StopwordsProperty
-            ? extended
-            : name is Tag or KeyProperty or FieldsProperty or VersionProperty or LowerProperty or StripProperty;
+    private static bool IsStoredProperty(string name, bool extended, bool language) => name switch
+    {
+        StemmerProperty or StemmerVersionProperty => language,
+        PorterProperty or StopwordsProperty => extended,
+        _ => name is Tag or KeyProperty or FieldsProperty or VersionProperty or LowerProperty or StripProperty,
+    };
 
     /// <summary>Checks stored versions and option kinds.</summary>
     /// <param name="item">Tagged definition.</param>
@@ -167,6 +199,33 @@ internal static class SqlFtsStorage
             throw Invalid();
         }
     }
+
+    /// <summary>Validates the pinned language identity and algorithm revision.</summary>
+    /// <param name="item">Stored definition.</param>
+    /// <returns>The selected language, or null for a legacy analyzer.</returns>
+    /// <exception cref="InvalidDataException">The language or revision is malformed.</exception>
+    private static string? ReadLanguage(JsonElement item)
+    {
+        if (!NumberEquals(item.GetProperty(Tag), LanguageFormatVersion))
+        {
+            return null;
+        }
+
+        var value = item.GetProperty(StemmerProperty);
+        var revision = item.GetProperty(StemmerVersionProperty);
+        if (value.ValueKind != JsonValueKind.String || value.GetString() is not ("swedish" or "norwegian")
+            || !PositiveRevision(revision) || item.GetProperty(PorterProperty).GetBoolean())
+        {
+            throw Invalid();
+        }
+
+        return value.GetString();
+    }
+
+    /// <summary>Accepts versioned definitions because recovery rebuilds all postings from base text.</summary>
+    /// <param name="revision">Persisted algorithm revision.</param>
+    /// <returns>Whether the revision is a positive integer.</returns>
+    private static bool PositiveRevision(JsonElement revision) => revision.ValueKind == JsonValueKind.Number && revision.TryGetInt32(out var value) && value > 0;
 
     /// <summary>Reads individually validated stopword tokens.</summary>
     /// <param name="item">Tagged analyzer definition.</param>
