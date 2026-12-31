@@ -3,6 +3,8 @@
 `ArrowNestedType.SparseUnion(fields)` and `ArrowNestedType.DenseUnion(fields)` accept an ordered dictionary of named child descriptors. They assign type codes from zero in enumeration order and support one through 128 alternatives. Each value is an `ArrowUnionValue(int TypeId, object? Value)` containing the selected child code and payload. Child payloads follow their normal scalar or nested mapping.
 
 ```csharp
+using ReactiveDB;
+
 var alternatives = new Dictionary<string, ArrowNestedType>
 {
     ["number"] = ArrowNestedType.Scalar(typeof(int)),

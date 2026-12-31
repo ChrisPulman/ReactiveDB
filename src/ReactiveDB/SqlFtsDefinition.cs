@@ -14,7 +14,8 @@ namespace ReactiveDB;
 /// <param name="Strip">Whether to remove diacritics.</param>
 /// <param name="Porter">Whether to stem normalized lowercase English words.</param>
 /// <param name="Stopwords">Optional words to exclude during document and query analysis.</param>
-internal sealed partial record SqlFtsDefinition(string Key, string[] Fields, int Version, bool Lower, bool Strip, bool Porter = false, string[]? Stopwords = null)
+/// <param name="Language">Optional pinned language stemmer.</param>
+internal sealed partial record SqlFtsDefinition(string Key, string[] Fields, int Version, bool Lower, bool Strip, bool Porter = false, string[]? Stopwords = null, string? Language = null)
 {
     /// <summary>Checks whether a column stores scalar text values.</summary>
     /// <param name="column">Column to inspect.</param>
@@ -32,7 +33,9 @@ internal sealed partial record SqlFtsDefinition(string Key, string[] Fields, int
             _ = text.Append($", '{field}'");
         }
 
-        _ = text.Append(Lower ? string.Empty : ", lower=0").Append(Strip ? string.Empty : ", strip_accents=0").Append(Porter ? ", stemmer='porter'" : string.Empty);
+        var stemmer = Porter ? ", stemmer='porter'" : string.Empty;
+        _ = text.Append(Lower ? string.Empty : ", lower=0").Append(Strip ? string.Empty : ", strip_accents=0");
+        _ = text.Append(Language is { } language ? $", stemmer='{language}'" : stemmer);
         if (Stopwords is { } words)
         {
             // The single word "none" selects no stopwords, but a repeated word is always literal.
@@ -46,7 +49,7 @@ internal sealed partial record SqlFtsDefinition(string Key, string[] Fields, int
     /// <summary>Creates the tokenizer shared by indexed documents and queries.</summary>
     /// <returns>Configured tokenizer.</returns>
     /// <exception cref="ArgumentOutOfRangeException">The tokenizer version is unsupported.</exception>
-    internal FullTextTokenizer Tokenizer() => new(Version, Lower, Strip, Stopwords ?? [], Porter);
+    internal FullTextTokenizer Tokenizer() => new(Version, Lower, Strip, Stopwords ?? [], Porter, Language);
 
     /// <summary>Builds a full-text snapshot from a table version.</summary>
     /// <param name="table">Source table.</param>

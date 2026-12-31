@@ -15,11 +15,17 @@ internal static class SqlSpatialTransform
     /// <summary>Maximum argument count.</summary>
     private const int Maximum = 4;
 
+    /// <summary>Prefix on accepted CRS identifiers.</summary>
+    private const string EpsgPrefix = "EPSG:";
+
+    /// <summary>Minimum complete identifier length.</summary>
+    private const int ShortIdentifierLength = 9;
+
+    /// <summary>Maximum complete identifier length.</summary>
+    private const int LongIdentifierLength = 10;
+
     /// <summary>Geographic identifier.</summary>
     private const int Geographic = 4326;
-
-    /// <summary>Projected identifier.</summary>
-    private const int Mercator = 3857;
 
     /// <summary>Binds a geometry transformation with longitude X by default.</summary>
     /// <typeparam name="T">Row type.</typeparam>
@@ -56,7 +62,6 @@ internal static class SqlSpatialTransform
             var source = Code(values[1]);
             var target = Code(values[2]);
             var xy = values.Length == Required || (bool)values[Required]!;
-            _ = CoordinateTransform.Transform(0, 0, source, target, false, false);
             return Transform(geometry, source, target, xy);
         };
     }
@@ -65,12 +70,18 @@ internal static class SqlSpatialTransform
     /// <param name="value">Identifier.</param>
     /// <returns>Numeric identifier.</returns>
     /// <exception cref="FormatException">Unsupported identifier.</exception>
-    private static int Code(object? value) => value switch
+    private static int Code(object? value)
     {
-        "EPSG:4326" => Geographic,
-        "EPSG:3857" => Mercator,
-        _ => throw new FormatException("Expected EPSG:4326 or EPSG:3857."),
-    };
+        if (value is string text && text.Length is ShortIdentifierLength or LongIdentifierLength
+            && text.StartsWith(EpsgPrefix, StringComparison.Ordinal) && text[EpsgPrefix.Length] != '0'
+            && int.TryParse(text.AsSpan(EpsgPrefix.Length), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var code)
+            && CoordinateTransform.IsSupported(code))
+        {
+            return code;
+        }
+
+        throw new FormatException($"Unsupported coordinate reference system '{value}'. Expected EPSG:4326, EPSG:3857, EPSG:3395 or a WGS 84 UTM identifier.");
+    }
 
     /// <summary>Recursively transforms coordinates without changing topology or extra ordinates.</summary>
     /// <param name="geometry">Shape.</param>
