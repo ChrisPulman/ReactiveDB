@@ -6,6 +6,7 @@
 
 #:include DirectoryCleanup.cs
 #:include ReleasedPackage.cs
+#:include DownloadRetryHandler.cs
 #:include ApiBaselines.cs
 #:include ReleasePackages.cs
 
@@ -123,6 +124,40 @@ public sealed class TestCheckApi
         finally
         {
             await DirectoryCleanup.DeleteAsync(directory);
+        }
+    }
+
+    /// <summary>Repeats lost connections and temporary answers, but reports a missing package and a lasting failure.</summary>
+    /// <returns>The asynchronous assertions.</returns>
+    [Test]
+    public async Task RepeatsTemporaryDownloadFailuresAsync()
+    {
+        const string address = "https://example.invalid/package";
+        const int recovered = 3;
+        await Assert.That(await CountAsync(static attempt => attempt switch
+        {
+            1 => throw new HttpRequestException("Name lookup failed."),
+            < recovered => new(System.Net.HttpStatusCode.ServiceUnavailable),
+            _ => new(System.Net.HttpStatusCode.OK),
+        })).IsEqualTo((recovered, true));
+        await Assert.That(await CountAsync(static _ => new(System.Net.HttpStatusCode.NotFound))).IsEqualTo((1, false));
+        await Assert.That(await CountAsync(static _ => new(System.Net.HttpStatusCode.BadGateway))).IsEqualTo((DownloadRetryHandler.Attempts, false));
+        await Assert.That(await CountAsync(static _ => throw new HttpRequestException("Offline."))).IsEqualTo((DownloadRetryHandler.Attempts, false));
+
+        static async Task<(int Requests, bool Succeeded)> CountAsync(Func<int, HttpResponseMessage> answer)
+        {
+            using var transport = new AnswerHandler(answer);
+            using var client = new HttpMessageInvoker(new DownloadRetryHandler(transport, TimeSpan.FromMilliseconds(1)));
+            try
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, address);
+                using var response = await client.SendAsync(request, CancellationToken.None);
+                return (transport.Requests, response.IsSuccessStatusCode);
+            }
+            catch (HttpRequestException)
+            {
+                return (transport.Requests, false);
+            }
         }
     }
 
@@ -316,6 +351,21 @@ public sealed class TestCheckApi
         {
             Requests.Add(request.RequestUri!.AbsoluteUri);
             return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("fixture") });
+        }
+    }
+
+    /// <summary>Counts requests and gives a scripted answer to each.</summary>
+    /// <param name="answer">Creates the answer for the number of the request.</param>
+    private sealed class AnswerHandler(Func<int, HttpResponseMessage> answer) : HttpMessageHandler
+    {
+        /// <summary>Gets the number of requests.</summary>
+        internal int Requests { get; private set; }
+
+        /// <inheritdoc />
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Requests++;
+            return Task.FromResult(answer(Requests));
         }
     }
 }

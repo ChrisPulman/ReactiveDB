@@ -16,7 +16,13 @@ internal static class ReleasedPackage
     internal const string Digest = "C3636B5FB4E70F269568B4A53127F930366D7E86009AC8EC057EB464718D7DBF";
 
     /// <summary>Shared release transport.</summary>
-    private static readonly HttpClient Client = new();
+    internal static readonly HttpClient Client = new(new DownloadRetryHandler(new SocketsHttpHandler(), TimeSpan.FromSeconds(FirstDelaySeconds))) { Timeout = TimeSpan.FromMinutes(DownloadMinutes) };
+
+    /// <summary>Pause after the first failed download. All pauses together last about one minute.</summary>
+    private const int FirstDelaySeconds = 2;
+
+    /// <summary>Limit of one download with all its attempts.</summary>
+    private const int DownloadMinutes = 5;
 
     /// <summary>Verifies the archive before making it available to any consumer.</summary>
     /// <param name="directory">Isolated download directory.</param>

@@ -8,6 +8,7 @@
 #:include ReleasedConsumer.cs
 #:include DirectoryCleanup.cs
 #:include ReleasedPackage.cs
+#:include DownloadRetryHandler.cs
 
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
