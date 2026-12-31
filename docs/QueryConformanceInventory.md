@@ -2,7 +2,7 @@
 
 Selected SQL criteria from [TechnicalSpecification](../TechnicalSpecification.md). This is an evidence inventory, not a declaration of full chapter conformance.
 
-This table maps RELATIONS-01 through RELATIONS-12 and supplements the [SQL witnesses](SqlConformance.md#acceptance-criteria). See [engine qualification](readiness-audit/EngineQualification.md) for both targets and pending CI.
+This table maps RELATIONS-01 through RELATIONS-12 and supplements the [SQL witnesses](SqlConformance.md#acceptance-criteria). See [engine qualification](readiness-audit/EngineQualification.md) for both targets and [run 52921859343](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52921859343) for integrated CI.
 
 References use `Class.Method` in `tests/ReactiveDB.Tests/Class.cs`. Fixture names refer to the full class.
 

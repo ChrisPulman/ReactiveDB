@@ -16,11 +16,11 @@ The [extended platform workflow](../.github/workflows/platform-engine.yml) suppl
 | UBI 9.8 | x64, arm64 | **container** | RHEL-compatible container recovery passed on both architectures in [run 52865045142](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52865045142). | 11 |
 | Native Fedora | x64, arm64 | **not verified** | Earlier WSL2 evidence applies to the capacity profile in that guest. | 11 |
 | Fedora 45 container | x64, arm64 | **container** | Container recovery passed on both architectures in [run 52865045142](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52865045142). | 11 |
-| Raspberry Pi OS | arm64 | **not verified** | No Raspberry Pi board run. | 10, 11 |
+| Raspberry Pi OS | arm64 | **not verified** | No Raspberry Pi board run. The [hosted userspace](#hosted-raspberry-pi-os-and-embedded-linux) passed on .NET 11. | 10, 11 |
 | Alpine/musl | x64 | **container** | SDK-container checks passed. Alpine 3.23.3 recovery passed in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). | 10, 11 |
 | Alpine/musl | arm64 | **container** | Alpine 3.23.3 recovery passed in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). | 11 |
 | Docker | x64 | **container** | Standard and Alpine SDK-container checks passed on x64. The recovery lanes of all five distributions passed in [run 52865045142](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52865045142). | 10, 11 |
-| 64-bit embedded Linux | x64, arm64 | **not verified** | No embedded board run. | 10, 11 |
+| 64-bit embedded Linux | x64, arm64 | **not verified** | No embedded board run. The [hosted OpenWrt x64 userspace](#hosted-raspberry-pi-os-and-embedded-linux) passed on .NET 11. | 10, 11 |
 | Android emulator | x64 | **emulator or simulator** | Pixel 7 Android 16/API 36 emulator passed push, checkpoint, reopen and process recovery. | 11 |
 | Physical Android | arm64 | **not verified** | No physical-device run. | 11 |
 | iOS/iPadOS simulator | arm64 | **emulator or simulator** | iPhone 18 Pro Max and iPad mini simulators with iOS 27.2 kept each observed commit through SIGKILL in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). | 11 |
@@ -57,6 +57,21 @@ dotnet run --file scripts/AbruptWriterRecovery.cs -c Release -p:TreatWarningsAsE
 ```
 
 The workflow captures SDK, distribution and libc information, and uploads the available TRX and recovery logs. Docker jobs execute the engine inside the target container rather than merely cross-compiling for its RID. Self-hosted jobs run only through explicit dispatch; an unavailable runner remains queued and cannot count as a passed platform. These extended lanes currently qualify JIT execution; Native AOT release qualification remains documented in the strict hosted matrix.
+
+### Hosted Raspberry Pi OS and embedded Linux
+
+Both hosted targets passed on 31 December 2026 in [run 52993967339](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52993967339), on .NET 11 only. Physical Raspberry Pi and embedded boards remain **not verified**. The `linux-userspace-recovery` matrix runs on pushes to `main` and manual dispatches with profile `none`. Allow 30 minutes per job. Pull requests are excluded.
+
+| Evidence label | Official image and SHA-256 | Identity checks |
+| --- | --- | --- |
+| Raspberry Pi OS userspace on a hosted Arm64 kernel | [Raspberry Pi OS Lite 64-bit Bookworm, 13 May 2025](https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-2025-05-13/2025-05-13-raspios-bookworm-arm64-lite.img.xz) · `62d025b9bc7ca0e1facfec74ae56ac13978b6745c58177f081d39fbb8041ed45` | On `ubuntu-24.04-arm`, mount partition 2 read-only and import its root into Docker. Require Debian 12, the dated Raspberry Pi reference in `/etc/rpi-issue`, Arm64 dpkg and aarch64 uname. Run `linux-arm64` with glibc. |
+| OpenWrt userspace on a hosted x64 kernel | [OpenWrt 24.10.5 x86-64 root filesystem](https://downloads.openwrt.org/releases/24.10.5/targets/x86/64/openwrt-24.10.5-x86-64-rootfs.tar.gz) · `fb3245bce37575f1fc9cc467909c37c5b12e49bf7993a34cd19893511bccf40e` | On `ubuntu-24.04`, import the root archive and require OpenWrt 24.10.5, board x86/64, x86_64 release metadata and uname, and musl 1.2.5. |
+
+OpenWrt is an embedded networking distribution. Its x86-64 target uses the [`linux-musl-x64` runtime](https://learn.microsoft.com/dotnet/core/rid-catalog) and exceeds the [.NET 11 musl minimum](https://github.com/dotnet/core/blob/main/release-notes/11.0/supported-os.md) of 1.2.3. Microsoft does not list OpenWrt as a supported distribution. The [runner script](../scripts/HostedLinuxUserspace.cs) verifies every archive before use and adds the shared libraries from two SHA-256-pinned OpenWrt packages, `libstdcpp6` 13.3.0-r4 and `libopenssl3` 3.0.22-r1, through the read-only payload. Both lanes use invariant globalization and leave locale-specific behaviour untested.
+
+The images contain components under individual licences. See the [Raspberry Pi OS software bill of materials](https://downloads.raspberrypi.com/raspios_lite_arm64/images/raspios_lite_arm64-2025-05-13/2025-05-13-raspios-bookworm-arm64-lite.sbom.xz) and package copyright files, and [OpenWrt licensing](https://github.com/openwrt/openwrt/blob/v24.10.5/COPYING) (GPL-2.0-only for the project, with separate component licences).
+
+Each job checks the runner, imported image and process architectures. The network-disabled container runs the four PlatformEngine cases and both abrupt writer checks with self-contained .NET 11 executables. Retain the `platform-*-net11-recovery` artifact with the revision, SDK, image hashes, OS release, uname, libc, database temporary filesystem, runtime, TRX and kill results. Missing or skipped cases fail the job. Neither lane boots a guest kernel or exercises board storage. The separate `raspberrypi` hardware profile still requires a Raspberry Pi device-tree model.
 
 ## Browser runs
 

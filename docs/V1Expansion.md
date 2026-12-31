@@ -44,8 +44,8 @@ These labels describe evidence in this repository and its recorded runs. Configu
 | Alpine/musl x64 | **container** | SDK-container checks and the recovery passed in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). |
 | Alpine/musl arm64 | **container** | Recovery passed in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). |
 | Docker | **container** | Standard and Alpine SDK-container checks passed on x64. |
-| Raspberry Pi OS | **not verified** | No Raspberry Pi board run. |
-| Embedded Linux boards | **not verified** | No board run. |
+| Raspberry Pi OS | **not verified** | No Raspberry Pi board run. The [hosted userspace](ExtendedPlatforms.md#hosted-raspberry-pi-os-and-embedded-linux) passed on .NET 11. |
+| Embedded Linux boards | **not verified** | No board run. The [hosted OpenWrt x64 userspace](ExtendedPlatforms.md#hosted-raspberry-pi-os-and-embedded-linux) passed on .NET 11. |
 | Android emulator | **emulator or simulator** | Pixel 7 x64 emulator recovery passed. |
 | Physical Android | **not verified** | |
 | iOS/iPadOS simulator | **emulator or simulator** | iPhone and iPad recovery passed in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). |

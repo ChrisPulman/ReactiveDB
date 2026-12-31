@@ -24,7 +24,7 @@ The latest complete verification covered the revision merged as `ff7e091d` in [r
 | R12 Platform matrix | [Beta platform evidence](../ExtendedPlatforms.md), twelve historical lanes, [native symbol diagnostics](../PlatformVerification.md) | Verify and Extended platforms. The owner accepted the upstream macOS symbol warnings as a known limit on 31 December 2026 |
 | R13 API stability | [API audit](R09-R16.md#r13--public-api-stability), 11 available released baselines | Verify, every shipping package API comparison and packaged consumers |
 | R14 SQL conformance | [SQL witness review](R14-review.md) and positional insert regression | Verify, SQL inventory and integrated tests |
-| R15 Types and functions | [Inventory](../TypeFunctionConformanceInventory.md) and conformance evidence. Collations remain with the SQL comparison node | Verify, type and function inventory and both packaged Native AOT targets |
+| R15 Types and functions | [Inventory](../TypeFunctionConformanceInventory.md) and conformance evidence. TYPES-14 covers collation operators and diagnostics | Verify, type and function inventory and both packaged Native AOT targets |
 | R16 Paged storage | [Allocated-page and crash evidence](R09-R16.md#r16--allocated-pages-reclamation-and-scale), [VM larger-than-RAM proof](../evidence/paged-low-memory/method.txt) | Verify the allocated checkpoint Native AOT kill drill and Extended platforms `paged-memory-limit` |
 | R17 Optimizer | [Equivalence corpus](R17-R24.md#r17--query-optimization) | Verify and Performance |
 | R18 Vector execution | [Vector, spill, cancellation and shared budget evidence](R18-qualification.md) | Verify and Performance |
