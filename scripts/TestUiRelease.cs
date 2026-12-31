@@ -17,6 +17,8 @@
 #:include DirectoryCleanup.cs
 #:include PortablePdbIdentity.cs
 #:include ReleaseProvenance.cs
+#:include ReleaseScan.cs
+#:include ReleaseScanTests.cs
 #:include ReleaseSignatures.cs
 #:include UiArchive.cs
 #:include UiAssociationEvidence.cs
@@ -25,6 +27,8 @@
 #:include UiCompoundEntry.cs
 #:include UiCompoundFile.cs
 #:include UiFile.cs
+#:include UiFileUsers.cs
+#:include UiFileUsersTests.cs
 #:include UiImage.cs
 #:include UiInstaller.cs
 #:include UiInstallerBuilder.cs

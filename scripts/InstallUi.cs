@@ -17,6 +17,7 @@
 #:include UiAssociationEvidence.cs
 #:include UiAssociationFixture.cs
 #:include UiFile.cs
+#:include UiFileUsers.cs
 #:include UiInstallation.cs
 #:include UiInstallationCheck.cs
 #:include UiInstaller.cs

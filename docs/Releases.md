@@ -34,6 +34,18 @@ The release runs the Windows, Linux and macOS checks for both target frameworks 
 
 For each target framework, an isolated consumer restores all 15 signed packages into an empty package cache, verifies their hashes, publishes with Native AOT and runs the smoke checks. The run records the restored dependency inventory.
 
+## Microsoft Defender release gate
+
+Signing can change whether Defender detects a file. Before publication, `verify-signatures` scans the signed NuGet packages, the Windows lane of `verify-ui` scans the signed application archives, and both Windows lanes of `verify-installers` scan the signed installers. All three checks also run with `verifyOnly=true`. On pull requests, the Windows `net11.0` lane scans locally packed packages before testing the consumer.
+
+On GitHub Windows runners, Defender excludes drives `C:\` and `D:\`, cloud reporting (MAPS) is `0`, and archive scanning and real-time protection are off. A scan can therefore pass without checking the release files.
+
+Run `scripts/ScanRelease.cs` only on disposable Windows runners in GitHub Actions. It removes path exclusions, enables cloud reporting and archive scanning, and verifies the effective settings. No samples are submitted. It updates security intelligence, records the intelligence and engine versions, checks cloud connectivity and requires Defender to detect the standard EICAR test file. It scans ZIP and NuGet archives both in place and after safe extraction.
+
+A missing input, empty folder, failed setup, unreachable cloud, failed EICAR check, unexpected scanner result or threat blocks publication.
+
+If Defender reports a threat, do not publish. Verify the artifact's provenance and signatures, compare it with a clean build and report a suspected false positive to Microsoft for review. Never add an exclusion to make the scan pass.
+
 ## Desktop application
 
 Every run also builds ReactiveDB.UI with Native AOT from the same source commit and with the same version. A release has these files:
@@ -54,10 +66,10 @@ The jobs work in this order:
 1. `build-ui` compiles each package on a runner of its own system and processor, lays it out with `PackageUi.cs`, creates the archive and starts the application from it for 20 seconds. It has no signing secrets. Pull requests that change the application or its release files run `build-ui.yml` for `linux-x64`, `win-x64`, `osx-x64` and `osx-arm64`. For `win-x64` they also build an unsigned installer and run the installation check of step 7.
 2. `sign-macos` creates the final macOS archives. With the Apple secrets it signs and notarises them, without them it passes the ad-hoc archives on. See [macOS signing](#macos-signing).
 3. `sign` signs every `.exe` and `.dll` of the Windows packages that has no signature. A file with a signature of its publisher stays as it is. The job then writes the final archives, the manifest and its signature. All of this uses one Certum sign-in. It starts 65 seconds after the packages were signed, because Certum accepts a one-time code only once.
-4. `verify-ui` compares the signed files with the archives of `build-ui` and `sign-macos` on Windows, Linux and macOS, checks the manifest and its signature, and starts the released application once more. Windows checks the Authenticode signature, the timestamp of every program and library, the pinned certificate of those that the release signed, and the version and commit of the application. Linux repeats the check of the manifest signature with OpenSSL. macOS checks that both released bundles have the kind of signature that `sign-macos` chose, on both processors.
+4. `verify-ui` compares the signed files with the archives of `build-ui` and `sign-macos` on Windows, Linux and macOS, checks the manifest and its signature, and starts the released application once more. Windows scans the signed UI archives with Defender and checks the Authenticode signature, the timestamp of every program and library, the pinned certificate of those that the release signed, and the version and commit of the application. Linux repeats the check of the manifest signature with OpenSSL. macOS checks that both released bundles have the kind of signature that `sign-macos` chose, on both processors.
 5. `installers` builds the two installers from the signed ZIP archives with WiX. It has no secrets and no access to the **release** environment. Both come from an x64 runner, because the package checks of WiX need tools that only an x64 Windows has. The job also builds two older test packages, which are not released, and passes the SHA-256 of both unsigned installers on as a job output.
 6. `sign-installers` compares the unsigned installers with these checksums and signs them in one Certum session. It builds no installer.
-7. `verify-installers` has no secrets and runs on Windows for x64 and for Arm64. It checks the signature, the pinned certificate and the timestamp of both installers and of the files in them. Each signed installer must differ from the unsigned one only by its signature, and its files must be those of the signed ZIP archive byte for byte. The job then installs an older version, upgrades it while it runs, upgrades it after a simulated update of its own, starts the application, removes it, and checks that only files of the user are left. Each processor passes the SHA-256 of the installer that it has checked on as a job output.
+7. `verify-installers` has no secrets and runs on Windows for x64 and for Arm64. It scans the signed installers with Defender and checks the signature, the pinned certificate and the timestamp of both installers and of the files in them. Each signed installer must differ from the unsigned one only by its signature, and its files must be those of the signed ZIP archive byte for byte. The job then installs an older version, upgrades it while it runs, upgrades it after a simulated update of its own, starts the application, removes it, and checks that only files of the user are left. Each processor passes the SHA-256 of the installer that it has checked on as a job output.
 8. `publish-nuget` and `create-release` wait for `verify-ui` and `verify-installers`. Before the first upload, `create-release` compares both installers with the checksums of `verify-installers`. The release stays a draft until all files are attached: first the packages, archives and installers, then the manifest and last its signature. If the job fails, run it again. It replaces the draft and never changes a published release.
 
 The updater asks for `releases/latest`, which GitHub answers only with stable releases. Users do not get prereleases as updates.
@@ -192,7 +204,7 @@ Use the .NET 11 SDK from the repository root. These checks run independently of 
 - `dotnet run --file scripts/VerifyUiRelease.cs -- <version> <source-sha> <unsigned directory> <signed directory>` repeats the checks for downloaded artifacts. Put the archives of the four `unsigned-ui-<rid>` artifacts and of `final-ui-macos` into one directory and set `CERTUM_CERT_FINGERPRINT`.
 - On an x64 Windows, `dotnet run --file scripts/BuildUiInstaller.cs -- <win-x64|win-arm64> <version> <archive> <output directory>` builds an unsigned installer. Do not install it to look at its files. Use `msiexec /a <installer> /qn TARGETDIR=<empty folder>`, which only extracts them.
 - On Windows, `dotnet run --file scripts/VerifyUiInstallers.cs -- <version> <unsigned archives> <signed archives> <unsigned installers> <signed installers>` repeats the checks for the downloaded artifacts. Set `CERTUM_CERT_FINGERPRINT`.
-- `scripts/InstallUi.cs` installs and removes the application of the current user, so it refuses to run outside GitHub Actions.
+- `scripts/InstallUi.cs` installs and removes the application of the current user, so it refuses to run outside GitHub Actions. Before each change it waits until only the application uses the installed files. Windows Installer closes every program that uses them, and a hosted runner is lost when that is the agent of GitHub (`provjobd.exe`), which sometimes reads a program after its start.
 - On a Mac, `dotnet run --file scripts/VerifyMacUi.cs -- <version> <adhoc-ui directory> <signed directory> ad-hoc` repeats the check of the macOS signatures. Use `developer-id <team>` instead of `ad-hoc` for a release with Apple signing.
 - `dotnet run --file scripts/TestReleaseProvenance.cs` checks that fixture packages signed like SafeSign pass and modified metadata, files, symbols and images fail. It needs no certificate.
 
@@ -220,6 +232,16 @@ dotnet run --file scripts\VerifyPublishedRelease.cs -- `
 In order, the pins are SHA-256 digests of the **NuGet.org** `.nupkg`, the `.snupkg`, the Certum author certificate, and the NuGet.org repository certificate. For a different version, use independently recorded pins for that version; do not generate the expected pins from the download being checked. NuGet.org serves the symbol archive through its Gallery's `api/v2/symbolpackage` download, not the v3 flat container. NuGet.org countersigns the `.nupkg`, so its archive hash differs from the author-signed `.nupkg` attached to the GitHub release.
 
 The verifier requires trusted and timestamped NuGet author and NuGet.org repository signatures, then verifies Authenticode and the matching portable PDB for each DLL. It checks both nuspecs against the public tag commit and checks the library's dependency groups against the restore graph of that tagged project. For each target it then restores into an empty package cache, verifies the restored archive's SHA-256 against the pinned download, publishes the tagged smoke consumer as Native AOT, and runs it. The output lists the resolved Native AOT runtime pack and version, plus package versions and NuGet SHA-512 hashes for both frameworks. This is a restore-derived inventory, not a separately published or signed SBOM.
+
+### Known detection of 0.1.0-alpha.1
+
+Microsoft Defender reported `Trojan:Win32/Wacatac.B!ml` with intelligence versions `1.469.52.0` and `1.469.53.0` for only `lib/net11.0/ReactiveDB.dll` in the signed `ReactiveDB` package. This is a suspected false positive. Microsoft has not confirmed it.
+
+The NuGet.org package SHA-256 is `a36da15231fc32226d75cbebcf67f38df7f3bd0bf850ea2253a54cba1b22b403`. The GitHub release package SHA-256 is `c3636b5fb4e70f269568b4a53127f930366d7e86009ac8ec057eb464718d7dbf`. All archive entries are equal except `.signature.p7s`. The signed DLL SHA-256 is `f4a2232450cbc30a9af7fbe1169bd4da4cc82f86ca691d11f1afc6a8ec15bd12`. Without its signature, it equals the unsigned output of release run `52730738311`, whose SHA-256 is `cacb0e90dc305dc4a34a5bd96bda177c6b013863f4d4d6d29ac0c69865e9c4bd`. The unsigned file is not detected.
+
+A clean rebuild of tag `v0.1.0-alpha.1` (commit `e2ba77553d26f0ef0dbebae0baf7ff8e910a38ef`) using the CI source path produced a file of the same length. It differs from that unsigned output only in 72 bytes of module, symbol and checksum identifiers.
+
+The result depends on the Defender cloud and can change without a new intelligence version. On 31 December 2026 a GitHub runner detected the package at 11:50 UTC. About 90 minutes later two new runners did not, with the same intelligence version `1.469.53.0`, the same package hash and a working cloud connection. Another computer still detected it. A clean scan is therefore evidence for that moment and not a guarantee.
 
 ### Published artifact evidence
 

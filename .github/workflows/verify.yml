@@ -305,6 +305,12 @@ jobs:
       - name: Pack all release libraries and portable symbols
         if: matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: dotnet pack ReactiveDB.slnx -c Release --no-build -warnaserror -p:IncludeSymbols=true -p:SymbolPackageFormat=snupkg -o packages
+      - name: Compile the release scanner on pull requests
+        if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
+        run: dotnet build scripts/ScanRelease.cs -p:TreatWarningsAsErrors=true
+      - name: Scan packed packages with Microsoft Defender on pull requests
+        if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
+        run: dotnet run --file scripts/ScanRelease.cs -- packages
       - name: Rehearse complete package validation on pull requests
         if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'
         run: |

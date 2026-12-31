@@ -7,11 +7,15 @@
 #:property TreatWarningsAsErrors=true
 #:property PublishAot=true
 #:include ../benchmarks/ReactiveDB.Benchmarks/EndToEnd/ClientCacheRows.cs
+#:include ../src/ReactiveDB/JournalRecoveryWork.cs
 
 using System.Buffers;
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Compression;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using ReactiveDB;
@@ -59,6 +63,33 @@ internal static class ClientCache
     /// <summary>Measured rounds after warmup.</summary>
     private const int Samples = 21;
 
+    /// <summary>Number of untimed priming rounds.</summary>
+    private const int KeyedWarmups = 3;
+
+    /// <summary>Page count for the keyed corpus.</summary>
+    private const int LookupPages = 64;
+
+    /// <summary>Name count per keyed page.</summary>
+    private const int NamesPerPage = 2048;
+
+    /// <summary>Maximum width of a keyed name before its delimiter.</summary>
+    private const int LookupWidth = 67;
+
+    /// <summary>Cache budget for the append-only keyed comparison.</summary>
+    private const int KeyedBudget = 1024 * 1024;
+
+    /// <summary>Append-only layout label.</summary>
+    private const string PagedLayout = "paged";
+
+    /// <summary>Allocated checkpoint layout label.</summary>
+    private const string Format3Layout = "format3";
+
+    /// <summary>SQL binary column name.</summary>
+    private const string Payload = "payload";
+
+    /// <summary>Parser diagnostic label.</summary>
+    private const string ParseMode = "parse";
+
     /// <summary>Changed page ordinal.</summary>
     private const int Middle = 22;
 
@@ -81,9 +112,495 @@ internal static class ClientCache
     private static readonly byte[][] Original = CreatePages();
 
     /// <summary>Runs rotating paired trials and prints nearest-rank statistics.</summary>
-    /// <param name="args">Optional root checkpoint diagnostic mode and path.</param>
+    /// <param name="args">Optional diagnostic mode and path, or keyed mode and fixture directory.</param>
     /// <returns>Operation completion.</returns>
-    private static Task Main(string[] args) => args.Length == 0 ? RunTrialsAsync() : DiagnoseAsync(args);
+    private static Task Main(string[] args) => args switch
+    {
+        [] => RunTrialsAsync(),
+        ["keyed"] => RunKeyedAsync(),
+        ["keyed", var directory] => RunKeyedAsync(directory),
+        ["keyed-format3", var directory] => RunKeyedAsync(directory, format3Only: true),
+        _ => DiagnoseAsync(args),
+    };
+
+    /// <summary>Measures open, one keyed read, all keyed reads and client decoding.</summary>
+    /// <param name="fixturePath">Optional directory for keeping fixtures across executable versions.</param>
+    /// <param name="format3Only">Limits a paired comparison to format 3.</param>
+    /// <returns>Benchmark completion.</returns>
+    private static async Task RunKeyedAsync(string? fixturePath = null, bool format3Only = false)
+    {
+        var raw = CreateKeyedPages();
+        var compressed = Array.ConvertAll(raw, static bytes =>
+        {
+            using var output = new MemoryStream();
+            using (var encoder = new BrotliStream(output, CompressionLevel.Optimal, leaveOpen: true))
+            {
+                encoder.Write(bytes);
+            }
+
+            return output.ToArray();
+        });
+        var directory = Directory.CreateDirectory(fixturePath ?? Path.Combine(Environment.CurrentDirectory, $"cache-{Guid.NewGuid():N}"));
+        try
+        {
+            await Console.Out.WriteLineAsync($"{RuntimeInformation.FrameworkDescription}; {RuntimeInformation.OSDescription}; "
+                + $"{Environment.ProcessorCount} logical CPUs; server GC={System.Runtime.GCSettings.IsServerGC}");
+            await Console.Out.WriteLineAsync($"payload bytes: raw={TotalBytes(raw)}, compressed={TotalBytes(compressed)}");
+            await Console.Out.WriteLineAsync("form,layout,file_bytes,operation,allocated_p50,allocated_p95,retained_bytes,ms_p50,ms_p95");
+            string[] layouts = format3Only ? [Format3Layout] : ["typed", Format3Layout, "sql", PagedLayout];
+            foreach (var (form, data) in new[] { ("raw", raw), ("compressed", compressed) })
+            {
+                foreach (var layout in layouts)
+                {
+                    var path = Path.Combine(directory.FullName, $"{form}-{layout}.dbrx");
+                    if (!File.Exists(path))
+                    {
+                        await SeedKeyedAsync(path, layout, data);
+                    }
+
+                    await MeasureKeyedAsync(path, form, layout, data);
+                    if (layout == "typed")
+                    {
+                        await MeasureLegacyStagesAsync(path, form);
+                    }
+                }
+
+                if (format3Only)
+                {
+                    continue;
+                }
+
+                if (form == "compressed")
+                {
+                    await MeasureClientAsync(form, "decompress-all", () => Inflate(data, raw));
+                }
+
+                await MeasureClientAsync(form, "decode-all", () => DecodeNames(raw));
+            }
+        }
+        finally
+        {
+            if (fixturePath is null)
+            {
+                directory.Delete(recursive: true);
+            }
+        }
+    }
+
+    /// <summary>Builds deterministic NUL-delimited UTF-8 filename pages.</summary>
+    /// <returns>The raw corpus.</returns>
+    private static byte[][] CreateKeyedPages()
+    {
+        const int ShortNameInterval = 4;
+        const ulong Nibble = 0xF;
+        var raw = new byte[LookupPages][];
+        ulong state = 0x7b231535;
+        for (var page = 0; page < raw.Length; page++)
+        {
+            var names = new StringBuilder();
+            for (var number = 0; number < NamesPerPage; number++)
+            {
+                var ordinal = (page * NamesPerPage) + number;
+                var low = NextNameBits(ref state) & Nibble;
+                var high = NextNameBits(ref state);
+                var name = string.Create(CultureInfo.InvariantCulture, $"docs/Department{ordinal % Directories:D2}/Archive/Entry{ordinal:D6}_{high:x16}{low:x1}.txt");
+                _ = names.Append(name.PadRight(ordinal % ShortNameInterval == 0 ? LookupWidth - Second : LookupWidth, '_')).Append('\0');
+            }
+
+            raw[page] = Encoding.UTF8.GetBytes(names.ToString());
+        }
+
+        return raw;
+    }
+
+    /// <summary>Advances the synthetic corpus generator.</summary>
+    /// <param name="state">Current generator state.</param>
+    /// <returns>The next bits.</returns>
+    private static ulong NextNameBits(ref ulong state)
+    {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        return state;
+    }
+
+    /// <summary>Writes one generation using the selected checkpoint or append-only layout.</summary>
+    /// <param name="path">Database file.</param>
+    /// <param name="layout">Storage layout.</param>
+    /// <param name="pages">Expected payloads.</param>
+    /// <returns>Seed completion.</returns>
+    private static async Task SeedKeyedAsync(string path, string layout, byte[][] pages)
+    {
+        if (layout == PagedLayout)
+        {
+            await using var store = await PagedDatabase.OpenAsync(path, Columns, KeyedBudget, Token);
+            await store.AppendAsync(Pack(pages, true, 0).ToAsyncEnumerable(), Token);
+            return;
+        }
+
+        await using var file = await DatabaseFile.OpenAsync(path, Schema, Token);
+        await CommitAsync(file, pages, true, layout == "sql" ? "sql" : "page", true);
+        if (layout == Format3Layout)
+        {
+            await file.CheckpointFormat3Async(Token);
+        }
+        else
+        {
+            await file.CheckpointAsync(Token);
+        }
+    }
+
+    /// <summary>Samples a fresh open followed by single-page and full keyed reads.</summary>
+    /// <param name="path">Seeded database.</param>
+    /// <param name="form">Payload representation.</param>
+    /// <param name="layout">Storage layout.</param>
+    /// <param name="data">Expected pages.</param>
+    /// <returns>Measurement completion.</returns>
+    private static async Task MeasureKeyedAsync(string path, string form, string layout, byte[][] data)
+    {
+        string[] operations = ["open", "one", "all"];
+        var results = Array.ConvertAll(operations, static _ => new (long Bytes, double Ms)[Samples]);
+        var retained = new long[operations.Length];
+        var statement = SqlParameters.Prepare("SELECT payload FROM chunks WHERE r = 'root-1' AND n = ?");
+        var queries = new BoundSqlParameters[data.Length];
+        for (var i = 0; i < queries.Length; i++)
+        {
+            queries[i] = statement.Bind(i);
+        }
+
+        var packed = Array.ConvertAll(data, static page => new byte[page.Length]);
+        var sql = new Blob[data.Length];
+        var typed = new byte[data.Length][];
+        for (var run = -KeyedWarmups; run <= Samples; run++)
+        {
+            // Heap snapshots run separately from timing and allocation samples.
+            var heap = run == Samples;
+            var before = heap ? GC.GetTotalMemory(true) : 0;
+            var start = Start();
+            if (layout == PagedLayout)
+            {
+                await using var file = await PagedDatabase.OpenAsync(path, Columns, KeyedBudget, Token);
+                Capture(0, start);
+                var snapshot = file.Current;
+                await MeasureReadsAsync(data.Length, Capture, i => ReadChunksAsync(snapshot, i, packed[i]), i => CheckBytes(packed[i], data[i]));
+            }
+            else
+            {
+                await using var file = await DatabaseFile.OpenAsync(path, Schema, Token);
+                Capture(0, start);
+                await MeasureCatalogReadsAsync(file.Current, layout, data, queries, sql, typed, Capture);
+            }
+
+            void Capture(int operation, (long Bytes, long Time) began)
+            {
+                if (heap)
+                {
+                    var live = GC.GetTotalMemory(true);
+                    retained[operation] = live - before;
+                    before = live;
+                }
+                else if (run >= 0)
+                {
+                    results[operation][run] = Observe(began);
+                }
+            }
+        }
+
+        var length = new FileInfo(path).Length;
+        for (var operation = 0; operation < operations.Length; operation++)
+        {
+            await PrintKeyedAsync($"{form},{layout},{length},{operations[operation]}", retained[operation], results[operation]);
+        }
+    }
+
+    /// <summary>Measures reads from a typed or SQL catalog snapshot.</summary>
+    /// <param name="snapshot">Pinned catalog.</param>
+    /// <param name="layout">Storage layout.</param>
+    /// <param name="data">Expected pages.</param>
+    /// <param name="queries">Prebound keyed SQL statements.</param>
+    /// <param name="sql">Result slots for SQL reads.</param>
+    /// <param name="typed">Result slots for typed reads.</param>
+    /// <param name="capture">Captures timing or retained bytes.</param>
+    /// <returns>Measurement completion.</returns>
+    private static ValueTask MeasureCatalogReadsAsync(
+        DatabaseSnapshot snapshot,
+        string layout,
+        byte[][] data,
+        BoundSqlParameters[] queries,
+        Blob[] sql,
+        byte[][] typed,
+        Action<int, (long Bytes, long Time)> capture)
+    {
+        if (layout == "sql")
+        {
+            return MeasureReadsAsync(
+                data.Length,
+                capture,
+                async i => sql[i] = await ReadSqlAsync(snapshot, queries[i]),
+                i =>
+                {
+                    CheckBytes(sql[i].Bytes, data[i]);
+                    sql[i] = null!;
+                });
+        }
+
+        var rows = snapshot.Open(Pages).Current.Rows;
+        return MeasureReadsAsync(
+            data.Length,
+            capture,
+            i =>
+            {
+                typed[i] = rows[(Root, i)].Bytes;
+                return ValueTask.CompletedTask;
+            },
+            i =>
+            {
+                CheckBytes(typed[i], data[i]);
+                typed[i] = null!;
+            });
+    }
+
+    /// <summary>Measures keyed reads and verifies payloads after stopping the clock.</summary>
+    /// <param name="count">Number of pages.</param>
+    /// <param name="capture">Captures timing or retained bytes.</param>
+    /// <param name="read">Keyed read operation.</param>
+    /// <param name="verify">Untimed result check.</param>
+    /// <returns>Read completion.</returns>
+    private static async ValueTask MeasureReadsAsync(int count, Action<int, (long Bytes, long Time)> capture, Func<int, ValueTask> read, Action<int> verify)
+    {
+        var start = Start();
+        await read(Middle);
+        capture(1, start);
+        verify(Middle);
+        start = Start();
+        for (var i = 0; i < count; i++)
+        {
+            await read(i);
+        }
+
+        capture(Second, start);
+        for (var i = 0; i < count; i++)
+        {
+            verify(i);
+        }
+    }
+
+    /// <summary>Executes one prepared primary-key query.</summary>
+    /// <param name="snapshot">Pinned SQL catalog.</param>
+    /// <param name="query">Bound page query.</param>
+    /// <returns>The immutable page value.</returns>
+    /// <exception cref="InvalidDataException">The query misses or returns more than one page.</exception>
+    private static async ValueTask<Blob> ReadSqlAsync(DatabaseSnapshot snapshot, BoundSqlParameters query)
+    {
+        Blob? page = null;
+        await foreach (var row in query.Query(snapshot, Token))
+        {
+            if (page is not null)
+            {
+                throw new InvalidDataException("Expected only one SQL page.");
+            }
+
+            page = (Blob)row[Payload]!;
+        }
+
+        return page ?? throw new InvalidDataException("Missing SQL page.");
+    }
+
+    /// <summary>Seeks the chunk keys and reconstructs one page in caller storage.</summary>
+    /// <param name="snapshot">Pinned column store.</param>
+    /// <param name="number">Page number.</param>
+    /// <param name="destination">Exact-size caller buffer.</param>
+    /// <returns>Read completion.</returns>
+    /// <exception cref="InvalidDataException">A chunk key is missing.</exception>
+    private static async ValueTask ReadChunksAsync(PagedSnapshot snapshot, int number, byte[] destination)
+    {
+        for (var offset = 0; offset < destination.Length; offset += Chunk)
+        {
+            var row = await snapshot.FindAsync((number * Stride) + (offset / Chunk), Token)
+                ?? throw new InvalidDataException("Missing binary chunk.");
+            var length = Math.Min(Chunk, destination.Length - offset);
+            MemoryMarshal.AsBytes(row.AsSpan(1))[..length].CopyTo(destination.AsSpan(offset));
+        }
+    }
+
+    /// <summary>Checks one complete payload.</summary>
+    /// <param name="actual">Read bytes.</param>
+    /// <param name="expected">Seed bytes.</param>
+    /// <exception cref="InvalidDataException">The read differs from the seed.</exception>
+    private static void CheckBytes(ReadOnlySpan<byte> actual, ReadOnlySpan<byte> expected)
+    {
+        if (!actual.SequenceEqual(expected))
+        {
+            throw new InvalidDataException("Unexpected page payload.");
+        }
+    }
+
+    /// <summary>Measures a client operation independently of engine reads.</summary>
+    /// <param name="form">Payload representation.</param>
+    /// <param name="operation">Operation label.</param>
+    /// <param name="action">Returns the client-owned result.</param>
+    /// <returns>Report completion.</returns>
+    private static Task MeasureClientAsync(string form, string operation, Func<Array> action)
+    {
+        var results = new (long Bytes, double Ms)[Samples];
+        for (var run = -KeyedWarmups; run < Samples; run++)
+        {
+            var start = Start();
+            var value = action();
+            var observed = Observe(start);
+            GC.KeepAlive(value);
+            if (run >= 0)
+            {
+                results[run] = observed;
+            }
+        }
+
+        var before = GC.GetTotalMemory(true);
+        var live = action();
+        var retained = GC.GetTotalMemory(true) - before;
+        GC.KeepAlive(live);
+        return PrintKeyedAsync($"{form},client,,{operation}", retained, results);
+    }
+
+    /// <summary>Decompresses independently stored Brotli pages into new exact-size arrays.</summary>
+    /// <param name="stored">Compressed input.</param>
+    /// <param name="raw">Source page lengths.</param>
+    /// <returns>Application-owned pages.</returns>
+    /// <exception cref="InvalidDataException">Compressed data does not produce the expected size.</exception>
+    private static byte[][] Inflate(byte[][] stored, byte[][] raw)
+    {
+        var pages = new byte[stored.Length][];
+        for (var i = 0; i < stored.Length; i++)
+        {
+            var bytes = new byte[raw[i].Length];
+            if (!BrotliDecoder.TryDecompress(stored[i], bytes, out var written) || written != bytes.Length)
+            {
+                throw new InvalidDataException("Unexpected decompressed size.");
+            }
+
+            pages[i] = bytes;
+        }
+
+        return pages;
+    }
+
+    /// <summary>Decodes the NUL-delimited UTF-8 corpus into a retained string array.</summary>
+    /// <param name="raw">Uncompressed pages.</param>
+    /// <returns>Filename strings in page order.</returns>
+    private static string[] DecodeNames(byte[][] raw)
+    {
+        var names = new string[LookupPages * NamesPerPage];
+        var index = 0;
+        foreach (var page in raw)
+        {
+            var remaining = page.AsSpan();
+            while (!remaining.IsEmpty)
+            {
+                var end = remaining.IndexOf((byte)0);
+                names[index] = Encoding.UTF8.GetString(remaining[..end]);
+                index++;
+                remaining = remaining[(end + 1)..];
+            }
+        }
+
+        return names;
+    }
+
+    /// <summary>Isolates the major legacy recovery stages on a typed checkpoint.</summary>
+    /// <param name="path">Seeded checkpoint.</param>
+    /// <param name="form">Payload representation.</param>
+    /// <returns>Measurement completion.</returns>
+    /// <exception cref="InvalidDataException">The checkpoint lacks typed pages.</exception>
+    private static async Task MeasureLegacyStagesAsync(string path, string form)
+    {
+        string[] stages = ["file-read", "hash", ParseMode, "row-codec", "page-index", "base64"];
+        var results = Array.ConvertAll(stages, static _ => new (long Bytes, double Ms)[Samples]);
+        for (var run = -KeyedWarmups; run < Samples; run++)
+        {
+            var start = Start();
+            var file = await File.ReadAllBytesAsync(path, Token);
+            var input = Observe(start);
+            var payload = file.AsMemory(SHA256.HashSizeInBytes);
+            start = Start();
+            var digest = await JournalRecoveryWork.HashAsync(payload, Token);
+            var hash = Observe(start);
+            CheckBytes(digest, file.AsSpan(0, SHA256.HashSizeInBytes));
+            start = Start();
+            using var document = await JournalRecoveryWork.ParseAsync(payload, Token);
+            var parse = Observe(start);
+            var data = ReadPageElement(document.RootElement);
+            start = Start();
+            var rows = data.Deserialize(CacheJson.Default.PageArray) ?? throw new InvalidDataException("Missing typed pages.");
+            var codec = Observe(start);
+            start = Start();
+            var index = ImmutableDictionary.CreateBuilder<(string Root, int Number), Page>();
+            foreach (var row in rows)
+            {
+                _ = index.TryAdd((row.Root, row.Number), row);
+            }
+
+            GC.KeepAlive(index.ToImmutable());
+            var indexed = Observe(start);
+            start = Start();
+            foreach (var row in data.EnumerateArray())
+            {
+                GC.KeepAlive(row.GetProperty("Bytes").GetBytesFromBase64());
+            }
+
+            var base64 = Observe(start);
+            if (run < 0)
+            {
+                continue;
+            }
+
+            (results[0][run], results[1][run], results[2][run], results[3][run], results[4][run], results[5][run]) =
+                (input, hash, parse, codec, indexed, base64);
+        }
+
+        for (var stage = 0; stage < stages.Length; stage++)
+        {
+            await PrintKeyedAsync($"{form},legacy-stage,,{stages[stage]}", null, results[stage]);
+        }
+    }
+
+    /// <summary>Finds the typed page array in a legacy checkpoint.</summary>
+    /// <param name="root">Checkpoint JSON.</param>
+    /// <returns>Typed row data.</returns>
+    /// <exception cref="InvalidDataException">The typed page table is missing.</exception>
+    private static JsonElement ReadPageElement(JsonElement root)
+    {
+        foreach (var entry in root.EnumerateArray())
+        {
+            if (entry.ValueKind == JsonValueKind.Array && entry[0].ValueEquals("pages"))
+            {
+                return entry[Second];
+            }
+        }
+
+        throw new InvalidDataException("Missing page table.");
+    }
+
+    /// <summary>Captures an operation's process allocation and wall time.</summary>
+    /// <param name="start">Operation baselines.</param>
+    /// <returns>Bytes allocated and elapsed milliseconds.</returns>
+    private static (long Bytes, double Ms) Observe((long Bytes, long Time) start) =>
+        (GC.GetTotalAllocatedBytes(true) - start.Bytes, Stopwatch.GetElapsedTime(start.Time).TotalMilliseconds);
+
+    /// <summary>Prints median and nearest-rank p95 for each measurement.</summary>
+    /// <param name="label">CSV operation label.</param>
+    /// <param name="retained">Separate live-heap estimate, if measured.</param>
+    /// <param name="observations">Measured runs.</param>
+    /// <returns>Output completion.</returns>
+    private static Task PrintKeyedAsync(string label, long? retained, (long Bytes, double Ms)[] observations)
+    {
+        var bytes = Array.ConvertAll(observations, static value => value.Bytes);
+        var times = Array.ConvertAll(observations, static value => value.Ms);
+        Array.Sort(bytes);
+        Array.Sort(times);
+        const int Median = Samples / Second;
+        var p95 = (int)Math.Ceiling(Samples * Tail) - 1;
+        return Console.Out.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"{label},{bytes[Median]},{bytes[p95]},{retained},{times[Median]:F6},{times[p95]:F6}"));
+    }
 
     /// <summary>Compare all update layouts.</summary>
     /// <returns>Trial completion.</returns>
@@ -137,7 +654,7 @@ internal static class ClientCache
     /// <exception cref="IOException">Checkpoint already exists.</exception>
     private static async Task DiagnoseAsync(string[] args)
     {
-        if (args is not [("seed" or "open" or "collect" or "heap" or "parse"), var path])
+        if (args is not [("seed" or "open" or "collect" or "heap" or ParseMode), var path])
         {
             throw new ArgumentException("Expected seed|open|collect|heap|parse and checkpoint path.", nameof(args));
         }
@@ -170,7 +687,7 @@ internal static class ClientCache
         await Console.Out.WriteLineAsync(
             $"# {RuntimeInformation.FrameworkDescription} {RuntimeInformation.OSDescription} cpu={Environment.ProcessorCount} server={System.Runtime.GCSettings.IsServerGC}");
         await Console.Out.WriteLineAsync($"# available={info.TotalAvailableMemoryBytes} high={info.HighMemoryLoadThresholdBytes} file={length} packed={TotalBytes(Original)}");
-        if (mode == "parse")
+        if (mode == ParseMode)
         {
             await Console.Out.WriteLineAsync(ProbeParser(path));
             return;
@@ -372,7 +889,7 @@ internal static class ClientCache
                 }
 
                 // Project mutable input to an owned Blob before binding the immutable parameter.
-                var columns = new Dictionary<string, Func<int, object?>> { ["payload"] = i => data[i], ["n"] = static i => i };
+                var columns = new Dictionary<string, Func<int, object?>> { [Payload] = i => data[i], ["n"] = static i => i };
                 await foreach (var row in indexes.ToAsyncEnumerable().QuerySql("SELECT n, payload::BLOB AS b FROM data", columns, ct))
                 {
                     await Insert.Bind(row["n"], row["b"]).ExecuteAsync(tx, ct);
@@ -500,7 +1017,7 @@ internal static class ClientCache
         {
             await foreach (var row in snapshot.QuerySql("SELECT n, payload FROM chunks WHERE r = 'root-1' ORDER BY n", Token))
             {
-                if (Convert.ToInt32(row["n"]) != count || !((Blob)row["payload"]!).Bytes.SequenceEqual(expected[count]))
+                if (Convert.ToInt32(row["n"]) != count || !((Blob)row[Payload]!).Bytes.SequenceEqual(expected[count]))
                 {
                     throw new InvalidDataException();
                 }

@@ -109,9 +109,12 @@ internal sealed class UiInstallationCheck(UiInstallation installation, string ve
                 var ids = UiWindowsAssociationProbe.ProcessIds();
                 UiInstallation.Require(ids is [_], $"The cold shell open started {ids.Length} ReactiveDB processes instead of one.");
                 primary = Process.GetProcessById(ids[0]);
-                var expected = Path.Combine(UiInstallation.Folder, UiInstallation.Program);
-                UiInstallation.Require(string.Equals(primary.MainModule?.FileName, expected, StringComparison.OrdinalIgnoreCase), "The shell launched a different executable.");
                 window = await WaitForSourcesAsync(primary, 0, [first], token);
+
+                // Windows does not know the program of a process that has just started. It does when the window is open.
+                var expected = Path.Combine(UiInstallation.Folder, UiInstallation.Program);
+                var actual = primary.MainModule?.FileName;
+                UiInstallation.Require(string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase), $"The shell launched '{actual}' instead of '{expected}'.");
                 await UiInstallation.LogAsync($"HOST-06 cold shell open: one process {primary.Id}, window 0x{window:X}, one source '{first}'");
             });
 

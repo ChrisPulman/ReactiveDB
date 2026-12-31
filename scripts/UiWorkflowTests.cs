@@ -12,6 +12,12 @@ namespace ReactiveDB.Verification;
 [DebuggerDisplay("{_work}")]
 public sealed class UiWorkflowTests
 {
+    /// <summary>The package publication job.</summary>
+    private const string Publish = "publish-nuget";
+
+    /// <summary>The package verification job.</summary>
+    private const string Signatures = "verify-signatures";
+
     /// <summary>The version of the test release.</summary>
     private const string Version = "1.2.3-rc.4";
 
@@ -96,7 +102,7 @@ public sealed class UiWorkflowTests
         await Assert.That(ReadNeeds(Sign)).Contains(Build);
         await Assert.That(ReadNeeds(Verify)).Contains(Sign);
         await Assert.That(ReadJob(Verify)).DoesNotContain(secrets);
-        await Assert.That(ReadNeeds("publish-nuget")).Contains(Verify);
+        await Assert.That(ReadNeeds(Publish)).Contains(Verify);
         await Assert.That(ReadNeeds(Release)).Contains(Verify);
     }
 
@@ -148,6 +154,57 @@ public sealed class UiWorkflowTests
         await Assert.That(() => CheckAsync(checksums[0], checksums[1])).Throws<InvalidOperationException>();
 
         Task<string> CheckAsync(string x64, string arm64) => RunAsync(Release, OutputCheck, Installers, (X64Variable, x64), (Arm64Variable, arm64));
+    }
+
+    /// <summary>Final signed files pass the scanner before consumers or publication, including verification-only rehearsals.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task ScansSignedFilesBeforeUseAndPublicationAsync()
+    {
+        const string scanner = "dotnet run --file release-tools/scripts/ScanRelease.cs -- ";
+        var packages = ReadJob(Signatures);
+        var application = ReadJob("verify-ui");
+        var installers = ReadJob(Verify);
+        await Assert.That(packages.IndexOf($"{scanner}packages", StringComparison.Ordinal)).IsBetween(0, packages.IndexOf("VerifySignatures.cs", StringComparison.Ordinal));
+        await Assert.That(application.IndexOf($"{scanner}signed-ui", StringComparison.Ordinal)).IsBetween(0, application.IndexOf("StartUi.cs", StringComparison.Ordinal));
+        await Assert.That(installers.IndexOf($"{scanner}signed-installers", StringComparison.Ordinal)).IsBetween(0, installers.IndexOf("InstallUi.cs", StringComparison.Ordinal));
+        await Assert.That(packages).Contains("runs-on: windows-latest");
+        await Assert.That(installers).Contains("runs-on: ${{ matrix.os }}");
+        await Assert.That(installers).Contains("- os: windows-latest");
+        await Assert.That(installers).Contains("- os: windows-11-vs2026-arm");
+        await Assert.That(application).Contains($"- name: Scan signed application archives with Microsoft Defender\n        if: matrix.os == 'windows-latest'\n        run: {scanner}signed-ui");
+        foreach (var job in new[] { packages, application, installers })
+        {
+            await Assert.That(job).DoesNotContain("verifyOnly");
+            await Assert.That(job).DoesNotContain("continue-on-error");
+        }
+
+        foreach (var prerequisite in new[] { Signatures, "verify-ui", Verify })
+        {
+            await Assert.That(ReadNeeds(Publish)).Contains(prerequisite);
+        }
+
+        await Assert.That(ReadNeeds(Release)).Contains(Publish);
+        await Assert.That(ReadNeeds("verify-installed-package")).Contains(Signatures);
+    }
+
+    /// <summary>The pull request package rehearsal compiles and scans on Windows before running its consumer.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task ScansPullRequestPackagesBeforeConsumerAsync()
+    {
+        var workflow = (await File.ReadAllTextAsync(Path.Combine(Path.GetDirectoryName(GetPath())!, "verify.yml"))).Replace("\r\n", "\n", StringComparison.Ordinal);
+        const string condition = "        if: inputs.releaseVersion == '' && matrix.os == 'windows-latest' && matrix.framework == 'net11.0'\n";
+        const string compile = "dotnet build scripts/ScanRelease.cs -p:TreatWarningsAsErrors=true";
+        const string scan = "dotnet run --file scripts/ScanRelease.cs -- packages";
+        await Assert.That(workflow).Contains($"- name: Compile the release scanner on pull requests\n{condition}        run: {compile}");
+        await Assert.That(workflow).Contains($"- name: Scan packed packages with Microsoft Defender on pull requests\n{condition}        run: {scan}");
+        var packed = workflow.IndexOf("-o packages\n", StringComparison.Ordinal);
+        var compiled = workflow.IndexOf(compile, StringComparison.Ordinal);
+        var scanned = workflow.IndexOf(scan, StringComparison.Ordinal);
+        var consumer = workflow.IndexOf("dotnet run --file scripts/TestPackageConsumer.cs -- \"$TFM\" packages", StringComparison.Ordinal);
+        await Assert.That(compiled).IsBetween(packed + 1, scanned - 1);
+        await Assert.That(scanned).IsBetween(compiled + 1, consumer - 1);
     }
 
     /// <summary>Reads a job without its comments.</summary>

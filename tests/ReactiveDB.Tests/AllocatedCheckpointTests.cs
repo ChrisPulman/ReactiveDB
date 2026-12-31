@@ -5,6 +5,8 @@
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 using static ReactiveDB.AllocatedCheckpointPage;
 using static ReactiveDB.CheckpointPageFile;
@@ -35,8 +37,56 @@ public sealed class AllocatedCheckpointTests
     /// <summary>Fixture's table registration.</summary>
     private static readonly TableDefinition<int, int> Items = new("items", static row => row);
 
+    /// <summary>Recovery schema whose row-array codec rejects the persisted data.</summary>
+    private static readonly DatabaseSchema RejectingSchema = new DatabaseSchema().Register(
+        Items,
+        new StorageJsonContext(new() { Converters = { new RejectingArrayCodec() } }).Int32Array);
+
     /// <summary>Large enough to require several allocation chains, including overflow pages.</summary>
     private static readonly string LargeValue = new('x', 512 * 1024);
+
+    /// <summary>Checks recovery, interrupted recovery, codec failure and input validation on an allocated image.</summary>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    public async Task ReopenAllocatedImageAcrossFailureBoundaries()
+    {
+        var directory = Directory.CreateTempSubdirectory();
+        var path = Path.Combine(directory.FullName, "allocated.dbrx");
+        var schema = new DatabaseSchema().Register(Items, StorageJsonContext.Default.Int32Array);
+        try
+        {
+            await using (var database = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None))
+            {
+                _ = await database.WriteAsync(static async (transaction, token) => _ = await transaction.Create(Items).InsertAsync([1, Second], token), CancellationToken.None);
+                await database.CheckpointFormat3Async(CancellationToken.None);
+            }
+
+            using var cancellation = new CancellationTokenSource();
+            var canceling = new TableDefinition<int, int>(Items.Name, row =>
+            {
+                cancellation.Cancel();
+                return row;
+            });
+            var cancelingSchema = new DatabaseSchema().Register(canceling, StorageJsonContext.Default.Int32Array);
+            await Assert.That(async () => await DatabaseFile.OpenAsync(path, cancelingSchema, cancellation.Token)).Throws<OperationCanceledException>();
+
+            await Assert.That(async () => await DatabaseFile.OpenAsync(path, RejectingSchema, CancellationToken.None)).Throws<InvalidDataException>();
+
+            await using (var reopened = await DatabaseFile.OpenAsync(path, schema, CancellationToken.None))
+            {
+                await Assert.That(reopened.Current.Open(Items).Current.Rows[Second]).IsEqualTo(Second);
+            }
+
+            var image = await File.ReadAllBytesAsync(path);
+            image[checked((int)Read(image, AllocationOffset) * PageSize)] ^= 1;
+            await File.WriteAllBytesAsync(path, image);
+            await Assert.That(async () => await DatabaseFile.OpenAsync(path, schema, CancellationToken.None)).Throws<InvalidDataException>();
+        }
+        finally
+        {
+            directory.Delete(true);
+        }
+    }
 
     /// <summary>Exercises every physical write boundary, including a partial map and root write.</summary>
     /// <param name="torn">Whether to write part of the target page before interruption.</param>
@@ -531,5 +581,17 @@ public sealed class AllocatedCheckpointTests
     {
         using var document = await JournalFiles.ReadAsync(path, CancellationToken.None);
         return document.RootElement[1].GetInt64();
+    }
+
+    /// <summary>Fails when recovery invokes the registered row-array codec.</summary>
+    private sealed class RejectingArrayCodec : JsonConverter<int[]>
+    {
+        /// <inheritdoc/>
+        public override int[] Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+            throw new JsonException("Test codec rejected the recovered row array.");
+
+        /// <inheritdoc/>
+        public override void Write(Utf8JsonWriter writer, int[] value, JsonSerializerOptions options) =>
+            throw new NotSupportedException();
     }
 }
