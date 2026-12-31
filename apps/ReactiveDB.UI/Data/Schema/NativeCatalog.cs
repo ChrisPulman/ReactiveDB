@@ -10,14 +10,17 @@ namespace ReactiveDB.UI.Data.Schema;
 /// <param name="databases">Gets the newest state of the database of the session, followed by its attachments.</param>
 internal sealed class NativeCatalog(Func<IReadOnlyList<CatalogDatabase>> databases) : ICatalogSource
 {
+    /// <summary>Functions created by users. The engine also lists functions of loaded extensions, which are not part of the database.</summary>
+    internal const string UserFunctions = "FROM reactivedb_functions() WHERE function_type IN ('macro', 'table_macro')";
+
     /// <summary>Column holding a sequence name.</summary>
     private const string SequenceField = "sequence_name";
 
     /// <summary>Column holding a function name.</summary>
     private const string FunctionField = "function_name";
 
-    /// <summary>Functions created by users.</summary>
-    private const string Macros = "FROM reactivedb_functions() WHERE internal = false AND";
+    /// <summary>Functions created by users that meet a further condition.</summary>
+    private const string Macros = $"{UserFunctions} AND";
 
     /// <inheritdoc/>
     public bool HasSchemas => true;

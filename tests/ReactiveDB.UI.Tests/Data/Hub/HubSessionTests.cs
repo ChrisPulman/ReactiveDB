@@ -5,6 +5,7 @@
 using ReactiveDB.UI.Data;
 using ReactiveDB.UI.Data.Hub;
 using ReactiveDB.UI.Data.Schema;
+using ReactiveDB.UI.State.Code.Functions;
 
 namespace ReactiveDB.UI.Tests.Data.Hub;
 
@@ -158,5 +159,25 @@ public sealed class HubSessionTests
         await Assert.That(await reader.CountAsync(query, CancellationToken.None)).IsEqualTo(HubSources.OrderRows);
         var found = await hub.Catalog.SearchAsync("orders.amo", LargeRows, CancellationToken.None);
         await Assert.That(found[0].Name).IsEqualTo(Amount);
+    }
+
+    /// <summary>The functions that read the sources are neither listed nor proposed, unlike the macros of the user.</summary>
+    /// <returns>Test completion.</returns>
+    [Test]
+    public async Task HidesReadingFunctions()
+    {
+        const string macro = "twice";
+        const string reading = "app_4";
+        await using var sources = await HubSources.CreateAsync(Servers.Sqlite);
+        await using var hub = await sources.CombineAsync();
+        await Assert.That(await SessionReader.TextAsync(hub, $"SELECT function_type FROM reactivedb_functions() WHERE function_name = '{reading}'")).IsEqualTo("table");
+        _ = await SessionReader.TextAsync(hub, $"CREATE MACRO {macro}(x) AS x * 2");
+        var schema = (await SessionReader.ItemsAsync(hub, null))["main"];
+        var items = await SessionReader.ItemsAsync(hub, schema);
+        await Assert.That((await SessionReader.ItemsAsync(hub, items["Functions"])).Keys).IsEquivalentTo([macro]);
+        var functions = await FunctionReader.ReadAsync(hub, CancellationToken.None);
+        await Assert.That(functions.Find(macro)).IsNotNull();
+        await Assert.That(functions.Find("sum")).IsNotNull();
+        await Assert.That(functions.Find(reading)).IsNull();
     }
 }
