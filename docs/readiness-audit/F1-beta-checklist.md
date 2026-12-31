@@ -1,6 +1,6 @@
 # F1 beta acceptance checklist
 
-The local source tree at AgentGrid snapshot `43f4c81a` matches `4d98d2f82`. The latest complete historical verification covered `6da1fa54`. A candidate gate below is pending until its result identifies the merged release revision and, for package tests, the tested artifact. The checklist leaves R25 open.
+The latest complete verification covered the revision merged as `ff7e091d` in [run 52921859343](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52921859343): all 12 lanes, the performance comparison on three systems and the three live databases. A candidate gate below is pending until its result identifies the merged release revision and, for package tests, the tested artifact. The checklist leaves R25 open.
 
 - **Verify** refers to `quick` and the 12 `verify` lanes in `verify.yml` (.NET 10 and 11 on six hosts).
 - **Performance** refers to Performance on Ubuntu, Windows and macOS in `verify.yml`.
