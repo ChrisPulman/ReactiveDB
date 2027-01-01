@@ -10,7 +10,8 @@ namespace ReactiveDB.Verification;
 /// <summary>Checks Defender on a disposable runner before accepting any release files.</summary>
 /// <param name="scanner">Absolute path to MpCmdRun.</param>
 /// <param name="run">Runs a bounded process and captures both output streams.</param>
-internal sealed class ReleaseScan(string scanner, Func<string, string[], Task<(int Code, string Output)>> run)
+/// <param name="wait">Waits between attempts.</param>
+internal sealed class ReleaseScan(string scanner, Func<string, string[], Task<(int Code, string Output)>> run, Func<TimeSpan, Task> wait)
 {
     /// <summary>Only fixed commands go to Windows PowerShell. Release paths go directly to MpCmdRun.</summary>
     private const string Configure = """
@@ -86,9 +87,9 @@ internal sealed class ReleaseScan(string scanner, Func<string, string[], Task<(i
         const int attempts = 4;
         const int retrySeconds = 3;
         var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
-        await RequireSuccessAsync(shell, "-NoProfile", "-NonInteractive", "-Command", Configure);
-        await RequireSuccessAsync(scanner, "-SignatureUpdate");
-        var policy = await RequireSuccessAsync(shell, "-NoProfile", "-NonInteractive", "-Command", Verify);
+        await RequireReadyAsync(shell, "-NoProfile", "-NonInteractive", "-Command", Configure);
+        await RequireReadyAsync(scanner, "-SignatureUpdate");
+        var policy = await RequireReadyAsync(shell, "-NoProfile", "-NonInteractive", "-Command", Verify);
         var versions = CheckPolicy(policy);
         for (var attempt = 1; attempt <= attempts; attempt++)
         {
@@ -101,7 +102,7 @@ internal sealed class ReleaseScan(string scanner, Func<string, string[], Task<(i
             await Console.Error.WriteLineAsync($"Defender cloud attempt {attempt} failed ({result.Code}): {result.Output}");
             if (attempt < attempts)
             {
-                await Task.Delay(TimeSpan.FromSeconds(retrySeconds));
+                await wait(TimeSpan.FromSeconds(retrySeconds));
             }
         }
 
@@ -212,14 +213,28 @@ internal sealed class ReleaseScan(string scanner, Func<string, string[], Task<(i
         return await run(scanner, ["-Scan", "-ScanType", "3", "-File", path, "-DisableRemediation"]);
     }
 
-    /// <summary>Rejects every failed setup command.</summary>
+    /// <summary>Rejects every failed setup command, but first waits while Defender updates itself on a new runner.</summary>
     /// <param name="program">The executable.</param>
     /// <param name="arguments">Separate command arguments.</param>
     /// <returns>Captured output.</returns>
     /// <exception cref="InvalidOperationException">Setup failed.</exception>
-    private async Task<string> RequireSuccessAsync(string program, params string[] arguments)
+    private async Task<string> RequireReadyAsync(string program, params string[] arguments)
     {
+        const int attempts = 11;
+        const int retrySeconds = 30;
+        const string serviceUnavailable = "0x800106ba";
+        const string updateInProgress = "0x80070652";
         var result = await run(program, arguments);
+        for (var attempt = 1;
+            attempt < attempts && result.Code != 0
+                && (result.Output.Contains(serviceUnavailable, StringComparison.OrdinalIgnoreCase) || result.Output.Contains(updateInProgress, StringComparison.OrdinalIgnoreCase));
+            attempt++)
+        {
+            await Console.Error.WriteLineAsync($"Defender is not ready, attempt {attempt}: {result.Output}");
+            await wait(TimeSpan.FromSeconds(retrySeconds));
+            result = await run(program, arguments);
+        }
+
         await Console.Out.WriteLineAsync(result.Output);
         return result.Code == 0 ? result.Output : throw new InvalidOperationException($"{program} {arguments[0]} failed (exit {result.Code}): {result.Output}");
     }

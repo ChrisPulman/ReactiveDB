@@ -59,7 +59,7 @@ public sealed class ReleaseScanTests
         const string proof = "Threat: Virus:DOS/EICAR_Test_File";
         var path = string.Empty;
         var result = (0, proof);
-        var scanner = new ReleaseScan("fake", (_, _) => Task.FromResult(result));
+        var scanner = new ReleaseScan("fake", (_, _) => Task.FromResult(result), NoWait);
         await Assert.That(() => scanner.ProveAsync(Write)).Throws<InvalidDataException>();
         await Assert.That(Directory.Exists(Path.GetDirectoryName(path))).IsFalse();
         result = (detected, "Scan error");
@@ -82,20 +82,73 @@ public sealed class ReleaseScanTests
     {
         const int retries = 4;
         var attempts = 0;
-        var scanner = new ReleaseScan("fake", (_, arguments) =>
-        {
-            if (arguments[0] == "-ValidateMapsConnection")
+        var scanner = new ReleaseScan(
+            "fake",
+            (_, arguments) =>
             {
-                attempts++;
-                return Task.FromResult((1, "Offline"));
-            }
+                if (arguments[0] == "-ValidateMapsConnection")
+                {
+                    attempts++;
+                    return Task.FromResult((1, "Offline"));
+                }
 
-            return Task.FromResult((0, Policy));
-        });
+                return Task.FromResult((0, Policy));
+            },
+            NoWait);
         await Assert.That(() => scanner.PrepareAsync()).Throws<InvalidOperationException>();
         await Assert.That(attempts).IsEqualTo(retries);
-        var failed = new ReleaseScan("fake", static (_, _) => Task.FromResult((1, "Policy failure")));
+        var failed = new ReleaseScan("fake", static (_, _) => Task.FromResult((1, "Policy failure")), NoWait);
         await Assert.That(() => failed.PrepareAsync()).Throws<InvalidOperationException>();
+    }
+
+    /// <summary>Waits while Defender updates itself, but only for a limited time and only for the two known errors.</summary>
+    /// <param name="error">Output of the failed command.</param>
+    /// <param name="failures">Failures before the command succeeds.</param>
+    /// <param name="calls">Expected attempts of the first command.</param>
+    /// <param name="ready">Whether setup succeeds.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("HRESULT 0x800106ba,Get-MpPreference", 2, 3, true)]
+    [Arguments("Signature Update failed with hr=0x80070652", 2, 3, true)]
+    [Arguments("HRESULT 0x800106BA", 100, 11, false)]
+    [Arguments("Access denied", 1, 1, false)]
+    public async Task WaitsForDefenderAsync(string error, int failures, int calls, bool ready)
+    {
+        var attempts = 0;
+        var waits = 0;
+        string? first = null;
+        var scanner = new ReleaseScan(
+            "fake",
+            (program, _) =>
+            {
+                first ??= program;
+                if (program != first)
+                {
+                    return Task.FromResult((0, Policy));
+                }
+
+                attempts++;
+                return Task.FromResult(attempts <= failures ? (1, error) : (0, Policy));
+            },
+            _ =>
+            {
+                waits++;
+                return Task.CompletedTask;
+            });
+        if (ready)
+        {
+            await Assert.That(await scanner.PrepareAsync()).Contains("1.2.3.4");
+
+            // The same program also reads the settings back after the update.
+            await Assert.That(attempts).IsEqualTo(calls + 1);
+        }
+        else
+        {
+            await Assert.That(() => scanner.PrepareAsync()).Throws<InvalidOperationException>();
+            await Assert.That(attempts).IsEqualTo(calls);
+        }
+
+        await Assert.That(waits).IsEqualTo(calls - 1);
     }
 
     /// <summary>Only zero accepts a release file. Preserve both the path and the scanner's evidence.</summary>
@@ -112,11 +165,14 @@ public sealed class ReleaseScanTests
             var path = Path.Combine(root.FullName, "a & b.msi");
             var code = 0;
             var calls = new List<string[]>();
-            var scanner = new ReleaseScan("fake", (_, arguments) =>
-            {
-                calls.Add(arguments);
-                return Task.FromResult((code, code == detected ? evidence : string.Empty));
-            });
+            var scanner = new ReleaseScan(
+                "fake",
+                (_, arguments) =>
+                {
+                    calls.Add(arguments);
+                    return Task.FromResult((code, code == detected ? evidence : string.Empty));
+                },
+                NoWait);
             await Assert.That(() => scanner.ScanAsync(path)).Throws<InvalidDataException>();
             await Assert.That(() => scanner.ScanAsync(root.FullName)).Throws<InvalidDataException>();
             await Assert.That(calls).IsEmpty();
@@ -128,7 +184,7 @@ public sealed class ReleaseScanTests
             var error = await Assert.That(() => scanner.ScanAsync(path)).Throws<InvalidDataException>();
             await Assert.That(error?.Message).Contains(evidence);
             await Assert.That(error?.Message).Contains(path);
-            var contradictory = new ReleaseScan("fake", static (_, _) => Task.FromResult((0, evidence)));
+            var contradictory = new ReleaseScan("fake", static (_, _) => Task.FromResult((0, evidence)), NoWait);
             await Assert.That(() => contradictory.ScanAsync(path)).Throws<InvalidDataException>();
             code = unknown;
             await Assert.That(() => scanner.ScanAsync(path)).Throws<InvalidDataException>();
@@ -155,12 +211,15 @@ public sealed class ReleaseScanTests
         {
             var path = Path.Combine(root.FullName, $"sample{extension}");
             var targets = new List<string>();
-            var scanner = new ReleaseScan("fake", (_, arguments) =>
-            {
-                var target = arguments[^pathOffset];
-                targets.Add(target);
-                return Task.FromResult((File.Exists(Path.Combine(target, library)) ? detected : 0, "Inner detection"));
-            });
+            var scanner = new ReleaseScan(
+                "fake",
+                (_, arguments) =>
+                {
+                    var target = arguments[^pathOffset];
+                    targets.Add(target);
+                    return Task.FromResult((File.Exists(Path.Combine(target, library)) ? detected : 0, "Inner detection"));
+                },
+                NoWait);
             await using (var archive = await ZipFile.OpenAsync(path, ZipArchiveMode.Create))
             {
                 _ = archive.CreateEntry(library);
@@ -181,4 +240,10 @@ public sealed class ReleaseScanTests
             await DirectoryCleanup.DeleteAsync(root);
         }
     }
+
+    /// <summary>Continues at once.</summary>
+    /// <param name="time">Requested time.</param>
+    /// <returns>Completion.</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)]
+    private static Task NoWait(TimeSpan time) => Task.CompletedTask;
 }
