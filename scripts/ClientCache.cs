@@ -66,6 +66,12 @@ internal static class ClientCache
     /// <summary>Number of untimed priming rounds.</summary>
     private const int KeyedWarmups = 3;
 
+    /// <summary>Paired opens per layout comparison.</summary>
+    private const int LayoutPairs = 201;
+
+    /// <summary>Commits after the checkpoint in the longest layout comparison.</summary>
+    private const int JournalCommits = 8;
+
     /// <summary>Page count for the keyed corpus.</summary>
     private const int LookupPages = 64;
 
@@ -89,6 +95,9 @@ internal static class ClientCache
 
     /// <summary>Parser diagnostic label.</summary>
     private const string ParseMode = "parse";
+
+    /// <summary>Label for Brotli pages.</summary>
+    private const string CompressedForm = "compressed";
 
     /// <summary>Changed page ordinal.</summary>
     private const int Middle = 22;
@@ -118,6 +127,7 @@ internal static class ClientCache
     {
         [] => RunTrialsAsync(),
         ["keyed"] => RunKeyedAsync(),
+        ["layouts"] => RunLayoutsAsync(),
         ["keyed", var directory] => RunKeyedAsync(directory),
         ["keyed-format3", var directory] => RunKeyedAsync(directory, format3Only: true),
         _ => DiagnoseAsync(args),
@@ -130,16 +140,7 @@ internal static class ClientCache
     private static async Task RunKeyedAsync(string? fixturePath = null, bool format3Only = false)
     {
         var raw = CreateKeyedPages();
-        var compressed = Array.ConvertAll(raw, static bytes =>
-        {
-            using var output = new MemoryStream();
-            using (var encoder = new BrotliStream(output, CompressionLevel.Optimal, leaveOpen: true))
-            {
-                encoder.Write(bytes);
-            }
-
-            return output.ToArray();
-        });
+        var compressed = Array.ConvertAll(raw, Compress);
         var directory = Directory.CreateDirectory(fixturePath ?? Path.Combine(Environment.CurrentDirectory, $"cache-{Guid.NewGuid():N}"));
         try
         {
@@ -148,7 +149,7 @@ internal static class ClientCache
             await Console.Out.WriteLineAsync($"payload bytes: raw={TotalBytes(raw)}, compressed={TotalBytes(compressed)}");
             await Console.Out.WriteLineAsync("form,layout,file_bytes,operation,allocated_p50,allocated_p95,retained_bytes,ms_p50,ms_p95");
             string[] layouts = format3Only ? [Format3Layout] : ["typed", Format3Layout, "sql", PagedLayout];
-            foreach (var (form, data) in new[] { ("raw", raw), ("compressed", compressed) })
+            foreach (var (form, data) in new[] { ("raw", raw), (CompressedForm, compressed) })
             {
                 foreach (var layout in layouts)
                 {
@@ -170,7 +171,7 @@ internal static class ClientCache
                     continue;
                 }
 
-                if (form == "compressed")
+                if (form == CompressedForm)
                 {
                     await MeasureClientAsync(form, "decompress-all", () => Inflate(data, raw));
                 }
@@ -184,6 +185,170 @@ internal static class ClientCache
             {
                 directory.Delete(recursive: true);
             }
+        }
+    }
+
+    /// <summary>Compares opens of one row with 64 page rows for the same data and codec.</summary>
+    /// <returns>Benchmark completion.</returns>
+    private static async Task RunLayoutsAsync()
+    {
+        var raw = CreateKeyedPages();
+        var compressed = Array.ConvertAll(raw, Compress);
+        var directory = Directory.CreateDirectory(Path.Combine(Environment.CurrentDirectory, $"cache-{Guid.NewGuid():N}"));
+        try
+        {
+            await Console.Out.WriteLineAsync($"{RuntimeInformation.FrameworkDescription}; {RuntimeInformation.OSDescription}; {Environment.ProcessorCount} logical CPUs");
+            await Console.Out.WriteLineAsync("form,journal,stage,one_ms_p50,rows_ms_p50,pair_diff_ms_p50,pair_diff_ci95_low,pair_diff_ci95_high,one_bytes_p50,rows_bytes_p50");
+            foreach (var (form, data) in new[] { ("raw", raw), (CompressedForm, compressed) })
+            {
+                foreach (var journal in new[] { 0, 1, JournalCommits })
+                {
+                    var one = Path.Combine(directory.FullName, $"{form}-{journal}-one.dbrx");
+                    var rows = Path.Combine(directory.FullName, $"{form}-{journal}-rows.dbrx");
+                    await SeedLayoutAsync(one, data, true, journal);
+                    await SeedLayoutAsync(rows, data, false, journal);
+                    await CompareAsync($"{form},{journal},open", () => OpenLayoutAsync(one, data, true), () => OpenLayoutAsync(rows, data, false));
+                    if (journal == 0)
+                    {
+                        await CompareAsync($"{form},{journal},row-codec", () => DecodeLayoutAsync(one, true), () => DecodeLayoutAsync(rows, false));
+                    }
+                }
+            }
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>Compresses one page.</summary>
+    /// <param name="bytes">Raw page.</param>
+    /// <returns>Brotli data.</returns>
+    private static byte[] Compress(byte[] bytes)
+    {
+        using var output = new MemoryStream();
+        using (var encoder = new BrotliStream(output, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            encoder.Write(bytes);
+        }
+
+        return output.ToArray();
+    }
+
+    /// <summary>Writes a checkpoint and then commits that replace one page.</summary>
+    /// <param name="path">Database file.</param>
+    /// <param name="data">Pages.</param>
+    /// <param name="single">Whether one row holds all pages.</param>
+    /// <param name="journal">Commits after the checkpoint.</param>
+    /// <returns>Seed completion.</returns>
+    private static async Task SeedLayoutAsync(string path, byte[][] data, bool single, int journal)
+    {
+        await using var file = await DatabaseFile.OpenAsync(path, Schema, Token);
+        for (var commit = 0; commit <= journal; commit++)
+        {
+            var version = commit;
+            _ = await file.WriteAsync(
+                async (tx, ct) =>
+                {
+                    if (single)
+                    {
+                        _ = await (version == 0 ? tx.Create(Bundles) : tx.Open(Bundles)).UpsertAsync([new(Root, version, data)], ct);
+                        return;
+                    }
+
+                    var pages = new Page[version == 0 ? data.Length : 1];
+                    for (var i = 0; i < pages.Length; i++)
+                    {
+                        var number = version == 0 ? i : Middle;
+                        pages[i] = new(Root, number, data[number]);
+                    }
+
+                    _ = await (version == 0 ? tx.Create(Pages) : tx.Open(Pages)).UpsertAsync(pages, ct);
+                    _ = await (version == 0 ? tx.Create(Headers) : tx.Open(Headers)).UpsertAsync([new(Root, version, data.Length)], ct);
+                },
+                Token);
+        }
+    }
+
+    /// <summary>Opens a database and verifies the pages after stopping the clock.</summary>
+    /// <param name="path">Database file.</param>
+    /// <param name="data">Expected pages.</param>
+    /// <param name="single">Whether one row holds all pages.</param>
+    /// <returns>Bytes and time of the open.</returns>
+    private static async Task<(long Bytes, double Ms)> OpenLayoutAsync(string path, byte[][] data, bool single)
+    {
+        var start = Start();
+        await using var file = await DatabaseFile.OpenAsync(path, Schema, Token);
+        var observed = Observe(start);
+        for (var i = 0; i < data.Length; i++)
+        {
+            CheckBytes(single ? file.Current.Open(Bundles).Current.Rows[Root].Pages[i] : file.Current.Open(Pages).Current.Rows[(Root, i)].Bytes, data[i]);
+        }
+
+        return observed;
+    }
+
+    /// <summary>Measures only the generated row codec on a parsed checkpoint.</summary>
+    /// <param name="path">Database file without a journal.</param>
+    /// <param name="single">Whether one row holds all pages.</param>
+    /// <returns>Bytes and time of decoding.</returns>
+    private static async Task<(long Bytes, double Ms)> DecodeLayoutAsync(string path, bool single)
+    {
+        var file = await File.ReadAllBytesAsync(path, Token);
+        using var document = await JournalRecoveryWork.ParseAsync(file.AsMemory(SHA256.HashSizeInBytes), Token);
+        var data = ReadPageElement(document.RootElement, single ? "bundles" : "pages");
+        var start = Start();
+        object? rows = single ? data.Deserialize(CacheJson.Default.BundleArray) : data.Deserialize(CacheJson.Default.PageArray);
+        var observed = Observe(start);
+        GC.KeepAlive(rows);
+        return observed;
+    }
+
+    /// <summary>Alternates both variants and reports the median paired difference with its 95% confidence interval.</summary>
+    /// <param name="label">CSV label.</param>
+    /// <param name="one">One-row variant.</param>
+    /// <param name="rows">Page-row variant.</param>
+    /// <returns>Output completion.</returns>
+    private static async Task CompareAsync(string label, Func<Task<(long Bytes, double Ms)>> one, Func<Task<(long Bytes, double Ms)>> rows)
+    {
+        const double normalQuantile = 1.96;
+        var results = new (double One, double Rows, double Difference, long OneBytes, long RowsBytes)[LayoutPairs];
+        for (var run = -KeyedWarmups; run < results.Length; run++)
+        {
+            // Alternate the order so that neither variant always follows the other's garbage.
+            var first = run % Second == 0;
+            var a = first ? await one() : default;
+            var b = await rows();
+            if (!first)
+            {
+                a = await one();
+            }
+
+            if (run >= 0)
+            {
+                results[run] = (a.Ms, b.Ms, b.Ms - a.Ms, a.Bytes, b.Bytes);
+            }
+        }
+
+        // Order statistics give a confidence interval of the median without assuming a distribution.
+        var margin = normalQuantile * Math.Sqrt(LayoutPairs) / Second;
+        const int middle = LayoutPairs / Second;
+        var differences = Sorted(static row => row.Difference);
+        var low = differences[(int)Math.Floor(middle - margin)];
+        var high = differences[(int)Math.Ceiling(middle + margin)];
+        var oneMs = Sorted(static row => row.One)[middle];
+        var rowsMs = Sorted(static row => row.Rows)[middle];
+        var oneBytes = Sorted(static row => row.OneBytes)[middle];
+        var rowsBytes = Sorted(static row => row.RowsBytes)[middle];
+        await Console.Out.WriteLineAsync(string.Create(
+            CultureInfo.InvariantCulture,
+            $"{label},{oneMs:F3},{rowsMs:F3},{differences[middle]:F3},{low:F3},{high:F3},{oneBytes:F0},{rowsBytes:F0}"));
+
+        double[] Sorted(Func<(double One, double Rows, double Difference, long OneBytes, long RowsBytes), double> select)
+        {
+            var values = Array.ConvertAll(results, row => select(row));
+            Array.Sort(values);
+            return values;
         }
     }
 
@@ -528,7 +693,7 @@ internal static class ClientCache
             start = Start();
             using var document = await JournalRecoveryWork.ParseAsync(payload, Token);
             var parse = Observe(start);
-            var data = ReadPageElement(document.RootElement);
+            var data = ReadPageElement(document.RootElement, "pages");
             start = Start();
             var rows = data.Deserialize(CacheJson.Default.PageArray) ?? throw new InvalidDataException("Missing typed pages.");
             var codec = Observe(start);
@@ -565,13 +730,14 @@ internal static class ClientCache
 
     /// <summary>Finds the typed page array in a legacy checkpoint.</summary>
     /// <param name="root">Checkpoint JSON.</param>
+    /// <param name="table">Stored table name.</param>
     /// <returns>Typed row data.</returns>
     /// <exception cref="InvalidDataException">The typed page table is missing.</exception>
-    private static JsonElement ReadPageElement(JsonElement root)
+    private static JsonElement ReadPageElement(JsonElement root, string table)
     {
         foreach (var entry in root.EnumerateArray())
         {
-            if (entry.ValueKind == JsonValueKind.Array && entry[0].ValueEquals("pages"))
+            if (entry.ValueKind == JsonValueKind.Array && entry[0].ValueEquals(table))
             {
                 return entry[Second];
             }

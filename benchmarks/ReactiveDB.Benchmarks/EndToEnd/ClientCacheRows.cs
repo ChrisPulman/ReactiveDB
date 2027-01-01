@@ -14,6 +14,9 @@ internal static partial class ClientCacheRows
     /// <summary>Whole-root definition.</summary>
     internal static readonly TableDefinition<string, Bundle> Roots = new("drive_cache", static row => row.Root);
 
+    /// <summary>Whole-root definition with the same generated codec as the page rows.</summary>
+    internal static readonly TableDefinition<string, Bundle> Bundles = new("bundles", static row => row.Root);
+
     /// <summary>Per-page definition.</summary>
     internal static readonly TableDefinition<(string Root, int Number), Page> Pages = new("pages", static row => (row.Root, row.Number));
 
@@ -23,10 +26,12 @@ internal static partial class ClientCacheRows
     /// <summary>Registered codecs.</summary>
     internal static readonly DatabaseSchema Schema = new DatabaseSchema()
         .Register(Roots, JsonMetadataServices.CreateValueInfo<Bundle[]>(new() { TypeInfoResolver = JsonTypeInfoResolver.Combine() }, new BundleCodec()))
+        .Register(Bundles, CacheJson.Default.BundleArray)
         .Register(Pages, CacheJson.Default.PageArray)
         .Register(Headers, CacheJson.Default.HeaderArray);
 
     /// <summary>Generated metadata for the page layout.</summary>
+    [JsonSerializable(typeof(Bundle[]))]
     [JsonSerializable(typeof(Page[]))]
     [JsonSerializable(typeof(Header[]))]
     internal sealed partial class CacheJson : JsonSerializerContext;

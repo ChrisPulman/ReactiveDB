@@ -56,7 +56,7 @@ public static class DatabaseIntegrity
         using var ownedDocument = document;
         using var ownedProtection = protection;
         var checkpoint = schema.Read(document.RootElement, token);
-        var recovered = await JournalFiles.RecoverAsync(fullPath, schema, checkpoint, protection, token).ConfigureAwait(false);
+        var recovered = await JournalFiles.RecoverAsync(fullPath, schema, checkpoint, protection, null, token).ConfigureAwait(false);
         var restored = await SqlRelations.RestoreAsync(recovered, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (protection is not null)
