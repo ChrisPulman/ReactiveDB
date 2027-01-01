@@ -31,7 +31,6 @@ These labels describe evidence in this repository and its recorded runs. Configu
 
 | Target | Verification | Evidence |
 | --- | --- | --- |
-| Windows 10 | **not verified** | |
 | Windows 11 | **native run** | X64 PlatformEngine smoke and strict hosted Arm64 matrix passed. |
 | Windows Server 2025 | **native run** | Strict hosted x64 matrix passed. |
 | macOS | **native run** | Hosted aggregate CI passed on x64 and Arm64. |

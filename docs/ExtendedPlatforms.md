@@ -2,11 +2,12 @@
 
 V1 targets native 64-bit desktop, server, container and embedded hosts. The engine is separate from ReactiveDB.UI, which remains a desktop application. Mobile and browser hosts have separate integration and persistence requirements. No 32-bit operating system or process is supported.
 
+Windows desktop qualification uses Windows 11. Microsoft no longer supports Windows 10, so it is not a target.
+
 The [extended platform workflow](../.github/workflows/platform-engine.yml) supplies repeatable qualification, not a claim that every listed machine has already passed. Retain a successful run URL, commit, exact OS release, architecture, SDK/runtime, filesystem and libc for each deployment baseline. The historical strict hosted release matrix in [PlatformVerification.md](PlatformVerification.md) remains a separate, stronger release gate.
 
 | System | Architecture | Verification | Evidence | .NET |
 | --- | --- | --- | --- | --- |
-| Windows 10 | x64 | **not verified** | No Windows 10 run evidence. | 10, 11 |
 | Windows 11 | x64, arm64 | **native run** | PlatformEngine passed on x64 Windows 11 build 26320. The strict hosted matrix passed on Windows 11 25H2 Arm64. | 10, 11 |
 | Windows Server | x64 | **native run** | Strict hosted matrix passed on Windows Server 2025 x64. | 10, 11 |
 | macOS | x64, arm64 | **native run** | Hosted aggregate CI passed on both architectures. | 10, 11 |
@@ -34,7 +35,7 @@ The aggregate test evidence and hosted run are recorded in [V1 expansion](V1Expa
 
 The `ios-simulator-recovery` job launches fresh iPhone and iPad simulators on pull requests and full dispatches. It checks the smoke at each launch and compares the last observed commit before SIGKILL with the restored row count. The `browser-engines` job runs the [browser tests](#browser-runs) in three engines. The existing workflow also builds the application hosts independently of ReactiveDB.UI and runs the [paged probe](PagedDatabase.md#reproduce-a-constrained-memory-run) under a memory limit. Manual profile `none` runs both engine frameworks on the hosted desktop targets and the standard and Alpine SDK containers. A hardware profile dispatch runs the two frameworks on the registered native runner. Record the browser version or device model when running an application on its target.
 
-Provision a trusted runner with label `reactivedb-<profile>`, Git, the native .NET prerequisites and sufficient writable local storage. Dispatch only trusted revisions on self-hosted machines. Select the actual architecture; the harness rejects emulated SDK processes and 32-bit hosts. RHEL/Fedora checks use `/etc/os-release`; embedded qualification intentionally permits vendor distributions. The operating system must also satisfy the chosen .NET runtime's support requirements; Windows 10 lifecycle and SDK availability require deployment-specific assessment.
+Provision a trusted runner with label `reactivedb-<profile>`, Git, the native .NET prerequisites and sufficient writable local storage. Dispatch only trusted revisions on self-hosted machines. Select the actual architecture; the harness rejects emulated SDK processes and 32-bit hosts. RHEL/Fedora checks use `/etc/os-release`; embedded qualification intentionally permits vendor distributions. The operating system must also satisfy the chosen .NET runtime's support requirements.
 
 Both .NET 10 and .NET 11 run the same TUnit executable. Its tests open a real `.dbrx` file, subscribe to the initial database snapshot, commit rows, consume the newer reactive snapshot, close, recover the journal, publish a format-3 checkpoint and reopen the checkpoint. All checks use awaited TUnit assertions; cancellation bounds a failed watch without timing sleeps. Failure to flush files or directory entries fails qualification. This does not replace power-loss qualification on the actual storage device.
 
@@ -43,7 +44,7 @@ Run locally from the repository root on the target machine. Set the hardware pro
 ```powershell
 $env:REACTIVEDB_EXPECT_ARCH = 'x64' # arm64 on native Arm64 hardware
 $env:REACTIVEDB_EXPECT_OS = 'windows' # linux or macos on those hosts
-$env:REACTIVEDB_EXPECT_PROFILE = 'windows10' # use the matching profile, or omit for a generic desktop run
+$env:REACTIVEDB_EXPECT_PROFILE = 'windows11' # use the matching profile, or omit for a generic desktop run
 dotnet run --project samples/PlatformEngine -c Release -f net10.0 -p:TreatWarningsAsErrors=true -- --report-trx --results-directory artifacts/platform
 dotnet run --project samples/PlatformEngine -c Release -f net11.0 -p:TreatWarningsAsErrors=true -- --report-trx --results-directory artifacts/platform
 ```
@@ -60,7 +61,7 @@ The workflow captures SDK, distribution and libc information, and uploads the av
 
 ### Hosted Raspberry Pi OS and embedded Linux
 
-Both hosted targets passed on 31 December 2026 in [run 52993967339](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52993967339), on .NET 11 only. Physical Raspberry Pi and embedded boards remain **not verified**. The `linux-userspace-recovery` matrix runs on pushes to `main` and manual dispatches with profile `none`. Allow 30 minutes per job. Pull requests are excluded.
+Both hosted targets passed on 31 December 2026 in [run 52993967339](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52993967339) and again for the merged revision in [run 53018167040](https://github.com/ChrisPulman/ReactiveDB/actions/runs/53018167040), on .NET 11 only. Physical Raspberry Pi and embedded boards remain **not verified**. The `linux-userspace-recovery` matrix runs on pushes to `main` and manual dispatches with profile `none`. Allow 30 minutes per job. Pull requests are excluded.
 
 | Evidence label | Official image and SHA-256 | Identity checks |
 | --- | --- | --- |

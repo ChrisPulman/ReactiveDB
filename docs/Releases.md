@@ -243,6 +243,25 @@ A clean rebuild of tag `v0.1.0-alpha.1` (commit `e2ba77553d26f0ef0dbebae0baf7ff8
 
 The result depends on the Defender cloud and can change without a new intelligence version. On 31 December 2026 a GitHub runner detected the package at 11:50 UTC. About 90 minutes later two new runners did not, with the same intelligence version `1.469.53.0`, the same package hash and a working cloud connection. Another computer still detected it. A clean scan is therefore evidence for that moment and not a guarantee.
 
+### Detection of 0.1.0-alpha.2 before publication
+
+On 31 December 2026 Defender intelligence `1.469.58.0` reported `Trojan:MSIL/FormBook.CD!MTB` for `ReactiveDB.dll` on both frameworks. It flagged local builds and the DLLs extracted from the unpublished `0.1.0-alpha.2` rehearsal ([run 53018333536](https://github.com/ChrisPulman/ReactiveDB/actions/runs/53018333536)). The release scan of that run had passed earlier the same evening with the same intelligence version. That build was not published.
+
+**Cause.** Defender matched one name in the metadata, `7D78CB380BF5EFB7B851409CA6A875F77DECF09D19B9149DA17A3EBF674BC0F9`. The C# compiler names a constant table after the SHA-256 of its bytes. These bytes were `0, 1, 2, 3, 4, 6, 8, 8, 0, 0`, the value sizes that the [SQLite file format](https://www.sqlite.org/fileformat2.html#record_format) defines. `SqliteSnapshot` used them to read SQLite files. FormBook steals passwords from the SQLite files of browsers, so it probably contains the same table. The detection remained after all executable code was set to zero, and disappeared when only this name was changed. It also affected reference assemblies, which contain no code.
+
+**Correction.** The table now has eight entries, and the two integer constants without stored bytes are handled in code. Decoding is unchanged. With the same intelligence version, the new DLLs, reference assemblies and package are clean.
+
+**Checks for real malware.**
+
+- A clean Linux build of commit `aa4e62c3cb693f42243b968cb762fd48dfc4d80c` gave files of the same length as the unsigned release files. They differ only in the build identifiers, the embedded source path and the addresses that the length of this path moves.
+- The 30 DLLs of the 15 packages import seven native functions, all of which open, flush, configure or close files. They do not start processes, use the registry or stored credentials, load or generate code, or run a module initializer. Network access is limited to the database links and `ReactiveDB.Http`.
+- Both embedded resources equal the files in the repository.
+- All 74 restored dependencies came from NuGet.org, have valid signatures and the locked content hash, are unchanged on disk and scan clean.
+
+The published `0.1.0-alpha.1` contains the same table. Its extracted .NET 11 DLL is also reported as `FormBook.CD!MTB`, and its package as `Wacatac.B!ml`, a machine learning result without a published reason. Microsoft has not confirmed either as a false positive. Use the next prerelease instead.
+
+The release scan used the same engine, intelligence version and scan method as the computer that reported the files. The remaining difference is probably the answer of the Defender cloud. After a clean release scan, also scan the extracted signed packages on an ordinary Windows computer before publication.
+
 ### Published artifact evidence
 
 The Windows x64 installation check for the GitHub `0.0.1-alpha.2` artifact used the tagged smoke source and package SHA-256 `887523B527A727510D15CED3B982CFD03516DF45FBBECC1FB91174B9E6FA3270`. Signature, timestamp, PDB and both Native AOT consumer checks passed. The NuGet.org archive below has a different hash.
