@@ -40,7 +40,7 @@ Signing can change whether Defender detects a file. Before publication, `verify-
 
 On GitHub Windows runners, Defender excludes drives `C:\` and `D:\`, cloud reporting (MAPS) is `0`, and archive scanning and real-time protection are off. A scan can therefore pass without checking the release files.
 
-Run `scripts/ScanRelease.cs` only on disposable Windows runners in GitHub Actions. It removes path exclusions, enables cloud reporting and archive scanning, and verifies the effective settings. No samples are submitted. It updates security intelligence, records the intelligence and engine versions, checks cloud connectivity and requires Defender to detect the standard EICAR test file. It scans ZIP and NuGet archives both in place and after safe extraction.
+Run `scripts/ScanRelease.cs` only on disposable Windows runners in GitHub Actions. It removes path exclusions, enables cloud reporting and archive scanning, and verifies the effective settings. No samples are submitted. It updates security intelligence, records the intelligence and engine versions, checks cloud connectivity and requires Defender to detect the standard EICAR test file. A new runner can still be updating Defender. The script then waits up to five minutes for each setup step, but only for the errors `0x800106ba` (service unavailable) and `0x80070652` (another installation in progress). It scans ZIP and NuGet archives both in place and after safe extraction.
 
 A missing input, empty folder, failed setup, unreachable cloud, failed EICAR check, unexpected scanner result or threat blocks publication.
 
@@ -261,6 +261,14 @@ On 31 December 2026 Defender intelligence `1.469.58.0` reported `Trojan:MSIL/For
 The published `0.1.0-alpha.1` contains the same table. Its extracted .NET 11 DLL is also reported as `FormBook.CD!MTB`, and its package as `Wacatac.B!ml`, a machine learning result without a published reason. Microsoft has not confirmed either as a false positive. Use the next prerelease instead.
 
 The release scan used the same engine, intelligence version and scan method as the computer that reported the files. The remaining difference is probably the answer of the Defender cloud. After a clean release scan, also scan the extracted signed packages on an ordinary Windows computer before publication.
+
+### Published 0.1.0-alpha.2
+
+[Run 53064350764](https://github.com/ChrisPulman/ReactiveDB/actions/runs/53064350764) published [0.1.0-alpha.2](https://github.com/ChrisPulman/ReactiveDB/releases/tag/v0.1.0-alpha.2) from commit `786c1f9a5e86eb76b9322224df6c846badde6045` on 1 January 2027, with the correction above. The Arm64 installer check failed twice before it scanned a file, because Defender was still updating itself on the new runner. Its third attempt passed with the same signed files.
+
+An ordinary Windows computer scanned these signed files before publication with intelligence `1.469.58.0` and found nothing. The NuGet packages and the Windows application archives were also scanned after extraction. After publication, all 40 files of the GitHub release were identical to the scanned files. The 15 packages on NuGet.org had valid signatures and the same contents apart from the signature, and they scanned clean before and after extraction. The SHA-256 of the `ReactiveDB` package on NuGet.org is `82084f043bf27be80faa3f5a099cf56a261d7488b19c169b08177749e85cf989`.
+
+Defender can still change its answer later.
 
 ### Published artifact evidence
 

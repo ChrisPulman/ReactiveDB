@@ -29,10 +29,13 @@ public sealed class StatusBarTests
     {
         var (bar, work) = (Bar(view), view.Shell.Work);
         var height = bar.Bounds.Height;
-        bar.NoticeTime = ShortTime;
+
+        // A slow computer can need longer than the short time to display the message, so it starts to pass only after it was seen.
+        bar.NoticeTime = TimeSpan.MaxValue;
         work.Report("Exported to /tmp/rows.csv");
         await Interface.UntilAsync(() => HasText(bar, "Exported"));
         await Assert.That(bar.Bounds.Height).IsEqualTo(height);
+        bar.NoticeTime = ShortTime;
         await Interface.UntilAsync(() => work.Latest.Value.Text.Length == 0);
         await Interface.UntilAsync(() => !HasText(bar, "Exported"));
         await Assert.That(bar.Bounds.Height).IsEqualTo(height);

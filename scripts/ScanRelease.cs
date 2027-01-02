@@ -23,7 +23,7 @@ var summary = new StringBuilder("### Microsoft Defender release scan\n\n");
 try
 {
     var paths = Array.ConvertAll(args, Path.GetFullPath);
-    var scanner = new ReleaseScan(FindScanner(), RunAsync);
+    var scanner = new ReleaseScan(FindScanner(), RunAsync, Task.Delay);
     var versions = await scanner.PrepareAsync();
     _ = summary.AppendLine(versions).AppendLine();
     await scanner.ProveAsync(WriteTestFile);
