@@ -10,23 +10,25 @@ using System.IO.Compression;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 
-const int ExpectedCount = 17;
+const int ExpectedCount = 19;
 
 const int MaximumArguments = 2;
 
-const int InventoryEnd = 4;
+const int InventoryEnd = 5;
 
-const int SalesStart = 5;
+const int SalesStart = 6;
 
-const int SalesEnd = 12;
+const int SalesEnd = 13;
 
-const int FileSample = 13;
+const int AttachmentSample = 14;
 
-const int CsvSample = 14;
+const int FileSample = 15;
 
-const int UnnestSample = 15;
+const int CsvSample = 16;
 
-const int UnpivotSample = 16;
+const int UnnestSample = 17;
+
+const int UnpivotSample = 18;
 
 if (args.Length is < 1 or > MaximumArguments)
 {
@@ -95,7 +97,16 @@ if (blocks.Length != ExpectedCount)
 
 // Each range is one independent program; continuation blocks retain their original order.
 (int Start, int End)[] groups =
-    [(0, InventoryEnd), (SalesStart, SalesEnd), (FileSample, FileSample), (CsvSample, CsvSample), (UnnestSample, UnnestSample), (UnpivotSample, UnpivotSample)];
+    [
+        (0, 0),
+        (1, InventoryEnd),
+        (SalesStart, SalesEnd),
+        (AttachmentSample, AttachmentSample),
+        (FileSample, FileSample),
+        (CsvSample, CsvSample),
+        (UnnestSample, UnnestSample),
+        (UnpivotSample, UnpivotSample)
+    ];
 
 var root = Directory.CreateTempSubdirectory("reactivedb-readme-");
 

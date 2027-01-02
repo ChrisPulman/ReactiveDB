@@ -8,37 +8,83 @@
 
 ---
 
-ReactiveDB is a pure C# database library for SQL and typed tables, asynchronous queries and reactive subscriptions on .NET 10 and .NET 11. Store data in memory or persist it in a `.dbrx` database file. Explicit column selectors and source-generated JSON metadata support Native AOT applications.
+ReactiveDB is an embedded C# database for .NET 10 and .NET 11. Use it when your app needs local SQL, typed tables or live query results without a database server. Keep data in memory or save it to a `.dbrx` file.
 
-ReactiveDB is under active development. Review the query boundaries and persistence limits below before choosing it for an application.
-
-Track the remaining release blockers in the [production readiness checklist](docs/ProductionReadiness.md). Tasks are removed as their acceptance evidence is verified in individual PRs.
-
-![ReactiveDB workflow](branding/ReactiveDB-overview.svg)
-
-[Explore ReactiveDB connectivity diagrams](docs/Connectivity.md) for local and networked applications, reactive subscriptions, links between sites, database attachments and file formats.
-
-[Follow six factory data flows](docs/FactoryFlows.md) and [run the C# examples](docs/FactoryFlows.md#run-the-c-examples) to see local writes, live dashboards, two-way factory links and automatic reconnection without polling.
-
-[Run Factory A, Factory B and central on separate computers](docs/FactorySites.md) with persistent storage, per-site certificates and LAN or internet configuration.
-
-[Review the V1 expansion](docs/V1Expansion.md) for the opt-in paged column store, browser persistence, WebSocket links, offline synchronization and extended engine platform targets. The desktop application remains desktop-only.
-
-[Subscribe to a remote query](docs/ReactiveLinks.md) over a V1 database link. Receive committed snapshots in multiple applications without polling, and restore subscriptions after a connection loss.
-
-[Install](#installation) · [Quick start](#getting-started) · [Database files](#file-backed-databases) · [API guide](#api-guide) · [SQL examples](#more-sql-examples) · [Desktop application](#desktop-application)
+**0.1.0-beta.1 is a prerelease for evaluation.** The planned features are complete. APIs and file formats can still change. There is no guarantee of production readiness.
 
 ## Installation
 
-Use a .NET 10 or .NET 11 application on a [supported platform](docs/PlatformVerification.md#support-status). The releases so far are prereleases, so add `--prerelease`:
+In a .NET console project, include `--prerelease` to install the beta.
 
 ```sh
 dotnet add package ReactiveDB --prerelease
 ```
 
-Prereleases are for testing. APIs and file formats can still change, so keep a copy of your data. [Report problems and ideas](https://github.com/ChrisPulman/ReactiveDB/issues) with the version, the operating system and the steps that lead to the problem.
+Replace `Program.cs` with this example and run `dotnet run`. It prints `42`.
 
-The verified matrix covers Ubuntu 26.04 LTS (x64 and Arm64), Windows Server 2025 (x64), Windows 11 25H2 (Arm64), and macOS 26 (x64 and Arm64). See [platform verification](docs/PlatformVerification.md) for the exact RIDs, exclusions, and the known upstream macOS Native AOT warning.
+```csharp
+using ReactiveDB;
+
+var db = new Database();
+await foreach (var row in db.Current.QuerySql("SELECT 42 AS answer", CancellationToken.None))
+{
+    Console.WriteLine(row["answer"]);
+}
+```
+
+[Getting started](#getting-started) · [Packages](#packages) · [Database files](#file-backed-databases) · [API guide](#api-guide) · [SQL examples](#more-sql-examples) · [Desktop application](#desktop-application)
+
+## Features
+
+| Task | What you can do |
+| --- | --- |
+| Query and update data | Use [SQL](docs/Queries.md) or [typed tables](#read-and-write-typed-rows). Read a snapshot or commit changes to several tables in [one transaction](#catalog-and-transactions). |
+| Follow changes | Subscribe to [reactive queries](#sql-writes-and-reactive-subscriptions). [Slow observers](docs/ReactiveContracts.md) can skip intermediate snapshots. |
+| Save and recover | Reopen a [.dbrx file](#file-backed-databases) to replay the journal after the last checkpoint. Inspect `DatabaseFile.PendingJournal` before scheduling a checkpoint. [Encryption](docs/EncryptedStorage.md) requires an application-supplied key. |
+| Store measurements | The [paged column store](docs/PagedDatabase.md) reads pages on demand. Use a separate file for fixed-width rows with increasing keys. |
+| Exchange files | Read and write [CSV](#csv-and-snapshots), [JSON](docs/json-write.md), [JSON Lines](docs/json-lines.md), [Parquet](docs/parquet-reader.md) and [Arrow IPC](#arrow-ipc-import-and-export). Optional packages cover [Excel, ORC, Avro, Iceberg and Delta Lake](docs/OptionalFileReaders.md). See each guide for supported types and codecs. |
+| Connect to other sources | [Migrate a SQLite snapshot](#sqlite-snapshot-queries-and-migration), query [SQL Server, PostgreSQL, MySQL or SQLite](docs/LiveDatabases.md) through a provider or read a bounded [HTTP object](docs/HttpObjects.md) from a trusted URL. |
+| Connect applications | Expose named operations over [V1 links with mutual TLS](docs/SecureDatabaseLinks.md). Clients can [subscribe to results](docs/ReactiveLinks.md). SQL stays on the host. |
+| Work offline | [Synchronize key/value changes](docs/DistributedSync.md) in a dedicated file. SQL tables do not replicate automatically. |
+| Run in a browser | Save checkpoint images in [IndexedDB](docs/BrowserStorage.md) from WebAssembly. Use [authenticated WebSocket links](docs/WebSocketLinks.md) for remote operations. |
+| Inspect or deploy | Manage data in the [desktop application](docs/ReactiveDBUI.md). For [Native AOT](docs/NuGetConsumer.md), use explicit column selectors and source-generated JSON metadata for persistent typed tables. |
+
+![ReactiveDB workflow](branding/ReactiveDB-overview.svg)
+
+See the [connectivity diagrams](docs/Connectivity.md), [run six factory examples](docs/FactoryFlows.md#run-the-c-examples) or [connect sites on separate computers](docs/FactorySites.md).
+
+## Packages
+
+Run `dotnet add package <package-id> --prerelease` for each package you need.
+
+| Package ID | Purpose |
+| --- | --- |
+| `ReactiveDB` | Core SQL engine, typed tables, subscriptions, files and database links |
+| `ReactiveDB.Paged` | Demand-paged column files |
+| `ReactiveDB.Browser` | IndexedDB checkpoint storage |
+| `ReactiveDB.Sync` | Offline change tracking and synchronization |
+| `ReactiveDB.Http` | Read-only HTTP objects with size limits |
+| `ReactiveDB.Excel` | Read and write XLSX worksheets |
+| `ReactiveDB.Orc` | Read and write ORC files |
+| `ReactiveDB.Avro` | Read and write Avro object container files |
+| `ReactiveDB.Iceberg` | Read Iceberg snapshots and history |
+| `ReactiveDB.DeltaLake` | Read Delta Lake partitions and history |
+| `ReactiveDB.Relational` | Shared APIs for live relational providers |
+| `ReactiveDB.Sqlite` | Connect to live SQLite databases |
+| `ReactiveDB.SqlServer` | Connect to SQL Server |
+| `ReactiveDB.PostgreSql` | Connect to PostgreSQL |
+| `ReactiveDB.MySql` | Connect to MySQL |
+
+## Platforms and known limits
+
+The [release matrix](docs/PlatformVerification.md#support-status) covers Windows 11 25H2 Arm64, Windows Server 2025 x64, Ubuntu 26.04 LTS and macOS 26 (both x64 and Arm64). The [extended engine checks](docs/ExtendedPlatforms.md) also cover Windows 11 x64. Windows 10 and 32-bit processes are outside the target matrix. Physical mobile and embedded devices are unverified. See the matrix for the upstream .NET 11 Native AOT warning on macOS Arm64.
+
+- One process owns a database file at a time. Share its open handle. [Back up the database](#file-backed-databases) before upgrading.
+- Only open trusted SQLite files in the desktop application. Its native SQLite provider has [accepted, unresolved FTS5 findings](docs/security-review.md#native-dependency-findings). The core package does not load that provider.
+
+[Report problems](https://github.com/ChrisPulman/ReactiveDB/issues) with the version, operating system and steps to reproduce them.
+
+### Build a local package
 
 To build the current source, install the .NET 11 SDK and run this command from the repository root.
 
@@ -176,30 +222,6 @@ Each subscription to `InsertInto` attempts a fresh atomic batch. A duplicate key
 
 `WatchAsync()` yields the initial snapshot and the latest version after a change. Slow observers can skip intermediate versions. Cancel or dispose the enumerator to stop. Use `ToSignal()` for an observable, or `ForEachSignal` to await callbacks sequentially.
 
-### Attach another database
-
-Use a connection to query a primary database and attached databases together. This complete in-memory example creates a writable attachment and reads its table by alias:
-
-```csharp
-using ReactiveDB;
-
-var token = CancellationToken.None;
-var primary = new Database();
-await using var connection = new DatabaseConnection(primary);
-await connection.ExecuteSqlAsync("ATTACH ':memory:' AS scratch", token);
-await connection.ExecuteSqlAsync("CREATE TABLE scratch.items (id INTEGER PRIMARY KEY, name TEXT)", token);
-await connection.ExecuteSqlAsync("INSERT INTO scratch.items VALUES (1, 'Notebook')", token);
-
-await foreach (var row in connection.QuerySql("SELECT name FROM scratch.items", token))
-{
-    Console.WriteLine(row["name"]);
-}
-
-await connection.DetachAsync("scratch", token);
-```
-
-Unqualified names initially refer to the primary database. Run `USE warehouse` or `USE warehouse.reporting` through the connection to switch catalogs or schemas. Run `USE reactivedb` to return to the primary catalog. You can also qualify tables and views as `alias.table` or `alias.schema.table`. A connection can inspect attachments with `SHOW DATABASES`, `SHOW ALL TABLES`, `SHOW SCHEMAS FROM alias`, `SHOW TABLES FROM alias.schema`, and `DESCRIBE alias.schema.table`. An attachment alias takes precedence over a same-named primary schema; qualify that primary schema with `reactivedb`. Attachments are writable by default. Use `READ_ONLY` when attaching a file to reject writes, or `READ_WRITE` to state writable access explicitly. File attachments require an attachment root configured on the connection, and paths must stay within that root. See [attached databases](docs/Attachments.md) for permissions, ownership, SQL syntax and cross-database queries.
-
 ### Catalog and transactions
 
 Define column selectors once when creating a named table. These selectors keep query binding free of reflection. This example uses the `orders` table above.
@@ -324,6 +346,30 @@ Console.WriteLine(removed[0]["region"]); // West
 
 The signal runs the statement once per subscription. A second subscription here would emit no rows because the order has already been deleted. Results are buffered before publication. Use `ExecuteSqlAsync` without a `RETURNING` clause when you only need a count.
 
+### Attach another database
+
+Use a connection to query a primary database and attached databases together. This complete in-memory example creates a writable attachment and reads its table by alias:
+
+```csharp
+using ReactiveDB;
+
+var token = CancellationToken.None;
+var primary = new Database();
+await using var connection = new DatabaseConnection(primary);
+await connection.ExecuteSqlAsync("ATTACH ':memory:' AS scratch", token);
+await connection.ExecuteSqlAsync("CREATE TABLE scratch.items (id INTEGER PRIMARY KEY, name TEXT)", token);
+await connection.ExecuteSqlAsync("INSERT INTO scratch.items VALUES (1, 'Notebook')", token);
+
+await foreach (var row in connection.QuerySql("SELECT name FROM scratch.items", token))
+{
+    Console.WriteLine(row["name"]);
+}
+
+await connection.DetachAsync("scratch", token);
+```
+
+Names start in the primary database. Use `alias.schema.table` to qualify a name or `USE warehouse.reporting` to switch the active catalog and schema. Return with `USE reactivedb`. An attachment alias takes priority over a primary schema with the same name. File attachments must stay under the configured root and are writable by default. Use `READ_ONLY` to prevent writes. See [attached databases](docs/Attachments.md) for catalog inspection, access modes and cross-database queries.
+
 ## Concurrent telemetry and local caching
 
 Share one [IoT ingestion queue](docs/iot-ingestion.md) across producers writing to a typed table. Configure capacity, maximum rows per batch and collection time. Await each insert to learn whether its batch committed. A duplicate key fails the whole batch. Writers outside the queue can still encounter transaction conflicts.
@@ -369,15 +415,15 @@ Subsequent commits write one checksummed segment per transaction to a sibling `.
 
 For a packed desktop index, see the [client cache guide](docs/ClientCache.md) for atomic page updates, consistent reads and subscription lifetimes.
 
-Call `await file.CheckpointAsync(CancellationToken.None);` periodically to consolidate a snapshot and prune covered segments. Concurrent commits beyond the snapshot remain available for replay. Closing alone leaves the journal in place. For a backup, pause writes, checkpoint, close and copy the database file. If you skip compaction, copy both the closed database file and its matching `.wal` directory together.
+Use `file.PendingJournal.Segments` and `file.PendingJournal.Bytes` to see how much work the next open will replay. Call `await file.CheckpointAsync(CancellationToken.None);` periodically to consolidate a snapshot and prune covered segments. Concurrent commits beyond the snapshot remain available for replay. Closing alone leaves the journal in place. For a backup, pause writes, checkpoint, close and copy the database file. If you skip compaction, copy both the closed database file and its matching `.wal` directory together.
 
-The catalog stays in memory. Recovery buffers one file at a time, and compaction buffers a complete checkpoint. ReactiveDB uses its own UTF-8 JSON formats with SHA-256 prefixes. It reads legacy `ReactiveDB/1` checkpoints and writes `ReactiveDB/Checkpoint2` checkpoints and `ReactiveDB/WAL1` segments. Older builds cannot replay these segments. A successful file-backed commit, checkpoint, backup or restore is durably acknowledged: the file and its directory entry were flushed to stable storage before the call returned. The guarantee assumes a local filesystem and storage that honour flushes; see the [persistence durability contract](docs/durability.md) for platform guarantees, limitations and power-loss evidence.
+The relational catalog stays in memory. Recovery reads one journal segment at a time. The file format depends on the features used. Older builds may reject newer checkpoints or journal segments. Durable writes require a local filesystem and storage that honour flushes. See the [persistence durability contract](docs/durability.md) for platform guarantees, limitations and power-loss evidence.
 
 Use the [query guide](docs/Queries.md) for expressions, joins, grouping, sorting, set operations and limits.
 
 ## Parquet imports
 
-Use `table.InsertParquetAsync` for full records or `table.InsertParquetByFieldIdAsync` for selected fields. Both accept a seekable stream, a `ParquetReadLimits` instance and a typed row projector. A failed read or projection leaves the table unchanged. The [telemetry example](docs/parquet-atomic-import.md) shows how to skip unused payloads, preserve aliases across schema renames and set independent limits for file bytes, rows, physical values and decoded bytes.
+Use `table.InsertParquetAsync` for full records or `table.InsertParquetByFieldIdAsync` for selected fields. Both accept a seekable stream, a `ParquetReadLimits` instance and a typed row projector. A failed read or projection leaves the table unchanged. The [telemetry example](docs/parquet-atomic-import.md) shows how to skip unused payloads, preserve aliases across schema renames and set independent limits for file bytes, rows, physical values and decoded bytes. See the [fixed Parquet limits](docs/parquet-reader.md#limits).
 
 ## Excel workbooks
 
@@ -385,11 +431,15 @@ Install `ReactiveDB.Excel` to stream XLSX rows with `ExcelWorkbook.ReadAsync` an
 
 ## ORC files
 
-Install `ReactiveDB.Orc` to enumerate records from a seekable stream with `OrcFile.ReadAsync`. The managed reader supports uncompressed, zlib, Snappy, LZ4 and Zstandard files and preserves nested fields, decimal scales and nanosecond timestamps. See the [streaming example](docs/OptionalFileReaders.md#read-an-orc-file) and [type mappings and limits](docs/OrcInterchange.md). The optional `ReactiveDB.Iceberg` package also supports snapshot selection by branch or tag, and by timestamp via the snapshot log; see [Iceberg history](docs/IcebergHistory.md).
+Install `ReactiveDB.Orc` to enumerate records from a seekable stream with `OrcFile.ReadAsync`. The managed reader supports uncompressed, zlib, Snappy, LZ4 and Zstandard files and preserves nested fields, decimal scales and nanosecond timestamps. See the [streaming example](docs/OptionalFileReaders.md#read-an-orc-file) and [type mappings and limits](docs/OrcInterchange.md).
 
 Use [OrcReadOptions](docs/OptionalFileReaders.md#project-an-orc-page) to select columns, skip rows and bound the decoded stripe size.
 
 Export typed rows with `OrcFile.WriteAsync` and `OrcWriteOptions` to choose uncompressed, zlib, Snappy, LZO, LZ4 or Zstandard output. Set `StripeRows` and `BlockSize` to control stripe and compression-block sizes. Existing writer overloads retain uncompressed output. See [ORC interchange](docs/OrcInterchange.md) for supported types and limits.
+
+## Iceberg and Delta Lake
+
+Use `ReactiveDB.Iceberg` to select a snapshot by branch, tag or timestamp. See [Iceberg history](docs/IcebergHistory.md).
 
 Install `ReactiveDB.DeltaLake` to inspect [typed Delta Lake partitions](docs/DeltaLakePartitions.md). Use `ReadPartitionsAsync` to select sites or dates before opening Parquet files. Use [Delta Lake history](docs/DeltaLakeHistory.md) to stream commit summaries or inspect individual actions over a range of versions.
 
@@ -420,19 +470,13 @@ Lists retain their order and repeated paths. Each `*` or `?` glob matches filena
 
 ReactiveDB supports [mutually recursive CTEs](docs/MutualRecursion.md) with `UNION` and `UNION ALL`. Each relation can use its own `USING KEY` clause to retain one result per key.
 
-Current limitations include page storage, full SQL grammar, optimizer, vectorized execution, multi-level correlation, full type and function libraries, Parquet and extensions. See the [fixed Parquet limits](docs/parquet-reader.md#limits).
-
 ## Arrow IPC import and export
 
-Arrow IPC streams and files support temporal values as well as primitive columns. Dates map to `DateOnly`, times to `TimeOnly`, unzoned timestamps to `DateTime` with `Kind` set to `Unspecified`, zoned timestamps to UTC `DateTimeOffset`, and durations to `TimeSpan`. Reading requires values to fit the corresponding .NET type and to be exact at tick precision.
+Read and write Arrow IPC streams and files. See [Arrow temporal types](docs/ArrowTemporal.md) for the .NET mappings, time zones and precision limits.
 
-IPC stream and file readers also accept `LargeBinary`, `LargeUtf8` and `FixedSizeBinary`. Re-exporting a managed batch or slice preserves these layouts, including when using leased exports. Ordinary schema-based writes retain their existing mappings.
+Use `InsertArrowStreamAsync` for a stream or `InsertArrowFileAsync` for a seekable file. Set byte, row and cell limits with `ArrowReadLimits`. The [atomic import example](docs/arrow-atomic-import.md) maps each batch and row index to a typed row. Failure before commit leaves the table unchanged.
 
-When writing row dictionaries, declare these .NET types in the column schema. Dates are written as date32, times as nanoseconds, and timestamps and durations as microseconds. `DateTime` values must have `Kind` set to `Unspecified`; timestamp and duration values must be exact to a microsecond. See [Arrow temporal types](docs/ArrowTemporal.md) for units, time zones and validation details.
-
-To import telemetry into a typed table, call `table.InsertArrowStreamAsync(source, limits, projector, token)` for an IPC stream or `table.InsertArrowFileAsync` for a seekable IPC file. Set `ArrowReadLimits(maxBytes, maxRows, maxCells)` for the whole import. The cell count includes nulls and dictionary entries. Your projector maps a batch and a zero-based row index to a table row. All rows commit together, so malformed input, exceeded limits or cancellation before commit leave the table unchanged. See [atomic Arrow import](docs/arrow-atomic-import.md) for an example.
-
-To send telemetry in standalone Arrow IPC streams of up to 1,024 rows and 1 MiB each, iterate over `ArrowIpc.ExportBatchesAsync(batch, 1024, 1_048_576, System.Buffers.MemoryPool<byte>.Shared, token)` with `await foreach`. Inside the loop, use `using (lease) { await SendAsync(lease.Memory, token); }` so the buffer stays valid until your send completes. The next batch waits for you to dispose the lease and any copies created with `Retain()`. See [managed Arrow export](docs/arrow-managed-export.md) for examples and limits.
+For [managed Arrow export](docs/arrow-managed-export.md), `ArrowIpc.ExportBatchesAsync` limits rows and bytes per message. It preserves `LargeBinary`, `LargeUtf8` and `FixedSizeBinary` layouts. Keep the lease until the send completes. Dispose it and any retained copies before requesting the next batch.
 
 ## Avro import and export
 
@@ -440,11 +484,11 @@ The optional `ReactiveDB.Avro` package reads and writes Avro object container fi
 
 ## Live databases
 
-The [optional live adapters](docs/LiveDatabases.md) support parameterized commands, streaming queries and transactions over application-supplied SQLite, PostgreSQL, MySQL and SQL Server providers. Use the SQLite adapter to import live rows into typed tables. These development projects are separate from the core package.
+The [optional live adapters](docs/LiveDatabases.md) support parameterized commands, streaming queries and transactions over application-supplied SQLite, PostgreSQL, MySQL and SQL Server providers. Use the SQLite adapter to import live rows into typed tables. Live adapters do not subscribe to source changes.
 
 ## Desktop application
 
-[ReactiveDB.UI](docs/ReactiveDBUI.md) creates, queries and maintains `.dbrx` databases and works with every adapter on Windows, Linux and macOS. The [releases](https://github.com/ChrisPulman/ReactiveDB/releases) contain a Windows installer (`.msi`) and archives for each system, starting with version 0.1.0-alpha.1. [Install on Windows](docs/ReactiveDBUI.md#install-on-windows) explains the installer. Prereleases do not update themselves.
+[ReactiveDB.UI](docs/ReactiveDBUI.md) creates, queries and maintains `.dbrx` databases and works with every adapter on Windows, Linux and macOS. The [releases](https://github.com/ChrisPulman/ReactiveDB/releases) contain a Windows installer (`.msi`) and archives for each system. [Install on Windows](docs/ReactiveDBUI.md#install-on-windows) explains the installer. Prereleases do not update themselves.
 
 To run it from the source code:
 
@@ -462,7 +506,7 @@ Named reads include stored generated values and evaluate virtual generated colum
 
 Use [`SqliteMigration.ImportAsync`](docs/SqliteMigration.md) for ordinary SQLite tables and [`SqliteMigration.ImportWithoutRowIdAsync`](docs/SQLiteWithoutRowId.md) for tables stored by primary key. Use `ImportNamedAsync` to map declared column names or `ImportQueryAsync` to filter and project values before transfer. All four APIs transfer an immutable snapshot into a typed memory or durable table. Explicit converters preserve keys and nulls. Publication is atomic by default. If a consistent offline copy includes a write-ahead log, use [`SqliteSnapshot.OpenWalAsync`](docs/SqliteSnapshots.md#immutable-wal-snapshots) to include committed changes before migration.
 
-Use [`SqliteMigration.ImportTablesAsync`](docs/SqliteCatalogMigration.md) to profile and atomically import selected snapshot tables into a SQL catalog, or all user tables with an empty list. It keeps primary keys, NOT NULL constraints and compatible literal defaults. Portable CHECK constraints preserve compatible numeric column comparisons, exact thresholds, ranges, membership lists and null tests. It materializes generated columns and rebuilds supported explicit indexes. Supported inline and table-level UNIQUE and immediate foreign-key constraints are preserved and validated before publication, including self-references and cycles among selected tables. Unsupported definitions are omitted; review the migrated schema before writing new rows. Triggers require separate setup.
+Use [`SqliteMigration.ImportTablesAsync`](docs/SqliteCatalogMigration.md) to import selected tables into a SQL catalog in one transaction. An empty list selects all user tables. Generated columns become stored values. Review the resulting keys, constraints, defaults and indexes. Unsupported definitions are omitted. Set up triggers separately.
 
 ## API guide
 

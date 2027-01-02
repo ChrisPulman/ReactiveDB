@@ -1,6 +1,12 @@
 # ReactiveDB
 
-ReactiveDB is an experimental embedded database for .NET 10 and .NET 11. Use typed tables, snapshot reads and asynchronous streams in C# without running a database server.
+ReactiveDB is an embedded database for .NET 10 and .NET 11. Use typed tables, snapshot reads and asynchronous streams in C# without running a database server.
+
+**0.1.0-beta.1 is a prerelease for evaluation.** APIs and file formats may change. Back up your data before upgrading. Production readiness is not guaranteed.
+
+```sh
+dotnet add package ReactiveDB --prerelease
+```
 
 ## Query a series
 
@@ -44,6 +50,6 @@ await foreach (var order in orders.ReadAsync())
 }
 ```
 
-Use `WatchAsync()` for the current snapshot and subsequent changes. A slow subscriber may skip intermediate snapshots. For persistence, register the schema with source-generated JSON metadata and open a `.dbrx` file with `DatabaseFile.OpenAsync`. Keep the checkpoint and journal files together.
+Use `WatchAsync()` for the current snapshot and subsequent changes. A slow subscriber may skip intermediate snapshots. For persistence, register the schema with source-generated JSON metadata and open a `.dbrx` file with `DatabaseFile.OpenAsync`. Share one open handle in one process. Use `DatabaseFile.PendingJournal` to check the segment count and byte size before a checkpoint. Keep the checkpoint and journal files together.
 
 See the [user guide](https://github.com/ChrisPulman/ReactiveDB#readme) for transactions, Native AOT, reactive queries, supported SQL and storage limits.

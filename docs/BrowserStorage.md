@@ -1,5 +1,11 @@
 # Browser storage
 
+Version 0.1.0-beta.1 is a prerelease for evaluation. It is not a stable release and does not promise production readiness.
+
+```shell
+dotnet add package ReactiveDB.Browser --prerelease
+```
+
 ReactiveDB.Browser uses real IndexedDB transactions to persist standalone `.dbrx` checkpoint images. It runs in browser WebAssembly and retains the existing `Database`, `WatchAsync`, SQL, transactions and reactive query APIs through `BrowserDatabase.Database`. It has no UI dependency.
 
 The store accepts browser-owned read and write bindings. The WebAssembly sample
@@ -88,7 +94,7 @@ Deploy `reactivedb-storage.js` of the same package version. `OpenAsync` throws `
 
 `samples/BrowserStorage` is a small notes page. At every start it compares the number of its acknowledged visits, which it keeps in local storage, with the visits in IndexedDB. It shows `BROWSER_STORAGE_PASS` with the number of earlier visits, or `BROWSER_STORAGE_FAIL` when saved data is missing. It also saves twice at the same time, waits for reactive query results, and imports a checkpoint of an early release once. With its buttons you can add and save notes in several tabs and exceed the quota. Run it with `dotnet run --project samples/BrowserStorage -f net10.0`. The WebAssembly workload is not needed for this. If the browser removes local storage and IndexedDB together, the sample starts again with visit 1.
 
-`tests/ReactiveDB.Browser.EndToEndTests` publishes this sample and runs it in Chromium, Firefox and WebKit. See [browser runs](ExtendedPlatforms.md#browser-runs) for the commands, results and limits.
+`tests/ReactiveDB.Browser.EndToEndTests` publishes this sample and runs it in Chromium, Firefox and WebKit. See [browser runs](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/ExtendedPlatforms.md#browser-runs) for the commands, results and limits.
 
 Portable TUnit tests in `tests/ReactiveDB.Browser.Tests` cover checkpoint recovery, reactive notifications, corrupt-image rejection, failed publication and retry, overlapping saves, conflicts and reload, and managed interop encoding, errors and cancellation boundaries. On 29 December 2026 all 21 passed on Windows x64 on each target, with complete coverage of the managed library:
 

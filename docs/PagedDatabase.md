@@ -1,10 +1,16 @@
 # Demand-paged V1 column files
 
+Version 0.1.0-beta.1 is a prerelease for evaluation. It is not a stable release and does not promise production readiness.
+
+```shell
+dotnet add package ReactiveDB.Paged --prerelease
+```
+
 Use `ReactiveDB.Paged` for a growing series of fixed-width measurements with an increasing primary key. It owns one local `.dbrx` file, opened exclusively. Opening reads two commit slots. Rows and the primary index stay on disk until requested. The existing `DatabaseFile` API still opens ordinary relational checkpoints, including older files. Choose a different path for a column file. Never point one writer at a file belonging to the other profile. ReactiveDB never converts a relational file to a column file, neither when it opens nor in the background. To move data, read it with a query and append it to a new column file.
 
 ## Write, watch and reopen
 
-Reference [ReactiveDB.Paged](../src/ReactiveDB.Paged/ReactiveDB.Paged.csproj) in a .NET 10 or 11 console application. The first column is the signed 64-bit primary key. This example uses the second for a sensor reading. Choose a fresh path.
+Install `ReactiveDB.Paged` in a .NET 10 or .NET 11 console application. The first column is the signed 64-bit primary key. This example uses the second for a sensor reading. Choose a fresh path.
 
 ```csharp
 using ReactiveDB;
@@ -87,7 +93,7 @@ Without a shared budget, each limit has its own scope:
 | Setting | Scope |
 | --- | --- |
 | `cacheBytes` | One open `PagedDatabase`, shared by its snapshots, queries and subscriptions. Two open files have two caches. |
-| `query_memory_bytes` and the other [session settings](SessionSettings.md) | One running SQL statement. Each subscription evaluates its query as an own statement with an own budget. |
+| `query_memory_bytes` and the other [session settings](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/SessionSettings.md) | One running SQL statement. Each subscription evaluates its query as an own statement with an own budget. |
 
 ### One budget for statements, subscriptions and page caches
 
@@ -127,11 +133,11 @@ public static class SharedMemory
 | A statement starts | It leases `StatementBytes`, or `query_memory_bytes` when that is lower. It does this at its first step, before it does any work, and returns the lease when it ends, fails, is cancelled or its cursor is closed. |
 | A statement needs more than its lease | It spills to disk, or fails with the same `InvalidOperationException` as with `query_memory_bytes`. It never asks the budget for more. |
 | No lease is free | The page caches first give pages back. Then the statement waits. Requests are served in order, and a small request does not overtake a large one. The cancellation token of the query stops the wait. |
-| A caller reads an open result and starts another statement | Both share the lease of the open result, including an update submitted through [SqlWriteQueue](sql-write-queue.md) while reading a logged query. |
+| A caller reads an open result and starts another statement | Both share the lease of the open result, including an update submitted through [SqlWriteQueue](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/sql-write-queue.md) while reading a logged query. |
 | A page is read | It enters the cache when memory is free and no statement waits. Otherwise it replaces the oldest page of its cache. If its cache is empty, the reader receives the page and the cache does not keep it. |
 | Several caches fill the budget | A cache that loads a page takes one from the largest cache, until both have about the same size. `cacheBytes` remains the upper limit of each cache. |
 
-Every statement needs a lease, also a small one. `TotalBytes` divided by `StatementBytes` is therefore the number of statements that can run at the same time. A lease must be large enough for the operators of a query, see [Buffer limits](BufferLimits.md). Read results to the end or dispose their cursors, because an open result keeps its lease.
+Every statement needs a lease, also a small one. `TotalBytes` divided by `StatementBytes` is therefore the number of statements that can run at the same time. A lease must be large enough for the operators of a query, see [Buffer limits](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/BufferLimits.md). Read results to the end or dispose their cursors, because an open result keeps its lease.
 
 The engine recognizes an open result of the same caller when the caller reads the rows directly. If your own `async` method or iterator hides the cursor, the caller can wait for a lease that its own open results hold. Close the outer result first, or pass a cancellation token with a deadline.
 
@@ -153,7 +159,7 @@ On Windows x64 with .NET 11, the example above ran with `16_000_000` in place of
 
 To reproduce, build the example in Release first, then run the compiled application from a fresh working directory for each trial. In a dedicated PowerShell session, set `$env:DOTNET_GCHeapHardLimit = '0x6000000'` before launching the application. Check `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes` and `System.Diagnostics.Process.GetCurrentProcess().PeakWorkingSet64`. With 32 MiB (`0x2000000`), the same append, reopen, key lookup and vector count succeeded, but initializing SQL regular expressions exhausted the heap. Reserve additional memory for SQL.
 
-The scoped [paged probe](../tests/ReactiveDB.Paged.Probe/Program.cs) generates its own temporary file, validates streamed rows, column counts and seeks, and reports measurements separately for reopen, column scan, row scan, cold lookups and warm lookups. Each cold lookup starts with an empty page cache and fails the run if it reads more than log2(pages) + 1 pages. The file cache of the operating system is not cleared. A warm lookup must read no page. It also reports the effective managed heap limit and whether vector acceleration is active. Build before applying the heap limit, then run the compiled DLL. Increase the final row argument for larger files. Set `DOTNET_EnableHWIntrinsic=0` for a scalar comparison in a separate process. Restore environment variables after the trial.
+The scoped [paged probe](https://github.com/ChrisPulman/ReactiveDB/blob/main/tests/ReactiveDB.Paged.Probe/Program.cs) generates its own temporary file, validates streamed rows, column counts and seeks, and reports measurements separately for reopen, column scan, row scan, cold lookups and warm lookups. Each cold lookup starts with an empty page cache and fails the run if it reads more than log2(pages) + 1 pages. The file cache of the operating system is not cleared. A warm lookup must read no page. It also reports the effective managed heap limit and whether vector acceleration is active. Build before applying the heap limit, then run the compiled DLL. Increase the final row argument for larger files. Set `DOTNET_EnableHWIntrinsic=0` for a scalar comparison in a separate process. Restore environment variables after the trial.
 
 ```powershell
 dotnet build tests/ReactiveDB.Paged.Probe -c Release -warnaserror
@@ -169,7 +175,7 @@ A focused Windows x64 run on 27 December 2026 used the compiled .NET 10 probe wi
 
 ### File larger than guest RAM
 
-On 30 December 2026 a two-vCPU QEMU/KVM Linux x64 guest with 244 MiB configured RAM (255,852,544 bytes), 184,672 KiB usable RAM and zero swap checked a 257,802,240-byte ext4 file. The creating process closed the file and exited. Guest init ran `sync`, wrote `3` to `/proc/sys/vm/drop_caches` and launched a new process. Guest `Cached` was 840 KiB before the second open. See the [method](evidence/paged-low-memory/method.txt) and [guest measurements](evidence/paged-low-memory/guest.txt).
+On 30 December 2026 a two-vCPU QEMU/KVM Linux x64 guest with 244 MiB configured RAM (255,852,544 bytes), 184,672 KiB usable RAM and zero swap checked a 257,802,240-byte ext4 file. The creating process closed the file and exited. Guest init ran `sync`, wrote `3` to `/proc/sys/vm/drop_caches` and launched a new process. Guest `Cached` was 840 KiB before the second open. See the [method](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/evidence/paged-low-memory/method.txt) and [guest measurements](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/evidence/paged-low-memory/guest.txt).
 
 | Measurement | After generation | After cache drop |
 | --- | ---: | ---: |
@@ -190,9 +196,9 @@ The successful run used a 96 MiB managed heap and `DOTNET_GCConserveMemory=9`. I
 
 ### Less memory than the file
 
-The [separate cgroup run](evidence/paged-low-memory/cgroup.txt) in a 224 MiB guest passed the SQL probe with a 134,217,728-byte limit, swap disabled and a 132,624,384-byte cgroup peak. The [local workflow checks](evidence/paged-low-memory/checks.txt) rejected missing SQL output and zero spill. Docker and hosted Actions were not run for this change.
+The [separate cgroup run](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/evidence/paged-low-memory/cgroup.txt) in a 224 MiB guest passed the SQL probe with a 134,217,728-byte limit, swap disabled and a 132,624,384-byte cgroup peak. The [local workflow checks](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/evidence/paged-low-memory/checks.txt) rejected missing SQL output and zero spill. Docker and hosted Actions were not run for this change.
 
-With `constrained` as second argument, the probe also reads its Linux control group and fails unless `memory.max` is smaller than the file and swap is off. This limit includes the file cache. The job `paged-memory-limit` in [platform-engine.yml](../.github/workflows/platform-engine.yml) runs on each pull request:
+With `constrained` as second argument, the probe also reads its Linux control group and fails unless `memory.max` is smaller than the file and swap is off. This limit includes the file cache. The job `paged-memory-limit` in [platform-engine.yml](https://github.com/ChrisPulman/ReactiveDB/blob/main/.github/workflows/platform-engine.yml) runs on each pull request:
 
 ```bash
 dotnet build tests/ReactiveDB.Paged.Probe -c Release -f net11.0
@@ -236,7 +242,7 @@ A file of an earlier version whose first commit was interrupted or cancelled ope
 
 ### Machine interruption
 
-Follow the [power-loss experiment](power-loss-experiment.md#reproduce) with a fresh work directory and append `paged` after the subset count, for example `ext4 24 6 4242 random 3 paged`. Omit `paged` for the ordinary relational workload. The checkpoint interval applies only to that workload.
+Follow the [power-loss experiment](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/power-loss-experiment.md#reproduce) with a fresh work directory and append `paged` after the subset count, for example `ext4 24 6 4242 random 3 paged`. Omit `paged` for the ordinary relational workload. The checkpoint interval applies only to that workload.
 
 The column workload acknowledges creation at version zero and then appends 2,048 rows per commit. The host records acknowledgements outside the guest. For each replayed disk state, a second guest mounts the disk, opens the file, scans every key and value and checks that the row count equals the version times 2,048. A missing file after creation was acknowledged, a version below the last acknowledgement, an incomplete batch or a failed filesystem check fails the experiment. A complete commit can reach storage before its acknowledgement reaches the host.
 
@@ -258,7 +264,7 @@ The experiment assumes the disk honours flushes. It samples unflushed writes usi
 ## Layout and limits
 
 - One writer opens the file exclusively. The clustered primary key is the only index. There are no secondary indexes and no automatic conversions of relational files.
-- The profile uses little-endian 16 KiB pages. Two checksummed `DBRXCOL1` slots store generation, column count, row count, data boundary and last key. See [recovery](#recovery) for the order of writes. Reopen after any publication failure.
+- The profile uses little-endian 16 KiB pages. Two checksummed `DBRXCOL1` slots store generation, column count, row count, data boundary and last key. See [recovery](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/PagedDatabase.md#recovery) for the order of writes. Reopen after any publication failure.
 - Each immutable data page contains a header with its position, row count and key bounds, contiguous column vectors and a SHA-256 corruption check. The ordered pages form a clustered primary index. Lookup binary-searches pages then the selected key vector. The file has no separate in-memory key directory. Opening a file does not validate every data page. A page is verified once, when it is read from the file and before any reader sees it. Damage to the file after that is found when the page is read again.
 - Set `cacheBytes` to at least 16,384. The shared least-recently-used cache retains whole data pages up to that budget. A disk read does not block readers of other pages. Readers of the same page share one read, and a cancelled reader does not stop it for the others. The cache budget excludes live reader references, metadata, staging a page, SQL execution, and caller-owned results. It is not a process memory cap. Inspect `ResidentBytes`, `Hits` and `Misses`.
 - Manifest bounds, schema width and possible row capacity are checked before accepting a generation. Data-page checksums and key ordering are checked before exposing values. A file that is shorter than its newest manifest states fails reopen. Finish readers before disposal; disposal releases cached references and resets resident-byte accounting. Generation, row and page counters reject overflow.

@@ -1,5 +1,11 @@
 # Bounded HTTP objects
 
+Version 0.1.0-beta.1 is a prerelease for evaluation. It is not a stable release and does not promise production readiness.
+
+```shell
+dotnet add package ReactiveDB.Http --prerelease
+```
+
 Reference `ReactiveDB.Http` and import the `ReactiveDB` namespace to use
 `HttpObject`. It opens one explicitly trusted URL as a bounded read-only
 object, with random access through validated HTTP ranges or a bounded local
@@ -228,7 +234,7 @@ transport and signer failures become sanitized `InvalidDataException` without
 inner exceptions. Caller cancellation continues to propagate separately.
 
 The API provides bounded object reads, explicit staged publication and bounded
-object listing. [SQL integration](SqlIntegration.md#http-file-queries-and-copy)
+object listing. [SQL integration](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/SqlIntegration.md#http-file-queries-and-copy)
 uses a separate host registration. Authentication configuration and
 catalog resource authorization remain separate host concerns. A format reader
 used over `OpenRead()` retains its own validation, memory limits and supported

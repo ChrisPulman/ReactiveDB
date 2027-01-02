@@ -1,5 +1,11 @@
 # Offline application synchronization
 
+Version 0.1.0-beta.1 is a prerelease for evaluation. It is not a stable release and does not promise production readiness.
+
+```shell
+dotnet add package ReactiveDB.Sync --prerelease
+```
+
 `ReactiveDB.Sync` is an optional application-level synchronization package. It
 stores immutable key/value changes in a dedicated `.dbrx` file. The core storage
 engine does not automatically replicate arbitrary SQL transactions or tables.
@@ -157,7 +163,7 @@ public static class WebSocketSync
 ```
 
 The HTTP host must require HTTPS, authenticate the request and check a browser
-Origin before it accepts the upgrade. See [WebSocket links](WebSocketLinks.md).
+Origin before it accepts the upgrade. See [WebSocket links](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/WebSocketLinks.md).
 
 ## Clock limit
 

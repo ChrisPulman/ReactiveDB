@@ -94,7 +94,7 @@ This example opens local paths from trusted metadata. Applications using remote 
 
 ## Mixed data formats
 
-The built-in traversal supports Iceberg metadata format versions 1 and 2, Avro manifests, and Parquet, Avro and ORC data files, including a mixture within one snapshot. `IcebergDataFile.Format` reports `IcebergFileFormat.Parquet`, `.Avro` or `.Orc`. A manually constructed descriptor defaults to `Parquet`. The manifest's `file_format` selects the data reader independently of the file extension. Matching ignores case. The resolver must return contents matching the declared format. Unsupported data formats raise `NotSupportedException`.
+The built-in traversal supports Iceberg metadata format versions 1, 2 and 3, Avro manifests, and Parquet, Avro and ORC data files, including a mixture within one snapshot. `IcebergDataFile.Format` reports `IcebergFileFormat.Parquet`, `.Avro` or `.Orc`. A manually constructed descriptor defaults to `Parquet`. The manifest's `file_format` selects the data reader independently of the file extension. Matching ignores case. The resolver must return contents matching the declared format. Unsupported data formats raise `NotSupportedException`.
 
 `IcebergTable.ReadAsync` yields dictionaries from the selected format's reader. Parquet values use its CLR mappings, Avro values use `AvroFile.ReadLogicalAsync` and its recognized logical mappings, and ORC values use `OrcFile.ReadAsync` and its ORC mappings. Check the CLR type of each value when reading mixed files. For example, Avro and ORC use different decimal wrappers. See [Avro interchange](AvroInterchange.md) and [ORC reading](OrcInterchange.md) for their respective values and limits.
 
