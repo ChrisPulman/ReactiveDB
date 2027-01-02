@@ -1,16 +1,28 @@
 # Optional file readers
 
-These development projects target .NET 10 and .NET 11. Reference the project for the files you consume and import the `ReactiveDB` namespace. The embedded database has no dependency on any of these readers.
+Version 0.1.0-beta.1 is a prerelease for evaluation. It is not a stable release and does not promise production readiness.
 
-| Project | Entry point | Supported scope |
+Install the reader you need:
+
+```shell
+dotnet add package ReactiveDB.Excel --prerelease
+dotnet add package ReactiveDB.Avro --prerelease
+dotnet add package ReactiveDB.Orc --prerelease
+dotnet add package ReactiveDB.Iceberg --prerelease
+dotnet add package ReactiveDB.DeltaLake --prerelease
+```
+
+These optional packages target .NET 10 and .NET 11. Install the package for the files you consume and import the `ReactiveDB` namespace. The embedded database has no dependency on any of these readers.
+
+| Package | Entry point | Supported scope |
 | --- | --- | --- |
-| ReactiveDB.Excel | [`ExcelWorkbook.ReadAllAsync` and `ExcelWorkbook.WriteSheetsAsync`](ExcelInterchange.md) | Multi-sheet XLSX export, sheet discovery and ordered row scans, including sparse cells and stored values. This reader does not evaluate formulas or load legacy XLS files. |
-| ReactiveDB.Avro | [`AvroFile.ReadAsync` and `AvroFile.WriteAsync`](AvroInterchange.md) | [Indexed ranges](AvroIndex.md) and sequential object container records with uncompressed, deflate, Snappy or Zstandard blocks. The maximum block size is 64 MiB. |
-| ReactiveDB.Orc | [`OrcFile.ReadMetadata` and `OrcFile.ReadAsync`](OrcInterchange.md) | Metadata and row reads for uncompressed, zlib, Snappy, LZO, LZ4 and Zstandard files. |
-| ReactiveDB.Iceberg | `IcebergTable.ReadSnapshotAsync`, `ReadDataFilesAsync`, `ReadAsync` | Version 1 and 2 metadata, Avro manifests, and Avro, ORC and Parquet data. `ReadAsync` applies v2 position deletes and, with a field resolver, equality deletes; `ReadDataFilesAsync` rejects delete manifests. |
-| ReactiveDB.DeltaLake | `DeltaLakeSnapshot.LoadAsync`, `GetPartitionValues`, `ReadAsync`, `ReadPartitionsAsync` | Replay JSON commits from version zero for protocol 1 Parquet tables. Filter files by typed partition values before opening them. Checkpoint-only histories, deletion vectors and advanced protocol features are unsupported. |
+| ReactiveDB.Excel | [`ExcelWorkbook.ReadAllAsync` and `ExcelWorkbook.WriteSheetsAsync`](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/ExcelInterchange.md) | Multi-sheet XLSX export, sheet discovery and ordered row scans, including sparse cells and stored values. This reader does not evaluate formulas or load legacy XLS files. |
+| ReactiveDB.Avro | [`AvroFile.ReadAsync` and `AvroFile.WriteAsync`](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/AvroInterchange.md) | [Indexed ranges](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/AvroIndex.md) and sequential object container records with uncompressed, deflate, Snappy or Zstandard blocks. The maximum block size is 64 MiB. |
+| ReactiveDB.Orc | [`OrcFile.ReadMetadata` and `OrcFile.ReadAsync`](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/OrcInterchange.md) | Metadata and row reads for uncompressed, zlib, Snappy, LZO, LZ4 and Zstandard files. |
+| ReactiveDB.Iceberg | `IcebergTable.ReadSnapshotAsync`, `ReadDataFilesAsync`, `ReadAsync` | Version 1, 2 and 3 metadata, Avro manifests, and Avro, ORC and Parquet data. `ReadAsync` applies v2 position deletes and, with a field resolver, equality deletes; `ReadDataFilesAsync` rejects delete manifests. |
+| ReactiveDB.DeltaLake | `DeltaLakeSnapshot.LoadAsync`, `GetPartitionValues`, `ReadAsync`, `ReadPartitionsAsync` | Read Parquet tables from the JSON commits or, with a function that lists the log files, from a checkpoint. Column mapping and deletion vectors are supported. Filter files by typed partition values before opening them. Tables that need other reader features are rejected. |
 
-Iceberg also supports [mixed Avro, ORC and Parquet snapshots](IcebergHistory.md).
+Iceberg also supports [mixed Avro, ORC and Parquet snapshots](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/IcebergHistory.md).
 
 ## Read an ORC file
 
@@ -132,9 +144,9 @@ naive timestamp only when the writer timezone is `UTC`, `Etc/UTC` or `GMT`.
 Local `DateTime` values and unknown ORC writer timezones are rejected.
 `AvroNanoseconds` values without clock identity are unsupported.
 
-See [Iceberg history and data files](IcebergHistory.md) for resolver ownership,
+See [Iceberg history and data files](https://github.com/ChrisPulman/ReactiveDB/blob/main/docs/IcebergHistory.md) for resolver ownership,
 schema evolution limits and delete-file support.
 
 The application controls access to manifests, logs and data files. Supply a resolver returning a fresh readable stream for each requested location. Restrict access to trusted table roots and approved storage accounts. Validate resolved paths, including encoded components, symbolic links and redirects, before opening a resource. Enforce cancellation and size limits in the resolver.
 
-These APIs read external data. They do not register SQL table functions or write changes back to source files.
+The Excel, ORC, Avro, Iceberg and Delta Lake packages each have a `CreateSqlReader` method, which makes their files available to SQL. Iceberg and Delta Lake tables are read-only.

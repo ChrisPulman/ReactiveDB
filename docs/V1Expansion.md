@@ -1,10 +1,10 @@
 # ReactiveDB V1 expansion
 
-[Milestone M9](https://github.com/ChrisPulman/ReactiveDB/milestone/9) tracks eight additions to the alpha. Keep the existing reactive APIs, V1 wire protocol and `.dbrx` extension. Applications choose their storage profile explicitly. Existing relational files require no conversion.
+[Milestone M9](https://github.com/ChrisPulman/ReactiveDB/milestone/9) tracks eight additions included in the beta. They retain the existing reactive APIs, V1 wire protocol and `.dbrx` extension. Applications choose their storage profile explicitly. Existing relational files require no conversion.
 
 ## Choose a deployment
 
-| Issue | Available in the working tree | Remaining qualification |
+| Issue | Available in the beta | Deployment considerations |
 | --- | --- | --- |
 | [#801 Demand paging](https://github.com/ChrisPulman/ReactiveDB/issues/801) | [PagedDatabase](PagedDatabase.md) opens two commit slots, reads data pages on demand and streams scans. A [swap-free QEMU guest](evidence/paged-low-memory) ran bounded SQL over a file larger than its RAM. | Qualify bare metal and each deployed filesystem. This covers Linux x64 ext4 and three specific SQL queries. |
 | [#802 Memory budgets](https://github.com/ChrisPulman/ReactiveDB/issues/802) | Set the page cache budget in bytes and inspect resident bytes, hits and misses. Configure [SQL resources](SessionSettings.md) separately. A [shared budget](PagedDatabase.md#one-budget-for-statements-subscriptions-and-page-caches) limits statements, subscriptions and page caches together. | Stored tables, caller allocations and the .NET runtime are not counted. |
@@ -27,7 +27,7 @@ Target 64-bit operating systems only. WebAssembly's linear memory model is indep
 
 ### Beta platform support
 
-These labels describe earlier runs. The beta release commit still needs verification. Windows 11 is qualified. Windows 10 is outside the target matrix. Configured jobs without a successful run remain pending.
+These labels describe earlier runs. Windows 11 is qualified. Windows 10 is outside the target matrix. Configured jobs without a successful run remain pending. See [platform verification](PlatformVerification.md) for the evidence and its limits.
 
 | Target | Verification | Evidence |
 | --- | --- | --- |
@@ -67,7 +67,7 @@ Before closing an issue, attach the commit, environment, commands, coverage and 
 
 ### M9 review evidence for R25
 
-The review ran on Windows x64 with SDK 11.0.101, .NET 10.0.16 and .NET 11.0.1. This is historical M9 evidence. The later PR results appear below. Repeat the required gates on the exact beta release commit before accepting R25.
+The review ran on Windows x64 with SDK 11.0.101, .NET 10.0.16 and .NET 11.0.1. This is historical M9 evidence. The later PR results appear below. The required gates for the exact beta release commit were tracked under R25.
 
 | Issue | Historical evidence | Remaining qualification or limitation |
 | --- | --- | --- |
@@ -136,5 +136,5 @@ The original integration also touched these shared files:
 - `src/ReactiveDB/AllocatedCheckpoint.cs`, `CheckpointPageFile.cs`, and `CheckpointPages.cs` broaden the checkpoint read paths to `Stream` for in-memory import. `tests/ReactiveDB.Tests/Format3CheckpointTests.cs` exercises that import through a recovered secondary slot. `src/ReactiveDB/StorageBarrier.cs` selects the Linux flags for Android and Darwin calls for iOS and Mac Catalyst. `tests/ReactiveDB.Tests/StorageBarrierTests.cs` exercises platform selection on desktop runners.
 - `ReactiveDB.slnx` adds the three libraries, their tests and FactorySites. `tests/ReactiveDB.Tests/ReactiveDB.Tests.csproj` references the three libraries and compiles their shared test sources into the aggregate runner.
 - `scripts/ReleasePackages.cs` lists the three M9 package IDs and their core dependency. `scripts/TestPackageConsumer.cs` references one public type from each package in the full release consumer. `scripts/VerifyCoverage.cs` and `.github/workflows/verify.yml` run and report the aggregate coverage gate, including each M9 library. `scripts/VerifyDocumentedExamples.cs` compiles the M9 examples with the optional packages they use.
-- `README.md` links to V1 expansion and FactorySites. The R25 coordinator owns the milestone cross-references in the general readiness documentation.
+- `README.md` summarizes the V1 features and links to FactorySites. The R25 coordinator owns the milestone cross-references in the general readiness documentation.
 - The WebSocket and sync code depend on the M8 V1 named-operation and subscription implementation. Keep the TCP `DatabaseLink*.cs` implementations, `ReconnectingDatabaseLink.cs`, and `samples/FactoryFlows/` in the M8 scope. The existing `tests/ReactiveDB.RecoveryProbe/` and `tests/ReactiveDB.CheckpointDrill/` are shared verification dependencies.

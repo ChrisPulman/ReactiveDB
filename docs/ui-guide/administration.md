@@ -207,7 +207,7 @@ A ReactiveDB file has one of three formats. Maintenance keeps the format until y
 2. Press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>, and run **Convert the file format…**.
 3. Choose the **Format**, and select **Convert**.
 
-[Create a database](opening-sources.md#create-a-database) explains the formats. Choose **Compact** when older versions of ReactiveDB must read the file. They cannot read **Incremental (16 KiB)**.
+[Create a database](opening-sources.md#create-a-database) explains the formats. Choose **Compact** when a version before 0.1.0-alpha.2 must read the file. Version 0.1.0-alpha.2 can also read **Incremental (16 KiB)** in our tests. Check your own data before you rely on it.
 
 Converting also merges the change log, so earlier versions can no longer be restored. To undo the conversion, convert the file back.
 
