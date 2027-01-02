@@ -7,14 +7,12 @@ using System.Security.Cryptography;
 namespace ReactiveDB.Tests;
 
 /// <summary>Recovers and migrates files written by released ReactiveDB packages.</summary>
-public sealed class ReleasedPackageFixtureTests
+/// <param name="version">Published package version.</param>
+[System.Diagnostics.DebuggerDisplay("{CheckpointName}")]
+[Arguments("0.1.0-alpha.1")]
+[Arguments("0.1.0-alpha.2")]
+public sealed class ReleasedPackageFixtureTests(string version)
 {
-    /// <summary>Checkpoint written by the released package.</summary>
-    private const string CheckpointName = "0.1.0-alpha.1.dbrx";
-
-    /// <summary>Segment written by the released package after its checkpoint.</summary>
-    private const string SegmentName = "0.1.0-alpha.1.wal";
-
     /// <summary>On-disk name of the third segment.</summary>
     private const string JournalFile = "00000000000000000003.wal";
 
@@ -27,15 +25,22 @@ public sealed class ReleasedPackageFixtureTests
     /// <summary>Number of rows written by the released package.</summary>
     private const int RowCount = 2;
 
+    /// <summary>Gets the checkpoint written by the released package.</summary>
+    private string CheckpointName => $"{version}.dbrx";
+
+    /// <summary>Gets the segment written by the released package after its checkpoint.</summary>
+    private string SegmentName => $"{version}.wal";
+
     /// <summary>Checks that the captured fixtures are the exact pinned bytes.</summary>
-    /// <param name="prefix">Fixture pair name.</param>
+    /// <param name="suffix">Fixture scenario suffix.</param>
     /// <returns>Verification completion.</returns>
     [Test]
-    [Arguments("0.1.0-alpha.1")]
-    [Arguments("0.1.0-alpha.1-catalog")]
-    public async Task FixtureBytesArePinned(string prefix)
+    [Arguments("")]
+    [Arguments("-catalog")]
+    public async Task FixtureBytesArePinned(string suffix)
     {
-        var hashes = await File.ReadAllLinesAsync(LegacyFixtureTests.Fixture("0.1.0-alpha.1.sha256"));
+        var prefix = $"{version}{suffix}";
+        var hashes = await File.ReadAllLinesAsync(LegacyFixtureTests.Fixture($"{version}.sha256"));
         foreach (var name in new[] { $"{prefix}.dbrx", $"{prefix}.wal" })
         {
             var bytes = await File.ReadAllBytesAsync(LegacyFixtureTests.Fixture(name));
@@ -294,22 +299,6 @@ public sealed class ReleasedPackageFixtureTests
         await Assert.That(payload[journal ? journalZone : journalIdentity].GetString()).IsEqualTo("2025b");
     }
 
-    /// <summary>Checks that the preserved pre-migration copy remains an intact rollback route.</summary>
-    /// <param name="rollback">Preserved checkpoint path.</param>
-    /// <param name="checkpoint">Original checkpoint bytes.</param>
-    /// <param name="segment">Original segment bytes.</param>
-    /// <returns>Verification completion.</returns>
-    private static async Task AssertRollbackAsync(string rollback, byte[] checkpoint, byte[] segment)
-    {
-        await using (var restored = await DatabaseFile.OpenAsync(rollback, new(), CancellationToken.None))
-        {
-            await AssertRecoveredAsync(restored.Current);
-        }
-
-        await Assert.That(await File.ReadAllBytesAsync(rollback)).IsEquivalentTo(checkpoint);
-        await Assert.That(await File.ReadAllBytesAsync(Path.Combine($"{rollback}.wal", JournalFile))).IsEquivalentTo(segment);
-    }
-
     /// <summary>Copies the released checkpoint and segment to an isolated location.</summary>
     /// <param name="path">Destination checkpoint.</param>
     /// <param name="checkpoint">Checkpoint bytes.</param>
@@ -339,18 +328,6 @@ public sealed class ReleasedPackageFixtureTests
         await Assert.That(await File.ReadAllBytesAsync(segmentPath)).IsEquivalentTo(segment);
     }
 
-    /// <summary>Checks the released commit and the full ordered row set.</summary>
-    /// <param name="snapshot">Recovered snapshot.</param>
-    /// <returns>Verification completion.</returns>
-    private static async Task AssertRecoveredAsync(DatabaseSnapshot snapshot)
-    {
-        await Assert.That(snapshot.Version).IsEqualTo(ReplayedVersion);
-        const int commitIndex = 3;
-        using var released = await JournalFiles.ReadAsync(LegacyFixtureTests.Fixture(SegmentName), CancellationToken.None);
-        await Assert.That(snapshot.CommitId).IsEqualTo(released.RootElement[commitIndex].GetGuid());
-        await AssertRowsAsync(snapshot);
-    }
-
     /// <summary>Checks the full ordered row set written by the released package.</summary>
     /// <param name="snapshot">Recovered snapshot.</param>
     /// <returns>Verification completion.</returns>
@@ -365,17 +342,6 @@ public sealed class ReleasedPackageFixtureTests
         await Assert.That(rows[1]["name"]).IsEqualTo("journal");
         var replayed = await snapshot.QuerySql("SELECT name FROM items WHERE id = 2", CancellationToken.None).SingleAsync();
         await Assert.That(replayed["name"]).IsEqualTo("journal");
-    }
-
-    /// <summary>Verifies recovery without rewriting the authoritative checkpoint.</summary>
-    /// <param name="path">Database path.</param>
-    /// <param name="checkpoint">Expected checkpoint bytes.</param>
-    /// <returns>Verification completion.</returns>
-    private static async Task AssertReopensUnchangedAsync(string path, byte[] checkpoint)
-    {
-        await using var reopened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
-        await AssertRecoveredAsync(reopened.Current);
-        await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(checkpoint);
     }
 
     /// <summary>Rolls back to the released checkpoint after cutover: rejected once its history is pruned, complete while the WAL retains it.</summary>
@@ -438,4 +404,43 @@ public sealed class ReleasedPackageFixtureTests
     private static ValueTask PublishAsync(DatabaseFile database, bool format3) => format3
         ? database.CheckpointFormat3Async(CancellationToken.None)
         : database.CheckpointPagedAsync(CancellationToken.None);
+
+    /// <summary>Checks that the preserved pre-migration copy remains an intact rollback route.</summary>
+    /// <param name="rollback">Preserved checkpoint path.</param>
+    /// <param name="checkpoint">Original checkpoint bytes.</param>
+    /// <param name="segment">Original segment bytes.</param>
+    /// <returns>Verification completion.</returns>
+    private async Task AssertRollbackAsync(string rollback, byte[] checkpoint, byte[] segment)
+    {
+        await using (var restored = await DatabaseFile.OpenAsync(rollback, new(), CancellationToken.None))
+        {
+            await AssertRecoveredAsync(restored.Current);
+        }
+
+        await Assert.That(await File.ReadAllBytesAsync(rollback)).IsEquivalentTo(checkpoint);
+        await Assert.That(await File.ReadAllBytesAsync(Path.Combine($"{rollback}.wal", JournalFile))).IsEquivalentTo(segment);
+    }
+
+    /// <summary>Checks the released commit and the full ordered row set.</summary>
+    /// <param name="snapshot">Recovered snapshot.</param>
+    /// <returns>Verification completion.</returns>
+    private async Task AssertRecoveredAsync(DatabaseSnapshot snapshot)
+    {
+        await Assert.That(snapshot.Version).IsEqualTo(ReplayedVersion);
+        const int commitIndex = 3;
+        using var released = await JournalFiles.ReadAsync(LegacyFixtureTests.Fixture(SegmentName), CancellationToken.None);
+        await Assert.That(snapshot.CommitId).IsEqualTo(released.RootElement[commitIndex].GetGuid());
+        await AssertRowsAsync(snapshot);
+    }
+
+    /// <summary>Verifies recovery without rewriting the authoritative checkpoint.</summary>
+    /// <param name="path">Database path.</param>
+    /// <param name="checkpoint">Expected checkpoint bytes.</param>
+    /// <returns>Verification completion.</returns>
+    private async Task AssertReopensUnchangedAsync(string path, byte[] checkpoint)
+    {
+        await using var reopened = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None);
+        await AssertRecoveredAsync(reopened.Current);
+        await Assert.That(await File.ReadAllBytesAsync(path)).IsEquivalentTo(checkpoint);
+    }
 }

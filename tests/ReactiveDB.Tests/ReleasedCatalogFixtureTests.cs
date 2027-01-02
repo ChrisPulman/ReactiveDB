@@ -5,7 +5,10 @@
 namespace ReactiveDB.Tests;
 
 /// <summary>Upgrades catalogs with schemas, macros, views, sequences, constraints and wide types from released packages.</summary>
-public sealed class ReleasedCatalogFixtureTests
+/// <param name="version">Published package version.</param>
+[Arguments("0.1.0-alpha.1")]
+[Arguments("0.1.0-alpha.2")]
+public sealed class ReleasedCatalogFixtureTests(string version)
 {
     /// <summary>Version recovered after replaying the released segment.</summary>
     private const long ReplayedVersion = 12L;
@@ -29,8 +32,8 @@ public sealed class ReleasedCatalogFixtureTests
             var path = Path.Combine(directory.FullName, "catalog.dbrx");
             var segment = Path.Combine($"{path}.wal", "00000000000000000012.wal");
             _ = Directory.CreateDirectory($"{path}.wal");
-            File.Copy(LegacyFixtureTests.Fixture("0.1.0-alpha.1-catalog.dbrx"), path);
-            File.Copy(LegacyFixtureTests.Fixture("0.1.0-alpha.1-catalog.wal"), segment);
+            File.Copy(LegacyFixtureTests.Fixture($"{version}-catalog.dbrx"), path);
+            File.Copy(LegacyFixtureTests.Fixture($"{version}-catalog.wal"), segment);
             var checkpoint = await File.ReadAllBytesAsync(path);
             var journal = await File.ReadAllBytesAsync(segment);
             await using (var released = await DatabaseFile.OpenAsync(path, new(), CancellationToken.None))

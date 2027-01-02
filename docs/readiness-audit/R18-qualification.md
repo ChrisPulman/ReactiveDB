@@ -120,7 +120,7 @@ In earlier runs on `net10.0`, the DOUBLE `ORDER BY` query twice had one slow can
 
 ## Qualification limits
 
-1. **Integrated platform qualification.** The shared memory budget has Windows and Linux coverage. All three hosted performance comparisons passed for `44bd038ab` in [run 52865043114](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52865043114). The full Verify workflow was still in progress when those jobs were checked.
+1. **Integrated platform qualification.** The shared memory budget has Windows and Linux coverage. All three hosted performance comparisons passed for `44bd038ab` in [run 52865043114](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52865043114). All 19 jobs subsequently passed.
 2. **Controlled hardware.** These measurements use a shared Windows developer machine.
 
 ## Accepted costs and execution limits

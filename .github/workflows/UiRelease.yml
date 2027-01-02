@@ -14,6 +14,9 @@ on:
       - branding/**
       - installer/**
       - scripts/*Ui*.cs
+      - scripts/licenses/**
+      - LICENSE
+      - src/ReactiveDB/THIRD-PARTY-NOTICES.txt
       - scripts/DirectoryCleanup.cs
       - scripts/PortablePdbIdentity.cs
       - scripts/Release*.cs

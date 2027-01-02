@@ -12,7 +12,7 @@ The [M8 plan](#m8-reactive-database-links) adds five issues to the earlier relea
 
 [PR #809](https://github.com/ChrisPulman/ReactiveDB/pull/809) contains the S1–S13, T1–T5, V1–V8 and X1–X14 implementation work. [Engine qualification](readiness-audit/EngineQualification.md) records its results. The [preliminary review of R01–R24](readiness-audit/F1-preliminary-review.md) covers that work and pull requests #813, #814 and #815. Its 16 tasks are done.
 
-[Verify run 52507338115](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52507338115) passed all 12 platform lanes, the performance comparison on three systems and the three live database jobs. It tested the exact source tree of commit `6da1fa54` on `main`. The [extended platform run](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52591805371) passed on the same commit, except for the hardware job, which was skipped. On 31 December 2026 [Verify run 52921859343](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52921859343) passed the same jobs for the revision merged as `ff7e091d` ([#825](https://github.com/ChrisPulman/ReactiveDB/pull/825)): 29,557 library tests and 3,894 desktop tests in every lane, with exact coverage of all 16 gated projects. ReactiveDB remains in alpha.
+[Verify run 52507338115](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52507338115) passed all 12 platform lanes, the performance comparison on three systems and the three live database jobs. It tested the exact source tree of commit `6da1fa54` on `main`. The [extended platform run](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52591805371) passed 18 jobs on the merged commit. Hardware and three optional jobs were skipped. On 31 December 2026 [Verify run 52921859343](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52921859343) passed the same jobs on PR head `b67380536`, merged with a browser runner change as `ff7e091d` ([#825](https://github.com/ChrisPulman/ReactiveDB/pull/825)): 29,557 library tests and 3,894 desktop tests in every lane, with exact coverage of all 16 gated projects. ReactiveDB remains in alpha.
 
 ## Status on 30 December 2026
 
@@ -22,11 +22,13 @@ The [ext4 virtual-machine trials](power-loss-experiment.md#results-on-30-decembe
 
 ## Open readiness checklist
 
+The [alpha.2 publication](https://github.com/ChrisPulman/ReactiveDB/actions/runs/53064350764) is the compatibility baseline. The [candidate gates](readiness-audit/F1-beta-checklist.md) and [evidence ledger](readiness-audit/R25-evidence.md) apply to the next release. Issues #339 and #340 are closed. Their rows track checks that must be repeated for beta artifacts.
+
 | ID | Evidence | Required before closure |
 | --- | --- | --- |
-| R22 [#339](https://github.com/ChrisPulman/ReactiveDB/issues/339) | [Security audit](readiness-audit/R17-R24.md#r22--security-review-and-malformed-inputs) | The owner accepted the desktop SQLite 3.55.0 FTS5 finding as a known limit. Replace the provider when a corrected version is available. Row-level policy is outside the current grant model. |
+| R22 [#339](https://github.com/ChrisPulman/ReactiveDB/issues/339) | [Security audit](readiness-audit/R17-R24.md#r22--security-review-and-malformed-inputs) | Review the final dependency graph, inspect notices and verify signed updates. The owner accepted the desktop SQLite 3.55.0 FTS5 finding as a known limit. Replace the provider when a corrected version is available. Row-level policy is outside the current grant model. |
 | R23 [#340](https://github.com/ChrisPulman/ReactiveDB/issues/340) | [Signed rehearsal](readiness-audit/R17-R24.md#r23--signed-release-supply-chain) | Repeat signing, provenance, symbol validation and clean installation of the exact release artifacts on both targets. |
-| R25 [#342](https://github.com/ChrisPulman/ReactiveDB/issues/342) | [F1 beta checklist](readiness-audit/F1-beta-checklist.md), [R01–R08](readiness-audit/R01-R08.md), [R09–R16](readiness-audit/R09-R16.md), [R17–R24](readiness-audit/R17-R24.md), [IoT](readiness-audit/IoT.md) | Confirm the [preliminary review](readiness-audit/F1-preliminary-review.md) on one merged revision, resolve blockers, run the clean checkout, upgrade, recovery, package and CI gates and publish support and limits. |
+| R25 [#342](https://github.com/ChrisPulman/ReactiveDB/issues/342) | [F1 beta checklist](readiness-audit/F1-beta-checklist.md), [R01–R08](readiness-audit/R01-R08.md), [R09–R16](readiness-audit/R09-R16.md), [R17–R24](readiness-audit/R17-R24.md), [IoT](readiness-audit/IoT.md) | Record one merged SHA, strict clean build, package, recovery, compatibility, platform, performance and signing results. Publish scope, limits and verified artifact identities. Remove this row only after acceptance and record the results in #342. |
 
 ## Completed requirements
 
@@ -43,7 +45,7 @@ The approved limits are [one writable database per transaction](Attachments.md) 
 
 ## Security and host inventory
 
-A partial row names the closest test and the behavior still to verify. These gaps have no approved exception.
+These rows describe the scope of earlier checks. Repeat the applicable gates on the beta revision.
 
 | ID | Evidence | Remaining check |
 | --- | --- | --- |
@@ -109,7 +111,7 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 - [M6 – Performance & Security](https://github.com/ChrisPulman/ReactiveDB/milestone/6)
 - [M7 – Production Release](https://github.com/ChrisPulman/ReactiveDB/milestone/7)
 - [M8 – Reactive database links](https://github.com/ChrisPulman/ReactiveDB/milestone/8)
-- [M9 – ReactiveDB V1 storage, connectivity and platform expansion](https://github.com/ChrisPulman/ReactiveDB/milestone/9) covers [eight workstreams and their acceptance conditions](V1Expansion.md). These extend the earlier inventory and remain open until independently verified.
+- [M9 – ReactiveDB V1 storage, connectivity and platform expansion](https://github.com/ChrisPulman/ReactiveDB/milestone/9) covers [eight workstreams and their acceptance conditions](V1Expansion.md). The integration review is complete. Final release qualification remains under R25.
 
 ### M8 Reactive database links
 
@@ -131,4 +133,4 @@ Use `Refs #number` in a contributing PR. Use `Closes #number` only in the PR tha
 | #799 | `ReconnectingDatabaseLinkTests` covers states, jitter and its bounds, terminal failures, cancellation, restored watches, disposal, and commands that are sent once. `ReportsUncertainCommandWhenClientCloses` checks the result of an interrupted command. |
 | #800 | `LinkReactiveTests`, `LinkObservationTests`, `DashboardFeedTests` and `ShareTests` cover desktop hosts, pushed tiles, withdrawal, lost connections and recovery. `ShareTests.AsksAnOrdinaryServer` uses a server without live queries. |
 
-Verify [reactive links](ReactiveLinks.md) on both target frameworks. Include positive and negative TUnit cases, coverage, simultaneous readers and writers, and a disconnected client. Record evidence before closing each issue. Incremental deltas, durable change feeds, additional transports and database replication remain separate future work.
+Recheck [reactive links](ReactiveLinks.md) on both target frameworks. Include positive and negative TUnit cases, coverage, simultaneous readers and writers, and a disconnected client. Retain the candidate results with R25. Incremental deltas, durable change feeds, additional transports and database replication remain separate future work.

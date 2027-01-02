@@ -65,6 +65,7 @@ internal sealed record UiInstallerContent(string ProductVersion, string DisplayV
     internal void RequireFiles(List<UiFile> expected, string runtime)
     {
         var folder = $"{UiRelease.GetFolder(runtime)}/";
+        UiArchive.RequireNotices(expected, runtime);
         foreach (var file in expected)
         {
             if (!Files.TryGetValue(file.Name[folder.Length..], out var content) || !content.AsSpan().SequenceEqual(file.Content))

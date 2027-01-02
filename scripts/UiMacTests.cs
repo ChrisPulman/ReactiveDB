@@ -4,6 +4,7 @@
 
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text;
 using ReactiveDB.UI.Updates;
 
 namespace ReactiveDB.Verification;
@@ -223,6 +224,8 @@ public sealed class UiMacTests
             new("ReactiveDB.app/Contents/MacOS/library.dylib", Data, time, [0xCA, 0xFE, 0xBA, 0xBE, kind]),
             new("ReactiveDB.app/Contents/Info.plist", Data, time, "description"u8.ToArray()),
             new("ReactiveDB.app/Contents/_CodeSignature/CodeResources", Data, time, [kind]),
+            new("ReactiveDB.app/Contents/Resources/LICENSE", Data, time, Encoding.UTF8.GetBytes(TestUiRelease.LicenseFixture)),
+            new("ReactiveDB.app/Contents/Resources/THIRD-PARTY-NOTICES.txt", Data, time, Encoding.UTF8.GetBytes(TestUiRelease.NoticeFixture)),
         ];
         if (isSigned)
         {

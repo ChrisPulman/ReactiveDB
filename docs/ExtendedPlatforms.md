@@ -2,7 +2,7 @@
 
 V1 targets native 64-bit desktop, server, container and embedded hosts. The engine is separate from ReactiveDB.UI, which remains a desktop application. Mobile and browser hosts have separate integration and persistence requirements. No 32-bit operating system or process is supported.
 
-Windows desktop qualification uses Windows 11. Microsoft no longer supports Windows 10, so it is not a target.
+Windows desktop qualification uses Windows 11. Windows 10 is not a target.
 
 The [extended platform workflow](../.github/workflows/platform-engine.yml) supplies repeatable qualification, not a claim that every listed machine has already passed. Retain a successful run URL, commit, exact OS release, architecture, SDK/runtime, filesystem and libc for each deployment baseline. The historical strict hosted release matrix in [PlatformVerification.md](PlatformVerification.md) remains a separate, stronger release gate.
 
@@ -26,10 +26,12 @@ The [extended platform workflow](../.github/workflows/platform-engine.yml) suppl
 | Physical Android | arm64 | **not verified** | No physical-device run. | 11 |
 | iOS/iPadOS simulator | arm64 | **emulator or simulator** | iPhone 18 Pro Max and iPad mini simulators with iOS 27.2 kept each observed commit through SIGKILL in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). | 11 |
 | Physical iPhone/iPad | arm64 | **not verified** | No physical-device run. | 11 |
-| Playwright Chromium and Firefox | x64 | **native run** | The candidate passed on Windows 11. All 14 cases also passed on Ubuntu 24.04 in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). | 10 |
-| Playwright WebKit | x64 | **native run** | All 7 cases passed on Ubuntu 24.04 in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). On Windows the candidate passed 2/7, with five timeouts. See [browser runs](#browser-runs). | 10 |
+| Playwright Chromium and Firefox | x64 | **native run** | The 30 December review passed on Windows 11. All 14 cases also passed on Ubuntu 24.04 in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). | 10 |
+| Playwright WebKit | x64 | **native run** | All 7 cases passed on Ubuntu 24.04 in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). On Windows the 30 December review passed 2/7, with five timeouts. See [browser runs](#browser-runs). | 10 |
 | Safari | 64-bit | **not verified** | No run evidence. | 10 |
 | Mobile browsers | 64-bit | **not verified** | No run evidence. | 10 |
+
+These results predate beta qualification. Repeat the required gates on the release commit. Physical devices remain **not verified**.
 
 The aggregate test evidence and hosted run are recorded in [V1 expansion](V1Expansion.md#m9-review-evidence-for-r25). The new `linux-distribution-recovery` job runs Debian and Alpine on native x64 and Arm64 runners on pull requests. A manual run with profile `none` adds UBI, Fedora and Ubuntu on both architectures. Each lane publishes .NET 11 self-contained executables for the target libc. It runs PlatformEngine and the [abrupt writer drill](../scripts/AbruptWriterRecovery.cs) in the same digest-pinned image. The drill kills the writer after an acknowledged commit and during serialization of an unacknowledged row, then checks the exact recovered rows and version after each kill.
 
@@ -110,7 +112,7 @@ Results on 29 December 2026 with Playwright 1.66.1, the .NET 11 SDK and the `net
 
 The Ubuntu run used the commands of the job in a new system with four processors, on the same computer as the Windows run. Building took 96 seconds, installing the browsers 57 seconds and the tests 135 seconds. A second run of the tests passed as well.
 
-**R25 candidate, 30 December 2026.** On this Windows 11 x64 computer, the Release .NET 10 browser suite passed 7/7 on Chromium and 7/7 on Firefox. WebKit 27.2 passed 2/7. The other five reached the three-minute deadline in the foreign-Origin and missing-session, quota, earlier-image, missing-data and restart cases. The WebKit acceptance of the candidate therefore rests on the hosted Ubuntu run. WebKit on Windows has no product that uses it.
+**R25 candidate, 30 December 2026.** On this Windows 11 x64 computer, the Release .NET 10 browser suite passed 7/7 on Chromium and 7/7 on Firefox. WebKit 27.2 passed 2/7. The other five reached the three-minute deadline in the foreign-Origin and missing-session, quota, earlier-image, missing-data and restart cases. Historical WebKit qualification rests on the hosted Ubuntu run; the beta release commit still requires its own hosted browser gate. WebKit on Windows has no product that uses it.
 
 Limits of these runs:
 

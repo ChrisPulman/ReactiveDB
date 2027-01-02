@@ -89,7 +89,7 @@ public sealed class TestCheckApi
         }
     }
 
-    /// <summary>Requires an isolated download directory and requests all baselines and rejects a corrupt GitHub asset.</summary>
+    /// <summary>Requires an isolated download directory and rejects a corrupt NuGet archive before writing it.</summary>
     /// <returns>The asynchronous assertions.</returns>
     [Test]
     public async Task DownloadsPinnedBaselinesAsync()
@@ -98,26 +98,17 @@ public sealed class TestCheckApi
         try
         {
             await Assert.That(async () => await ApiBaselines.DownloadAsync(directory.FullName, Client)).Throws<InvalidDataException>();
-            await Assert.That(ApiBaselines.Version).IsEqualTo("0.1.0-alpha.1");
+            await Assert.That(ApiBaselines.Version).IsEqualTo("0.1.0-alpha.2");
             await Assert.That(Handler.Requests.Count).IsEqualTo(ReleasePackages.Ids.Length);
             foreach (var id in ReleasePackages.Ids)
             {
                 var lower = id.ToLowerInvariant();
-                var url = id == "ReactiveDB"
-                    ? "https://github.com/ChrisPulman/ReactiveDB/releases/download/v0.1.0-alpha.1/ReactiveDB.0.1.0-alpha.1.nupkg"
-                    : $"https://api.nuget.org/v3-flatcontainer/{lower}/{ApiBaselines.Version}/{lower}.{ApiBaselines.Version}.nupkg";
+                var url = $"https://api.nuget.org/v3-flatcontainer/{lower}/{ApiBaselines.Version}/{lower}.{ApiBaselines.Version}.nupkg";
                 await Assert.That(Handler.Requests.Contains(url)).IsTrue();
-                var path = Path.Combine(directory.FullName, $"{id}.{ApiBaselines.Version}.nupkg");
-                if (id == "ReactiveDB")
-                {
-                    await Assert.That(File.Exists(path)).IsFalse();
-                }
-                else
-                {
-                    await Assert.That(await File.ReadAllTextAsync(path)).IsEqualTo("fixture");
-                }
             }
 
+            await Assert.That(Directory.GetFiles(directory.FullName).Length).IsEqualTo(0);
+            await File.WriteAllTextAsync(Path.Combine(directory.FullName, "occupied"), "fixture");
             await Assert.That(async () => await ApiBaselines.DownloadAsync(directory.FullName, Client)).Throws<InvalidDataException>();
             await Assert.That(Handler.Requests.Count).IsEqualTo(ReleasePackages.Ids.Length);
         }
@@ -350,7 +341,11 @@ public sealed class TestCheckApi
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Requests.Add(request.RequestUri!.AbsoluteUri);
-            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("fixture") });
+
+            // Missing archives must not stop the inventory check. The final archive has an invalid digest.
+            return Task.FromResult(Requests.Count < ReleasePackages.Ids.Length
+                ? new HttpResponseMessage(System.Net.HttpStatusCode.NotFound)
+                : new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("fixture") });
         }
     }
 

@@ -32,7 +32,7 @@ if (args is not [var runtime, var version, var archive, var output, .. var optio
 {
     await Console.Error.WriteLineAsync($"""
         Usage on Windows: dotnet run --file scripts/BuildUiInstaller.cs -- <win-x64|win-arm64> <version> <archive> <output directory> [{olderOption}]
-          {olderOption}  Builds the package that InstallUi.cs upgrades from. It has version {UiInstaller.OlderVersion} and one more file.
+          {olderOption}  Builds version {UiInstaller.OlderVersion} with an obsolete file and without the two legal files.
         """);
     return usageError;
 }
@@ -44,6 +44,9 @@ var files = UiArchive.Read(archive, runtime);
 if (options.Length != 0)
 {
     version = UiInstaller.OlderVersion;
+
+    // Earlier installations had neither legal file, so the upgrade must introduce both.
+    _ = files.RemoveAll(static file => file.Name is "ReactiveDB/LICENSE" or "ReactiveDB/THIRD-PARTY-NOTICES.txt");
     files.Add(files[0] with { Name = $"{UiRelease.GetFolder(runtime)}/{UiInstaller.OlderFile}", Content = "Only the older package has this file."u8.ToArray() });
 }
 

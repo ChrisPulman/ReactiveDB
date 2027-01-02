@@ -179,12 +179,15 @@ internal sealed class UiInstallationCheck(UiInstallation installation, string ve
         throw new InvalidOperationException("The window observation stopped before the expected sources appeared.");
     }
 
-    /// <summary>Installs the older package, which has one more file.</summary>
+    /// <summary>Installs the older package without the two legal files.</summary>
     /// <returns>A task that completes after the check.</returns>
     private async Task InstallOlderAsync()
     {
         await UiInstallation.RunAsync("Install the older version", "/i", installation.Older);
         UiInstallation.Require(File.Exists(Path.Combine(UiInstallation.Folder, UiInstaller.OlderFile)), "The older package is not installed.");
+        UiInstallation.Require(
+            !File.Exists(Path.Combine(UiInstallation.Folder, "LICENSE")) && !File.Exists(Path.Combine(UiInstallation.Folder, "THIRD-PARTY-NOTICES.txt")),
+            "The older package unexpectedly contains the new legal files.");
         await Console.Out.WriteLineAsync($"Installed {UiInstaller.OlderVersion}.");
     }
 
