@@ -48,6 +48,8 @@ If Defender reports a threat, do not publish. Verify the artifact's provenance a
 
 ## Desktop application
 
+Run `PackageUi.cs --published` in the publish job while the matching restore and package cache are available. It collects licences and notices offline from the resolved runtime assets, the Native AOT pack and [checked-in texts](../scripts/licenses/README.md). Archives and Windows installers ship `LICENSE` and `THIRD-PARTY-NOTICES.txt` beside the program. On macOS both go in `Contents/Resources` before signing. Verification requires nonempty files and key component names and compares the installed payload with the archive.
+
 Every run also builds ReactiveDB.UI with Native AOT from the same source commit and with the same version. A release has these files:
 
 | File | Content |
@@ -216,7 +218,7 @@ The release workflow takes these checks from the workflow commit, even when the 
 
 On Windows x64, install the .NET 10 and 11 SDKs, the Native AOT C++ build tools, and Windows SDK SignTool. Use a full clone of the repository, with the published tags available locally (`git fetch origin --tags`). The verifier resolves the public GitHub tag and uses its commit's project and smoke sources without checking out or rebuilding the library.
 
-The active [API comparison](api-compatibility.md#compare-every-shipping-package) uses the author-signed `ReactiveDB` `0.1.0-alpha.1` GitHub release asset and the other 14 packages at that version from NuGet.org. The core asset, from `e2ba77553d26f0ef0dbebae0baf7ff8e910a38ef`, is pinned by SHA-256 `C3636B5FB4E70F269568B4A53127F930366D7E86009AC8EC057EB464718D7DBF` in `scripts/ReleasedPackage.cs`; the [storage rollback drill](legacy-persistence-fixtures.md#released-package-rollback-acceptance) uses the same asset. The earlier versions below are historical records only.
+The [API comparison](api-compatibility.md#compare-every-shipping-package) pins all 15 NuGet.org packages from [0.1.0-alpha.2](https://github.com/ChrisPulman/ReactiveDB/releases/tag/v0.1.0-alpha.2) by SHA-256. The [rollback drill](legacy-persistence-fixtures.md#released-package-rollback-acceptance) uses the same core archive. Keep the older storage fixtures for regression testing.
 
 The historical verification for [ReactiveDB 0.0.1-alpha.3 on NuGet.org](https://www.nuget.org/packages/ReactiveDB/0.0.1-alpha.3) used this PowerShell command from the repository root:
 

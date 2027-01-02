@@ -18,11 +18,14 @@ does not discover a changed overload if the member name stays the same.
 ## NuGet baseline and results
 
 The [package comparison](api-compatibility.md#compare-every-shipping-package)
-uses the author-signed [GitHub release asset](https://github.com/ChrisPulman/ReactiveDB/releases/tag/v0.1.0-alpha.1)
+now requires all 15 SHA-256-pinned NuGet.org packages at `0.1.0-alpha.2`.
+Retain the comparison output and candidate hashes for both frameworks before acceptance.
+
+The historical comparison used the author-signed [GitHub release asset](https://github.com/ChrisPulman/ReactiveDB/releases/tag/v0.1.0-alpha.1)
 for the core and NuGet.org for the other 14 packages. All 15 nuspecs identify
 commit `e2ba77553d26f0ef0dbebae0baf7ff8e910a38ef`. The hashes below identify
-the archives used for the reverse comparison. Only the core hash is enforced
-by the download script.
+the archives used for the reverse comparison. At that time the download script
+enforced only the core hash.
 
 On 2026-12-30, ApiCompat 11.0.101 compared all 15 packages at `0.1.0-alpha.1`
 against the local Release build on Windows x64. Neither framework had a

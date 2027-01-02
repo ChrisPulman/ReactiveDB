@@ -43,12 +43,14 @@ The `double-keys` pair was written on .NET 10 by the library at commit `ad2d1539
 
 ## Released package fixtures
 
-The baseline is the author-signed [GitHub release asset](https://github.com/ChrisPulman/ReactiveDB/releases/download/v0.1.0-alpha.1/ReactiveDB.0.1.0-alpha.1.nupkg) for `ReactiveDB` `0.1.0-alpha.1`, from commit `e2ba77553d26f0ef0dbebae0baf7ff8e910a38ef`. Its SHA-256 is `C3636B5FB4E70F269568B4A53127F930366D7E86009AC8EC057EB464718D7DBF`, pinned in `scripts/ReleasedPackage.cs`. This is the GitHub archive hash, not a NuGet.org archive hash.
+The beta baseline is [ReactiveDB 0.1.0-alpha.2 on NuGet.org](https://www.nuget.org/packages/ReactiveDB/0.1.0-alpha.2) from `786c1f9a5`. Its repository-signed archive has SHA-256 `82084F043BF27BE80FAA3F5A099CF56A261D7488B19C169B08177749E85CF989`.
+
+The earlier regression baseline is the author-signed [GitHub release asset](https://github.com/ChrisPulman/ReactiveDB/releases/download/v0.1.0-alpha.1/ReactiveDB.0.1.0-alpha.1.nupkg) for `ReactiveDB` `0.1.0-alpha.1`, from commit `e2ba77553d26f0ef0dbebae0baf7ff8e910a38ef`. Its SHA-256 is `C3636B5FB4E70F269568B4A53127F930366D7E86009AC8EC057EB464718D7DBF`. The tests retain its data files. The rollback drill runs only the alpha.2 reader.
 
 The capture command verifies the pinned archive, restores it from an isolated local feed, and uses NuGet.org for dependencies. It uses a new directory and generates fresh commit identities on every run.
 
 ```sh
-dotnet run --file scripts/ReleasedStorageRollback.cs -c Release -p:TargetFramework=net10.0 -- --capture 0.1.0-alpha.1 <new-directory>
+dotnet run --file scripts/ReleasedStorageRollback.cs -c Release -p:TargetFramework=net10.0 -- --capture 0.1.0-alpha.2 <new-directory>
 ```
 
 The consumer creates two histories in separate databases.
@@ -56,12 +58,17 @@ The consumer creates two histories in separate databases.
 - The paged checkpoint contains row `(1, checkpoint)`. Segment `00000000000000000003.wal` adds `(2, journal)`. `ReleasedPackageFixtureTests` checks recovery of the exact commit, interrupted publication, cancellation, pruning and rollback.
 - The `-catalog` checkpoint uses `RDBRX003`. Segment `00000000000000000012.wal` adds a row using the sequence. `ReleasedCatalogFixtureTests` checks the schema, macro, view, sequence, constraints, unique index and typed values before and after publishing each checkpoint layout.
 
-The .NET 10 Native AOT capture produced these fixtures on Windows x64. The
-[manifest](../tests/ReactiveDB.Tests/Fixtures/LegacyR08/0.1.0-alpha.1.sha256)
-pins both checkpoints and their WAL6 segments.
+The .NET 10 Native AOT reader produced the following fixtures on Windows x64.
+The [alpha.2 manifest](../tests/ReactiveDB.Tests/Fixtures/LegacyR08/0.1.0-alpha.2.sha256)
+and the [alpha.1 manifest](../tests/ReactiveDB.Tests/Fixtures/LegacyR08/0.1.0-alpha.1.sha256)
+pin each release's two checkpoints and WAL6 segments. Both fixture test classes run against both versions.
 
 | File | Bytes | SHA-256 |
 | --- | ---: | --- |
+| `0.1.0-alpha.2.dbrx` | 4096 | `113DBE9B41FC04D8A0278D9B6128A0BD7E9C93617036D30B787FAF2B9314B28B` |
+| `0.1.0-alpha.2.wal` | 177 | `AB6F46FA95D9914EAF0BFD488B6F1A5CE9ED05CB42A16D618A2FB1534E29B105` |
+| `0.1.0-alpha.2-catalog.dbrx` | 196608 | `C4C20C18A207EF011E916F5B9D65AEBD16014685FBF320B12BAA2D7D2DBE8DC3` |
+| `0.1.0-alpha.2-catalog.wal` | 226 | `0A4F0A8BB8845AA942F207361E8BF561670F1E68009F20134132CB536B7FE69C` |
 | `0.1.0-alpha.1.dbrx` | 4096 | `F636CFFDE99EBB6281EB181837D0FCECFC5917DD7373F0A839CFA93E0B25A372` |
 | `0.1.0-alpha.1.wal` | 177 | `C4CD6B14FBD4E734F48B0D21ACF197D6F0F3FF2E448E8D806523A81A586819F1` |
 | `0.1.0-alpha.1-catalog.dbrx` | 196608 | `E14E16E2595416924C1CB46C8B3D558743A9BD136BF35C68482E5443711A6446` |
@@ -69,14 +76,14 @@ pins both checkpoints and their WAL6 segments.
 
 ## Released package rollback acceptance
 
-Run both commands with the Native AOT prerequisites installed and access to GitHub and NuGet.org.
+Run both commands with the Native AOT prerequisites installed and access to NuGet.org.
 
 ```sh
 dotnet run --file scripts/ReleasedStorageRollback.cs -c Release -p:TargetFramework=net10.0 -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
 dotnet run --file scripts/ReleasedStorageRollback.cs -c Release -p:TargetFramework=net11.0 -p:TreatWarningsAsErrors=true -p:MSBuildTreatWarningsAsErrors=true
 ```
 
-The script checks the GitHub asset SHA-256 before restore and checks the restored archive again in an isolated cache before publishing the Native AOT consumer. To add a later `0.1.0-alpha.x`, add one entry to `releases` with the version and independently verified GitHub asset hash. Capture both pairs and copy them with the generated `.sha256` file into `Fixtures/LegacyR08`. The drill verifies the four file hashes before opening any fixture.
+The script checks the release archive SHA-256 before restore and checks the restored archive again in an isolated cache before publishing the Native AOT consumer. The drill verifies the four fixture hashes before opening the files. For the next release update the shared version and NuGet.org digest in `scripts/ReleasedPackage.cs`, refresh the API pins, capture both pairs and copy them with their `.sha256` manifest into `Fixtures/LegacyR08`. Add the version to both fixture test classes.
 
 The released reader checks the preserved pair, the current library's `RDBPAGE1` and `RDBRX003` copies, and a separate copy with catalog changes. Both readers must recover the expected rows and version. Opening must leave the files unchanged. The catalog drill checks the journal and checkpoint after adding a macro and schema and the checkpoint after dropping them.
 

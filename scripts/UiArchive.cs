@@ -4,6 +4,7 @@
 
 using System.Formats.Tar;
 using System.IO.Compression;
+using System.Text;
 
 namespace ReactiveDB.Verification;
 
@@ -91,6 +92,42 @@ internal static class UiArchive
         return files;
     }
 
+    /// <summary>Requires the project licence and the notices in the application data folder.</summary>
+    /// <param name="files">The files with archive paths.</param>
+    /// <param name="runtime">The runtime identifier.</param>
+    /// <exception cref="InvalidDataException">A licence or a required component notice is missing.</exception>
+    internal static void RequireNotices(List<UiFile> files, string runtime)
+    {
+        var folder = UiRelease.GetFolder(runtime) + (runtime.StartsWith("osx-", StringComparison.Ordinal) ? "/Contents/Resources/" : "/");
+        foreach (var name in (string[])["LICENSE", "THIRD-PARTY-NOTICES.txt"])
+        {
+            var file = files.Find(file => file.Name == folder + name);
+            if (file is null || string.IsNullOrWhiteSpace(Encoding.UTF8.GetString(file.Content)))
+            {
+                throw new InvalidDataException($"'{folder}{name}' is missing or empty.");
+            }
+        }
+
+        var notices = Encoding.UTF8.GetString(files.Find(file => file.Name == $"{folder}THIRD-PARTY-NOTICES.txt")!.Content);
+        string[] required =
+        [
+            "Avalonia.Fonts.Inter", "SIL OPEN FONT LICENSE", "SkiaSharp.NativeAssets", "HarfBuzzSharp.NativeAssets",
+            "Microsoft.NETCore.App.Runtime.NativeAOT", "SQLite ", "Npgsql", "MySqlConnector", "Microsoft.Data.SqlClient ",
+        ];
+        if (UiRelease.IsWindows(runtime))
+        {
+            required = [.. required, "Avalonia.Angle.Windows.Natives", "Microsoft.Data.SqlClient.SNI.runtime"];
+        }
+
+        foreach (var component in required)
+        {
+            if (!notices.Contains(component, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException($"The notices for {runtime} do not name '{component}'.");
+            }
+        }
+    }
+
     /// <summary>Reads a ZIP archive.</summary>
     /// <param name="input">The archive.</param>
     /// <returns>The files.</returns>
@@ -169,6 +206,8 @@ internal static class UiArchive
         {
             throw new InvalidDataException($"'{executable}' is missing, empty or not executable.");
         }
+
+        RequireNotices(files, runtime);
     }
 
     /// <summary>Determines whether every system extracts a name below the target folder.</summary>

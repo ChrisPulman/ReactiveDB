@@ -44,7 +44,7 @@ foreach (var release in releases)
         continue;
     }
 
-    await Console.Error.WriteLineAsync($"ReactiveDB {release.Version} has no pinned GitHub SHA-256. Capture and rollback require the published package.");
+    await Console.Error.WriteLineAsync($"ReactiveDB {release.Version} has no pinned release SHA-256. Capture and rollback require the published package.");
     return UsageError;
 }
 
@@ -52,7 +52,7 @@ var framework = $"net{Environment.Version.Major}.0";
 
 var fixtures = Path.Combine(GetRepository(), "tests", "ReactiveDB.Tests", "Fixtures", "LegacyR08");
 
-var root = Directory.CreateTempSubdirectory("reactivedb-released-rollback-");
+var root = Directory.CreateTempSubdirectory("rdb-");
 
 var cache = Path.Combine(root.FullName, "packages");
 

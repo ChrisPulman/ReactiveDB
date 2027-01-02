@@ -188,6 +188,25 @@ public sealed class UiWorkflowTests
         await Assert.That(ReadNeeds("verify-installed-package")).Contains(Signatures);
     }
 
+    /// <summary>Uses the source restore before archiving with the separate release tools.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task PackagesInPublishJobAsync()
+    {
+        var workflow = await File.ReadAllTextAsync(Path.Combine(Path.GetDirectoryName(GetPath())!, "build-ui.yml"));
+        var build = workflow.IndexOf("dotnet build apps/ReactiveDB.UI", StringComparison.Ordinal);
+        var publish = workflow.IndexOf("dotnet publish apps/ReactiveDB.UI", StringComparison.Ordinal);
+        var layout = workflow.IndexOf("dotnet run --file scripts/PackageUi.cs", StringComparison.Ordinal);
+        var archive = workflow.IndexOf("dotnet run --file release-tools/scripts/ArchiveUi.cs", StringComparison.Ordinal);
+        await Assert.That(build).IsGreaterThanOrEqualTo(0);
+        await Assert.That(publish).IsGreaterThan(build);
+        await Assert.That(layout).IsGreaterThan(publish);
+        await Assert.That(archive).IsGreaterThan(layout);
+        await Assert.That(workflow[layout..archive]).Contains("--published published");
+        await Assert.That(workflow[build..layout]).DoesNotContain("dotnet clean");
+        await Assert.That(workflow[..build]).Contains("path: release-tools");
+    }
+
     /// <summary>The pull request package rehearsal compiles and scans on Windows before running its consumer.</summary>
     /// <returns>The asynchronous test.</returns>
     [Test]

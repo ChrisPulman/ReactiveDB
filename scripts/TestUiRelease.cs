@@ -46,6 +46,7 @@
 #:include UiMacTests.cs
 #:include UiManifestSignature.cs
 #:include UiOpenSsl.cs
+#:include UiNotices.cs
 #:include UiProvenance.cs
 #:include UiRelease.cs
 #:include UiReleaseSigner.cs
@@ -72,6 +73,9 @@ namespace ReactiveDB.Verification;
 [DebuggerDisplay("{_work}")]
 public sealed class TestUiRelease
 {
+    /// <summary>Executable, licence and notices.</summary>
+    private const int DesktopFiles = 3;
+
     /// <summary>The version of the test release.</summary>
     private const string Version = "1.2.3-rc.4";
 
@@ -84,8 +88,8 @@ public sealed class TestUiRelease
     /// <summary>A macOS package.</summary>
     private const string Mac = "osx-arm64";
 
-    /// <summary>The files of a macOS bundle: the program, its description and two icons.</summary>
-    private const int BundleFiles = 4;
+    /// <summary>The files of a macOS bundle, including its description, icons and legal files.</summary>
+    private const int BundleFiles = 6;
 
     /// <summary>The programs and libraries in both Windows packages.</summary>
     private const int ImageCount = 6;
@@ -101,6 +105,15 @@ public sealed class TestUiRelease
 
     /// <summary>The working directory of one test.</summary>
     private DirectoryInfo _work = null!;
+
+    /// <summary>Gets the component names required of the deliberately small package fixtures.</summary>
+    internal static string NoticeFixture => """
+        Avalonia.Fonts.Inter SIL OPEN FONT LICENSE SkiaSharp.NativeAssets HarfBuzzSharp.NativeAssets Microsoft.NETCore.App.Runtime.NativeAOT
+        SQLite Npgsql MySqlConnector Microsoft.Data.SqlClient Avalonia.Angle.Windows.Natives Microsoft.Data.SqlClient.SNI.runtime
+        """;
+
+    /// <summary>Gets the licence text used by the package fixtures.</summary>
+    internal static string LicenseFixture => "Permission is hereby granted, free of charge, to any person obtaining a copy.";
 
     /// <summary>Gets the directory with the unsigned archives.</summary>
     private string Unsigned => Path.Combine(_work.FullName, "unsigned");
@@ -356,24 +369,100 @@ public sealed class TestUiRelease
         await Assert.That(() => UiArchive.Read(path, Linux)).Throws<InvalidDataException>();
     }
 
+    /// <summary>Rejects a package with a missing or empty legal file.</summary>
+    /// <param name="runtime">The runtime identifier.</param>
+    /// <param name="name">The legal file.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments(Windows, "LICENSE")]
+    [Arguments(Windows, "THIRD-PARTY-NOTICES.txt")]
+    [Arguments(Linux, "LICENSE")]
+    [Arguments(Linux, "THIRD-PARTY-NOTICES.txt")]
+    [Arguments(Mac, "LICENSE")]
+    [Arguments(Mac, "THIRD-PARTY-NOTICES.txt")]
+    public async Task RejectsMissingLegalFilesAsync(string runtime, string name)
+    {
+        var files = await CreateFilesAsync(runtime);
+        var index = files.FindIndex(file => file.Name.EndsWith('/' + name, StringComparison.Ordinal));
+        var original = files[index];
+        files.RemoveAt(index);
+        var path = Path.Combine(_work.FullName, $"missing-legal{UiRelease.GetArchive(Version, runtime)}");
+        await Assert.That(() => UiArchive.Write(path, files, runtime)).Throws<InvalidDataException>();
+        files.Add(original with { Content = " \n"u8.ToArray() });
+        await Assert.That(() => UiArchive.Write(path, files, runtime)).Throws<InvalidDataException>();
+    }
+
+    /// <summary>Rejects notices that omit one of the components required by release verification.</summary>
+    /// <param name="component">The omitted component.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("Avalonia.Fonts.Inter")]
+    [Arguments("SIL OPEN FONT LICENSE")]
+    [Arguments("SkiaSharp")]
+    [Arguments("HarfBuzzSharp")]
+    [Arguments("Microsoft.NETCore.App.Runtime")]
+    [Arguments("SQLite")]
+    [Arguments("Npgsql")]
+    [Arguments("MySqlConnector")]
+    [Arguments("Microsoft.Data.SqlClient")]
+    [Arguments("Angle")]
+    [Arguments("SNI")]
+    public async Task RejectsMissingComponentNoticeAsync(string component)
+    {
+        var files = await CreateFilesAsync(Windows);
+        var index = files.FindIndex(static file => file.Name.EndsWith("/THIRD-PARTY-NOTICES.txt", StringComparison.Ordinal));
+        files[index] = files[index] with { Content = Encoding.UTF8.GetBytes(NoticeFixture.Replace(component, string.Empty, StringComparison.Ordinal)) };
+        await Assert.That(() => UiArchive.Write(Path.Combine(_work.FullName, "incomplete.zip"), files, Windows)).Throws<InvalidDataException>();
+    }
+
+    /// <summary>Requires macOS legal files in the resources covered by bundle signing.</summary>
+    /// <param name="name">The legal file placed beside the executable.</param>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    [Arguments("LICENSE")]
+    [Arguments("THIRD-PARTY-NOTICES.txt")]
+    public async Task RejectsMacLegalFilesOutsideResourcesAsync(string name)
+    {
+        var files = await CreateFilesAsync(Mac);
+        var index = files.FindIndex(file => file.Name.EndsWith('/' + name, StringComparison.Ordinal));
+        files[index] = files[index] with { Name = $"ReactiveDB.app/Contents/MacOS/{name}" };
+        await Assert.That(() => UiArchive.Write(Path.Combine(_work.FullName, "misplaced.tar.gz"), files, Mac)).Throws<InvalidDataException>();
+    }
+
     /// <summary>Packs the layout of the packaging script for each kind of system.</summary>
     /// <returns>The asynchronous test.</returns>
     [Test]
     public async Task PacksLayoutAsync()
     {
-        // One build serves the three parallel runs.
+        // Use a separate source checkout with a small offline restore, independent of the release tools.
+        PrepareSource();
         _ = await ReleaseSignatures.RunAsync("dotnet", null, "build", GetPackageScript());
         await Task.WhenAll(
-            PackAsync(Windows, "ReactiveDB.UI.exe", "ReactiveDB.UI.pdb", 1),
-            PackAsync(Linux, "ReactiveDB.UI", "ReactiveDB.UI.dbg", 1),
+            PackAsync(Windows, "ReactiveDB.UI.exe", "ReactiveDB.UI.pdb", DesktopFiles),
+            PackAsync(Linux, "ReactiveDB.UI", "ReactiveDB.UI.dbg", DesktopFiles),
             PackAsync(Mac, "ReactiveDB.UI", "ReactiveDB.UI.dSYM", BundleFiles));
     }
 
-    /// <summary>Finds the packaging script.</summary>
-    /// <param name="source">The path of this file.</param>
-    /// <returns>The script.</returns>
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static string GetPackageScript([CallerFilePath] string source = "") => Path.Combine(Path.GetDirectoryName(source)!, "PackageUi.cs");
+    /// <summary>Requires reproducible notices and the full expression licence.</summary>
+    /// <returns>The asynchronous test.</returns>
+    [Test]
+    public async Task RequiresLicenceTextAsync()
+    {
+        PrepareSource();
+        var notices = UiNotices.Create(_work.FullName, Windows);
+        await Assert.That(UiNotices.Create(_work.FullName, Windows)).IsEqualTo(notices);
+        await Assert.That(notices).Contains("Test copyright");
+        await Assert.That(notices).Contains("https://example.org/");
+        await Assert.That(notices).Contains("The Inter Project Authors");
+        var licence = Path.Combine(_work.FullName, "scripts", "licenses", "MIT.txt");
+        File.Delete(licence);
+        await Assert.That(() => UiNotices.Create(_work.FullName, Windows)).Throws<FileNotFoundException>();
+
+        var manifest = Path.Combine(_work.FullName, "avalonia.fonts.inter/1.0.0/avalonia.fonts.inter.nuspec");
+        var metadata = await File.ReadAllTextAsync(manifest);
+        await File.WriteAllTextAsync(manifest, metadata.Replace(">MIT<", ">LicenseRef-Unknown<", StringComparison.Ordinal));
+        await Assert.That(() => UiNotices.Create(_work.FullName, Windows)).Throws<InvalidDataException>();
+    }
 
     /// <summary>Creates the files of a small application.</summary>
     /// <param name="runtime">The runtime identifier.</param>
@@ -389,6 +478,9 @@ public sealed class TestUiRelease
             new(UiRelease.GetExecutable(runtime), Program, time, isWindows ? CreateImage() : "program"u8.ToArray()),
             new($"{UiRelease.GetFolder(runtime)}/notes.txt", Data, time, "notes"u8.ToArray()),
         ];
+        var resources = UiRelease.GetFolder(runtime) + (runtime.StartsWith("osx-", StringComparison.Ordinal) ? "/Contents/Resources/" : "/");
+        files.Add(new($"{resources}LICENSE", Data, time, Encoding.UTF8.GetBytes(LicenseFixture)));
+        files.Add(new($"{resources}THIRD-PARTY-NOTICES.txt", Data, time, Encoding.UTF8.GetBytes(NoticeFixture)));
         if (isWindows)
         {
             files.Add(new("ReactiveDB/library.dll", Data, time, [.. CreateImage(), .. "!"u8]));
@@ -435,6 +527,73 @@ public sealed class TestUiRelease
         var content = await File.ReadAllBytesAsync(path);
         content[^1] ^= 1;
         await File.WriteAllBytesAsync(path, content);
+    }
+
+    /// <summary>Finds the packaging script in the fixture.</summary>
+    /// <returns>The script.</returns>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private string GetPackageScript() => Path.Combine(_work.FullName, "scripts", "PackageUi.cs");
+
+    /// <summary>Builds a restore graph with one managed package, placeholders, build tools and runtime downloads.</summary>
+    /// <param name="source">Test script path.</param>
+    private void PrepareSource([CallerFilePath] string source = "")
+    {
+        var root = Path.GetDirectoryName(Path.GetDirectoryName(source)!)!;
+        string[] paths =
+        [
+            "scripts/PackageUi.cs", "scripts/DirectoryCleanup.cs", "scripts/UiNotices.cs", "apps/ReactiveDB.UI/Platform/MacBundle.cs",
+            "scripts/licenses/MIT.txt", "scripts/licenses/Inter.txt", "src/ReactiveDB/THIRD-PARTY-NOTICES.txt", "LICENSE",
+            "branding/ReactiveDB.icns", "branding/ReactiveDB-file.icns",
+        ];
+        foreach (var path in paths)
+        {
+            var destination = Path.Combine(_work.FullName, path);
+            _ = Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            File.Copy(Path.Combine(root, path), destination);
+        }
+
+        var targets = new List<string>();
+        var downloads = new List<string>();
+        foreach (var runtime in (string[])[Windows, Linux, Mac])
+        {
+            var pack = $"Microsoft.NETCore.App.Runtime.NativeAOT.{runtime}";
+            var directory = WriteManifest(pack);
+            File.WriteAllText(Path.Combine(directory, "LICENSE.TXT"), LicenseFixture);
+            File.WriteAllText(Path.Combine(directory, "THIRD-PARTY-NOTICES.TXT"), NoticeFixture);
+            downloads.Add($$"""{"name":"{{pack}}","version":"[1.0.0, 1.0.0]"}""");
+            targets.Add($$$"""
+                "net11.0/{{{runtime}}}": {
+                  "Avalonia.Fonts.Inter/1.0.0":{"type":"package","runtime":{"lib/font.dll":{} }},
+                  "Build/1":{"type":"package","build":{"a.targets":{} }},
+                  "Other/1":{"type":"package","runtime":{"lib/_._":{} }}
+                }
+                """);
+        }
+
+        _ = WriteManifest("Avalonia.Fonts.Inter");
+        var assets = Directory.CreateDirectory(Path.Combine(_work.FullName, "apps/ReactiveDB.UI/obj"));
+        File.WriteAllText(Path.Combine(assets.FullName, "project.assets.json"), $$$$$"""
+            {
+              "packageFolders":{"{{{{{_work.FullName.Replace('\\', '/')}}}}}":{}},
+              "targets":{ {{{{{string.Join(',', targets)}}}}} },
+              "libraries":{"Avalonia.Fonts.Inter/1.0.0":{"path":"avalonia.fonts.inter/1.0.0","files":[]}},
+              "project":{"frameworks":{"net11.0":{"downloadDependencies":[{{{{{string.Join(',', downloads)}}}}}]}}}
+            }
+            """);
+    }
+
+    /// <summary>Writes package metadata in NuGet's directory layout.</summary>
+    /// <param name="id">Package name.</param>
+    /// <returns>Package directory.</returns>
+    private string WriteManifest(string id)
+    {
+        var name = id.ToLowerInvariant();
+        var directory = Directory.CreateDirectory(Path.Combine(_work.FullName, name, "1.0.0"));
+        File.WriteAllText(Path.Combine(directory.FullName, $"{name}.nuspec"), $"""
+            <package><metadata><id>{id}</id><version>1.0.0</version><license type="expression">MIT</license>
+            <copyright>Test copyright</copyright><projectUrl>https://example.org/</projectUrl></metadata></package>
+            """);
+        return directory.FullName;
     }
 
     /// <summary>Signs the release with the test certificate.</summary>

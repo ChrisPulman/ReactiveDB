@@ -27,7 +27,7 @@ Target 64-bit operating systems only. WebAssembly's linear memory model is indep
 
 ### Beta platform support
 
-These labels describe evidence in this repository and its recorded runs. Configured jobs without a successful run remain pending and do not count as support evidence.
+These labels describe earlier runs. The beta release commit still needs verification. Windows 11 is qualified. Windows 10 is outside the target matrix. Configured jobs without a successful run remain pending.
 
 | Target | Verification | Evidence |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ These labels describe evidence in this repository and its recorded runs. Configu
 | iOS/iPadOS simulator | **emulator or simulator** | iPhone and iPad recovery passed in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). |
 | Physical iPhone/iPad | **not verified** | |
 | Playwright Chromium and Firefox | **native run** | Candidate Windows runs passed. See [browser evidence](ExtendedPlatforms.md#browser-runs) for the earlier Windows and Ubuntu runs. |
-| Playwright WebKit | **native run** | The candidate passed on Ubuntu in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). On Windows five cases timed out. |
+| Playwright WebKit | **native run** | The earlier revision passed on Ubuntu in [run 52814838489](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52814838489). On Windows five cases timed out. |
 | Safari | **not verified** | |
 | Mobile browsers | **not verified** | |
 
@@ -67,9 +67,9 @@ Before closing an issue, attach the commit, environment, commands, coverage and 
 
 ### M9 review evidence for R25
 
-The review ran on Windows x64 with SDK 11.0.101, .NET 10.0.16 and .NET 11.0.1. Record this evidence with the integrated revision after the coordinator separates the milestone from the combined snapshot.
+The review ran on Windows x64 with SDK 11.0.101, .NET 10.0.16 and .NET 11.0.1. This is historical M9 evidence. The later PR results appear below. Repeat the required gates on the exact beta release commit before accepting R25.
 
-| Issue | Evidence | Still open |
+| Issue | Historical evidence | Remaining qualification or limitation |
 | --- | --- | --- |
 | #801 | Earlier Windows process-limit and Podman checks covered scans and seeks. TUnit exercises prior snapshots during append and reopen. A [244 MiB QEMU guest](PagedDatabase.md#file-larger-than-guest-ram) with no swap checked the 257,802,240-byte file twice, including after a guest cache drop. Each SQL seek read 14 pages and the spilling aggregate read all 15,733 data pages. A separate [128 MiB cgroup run](evidence/paged-low-memory/cgroup.txt) also passed SQL. | Framework-dependent .NET 11 on Linux x64 ext4 only. Earlier 224 MiB two-pass qualification failed. Bare metal, other filesystems, Native AOT and hosted CI remain untested for this workload. |
 | #802 | TUnit exercises cache eviction and concurrent accounting. Cache disposal waits for the active page read, releases resident pages and rejects later requests. The large-file probe retained 65,536 bytes in the page cache. Pages are read outside the cache lock. Sorts, groups and distinct queries over a column file, also in three simultaneous subscriptions, stay within a finite `query_memory_bytes` and release everything. Parallel sorts, groups, joins, set operations and windows, subscriptions with commits, and parallel page readers stay within one `MemoryBudget` and return the results of unlimited runs. | A long run under memory pressure on each platform. |
@@ -99,7 +99,7 @@ On Windows x64 with SDK 11.0.101, the Release solution built with zero warnings 
 | `ReactiveDB.Browser` lines and branches | 41/41 and 4/4 | 39/39 and 4/4 |
 | `ReactiveDB.Sync` lines and branches | 202/202 and 83/83 | 202/202 and 85/85 |
 
-These are the figures of the M9 review. For the merged revision `ff7e091d`, [run 52921859343](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52921859343) passed 29,557 aggregate tests in every lane with exact coverage:
+These are the figures of the M9 review. For PR head `b67380536` (merged as `ff7e091d` with a different browser runner), [run 52921859343](https://github.com/ChrisPulman/ReactiveDB/actions/runs/52921859343) passed 29,557 aggregate tests in every lane with exact coverage:
 
 | Project | `net10.0` lines and branches | `net11.0` lines and branches |
 | --- | --- | --- |
@@ -108,9 +108,9 @@ These are the figures of the M9 review. For the merged revision `ff7e091d`, [run
 | `ReactiveDB.Browser` | 82 and 10 | 77 and 10 |
 | `ReactiveDB.Sync` | 458 and 205 | 461 and 209 |
 
-### Pull request scope
+### Historical M9 integration scope
 
-The following paths are relative to the repository root. Each directory row names the files to include.
+The following paths record the original M9 integration scope, not a current pull request or an exhaustive inventory of the integrated tree. Each path is relative to the repository root.
 
 | Path | Files |
 | --- | --- |
@@ -131,7 +131,7 @@ The following paths are relative to the repository root. Each directory row name
 | `.github/workflows/` | `platform-engine.yml` |
 | `docs/` | `BrowserStorage.md`, `DistributedSync.md`, `ExtendedPlatforms.md`, `FactorySites.md`, `MobileEngine.md`, `PagedDatabase.md`, `V1Expansion.md`, `WebSocketLinks.md` |
 
-When extracting the milestone from the combined snapshot, select its hunks in these shared files:
+The original integration also touched these shared files:
 
 - `src/ReactiveDB/AllocatedCheckpoint.cs`, `CheckpointPageFile.cs`, and `CheckpointPages.cs` broaden the checkpoint read paths to `Stream` for in-memory import. `tests/ReactiveDB.Tests/Format3CheckpointTests.cs` exercises that import through a recovered secondary slot. `src/ReactiveDB/StorageBarrier.cs` selects the Linux flags for Android and Darwin calls for iOS and Mac Catalyst. `tests/ReactiveDB.Tests/StorageBarrierTests.cs` exercises platform selection on desktop runners.
 - `ReactiveDB.slnx` adds the three libraries, their tests and FactorySites. `tests/ReactiveDB.Tests/ReactiveDB.Tests.csproj` references the three libraries and compiles their shared test sources into the aggregate runner.

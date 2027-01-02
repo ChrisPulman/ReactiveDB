@@ -6,6 +6,7 @@
 #:include ../apps/ReactiveDB.UI/Platform/MacBundle.cs
 
 #:include DirectoryCleanup.cs
+#:include UiNotices.cs
 
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -122,13 +123,19 @@ try
         throw new InvalidOperationException($"The publish directory does not contain {executable}.");
     }
 
-    var code = isMac ? Path.Combine(destination, "Contents", "MacOS") : destination;
+    var contents = Path.Combine(destination, "Contents");
+    var code = isMac ? Path.Combine(contents, "MacOS") : destination;
+    var notices = ReactiveDB.Verification.UiNotices.Create(repository, runtime);
     CopyRuntimeFiles(source, code);
     MakeExecutable(Path.Combine(code, executable));
     if (isMac)
     {
-        await CompleteBundleAsync(Path.Combine(destination, "Contents"));
+        await CompleteBundleAsync(contents);
     }
+
+    var resources = isMac ? Path.Combine(contents, "Resources") : destination;
+    File.Copy(Path.Combine(repository, "LICENSE"), Path.Combine(resources, "LICENSE"));
+    await File.WriteAllTextAsync(Path.Combine(resources, "THIRD-PARTY-NOTICES.txt"), notices);
 }
 finally
 {

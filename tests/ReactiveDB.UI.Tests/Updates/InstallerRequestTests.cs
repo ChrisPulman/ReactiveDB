@@ -60,6 +60,89 @@ public sealed class InstallerRequestTests
     /// <summary>The program that an update writes.</summary>
     private const string UpdateText = "updated";
 
+    /// <summary>The original user database contents.</summary>
+    private const string DatabaseContent = "database";
+
+    /// <summary>The third-party licence notices delivered with a release.</summary>
+    private const string Notices = "THIRD-PARTY-NOTICES.txt";
+
+    /// <summary>The project's licence delivered with a release.</summary>
+    private const string License = "LICENSE";
+
+    /// <summary>An alpha.2 installation without licence files accepts the beta payload and can restore its original files.</summary>
+    /// <param name="managed">Whether an earlier update wrote an inventory.</param>
+    /// <param name="confirm">Whether the beta launch succeeds.</param>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    [Arguments(false, false)]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task Alpha2UpgradeAddsLicenceFiles(bool managed, bool confirm)
+    {
+        using var directory = new TemporaryDirectory();
+        var root = await InstallAsync(directory);
+        if (managed)
+        {
+            var alpha = Package(directory, "alpha.2.zip") with { Version = "0.1.0-alpha.2" };
+            Replacement.Apply(root, alpha, Rid, null, true);
+            Replacement.Confirm(root);
+        }
+
+        await Assert.That(File.Exists(Path.Combine(root, Notices))).IsFalse();
+        await Assert.That(File.Exists(Path.Combine(root, License))).IsFalse();
+        var original = await File.ReadAllTextAsync(Path.Combine(root, Program));
+        var beta = Package(directory, "beta.1.zip", licences: true) with { Version = "0.1.0-beta.1" };
+        Replacement.Apply(root, beta, Rid, null, true);
+        await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, Notices))).IsEqualTo("third-party notices");
+        await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, License))).IsEqualTo("project licence");
+        if (confirm)
+        {
+            Replacement.Confirm(root);
+            var inventory = await File.ReadAllTextAsync(Path.Combine(root, Inventory));
+            await Assert.That(inventory).Contains(Notices);
+            await Assert.That(inventory).Contains(License);
+        }
+        else
+        {
+            Replacement.Rollback(root);
+            await Assert.That(File.Exists(Path.Combine(root, Notices))).IsFalse();
+            await Assert.That(File.Exists(Path.Combine(root, License))).IsFalse();
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, Program))).IsEqualTo(original);
+        }
+
+        await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, Database))).IsEqualTo(DatabaseContent);
+        await Assert.That(Replacement.Pending(root)).IsFalse();
+    }
+
+    /// <summary>Installer cleanup keeps licence files that its package owns and removes files added over an alpha.2 package.</summary>
+    /// <param name="packagedLicences">Whether the installer inventory includes the licence files.</param>
+    /// <returns>Assertion completion.</returns>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task InstallerInventoryAcceptsLicenceFiles(bool packagedLicences)
+    {
+        using var directory = new TemporaryDirectory();
+        var root = await InstallAsync(directory);
+        var shell = Register(root);
+        shell.Write(WindowsPackage.EntryKey, WindowsPackage.DisplayVersion, "0.1.0-alpha.2");
+        Replacement.Apply(root, Package(directory, "beta.1.zip", licences: true), Rid, null, true);
+        Replacement.Confirm(root);
+        if (packagedLicences)
+        {
+            shell.Write(WindowsPackage.FilesKey, Notices, "1");
+            shell.Write(WindowsPackage.FilesKey, License, "1");
+        }
+
+        var packaged = WindowsPackage.Find(shell, Path.Combine(root, Program))!.ReadFiles();
+        Replacement.Forget(root, packaged);
+        await Assert.That(File.Exists(Path.Combine(root, Notices))).IsEqualTo(packagedLicences);
+        await Assert.That(File.Exists(Path.Combine(root, License))).IsEqualTo(packagedLicences);
+        await Assert.That(File.Exists(Path.Combine(root, Inventory))).IsFalse();
+        await Assert.That(await File.ReadAllTextAsync(Path.Combine(root, Database))).IsEqualTo(DatabaseContent);
+    }
+
     /// <summary>Only the files that the updater added go away. The next update then starts without a stale inventory.</summary>
     /// <param name="confirmed">Whether the update was confirmed before the installer ran.</param>
     /// <returns>Assertion completion.</returns>
@@ -553,7 +636,7 @@ public sealed class InstallerRequestTests
         var root = Directory.CreateDirectory(directory.File("installation")).FullName;
         await File.WriteAllTextAsync(Path.Combine(root, Program), "original");
         await File.WriteAllTextAsync(Path.Combine(root, Library), "original library");
-        await File.WriteAllTextAsync(Path.Combine(root, Database), "database");
+        await File.WriteAllTextAsync(Path.Combine(root, Database), DatabaseContent);
         return root;
     }
 
@@ -576,8 +659,9 @@ public sealed class InstallerRequestTests
     /// <summary>Creates a release with two files that the package does not have.</summary>
     /// <param name="directory">The test directory.</param>
     /// <param name="name">The archive.</param>
+    /// <param name="licences">Whether to include the licence files introduced in the beta release.</param>
     /// <returns>The release.</returns>
-    private static UpdatePackage Package(TemporaryDirectory directory, string name)
+    private static UpdatePackage Package(TemporaryDirectory directory, string name, bool licences = false)
     {
         var path = directory.File(name);
         using (var archive = ZipFile.Open(path, ZipArchiveMode.Create))
@@ -586,6 +670,17 @@ public sealed class InstallerRequestTests
             {
                 using var writer = new StreamWriter(archive.CreateEntry($"ReactiveDB/{entry}").Open());
                 writer.Write(content);
+            }
+
+            if (licences)
+            {
+                using (var writer = new StreamWriter(archive.CreateEntry($"ReactiveDB/{Notices}").Open()))
+                {
+                    writer.Write("third-party notices");
+                }
+
+                using var licence = new StreamWriter(archive.CreateEntry($"ReactiveDB/{License}").Open());
+                licence.Write("project licence");
             }
         }
 

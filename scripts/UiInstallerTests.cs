@@ -264,6 +264,8 @@ public sealed class UiInstallerTests
             new("ReactiveDB/library.dll", mode, time, "library"u8.ToArray()),
             new("ReactiveDB/data/more/Notes & facts.txt", mode, time, "notes"u8.ToArray()),
             new("ReactiveDB/data/empty.txt", mode, time, []),
+            new("ReactiveDB/LICENSE", mode, time, Encoding.UTF8.GetBytes(TestUiRelease.LicenseFixture)),
+            new("ReactiveDB/THIRD-PARTY-NOTICES.txt", mode, time, Encoding.UTF8.GetBytes(TestUiRelease.NoticeFixture)),
         ];
     }
 

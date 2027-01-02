@@ -43,8 +43,8 @@ dotnet run --file scripts/TestCheckApi.cs -- --maximum-parallel-tests 1
 It builds genuine local multi-target package versions, accepts an added method,
 and verifies rejection when an existing method is removed only on .NET 10 and
 then only on .NET 11. It also checks changed return types, the full package list,
-missing contracts, the GitHub and NuGet.org download paths, and rejection of
-a corrupt GitHub asset. It checks malformed archives, missing files and argument failures. Fixtures
+missing contracts, NuGet.org download paths and rejection of
+a corrupt package. It checks malformed archives, missing files and argument failures. Fixtures
 are created in a temporary directory and deleted after the test. No packages are
 published and no release workflows are modified.
 
@@ -63,8 +63,8 @@ dotnet run --file scripts/CheckApi.cs -- --released <candidate-directory>
 
 The [Verify workflow](../.github/workflows/verify.yml) runs this comparison in
 the Ubuntu .NET 11 pull-request lane. The script downloads the exact
-`0.1.0-alpha.1` core package from the pinned GitHub release asset and the
-other 14 packages from NuGet.org into a new empty temporary directory. It verifies the core asset SHA-256 against the pin in
+`0.1.0-alpha.2` packages from NuGet.org into a new empty temporary directory.
+It checks each SHA-256 against the pins in `scripts/ApiBaselines.cs` and
 `scripts/ReleasedPackage.cs` and requires all 15 contracts, including
 Browser, Http, Paged and Sync. A missing package or asset fails verification.
 Each comparison checks both frameworks and prints the package name and
