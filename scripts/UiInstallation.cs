@@ -73,7 +73,7 @@ internal sealed record UiInstallation(string Older, string Installer)
         {
             await PhaseAsync(phase, async token =>
             {
-                using var process = Process.Start("msiexec.exe", [action, installer, "/qn", "/norestart", "/l*v", log]);
+                using var process = Process.Start("msiexec.exe", [action, installer, "/qn", "/norestart", "/l*v!", log]);
                 int status;
                 try
                 {

@@ -66,21 +66,61 @@ var created = await Send(HttpMethod.Post, "check-runs", new JsonObject
 {
     ["name"] = Env("DIAG_NAME"), ["head_sha"] = Env("GITHUB_SHA"), ["status"] = "in_progress", ["output"] = Output(),
 });
-var id = created!["id"]!.GetValue<long>();
+var id = created?["id"]!.GetValue<long>() ?? 0;
 
-// Restart Manager and Windows Installer write these events themselves.
-using var watcher = new EventLogWatcher(new EventLogQuery("Application", PathType.LogName,
-    "*[System[Provider[@Name='Microsoft-Windows-RestartManager' or @Name='MsiInstaller']]]"));
-watcher.EventRecordWritten += (_, e) =>
-{
-    if (e.EventRecord is not { } r) return;
-    string text;
-    try { text = r.FormatDescription() ?? string.Join(" | ", r.Properties.Select(p => p.Value)); } catch (Exception x) { text = x.Message; }
-    Add($"EVENT {r.TimeCreated?.ToUniversalTime():HH:mm:ss.fff} {r.ProviderName} {r.Id}: {text.ReplaceLineEndings(" ")}", r.Id is 10002 or 10003 or 10006 or 10010);
-};
-watcher.Enabled = true;
-
+Console.CancelKeyPress += (_, e) => { e.Cancel = true; Add($"CONSOLE {e.SpecialKey} received by the watcher", true); };
 var done = new CancellationTokenSource();
+
+// Querying is faster than a subscription, which Windows delivers in batches of one second.
+foreach (var (log, filter) in new[]
+{
+    ("Application", "*[System[Provider[@Name='Microsoft-Windows-RestartManager' or @Name='MsiInstaller' or @Name='Application Error' or @Name='Windows Error Reporting']]]"),
+    ("System", "*"),
+    ("Microsoft-Windows-Windows Defender/Operational", "*"),
+})
+{
+    new Thread(() =>
+    {
+        long last = 0;
+        try { using var r = new EventLogReader(new EventLogQuery(log, PathType.LogName, "*") { ReverseDirection = true }); using var e = r.ReadEvent(); last = e?.RecordId ?? 0; } catch (Exception x) { Add($"LOG {log}: {x.Message}"); return; }
+        while (!done.IsCancellationRequested)
+        {
+            try
+            {
+                using var reader = new EventLogReader(new EventLogQuery(log, PathType.LogName, filter.Replace("*[System[", $"*[System[(EventRecordID > {last}) and ").Replace("RecordIdOnly", "") is var q && q == "*" ? $"*[System[EventRecordID > {last}]]" : q));
+                while (reader.ReadEvent() is { } r)
+                {
+                    using (r)
+                    {
+                        last = Math.Max(last, r.RecordId ?? 0);
+                        string text;
+                        try { text = r.FormatDescription() ?? string.Join(" | ", r.Properties.Select(p => p.Value)); } catch (Exception x) { text = x.Message; }
+                        text = text.ReplaceLineEndings(" ");
+                        Add($"EVENT {r.TimeCreated?.ToUniversalTime():HH:mm:ss.fff} {r.ProviderName} {r.Id}: {(text.Length > 400 ? text[..400] : text)}", r.ProviderName.Contains("RestartManager") && r.Id > 10001);
+                    }
+                }
+            }
+            catch (Exception x) { Add($"LOG {log}: {x.Message}"); Thread.Sleep(2000); }
+            Thread.Sleep(50);
+        }
+    }) { IsBackground = true }.Start();
+}
+
+// The exit codes of GitHub's own programs show how they ended. 0xC000013A is Ctrl+C.
+foreach (var p in Process.GetProcesses())
+{
+    var n = p.ProcessName;
+    if (!n.StartsWith("prov", StringComparison.OrdinalIgnoreCase) && !n.StartsWith("Runner.") && !n.StartsWith("hosted-compute")) { p.Dispose(); continue; }
+    try
+    {
+        var when = p.StartTime.ToUniversalTime();
+        _ = p.SafeHandle;
+        Add($"AGENT {n}:{p.Id} session {p.SessionId} started {when:HH:mm:ss}");
+        new Thread(() => { p.WaitForExit(); Add($"EXIT {n}:{p.Id} code 0x{p.ExitCode:X8} at {p.ExitTime.ToUniversalTime():HH:mm:ss.fff}", true); }) { IsBackground = true }.Start();
+    }
+    catch (Exception x) { Add($"AGENT {n}:{p.Id} {x.Message}"); }
+}
+
 var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "ReactiveDB");
 var processes = new Thread(() =>
 {
@@ -178,9 +218,8 @@ new Thread(() =>
 
 while (!File.Exists(stop))
 {
-    _ = await urgent.WaitAsync(2500);
+    _ = await urgent.WaitAsync(phase.StartsWith("[2027") ? 3000 : 20000);
     while (urgent.Wait(0)) { }
-    if (!dirty) continue;
     try { _ = await Send(HttpMethod.Patch, $"check-runs/{id}", new JsonObject { ["output"] = Output() }); } catch (Exception x) { Add($"SEND {x.Message}"); }
 }
 
