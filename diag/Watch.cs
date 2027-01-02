@@ -96,7 +96,7 @@ foreach (var (log, filter) in new[]
                         string text;
                         try { text = r.FormatDescription() ?? string.Join(" | ", r.Properties.Select(p => p.Value)); } catch (Exception x) { text = x.Message; }
                         text = text.ReplaceLineEndings(" ");
-                        Add($"EVENT {r.TimeCreated?.ToUniversalTime():HH:mm:ss.fff} {r.ProviderName} {r.Id}: {(text.Length > 400 ? text[..400] : text)}", r.ProviderName.Contains("RestartManager") && r.Id > 10001);
+                        Add($"EVENT {r.TimeCreated?.ToUniversalTime():HH:mm:ss.fff} {r.ProviderName} {r.Id}: {(text.Length > 400 && r.Id is not (1116 or 1117) ? text[..200] : text)}", r.Id is 1116 or 1117 || r.ProviderName.Contains("RestartManager") && r.Id > 10001);
                     }
                 }
             }

@@ -15,7 +15,10 @@ say Compile
 dotnet build release-tools/scripts/InstallUi.cs > build.txt 2>&1 || { status=$?; tail -20 build.txt >> check.txt; }
 case "$VARIANT" in
   scan-install) scan; install ;;
-  scan-idle) scan; until_age 460 ;;
+  scan-idle) scan; until_age 330 ;;
+  exclusions-only) say "Remove the exclusions as the scan does, scan nothing"
+    powershell -NoProfile -Command 'foreach ($p in (Get-MpPreference).ExclusionPath) { Remove-MpPreference -ExclusionPath $p }; Set-MpPreference -MAPSReporting Advanced -SubmitSamplesConsent NeverSend -CloudBlockLevel Default -DisableArchiveScanning $false -DisableBlockAtFirstSeen $false -DisableIOAVProtection $false; $s = Get-MpComputerStatus; "Real-time $($s.RealTimeProtectionEnabled), intelligence $($s.AntivirusSignatureVersion)"' >> check.txt 2>&1
+    until_age 400 ;;
   idle) until_age 460 ;;
   install-late) until_age 300; install ;;
 esac

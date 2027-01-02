@@ -6,19 +6,43 @@ permissions:
   contents: read
   actions: read
   checks: write
+env:
+  CERTUM_CERT_FINGERPRINT: B306DD8211C841AE0E98FFF3AFEDDDD4B0930FAF6259CF1BD513F04496694590
 jobs:
-  round:
-    name: ${{ matrix.rid }} ${{ matrix.variant }} ${{ matrix.n }}
+  scan-installers:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          run-id: 53275751168
+          github-token: ${{ github.token }}
+          name: signed-installers
+          path: signed-installers
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: release-tools
+      - name: Scan the signed installers of both processors with Microsoft Defender
+        run: dotnet run --file release-tools/scripts/ScanRelease.cs -- signed-installers
+
+  diagnose:
+    name: ${{ matrix.variant }} ${{ matrix.rid }} ${{ matrix.n }}
     strategy:
       fail-fast: false
-      max-parallel: 12
       matrix:
-        rid: [win-arm64]
-        variant: [scan-install, scan-idle, idle, install-late]
-        n: [1, 2, 3]
-        exclude:
-          - { variant: idle, n: 3 }
-    runs-on: ${{ matrix.rid == 'win-arm64' && 'windows-11-vs2026-arm' || 'windows-latest' }}
+        include:
+          - { rid: win-arm64, variant: exclusions-only, n: 1, os: windows-11-vs2026-arm }
+          - { rid: win-arm64, variant: exclusions-only, n: 2, os: windows-11-vs2026-arm }
+          - { rid: win-arm64, variant: exclusions-only, n: 3, os: windows-11-vs2026-arm }
+          - { rid: win-x64, variant: scan-idle, n: 1, os: windows-latest }
+          - { rid: win-x64, variant: scan-idle, n: 2, os: windows-latest }
+          - { rid: win-x64, variant: scan-idle, n: 3, os: windows-latest }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 12
     defaults:
       run:
@@ -51,3 +75,113 @@ jobs:
           DIAG_NAME: diag ${{ matrix.rid }} ${{ matrix.variant }} ${{ matrix.n }}
           VARIANT: ${{ matrix.variant }}
         run: bash release-tools/diag/check.sh
+  # It has no secrets, and it changes only its own runner. It must not scan, see scan-installers.
+  verify-installers:
+    name: proof ${{ matrix.rid }} ${{ matrix.n }}
+    needs: [scan-installers]
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 1 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 2 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 3 }
+          - { os: windows-latest, rid: win-x64, n: 1 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 4 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 5 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 6 }
+          - { os: windows-latest, rid: win-x64, n: 2 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 7 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 8 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 9 }
+          - { os: windows-latest, rid: win-x64, n: 3 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 10 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 11 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 12 }
+          - { os: windows-latest, rid: win-x64, n: 4 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 13 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 14 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 15 }
+          - { os: windows-latest, rid: win-x64, n: 5 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 16 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 17 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 18 }
+          - { os: windows-latest, rid: win-x64, n: 6 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 19 }
+          - { os: windows-11-vs2026-arm, rid: win-arm64, n: 20 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    # Each processor reports the installer that it has installed. An empty output does not replace the value of the other processor.
+    outputs:
+      win-x64: ${{ steps.checksum.outputs.win-x64 }}
+      win-arm64: ${{ steps.checksum.outputs.win-arm64 }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: 0.1.0-beta.1
+      RID: ${{ matrix.rid }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          run-id: 53275751168
+          github-token: ${{ github.token }}
+          name: signed-installers
+          path: signed-installers
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          run-id: 53275751168
+          github-token: ${{ github.token }}
+          name: unsigned-installers
+          path: unsigned-installers
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          run-id: 53275751168
+          github-token: ${{ github.token }}
+          name: older-installers
+          path: older-installers
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          run-id: 53275751168
+          github-token: ${{ github.token }}
+          name: signed-ui
+          path: signed-ui
+      # Taken from the build jobs. They show which libraries already had the signature of their publisher.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          run-id: 53275751168
+          github-token: ${{ github.token }}
+          pattern: unsigned-ui-win-*
+          merge-multiple: true
+          path: unsigned-ui
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: release-tools
+      - name: Verify the signatures and compare the installers with the signed archives
+        run: dotnet run --file release-tools/scripts/VerifyUiInstallers.cs -- "$VERSION" unsigned-ui signed-ui unsigned-installers signed-installers
+      - name: Install, upgrade, start and remove the application
+        timeout-minutes: 15
+        run: >-
+          dotnet run --file release-tools/scripts/InstallUi.cs -- "$RID" "$VERSION" "older-installers/ReactiveDB.UI-0.0.0-alpha.1-$RID.msi"
+          "signed-installers/ReactiveDB.UI-$VERSION-$RID.msi" "signed-ui/ReactiveDB.UI-$VERSION-$RID.zip"
+      # The job create-release publishes only a file with this checksum.
+      - name: Record the checksum of the verified installer
+        id: checksum
+        run: |
+          set -euo pipefail
+          checksum=$(sha256sum < "signed-installers/ReactiveDB.UI-$VERSION-$RID.msi")
+          echo "$RID=${checksum%% *}" | tee -a "$GITHUB_OUTPUT"
+      - name: Show what Defender reported
+        if: always()
+        shell: pwsh
+        run: |
+          $s = Get-MpComputerStatus; "Real-time $($s.RealTimeProtectionEnabled), antivirus $($s.AntivirusEnabled), intelligence $($s.AntivirusSignatureVersion), exclusions $((Get-MpPreference).ExclusionPath -join ' ')"
+          $found = @(Get-WinEvent -FilterHashtable @{ LogName = 'Microsoft-Windows-Windows Defender/Operational'; Id = 1116, 1117 } -ErrorAction Ignore)
+          "Detections: $($found.Count)"
+          $found | ForEach-Object Message
