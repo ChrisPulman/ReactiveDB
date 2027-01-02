@@ -1,0 +1,67 @@
+name: Installer diagnosis (temporary)
+on:
+  push:
+    branches: [chrispulman-arm-installer-diagnosis]
+permissions:
+  contents: read
+  actions: read
+  checks: write
+jobs:
+  round:
+    name: ${{ matrix.rid }} ${{ matrix.variant }} ${{ matrix.n }}
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        rid: [win-arm64]
+        variant: [plain, poll]
+        n: [1, 2, 3, 4]
+    runs-on: ${{ matrix.rid == 'win-arm64' && 'windows-11-vs2026-arm' || 'windows-latest' }}
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+    env:
+      RID: ${{ matrix.rid }}
+      VERSION: 0.1.0-beta.1
+      SOURCE: 53275751168
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: release-tools
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: { name: signed-installers, path: signed-installers, run-id: '${{ env.SOURCE }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: { name: older-installers, path: older-installers, run-id: '${{ env.SOURCE }}', github-token: '${{ github.token }}' }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with: { name: signed-ui, path: signed-ui, run-id: '${{ env.SOURCE }}', github-token: '${{ github.token }}' }
+      # The release scans first. That also removes the path exclusions of the runner image, so Defender reads every new file.
+      - name: Compile and scan
+        run: |
+          set -euo pipefail
+          dotnet build release-tools/diag/Watch.cs > watch-build.txt 2>&1 & watch=$!
+          dotnet build release-tools/scripts/InstallUi.cs > install-build.txt 2>&1 & install=$!
+          dotnet run --file release-tools/scripts/ScanRelease.cs -- "signed-installers/ReactiveDB.UI-$VERSION-$RID.msi" || { cat watch-build.txt; exit 1; }
+          wait "$watch" || { cat watch-build.txt; exit 1; }
+          wait "$install" || { cat install-build.txt; exit 1; }
+      - name: Install, upgrade, start and remove the application
+        timeout-minutes: 6
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIAG_NAME: diag ${{ matrix.rid }} ${{ matrix.variant }} ${{ matrix.n }}
+        run: |
+          set -uo pipefail
+          dotnet run --no-build --file release-tools/diag/Watch.cs -- check.txt stop.txt "${{ matrix.variant }}" > watch.txt 2>&1 & watch=$!
+          sleep 3
+          status=0
+          dotnet run --file release-tools/scripts/InstallUi.cs -- "$RID" "$VERSION" "older-installers/ReactiveDB.UI-0.0.0-alpha.1-$RID.msi" \
+            "signed-installers/ReactiveDB.UI-$VERSION-$RID.msi" "signed-ui/ReactiveDB.UI-$VERSION-$RID.zip" > check.txt 2>&1 || status=$?
+          echo "$status" > stop.tmp && mv stop.tmp stop.txt
+          wait "$watch"
+          cat watch.txt
+          exit "$status"
